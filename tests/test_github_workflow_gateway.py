@@ -60,8 +60,19 @@ def _run(title=f"Release frontend {REQ}", **over):
     return run
 
 
+AFTER = datetime(2026, 10, 7, 12, 0, tzinfo=timezone.utc)
+
+
+def _list_url(page=1):
+    return (f"{API}/repos/{REPO}/actions/workflows/{WF}/runs?event=workflow_dispatch&branch=main"
+            f"&per_page=20&created=%3E%3D2026-10-07T12:00:00Z&page={page}")
+
+
+def _page(runs, total):
+    return httpx.Response(200, json={"total_count": total, "workflow_runs": runs})
+
+
 def test_correlation_matches_exact_title_branch_repo_and_window():
-    url = f"{API}/repos/{REPO}/actions/workflows/{WF}/runs?event=workflow_dispatch&branch=main&per_page=100"
     runs = [
         _run(),
         _run(title=f"Release frontend {REQ}-suffix", id=1),
@@ -70,11 +81,74 @@ def test_correlation_matches_exact_title_branch_repo_and_window():
         _run(repository={"full_name": "evil/bawthub"}, id=4),
         _run(created_at="2026-10-07T11:00:00Z", id=5),
     ]
-    gateway, fake = _gateway({("GET", url): httpx.Response(200, json={"workflow_runs": runs})})
-    after = datetime(2026, 10, 7, 12, 0, tzinfo=timezone.utc)
-    found = gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=after)
+    gateway, fake = _gateway({("GET", _list_url()): _page(runs, len(runs))})
+    found = gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
     assert [run["id"] for run in found] == [99]
     assert fake.seen[0].headers["Authorization"] == "Bearer tok"
+
+
+def _bulky(i, **over):
+    # Roughly the size of a real GitHub run object (~12 KB).
+    return _run(title=f"Release frontend release-{i:032x}", id=1000 + i, pad="x" * 12000, **over)
+
+
+def test_correlation_survives_a_window_whose_full_list_exceeds_the_json_bound():
+    """The TASK-2667 failure: 100 full runs > MAX_JSON_BYTES. Pages stay small."""
+    others = [_bulky(i) for i in range(99)]
+    assert len(json.dumps({"workflow_runs": others + [_run()]})) > HttpGitHubWorkflowGateway.MAX_JSON_BYTES
+    everything = [_run(id=99)] + others  # the approved run is the newest
+    pages = {("GET", _list_url(n + 1)): _page(everything[n * 20:(n + 1) * 20], 100) for n in range(5)}
+    gateway, fake = _gateway(pages)
+    found = gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert [run["id"] for run in found] == [99]
+    assert len(fake.seen) == 5
+
+
+def test_correlation_finds_the_run_on_the_last_page_and_dedupes_shifted_pages():
+    first = [_bulky(i) for i in range(20)]
+    # A run created mid-listing shifts page 2 by one: its head repeats page 1's tail.
+    second = [first[-1], _run(created_at="2026-10-07T12:00:00Z")]
+    gateway, _ = _gateway({("GET", _list_url(1)): _page(first, 21),
+                           ("GET", _list_url(2)): _page(second, 21)})
+    found = gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert [run["id"] for run in found] == [99]
+
+
+def test_correlation_reports_duplicates_across_pages_for_the_coordinator_to_reject():
+    first = [_run(id=99)] + [_bulky(i) for i in range(19)]
+    gateway, _ = _gateway({("GET", _list_url(1)): _page(first, 21),
+                           ("GET", _list_url(2)): _page([_run(id=100)], 21)})
+    found = gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert sorted(run["id"] for run in found) == [99, 100]
+
+
+def test_correlation_fails_closed_when_the_window_exceeds_the_page_budget():
+    pages = {("GET", _list_url(n + 1)): _page([_bulky(n * 20 + i) for i in range(20)], 101) for n in range(5)}
+    gateway, fake = _gateway(pages)
+    with pytest.raises(GitHubWorkflowError) as exc:
+        gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert exc.value.code == "correlation_truncated"
+    assert len(fake.seen) == 5
+
+
+def test_correlation_fails_closed_on_a_short_listing_or_missing_total():
+    gateway, _ = _gateway({("GET", _list_url(1)): _page([_run()], 3),
+                           ("GET", _list_url(2)): _page([], 3)})
+    with pytest.raises(GitHubWorkflowError) as exc:
+        gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert exc.value.code == "correlation_truncated"
+    gateway, _ = _gateway({("GET", _list_url(1)): httpx.Response(200, json={"workflow_runs": [_run()]})})
+    with pytest.raises(GitHubWorkflowError) as exc:
+        gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert exc.value.code == "github_contract"
+
+
+def test_correlation_page_over_the_json_bound_still_refuses():
+    huge = [_run(pad="x" * (HttpGitHubWorkflowGateway.MAX_JSON_BYTES + 1))]
+    gateway, _ = _gateway({("GET", _list_url(1)): _page(huge, 1)})
+    with pytest.raises(GitHubWorkflowError) as exc:
+        gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert exc.value.code == "response_too_large"
 
 
 def test_dispatch_requires_204_and_full_rerun_requires_201():
