@@ -81,8 +81,7 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
     API = "https://api.github.com"
     MAX_JSON_BYTES = 1024 * 1024
     MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
-    CORRELATION_PAGE_SIZE = 20
-    CORRELATION_MAX_PAGES = 5
+    CORRELATION_PAGE_SIZE = 100
 
     def __init__(
         self,
@@ -241,36 +240,30 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
         after = created_after
         if after is not None and after.tzinfo is None:
             after = after.replace(tzinfo=timezone.utc)
-        # TASK-2667: 100 full run objects exceed MAX_JSON_BYTES, which left a
-        # dispatched release uncorrelated. Ask GitHub for the dispatch window
-        # only, in small pages, and refuse rather than guess when the window
-        # holds more runs than we read.
-        base = (f"/repos/{repository}/actions/workflows/{workflow_path}/runs"
+        # TASK-2667: an unfiltered 100-run listing exceeded MAX_JSON_BYTES and
+        # left a dispatched release uncorrelated. Ask GitHub for the dispatch
+        # window only, in ONE response (a multi-page read is not a snapshot:
+        # rows shifting between pages can hide a run), and refuse rather than
+        # guess when the window holds more runs than that response carries.
+        path = (f"/repos/{repository}/actions/workflows/{workflow_path}/runs"
                 f"?event=workflow_dispatch&branch={branch}&per_page={self.CORRELATION_PAGE_SIZE}")
         if after is not None:
             floor = after.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            base += f"&created=%3E%3D{floor}"
-        runs: dict[str, dict[str, Any]] = {}
-        total: int | None = None
-        for page in range(1, self.CORRELATION_MAX_PAGES + 1):
-            data = self._json(f"{base}&page={page}")
-            count = data.get("total_count")
-            items = data.get("workflow_runs")
-            if type(count) is not int or count < 0 or not isinstance(items, list):
-                raise GitHubWorkflowError("github_contract", "GitHub run list lacks total_count/workflow_runs")
-            total = count if total is None else max(total, count)
-            for run in items:
-                if isinstance(run, dict):
-                    runs.setdefault(str(run.get("id")), run)
-            if not items or len(runs) >= total:
-                break
-        if total is None or len(runs) < total:
+            path += f"&created=%3E%3D{floor}"
+        data = self._json(path)
+        total = data.get("total_count")
+        items = data.get("workflow_runs")
+        if type(total) is not int or total < 0 or not isinstance(items, list):
+            raise GitHubWorkflowError("github_contract", "GitHub run list lacks total_count/workflow_runs")
+        if total > len(items):
             raise GitHubWorkflowError(
                 "correlation_truncated",
-                f"read {len(runs)} of {total} workflow runs in the dispatch window; refusing to guess",
+                f"{total} workflow runs in the dispatch window exceed one {len(items)}-run response; "
+                "refusing to guess",
             )
+        runs = [run for run in items if isinstance(run, dict)]
         matches = []
-        for run in runs.values():
+        for run in runs:
             if run.get("display_title") != expected_title:
                 continue
             if run.get("event") != "workflow_dispatch" or run.get("head_branch") != branch:
