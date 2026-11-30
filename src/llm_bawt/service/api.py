@@ -42,6 +42,12 @@ async def lifespan(app):
     # during the first request. All routers are registered before lifespan starts.
     await asyncio.to_thread(app.openapi)
 
+    # TASK-2665: every new Redis connection otherwise re-reads package metadata
+    # from disk on the serving loop; resolve redis-py's version once, off-loop.
+    from ..utils.redis_lib_version import pin_redis_lib_version
+
+    await asyncio.to_thread(pin_redis_lib_version)
+
     # TASK-1232: the startup recovery check only touches turns created before
     # this instant; anything newer belongs to this process's own workers.
     process_started_at = datetime.now(timezone.utc)
