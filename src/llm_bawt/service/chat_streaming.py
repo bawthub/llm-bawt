@@ -373,13 +373,13 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         if admission_lease is not None and admission_lease.assistant_message_id:
             assistant_message_id = admission_lease.assistant_message_id
         # The follower's first renewal is a DB write; keep it off the loop.
-        await asyncio.to_thread(
+        _, admit_cancelled = await finish_in_thread(
             terminal_scope.admitted,
             admission_lease, turn_id=turn_log_id, cancel_event=cancel_event,
             is_agent=is_agent_backend,
             on_close=lambda: self._end_generation(cancel_event, done_event, bot_id),
         )
-        if abandoned:
+        if abandoned or admit_cancelled:
             # TASK-2541: the caller left while the turn row was being written.
             # Never launch; the outer cleanup settles the now-owned row.
             raise asyncio.CancelledError()
@@ -478,7 +478,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                     and ((thread_binding or {}).get("explicit_thread")
                          or not is_new_command(user_prompt))
                 ):
-                    session_resumption = await asyncio.to_thread(
+                    session_resumption = await run_in_thread(
                         self._turn_log_store.accept_session_binding,
                         turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,
                         session_id=session_id, admission_claim=admission_claim,
