@@ -63,3 +63,31 @@ def test_tenant_images_publish_only_for_a_dispatched_sha_on_master():
     check = next(s for s in jobs["build"]["steps"] if s.get("name") == "The SHA is a commit on master")
     assert check["env"] == {"SHA": "${{ inputs.sha }}"}
     assert 'git merge-base --is-ancestor "$SHA" origin/master' in check["run"]
+
+
+def test_public_images_go_to_public_packages_and_are_signed():
+    """TASK-2676: existing packages are never made public. `packages: public`
+    publishes to ghcr.io/bawthub/public-* and signs each index; the default
+    keeps today's package names and signs nothing."""
+    workflow = _load("publish-tenant-app.yml")
+    choice = workflow[True]["workflow_dispatch"]["inputs"]["packages"]
+    assert choice["default"] == "private" and choice["options"] == ["private", "public"]
+    assert workflow["env"]["IMAGE_NAMESPACE"] == (
+        "ghcr.io/bawthub/${{ inputs.packages == 'public' && 'public-' || '' }}"
+    )
+    build, publish = workflow["jobs"]["build"], workflow["jobs"]["publish"]
+    push = next(s for s in build["steps"] if s.get("uses", "").startswith("docker/build-push-action"))
+    assert push["with"]["tags"].startswith("${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}:")
+    for job in (build, publish):
+        assert "self-hosted" not in str(job["runs-on"]) and "vars." not in str(job["runs-on"])
+    assert publish["permissions"] == {"packages": "write", "id-token": "write", "attestations": "write"}
+    combine = next(s for s in publish["steps"] if s.get("id") == "combine")
+    assert combine["env"]["IMAGE"] == "${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}"
+    sign = next(s for s in publish["steps"] if s.get("name") == "Sign the public index")
+    assert sign["if"] == "inputs.packages == 'public'"
+    assert sign["uses"] == "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+    assert sign["with"] == {
+        "subject-name": "${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}",
+        "subject-digest": "${{ steps.combine.outputs.digest }}",
+        "push-to-registry": True,
+    }
