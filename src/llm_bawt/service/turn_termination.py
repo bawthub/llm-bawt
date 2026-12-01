@@ -282,7 +282,7 @@ class TurnAbortCoordinator:
     def __init__(self, store):
         self.store = store
 
-    def request(self, turn_id: str, *, source: str, peer: str | None) -> bool:
+    def request(self, turn_id: str, *, source: str, peer: str | None, provenance: dict | None = None) -> bool:
         from .turn_logs import TurnLog
 
         with Session(self.store.engine) as session:
@@ -300,6 +300,9 @@ class TurnAbortCoordinator:
                 "turn_id": row.id, "request_id": row.agent_request_id,
                 "requested_at": now.isoformat(), "outcome": "requested",
             }
+            if provenance is not None:
+                # How the Stop was pressed, for attributing an unexpected Stop (TASK-2681).
+                payload["abort_request"]["provenance"] = provenance
             row.request_json = dump_payload(payload)
             # Intent is durable, but execution has not acknowledged termination.
             # The finalizer or successful abort RPC will stamp the terminal state.

@@ -340,3 +340,49 @@ def test_abort_cause_never_rewrites_an_ended_turn(store):
     row = store.get_turn("turn")
     assert (row.status, row.end_reason) == ("ok", "stop")
     assert "abort_cause" not in json.loads(row.request_json or "{}")
+
+
+def test_stop_provenance_is_recorded_and_survives_the_settle(store, monkeypatch):
+    """TASK-2681: how the Stop was pressed stays on the turn's abort audit."""
+    from agent_bridge.abort_contract import AbortReply, AbortState
+    from llm_bawt.service.turn_abort import abort_turn
+    from llm_bawt.agent_backends import agent_bridge
+    import llm_bawt.bots
+    monkeypatch.setattr("llm_bawt.service.turn_abort.publish_abort_snapshot", AsyncMock())
+    monkeypatch.setattr(llm_bawt.bots, "BotManager", lambda config: SimpleNamespace(get_bot=lambda bot: SimpleNamespace(agent_backend="claude-code")))
+    reply = AbortReply.build(backend="claude-code", boot_id="b", request_id="req-original",
+                             state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
+    monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=AsyncMock(return_value=reply)))
+    provenance = {"input": "pointer", "pointer_type": "touch", "chat_open_ms": 1700, "visible_ms": 900}
+    service = SimpleNamespace(_turn_log_store=store, config=None)
+    asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer="proxy", provenance=provenance))
+    audit = json.loads(store.get_turn("turn").request_json)["abort_request"]
+    assert audit["provenance"] == provenance
+    assert audit["outcome"] == "cancelled"
+
+
+def test_a_stop_without_provenance_keeps_its_old_audit_shape(store):
+    assert TurnAbortCoordinator(store).request("turn", source="chat_stop", peer="proxy")
+    assert "provenance" not in json.loads(store.get_turn("turn").request_json)["abort_request"]
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    (None, None),
+    ("touch", None),
+    ({"input": "keyboard", "chat_open_ms": 250.7}, {"input": "keyboard", "pointer_type": None, "chat_open_ms": 250, "visible_ms": None}),
+    ({"input": "voice", "pointer_type": "laser", "chat_open_ms": -5, "visible_ms": True, "extra": "x"},
+     {"input": "unknown", "pointer_type": None, "chat_open_ms": None, "visible_ms": None}),
+    ({"input": "pointer", "pointer_type": "pen", "visible_ms": 10**15}, {"input": "pointer", "pointer_type": "pen", "chat_open_ms": None, "visible_ms": None}),
+])
+def test_stop_provenance_keeps_only_known_values(raw, expected):
+    from llm_bawt.service.turn_abort import stop_provenance
+    assert stop_provenance(raw) == expected
+
+
+@pytest.mark.parametrize("provenance", [None, "junk", 7, {"input": "pointer"}])
+def test_any_provenance_shape_is_accepted_so_a_stop_never_422s(provenance):
+    from llm_bawt.service.routes.chat import ChatAbortRequest
+    body = {"turn_id": "turn", "source": "chat_stop"}
+    if provenance is not None:
+        body["provenance"] = provenance
+    assert ChatAbortRequest.model_validate(body).turn_id == "turn"

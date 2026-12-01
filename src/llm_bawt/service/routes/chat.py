@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from copy import copy
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from agent_bridge.steer_contract import (
     MAX_STEER_IMAGES,
@@ -49,6 +49,10 @@ class ChatAbortRequest(BaseModel):
     """Request to abort an in-flight turn."""
     turn_id: str = Field(..., description="Turn log ID to abort")
     source: Literal["unknown", "chat_stop", "bot_list_stop"] = "unknown"
+    # Optional, audit-only description of the press (TASK-2681). Loosely typed
+    # on purpose: turn_abort.stop_provenance cleans it, and a malformed value
+    # must never turn a Stop into a 422.
+    provenance: Any = None
 
 
 class ChatAbortResponse(BaseModel):
@@ -68,11 +72,12 @@ async def chat_abort(request: ChatAbortRequest, http_request: Request) -> ChatAb
     if not turn:
         raise HTTPException(status_code=404, detail="Turn not found")
 
-    from ..turn_abort import abort_turn
+    from ..turn_abort import abort_turn, stop_provenance
 
     detail = await abort_turn(
         service, turn, source=request.source,
         peer=http_request.client.host if http_request.client else None,
+        provenance=stop_provenance(request.provenance),
     )
     return ChatAbortResponse(ok=True, detail=detail, turn_id=turn.id,
                              queue_hold=await _queue_hold_summary(store.engine, turn.bot_id, request.source))

@@ -30,15 +30,47 @@ _WORKER_POLL_SECONDS = 0.02
 # bridge_state values that mean execution itself confirmed it stopped.
 CONFIRMED_STATES = frozenset({"cancelled", "worker_finalized"})
 
+_PROVENANCE_INPUTS = frozenset({"pointer", "keyboard"})
+_PROVENANCE_POINTERS = frozenset({"touch", "mouse", "pen"})
+_PROVENANCE_MAX_MS = 7 * 24 * 3600 * 1000
 
-async def abort_turn(service, turn, *, source: str, peer: str | None) -> str:
+
+def stop_provenance(raw: object) -> dict | None:
+    """How the Stop was pressed (TASK-2681), reduced to known values.
+
+    Audit-only: a client's description of its own gesture. Unknown or malformed
+    fields are dropped rather than refused, so provenance can never make a
+    Stop fail.
+    """
+    if not isinstance(raw, dict):
+        return None
+
+    def ms(value: object) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(value) if 0 <= value <= _PROVENANCE_MAX_MS else None
+
+    input_kind = raw.get("input")
+    pointer_type = raw.get("pointer_type")
+    clean = {
+        "input": input_kind if input_kind in _PROVENANCE_INPUTS else "unknown",
+        "pointer_type": pointer_type if pointer_type in _PROVENANCE_POINTERS else None,
+        "chat_open_ms": ms(raw.get("chat_open_ms")),
+        "visible_ms": ms(raw.get("visible_ms")),
+    }
+    return clean
+
+
+async def abort_turn(
+    service, turn, *, source: str, peer: str | None, provenance: dict | None = None,
+) -> str:
     """Stop ``turn`` and return ``aborted:<bridge_state>``, ``already_completed``
     or ``contended`` (a reservation whose producer kept changing: nothing
     written, so a retried Stop takes the revoke path again; TASK-1259)."""
     store = service._turn_log_store
     current = store.get_turn(turn.id)
     if current is not None and current.status == "reserved" and current.ended_at is None:
-        stopped = await _stop_reservation(service, turn, source=source, peer=peer)
+        stopped = await _stop_reservation(service, turn, source=source, peer=peer, provenance=provenance)
         if stopped is not None:
             return stopped
         # Consumed between our read and the target lock (review B1): it is a
@@ -55,7 +87,7 @@ async def abort_turn(service, turn, *, source: str, peer: str | None) -> str:
     coordinator = TurnAbortCoordinator(store)
     # This transaction is the cancellation linearization point. It must happen
     # BEFORE an RPC can close the SDK stream and deliver EOF/ResultMessage.
-    if not coordinator.request(turn.id, source=source, peer=peer):
+    if not coordinator.request(turn.id, source=source, peer=peer, provenance=provenance):
         return "already_completed"
     # The bridge cancels its pending Future with this run. Convert the still-
     # live row to normal deferral so a later answer dispatches a continuation.
@@ -93,7 +125,9 @@ async def abort_turn(service, turn, *, source: str, peer: str | None) -> str:
     return f"aborted:{stop['bridge_state']}"
 
 
-async def _stop_reservation(service, turn, *, source: str, peer: str | None) -> str | None:
+async def _stop_reservation(
+    service, turn, *, source: str, peer: str | None, provenance: dict | None = None,
+) -> str | None:
     """A reserved row has no run: revoke its producer, then settle it.
 
     None (nothing written) when the row is no longer an open reservation.
@@ -105,6 +139,8 @@ async def _stop_reservation(service, turn, *, source: str, peer: str | None) -> 
 
     engine = service._turn_log_store.engine
     audit = {"bridge_state": "reserved", "confirmed": False, "source": source, "peer": peer}
+    if provenance is not None:
+        audit["provenance"] = provenance
 
     def revoke_and_hold():
         ttl = stop_hold_ttl(engine, getattr(service, "config", None), source)
