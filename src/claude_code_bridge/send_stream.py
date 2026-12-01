@@ -179,7 +179,11 @@ class ClaudeStreamMixin:
         ``native_route`` is the turn's resolved endpoint route; None on a
         native turn means a legacy command with no ``access_path``.
         """
-        sdk_env = {}
+        # TASK-2683: vendor telemetry and error reporting off unless the
+        # operator opted back in (see agent_bridge.harness_telemetry).
+        from agent_bridge.harness_telemetry import claude_telemetry_env
+
+        sdk_env = claude_telemetry_env()
         # Force Task/Agent subagents to run SYNCHRONOUSLY. CLI 2.1.x
         # backgrounds agents by default: the tool returns immediately,
         # the model ends its turn ("agents launched, standing by"),

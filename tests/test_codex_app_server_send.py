@@ -140,6 +140,9 @@ def test_app_server_send_receives_the_per_run_compaction_setting(
     bridge = _bridge(tmp_path, _fake_codex(tmp_path, mode="complete", argv=str(argv)))
     asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), compact_threshold=threshold))
     arguments = json.loads(argv.read_text())
+    # TASK-2683: harness telemetry-off pairs come first (4 argv entries).
+    assert arguments[:4] == ["--config", "analytics.enabled=false", "--config", "feedback.enabled=false"]
+    arguments = arguments[4:]
     assert arguments[:2] == ["--config", "skills.bundled.enabled=false"]
     if expected:
         assert arguments[2:4] == ["--config", f"model_auto_compact_token_limit={expected}"]

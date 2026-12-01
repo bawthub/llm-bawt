@@ -5,6 +5,8 @@ import logging
 from contextvars import ContextVar
 from typing import AsyncIterator
 
+from agent_bridge.harness_telemetry import codex_telemetry_overrides
+
 from .process_ledger import register_process
 
 logger = logging.getLogger(__name__)
@@ -93,7 +95,11 @@ def install(*, stream_limit: int = 1024 * 1024) -> None:
         if args.signal is not None and args.signal.aborted:
             raise AbortError(_format_abort_reason(args.signal.reason))
 
-        command_args = with_config_overrides(self._build_command_args(args), CONFIG_OVERRIDES.get())
+        # TASK-2683: harness telemetry off unless the operator opted in.
+        command_args = with_config_overrides(
+            self._build_command_args(args),
+            codex_telemetry_overrides() + CONFIG_OVERRIDES.get(),
+        )
         env = self._build_env(args)
 
         proc = await asyncio.create_subprocess_exec(

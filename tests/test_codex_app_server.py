@@ -80,7 +80,10 @@ def test_handshake_turn_and_teardown_follow_the_schema(tmp_path):
 
     argv, notes, detail = asyncio.run(run())
     # --config pairs are global options: before the subcommand.
-    assert argv == ["--config", "model_reasoning_effort=high",
+    # TASK-2683: harness telemetry-off pairs precede the run's own overrides.
+    assert argv == ["--config", "analytics.enabled=false",
+                    "--config", "feedback.enabled=false",
+                    "--config", "model_reasoning_effort=high",
                     "--config", 'plugins."a".enabled=true', "app-server"]
     assert [n["method"] for n in notes][-2:] == ["thread/tokenUsage/updated", "turn/completed"]
     # app-server exits on stdin EOF, so the first teardown step reaps it.

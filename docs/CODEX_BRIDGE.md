@@ -92,6 +92,7 @@ shortcut. The app owns the refresh chain; do not introduce a second refresher.
 | `CODEX_LOCAL_PLUGINS_ENABLED` | `1` | Install repo-managed local plugins |
 | `CODEX_LOCAL_PLUGINS_SRC` | `/home/bridge/dev/agent-skills/codex` | Local plugin source root |
 | `CODEX_DEV_ROOT` | `/home/bridge/dev` | Repo root used for local plugin resolution |
+| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Codex send OpenAI anonymous usage metrics and feedback uploads again. Off by default: every `codex exec` and `app-server` run gets `--config analytics.enabled=false --config feedback.enabled=false` (TASK-2683). |
 
 ## Trusted BawtHub MCP correlation
 

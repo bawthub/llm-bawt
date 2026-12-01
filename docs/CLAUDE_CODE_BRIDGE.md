@@ -62,6 +62,7 @@ because the local proxy reads ChatGPT OAuth from that file.
 | `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` | Pin proxy port instead of ephemeral |
 | `CLAUDE_CODE_APPROVAL_BUNDLE_TTL` | `15` | Approval-policy bundle cache TTL |
 | `CLAUDE_CODE_APPROVAL_FAIL_CLOSED` | unset | Fail closed if policy fetch breaks |
+| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Claude Code send Anthropic usage telemetry and error reports again. Off by default: every turn gets `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (TASK-2683). With telemetry off the CLI also skips its remote feature flags. |
 
 ## SDK tool policy
 

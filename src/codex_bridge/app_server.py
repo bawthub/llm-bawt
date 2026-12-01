@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_bridge.harness_telemetry import codex_telemetry_overrides
 from agent_bridge.steer_contract import STEER_RUN_FINISHING
 
 from .exec_patch import read_event_line
@@ -326,6 +327,8 @@ async def spawn_app_server(
     teardown report covers it. Raises :class:`AppServerVersionMismatch` (after
     reaping the child) when the binary is not :data:`APP_SERVER_VERSION`.
     """
+    # TASK-2683: harness telemetry off unless the operator opted in.
+    overrides = (*codex_telemetry_overrides(), *overrides)
     args = [part for item in overrides for part in ("--config", item)]
     proc = await asyncio.create_subprocess_exec(
         executable, *args, "app-server",
