@@ -226,3 +226,29 @@ def test_append_at_commit_writes_only_when_the_transaction_commits():
     with store.engine.connect() as conn:
         keys = [r[0] for r in conn.execute(text("SELECT event_key FROM system_events"))]
     assert keys == ["kept"]
+
+
+def test_health_recovers_after_a_transient_append_failure(monkeypatch):
+    """TASK-2684: one failed append degrades system.events only until appends succeed again."""
+    from types import SimpleNamespace
+
+    from llm_bawt.service.health_checks import DEGRADED, OK, check_system_events
+
+    monkeypatch.setattr(SystemEventEmitter, "failed_appends", 0)
+    monkeypatch.setattr(SystemEventEmitter, "failed_appends_at_last_success", 0)
+    store = emitter()
+    service = SimpleNamespace(_system_events=store)
+    assert check_system_events(service)["status"] == OK
+
+    with store.engine.begin() as conn:  # an invalid event counts as a failed append
+        assert store.append(conn, event_key="", kind="ops", source="ops", user_id=None,
+                            tone="info", summary="x") is None
+    degraded = check_system_events(service)
+    assert degraded["status"] == DEGRADED
+    assert "1 append failure(s) since the last successful append" in degraded["reason"]
+
+    with store.engine.begin() as conn:  # audit-only, so nothing waits on fan-out
+        assert store.append(conn, event_key="ops:ok", kind="ops", source="ops", user_id=None,
+                            tone="info", summary="fine") is not None
+    assert check_system_events(service)["status"] == OK
+    assert SystemEventEmitter.failed_appends == 1  # the lifetime counter is kept

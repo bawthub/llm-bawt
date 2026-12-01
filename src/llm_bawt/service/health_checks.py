@@ -156,10 +156,11 @@ def check_system_events(service) -> dict:
     if emitter is None:
         return _check("system.events", DOWN, "event ledger unavailable")
     count, age = emitter.pending_health()
-    failures = type(emitter).failed_appends
+    failures = type(emitter).unrecovered_failures()
     if age > 60 or failures:
         return _check("system.events", DEGRADED,
-                      f"{count} event(s) unpublished; oldest {int(age)}s; {failures} append failure(s) this process")
+                      f"{count} event(s) unpublished; oldest {int(age)}s; "
+                      f"{failures} append failure(s) since the last successful append")
     return _check("system.events", OK, f"{count} event(s) awaiting fan-out")
 
 

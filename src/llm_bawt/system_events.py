@@ -170,6 +170,14 @@ class SystemEventEmitter:
 
     _schema_guard = SchemaBootstrapGuard()
     failed_appends = 0  # Process-local health signal; failures also log with key.
+    # ``failed_appends`` at the last successful append; health counts only failures after it,
+    # so one transient failure recovers once appends succeed again.
+    failed_appends_at_last_success = 0
+
+    @classmethod
+    def unrecovered_failures(cls) -> int:
+        """Append failures since the last successful append in this process."""
+        return max(0, cls.failed_appends - cls.failed_appends_at_last_success)
 
     def __init__(self, engine: Engine, *, bootstrap: bool = True):
         """``bootstrap=False`` is for a caller that already saw the table and
@@ -267,15 +275,15 @@ class SystemEventEmitter:
                                  {"lock": "system-events-id-order"})
                 existing = conn.execute(select(_system_events.c.id).where(
                     _system_events.c.event_key == event_key)).scalar_one_or_none()
-                if existing is not None:
-                    return int(existing)
-                result = conn.execute(insert(_system_events).values(
-                    event_key=event_key, kind=kind, source=source, user_id=user_id,
-                    visibility=visibility, bot_id=bot_id, actor_type=actor_type,
-                    actor_id=actor_id, subject_type=subject_type, subject_id=subject_id,
-                    tone=tone, summary=summary, payload=payload or {},
-                ).returning(_system_events.c.id))
-                return int(result.scalar_one())
+                if existing is None:
+                    existing = conn.execute(insert(_system_events).values(
+                        event_key=event_key, kind=kind, source=source, user_id=user_id,
+                        visibility=visibility, bot_id=bot_id, actor_type=actor_type,
+                        actor_id=actor_id, subject_type=subject_type, subject_id=subject_id,
+                        tone=tone, summary=summary, payload=payload or {},
+                    ).returning(_system_events.c.id)).scalar_one()
+            SystemEventEmitter.failed_appends_at_last_success = SystemEventEmitter.failed_appends
+            return int(existing)
         except Exception:  # noqa: BLE001 - domain CAS must not be rolled back by projection
             type(self).failed_appends += 1
             logger.exception("system event append failed; domain transition continues (key=%s)", event_key)
