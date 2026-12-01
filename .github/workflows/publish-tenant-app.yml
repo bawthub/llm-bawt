@@ -116,6 +116,9 @@ jobs:
       # Sigstore attestation of a public-* index (TASK-2676).
       id-token: write
       attestations: write
+      # Lets attest-build-provenance v4 record the pushed attestation's
+      # registry storage (TASK-2589).
+      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:

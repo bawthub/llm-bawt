@@ -80,7 +80,9 @@ def test_public_images_go_to_public_packages_and_are_signed():
     assert push["with"]["tags"].startswith("${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}:")
     for job in (build, publish):
         assert "self-hosted" not in str(job["runs-on"]) and "vars." not in str(job["runs-on"])
-    assert publish["permissions"] == {"packages": "write", "id-token": "write", "attestations": "write"}
+    assert publish["permissions"] == {
+        "packages": "write", "id-token": "write", "attestations": "write", "artifact-metadata": "write",
+    }
     combine = next(s for s in publish["steps"] if s.get("id") == "combine")
     assert combine["env"]["IMAGE"] == "${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}"
     sign = next(s for s in publish["steps"] if s.get("name") == "Sign the public index")
