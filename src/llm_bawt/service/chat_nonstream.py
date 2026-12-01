@@ -211,7 +211,8 @@ class ChatNonStreamMixin:
         )
         if admission_lease is not None and admission_lease.assistant_message_id:
             assistant_message_id = admission_lease.assistant_message_id
-        terminal_scope.admitted(
+        await asyncio.to_thread(
+            terminal_scope.admitted,
             admission_lease, turn_id=turn_log_id, cancel_event=cancel_event,
             is_agent=is_agent_backend,
             on_close=lambda: self._end_generation(cancel_event, done_event, bot_id),

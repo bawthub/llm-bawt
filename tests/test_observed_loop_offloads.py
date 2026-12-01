@@ -116,3 +116,15 @@ def test_startup_warms_openapi_in_worker_before_other_initialization(monkeypatch
         assert original() is app.openapi_schema
 
     asyncio.run(_while_blocked(start))
+
+
+def test_new_session_outbox_drain_keeps_loop_runnable():
+    from llm_bawt.service.session_lifecycle.outbox import NewSessionOutbox
+
+    async def start(blocking):
+        outbox = NewSessionOutbox.__new__(NewSessionOutbox)
+        outbox.engine = object()
+        outbox._pending = blocking
+        assert await outbox.drain(object()) == 0
+
+    asyncio.run(_while_blocked(start, complete=lambda: []))

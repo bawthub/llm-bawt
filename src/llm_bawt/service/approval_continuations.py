@@ -378,28 +378,35 @@ async def dispatch_mcp_result_continuation(
         if renewal in done:
             await renewal
         await driver
-        store.mark_continuation_delivered(row.id, claim_token=token)
+        await asyncio.to_thread(store.mark_continuation_delivered, row.id, claim_token=token)
     except asyncio.CancelledError:
         raise
     except TargetBusy as busy:
         # Not an attempt: the target is executing (or reserved/ambiguous).
         # Nothing was started; save_turn already dropped its own reservation.
-        _release_unstarted(turn_store, identity["inter_bot_turn_id"], admission_claim)
+        await asyncio.to_thread(
+            _release_unstarted, turn_store, identity["inter_bot_turn_id"], admission_claim,
+        )
         # TASK-1357: also offer the result to the running turn. Delivered only
         # once that steer starts (checked on the next pass); else idle as before.
         request_steer(service, row, prompt)
         delay = _admission_wait_delay(row)
         if delay >= ADMISSION_WAIT_WARN_S:
             log.warning("Approval continuation id=%s still waiting for idle target: %s", row.id, busy)
-        store.defer_continuation_claim(
+        await asyncio.to_thread(
+            store.defer_continuation_claim,
             row.id, claim_token=token, reason=f"waiting for idle target: {busy}",
             delay_seconds=delay,
         )
     except Exception as error:
         if not isinstance(error, ContinuationLeaseLost):
             # The heartbeat already proved this worker lost authority.
-            _release_unstarted(turn_store, identity["inter_bot_turn_id"], admission_claim)
-        store.mark_continuation_failed(row.id, error=str(error), claim_token=token)
+            await asyncio.to_thread(
+                _release_unstarted, turn_store, identity["inter_bot_turn_id"], admission_claim,
+            )
+        await asyncio.to_thread(
+            store.mark_continuation_failed, row.id, error=str(error), claim_token=token,
+        )
         raise
     finally:
         for task in (renewal, driver):

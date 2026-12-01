@@ -1,6 +1,7 @@
 """Transactional reset event outbox; Redis fanout is never completion evidence."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -55,19 +56,11 @@ class NewSessionOutbox:
         """Publish pending events; stale successors never switch the UI back."""
         if self.engine is None or subscriber is None:
             return 0
-        with self.engine.connect() as conn:
-            rows = conn.execute(text("""
-                SELECT delivery_id, bot_id, user_id, new_session_id, payload_json
-                FROM new_session_event_outbox WHERE published_at IS NULL
-                ORDER BY created_at, delivery_id LIMIT :limit
-            """), {"limit": limit}).mappings().all()
+        rows = await asyncio.to_thread(self._pending, limit)
         sent = 0
         for row in rows:
             try:
-                with self.engine.connect() as conn:
-                    current = conn.execute(text("""
-                        SELECT last_session_id FROM bot_profiles WHERE slug=:bot
-                    """), {"bot": row["bot_id"]}).scalar_one_or_none()
+                current = await asyncio.to_thread(self._current_session, row["bot_id"])
                 if current == row["new_session_id"]:
                     stream_id = await subscriber.publish_tool_event(
                         row["bot_id"], row["user_id"], row["payload_json"],
@@ -76,14 +69,32 @@ class NewSessionOutbox:
                         raise RuntimeError("new-session event publication was not acknowledged")
                 # A newer accepted session supersedes this event; the receipt
                 # remains visible in history but a late event cannot rewind UI.
-                with self.engine.begin() as conn:
-                    conn.execute(text("""
-                        UPDATE new_session_event_outbox SET published_at=now()
-                        WHERE delivery_id=:id AND published_at IS NULL
-                    """), {"id": row["delivery_id"]})
+                await asyncio.to_thread(self._mark_published, row["delivery_id"])
                 sent += 1
             except Exception:
                 log.warning("new-session event publication deferred for %s", row["delivery_id"],
                             exc_info=True)
                 break
         return sent
+
+    # Sync DB steps run in a worker thread so drain never blocks the loop.
+    def _pending(self, limit: int) -> list:
+        with self.engine.connect() as conn:
+            return conn.execute(text("""
+                SELECT delivery_id, bot_id, user_id, new_session_id, payload_json
+                FROM new_session_event_outbox WHERE published_at IS NULL
+                ORDER BY created_at, delivery_id LIMIT :limit
+            """), {"limit": limit}).mappings().all()
+
+    def _current_session(self, bot_id: str):
+        with self.engine.connect() as conn:
+            return conn.execute(text("""
+                SELECT last_session_id FROM bot_profiles WHERE slug=:bot
+            """), {"bot": bot_id}).scalar_one_or_none()
+
+    def _mark_published(self, delivery_id: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                UPDATE new_session_event_outbox SET published_at=now()
+                WHERE delivery_id=:id AND published_at IS NULL
+            """), {"id": delivery_id})
