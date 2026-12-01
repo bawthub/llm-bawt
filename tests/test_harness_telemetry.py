@@ -1,8 +1,6 @@
 """Vendor harness telemetry is off by default on every turn (TASK-2683)."""
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from agent_bridge.harness_telemetry import (
@@ -16,6 +14,7 @@ from agent_bridge.harness_telemetry import (
 from claude_code_bridge.native_auth import LegacyNativeRoute
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from codex_bridge import app_server, exec_patch
+from llm_bawt.service.providers import claude_sub
 
 
 @pytest.fixture(autouse=True)
@@ -134,3 +133,32 @@ async def test_codex_exec_gets_telemetry_off(monkeypatch):
     pairs = [argv[i + 1] for i, part in enumerate(argv) if part == "--config"]
     assert pairs[:2] == list(CODEX_TELEMETRY_OFF_OVERRIDES)
     assert "skills.bundled.enabled=false" in pairs
+
+
+class _Execd(BaseException):
+    """Escapes the login child's ``except Exception`` like a real exec would."""
+
+
+def test_claude_sign_in_cli_runs_with_telemetry_off(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_execv(binary, argv):
+        seen["env"] = dict(claude_sub.os.environ)
+        seen["argv"] = argv
+        raise _Execd
+
+    monkeypatch.setattr(claude_sub.os, "environ", {"HOME": str(tmp_path)})
+    monkeypatch.setattr(claude_sub.os, "execv", fake_execv)
+    monkeypatch.setattr(claude_sub.os, "_exit", lambda code: pytest.fail(f"child exited {code}"))
+    monkeypatch.setattr(claude_sub.pty, "fork", lambda: (0, -1))  # run the child branch
+    monkeypatch.setattr(claude_sub, "_reap", lambda: None)
+    monkeypatch.setattr(claude_sub, "_claude_binary", lambda: "/bin/claude-fixture")
+    adapter = claude_sub.ClaudeSubAdapter.__new__(claude_sub.ClaudeSubAdapter)
+    monkeypatch.setattr(adapter, "_login_config_dir", lambda: tmp_path / "login")
+
+    with pytest.raises(_Execd):
+        adapter.start_cli_login()
+
+    assert seen["argv"] == ["/bin/claude-fixture", "setup-token"]
+    assert seen["env"]["DISABLE_TELEMETRY"] == "1"
+    assert seen["env"]["DISABLE_ERROR_REPORTING"] == "1"

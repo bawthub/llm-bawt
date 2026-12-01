@@ -47,6 +47,8 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+from agent_bridge.harness_telemetry import claude_telemetry_env
+
 from ...utils.config import Config
 from .base import (
     AUTH_CLI_OAUTH,
@@ -214,6 +216,8 @@ class ClaudeSubAdapter(ProviderAdapter):
                 # Force the interactive login flow — ignore any inherited creds.
                 for var in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
                     os.environ.pop(var, None)
+                # TASK-2683: the sign-in CLI is a harness run too.
+                os.environ.update(claude_telemetry_env())
                 os.execv(binary, [binary, *self._cli_args()])
             except Exception:  # noqa: BLE001
                 os._exit(127)
