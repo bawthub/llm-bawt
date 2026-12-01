@@ -57,6 +57,7 @@ def stop_provenance(raw: object) -> dict | None:
         "pointer_type": pointer_type if pointer_type in _PROVENANCE_POINTERS else None,
         "chat_open_ms": ms(raw.get("chat_open_ms")),
         "visible_ms": ms(raw.get("visible_ms")),
+        "resumed_ms": ms(raw.get("resumed_ms")),
     }
     return clean
 

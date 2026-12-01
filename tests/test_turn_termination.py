@@ -353,7 +353,7 @@ def test_stop_provenance_is_recorded_and_survives_the_settle(store, monkeypatch)
     reply = AbortReply.build(backend="claude-code", boot_id="b", request_id="req-original",
                              state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=AsyncMock(return_value=reply)))
-    provenance = {"input": "pointer", "pointer_type": "touch", "chat_open_ms": 1700, "visible_ms": 900}
+    provenance = {"input": "pointer", "pointer_type": "touch", "chat_open_ms": 1700, "visible_ms": 900, "resumed_ms": 400}
     service = SimpleNamespace(_turn_log_store=store, config=None)
     asyncio.run(abort_turn(service, store.get_turn("turn"), source="chat_stop", peer="proxy", provenance=provenance))
     audit = json.loads(store.get_turn("turn").request_json)["abort_request"]
@@ -369,10 +369,10 @@ def test_a_stop_without_provenance_keeps_its_old_audit_shape(store):
 @pytest.mark.parametrize(("raw", "expected"), [
     (None, None),
     ("touch", None),
-    ({"input": "keyboard", "chat_open_ms": 250.7}, {"input": "keyboard", "pointer_type": None, "chat_open_ms": 250, "visible_ms": None}),
+    ({"input": "keyboard", "chat_open_ms": 250.7}, {"input": "keyboard", "pointer_type": None, "chat_open_ms": 250, "visible_ms": None, "resumed_ms": None}),
     ({"input": "voice", "pointer_type": "laser", "chat_open_ms": -5, "visible_ms": True, "extra": "x"},
-     {"input": "unknown", "pointer_type": None, "chat_open_ms": None, "visible_ms": None}),
-    ({"input": "pointer", "pointer_type": "pen", "visible_ms": 10**15}, {"input": "pointer", "pointer_type": "pen", "chat_open_ms": None, "visible_ms": None}),
+     {"input": "unknown", "pointer_type": None, "chat_open_ms": None, "visible_ms": None, "resumed_ms": None}),
+    ({"input": "pointer", "pointer_type": "pen", "visible_ms": 10**15, "resumed_ms": 30}, {"input": "pointer", "pointer_type": "pen", "chat_open_ms": None, "visible_ms": None, "resumed_ms": 30}),
 ])
 def test_stop_provenance_keeps_only_known_values(raw, expected):
     from llm_bawt.service.turn_abort import stop_provenance
