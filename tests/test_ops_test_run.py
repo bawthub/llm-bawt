@@ -355,3 +355,50 @@ def test_service_reuses_only_a_succeeded_run_of_same_args_and_version():
     assert out[test_run.REUSE_KEY]["job_id"] == "match" and seen["state"] == "succeeded"
     newer = {**snap, "operation": {"version": 3}}
     assert OpsService._test_run_reuse(svc, "sample.test-run", newer) is newer
+
+
+def test_fence_blocks_new_mutations_and_settles_in_flight_calls():
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow:
+        def request(self, method, path, body=None):
+            if path.startswith("/containers/create"):
+                entered.set()
+                release.wait(5)
+                return {"Id": "late"}
+            return []
+
+    fenced = test_run.FencedApi(Slow())
+    out = {}
+    worker = threading.Thread(target=lambda: out.setdefault("id", fenced.request(
+        "POST", "/containers/create?name=x", body={})["Id"]))
+    worker.start()
+    assert entered.wait(5)
+    fenced.stop()
+    with pytest.raises(test_run.Stopped):
+        fenced.request("POST", "/containers/create?name=y", body={})
+    assert fenced.settle(timeout=0.05) is False  # the parked create is still in flight
+    release.set()
+    assert fenced.settle(timeout=5) is True
+    worker.join(5)
+    assert out["id"] == "late"
+    assert fenced.request("GET", "/containers/json") == []  # reads still pass
+
+
+def test_cleanup_sweeps_a_labelled_container_that_was_never_recorded():
+    class Api:
+        def __init__(self):
+            self.live = {"stray"}
+
+        def request(self, method, path, body=None):
+            if method == "GET" and path.startswith("/containers/json"):
+                return [{"Id": c} for c in sorted(self.live)]
+            if method == "DELETE" and path.startswith("/containers/"):
+                self.live.discard(path.split("/")[2].split("?")[0])
+            return None
+
+    api = Api()
+    assert test_run._cleanup(api, "job-1", [], [], None) == []
+    assert api.live == set()

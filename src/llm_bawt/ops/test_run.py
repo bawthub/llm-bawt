@@ -286,20 +286,87 @@ def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=ti
     raise RuntimeError("throwaway postgres was not ready in time")
 
 
+class Stopped(RuntimeError):
+    """The job is being torn down: no new Docker object may be created or started."""
+
+
+#: Bound on waiting for in-flight Docker calls to settle before the final sweep.
+SETTLE_SECONDS = 30.0
+
+
+class FencedApi:
+    """Docker API wrapper shared by the job threads. After ``stop()`` every new
+    mutating call raises ``Stopped`` before reaching the daemon, and ``settle()``
+    waits (bounded) for calls already in flight, so the final sweep runs after
+    the last create/start any thread could make."""
+
+    def __init__(self, api):
+        import threading
+
+        self._api = api
+        self._cond = threading.Condition()
+        self._stopped = False
+        self._inflight = 0
+
+    def __getattr__(self, name):
+        return getattr(self._api, name)
+
+    def _enter(self):
+        with self._cond:
+            if self._stopped:
+                raise Stopped("test_run is stopping")
+            self._inflight += 1
+
+    def _leave(self):
+        with self._cond:
+            self._inflight -= 1
+            self._cond.notify_all()
+
+    def request(self, method, path, *args, **kwargs):
+        if method == "GET":
+            return self._api.request(method, path, *args, **kwargs)
+        self._enter()
+        try:
+            return self._api.request(method, path, *args, **kwargs)
+        finally:
+            self._leave()
+
+    def attach_stream(self, *args, **kwargs):
+        self._enter()
+        try:
+            return self._api.attach_stream(*args, **kwargs)
+        finally:
+            self._leave()
+
+    def stop(self):
+        with self._cond:
+            self._stopped = True
+
+    def settle(self, timeout: float = SETTLE_SECONDS) -> bool:
+        with self._cond:
+            return self._cond.wait_for(lambda: self._inflight == 0, timeout=timeout)
+
+
 def _cleanup(api, job_id: str, created: list, volumes: list, network: str | None) -> list:
-    """Force-remove (SIGKILL) every container this job made, then confirm by
-    label that none is left, so no test process outlives the receipt. Returns
-    what could not be removed; empty means verified clean."""
+    """Force-remove (SIGKILL) every container this job made, by recorded ID and
+    by job label (a create that landed but wasn't recorded is still swept), then
+    confirm by label that none is left, so no test process outlives the receipt.
+    Returns what could not be removed; empty means verified clean."""
     leftover = []
-    for cid in reversed(created):
+    label_filter = urlencode({"all": "1", "filters": json.dumps(
+        {"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})
+    try:
+        labelled = [row["Id"] for row in api.request("GET", "/containers/json?" + label_filter) or []]
+    except (OSError, RuntimeError):
+        labelled = []
+    for cid in [*reversed(created), *(c for c in labelled if c not in created)]:
         try:
             api.request("DELETE", f"/containers/{quote(cid, safe='')}?force=1&v=1")
         except (OSError, RuntimeError) as exc:
             if "404" not in str(exc):
                 leftover.append(cid)
     try:
-        live = api.request("GET", "/containers/json?" + urlencode(
-            {"all": "1", "filters": json.dumps({"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})) or []
+        live = api.request("GET", "/containers/json?" + label_filter) or []
         leftover += [row["Id"] for row in live if row["Id"] not in leftover]
     except (OSError, RuntimeError):
         leftover.append("container-list-unavailable")
@@ -329,8 +396,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus) -> dict:
     started = time.monotonic()
     url = None
     job_volume = f"{n['volume']}-{job['name']}"
+    volumes.append(job_volume)  # recorded first: a create that lands is always swept
     api.request("POST", "/volumes/create", body={"Name": job_volume, "Labels": _labels(job_id, "volume")})
-    volumes.append(job_volume)
     if job.get("postgres"):
         password = secrets.token_hex(16)
         pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
@@ -355,6 +422,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     import os
     import threading
 
+    raw_api = api
+    api = FencedApi(raw_api)
     spec = validate_spec(snapshot["spec"])
     args = validate_args(spec, snapshot.get("resolved_args") or {})
     commit, suite = args["commit"], args["suite"]
@@ -420,7 +489,13 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         result.setdefault("verdict", "INTERRUPTED")
         raise
     finally:
-        leftover = _cleanup(api, job_id, created, volumes, network_made)
+        # Fence first: no job thread may create or start anything after this,
+        # and calls already in flight settle before the sweep.
+        api.stop()
+        settled = api.settle()
+        leftover = _cleanup(raw_api, job_id, created, volumes, network_made or n["network"])
+        if not settled:
+            leftover.append("docker-calls-unsettled")
         result["cleanup_verified"] = not leftover
         if leftover:
             receipt["test_run_cleanup"] = {"removed": False, "leftover": leftover}
