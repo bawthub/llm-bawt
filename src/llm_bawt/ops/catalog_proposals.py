@@ -21,9 +21,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
-from sqlalchemy import Column, DateTime, Text, update
+from sqlalchemy import Column, DateTime, Text, text, update
 from sqlmodel import Field, Session, SQLModel, select
 
+from ..service.commit_wake import notify_in_transaction
 from ..utils.schema import SchemaBootstrapGuard
 from .store import _OP_WRITABLE
 
@@ -56,6 +57,10 @@ class OpsCatalogProposal(SQLModel, table=True):
     result_version: int | None = None
     created_at: datetime = Field(default_factory=_utcnow,
                                  sa_column=Column(DateTime(timezone=True), nullable=False))
+    # TASK-2719: the proposing turn ties the batch to its card (the chain
+    # check's next event while pending); the decision wake stamps its delivery.
+    proposer_turn_id: str | None = None
+    wake_delivery_id: str | None = None
 
 
 class ProposalError(ValueError):
@@ -63,12 +68,17 @@ class ProposalError(ValueError):
 
 
 _guard = SchemaBootstrapGuard()
+_ADDED_COLUMNS = ("proposer_turn_id", "wake_delivery_id")
 
 
 def ensure_schema(engine) -> None:
     def create(conn):
         SQLModel.metadata.create_all(conn, tables=[OpsCatalogProposal.__table__])
-    _guard.run(engine, "ops-catalog-proposals-v1", create)
+        # SQLite (tests) gets every column from create_all above.
+        if conn.dialect.name == "postgresql":
+            for column in _ADDED_COLUMNS:
+                conn.execute(text(f"ALTER TABLE ops_catalog_proposals ADD COLUMN IF NOT EXISTS {column} VARCHAR"))
+    _guard.run(engine, "ops-catalog-proposals-v2", create)
 
 
 def _norm(field: str, value: Any) -> Any:
@@ -79,7 +89,8 @@ def _norm(field: str, value: Any) -> Any:
     return value
 
 
-def propose(store, *, items: Sequence[Mapping[str, Any]], reason: str, proposed_by: str) -> dict[str, Any]:
+def propose(store, *, items: Sequence[Mapping[str, Any]], reason: str, proposed_by: str,
+            proposer_turn_id: str | None = None) -> dict[str, Any]:
     """Record one pending batch. Each item: ``slug``, ``expect_version`` and
     ``changes`` (field -> new value). Refuses unknown fields, no-op changes,
     a moved base version and anything the catalog would reject on save."""
@@ -120,7 +131,7 @@ def propose(store, *, items: Sequence[Mapping[str, Any]], reason: str, proposed_
         rows.append(OpsCatalogProposal(
             batch_id=batch_id, position=position, operation_slug=slug, base_version=version,
             before_json=json.dumps({k: before[k] for k in after}), after_json=json.dumps(after),
-            reason=reason, proposed_by=proposed_by))
+            reason=reason, proposed_by=proposed_by, proposer_turn_id=proposer_turn_id))
     with Session(store.engine) as session:
         session.add_all(rows)
         _emit(store, session, batch_id, PENDING, proposed_by, len(rows), reason)
@@ -257,6 +268,8 @@ def decide(store, *, batch_id: str, decided_by: str, approve: bool) -> dict[str,
                             .execution_options(synchronize_session=False))
         applied = {i.operation_slug: versions[i.id] for i in items if i.id in versions}
         _emit(store, session, batch_id, outcome, decided_by, count, reason)
+        # TASK-2719: the ops receipt loop wakes the proposer right after commit.
+        notify_in_transaction(session.connection())
         session.commit()
     out: dict[str, Any] = {"batch_id": batch_id, "status": outcome}
     if outcome == STALE:

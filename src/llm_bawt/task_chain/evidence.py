@@ -60,6 +60,14 @@ _PENDING_APPROVALS = text("""
     WHERE status = 'pending'
 """)
 
+# TASK-2719: an ops catalog edit batch waiting on a person. Its decision wakes
+# the proposer on the proposing turn's card. A database without the table
+# (or the column, before the ops bootstrap adds it) has none pending.
+_PENDING_CATALOG = text("""
+    SELECT DISTINCT batch_id, proposed_by, proposer_turn_id FROM ops_catalog_proposals
+    WHERE status = 'pending' AND proposer_turn_id IS NOT NULL
+""")
+
 _HOLDS = text("""
     SELECT task_ref, source, ref, expires_at FROM task_chain_holds
     WHERE released_at IS NULL AND expires_at > now()
@@ -68,6 +76,13 @@ _HOLDS = text("""
 
 def _when(value) -> str:
     return value.strftime("%Y-%m-%d %H:%M UTC") if value is not None else "now"
+
+
+def _pending_catalog(conn) -> list:
+    exists = conn.execute(text(
+        "SELECT 1 FROM information_schema.columns"
+        " WHERE table_name = 'ops_catalog_proposals' AND column_name = 'proposer_turn_id'")).first()
+    return conn.execute(_PENDING_CATALOG).mappings().all() if exists else []
 
 
 def gather(conn) -> Evidence:
@@ -102,6 +117,12 @@ def gather(conn) -> Evidence:
     for turn in resolve_turn_tasks(conn, turn_ids=list(approvals)) if approvals else []:
         row = approvals[turn.turn_id]
         evidence.add_card(turn.task_ref, f"{row['bot_id']}'s {row['tool_name']} call is waiting on approval")
+
+    batches = {row["proposer_turn_id"]: row for row in _pending_catalog(conn)}
+    for turn in resolve_turn_tasks(conn, turn_ids=list(batches)) if batches else []:
+        row = batches[turn.turn_id]
+        evidence.add_card(turn.task_ref, f"{row['proposed_by']}'s ops catalog edit {row['batch_id'][:8]}"
+                                         " is waiting on a person's decision")
 
     for row in conn.execute(_HOLDS).mappings():
         evidence.add_card(row["task_ref"], f"{row['source']} {row['ref']} (held until {_when(row['expires_at'])})")

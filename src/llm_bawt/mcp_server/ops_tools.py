@@ -318,11 +318,11 @@ def _catalog_read(slug: str) -> dict:
             "fields": {k: getattr(row, k) for k in sorted(EDITABLE)}}
 
 
-def _catalog_propose(items: list, reason: str, bot_id: str) -> dict:
+def _catalog_propose(items: list, reason: str, bot_id: str, turn_id: str | None) -> dict:
     from ..ops import catalog_proposals
 
     return catalog_proposals.propose(_get_ops_service().store, items=items, reason=reason,
-                                     proposed_by=bot_id)
+                                     proposed_by=bot_id, proposer_turn_id=turn_id)
 
 
 @mcp.tool(name="ops_catalog_edit")
@@ -351,8 +351,10 @@ async def ops_catalog_edit(
         if not slug:
             raise ValueError("read needs slug")
         return await asyncio.to_thread(_catalog_read, slug)
-    result = await asyncio.to_thread(_catalog_propose, items or [], reason or "", turn.bot_id)
-    result["next"] = "The user approves in Approvals; you are not notified. Do not apply it yourself."
+    result = await asyncio.to_thread(_catalog_propose, items or [], reason or "", turn.bot_id,
+                                     turn.turn_id or None)
+    result["next"] = ("The user approves in Approvals; the decision wakes you on this card. "
+                      "Do not apply it yourself.")
     return result
 
 

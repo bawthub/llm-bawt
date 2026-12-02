@@ -282,3 +282,29 @@ def test_a_release_event_wakes_each_card_waiting_on_releases_once(chain):
     chain.sql("INSERT INTO task_chain_events (id, kind) VALUES (:id, 'restart')", id=restart)
     result = chain.checker.run_pass()
     assert {"event": restart, "woken": []} in result["events"]
+
+
+def test_a_pending_catalog_edit_chains_its_card_until_decided(chain):
+    """TASK-2719: an ops catalog batch waiting on a person is the proposing card's next event."""
+    from llm_bawt.ops import catalog_proposals
+
+    catalog_proposals.ensure_schema(chain.engine)
+    chain.card()
+    turn = f"turn-cat-{uuid.uuid4().hex}"
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status,"
+              " user_prompt, response_text, task_ref) VALUES (:id, now() - interval '5 minutes', now(),"
+              " '/test', true, :b, 'operator', 'completed', '', '', :r)", id=turn, b=chain.owner, r=chain.short)
+    batch = uuid.uuid4().hex
+    chain.sql("INSERT INTO ops_catalog_proposals (id, batch_id, position, operation_slug, base_version,"
+              " before_json, after_json, reason, status, proposed_by, created_at, proposer_turn_id)"
+              " VALUES (:id, :batch, 0, 'test.op', 1, '{}', '{}', 'r', 'pending', :b, now(), :t)",
+              id=uuid.uuid4().hex, batch=batch, b=chain.owner, t=turn)
+    try:
+        chain.turn_end()
+        assert chain.checker.run_pass()["judged"] == {chain.short: "chained"}
+        chain.sql("UPDATE ops_catalog_proposals SET status = 'approved', decided_at = now()"
+                  " WHERE batch_id = :batch", batch=batch)
+        chain.turn_end()
+        assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
+    finally:
+        chain.sql("DELETE FROM ops_catalog_proposals WHERE batch_id = :batch", batch=batch)

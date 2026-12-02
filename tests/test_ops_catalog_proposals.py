@@ -126,3 +126,63 @@ def test_edit_after_proposal_but_before_lock_is_stale_not_partial(store, monkeyp
     assert out["status"] == "stale" and out["moved"] == ["test.two"]
     monkeypatch.setattr(store, "_lock_operation", real)
     assert store.get_operation_by_slug("test.one").version == 1
+
+
+# -- TASK-2719: a decision wakes the proposer -------------------------------------------
+
+class _Deliveries:
+    def __init__(self):
+        self.rows = {}
+
+    def enqueue(self, **kw):
+        key = kw["idempotency_key"]
+        duplicate = key in self.rows
+        if not duplicate:
+            self.rows[key] = type("Record", (), {"id": f"d{len(self.rows) + 1}", "kw": kw})()
+        return self.rows[key], duplicate
+
+
+def _sender(store, monkeypatch, tasks=None):
+    from llm_bawt.ops import catalog_decision_wake as wake
+
+    turn = type("TurnTask", (), {"turn_id": "turn-1", "task_ref": "TASK-9"})
+    monkeypatch.setattr(wake, "resolve_turn_tasks",
+                        lambda conn, turn_ids: [turn] if tasks is None and turn_ids == ["turn-1"] else [])
+    deliveries, announced = _Deliveries(), []
+    sender = wake.CatalogDecisionSender(store.engine, deliveries,
+                                        on_enqueued=lambda record, dup: announced.append((record.id, dup)))
+    return sender, deliveries, announced
+
+
+@pytest.mark.parametrize("approve,status", [(True, "approved"), (False, "rejected")])
+def test_decision_wakes_proposer_once_on_its_card(store, monkeypatch, approve, status):
+    batch = cp.propose(store, items=[_edit("test.one")], reason="rename repo",
+                       proposed_by="vex", proposer_turn_id="turn-1")["batch_id"]
+    sender, deliveries, announced = _sender(store, monkeypatch)
+    assert sender.deliver_due() == []  # pending: nobody to wake yet
+    cp.decide(store, batch_id=batch, decided_by="person", approve=approve)
+    assert sender.deliver_due() == [batch]
+    (record,) = deliveries.rows.values()
+    kw = record.kw
+    assert kw["target_bot_id"] == "vex" and kw["task_id"] == "TASK-9"
+    assert kw["idempotency_key"] == f"ops-catalog-decision:{batch}" and kw["on_gate"] == "hold"
+    facts = json.loads(kw["message"].split("\n", 1)[1])
+    assert facts["decision"] == status and facts["decided_by"] == "person"
+    assert facts["operations"] == [{"slug": "test.one", "result_version": 2 if approve else None}]
+    # Replay: the stamped batch is never sent again, and a crash before the
+    # stamp re-reads the same delivery instead of sending a second.
+    assert sender.deliver_due() == [] and announced == [("d1", False)]
+    assert sender.deliver(batch) == "d1" and len(deliveries.rows) == 1
+
+
+def test_old_decisions_and_unlinked_proposals_are_handled(store, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    batch = cp.propose(store, items=[_edit("test.one")], reason="r", proposed_by="vex")["batch_id"]
+    cp.decide(store, batch_id=batch, decided_by="person", approve=False)
+    sender, deliveries, _ = _sender(store, monkeypatch, tasks=[])
+    # Decided long before this sender ran: not replayed.
+    assert sender.deliver_due(now=datetime.now(timezone.utc) + timedelta(hours=2)) == []
+    # No proposing turn: still woken, just without a card.
+    assert sender.deliver_due() == [batch]
+    assert next(iter(deliveries.rows.values())).kw["task_id"] is None

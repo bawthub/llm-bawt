@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from ..ops.catalog_decision_wake import CatalogDecisionSender
 from ..ops.receipt_callback import QuiesceReceiptSender
 from ..ops.resume_sender import COORDINATOR_CAPABILITY_SETTING, QuiesceResumeSender
 from .dependencies import get_ops_service, get_runtime_settings_store
@@ -70,7 +71,7 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
     """
     from .commit_wake import backstop, subscribe, wait_for_wake
 
-    sender = resumes = None
+    sender = resumes = decisions = None
     wake = subscribe(service)
     interval = backstop(service, idle_seconds)
     while True:
@@ -82,6 +83,10 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
             await asyncio.to_thread(sender.deliver_due)
             resumes = resumes or build_resume_sender(service, sender)
             await asyncio.to_thread(resumes.deliver_due)
+            # TASK-2719: a decided catalog edit wakes the bot that proposed it.
+            decisions = decisions or CatalogDecisionSender(
+                sender.engine, sender.deliveries, on_enqueued=sender.on_enqueued)
+            await asyncio.to_thread(decisions.deliver_due)
         except asyncio.CancelledError:
             raise
         except Exception:
