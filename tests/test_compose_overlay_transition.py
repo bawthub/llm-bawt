@@ -1,4 +1,4 @@
-"""TASK-2590: the app reconcile adopts and detaches the reader broker overlay.
+"""The app reconcile adopts and detaches a deployment Compose overlay.
 
 The app's file list comes from its own Compose label, never from ``.env``.
 Forward: an overlay binding with ``adopt_files`` = the four-file baseline.
@@ -13,8 +13,8 @@ from llm_bawt.ops.app_config_reconcile import approval_text, validate_label_comp
 from llm_bawt.ops.compose_render import ComposeError, compose_source, overlay_files_valid
 
 PROJECT = "/srv/dev/llm-bawt"
-ROOT = "/srv/dev/deployment/llm-bawt/reader-broker"
-OVERLAY = f"{ROOT}/reader-broker.yml"
+ROOT = "/srv/dev/deployment/llm-bawt/example-overlay"
+OVERLAY = f"{ROOT}/example-overlay.yml"
 BASELINE = [f"{PROJECT}/{n}" for n in ("docker-compose.yml", "docker-compose.dev.yml",
                                          "docker-compose.gpu.yml", "docker-compose.ops.yml")]
 ENABLED = [*BASELINE, OVERLAY]
@@ -28,7 +28,7 @@ def _spec(**config):
     return spec
 
 
-FORWARD = dict(overlay_root=ROOT, overlay_files=["reader-broker.yml"], adopt_files=BASELINE)
+FORWARD = dict(overlay_root=ROOT, overlay_files=["example-overlay.yml"], adopt_files=BASELINE)
 INVERSE = dict(adopt_files=ENABLED)
 
 

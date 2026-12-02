@@ -211,7 +211,7 @@ def _load_db_bot_profiles() -> dict[str, dict[str, Any]]:
 
 
 def _profile_entry(row, tags: list[str] | None) -> dict[str, Any]:
-    """One registry entry for a bot_profiles row (shared by the registry and the named reader)."""
+    """One registry entry for a bot_profiles row."""
     entry: dict[str, Any] = {
         "name": row.name,
         "description": row.description,
@@ -265,61 +265,6 @@ def _load_bot_tags(engine) -> dict[str, list[str]] | None:
     except Exception as e:
         logger.warning("Could not load bot tags; bots report them unavailable: %s", e)
         return None
-
-
-class _ReadOnlyProfileReader:
-    """Slug-filtered profile read over the existing schema.
-
-    Unlike BotProfileStore it never bootstraps (no DDL, column migration or the
-    fleet-wide tag migration); a schema that is not ready refuses instead.
-    """
-
-    def __init__(self, engine):
-        self.engine = engine
-
-    @classmethod
-    def open(cls, config):
-        from llm_bawt.utils.config import has_database_credentials
-        from llm_bawt.utils.db import get_shared_engine
-        if not has_database_credentials(config):
-            raise BotRegistryUnavailable("strict reader needs a configured database")
-        engine = get_shared_engine(config)
-        if engine is None:
-            raise BotRegistryUnavailable("bot profiles DB engine unavailable")
-        from sqlalchemy import inspect
-        names = set(inspect(engine).get_table_names())
-        if not {"bot_profiles", "bot_profile_tags"} <= names:
-            raise BotRegistryUnavailable("bot profile schema not bootstrapped; strict reader refuses")
-        return cls(engine)
-
-    def get(self, slug: str):
-        from sqlmodel import Session, select
-        from llm_bawt.runtime_settings import BotProfile
-        with Session(self.engine) as session:
-            return session.exec(select(BotProfile).where(BotProfile.slug == slug)).first()
-
-
-def load_named_bot(config, slug: str, *, profile_store=None, tag_store=None) -> Bot | None:
-    """Read exactly one bot by slug, bypassing the shared registry.
-
-    Strict callers use this so no other bot's profile or tags are read: one
-    slug-filtered profile row and that bot's own tag rows. It never consults,
-    fills or invalidates the registry cache and never falls back to a default
-    bot. Returns None when the profile is absent; read errors propagate.
-    """
-    normalized = (slug or "").strip().lower()
-    if not normalized:
-        return None
-    if profile_store is None:
-        profile_store = _ReadOnlyProfileReader.open(config)
-    row = profile_store.get(normalized)
-    if row is None or (row.slug or "").strip().lower() != normalized:
-        return None
-    if tag_store is None:
-        from llm_bawt.bot_tags.store import BotTagStore
-        tag_store = BotTagStore(profile_store.engine)
-    entry = _profile_entry(row, tag_store.tags_for(normalized))
-    return _bot_from_entry(normalized, entry, entry["bot_type"])
 
 
 def _bot_from_entry(slug: str, data: dict[str, Any], resolved_bot_type: str) -> Bot:

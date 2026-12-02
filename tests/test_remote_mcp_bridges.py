@@ -87,7 +87,7 @@ def test_send_request_parses_the_field():
     assert SendRequest.from_fields(FIELDS).remote_mcp == ()
 
 
-def _options(capability, remote, tools_disabled=False):
+def _options(capability, remote):
     bridge = SimpleNamespace(
         _mcp_servers={"bawthub": {"type": "http", "url": BAWTHUB}},
         _cwd="/tmp", _permission_mode="default", _add_dirs=[],
@@ -97,16 +97,15 @@ def _options(capability, remote, tools_disabled=False):
         bridge, model="test-model", system_prompt="p", disallowed_tools=[], resume_id=None,
         sdk_env={}, settings_path=None, bot_effort=None, bot_max_turns=None,
         can_use_tool_cb=None, pre_tool_use_cb=None, post_tool_use_cb=None, stderr=None,
-        task_turn_capability=capability, tools_disabled=tools_disabled, remote_mcp=remote,
+        task_turn_capability=capability, remote_mcp=remote,
     )
 
 
-def test_claude_options_add_granted_servers_only_with_capability_and_tools():
+def test_claude_options_add_granted_servers_only_with_capability():
     servers = _options("cap", ("alpha",)).mcp_servers
     assert servers["alpha"]["url"] == "http://app.test:8001/remote-mcp/alpha/mcp"
     assert servers["alpha"]["headers"] == {rm.TURN_HEADER: "cap"}
     assert "alpha" not in _options(None, ("alpha",)).mcp_servers
-    assert _options("cap", ("alpha",), tools_disabled=True).mcp_servers == '{"mcpServers": {}}'
 
 
 def _publish(**kwargs) -> dict[str, Any]:

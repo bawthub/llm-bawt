@@ -312,10 +312,9 @@ class AgentBridgeBackend(AgentBackend):
         )
 
         # TASK-2610: slugs of the owner-added MCP servers granted to this bot.
-        # Only with a turn capability (the gateway's proof) and tools enabled.
+        # Only with a turn capability (the gateway's proof).
         remote_mcp: list[str] = []
-        if (str(config.get("task_turn_capability") or "").strip()
-                and config.get("tools_disabled") is not True):
+        if str(config.get("task_turn_capability") or "").strip():
             # stream_raw runs on a worker thread, so a direct DB read is fine here.
             remote_mcp = granted_remote_mcp(self._config, str(config.get("bot_id") or "").strip())
 
@@ -465,11 +464,7 @@ class AgentBridgeBackend(AgentBackend):
                                 str(config.get("task_turn_capability") or "").strip()
                                 or None
                             ),
-                            tools_disabled=config.get("tools_disabled") is True,
                             remote_mcp=remote_mcp,
-                            strict_run=(
-                                str(config.get("strict_run") or "").strip() or None
-                            ),
                             # TASK-1295: the resolved endpoint's access path
                             # picks the bridge credential. Passed through as-is
                             # (None only when the catalog supplied none).

@@ -127,11 +127,7 @@ def _run_steer_caps(service, turn) -> tuple[str, frozenset[str]]:
     The bot's current backend is read only for a row that never recorded one.
     """
     from ...steer_capabilities import turn_steer_caps
-    from ..strict_reader_execution import is_strict_request
 
-    if is_strict_request(service, getattr(turn, "bot_id", None)):
-        # TASK-2590: steering is an unsupported control for the strict reader.
-        raise HTTPException(status_code=400, detail="Steering is not supported for this bot")
     bot_backend = ""
     if not (getattr(turn, "agent_backend", None) or "").strip():
         from ...bots import BotManager
@@ -969,10 +965,7 @@ async def session_reset(request: SessionResetRequest) -> SessionResetResponse:
     from ...bots import BotManager
     from ..session_lifecycle.api import NewSessionAPI
     from ..session_lifecycle.intent import Continuity, Origin
-    from ..strict_reader_execution import is_strict_request
 
-    if is_strict_request(service, request.bot_id):
-        raise HTTPException(status_code=400, detail="Session reset is not supported for this bot")
     bot = BotManager(service.config).get_bot(request.bot_id)
     if not bot:
         raise HTTPException(status_code=404, detail=f"Bot '{request.bot_id}' not found")
@@ -1001,10 +994,6 @@ def _reject_reset_for_unknown_bot(service, request: ChatCompletionRequest) -> No
     bot_id = (request.bot_id or "").strip()
     if not bot_id or not is_new_command(last_user_text(request.messages) or ""):
         return
-    from ..strict_reader_execution import is_strict_request
-    if is_strict_request(service, bot_id):
-        # Unsupported control for the strict reader; refuse before any registry lookup.
-        raise HTTPException(status_code=400, detail="/new is not supported for this bot")
     # BotManager retries a pending registry reload; the bare cache lookup would not.
     if BotManager(getattr(service, "config", None)).get_bot(bot_id) is None:
         raise HTTPException(status_code=404, detail=f"Bot '{bot_id}' not found")
@@ -1034,13 +1023,6 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     internal_sender = _internal_inter_bot_sender(http_request)
     if internal_sender:
         request._internal_inter_bot_sender_id = internal_sender
-
-    from ..strict_reader_execution import effective_bot_id, is_strict_request
-    if not request.stream and is_strict_request(service, effective_bot_id(service, request.bot_id)):
-        # TASK-2590: the strict reader serves only streamed turns; refuse
-        # before any ordinary model or bot lookup, including when the strict
-        # bot is reached as the service default.
-        raise HTTPException(status_code=400, detail="This bot supports only streaming requests")
 
     if request.stream:
         from ...inspection_admission import INSPECTION_ADMISSION_HEADER, read_web_admission

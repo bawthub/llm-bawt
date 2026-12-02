@@ -64,15 +64,6 @@ logger = logging.getLogger("claude_code_bridge.bridge")
 warnings.filterwarnings("once", message=r"can_use_tool will not be invoked")
 
 
-async def deny_all_tools_hook(input_data, tool_use_id, context):
-    """PreToolUse hook for a tools-disabled turn: refuse every tool."""
-    return {"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "deny",
-        "permissionDecisionReason": "Tools are disabled for this turn",
-    }}
-
-
 class _BoundedStarts(dict):
     """tool_use_id -> monotonic start, for tool_end ms; bounded so a call
     that never ends can't grow it without limit."""
@@ -317,7 +308,6 @@ class ClaudeStreamMixin:
         stderr,
         task_turn_capability: str | None = None,
         skill_selection: str | None = None,
-        tools_disabled: bool = False,
         remote_mcp: tuple[str, ...] = (),
     ) -> ClaudeAgentOptions:
         """Construct per-attempt options with isolated capability and MCP headers."""
@@ -348,24 +338,8 @@ class ClaudeStreamMixin:
         skill_denials = claude_skill_denials(selection)
         if skill_denials:
             disallowed_tools = [*(disallowed_tools or []), *skill_denials]
-        tool_options: dict = {}
-        if tools_disabled:
-            # TASK-2590 strict reader: no MCP server, no built-in tools, and
-            # every tool call that still reaches the hook is denied. An empty
-            # dict emits no MCP flag at all, so pass an explicit empty config
-            # and --strict-mcp-config to ignore every other MCP source.
-            mcp_servers = '{"mcpServers": {}}'
-            tool_options["tools"] = []
-            tool_options["strict_mcp_config"] = True
-            pre_tool_use_cb = deny_all_tools_hook
-        skill_options = claude_skill_options(selection)
-        if tools_disabled:
-            # Skills reach a strict turn only as app-injected prompt text; the
-            # CLI lists and loads none from this bridge's own skill roots.
-            skill_options = {**skill_options, "skills": []}
         return ClaudeAgentOptions(
-            **skill_options,
-            **tool_options,
+            **claude_skill_options(selection),
             model=model,
             # TASK-1318: the CLI records the system prompt when a session
             # starts (and on the first turn after a manual /compact) and

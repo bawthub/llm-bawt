@@ -77,8 +77,6 @@ class CommandPublisherMixin:
         inbox_next: bool = False,
         task_turn_capability: str | None = None,
         remote_mcp: Sequence[str] | None = None,
-        tools_disabled: bool = False,
-        strict_run: str | None = None,
         access_path: str | None = None,
         access_path_provider: str | None = None,
         skill_selection: Mapping | None = None,
@@ -194,30 +192,23 @@ class CommandPublisherMixin:
                 fields["explicit_thread"] = "1"
         if task_turn_capability:
             fields["task_turn_capability"] = task_turn_capability
-            if remote_mcp and not tools_disabled:  # TASK-2610: granted server slugs only
+            if remote_mcp:  # TASK-2610: granted server slugs only
                 from .remote_mcp import FIELD, remote_mcp_field
 
                 value = remote_mcp_field(remote_mcp)
                 if value:
                     fields[FIELD] = value
-        if tools_disabled:
-            fields["tools_disabled"] = "1"
-            if strict_run:
-                # TASK-2590: echoed on this run's SDK key writeback only.
-                fields["strict_run"] = strict_run
         if access_path is not None:
             fields["access_path"] = access_path
         if access_path_provider:
             fields["access_path_provider"] = access_path_provider
 
         # TASK-2077: decided once, here. No house -> the mansion, unchanged.
-        # TASK-2590: a tools-off turn only runs on its operator-selected house;
-        # route loss fails it instead of falling back to the mansion.
         stream = COMMANDS_STREAM
-        if house or tools_disabled:
+        if house:
             stream, epoch = await route_new_command(
                 self._pub_redis, house=house, backend=backend, bot_id=bot_id,
-                notify=on_house_fallback, allow_fallback=not tools_disabled,
+                notify=on_house_fallback,
             )
             if epoch is not None:
                 fields[EPOCH_FIELD] = epoch

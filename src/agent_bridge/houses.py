@@ -103,44 +103,11 @@ def house_from_env(environ=None) -> str:
     return normalize_house(env.get(HOUSE_ENV, ""))
 
 
-TOOLS_OFF_ENV = "BAWT_HOUSE_TOOLS_OFF"
-
-
-def tools_off_from_env(house: str, environ=None) -> bool:
-    """TASK-2590: a tools-off house admits only strict tools-off sends.
-
-    Set by the ``tools-off`` house profile. It needs a named house: the shared
-    mansion can never be restricted this way, so that combination fails startup.
-    """
-    import os
-
-    env = os.environ if environ is None else environ
-    raw = (env.get(TOOLS_OFF_ENV) or "").strip().lower()
-    if raw in ("", "0", "off", "false"):
-        return False
-    if raw not in ("1", "on", "true"):
-        raise ValueError(f"{TOOLS_OFF_ENV} must be on or off")
-    if not normalize_house(house):
-        raise ValueError(f"{TOOLS_OFF_ENV} requires a named {HOUSE_ENV}")
-    return True
-
-
-def is_tools_off_send(fields: dict) -> bool:
-    """A send the app stamped as a strict tools-off run (with its run proof)."""
-    return (fields.get("tools_disabled") or "") == "1" and bool(
-        (fields.get("strict_run") or "").strip()
-    )
-
-
 def fallback_notice_key(house: str, backend: str) -> str:
     return f"agent:house:{house}:fallback_notified:{backend}"
 
 
 FALLBACK_NOTICE_TTL_S = 900
-
-
-class HouseRouteLost(RuntimeError):
-    """A no-fallback turn's house route is missing or has no live lease."""
 
 FallbackNotifier = Callable[[str, str, str], Awaitable[None]]
 """``(house, backend, bot_id)``: tell the user new work fell back to the mansion."""
@@ -156,7 +123,6 @@ async def route_new_command(
     backend: str | None,
     bot_id: str | None,
     notify: FallbackNotifier | None = None,
-    allow_fallback: bool = True,
 ) -> tuple[str, str | None]:
     """Pick the stream for a NEW ``chat.send``: ``(stream, epoch)``.
 
@@ -164,23 +130,7 @@ async def route_new_command(
     house with a live lease for this backend -> its stream plus the lease
     epoch the house bridge will fence on. Otherwise the mansion, with one
     deduplicated notice per outage. Callers decide once; nothing re-routes.
-
-    ``allow_fallback=False`` (a tools-off strict turn, TASK-2590) never uses
-    the mansion: a missing or invalid house, or no live lease, raises
-    :class:`HouseRouteLost` before anything is published.
     """
-    if not allow_fallback:
-        try:
-            house = normalize_house(house)
-        except ValueError:
-            raise HouseRouteLost(f"bot {bot_id} has an invalid house") from None
-        backend = (backend or "").strip()
-        if not house or not backend:
-            raise HouseRouteLost(f"bot {bot_id} has no eligible house route")
-        epoch = await redis.get(lease_key(house, backend))
-        if not epoch:
-            raise HouseRouteLost(f"house {house}/{backend} has no live lease; no fallback")
-        return commands_stream(house), str(epoch)
     try:
         house = normalize_house(house)
     except ValueError:
@@ -259,15 +209,8 @@ class HouseSlot:
 
     GRACE_S = 10.0
 
-    def __init__(self, house: str, backend: str, queue: Any, *,
-                 tools_off: bool | None = None) -> None:
+    def __init__(self, house: str, backend: str, queue: Any) -> None:
         self.house = normalize_house(house)
-        # TASK-2590: None reads BAWT_HOUSE_TOOLS_OFF (fails on the mansion).
-        self.tools_off = (
-            tools_off_from_env(self.house) if tools_off is None else bool(tools_off)
-        )
-        if self.tools_off and not self.house:
-            raise ValueError(f"{TOOLS_OFF_ENV} requires a named {HOUSE_ENV}")
         self.backend = backend
         self.stream = commands_stream(self.house)
         self._queue = queue
@@ -347,9 +290,6 @@ class HouseSlot:
         if not self.is_house:
             return True
         if self.superseded or self.closed:
-            return False
-        if self.tools_off and not is_tools_off_send(fields):
-            # TASK-2590: even a misrouted ordinary send never opens the SDK here.
             return False
         return (fields.get(EPOCH_FIELD) or "") == (self.epoch or "-")
 
@@ -604,12 +544,8 @@ async def gate_send(slot: "HouseSlot | None", fields: dict, msg_id: str, redis: 
     from .run_contract import REFUSED
 
     request_id = (fields.get("request_id") or "").strip()
-    if slot.tools_off and not is_tools_off_send(fields):
-        logger.warning("tools-off house %s refused an unmarked send: request=%s",
-                       slot.house, request_id)
-    else:
-        logger.warning("house %s fenced a stale send: request=%s epoch=%s current=%s",
-                       slot.house, request_id, fields.get(EPOCH_FIELD), slot.epoch)
+    logger.warning("house %s fenced a stale send: request=%s epoch=%s current=%s",
+                   slot.house, request_id, fields.get(EPOCH_FIELD), slot.epoch)
     if request_id:
         publisher.publish_run_done(request_id, teardown=REFUSED)
     await redis.xack(slot.stream, group, msg_id)
