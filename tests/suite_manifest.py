@@ -212,6 +212,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_abandon_legacy_turn_pg.py::",
     "test_ops_freeze_executor_pg.py::",
     "test_thread_auto_archive_pg.py::",
+    "test_task_chain_pg.py::",
 )
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)
