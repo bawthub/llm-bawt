@@ -636,7 +636,7 @@ class PostgreSQLSemanticMemoryMixin:
             'preference': 0.8,    # Preferences change
             'health': 1.2,        # Health info somewhat persistent
             'relationship': 1.0,  # Relationships change at normal rate
-            'event': 0.5,         # Events become less relevant quickly
+            'event': 1.0,         # TASK-2725: life events matter as long as relationships
             'plan': 0.3,          # Plans/goals are very temporal
         }
         

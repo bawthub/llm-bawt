@@ -472,6 +472,8 @@ class HistoryManager:
 
         section_key_details = optional_section("key_details")
         section_intent = optional_section("intent")
+        # TASK-2725: how the person felt is part of what a companion remembers.
+        section_tone = optional_section("tone")
         section_open_loops = optional_section("open_loops")
 
         for line in lines:
@@ -496,6 +498,8 @@ class HistoryManager:
             compact_lines.append(f"Details: {section_key_details}")
         if section_intent:
             compact_lines.append(f"Intent: {section_intent}")
+        if section_tone:
+            compact_lines.append(f"Feeling: {section_tone}")
         if section_open_loops:
             compact_lines.append(f"Open: {section_open_loops}")
 

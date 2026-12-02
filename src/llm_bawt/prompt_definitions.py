@@ -14,6 +14,7 @@ from .chat_prompt_defaults import (
     AGENT_GLOBAL_PROMPT,
     AGENT_USER_PREFIX,
     COMPACT_SUMMARY_DEFAULT,
+    COMPANION_BASE,
     AGENT_VOICE_PREFIX,
     MCP_TOOL_CONTEXT_TEMPLATE,
     RESPONSE_STYLE_DEEP_DIVE,
@@ -310,6 +311,20 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "(gate: requires_memory). Default is the GLOBAL_SYSTEM_PROMPT "
                 "constant; override per bot to change recall/cross-bot guidance. "
                 "TASK-490: migrated out of a hardcoded Python constant."
+            ),
+        },
+    ),
+    "companion.base": PromptDefinition(
+        key="companion.base",
+        title="Companion Behaviour",
+        category="chat",
+        required_vars=(),
+        loader=lambda: COMPANION_BASE,
+        metadata={
+            "notes": (
+                "Added to chat bots whose companion_memory setting is on "
+                "(TASK-2725). Override per bot to tune how a companion talks "
+                "and uses what it remembers."
             ),
         },
     ),

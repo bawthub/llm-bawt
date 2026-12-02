@@ -2,8 +2,8 @@ Summarize this conversation session for future continuation as a compact memory 
 
 Hard rules:
 0) Be strictly faithful to source material. No invented facts.
-1) Only preserve information that will matter later: decisions, constraints, preferences, concrete facts, key unresolved threads.
-2) Do NOT include tone/mood unless it changes how to respond later (e.g., user upset, sensitive topic). Otherwise write "N/A".
+1) Only preserve information that will matter later: decisions, constraints, preferences, concrete facts, personal life events, key unresolved threads.
+2) Tone: how the user felt about something that matters to them (grief, worry, excitement, pride, stress), in a few words, or a sensitive topic to handle with care. Skip passing small-talk moods; otherwise write "N/A".
 3) Do NOT infer intent. Only record intent if the user explicitly stated it. Otherwise "N/A".
 4) If there are no durable takeaways, output exactly: "NO_MEMORY".
 
