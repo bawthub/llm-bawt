@@ -127,6 +127,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         this bot's type. The single assembly driver (TASK-489) — both the stable
         base and the per-turn copy are built by walking the same ordered list."""
         bot_type = self._prompt_bot_type
+        if stage == PER_TURN:
+            # Per-turn context block parts are rebuilt every turn; none carries over.
+            self._turn_gap_note = self._turn_companion_moments = self._turn_companion_modules = None
         for spec in PROMPT_MANIFEST:
             if spec.stage != stage or bot_type not in spec.applies_to:
                 continue
@@ -590,8 +593,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
 
         # TASK-2722: the fresh-conversation note sits next to the turn it is
         # about, on the same outbound copy; in the system prompt a long history
-        # buried it and the model carried on the old thread.
-        gap_note = getattr(self, "_turn_gap_note", None)
+        # buried it and the model carried on the old thread. TASK-2725's
+        # turn-triggered companion context shares the same block.
+        gap_note = self._turn_context_block()
         if gap_note:
             for i in range(len(messages) - 1, -1, -1):
                 if messages[i].role == "user":

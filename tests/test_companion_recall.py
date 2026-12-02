@@ -91,7 +91,9 @@ def test_section_uses_the_user_message_and_only_for_companions(monkeypatch):
     builder = PromptBuilder()
     bot = _Bot(True)
     bot._sec_companion_moments(builder, "Biscuit update")
-    assert seen == ["Biscuit update"] and "Biscuit" in dict(builder._sections)["companion_moments"].content
+    # Moments ride the per-turn context block on the user message, not the system prompt.
+    assert dict(builder._sections) == {}
+    assert seen == ["Biscuit update"] and "Biscuit" in bot._turn_context_block()
     assert bot._companion_offers[0].moment["id"] == "dog"
     off = _Bot(False)
     off._sec_companion_moments(PromptBuilder(), "Biscuit")

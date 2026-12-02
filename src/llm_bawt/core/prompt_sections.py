@@ -216,8 +216,11 @@ class PromptSectionsMixin:
 
     def _sec_companion_moments(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2725 step 5: at most two significant moments, triggered by the
-        user's message or a due follow-up/anniversary. Offers feed the modules."""
+        user's message or a due follow-up/anniversary. Offers feed the modules.
+        Rides the per-turn context block on the current user message
+        (``_turn_context_block``), not the system prompt."""
         self._companion_offers = []
+        self._turn_companion_moments = None
         if not (self._db_available and self._companion_memory_on()):
             return
         try:
@@ -233,17 +236,13 @@ class PromptSectionsMixin:
         self._companion_offers = offers
         body = companion_recall.render(offers)
         if body:
-            builder.add_section(
-                "companion_moments",
-                body,
-                position=SectionPosition.MEMORY_CONTEXT,
-                metadata={"source": "companion_moments",
-                          "gate": "companion_memory & (user message | follow-up | anniversary)",
-                          "reasons": [o.reasons for o in offers]},
-            )
+            self._turn_companion_moments = body
+            logger.info("companion_moments: bot=%s reasons=%s", self.bot_id, [o.reasons for o in offers])
 
     def _sec_companion_modules(self, builder: PromptBuilder, prompt: str) -> None:
-        """TASK-2725 step 6: companion modules whose condition holds this turn."""
+        """TASK-2725 step 6: companion modules whose condition holds this turn.
+        Rides the per-turn context block, not the system prompt."""
+        self._turn_companion_modules = None
         if not self._companion_memory_on():
             return
         from ..memory import companion_modules
@@ -259,13 +258,20 @@ class PromptSectionsMixin:
                 bodies.append(resolved.body.strip())
                 sources.append(f"{key}:{resolved.source}")
         if bodies:
-            builder.add_section(
-                "companion_modules",
-                "\n\n".join(bodies),
-                position=SectionPosition.GLOBAL_INSTRUCTIONS,
-                metadata={"source": "registry", "modules": sources,
-                          "gate": "companion_memory & module condition"},
-            )
+            self._turn_companion_modules = "\n\n".join(bodies)
+            logger.info("companion_modules: bot=%s modules=%s", self.bot_id, ",".join(sources))
+
+    def _turn_context_block(self) -> str | None:
+        """Per-turn context stamped onto the outbound copy of the current user
+        message (TASK-2722's block): the gap note, then this turn's recalled
+        moments and companion modules (TASK-2725). Stable background stays in
+        the system prompt."""
+        parts = [
+            getattr(self, name, None)
+            for name in ("_turn_gap_note", "_turn_companion_moments", "_turn_companion_modules")
+        ]
+        parts = [p for p in parts if p]
+        return "\n\n".join(parts) or None
 
     def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2725: companion behaviour (registry ``companion.base``, bot-overridable)."""

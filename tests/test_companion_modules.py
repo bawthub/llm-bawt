@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from llm_bawt.core.prompt_builder import PromptBuilder, SectionPosition
+from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory import companion_modules as mods
@@ -96,11 +96,15 @@ def test_section_adds_only_selected_modules_bot_scoped():
     builder = PromptBuilder()
     bot = _Bot(True, [_offer(["follow_up"])])
     bot._sec_companion_modules(builder, "hey")
-    section = dict(builder._sections)["companion_modules"]
-    assert section.content == "BODY companion.follow_up"
-    assert section.position == SectionPosition.GLOBAL_INSTRUCTIONS
+    assert dict(builder._sections) == {}
+    assert bot._turn_context_block() == "BODY companion.follow_up"
     assert bot.config_resolver.calls == [("companion.follow_up", "bot", "dash")]
-    quiet = PromptBuilder()
-    _Bot(True)._sec_companion_modules(quiet, "hey")
-    _Bot(False, [_offer(["follow_up"])])._sec_companion_modules(quiet, "I'm devastated")
-    assert dict(quiet._sections) == {}
+    for quiet, msg in ((_Bot(True), "hey"), (_Bot(False, [_offer(["follow_up"])]), "I'm devastated")):
+        quiet._sec_companion_modules(PromptBuilder(), msg)
+        assert quiet._turn_context_block() is None
+
+
+def test_turn_block_orders_gap_then_moments_then_modules():
+    bot = _Bot(True)
+    bot._turn_gap_note, bot._turn_companion_moments, bot._turn_companion_modules = "GAP", "MOMENTS", "MODULES"
+    assert bot._turn_context_block() == "GAP\n\nMOMENTS\n\nMODULES"
