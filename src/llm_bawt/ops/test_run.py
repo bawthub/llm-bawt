@@ -25,6 +25,19 @@ RUN_LABEL = "llm-bawt.ops.test-run"
 PG_IMAGE = "pgvector/pgvector:pg16"
 PG_PORT = 5432
 PG_READY_SECONDS = 120
+#: ``postgres: "private-socket"`` binds the isolated private-PG contract the
+#: llm-bawt suite checks (tests/private_postgres.py): a Unix-socket-only
+#: pgvector of the pinned image, shared with the suite through a job volume
+#: and described by a read-only binding file for exactly this commit. These
+#: values must match that file at the tested commit.
+PRIVATE_PG_MODE = "private-socket"
+PRIVATE_PG_IMAGE = ("pgvector/pgvector@sha256:"
+                    "ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b")
+PRIVATE_PG_PORT = "55439"
+PRIVATE_PG_USER = "test_user"
+PRIVATE_PG_DATABASE = "llm_bawt_test"
+PRIVATE_PG_SOCKET = "/run/test-pg"
+PRIVATE_PG_BINDING_PATH = "/work/pg-binding.json"
 #: Limits of the side containers; admission counts them like suite jobs.
 EXPORT_MEMORY_MB, EXPORT_CPUS = 1024, 2
 PG_MEMORY_MB, PG_CPUS = 1024, 2
@@ -56,8 +69,8 @@ def validate_job(job: object) -> dict:
     if (not isinstance(targets, list) or not targets
             or not all(isinstance(t, str) and _TARGET.fullmatch(t) for t in targets)):
         raise ValueError("test_run job targets must be a nonempty list of Make target names")
-    if type(job.get("postgres", False)) is not bool:
-        raise ValueError("test_run job postgres must be a boolean")
+    if job.get("postgres", False) not in (False, True, PRIVATE_PG_MODE):
+        raise ValueError(f"test_run job postgres must be a boolean or {PRIVATE_PG_MODE!r}")
     memory = job.get("memory_mb", 6144)
     if type(memory) is not int or not 512 <= memory <= 65536:
         raise ValueError("test_run job memory_mb must be an integer in 512..65536")
@@ -160,6 +173,28 @@ def postgres_body(job_id: str, network: str, password: str) -> dict:
                            "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}}
 
 
+def private_postgres_body(job_id: str, socket_volume: str) -> dict:
+    """No network at all: the cluster listens only on its Unix socket, in a
+    volume the suite container shares. Trust auth is confined to that socket."""
+    mounts = [{"Type": "volume", "Source": socket_volume, "Target": "/var/run/postgresql"}]
+    return {"Image": PRIVATE_PG_IMAGE,
+            "Env": ["POSTGRES_HOST_AUTH_METHOD=trust", f"POSTGRES_USER={PRIVATE_PG_USER}",
+                    f"POSTGRES_DB={PRIVATE_PG_DATABASE}"],
+            "Cmd": ["postgres", "-c", "listen_addresses=", "-c", f"port={PRIVATE_PG_PORT}"],
+            "Labels": _labels(job_id, "postgres"),
+            "HostConfig": {**_host(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=mounts, network="none"),
+                           "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}}
+
+
+def private_pg_binding(job_id: str, commit: str) -> dict:
+    """The binding document tests/private_postgres.py accepts (ops.gate.pg/v1)."""
+    return {"schema": "ops.gate.pg/v1", "job_id": hashlib.sha256(job_id.encode()).hexdigest()[:32],
+            "repo": "llm-bawt", "sha": commit, "mode": "unix",
+            "jobs": {"private-pg": {"image": PRIVATE_PG_IMAGE, "socket_dir": PRIVATE_PG_SOCKET,
+                                    "port": PRIVATE_PG_PORT, "user": PRIVATE_PG_USER,
+                                    "database": PRIVATE_PG_DATABASE}}}
+
+
 #: Printed only after every target exited 0. A PASSED job needs exit 0 AND this
 #: marker as its last output line, so a run whose recipes never executed cannot
 #: pass on an exit code alone.
@@ -167,20 +202,29 @@ DONE_MARKER = "@@llm-bawt-test-run-complete@@"
 
 
 def suite_body(spec: dict, job: dict, job_id: str, volume: str, job_volume: str, network: str,
-               database_url: str | None) -> dict:
+               database_url: str | None, *, pg_binding: dict | None = None,
+               socket_volume: str | None = None) -> dict:
     """One CI job: a private writable copy of the exported tree, so parallel jobs
     never share installs; make runs with an empty Make environment (env -i)."""
     env = list(_ENV)
     if database_url:
         # Both names CI uses for its throwaway cluster.
         env += [f"DATABASE_URL={database_url}", f"TENANT_PG_TEST_URL={database_url}"]
+    write_binding = ""
+    if pg_binding is not None:
+        env += ["OPS_GATE_SANDBOX=1", f"OPS_GATE_PG_BINDING={PRIVATE_PG_BINDING_PATH}",
+                "OPS_GATE_PG_BINDING_JSON=" + json.dumps(pg_binding, sort_keys=True)]
+        write_binding = (f"printf '%s' \"$OPS_GATE_PG_BINDING_JSON\" > {PRIVATE_PG_BINDING_PATH}; "
+                         f"chmod 0444 {PRIVATE_PG_BINDING_PATH}; unset OPS_GATE_PG_BINDING_JSON; ")
     script = ("set -eu; mkdir -p /work/home /work/cache; cp -a /base/src/. /work/src; cd /work/src; "
-              "git config --global --add safe.directory /work/src; "
+              "git config --global --add safe.directory /work/src; " + write_binding +
               "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
               "for target in \"$@\"; do make --no-print-directory \"$target\"; done; "
               f"echo {DONE_MARKER}")
     mounts = [{"Type": "volume", "Source": volume, "Target": "/base", "ReadOnly": True},
               {"Type": "volume", "Source": job_volume, "Target": "/work"}]
+    if socket_volume:
+        mounts.append({"Type": "volume", "Source": socket_volume, "Target": PRIVATE_PG_SOCKET})
     return {"Image": spec["toolchain_image"],
             "Entrypoint": ["/usr/bin/env", "-i", *env, "/bin/sh", "-c", script, "suite"],
             "Cmd": list(job["targets"]), "Env": [], "WorkingDir": "/",
@@ -300,10 +344,11 @@ def admit(api, cid: str, *, memory_mb: int, cpus: int, host_cpus: int,
         waited += poll
 
 
-def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=time.monotonic) -> None:
+def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=time.monotonic,
+                   probe: tuple = ("pg_isready", "-U", "test", "-d", "test")) -> None:
     while clock() < deadline:
         exec_id = api.request("POST", f"/containers/{quote(cid, safe='')}/exec", body={
-            "Cmd": ["pg_isready", "-U", "test", "-d", "test"], "AttachStdout": False,
+            "Cmd": list(probe), "AttachStdout": False,
             "AttachStderr": False})["Id"]
         api.request("POST", f"/exec/{quote(exec_id, safe='')}/start", body={"Detach": False})
         if api.request("GET", f"/exec/{quote(exec_id, safe='')}/json").get("ExitCode") == 0:
@@ -418,13 +463,25 @@ class ToolchainUnavailable(RuntimeError):
     outcome_known = True
 
 
-def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus) -> dict:
+def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit) -> dict:
     started = time.monotonic()
     url = None
     job_volume = f"{n['volume']}-{job['name']}"
     volumes.append(job_volume)  # recorded first: a create that lands is always swept
     api.request("POST", "/volumes/create", body={"Name": job_volume, "Labels": _labels(job_id, "volume")})
-    if job.get("postgres"):
+    binding = socket_volume = None
+    if job.get("postgres") == PRIVATE_PG_MODE:
+        socket_volume = f"{n['volume']}-pgsock-{job['name']}"
+        volumes.append(socket_volume)
+        api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": _labels(job_id, "volume")})
+        pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created)
+        admit(api, pg, memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, host_cpus=host_cpus)
+        api.request("POST", f"/containers/{quote(pg, safe='')}/start")
+        _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS, probe=(
+            "pg_isready", "-q", "-h", "/var/run/postgresql", "-p", PRIVATE_PG_PORT,
+            "-U", PRIVATE_PG_USER, "-d", PRIVATE_PG_DATABASE))
+        binding = private_pg_binding(job_id, commit)
+    elif job.get("postgres"):
         password = secrets.token_hex(16)
         pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
         admit(api, pg, memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, host_cpus=host_cpus)
@@ -433,7 +490,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus) -> dict:
         host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
         url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
     cid = _create(api, f"{n['volume']}-job-{job['name']}",
-                  suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url), created)
+                  suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url,
+                             pg_binding=binding, socket_volume=socket_volume), created)
     queued = admit(api, cid, memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4), host_cpus=host_cpus)
     status, output = _run_attached(api, cid)
     return {"name": job["name"], "targets": job["targets"], "exit": status,
@@ -493,7 +551,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
 
         def one(job):
             try:
-                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus)
+                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit)
             except Exception as exc:  # recorded; the job counts as not passed
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}

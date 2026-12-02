@@ -979,7 +979,7 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
 # are deployment configuration (env), so the product carries no host paths; a
 # seed stays disabled until both are set.
 _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
-    "llm-bawt": {"gate": [{"name": "test-all", "targets": ["test-all"], "postgres": True,
+    "llm-bawt": {"gate": [{"name": "test-all", "targets": ["test-all"], "postgres": "private-socket",
                            "memory_mb": 8192, "cpus": 4}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-install-frontend", "ci-pre-commit"]},

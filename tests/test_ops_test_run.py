@@ -456,3 +456,21 @@ def test_worker_admits_export_and_sidecar_before_starting_them(monkeypatch):
     api, receipt = FakeAPI({}), {}
     test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16)
     assert test_run.EXPORT_MEMORY_MB in seen and len(seen) >= 2
+
+
+def test_private_socket_postgres_matches_binding_contract():
+    from llm_bawt.ops import test_run as tr
+    body = tr.private_postgres_body("j1", "vol-sock")
+    assert body["Image"] == tr.PRIVATE_PG_IMAGE and "@sha256:" in body["Image"]
+    assert body["HostConfig"]["NetworkMode"] == "none"
+    assert "listen_addresses=" in body["Cmd"] and f"port={tr.PRIVATE_PG_PORT}" in body["Cmd"]
+    binding = tr.private_pg_binding("j1", "a" * 40)
+    assert set(binding) == {"schema", "job_id", "repo", "sha", "mode", "jobs"}
+    assert len(binding["job_id"]) == 32 and binding["sha"] == "a" * 40 and binding["mode"] == "unix"
+    assert binding["jobs"]["private-pg"]["socket_dir"] == tr.PRIVATE_PG_SOCKET
+    tr.validate_job({**_valid_job_for_mode(), "postgres": tr.PRIVATE_PG_MODE})
+
+
+def _valid_job_for_mode():
+    from llm_bawt.ops.seeds import _TEST_RUN_SUITES
+    return dict(_TEST_RUN_SUITES["llm-bawt"]["gate"][0])
