@@ -536,8 +536,9 @@ class PostgreSQLMemoryBackend(
 
             from ..bot_session_state import BotSessionState
             BotSessionState.ensure_schema(conn)
-            from . import companion_digests
+            from . import companion_digests, companion_moments
             companion_digests.ensure_schema(conn)
+            companion_moments.ensure_schema(conn)
 
         cls._schema_guard.run(
             engine,

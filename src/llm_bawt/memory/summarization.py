@@ -1347,6 +1347,8 @@ class HistorySummarizer:
             "replaced_existing": replaced_existing,
             "session_start": session.start_timestamp,
             "session_end": session.end_timestamp,
+            # TASK-2725: companion moments read the source turns, not the summary.
+            "message_ids": list(session.message_ids),
         }
 
     def summarize_thread(

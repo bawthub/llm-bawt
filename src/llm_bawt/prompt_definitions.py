@@ -17,6 +17,7 @@ from .chat_prompt_defaults import (
     COMPANION_BASE,
     COMPANION_DIGEST_MONTHLY,
     COMPANION_DIGEST_WEEKLY,
+    COMPANION_MOMENTS_EXTRACT,
     AGENT_VOICE_PREFIX,
     MCP_TOOL_CONTEXT_TEMPLATE,
     RESPONSE_STYLE_DEEP_DIVE,
@@ -347,6 +348,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         loader=lambda: COMPANION_DIGEST_MONTHLY,
         metadata={"notes": "Folds a companion bot's weekly digests of an old month "
                            "into one line (TASK-2725)."},
+    ),
+    "companion.moments.extract": PromptDefinition(
+        key="companion.moments.extract",
+        title="Companion Moment Extraction",
+        category="memory",
+        required_vars=("today", "conversation"),
+        loader=lambda: COMPANION_MOMENTS_EXTRACT,
+        metadata={"notes": "Picks out significant moments (loss, milestones, open threads) "
+                           "from a companion bot's summarized turns. Moments never write "
+                           "to the user profile (TASK-2725)."},
     ),
     "chat.response_style.tldr": PromptDefinition(
         key="chat.response_style.tldr",

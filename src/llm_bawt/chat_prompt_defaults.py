@@ -186,6 +186,31 @@ COMPANION_DIGEST_MONTHLY = (
     "Weeks:\n{weeks}"
 )
 
+# TASK-2725 step 4: significant moments a friend would remember a year later.
+COMPANION_MOMENTS_EXTRACT = (
+    "You are reading a conversation between the user and you, a companion. "
+    "Pick out only the moments a close friend would still remember a year from now: "
+    "a loss, a life event, a milestone, a real struggle, a real joy, something personal "
+    "the user chose to share, or something important left open to ask about later. "
+    "Most conversations have none; return an empty list then. "
+    "Routine tasks, tech help, opinions, preferences and passing moods are NOT moments.\n\n"
+    "Today is {today}. Resolve relative dates (\"last Tuesday\", \"in March\") to "
+    "YYYY-MM-DD when you can; otherwise use null.\n\n"
+    "Return JSON only, in this shape:\n"
+    '{{"moments": [{{"what": "1-2 sentences from your point of view, e.g. They told me '
+    'their dad died in March after a long illness.", '
+    '"kind": "life_event|loss|milestone|struggle|joy|disclosure|open_thread", '
+    '"when_happened": "YYYY-MM-DD or null", "significance": 1-10, '
+    '"valence": -1.0 to 1.0, "arousal": 0.0 to 1.0, "sensitivity": "normal|tender", '
+    '"follow_up_after": "YYYY-MM-DD or null"}}]}}\n\n'
+    "Rules:\n"
+    "- Be strictly faithful to the conversation. Invent nothing.\n"
+    "- Mark grief, illness, breakups and similar as \"tender\".\n"
+    "- Set follow_up_after only when a friend would naturally check in later "
+    "(an interview, a surgery, a trip).\n\n"
+    "Conversation:\n{conversation}"
+)
+
 AGENT_VOICE_PREFIX = (
     "VOICE OUTPUT MODE:\n"
     "Keep your response to 1 to 3 short sentences for text-to-speech. "
