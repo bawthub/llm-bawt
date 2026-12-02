@@ -41,6 +41,7 @@ from .quiesce import cancel_quiesce_job
 from .quiesce_settings import quiesce_binding
 from .quiesce_status import attach_members
 from .store import IdempotencyConflict, OpsStore
+from .test_run import ACTION as TEST_RUN_ACTION, REUSE_KEY as TEST_RUN_REUSE_KEY
 from .validation import ArgValidationError, canonical_json, validate_args
 
 logger = logging.getLogger(__name__)
@@ -733,6 +734,13 @@ class OpsService:
         callback = (self._receipt_callback(snapshot, bot_id=caller_bot_id, user_id=caller_user_id,
                                            session_id=caller_session_id)
                     if quiesce and not approval_request_id else None)
+        if snapshot["spec"].get("action") == TEST_RUN_ACTION:
+            # TASK-2699: the requester submits and ends its turn; the terminal
+            # receipt is what wakes it, so every direct test run carries one.
+            if caller_bot_id and not approval_request_id:
+                callback = canonical_json({"bot_id": caller_bot_id, "user_id": caller_user_id,
+                                           "session_id": caller_session_id})
+            snapshot = self._test_run_reuse(operation_slug, snapshot)
         shown_args = display_args(snapshot["resolved_args"], op.args_schema_json)
         if snapshot["spec"]["action"] == sequence.ACTION:
             shown_args = {"steps": [{"operation": item["snapshot"]["operation"]["slug"],
@@ -889,6 +897,22 @@ class OpsService:
         if service is not None and not GpuHandoffStore(self.store.engine).admits(
                 job.idempotency_key, job.operation_slug):
             raise ExecutorError(f"gpu_handoff_required: no GPU handoff admits this {service!r} job")
+
+    def _test_run_reuse(self, operation_slug: str, snapshot: dict) -> dict:
+        """TASK-2699: a PASSED run for the same repo + commit + suite is reused.
+
+        The job still goes through the normal path (ops history, receipt and
+        the requester's wake); the worker returns the recorded result without
+        rerunning anything. Only a succeeded job of the same operation at the
+        same catalog version counts, and FAILED/interrupted runs never do."""
+        wanted = canonical_json(snapshot["resolved_args"])
+        version = snapshot["operation"].get("version")
+        for prior in self.store.list_jobs(operation_slug=operation_slug, state=JOB_SUCCEEDED, limit=50):
+            if prior.args_json == wanted and prior.operation_version == version:
+                return {**snapshot, TEST_RUN_REUSE_KEY: {
+                    "job_id": prior.id, "finished_at": str(prior.finished_at),
+                    "summary": (prior.output_tail or "")[-4096:]}}
+        return snapshot
 
     def _receipt_callback(self, snapshot, *, bot_id, user_id, session_id) -> str | None:
         """The receipt callback of a direct quiesce job whose scope covers its

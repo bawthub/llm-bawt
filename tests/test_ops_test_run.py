@@ -320,3 +320,38 @@ def test_seeds_are_general_and_disabled_until_configured(monkeypatch):
     assert seeds._test_run_seed("bawthub")["enabled"] is True
     monkeypatch.delenv("LLM_BAWT_OPS_TEST_RUN_BAWTHUB_SOURCE")
     assert seeds._test_run_seed("bawthub")["enabled"] is False
+
+
+def test_reused_receipt_returns_without_any_container():
+    api, receipt = FakeAPI({}), {}
+    snap = {**_snapshot(), test_run.REUSE_KEY: {"job_id": "prior1", "finished_at": "t", "summary": "all green"}}
+    summary = test_run.run_worker(api, snap, "job2", receipt)
+    assert receipt["test_run"]["verdict"] == "PASSED" and receipt["test_run"]["reused_from_job"] == "prior1"
+    assert "reused job prior1" in summary and "all green" in summary
+    assert api.created == {} and api.calls == []
+
+
+def test_service_reuses_only_a_succeeded_run_of_same_args_and_version():
+    from types import SimpleNamespace
+    from llm_bawt.ops.service import OpsService
+    from llm_bawt.ops.validation import canonical_json
+
+    args = {"commit": SHA, "suite": "gate"}
+    jobs = [SimpleNamespace(id="old-version", args_json=canonical_json(args), operation_version=1,
+                            finished_at="t0", output_tail="x"),
+            SimpleNamespace(id="other-commit", args_json=canonical_json({**args, "commit": "b" * 40}),
+                            operation_version=2, finished_at="t1", output_tail="x"),
+            SimpleNamespace(id="match", args_json=canonical_json(args), operation_version=2,
+                            finished_at="t2", output_tail="ok")]
+    seen = {}
+
+    def list_jobs(**kw):
+        seen.update(kw)
+        return jobs
+
+    svc = SimpleNamespace(store=SimpleNamespace(list_jobs=list_jobs))
+    snap = {"spec": _spec(), "resolved_args": args, "operation": {"version": 2}}
+    out = OpsService._test_run_reuse(svc, "sample.test-run", snap)
+    assert out[test_run.REUSE_KEY]["job_id"] == "match" and seen["state"] == "succeeded"
+    newer = {**snap, "operation": {"version": 3}}
+    assert OpsService._test_run_reuse(svc, "sample.test-run", newer) is newer

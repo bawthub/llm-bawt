@@ -27,6 +27,9 @@ PG_PORT = 5432
 PG_READY_SECONDS = 120
 OUTPUT_TAIL = 16384
 POLL_SECONDS = 2
+#: Snapshot key the ops service sets when a PASSED run for the same
+#: repo + commit + suite exists: the worker returns that result unrun.
+REUSE_KEY = "test_run_reuse"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
@@ -355,6 +358,15 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     args = validate_args(spec, snapshot.get("resolved_args") or {})
     commit, suite = args["commit"], args["suite"]
     host_cpus = host_cpus or os.cpu_count() or 4
+    reuse = snapshot.get(REUSE_KEY)
+    if reuse is not None:
+        if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
+            raise ValueError("test_run reuse record is malformed")
+        receipt["test_run"] = {"repo": spec["repo"], "commit": commit, "suite": suite,
+                               "key": receipt_key(spec["repo"], commit, suite), "verdict": "PASSED",
+                               "reused_from_job": reuse["job_id"], "jobs": []}
+        return (f"{spec['repo']} {commit[:12]} {suite}: PASSED (reused job {reuse['job_id']}, "
+                f"finished {reuse.get('finished_at')})\n{reuse.get('summary', '')}").rstrip()
     n = names(job_id)
     created: list = []
     volumes: list = [n["volume"]]
