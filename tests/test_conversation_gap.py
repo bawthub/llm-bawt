@@ -39,6 +39,7 @@ class _Owner(PromptSectionsMixin):
     def __init__(self, messages, threshold=6.0, bodies=None):
         self._ha_mode = False
         self.bot_id = "companion"
+        self.bot = SimpleNamespace(requires_memory=False)
         self.history_manager = SimpleNamespace(messages=messages)
         self._threshold = threshold
         self._bodies = bodies or {

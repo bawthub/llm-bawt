@@ -247,11 +247,7 @@ class PromptSectionsMixin:
         if not self._companion_memory_on():
             return
         from ..memory import companion_modules
-        keys = companion_modules.select(
-            prompt or "",
-            getattr(self, "_companion_offers", []),
-            resumed=self._resumed_after_gap() is not None,
-        )
+        keys = companion_modules.select(prompt or "", getattr(self, "_companion_offers", []))
         bodies, sources = [], []
         for key in keys:
             try:
@@ -308,8 +304,7 @@ class PromptSectionsMixin:
 
     def _resumed_after_gap(self) -> float | None:
         """Seconds since the previous message when it is past
-        ``conversation_gap_hours`` (TASK-2722's signal), else None. Shared by
-        the gap note and the companion ``resumed`` module."""
+        ``conversation_gap_hours`` (TASK-2722's signal), else None."""
         if getattr(self, "_ha_mode", False):
             return None
         try:
@@ -353,6 +348,15 @@ class PromptSectionsMixin:
         if opener and opener.body and opener.body.strip():
             parts.append(opener.body.strip())
             sources.append(f"opener:{opener.source}")
+        if self._companion_memory_on():
+            # TASK-2725 M6: companion.resumed joins this note rather than
+            # adding a second, system-prompt one.
+            resumed = self.config_resolver.resolve_body(
+                "companion.resumed", scope_type="bot", scope_id=self.bot_id
+            )
+            if resumed and resumed.body and resumed.body.strip():
+                parts.append(resumed.body.strip())
+                sources.append(f"companion.resumed:{resumed.source}")
         if parts:
             self._turn_gap_note = "\n\n".join(parts)
             logger.info(

@@ -32,8 +32,6 @@ def test_selection_follows_conditions():
     ]) == [mods.UPSET, mods.TENDER, mods.FOLLOW_UP, mods.ANNIVERSARY, mods.OPEN_THREAD]
     # A due follow-up on an open thread is a follow-up, not a topical connection.
     assert mods.select("hey", [_offer(["follow_up"], kind="open_thread")]) == [mods.FOLLOW_UP]
-    assert mods.select("hey", [], resumed=True) == [mods.RESUMED]
-    assert mods.select("hey", [_offer(["follow_up"])], resumed=True) == [mods.RESUMED, mods.FOLLOW_UP]
 
 
 def _msg(role, hours_ago):
@@ -42,27 +40,30 @@ def _msg(role, hours_ago):
     return SimpleNamespace(role=role, timestamp=time.time() - hours_ago * 3600)
 
 
-def test_resumed_module_uses_the_gap_signal():
-    """companion.resumed follows TASK-2722's conversation_gap_hours signal."""
+def test_resumed_rides_the_turn_gap_note():
+    """companion.resumed joins TASK-2722's per-turn gap note; no system-prompt section."""
     old = [_msg("assistant", 30), _msg("user", 0)]
     recent = [_msg("assistant", 2), _msg("user", 0)]
 
-    def content(bot):
+    def run(bot):
         builder = PromptBuilder()
+        bot._sec_conversation_gap(builder, "hey")
         bot._sec_companion_modules(builder, "hey")
-        section = dict(builder._sections).get("companion_modules")
-        return section.content if section else None
+        assert dict(builder._sections) == {}
+        return bot._turn_gap_note
 
-    assert content(_Bot(True, messages=old)) == "BODY companion.resumed"
-    assert content(_Bot(True, messages=recent)) is None
+    note = run(_Bot(True, messages=old))
+    assert note.endswith("BODY companion.resumed")
+    assert "BODY chat.conversation_opener" in note
+    assert "companion.resumed" not in (run(_Bot(False, messages=old)) or "")
+    assert run(_Bot(True, messages=recent)) is None
     off = _Bot(True, messages=old)
     off._settings["conversation_gap_hours"] = 0
-    assert content(off) is None
-    assert content(_Bot(False, messages=old)) is None
+    assert run(off) is None
 
 
 def test_every_module_is_a_registry_prompt():
-    for key in mods.ORDER:
+    for key in (*mods.ORDER, mods.RESUMED):
         assert DEFAULT_PROMPT_DEFINITIONS[key].default_body().strip()
 
 
