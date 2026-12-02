@@ -187,7 +187,7 @@ class _GatedEngine(_Engine):
             engine.execute_calls += 1
             if engine.gate_on == "read" and engine.execute_calls == 2:
                 engine.entered.set()
-                engine.release.wait(5)
+                assert engine.release.wait(5)
                 conn.events.append("read-done")
             return plain_execute(*args, **kwargs)
         conn.execute = execute
@@ -202,9 +202,10 @@ class _GatedEngine(_Engine):
 def _cancel_when_entered(engine, body):
     async def run():
         task = asyncio.ensure_future(body())
-        await asyncio.to_thread(engine.entered.wait, 5)
-        task.cancel()
-        await asyncio.sleep(0.05)
+        assert await asyncio.to_thread(engine.entered.wait, 5)
+        assert task.cancel()
+        await asyncio.sleep(0)  # deliver the cancel while the worker is still blocked
+        assert not task.done() and not engine.release.is_set()
         engine.release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -264,3 +265,18 @@ def test_a_transient_pool_read_failure_is_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(house_pool_config, "_read_pool", lambda _p: next(results))
     assert house_pool_config._validated_pool() is None
     assert house_pool_config._validated_pool() == {"houses": []}
+
+
+def test_forced_off_middleware_reads_no_settings():
+    from llm_bawt.api_auth.middleware import ApiAuthMiddleware
+
+    reads = []
+    resolver = ModeResolver(lambda: reads.append(1) or {}, environ={"LLM_BAWT_API_AUTH_MODE_FORCE": "off"})
+    reached = []
+
+    async def app(scope, receive, send):
+        reached.append(scope["path"])
+
+    gate = ApiAuthMiddleware(app, resolver=resolver, checkers=())
+    asyncio.run(gate({"type": "http", "path": "/x", "method": "GET", "headers": []}, None, None))
+    assert reached == ["/x"] and reads == []

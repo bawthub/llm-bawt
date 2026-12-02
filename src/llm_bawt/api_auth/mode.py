@@ -103,6 +103,8 @@ class ModeResolver:
         thread, and the answer comes from that one refresh: no synchronous
         fallback re-reads on the loop. Forced mode and last-known-good hold.
         """
+        if self._force == "off":  # forced off: nothing is checked, nothing read
+            return "off", self._denylist
         if self._read_at is None or self._clock() - self._read_at >= self._ttl:
             await asyncio.to_thread(self._refresh)
         return (self._force or self._mode or UNRESOLVED), self._denylist
