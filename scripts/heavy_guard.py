@@ -13,12 +13,11 @@ def in_bridge(env=None):
 
 
 def queue_message(command):
-    return ("Full checks cannot run inside an agent bridge. Submit on the test host:\n"
-            '  heavy-queue submit --cwd "$PWD" --image <test-image> '
-            '--notify-url <service-url> --notify-bot <requester> -- '
+    return ("Suite-scale checks do not run inside an agent bridge: "
             + shlex.join(command)
-            + "\nFocused explicit test/source files still run here. "
-            "The exhaustive private-PG suite stays on make gate (no Docker socket in queue jobs).")
+            + "\nSubmit the test-run ops job instead (ops_run <repo>.test-run with "
+            "commit=<40-hex SHA> suite=gate) and end your turn; its receipt wakes you. "
+            "Single named test files still run here.")
 
 
 def focused_pytest(args, root, repository=None):

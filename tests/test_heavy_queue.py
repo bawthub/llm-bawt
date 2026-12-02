@@ -46,7 +46,7 @@ def test_real_bridge_runner_refusal_happens_before_uv():
         [sys.executable, "-m", "scripts.heavy_guard", "runner", "--", "must-not-exist",
          "python", "-m", "scripts.test_suite", "unit"], env=env, capture_output=True, text=True)
     assert result.returncode == 2
-    assert "heavy-queue submit" in result.stderr
+    assert ".test-run" in result.stderr and "end your turn" in result.stderr
     assert "FileNotFoundError" not in result.stderr
 
 
