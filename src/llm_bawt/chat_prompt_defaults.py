@@ -228,6 +228,14 @@ COMPANION_MODULES = {
         "clearly fits what they are saying now, gently and once. Never bring it up to fill "
         "a silence.",
     ),
+    "companion.resumed": (
+        "Companion: Resumed",
+        "You're picking up after time apart. Before you reply, recall where things stood "
+        "in their life last time from what you remember with them: anything hard, exciting "
+        "or left unfinished. Let that shape a warm, specific check-in instead of a generic "
+        "one, without recapping it back to them. If nothing stands out, simply ask how "
+        "they've been.",
+    ),
     "companion.follow_up": (
         "Companion: Follow Up",
         "Something they told you about was due to happen by now. Ask how it went, naturally "

@@ -1,9 +1,9 @@
 """Companion modules: small prompts added only when their condition holds (TASK-2725 step 6).
 
 Each module is a registry prompt (``companion.*``, bot-overridable). The
-selector reads the user's message and this turn's recalled moments; it adds
-nothing on an ordinary turn. ``companion.resumed`` (picking up after a long
-gap) waits on a conversation-gap signal and is not selected here yet.
+selector reads the user's message, this turn's recalled moments and whether
+the conversation resumes after a long gap (TASK-2722's signal); it adds
+nothing on an ordinary turn.
 """
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ TENDER = "companion.tender_memory"
 FOLLOW_UP = "companion.follow_up"
 ANNIVERSARY = "companion.anniversary"
 OPEN_THREAD = "companion.open_thread"
-ORDER = (UPSET, TENDER, FOLLOW_UP, ANNIVERSARY, OPEN_THREAD)
+RESUMED = "companion.resumed"
+ORDER = (UPSET, TENDER, RESUMED, FOLLOW_UP, ANNIVERSARY, OPEN_THREAD)
 
 _DISTRESS = re.compile(
     r"\b(?:upset|sad|depress\w*|anxious|anxiety|panic\w*|crying|cried|awful|terrible|horrible|"
@@ -36,11 +37,13 @@ def sounds_upset(message: str) -> bool:
     return False
 
 
-def select(message: str, offers: Iterable[Any]) -> list[str]:
+def select(message: str, offers: Iterable[Any], *, resumed: bool = False) -> list[str]:
     offers = list(offers)
     chosen = set()
     if sounds_upset(message):
         chosen.add(UPSET)
+    if resumed:
+        chosen.add(RESUMED)
     for offer in offers:
         if offer.tender:
             chosen.add(TENDER)

@@ -247,7 +247,11 @@ class PromptSectionsMixin:
         if not self._companion_memory_on():
             return
         from ..memory import companion_modules
-        keys = companion_modules.select(prompt or "", getattr(self, "_companion_offers", []))
+        keys = companion_modules.select(
+            prompt or "",
+            getattr(self, "_companion_offers", []),
+            resumed=self._resumed_after_gap() is not None,
+        )
         bodies, sources = [], []
         for key in keys:
             try:
@@ -302,6 +306,23 @@ class PromptSectionsMixin:
                     },
                 )
 
+    def _resumed_after_gap(self) -> float | None:
+        """Seconds since the previous message when it is past
+        ``conversation_gap_hours`` (TASK-2722's signal), else None. Shared by
+        the gap note and the companion ``resumed`` module."""
+        if getattr(self, "_ha_mode", False):
+            return None
+        try:
+            threshold_hours = float(self._resolve_setting("conversation_gap_hours", 6.0) or 0)
+        except (TypeError, ValueError):
+            return None
+        if threshold_hours <= 0:
+            return None
+        gap_seconds = previous_message_gap(self._latest_conversation_rows())
+        if gap_seconds is None or gap_seconds < threshold_hours * 3600:
+            return None
+        return gap_seconds
+
     def _sec_conversation_gap(self, builder: PromptBuilder, prompt: str) -> None:
         """Fresh-conversation note (TASK-2722, chat bots only): when the message
         before this turn is older than ``conversation_gap_hours``, tell the bot
@@ -312,16 +333,8 @@ class PromptSectionsMixin:
         (``_turn_gap_note``), not the system prompt: buried under a long
         history, a system-prompt note was ignored (Mira, 2026-12-02)."""
         self._turn_gap_note = None
-        if self._ha_mode:
-            return
-        try:
-            threshold_hours = float(self._resolve_setting("conversation_gap_hours", 6.0) or 0)
-        except (TypeError, ValueError):
-            return
-        if threshold_hours <= 0:
-            return
-        gap_seconds = previous_message_gap(self._latest_conversation_rows())
-        if gap_seconds is None or gap_seconds < threshold_hours * 3600:
+        gap_seconds = self._resumed_after_gap()
+        if gap_seconds is None:
             return
         parts: list[str] = []
         sources: list[str] = []
@@ -343,8 +356,8 @@ class PromptSectionsMixin:
         if parts:
             self._turn_gap_note = "\n\n".join(parts)
             logger.info(
-                "conversation_gap: bot=%s gap=%ss threshold=%sh sources=%s",
-                self.bot_id, int(gap_seconds), f"{threshold_hours:g}", ",".join(sources),
+                "conversation_gap: bot=%s gap=%ss sources=%s",
+                self.bot_id, int(gap_seconds), ",".join(sources),
             )
 
     def _latest_conversation_rows(self) -> list:
