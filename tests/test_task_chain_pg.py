@@ -85,7 +85,7 @@ def chain(private_app_pg):
         sql("UPDATE inter_bot_deliveries SET status = 'DELIVERED' WHERE target_bot_id = ANY(:b)"
             " AND message_kind LIKE 'TASK_CHAIN_%'", b=list(bots))
 
-    ctx = SimpleNamespace(engine=engine, checker=checker, owner=owner, lead=lead, other_lead=other_lead,
+    ctx = SimpleNamespace(engine=engine, checker=checker, board=board, owner=owner, lead=lead, other_lead=other_lead,
                           short=short, card=card, sql=sql, turn_end=turn_end, notices=notices,
                           handled=handled, activity=activity, protected=protected)
     yield ctx
@@ -180,6 +180,33 @@ def test_an_expired_hold_rechecks_its_card(chain):
     assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
     assert chain.sql("SELECT expiry_checked_at IS NOT NULL FROM task_chain_holds WHERE id = :id", id=hold).scalar()
     assert chain.checker.run_pass()["judged"] == {chain.short: "deferred"}  # rechecked once, notice pending
+
+
+def test_another_bots_turn_on_the_card_by_its_id_judges_the_card(chain):
+    """Association stores the card's cuid on the turn; board rows carry it as ``id``."""
+    card = chain.card()
+    chain.turn_end(chain.lead, task_ref=card["id"])  # a coordinator worked it; the owner is idle
+    assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
+    assert len(chain.notices(chain.owner)) == 1
+
+
+def test_one_failing_card_does_not_stall_the_others(chain):
+    healthy = chain.card()
+    failing = dict(healthy, id=f"{healthy['id']}-x", shortId=f"{chain.short}0", agentBotId=chain.other_lead)
+    chain.board.append(failing)
+
+    def protected(bot):
+        if bot == chain.other_lead:
+            raise RuntimeError("owner unreachable")
+        return False
+
+    chain.checker.protected = protected
+    chain.turn_end()
+    chain.turn_end(chain.other_lead)
+    judged = chain.checker.run_pass()["judged"]
+    assert judged == {chain.short: "broken", failing["shortId"]: "error"}
+    assert chain.sql("SELECT count(*) FROM task_chain_checks WHERE bot_id = ANY(:b) AND processed_at IS NULL",
+                     b=[chain.owner, chain.other_lead]).scalar() == 0
 
 
 def test_a_protected_owner_is_left_alone(chain):

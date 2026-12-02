@@ -187,7 +187,13 @@ class ChainChecker:
             else:
                 add(card)
 
-        judged = {key: self._judge(card, evidence, breaks.get(key)) for key, card in targets.items()}
+        judged = {}
+        for key, card in targets.items():
+            try:
+                judged[key] = self._judge(card, evidence, breaks.get(key))
+            except Exception:  # one bad card (say, an owner that can't be messaged) can't stall the rest
+                logger.exception("chain check of %s failed; judged again on its next check", key)
+                judged[key] = "error"
         woken = [self._fire_event(event, board) for event in events]
         if checks:
             with self.engine.begin() as conn:
