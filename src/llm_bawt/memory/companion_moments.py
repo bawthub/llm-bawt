@@ -27,7 +27,7 @@ TABLE = "companion_moments"
 PROMPT_KEY = "companion.moments.extract"
 KINDS = ("life_event", "loss", "milestone", "struggle", "joy", "disclosure", "open_thread")
 SENSITIVITY = ("normal", "tender")
-MIN_SIGNIFICANCE = 4
+MIN_SIGNIFICANCE = 6  # proposal 3.2: a moment a friend remembers a year later
 MAX_PER_SUMMARY = 5
 MAX_TRANSCRIPT_CHARS = 24000
 

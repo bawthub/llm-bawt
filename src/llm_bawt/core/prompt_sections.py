@@ -211,6 +211,34 @@ class PromptSectionsMixin:
                 metadata={"source": "companion_digests", "gate": "companion_memory & requires_memory"},
             )
 
+    def _sec_companion_moments(self, builder: PromptBuilder, prompt: str) -> None:
+        """TASK-2725 step 5: at most two significant moments, triggered by the
+        user's message or a due follow-up/anniversary. Offers feed the modules."""
+        self._companion_offers = []
+        if not (self._db_available and self._companion_memory_on()):
+            return
+        try:
+            from datetime import UTC, datetime
+
+            from ..memory import companion_recall
+            from ..utils.db import get_shared_engine
+            now = datetime.now(UTC).replace(tzinfo=None)
+            offers = companion_recall.recall(get_shared_engine(self.config), self.bot_id, prompt or "", now)
+        except Exception:
+            logger.warning("companion moments unavailable; section skipped", exc_info=True)
+            return
+        self._companion_offers = offers
+        body = companion_recall.render(offers)
+        if body:
+            builder.add_section(
+                "companion_moments",
+                body,
+                position=SectionPosition.MEMORY_CONTEXT,
+                metadata={"source": "companion_moments",
+                          "gate": "companion_memory & (user message | follow-up | anniversary)",
+                          "reasons": [o.reasons for o in offers]},
+            )
+
     def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2725: companion behaviour (registry ``companion.base``, bot-overridable)."""
         if not self._companion_memory_on():
