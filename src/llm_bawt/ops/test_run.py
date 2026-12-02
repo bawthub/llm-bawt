@@ -133,7 +133,7 @@ def export_body(spec: dict, commit: str, job_id: str, volume: str) -> dict:
               {"Type": "volume", "Source": volume, "Target": "/work"}]
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "export"],
             "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
-            "AttachStdout": True, "AttachStderr": True, "Tty": False,
+            "AttachStdout": True, "AttachStderr": True, "Tty": True,
             "Labels": _labels(job_id, "export"),
             "HostConfig": _host(memory_mb=1024, cpus=2, mounts=mounts, network="none")}
 
@@ -146,17 +146,29 @@ def postgres_body(job_id: str, network: str, password: str) -> dict:
                            "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}}
 
 
-def suite_body(spec: dict, job: dict, job_id: str, volume: str, network: str,
+#: Printed only after every target exited 0. A PASSED job needs exit 0 AND this
+#: marker as its last output line, so a run whose recipes never executed cannot
+#: pass on an exit code alone.
+DONE_MARKER = "@@llm-bawt-test-run-complete@@"
+
+
+def suite_body(spec: dict, job: dict, job_id: str, volume: str, job_volume: str, network: str,
                database_url: str | None) -> dict:
+    """One CI job: a private writable copy of the exported tree, so parallel jobs
+    never share installs; make runs with an empty Make environment (env -i)."""
     env = list(_ENV)
     if database_url:
         env.append(f"DATABASE_URL={database_url}")
-    script = "set -eu; cd /work/src; exec make --no-print-directory \"$@\""
-    mounts = [{"Type": "volume", "Source": volume, "Target": "/work"}]
+    script = ("set -eu; mkdir -p /work/home /work/cache; cp -a /base/src/. /work/src; cd /work/src; "
+              "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
+              "for target in \"$@\"; do make --no-print-directory \"$target\"; done; "
+              f"echo {DONE_MARKER}")
+    mounts = [{"Type": "volume", "Source": volume, "Target": "/base", "ReadOnly": True},
+              {"Type": "volume", "Source": job_volume, "Target": "/work"}]
     return {"Image": spec["toolchain_image"],
             "Entrypoint": ["/usr/bin/env", "-i", *env, "/bin/sh", "-c", script, "suite"],
-            "Cmd": list(job["targets"]), "Env": [], "WorkingDir": "/work",
-            "AttachStdout": True, "AttachStderr": True, "Tty": False,
+            "Cmd": list(job["targets"]), "Env": [], "WorkingDir": "/",
+            "AttachStdout": True, "AttachStderr": True, "Tty": True,
             "Labels": _labels(job_id, f"job-{job['name']}"),
             "HostConfig": _host(memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4),
                                 mounts=mounts, network=network)}
@@ -169,15 +181,83 @@ def _create(api, name: str, body: dict, created: list) -> str:
 
 
 def _run_attached(api, cid: str) -> tuple[int, str]:
-    stream = api.attach_stream(cid)
+    """Start and follow one container to exit, keeping only the output tail.
+
+    The stream has no idle timeout: test steps can be silent for minutes, and
+    the worker's own job deadline bounds the whole run."""
+    stream = api.attach_stream(cid, idle_timeout=None)
+    tail = b""
     try:
         api.request("POST", f"/containers/{quote(cid, safe='')}/start")
-        raw = stream.read()
+        while chunk := stream.read(65536):
+            tail = (tail + chunk)[-OUTPUT_TAIL:]
     finally:
         stream.close()
     status = api.request("POST", f"/containers/{quote(cid, safe='')}/wait").get("StatusCode")
-    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-    return (status if isinstance(status, int) else -1), text[-OUTPUT_TAIL:]
+    return (status if isinstance(status, int) else -1), tail.decode("utf-8", "replace")
+
+
+def completed(status: int, output: str) -> bool:
+    """A job passed only if it exited 0 and printed the completion marker last."""
+    lines = [line.strip() for line in output.replace("\r", "\n").splitlines() if line.strip()]
+    return status == 0 and bool(lines) and lines[-1] == DONE_MARKER
+
+
+# --- Admission: by free memory and CPU, never one global lock ---------------
+
+MEMORY_HEADROOM_MB = 4096
+
+
+def host_memory_available_mb(path: str = "/proc/meminfo") -> int:
+    with open(path) as handle:
+        for line in handle:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    raise RuntimeError("host MemAvailable is unavailable")
+
+
+def ahead_of(api, cid: str) -> tuple[int, int]:
+    """Memory (MiB) and CPUs of test-run job containers that are running, or were
+    created before ``cid`` (FIFO by creation), from any ops job. Later arrivals
+    are ignored, so two jobs deciding at once never wait on each other."""
+    rows = api.request("GET", "/containers/json?" + urlencode(
+        {"all": "1", "filters": json.dumps({"label": [RUN_LABEL]})})) or []
+    mine = next(((r.get("Created", 0), r["Id"]) for r in rows if r["Id"] == cid), (float("inf"), cid))
+    memory = cpus = 0
+    for row in rows:
+        role = (row.get("Labels") or {}).get(RUN_LABEL, "")
+        state = row.get("State")
+        if row["Id"] == cid or not role.startswith("job-") or state in ("exited", "dead", "removing"):
+            continue
+        if state != "running" and (row.get("Created", 0), row["Id"]) > mine:
+            continue
+        info = api.request("GET", f"/containers/{quote(row['Id'], safe='')}/json")
+        host = info.get("HostConfig") or {}
+        memory += int(host.get("Memory") or 0) // (1024 * 1024)
+        cpus += int(host.get("NanoCpus") or 0) // 1_000_000_000
+    return memory, cpus
+
+
+def admit(api, cid: str, job: dict, *, host_cpus: int, available=host_memory_available_mb,
+          sleep=time.sleep, poll: float = 5.0) -> float:
+    """Hold a created job container until the host can take it: free memory
+    covers its hard limit plus headroom and the CPU limits of what is running
+    or queued ahead fit the host. Returns seconds waited; the job deadline
+    bounds the wait. A job alone on the host is always admitted."""
+    need_mb, need_cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
+    waited = 0.0
+    while True:
+        others_mb, others_cpus = ahead_of(api, cid)
+        if not others_mb:
+            return waited
+        # MemAvailable already reflects what running containers use; the half
+        # of their limits stands in for growth still to come.
+        fits_memory = available() - others_mb // 2 >= need_mb + MEMORY_HEADROOM_MB
+        fits_cpu = others_cpus + need_cpus <= max(host_cpus, need_cpus)
+        if fits_memory and fits_cpu:
+            return waited
+        sleep(poll)
+        waited += poll
 
 
 def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=time.monotonic) -> None:
@@ -192,35 +272,92 @@ def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=ti
     raise RuntimeError("throwaway postgres was not ready in time")
 
 
-def _cleanup(api, created: list, volume: str | None, network: str | None, receipt: dict) -> None:
+def _cleanup(api, job_id: str, created: list, volumes: list, network: str | None) -> list:
+    """Force-remove (SIGKILL) every container this job made, then confirm by
+    label that none is left, so no test process outlives the receipt. Returns
+    what could not be removed; empty means verified clean."""
     leftover = []
     for cid in reversed(created):
         try:
             api.request("DELETE", f"/containers/{quote(cid, safe='')}?force=1&v=1")
-        except (OSError, RuntimeError):
-            leftover.append(cid)
-    for kind, name in (("networks", network), ("volumes", volume)):
+        except (OSError, RuntimeError) as exc:
+            if "404" not in str(exc):
+                leftover.append(cid)
+    try:
+        live = api.request("GET", "/containers/json?" + urlencode(
+            {"all": "1", "filters": json.dumps({"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})) or []
+        leftover += [row["Id"] for row in live if row["Id"] not in leftover]
+    except (OSError, RuntimeError):
+        leftover.append("container-list-unavailable")
+    for kind, name in [("networks", network), *(("volumes", v) for v in volumes)]:
         if name:
             try:
                 api.request("DELETE", f"/{kind}/{quote(name, safe='')}")
-            except (OSError, RuntimeError):
-                leftover.append(name)
-    if leftover:
-        receipt["test_run_cleanup"] = {"removed": False, "leftover": leftover}
+            except (OSError, RuntimeError) as exc:
+                if "404" not in str(exc):
+                    leftover.append(name)
+    return leftover
 
 
-def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
-    """Export, then run each suite job in order. Phase 3 adds parallelism and admission."""
+def toolchain_ready(api, image: str) -> None:
+    """Fail fast and clearly when the toolchain image is missing."""
+    try:
+        api.request("GET", f"/images/{quote(image, safe='')}/json")
+    except (OSError, RuntimeError) as exc:
+        raise ToolchainUnavailable(f"toolchain image {image} is not available on the Docker host") from exc
+
+
+class ToolchainUnavailable(RuntimeError):
+    outcome_known = True
+
+
+def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus) -> dict:
+    started = time.monotonic()
+    url = None
+    job_volume = f"{n['volume']}-{job['name']}"
+    api.request("POST", "/volumes/create", body={"Name": job_volume, "Labels": _labels(job_id, "volume")})
+    volumes.append(job_volume)
+    if job.get("postgres"):
+        password = secrets.token_hex(16)
+        pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
+        api.request("POST", f"/containers/{quote(pg, safe='')}/start")
+        _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
+        host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
+        url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
+    cid = _create(api, f"{n['volume']}-job-{job['name']}",
+                  suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url), created)
+    queued = admit(api, cid, job, host_cpus=host_cpus)
+    status, output = _run_attached(api, cid)
+    return {"name": job["name"], "targets": job["targets"], "exit": status,
+            "passed": completed(status, output), "queued_seconds": queued,
+            "seconds": round(time.monotonic() - started, 1), "output_tail": output}
+
+
+def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None) -> str:
+    """Export the commit once, then run the suite's jobs in parallel, each
+    admitted by free memory/CPU. PASSED needs every job to have run to its
+    completion marker, and verified cleanup. On a deadline or any interrupt
+    the main thread removes every container before the verdict is final."""
+    import os
+    import threading
+
     spec = validate_spec(snapshot["spec"])
     args = validate_args(spec, snapshot.get("resolved_args") or {})
     commit, suite = args["commit"], args["suite"]
+    host_cpus = host_cpus or os.cpu_count() or 4
     n = names(job_id)
     created: list = []
+    volumes: list = [n["volume"]]
     network_made = None
     result = {"repo": spec["repo"], "commit": commit, "suite": suite,
               "key": receipt_key(spec["repo"], commit, suite), "jobs": []}
     receipt["test_run"] = result
     try:
+        try:
+            toolchain_ready(api, spec["toolchain_image"])
+        except ToolchainUnavailable as exc:
+            result.update(verdict="ERROR", error="toolchain_unavailable", detail=str(exc))
+            raise
         api.request("POST", "/volumes/create", body={"Name": n["volume"], "Labels": _labels(job_id, "volume")})
         cid = _create(api, f"{n['volume']}-export", export_body(spec, commit, job_id, n["volume"]), created)
         status, output = _run_attached(api, cid)
@@ -231,29 +368,28 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
         api.request("POST", "/networks/create", body={"Name": n["network"], "Driver": "bridge",
                                                       "Labels": _labels(job_id, "network")})
         network_made = n["network"]
-        failed = False
-        for job in spec["suites"][suite]:
-            started = time.monotonic()
-            url = None
-            if job.get("postgres"):
-                password = secrets.token_hex(16)
-                pg = _create(api, f"{n['volume']}-pg-{job['name']}",
-                             postgres_body(job_id, n["network"], password), created)
-                api.request("POST", f"/containers/{quote(pg, safe='')}/start")
-                _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
-                host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
-                url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
-            cid = _create(api, f"{n['volume']}-job-{job['name']}",
-                          suite_body(spec, job, job_id, n["volume"], n["network"], url), created)
-            status, output = _run_attached(api, cid)
-            entry = {"name": job["name"], "targets": job["targets"], "exit": status,
-                     "seconds": round(time.monotonic() - started, 1), "output_tail": output}
-            result["jobs"].append(entry)
-            if status != 0:
-                failed = True
+        jobs = spec["suites"][suite]
+        entries: dict = {}
+
+        def one(job):
+            try:
+                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus)
+            except Exception as exc:  # recorded; the job counts as not passed
+                entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
+                                        "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
+
+        threads = [threading.Thread(target=one, args=(job,), daemon=True) for job in jobs]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            while thread.is_alive():
+                thread.join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
+        result["jobs"] = [entries[job["name"]] for job in jobs]
+        failed = not all(entry.get("passed") for entry in result["jobs"])
         result["verdict"] = "FAILED" if failed else "PASSED"
         summary = f"{spec['repo']} {commit[:12]} {suite}: {result['verdict']} " + ", ".join(
-            f"{j['name']}={'ok' if j['exit'] == 0 else 'exit ' + str(j['exit'])}" for j in result["jobs"])
+            f"{j['name']}={'ok' if j.get('passed') else (j.get('error') and 'error') or 'exit ' + str(j['exit'])}"
+            for j in result["jobs"])
         if failed:
             raise RuntimeError(summary)
         return summary
@@ -261,7 +397,14 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
         result.setdefault("verdict", "INTERRUPTED")
         raise
     finally:
-        _cleanup(api, created, n["volume"], network_made, receipt)
+        leftover = _cleanup(api, job_id, created, volumes, network_made)
+        result["cleanup_verified"] = not leftover
+        if leftover:
+            receipt["test_run_cleanup"] = {"removed": False, "leftover": leftover}
+            if result.get("verdict") == "PASSED":
+                result["verdict"] = "ERROR"
+                result["error"] = "cleanup_unverified"
+                raise RuntimeError("test_run passed but its containers could not all be removed")
 
 
 def dumps(value) -> str:

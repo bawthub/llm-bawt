@@ -45,7 +45,7 @@ def test_validate_args_refuses(args):
 
 
 def test_suite_container_is_sealed():
-    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["ci-unit"]}, "job1", "vol", "net", None)
+    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["ci-unit"]}, "job1", "vol", "jvol", "net", None)
     host = body["HostConfig"]
     assert body["Entrypoint"][:2] == ["/usr/bin/env", "-i"]
     assert not any(e.startswith(("MAKEFLAGS", "MFLAGS", "MAKELEVEL")) for e in body["Entrypoint"])
@@ -63,41 +63,63 @@ def test_export_mounts_checkout_read_only_without_network():
 
 class FakeStream:
     def __init__(self, data):
-        self.data = data
+        self.chunks = [data]
 
-    def read(self, *_):
-        return self.data
+    def read(self, _limit):
+        return self.chunks.pop(0) if self.chunks else b""
 
     def close(self):
         pass
 
 
+DONE = test_run.DONE_MARKER.encode()
+
+
 class FakeAPI:
-    def __init__(self, exits):
-        self.exits, self.calls, self.created, self.n = exits, [], {}, 0
+    def __init__(self, exits, *, outputs=None, image=True, survivors=()):
+        self.exits, self.outputs, self.image = exits, outputs or {}, image
+        self.survivors = list(survivors)
+        self.calls, self.created, self.removed, self.n = [], {}, set(), 0
+        import threading
+        self.lock = threading.Lock()
 
     def request(self, method, path, body=None):
-        self.calls.append((method, path))
-        if path.startswith("/containers/create"):
-            self.n += 1
-            cid = f"c{self.n}"
-            self.created[cid] = body
-            return {"Id": cid}
-        if path.endswith("/wait"):
-            cid = path.split("/")[2]
-            role = self.created[cid]["Labels"][test_run.RUN_LABEL]
-            return {"StatusCode": self.exits.get(role, 0)}
-        if path.endswith("/exec"):
-            return {"Id": "e1"}
-        if path.startswith("/exec/") and path.endswith("/json"):
-            return {"ExitCode": 0}
-        if path.endswith("/json"):
-            return {"Name": "/pg-host"}
-        return {}
+        with self.lock:
+            self.calls.append((method, path))
+            if path.startswith("/images/"):
+                if not self.image:
+                    raise RuntimeError("Docker HTTP 404: no such image")
+                return {"Id": "sha256:x"}
+            if path.startswith("/containers/create"):
+                self.n += 1
+                cid = f"c{self.n}"
+                self.created[cid] = body
+                return {"Id": cid}
+            if path.startswith("/containers/json"):
+                return [{"Id": c, "State": "exited", "Created": 0,
+                         "Labels": self.created.get(c, {}).get("Labels", {})} for c in self.survivors]
+            if method == "DELETE" and path.startswith("/containers/"):
+                self.removed.add(path.split("/")[2].split("?")[0])
+                return None
+            if path.endswith("/wait"):
+                cid = path.split("/")[2]
+                return {"StatusCode": self.exits.get(self._role(cid), 0)}
+            if path.endswith("/exec"):
+                return {"Id": "e1"}
+            if path.startswith("/exec/") and path.endswith("/json"):
+                return {"ExitCode": 0}
+            if path.endswith("/json"):
+                return {"Name": "/pg-host", "HostConfig": {}}
+            return {}
 
-    def attach_stream(self, cid):
-        role = self.created[cid]["Labels"][test_run.RUN_LABEL]
-        return FakeStream(b"tree0123\n" if role == "export" else b"ok\n")
+    def _role(self, cid):
+        return self.created[cid]["Labels"][test_run.RUN_LABEL]
+
+    def attach_stream(self, cid, idle_timeout=...):
+        assert idle_timeout is None
+        role = self._role(cid)
+        default = b"tree0123\n" if role == "export" else b"ok\n" + DONE + b"\n"
+        return FakeStream(self.outputs.get(role, default))
 
 
 def _snapshot(args=None):
@@ -134,6 +156,122 @@ def test_export_failure_is_an_error_not_a_pass():
     with pytest.raises(RuntimeError, match="could not export"):
         test_run.run_worker(api, _snapshot(), "job1", receipt)
     assert receipt["test_run"]["verdict"] == "ERROR" and receipt["test_run"]["jobs"] == []
+
+
+def test_exit_zero_without_completion_marker_is_not_a_pass():
+    """Codex D-review lesson: a skipped recipe (e.g. make -n) exits 0 but never
+    prints the marker, so it must not be reported PASSED."""
+    api, receipt = FakeAPI({}, outputs={"job-unit": b"make -n would run tests\n"}), {}
+    with pytest.raises(RuntimeError, match="FAILED"):
+        test_run.run_worker(api, _snapshot(), "job1", receipt)
+    jobs = {j["name"]: j for j in receipt["test_run"]["jobs"]}
+    assert jobs["unit"]["exit"] == 0 and jobs["unit"]["passed"] is False
+    assert jobs["db"]["passed"] is True
+
+
+def test_suite_script_clears_make_controls_and_ends_with_marker():
+    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["a"]}, "j", "v", "jv", "n", None)
+    script = body["Entrypoint"][-2]
+    assert "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES" in script
+    assert script.rstrip().endswith(f"echo {test_run.DONE_MARKER}")
+    assert not any(e.startswith("MAKE") for e in body["Entrypoint"][:-3])
+
+
+def test_completed_requires_marker_as_last_line():
+    assert test_run.completed(0, f"x\r\n{test_run.DONE_MARKER}\r\n")
+    assert not test_run.completed(0, f"{test_run.DONE_MARKER}\nmore\n")
+    assert not test_run.completed(1, test_run.DONE_MARKER)
+
+
+def test_missing_toolchain_fails_fast_before_any_container():
+    api, receipt = FakeAPI({}, image=False), {}
+    with pytest.raises(test_run.ToolchainUnavailable):
+        test_run.run_worker(api, _snapshot(), "job1", receipt)
+    assert receipt["test_run"]["error"] == "toolchain_unavailable" and not api.created
+
+
+def test_interrupt_removes_every_container_before_verdict(monkeypatch):
+    """Codex D-review lesson: an interrupt must leave nothing running."""
+    api, receipt = FakeAPI({}), {}
+
+    def boom(*_a, **_k):
+        raise TimeoutError("job deadline")
+
+    monkeypatch.setattr(test_run, "admit", boom)
+    with pytest.raises(RuntimeError):
+        test_run.run_worker(api, _snapshot(), "job1", receipt)
+    assert api.removed == set(api.created)
+    assert receipt["test_run"]["cleanup_verified"] is True
+
+
+def test_a_surviving_container_blocks_pass():
+    api, receipt = FakeAPI({}, survivors=["zombie"]), {}
+    with pytest.raises(RuntimeError, match="could not all be removed"):
+        test_run.run_worker(api, _snapshot(), "job1", receipt)
+    assert receipt["test_run"]["verdict"] == "ERROR"
+    assert receipt["test_run"]["error"] == "cleanup_unverified"
+    assert "zombie" in receipt["test_run_cleanup"]["leftover"]
+
+
+def test_jobs_run_in_parallel():
+    import threading
+    barrier = threading.Barrier(2, timeout=5)
+
+    class Parallel(FakeAPI):
+        def attach_stream(self, cid, idle_timeout=...):
+            if self._role(cid).startswith("job-"):
+                barrier.wait()  # deadlocks (BrokenBarrierError) if jobs ran one at a time
+            return super().attach_stream(cid, idle_timeout)
+
+    receipt = {}
+    test_run.run_worker(Parallel({}), _snapshot(), "job1", receipt)
+    assert receipt["test_run"]["verdict"] == "PASSED"
+
+
+class AdmitAPI:
+    def __init__(self, rows, limits):
+        self.rows, self.limits = rows, limits
+
+    def request(self, method, path, body=None):
+        if path.startswith("/containers/json"):
+            return self.rows
+        cid = path.split("/")[2]
+        mem, cpus = self.limits[cid]
+        return {"HostConfig": {"Memory": mem * 1024 * 1024, "NanoCpus": cpus * 1_000_000_000}}
+
+
+def _row(cid, state, created):
+    return {"Id": cid, "State": state, "Created": created, "Labels": {test_run.RUN_LABEL: "job-x"}}
+
+
+def test_admit_alone_is_immediate_and_later_arrivals_are_ignored():
+    api = AdmitAPI([_row("me", "created", 10), _row("later", "created", 20)],
+                   {"me": (6144, 4), "later": (60000, 16)})
+    assert test_run.admit(api, "me", {"memory_mb": 6144, "cpus": 4}, host_cpus=16,
+                          available=lambda: 1000, sleep=lambda _s: None) == 0
+
+
+def test_admit_waits_for_memory_then_proceeds():
+    api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (8192, 4), "me": (6144, 4)})
+    free = iter([5000, 5000, 20000])
+    waits = []
+    waited = test_run.admit(api, "me", {"memory_mb": 6144, "cpus": 4}, host_cpus=16,
+                            available=lambda: next(free), sleep=waits.append, poll=5)
+    assert waited == 10 and len(waits) == 2
+
+
+def test_admit_respects_cpu_budget():
+    api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 14), "me": (1024, 4)})
+    calls = []
+
+    def sleep(_s):
+        calls.append(1)
+        if len(calls) > 2:
+            api.rows = [_row("me", "created", 10)]
+
+    test_run.admit(api, "me", {"memory_mb": 1024, "cpus": 4}, host_cpus=16,
+                   available=lambda: 64000, sleep=sleep)
+    assert len(calls) == 3
 
 
 def test_seeds_are_general_and_disabled_until_configured(monkeypatch):
