@@ -161,7 +161,8 @@ def suite_body(spec: dict, job: dict, job_id: str, volume: str, job_volume: str,
     never share installs; make runs with an empty Make environment (env -i)."""
     env = list(_ENV)
     if database_url:
-        env.append(f"DATABASE_URL={database_url}")
+        # Both names CI uses for its throwaway cluster.
+        env += [f"DATABASE_URL={database_url}", f"TENANT_PG_TEST_URL={database_url}"]
     script = ("set -eu; mkdir -p /work/home /work/cache; cp -a /base/src/. /work/src; cd /work/src; "
               "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
               "for target in \"$@\"; do make --no-print-directory \"$target\"; done; "
