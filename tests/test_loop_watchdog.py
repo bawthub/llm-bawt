@@ -248,3 +248,18 @@ def test_metrics_without_serving_lifespan_omit_watchdog_samples():
             assert not any(name.startswith("event_loop_") for name in families)
 
     asyncio.run(exercise())
+
+
+def test_freeze_startup_heap_freezes_and_raises_thresholds():
+    import gc
+
+    from llm_bawt.service import loop_watchdog
+
+    before = gc.get_threshold()
+    try:
+        loop_watchdog.freeze_startup_heap()
+        assert gc.get_freeze_count() > 0
+        assert gc.get_threshold() == loop_watchdog.GC_THRESHOLDS
+    finally:
+        gc.unfreeze()
+        gc.set_threshold(*before)

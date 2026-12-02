@@ -30,6 +30,22 @@ MAX_STACK_FRAMES = 24
 MAX_PENDING_LONG_STACKS = 32
 
 
+GC_THRESHOLDS = (10_000, 20, 20)
+
+
+def freeze_startup_heap() -> None:
+    """Keep the startup heap out of full collections.
+
+    Soak captures (TASK-2672) showed 260-500 ms gen-2 collections stalling the
+    serving loop: each one rescanned every module, model and config object
+    loaded at startup. Freezing moves those to the permanent generation, and a
+    larger gen-0 threshold makes full collections rarer.
+    """
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(*GC_THRESHOLDS)
+
+
 def _stack_frames(frame: FrameType | None, limit: int = MAX_STACK_FRAMES) -> list[dict[str, str | int]]:
     """Innermost first; never read source files, locals, or request values."""
     frames: list[dict[str, str | int]] = []
