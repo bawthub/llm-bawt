@@ -348,30 +348,62 @@ def test_reused_receipt_returns_without_any_container():
     assert api.created == {} and api.calls == []
 
 
-def test_service_reuses_only_a_succeeded_run_of_same_args_and_version():
+def test_service_reuse_is_keyed_on_version_args_and_image_id():
+    import json as _json
+    from datetime import datetime, timezone
     from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from sqlmodel import Session
+    from llm_bawt.ops.models import OpsJob
     from llm_bawt.ops.service import OpsService
+    from llm_bawt.ops.store import OpsStore
     from llm_bawt.ops.validation import canonical_json
 
+    store = object.__new__(OpsStore)
+    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    store._ensure_tables_exist()
+    img_a, img_b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
     args = {"commit": SHA, "suite": "gate"}
-    jobs = [SimpleNamespace(id="old-version", args_json=canonical_json(args), operation_version=1,
-                            finished_at="t0", output_tail="x"),
-            SimpleNamespace(id="other-commit", args_json=canonical_json({**args, "commit": "b" * 40}),
-                            operation_version=2, finished_at="t1", output_tail="x"),
-            SimpleNamespace(id="match", args_json=canonical_json(args), operation_version=2,
-                            finished_at="t2", output_tail="ok")]
-    seen = {}
 
-    def list_jobs(**kw):
-        seen.update(kw)
-        return jobs
+    def job(jid, *, version=2, a=args, image=img_a, state="succeeded", minute=0):
+        return OpsJob(id=jid, operation_id="op", operation_slug="sample.test-run", operation_version=version,
+                      args_json=canonical_json(a), state=state, idempotency_key=jid, output_tail=jid,
+                      finished_at=datetime(2026, 1, 1, 0, minute, tzinfo=timezone.utc),
+                      invocation_snapshot_json=_json.dumps({test_run.IMAGE_ID_KEY: image}))
 
-    svc = SimpleNamespace(store=SimpleNamespace(list_jobs=list_jobs))
+    with Session(store.engine) as session:
+        # Older than any "latest 50" window: 60 newer non-matching rows follow it.
+        session.add(job("match", minute=0))
+        for i in range(60):
+            session.add(job(f"other{i}", a={**args, "commit": f"{i:040x}"}, minute=1))
+        session.add(job("old-version", version=1, minute=2))
+        session.add(job("other-image", image=img_b, minute=3))
+        session.add(job("failed", state="failed", minute=4))
+        session.commit()
+
+    images = {"img": img_a}
+    svc = SimpleNamespace(store=store, _test_run_docker_api=lambda: SimpleNamespace(
+        request=lambda method, path, **kw: {"Id": images["img"]}))
     snap = {"spec": _spec(), "resolved_args": args, "operation": {"version": 2}}
     out = OpsService._test_run_reuse(svc, "sample.test-run", snap)
-    assert out[test_run.REUSE_KEY]["job_id"] == "match" and seen["state"] == "succeeded"
-    newer = {**snap, "operation": {"version": 3}}
-    assert OpsService._test_run_reuse(svc, "sample.test-run", newer) is newer
+    assert out[test_run.REUSE_KEY]["job_id"] == "match" and out[test_run.IMAGE_ID_KEY] == img_a
+    images["img"] = "sha256:" + "c" * 64  # tag moved to a new build: no reuse, new pin
+    out = OpsService._test_run_reuse(svc, "sample.test-run", snap)
+    assert test_run.REUSE_KEY not in out and out[test_run.IMAGE_ID_KEY] == images["img"]
+    assert test_run.REUSE_KEY not in OpsService._test_run_reuse(svc, "sample.test-run",
+                                                                {**snap, "operation": {"version": 3}})
+
+
+def test_worker_runs_the_pinned_image_id_not_the_tag():
+    api = FakeAPI({})
+    pinned = "sha256:" + "d" * 64
+    try:
+        test_run.run_worker(api, {**_snapshot(), test_run.IMAGE_ID_KEY: pinned}, "job1", {}, host_cpus=8)
+    except Exception:
+        pass  # the verdict is irrelevant here; only which image was created
+    images = {b.get("Image") for b in api.created.values()}
+    assert _spec()["toolchain_image"] not in images and pinned in images
 
 
 def test_fence_blocks_new_mutations_and_settles_in_flight_calls():

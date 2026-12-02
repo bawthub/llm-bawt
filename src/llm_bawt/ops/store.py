@@ -638,6 +638,27 @@ class OpsStore:
             return list(session.exec(select(OpsJob).where(*self._job_filters(operation_slug, state))
                 .order_by(OpsJob.submitted_at.desc(), OpsJob.id.desc()).offset(offset).limit(limit)).all())
 
+    def find_succeeded_job(self, *, operation_slug, args_json, operation_version, snapshot_field):
+        """Newest succeeded job of exactly this operation, version and args
+        whose snapshot pins ``snapshot_field`` (name, value). Keyed in SQL; the
+        pinned field is confirmed on the parsed snapshot."""
+        if self.engine is None:
+            return None
+        name, value = snapshot_field
+        with Session(self.engine) as session:
+            rows = session.exec(select(OpsJob).where(
+                OpsJob.operation_slug == operation_slug, OpsJob.state == JOB_SUCCEEDED,
+                OpsJob.args_json == args_json, OpsJob.operation_version == operation_version,
+                OpsJob.invocation_snapshot_json.contains(value))
+                .order_by(OpsJob.finished_at.desc(), OpsJob.id.desc())).all()
+        for row in rows:
+            try:
+                if json.loads(row.invocation_snapshot_json or "{}").get(name) == value:
+                    return row
+            except ValueError:
+                continue
+        return None
+
     def count_jobs(self, *, operation_slug=None, state=None):
         if self.engine is None:
             return 0

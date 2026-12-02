@@ -899,20 +899,33 @@ class OpsService:
             raise ExecutorError(f"gpu_handoff_required: no GPU handoff admits this {service!r} job")
 
     def _test_run_reuse(self, operation_slug: str, snapshot: dict) -> dict:
-        """TASK-2699: a PASSED run for the same repo + commit + suite is reused.
+        """TASK-2699: a PASSED run for the same key is reused.
 
-        The job still goes through the normal path (ops history, receipt and
-        the requester's wake); the worker returns the recorded result without
-        rerunning anything. Only a succeeded job of the same operation at the
-        same catalog version counts, and FAILED/interrupted runs never do."""
-        wanted = canonical_json(snapshot["resolved_args"])
-        version = snapshot["operation"].get("version")
-        for prior in self.store.list_jobs(operation_slug=operation_slug, state=JOB_SUCCEEDED, limit=50):
-            if prior.args_json == wanted and prior.operation_version == version:
-                return {**snapshot, TEST_RUN_REUSE_KEY: {
-                    "job_id": prior.id, "finished_at": str(prior.finished_at),
-                    "summary": (prior.output_tail or "")[-4096:]}}
-        return snapshot
+        The key is operation + catalog version + resolved args (repo, commit,
+        suite) + the toolchain image's immutable ID, which is resolved now and
+        pinned into the snapshot so the run itself uses exactly that image.
+        The lookup is a keyed query, not a scan of recent history. The job
+        still goes through the normal path (history, receipt, wake); only a
+        succeeded job counts, FAILED/interrupted runs never do."""
+        from .test_run import IMAGE_ID_KEY, toolchain_image_id
+
+        image_id = toolchain_image_id(self._test_run_docker_api(), snapshot["spec"]["toolchain_image"])
+        if image_id is None:
+            return snapshot  # unknown image: no pin, no reuse; the worker reports it
+        snapshot = {**snapshot, IMAGE_ID_KEY: image_id}
+        prior = self.store.find_succeeded_job(
+            operation_slug=operation_slug, args_json=canonical_json(snapshot["resolved_args"]),
+            operation_version=snapshot["operation"].get("version"),
+            snapshot_field=(IMAGE_ID_KEY, image_id))
+        if prior is None:
+            return snapshot
+        return {**snapshot, TEST_RUN_REUSE_KEY: {
+            "job_id": prior.id, "finished_at": str(prior.finished_at),
+            "summary": (prior.output_tail or "")[-4096:]}}
+
+    def _test_run_docker_api(self):
+        from .executor import DockerAPI
+        return DockerAPI(10)
 
     def _receipt_callback(self, snapshot, *, bot_id, user_id, session_id) -> str | None:
         """The receipt callback of a direct quiesce job whose scope covers its

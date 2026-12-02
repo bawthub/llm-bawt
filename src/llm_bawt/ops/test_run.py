@@ -459,6 +459,22 @@ def toolchain_ready(api, image: str) -> None:
         raise ToolchainUnavailable(f"toolchain image {image} is not available on the Docker host") from exc
 
 
+#: Snapshot field pinning the toolchain image's immutable ID at submission.
+IMAGE_ID_KEY = "test_run_image_id"
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def toolchain_image_id(api, image: str) -> str | None:
+    """The image's immutable content ID (``sha256:…``), or None when unknown.
+    Reuse and the run itself key on this, never on the mutable tag."""
+    try:
+        found = api.request("GET", f"/images/{quote(image, safe='')}/json")
+    except (OSError, RuntimeError, ValueError):
+        return None
+    ident = found.get("Id") if isinstance(found, dict) else None
+    return ident if isinstance(ident, str) and _IMAGE_ID.fullmatch(ident) else None
+
+
 class ToolchainUnavailable(RuntimeError):
     outcome_known = True
 
@@ -522,6 +538,12 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                                "reused_from_job": reuse["job_id"], "jobs": []}
         return (f"{spec['repo']} {commit[:12]} {suite}: PASSED (reused job {reuse['job_id']}, "
                 f"finished {reuse.get('finished_at')})\n{reuse.get('summary', '')}").rstrip()
+    pinned = snapshot.get(IMAGE_ID_KEY)
+    if pinned is not None:
+        if not isinstance(pinned, str) or not _IMAGE_ID.fullmatch(pinned):
+            raise ValueError("test_run pinned image ID is malformed")
+        # Run exactly the image the reuse key named, even if the tag moved since.
+        spec = {**spec, "toolchain_image": pinned}
     n = names(job_id)
     created: list = []
     volumes: list = [n["volume"]]
