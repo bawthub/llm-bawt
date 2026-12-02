@@ -88,8 +88,9 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
         run("sessions", "DELETE FROM sessions WHERE bot_id=:s")
     if "session_resumption_receipts" in prompt_purge.tables:
         run("session_resumption_receipts", "DELETE FROM session_resumption_receipts WHERE bot_id=:s")
-    if "companion_digests" in prompt_purge.tables:
-        run("companion_digests", "DELETE FROM companion_digests WHERE bot_id=:s")
+    for table in ("companion_digests", "companion_moments"):
+        if table in prompt_purge.tables:
+            run(table, f"DELETE FROM {table} WHERE bot_id=:s")
     run("runtime_settings", "DELETE FROM runtime_settings WHERE scope_type='bot' AND scope_id=:s")
     # Attributes first: there is no FK cascade between the entity tables.
     for table in ("entity_profile_attributes", "entity_profiles"):

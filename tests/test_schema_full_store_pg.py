@@ -50,8 +50,8 @@ def test_pristine_full_store_catalog(full_store_db, tmp_path):
     # + TASK-2383's turn exposure, lineage and write-admission receipts.
     # - TASK-1624's retired agent_runs, agent_events and agent_session_state.
     # + TASK-2480's delivery_events (InterBotDeliveryStore bootstraps it).
-    # + TASK-2725's companion_digests (memory backend bootstraps it).
-    assert len(relations) == 71, sorted(relations)
+    # + TASK-2725's companion_digests and companion_moments (memory backend bootstraps them).
+    assert len(relations) == 72, sorted(relations)
     assert "memory_ownership_activations" in {key.split(".")[-1] for key in relations}
     assert {"system_events", "system_gates", "gate_members", "gate_escalations", "bot_tag_catalog", "bot_profile_tags",
             "api_balance_ledger", "api_balances", "llm_response_records", "worker_lifecycle_records", "utility_usage",
