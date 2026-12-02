@@ -21,6 +21,7 @@ from .prompt_schedules import router as prompt_schedules_router
 from .message_routing import router as message_routing_router
 from .llm import router as llm_router
 from .memory import router as memory_router
+from .companion_memory import router as companion_memory_router
 from .models import router as models_router
 from .model_catalog import router as model_catalog_router
 from .nextcloud import router as nextcloud_router
@@ -97,6 +98,7 @@ all_routers = [
     prompt_schedules_router,
     message_routing_router,
     history_router,
+    companion_memory_router,
     memory_router,
     prompts_router,
     providers_router,
