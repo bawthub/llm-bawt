@@ -51,6 +51,18 @@ BLOCKED_PROFILE_PATTERNS = [
 ]
 
 
+def private_owner(bot_id: str | None, config: Config | None = None) -> str | None:
+    """TASK-2723: a trait learned talking to a personal (chat) bot stays that bot's.
+
+    Agent bots, and an unknown or missing bot, record shared traits.
+    """
+    if not bot_id:
+        return None
+    from llm_bawt.bots import BotManager
+    bot = BotManager(config or Config()).get_bot(bot_id)
+    return bot.slug if bot is not None and bot.bot_type == "chat" else None
+
+
 def extract_profile_attributes_from_fact(
     fact: ExtractedFact | dict,
     user_id: str,  # Required - must be passed explicitly
@@ -59,6 +71,7 @@ def extract_profile_attributes_from_fact(
     raise_errors: bool = False,
     idempotent: bool = False,
     enabled: bool | None = None,
+    bot_id: str | None = None,
 ) -> bool:
     """Extract profile attributes from a fact if the LLM identified it as one.
 
@@ -151,6 +164,7 @@ def extract_profile_attributes_from_fact(
             source="extracted",
             source_message_id=source_message_id,
             idempotent=idempotent,
+            owner_bot_id=private_owner(bot_id, config),
         )
         
         # A candidate name never touches the live display name: like every
@@ -254,6 +268,7 @@ async def extract_facts_from_messages(
     use_llm: bool = True,
     user_id: str = "",  # Required - must be passed explicitly
     extract_profile_attributes: bool | None = None,
+    bot_id: str | None = None,
 ) -> list[dict]:
     """Extract facts from conversation messages.
     
@@ -299,6 +314,7 @@ async def extract_facts_from_messages(
                         fact=fact,
                         user_id=user_id,
                         config=config,
+                        bot_id=bot_id,
                     )
                     if created:
                         logger.debug(f"Created profile attribute from: {fact.content[:50]}...")

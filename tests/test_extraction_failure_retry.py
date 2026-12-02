@@ -235,7 +235,7 @@ def test_profile_failure_after_memory_write_is_retried(monkeypatch: pytest.Monke
 
     def profile_write(
         *, fact: Any, user_id: str, config: Any, raise_errors: bool,
-        idempotent: bool, enabled: bool | None = None,
+        idempotent: bool, enabled: bool | None = None, bot_id: str | None = None,
     ) -> bool:
         assert enabled is True
         calls.append(idempotent)

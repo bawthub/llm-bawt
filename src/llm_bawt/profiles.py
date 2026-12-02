@@ -15,7 +15,7 @@ from enum import Enum
 from typing import Any
 
 from pydantic import ConfigDict
-from sqlalchemy import Column, Index, JSON, String, Text, text, update
+from sqlalchemy import Column, Index, JSON, String, Text, or_, text, update
 from sqlmodel import Field, Session, SQLModel, select
 from .utils.schema import SchemaBootstrapGuard
 
@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 STATUS_LIVE = "live"
 STATUS_CANDIDATE = "candidate"
 STATUS_RETIRED = "retired"
+
+# TASK-2723: list readers default to every row (the operator's view); pass a
+# bot slug, or None for shared rows only, to apply private-trait scoping.
+ALL_ROWS: Any = object()
 
 
 class CurationConflict(RuntimeError):
@@ -69,6 +73,9 @@ class ProfileAttribute(SQLModel, table=True):
     status: str = Field(default=STATUS_LIVE, max_length=16,
                         sa_column_kwargs={"server_default": STATUS_LIVE})
     retire_reason: str | None = Field(default=None, sa_column=Column(Text))
+    # TASK-2723: a trait learned in a personal (chat) bot's conversation is
+    # private to that bot; NULL means shared with every bot.
+    owner_bot_id: str | None = Field(default=None, max_length=100, index=True)
 
     # Timestamps
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -126,6 +133,16 @@ class AttributeCategory:
     INTEREST = "interest"          # Topics they're interested in
     CONTEXT = "context"            # Contextual info (current project, etc.)
     COMMUNICATION = "communication"  # Communication style preferences
+
+
+def visible_to(statement: Any, viewer_bot_id: Any) -> Any:
+    """Scope an attribute query to shared rows plus ``viewer_bot_id``'s private ones."""
+    if viewer_bot_id is ALL_ROWS:
+        return statement
+    owner = ProfileAttribute.owner_bot_id
+    if not viewer_bot_id:
+        return statement.where(owner.is_(None))  # type: ignore[union-attr]
+    return statement.where(or_(owner.is_(None), owner == viewer_bot_id))  # type: ignore[union-attr,arg-type]
 
 
 class ProfileManager:
@@ -202,6 +219,14 @@ class ProfileManager:
             conn.execute(text("""
                 ALTER TABLE entity_profile_attributes
                 ADD COLUMN IF NOT EXISTS retire_reason TEXT
+            """))
+            conn.execute(text("""
+                ALTER TABLE entity_profile_attributes
+                ADD COLUMN IF NOT EXISTS owner_bot_id VARCHAR(100)
+            """))
+            conn.execute(text("""
+                CREATE INDEX IF NOT EXISTS ix_entity_profile_attributes_owner_bot_id
+                ON entity_profile_attributes (owner_bot_id)
             """))
             # ---- structural indexes ----
             conn.execute(text("""
@@ -489,6 +514,7 @@ class ProfileManager:
         source_message_id: str | None = None,
         *,
         idempotent: bool = False,
+        owner_bot_id: str | None = None,
     ) -> ProfileAttribute:
         """Record an unreviewed fact; it isn't rendered until curation promotes it.
 
@@ -510,6 +536,8 @@ class ProfileManager:
                     ProfileAttribute.key == key,
                     ProfileAttribute.source == source,
                     ProfileAttribute.source_message_id == source_message_id,
+                    ProfileAttribute.owner_bot_id == owner_bot_id
+                    if owner_bot_id else ProfileAttribute.owner_bot_id.is_(None),  # type: ignore[union-attr]
                 )).all()
                 for row in existing:
                     if row.value == value:
@@ -518,7 +546,7 @@ class ProfileManager:
                 entity_type=entity_type, entity_id=entity_id,
                 category=category, key=key, value=value,
                 confidence=confidence, source=source, source_message_id=source_message_id,
-                status=STATUS_CANDIDATE,
+                status=STATUS_CANDIDATE, owner_bot_id=owner_bot_id,
             )
             session.add(attr)
             session.commit()
@@ -583,6 +611,7 @@ class ProfileManager:
         entity_id: str,
         category: str,
         key: str,
+        viewer_bot_id: Any = ALL_ROWS,
     ) -> ProfileAttribute | None:
         """Get a specific attribute."""
         entity_id = entity_id.lower().strip()
@@ -597,13 +626,14 @@ class ProfileManager:
                 ProfileAttribute.key == key,
                 ProfileAttribute.status == STATUS_LIVE,
             )
-            return session.exec(statement).first()
+            return session.exec(visible_to(statement, viewer_bot_id)).first()
     
     def get_attributes_by_category(
         self,
         entity_type: EntityType,
         entity_id: str,
         category: str,
+        viewer_bot_id: Any = ALL_ROWS,
     ) -> list[ProfileAttribute]:
         """Get all attributes in a category for an entity."""
         entity_id = entity_id.lower().strip()
@@ -616,12 +646,13 @@ class ProfileManager:
                 ProfileAttribute.category == category,
                 ProfileAttribute.status == STATUS_LIVE,
             )
-            return list(session.exec(statement).all())
+            return list(session.exec(visible_to(statement, viewer_bot_id)).all())
 
     def get_all_attributes(
         self,
         entity_type: EntityType,
         entity_id: str,
+        viewer_bot_id: Any = ALL_ROWS,
     ) -> list[ProfileAttribute]:
         """Get all live attributes for an entity."""
         entity_id = entity_id.lower().strip()
@@ -632,7 +663,7 @@ class ProfileManager:
                 ProfileAttribute.entity_id == entity_id,
                 ProfileAttribute.status == STATUS_LIVE,
             ).order_by(ProfileAttribute.category, ProfileAttribute.key)
-            return list(session.exec(statement).all())
+            return list(session.exec(visible_to(statement, viewer_bot_id)).all())
     
     def get_live_attributes_by_entity(
         self,
@@ -851,6 +882,7 @@ class ProfileManager:
         include_categories: list[str] | None = None,
         min_confidence: float = 0.5,
         use_summary: bool = True,
+        viewer_bot_id: str | None = None,
     ) -> str:
         """Generate a summary of an entity's profile for system prompt injection.
         
@@ -861,7 +893,8 @@ class ProfileManager:
             min_confidence: Minimum confidence threshold for attributes
             
         Returns:
-            Formatted string suitable for system prompt injection.
+            Formatted string suitable for system prompt injection. Only shared
+            traits plus ``viewer_bot_id``'s private ones are included (TASK-2723).
         """
         entity_id = entity_id.lower().strip()
         
@@ -874,6 +907,7 @@ class ProfileManager:
             profile = session.exec(profile_stmt).first()
             
             # Legacy: a pre-computed summary wins (the retired maintenance job wrote it).
+            # It is built from shared traits only, so the viewer's private ones follow it.
             if use_summary and profile and profile.summary:
                 lines = []
                 # Always start with name
@@ -881,6 +915,15 @@ class ProfileManager:
                     prefix = "User's name" if entity_type == EntityType.USER else "Your name"
                     lines.append(f"{prefix}: {profile.display_name}")
                 lines.append(profile.summary)
+                if viewer_bot_id:
+                    private = session.exec(select(ProfileAttribute).where(
+                        ProfileAttribute.entity_type == entity_type,
+                        ProfileAttribute.entity_id == entity_id,
+                        ProfileAttribute.confidence >= min_confidence,
+                        ProfileAttribute.status == STATUS_LIVE,
+                        ProfileAttribute.owner_bot_id == viewer_bot_id,
+                    ).order_by(ProfileAttribute.category, ProfileAttribute.key)).all()
+                    lines.extend(self._format_attributes(entity_type, list(private)))
                 return "\n".join(lines)
             
             # Fallback: build from individual attributes
@@ -894,7 +937,7 @@ class ProfileManager:
                 # Filter by categories in Python since SQLModel typing is tricky
                 pass  # Will filter after query
             attr_stmt = attr_stmt.order_by(ProfileAttribute.category, ProfileAttribute.key)
-            attributes = list(session.exec(attr_stmt).all())
+            attributes = list(session.exec(visible_to(attr_stmt, viewer_bot_id)).all())
             
             # Filter by category if specified
             if include_categories:
@@ -910,7 +953,12 @@ class ProfileManager:
         if profile and profile.display_name:
             prefix = "User's name" if entity_type == EntityType.USER else "Your name"
             lines.append(f"{prefix}: {profile.display_name}")
-        
+        lines.extend(self._format_attributes(entity_type, attributes))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_attributes(entity_type: EntityType, attributes: list[ProfileAttribute]) -> list[str]:
+        lines: list[str] = []
         # Group attributes by category
         by_category: dict[str, list[ProfileAttribute]] = {}
         for attr in attributes:
@@ -970,20 +1018,22 @@ class ProfileManager:
             
             if items:
                 lines.append(f"{label}: {'; '.join(items)}")
-        
-        return "\n".join(lines)
+
+        return lines
     
     # =========================================================================
     # Convenience methods
     # =========================================================================
     
-    def get_user_profile_summary(self, user_id: str, *, curated: bool = False) -> str:
+    def get_user_profile_summary(self, user_id: str, *, curated: bool = False,
+                                 viewer_bot_id: str | None = None) -> str:
         """Profile text for a user's prompt section.
 
         ``curated`` renders the live (curated) attributes directly; otherwise the
         legacy stored summary wins when present (TASK-1720 render mode).
         """
-        return self.get_profile_summary(EntityType.USER, user_id, use_summary=not curated)
+        return self.get_profile_summary(EntityType.USER, user_id, use_summary=not curated,
+                                        viewer_bot_id=viewer_bot_id)
     
     def get_user_name_summary(self, user_id: str) -> str:
         """Name-only profile text for a bot that doesn't carry the full profile.

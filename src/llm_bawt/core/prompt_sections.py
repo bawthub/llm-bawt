@@ -27,8 +27,9 @@ class PromptSectionsMixin:
         if self._db_available and self.profile_manager:
             try:
                 curated = bool(self._resolve_setting("user_profile_curated", False))
+                # TASK-2723: shared traits plus this bot's own private ones.
                 user_context = self.profile_manager.get_user_profile_summary(
-                    self.user_id, curated=curated)
+                    self.user_id, curated=curated, viewer_bot_id=self.bot_id)
                 if user_context:
                     builder.add_section(
                         "user_context",

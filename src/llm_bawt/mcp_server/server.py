@@ -458,6 +458,7 @@ async def extract_facts(
         messages=messages,
         use_llm=use_llm,
         user_id=user_id,
+        bot_id=bot_id,
     )
     
     if not facts:

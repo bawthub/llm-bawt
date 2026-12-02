@@ -807,6 +807,7 @@ class MemoryClient(
                 config=self.config,
                 use_llm=use_llm,
                 user_id=self.user_id,
+                bot_id=self.bot_id,
             )
         )
         

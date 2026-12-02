@@ -72,11 +72,25 @@ class ProfileCurationService:
         kind = EntityType.USER if entity_type == "user" else EntityType.BOT
         rows = self.profile_manager.attributes_with_status(kind, entity_id,
                                                            (STATUS_LIVE, STATUS_CANDIDATE))
+        # TASK-2723: each owner's traits (shared, or one personal bot's) are
+        # curated on their own, so a private fact never merges into a shared one.
+        groups: dict[str | None, list] = {}
+        for row in rows:
+            groups.setdefault(getattr(row, "owner_bot_id", None), []).append(row)
+        result = ProfileCurationResult(entity_id=entity_id, candidates=sum(
+            1 for a in rows if a.status == STATUS_CANDIDATE))
+        for group in groups.values():
+            self._curate(kind, entity_id, group, result, dry_run)
+            if result.error:
+                break
+        return result
+
+    def _curate(self, kind: EntityType, entity_id: str, rows: list,
+                result: ProfileCurationResult, dry_run: bool) -> None:
         live = {a.id: a for a in rows if a.status == STATUS_LIVE}
         candidates = {a.id: a for a in rows if a.status == STATUS_CANDIDATE}
-        result = ProfileCurationResult(entity_id=entity_id, candidates=len(candidates))
         if not candidates:
-            return result
+            return
 
         prompt = get_profile_curation_prompt(
             live=json.dumps([_row(a) for a in live.values()], ensure_ascii=False, indent=1),
@@ -89,16 +103,16 @@ class ProfileCurationService:
         except Exception as error:  # noqa: BLE001 - reported on the task result
             logger.exception("Profile curation call failed for %s", entity_id)
             result.error = safe_error_text(error)
-            return result
+            return
         if not isinstance(response, str) or response.lstrip().startswith("ERROR:"):
             result.error = "model call failed"
-            return result
+            return
         ops = parse_ops(response)
         if ops is None:
             result.error = "model reply is not a JSON object with an ops list"
-            return result
+            return
 
-        changes, result.applied, result.rejected = plan_changes(ops, live, candidates)
+        changes, applied, rejected = plan_changes(ops, live, candidates)
         if not dry_run and changes:
             seen = {**live, **candidates}
             expected = {c["id"]: ProfileManager.curation_snapshot(seen[c["id"]]) for c in changes}
@@ -107,15 +121,16 @@ class ProfileCurationService:
             except CurationConflict as conflict:
                 # Nothing applied; remaining candidates stay pending for the next run.
                 logger.warning("Profile curation %s skipped: %s", entity_id, conflict)
-                result.applied = []
+                applied = []
                 result.error = "profile changed during curation; nothing applied"
-                return result
-        for op in result.applied:
+                return
+        result.applied.extend(applied)
+        result.rejected.extend(rejected)
+        for op in applied:
             logger.info("Profile curation %s: %s", entity_id, json.dumps(op, ensure_ascii=False))
-        for op in result.rejected:
+        for op in rejected:
             logger.warning("Profile curation %s rejected op: %s", entity_id,
                            json.dumps(op, ensure_ascii=False))
-        return result
 
 
 def parse_ops(response: str) -> list[dict[str, Any]] | None:

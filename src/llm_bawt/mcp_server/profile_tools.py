@@ -16,6 +16,16 @@ def _get_profile_manager():
     return _PROFILE_MANAGER_SINGLETON
 
 
+def _viewer() -> str | None:
+    """The calling bot, whose private traits it may read; None reads shared only (TASK-2723)."""
+    from .bot_access_identity import trusted_caller
+    try:
+        caller = trusted_caller("profile", {})
+    except Exception:
+        return None
+    return (caller.bot_id or None) if caller else None
+
+
 @mcp.tool(name="profile")
 async def profile(
     action: str,
@@ -59,18 +69,19 @@ async def profile(
     ]
     manager = _get_profile_manager()
     entity = EntityType.USER if entity_type == "user" else EntityType.BOT
+    viewer = _viewer()
     if action == "summary":
         result = (
-            manager.get_user_profile_summary(entity_id)
+            manager.get_user_profile_summary(entity_id, viewer_bot_id=viewer)
             if entity_type == "user"
             else manager.get_bot_profile_summary(entity_id)
         )
         return result or f"No profile data found for {entity_type} '{entity_id}'."
     if action == "list":
         attrs = (
-            manager.get_attributes_by_category(entity, entity_id, category)
+            manager.get_attributes_by_category(entity, entity_id, category, viewer)
             if category
-            else manager.get_all_attributes(entity, entity_id)
+            else manager.get_all_attributes(entity, entity_id, viewer)
         )
         if not attrs:
             return f"No attributes found for {entity_type} '{entity_id}'."
@@ -81,10 +92,10 @@ async def profile(
     if action == "get":
         if not key:
             return "Error: 'key' is required for action='get'."
-        attr = manager.get_attribute(entity, entity_id, category, key) if category else None
+        attr = manager.get_attribute(entity, entity_id, category, key, viewer) if category else None
         if attr is None:
             for candidate in categories:
-                attr = manager.get_attribute(entity, entity_id, candidate, key)
+                attr = manager.get_attribute(entity, entity_id, candidate, key, viewer)
                 if attr:
                     break
         return (

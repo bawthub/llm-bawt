@@ -413,6 +413,7 @@ class BackgroundTasksMixin:
                                 user_id=user_id,
                                 config=self.config,
                                 enabled=profile_enabled,
+                                bot_id=bot_id,
                             )
                     except Exception as e:
                         log.warning(f"Failed to process memory action {action.action}: {e}")
@@ -876,6 +877,7 @@ class BackgroundTasksMixin:
                                     raise_errors=True,
                                     idempotent=retry,
                                     enabled=profile_enabled,
+                                    bot_id=bot_id,
                                 )
                             except Exception as e:
                                 failed_actions += 1
