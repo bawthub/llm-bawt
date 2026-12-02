@@ -50,6 +50,7 @@ WORKER_FILES = frozenset({
     "service_identity.py", "tagged_config_reconcile.py", "plan_reconcile.py", "probe_contract.py",
     "container_remove.py", "dev_config_reconcile.py", "restart_health.py", "health_probe.py", "runtime_source.py",
     "sequence.py", "wake_on_lan.py", "compose_secrets.py", "import_preflight.py", "host_key.py",
+    "test_run.py",
 })
 BUNDLE_MAX_BYTES = 4 * 1024 * 1024
 EXPORT_MAX_BYTES = 4 * 1024 * 1024 * 1024

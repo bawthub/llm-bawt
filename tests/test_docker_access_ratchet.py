@@ -84,6 +84,7 @@ OPS_ADAPTER = {
     "llm_bawt/ops/gate_retire.py": ({"engine api"}, "GET-only list/inspect of nonce-labelled gate containers before slot retirement"),
     "llm_bawt/ops/restart_health.py": ({"engine api"}, "worker-side inspect/exec health probe after a restart"),
     "llm_bawt/ops/compose_render.py": ({"runs docker", "engine api"}, "sealed `docker compose config` render; worker-side sibling inspect for checkout-aware render"),
+    "llm_bawt/ops/test_run.py": ({"engine api"}, "TASK-2699 worker-side throwaway test-run containers"),
     # Catalog data only: the deployed mounts a sealed recreate preserves.
     "llm_bawt/ops/seeds.py": ({"daemon socket"}, "data_mounts strings, no client"),
 }
