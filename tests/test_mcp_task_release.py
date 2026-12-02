@@ -15,7 +15,7 @@ def _fakes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
 
     async def fake_get(path: str, **_kw: Any) -> Any:
         calls.append(("get", path))
-        if path == "/tasks/releases":
+        if path == "/releases":
             return {"next": {"name": "v0.1.144"}}
         return {"shortId": "TASK-9"}
 
@@ -36,7 +36,7 @@ def test_next_resolves_the_soonest_planned_release(monkeypatch: pytest.MonkeyPat
     calls = _fakes(monkeypatch)
     result = asyncio.run(task_tools.update_task("task-9", release="next", release_components=["frontend"]))
     assert result == {"ok": True, "release": "v0.1.144", "task": "TASK-9", "components": ["frontend"]}
-    assert calls[-1] == ("post", "/tasks/releases/v0.1.144/tasks",
+    assert calls[-1] == ("post", "/releases/v0.1.144/tasks",
                          {"tasks": [{"task": "TASK-9", "components": ["frontend"]}]})
 
 
@@ -45,4 +45,4 @@ def test_a_cuid_is_resolved_to_its_short_id(monkeypatch: pytest.MonkeyPatch) -> 
     result = asyncio.run(task_tools.update_task("cmx123", release="v0.1.150"))
     assert result["task"] == "TASK-9"
     assert ("get", "/tasks/cmx123") in calls
-    assert calls[-1][1] == "/tasks/releases/v0.1.150/tasks"
+    assert calls[-1][1] == "/releases/v0.1.150/tasks"

@@ -747,7 +747,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
     ref = (release or "next").strip()
     try:
         if ref.lower() == "next":
-            page = await _api_get("/tasks/releases")
+            page = await _api_get("/releases")
             nxt = page.get("next") if isinstance(page, dict) else None
             if not isinstance(nxt, dict) or not nxt.get("name"):
                 return {"error": "no planned release; a coordinator creates the next one"}
@@ -757,7 +757,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
             row = await _api_get(f"/tasks/{task_id}")
             short = str((row or {}).get("shortId") or "")
         view = await _api_post(
-            f"/tasks/releases/{quote(ref, safe='')}/tasks",
+            f"/releases/{quote(ref, safe='')}/tasks",
             json={"tasks": [{"task": short, "components": components}]},
         )
     except httpx.HTTPStatusError as error:
