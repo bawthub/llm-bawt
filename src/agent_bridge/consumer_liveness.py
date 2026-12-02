@@ -61,19 +61,22 @@ async def mansion_consumer_live(redis: Any, backend: str, *, now: float | None =
     the turn through, as before. False means no group or only stale consumers.
     """
     group = BACKEND_GROUPS.get(backend)
-    if group is None:
+    reader = getattr(redis, "xinfo_consumers", None)
+    if group is None or not callable(reader):
         return None
     clock = time.monotonic() if now is None else now
     if _live_until.get(backend, 0.0) > clock:
         return True
     try:
-        consumers = await redis.xinfo_consumers(MANSION_COMMANDS_STREAM, group)
+        consumers = await reader(MANSION_COMMANDS_STREAM, group)
     except Exception as exc:
         text = str(exc)
         if "NOGROUP" in text or "no such key" in text.lower():
             return False
         return None
-    for info in consumers or []:
+    if not isinstance(consumers, (list, tuple)):
+        return None
+    for info in consumers:
         idle = _field(info, "idle")
         try:
             if idle is not None and int(idle) <= MAX_IDLE_MS:

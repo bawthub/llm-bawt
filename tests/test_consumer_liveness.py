@@ -54,6 +54,15 @@ def test_unknown_backend_or_redis_failure_is_not_a_refusal():
     assert live(FakeRedis(error=ConnectionError("down"))) is None
 
 
+def test_no_redis_or_a_non_redis_client_is_not_a_refusal():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    assert live(None) is None
+    assert live(SimpleNamespace(xadd=None)) is None
+    assert live(MagicMock()) is None
+
+
 def test_message_is_plain():
     msg = cl.unavailable_message("codex")
     assert "Codex" in msg and "settings" in msg

@@ -374,7 +374,8 @@ class AgentBridgeBackend(AgentBackend):
                                 unavailable_message,
                             )
 
-                            if await mansion_consumer_live(local_sub._pub_redis, self.name) is False:
+                            pub_redis = getattr(local_sub, "_pub_redis", None)
+                            if await mansion_consumer_live(pub_redis, self.name) is False:
                                 raise BridgeUnavailable(unavailable_message(self.name))
 
                         await local_sub.send_command(
