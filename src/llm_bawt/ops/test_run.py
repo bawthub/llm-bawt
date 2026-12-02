@@ -119,7 +119,7 @@ def _host(*, memory_mb: int, cpus: int, mounts: list, network: str) -> dict:
             "SecurityOpt": ["no-new-privileges:true"], "Privileged": False,
             "RestartPolicy": {"Name": "no"}, "AutoRemove": False,
             "Memory": memory_mb * 1024 * 1024, "MemorySwap": memory_mb * 1024 * 1024,
-            "NanoCpus": cpus * 1_000_000_000, "PidsLimit": 4096,
+            "NanoCpus": cpus * 1_000_000_000, "CpuShares": CPU_SHARES, "PidsLimit": 4096,
             "Tmpfs": {"/tmp": "rw,exec,nosuid,nodev,size=2147483648,mode=1777"}}
 
 
@@ -205,7 +205,17 @@ def completed(status: int, output: str) -> bool:
 
 # --- Admission: by free memory and CPU, never one global lock ---------------
 
-MEMORY_HEADROOM_MB = 4096
+#: Free memory left for the live services after a test job's hard limit.
+MEMORY_HEADROOM_MB = 8192
+#: Cores never handed to test jobs, so the live app's event loop keeps running.
+APP_RESERVED_CPUS = 4
+#: Docker's default weight is 1024; tests yield to every live service under load.
+CPU_SHARES = 128
+
+
+def cpu_budget(host_cpus: int) -> int:
+    """Total CPU limit all running test jobs may share."""
+    return max(1, host_cpus - APP_RESERVED_CPUS)
 
 
 def host_memory_available_mb(path: str = "/proc/meminfo") -> int:
@@ -253,7 +263,7 @@ def admit(api, cid: str, job: dict, *, host_cpus: int, available=host_memory_ava
         # MemAvailable already reflects what running containers use; the half
         # of their limits stands in for growth still to come.
         fits_memory = available() - others_mb // 2 >= need_mb + MEMORY_HEADROOM_MB
-        fits_cpu = others_cpus + need_cpus <= max(host_cpus, need_cpus)
+        fits_cpu = others_cpus + need_cpus <= max(cpu_budget(host_cpus), need_cpus)
         if fits_memory and fits_cpu:
             return waited
         sleep(poll)

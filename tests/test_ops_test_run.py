@@ -274,6 +274,42 @@ def test_admit_respects_cpu_budget():
     assert len(calls) == 3
 
 
+def test_test_containers_have_low_cpu_weight_and_hard_limits():
+    body = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"], "cpus": 3, "memory_mb": 2048},
+                               "j", "v", "jv", "n", None)
+    host = body["HostConfig"]
+    assert host["CpuShares"] == test_run.CPU_SHARES < 1024
+    assert host["NanoCpus"] == 3_000_000_000
+    assert host["Memory"] == host["MemorySwap"] == 2048 * 1024 * 1024  # no swap use
+
+
+def test_aggregate_cpu_budget_leaves_cores_for_the_app():
+    assert test_run.cpu_budget(16) == 16 - test_run.APP_RESERVED_CPUS
+    # 8 running + 4 needed = 12 fits a 16-core host's budget of 12; 9 + 4 does not.
+    fits = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 8), "me": (1024, 4)})
+    assert test_run.admit(fits, "me", {"memory_mb": 1024, "cpus": 4}, host_cpus=16,
+                          available=lambda: 64000, sleep=lambda _s: None) == 0
+    over = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 9), "me": (1024, 4)})
+    slept = []
+
+    def sleep(_s):
+        slept.append(1)
+        over.rows = [_row("me", "created", 10)]
+
+    test_run.admit(over, "me", {"memory_mb": 1024, "cpus": 4}, host_cpus=16, available=lambda: 64000, sleep=sleep)
+    assert slept == [1]
+
+
+def test_memory_admission_keeps_headroom_for_live_services():
+    api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (2048, 1), "me": (6144, 1)})
+    need = 6144 + test_run.MEMORY_HEADROOM_MB
+    slept = []
+    free = iter([need + 1024 - 1, need + 1024])  # minus half of the 2048 running limit
+    test_run.admit(api, "me", {"memory_mb": 6144, "cpus": 1}, host_cpus=16,
+                   available=lambda: next(free), sleep=slept.append, poll=1)
+    assert slept == [1]
+
+
 def test_seeds_are_general_and_disabled_until_configured(monkeypatch):
     for seed in seeds._TEST_RUN_SEEDS:
         assert seed["slug"].endswith(".test-run")
