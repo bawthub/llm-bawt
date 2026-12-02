@@ -67,6 +67,9 @@ class _PromptProbe:
 
     _sec_companion_digests = _sec_companion_moments = _sec_companion_modules = _sec_companion_base
 
+    def _sec_conversation_gap(self, builder: PromptBuilder, prompt: str) -> None:
+        return None
+
     def _sec_agent_global_prompt(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 
