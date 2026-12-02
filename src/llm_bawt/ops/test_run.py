@@ -151,7 +151,10 @@ def export_body(spec: dict, commit: str, job_id: str, volume: str) -> dict:
     Prints the commit's tree ID last."""
     script = ("set -eu; mkdir -p /work/src /work/home /work/cache; cd /work/src; "
               "git init -q; "
-              "git -c protocol.version=2 -c safe.directory='*' fetch -q --depth 1 --no-tags "
+              # The checkout belongs to the host user, not root. upload-pack
+              # ignores a -c override, so trust it in the job's own global config.
+              "git config --global --add safe.directory '*'; "
+              "git -c protocol.version=2 fetch -q --depth 1 --no-tags "
               "file:///repo \"$1\"; "
               "git -c advice.detachedHead=false checkout -q FETCH_HEAD; "
               "test \"$(git rev-parse HEAD)\" = \"$1\"; "
