@@ -489,7 +489,9 @@ class DeliverySender:
                     ))),
                 )
                 ceiling = _target_context_window(self.service.config, target_bot)
-                health = AgentContextStore(self.service.config).health(
+                # A sync DB read; keep it off the serving loop (TASK-2672 soak).
+                health = await asyncio.to_thread(
+                    AgentContextStore(self.service.config).health,
                     bot_id=target,
                     user_id=delivery_user,
                     backend=backend,
