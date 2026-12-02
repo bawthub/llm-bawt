@@ -431,6 +431,9 @@ class OpsJob(SQLModel, table=True):
     )
     # Structured parent-only sequence progress, never subject to text-tail truncation.
     sequence_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # TASK-2699: test_run pin (toolchain image ID + reuse), written once by
+    # the reconciler before dispatch; the app never resolves images.
+    test_run_pin_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     error_text: str | None = Field(
         default=None, sa_column=Column(Text, nullable=True)
     )

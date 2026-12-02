@@ -740,7 +740,8 @@ class OpsService:
             if caller_bot_id and not approval_request_id:
                 callback = canonical_json({"bot_id": caller_bot_id, "user_id": caller_user_id,
                                            "session_id": caller_session_id})
-            snapshot = self._test_run_reuse(operation_slug, snapshot)
+            # Image pinning and reuse happen on the reconciler (it has Docker);
+            # the app records the request only.
         shown_args = display_args(snapshot["resolved_args"], op.args_schema_json)
         if snapshot["spec"]["action"] == sequence.ACTION:
             shown_args = {"steps": [{"operation": item["snapshot"]["operation"]["slug"],
@@ -898,30 +899,38 @@ class OpsService:
                 job.idempotency_key, job.operation_slug):
             raise ExecutorError(f"gpu_handoff_required: no GPU handoff admits this {service!r} job")
 
-    def _test_run_reuse(self, operation_slug: str, snapshot: dict) -> dict:
-        """TASK-2699: a PASSED run for the same key is reused.
-
-        The key is operation + catalog version + resolved args (repo, commit,
-        suite) + the toolchain image's immutable ID, which is resolved now and
-        pinned into the snapshot so the run itself uses exactly that image.
-        The lookup is a keyed query, not a scan of recent history. The job
-        still goes through the normal path (history, receipt, wake); only a
-        succeeded job counts, FAILED/interrupted runs never do."""
-        from .test_run import IMAGE_ID_KEY, toolchain_image_id
+    def _test_run_pin(self, job, snapshot: dict) -> str:
+        """TASK-2699, reconciler only: resolve the toolchain image's immutable
+        ID on the Docker host and look up a PASSED run to reuse, keyed on
+        operation + catalog version + resolved args + that image ID (a keyed
+        query, not a history scan). Written once to the job before dispatch;
+        a retry reuses the stored pin. Only succeeded jobs count."""
+        from .test_run import toolchain_image_id
 
         image_id = toolchain_image_id(self._test_run_docker_api(), snapshot["spec"]["toolchain_image"])
-        if image_id is None:
-            return snapshot  # unknown image: no pin, no reuse; the worker reports it
-        snapshot = {**snapshot, IMAGE_ID_KEY: image_id}
-        prior = self.store.find_succeeded_job(
-            operation_slug=operation_slug, args_json=canonical_json(snapshot["resolved_args"]),
-            operation_version=snapshot["operation"].get("version"),
-            snapshot_field=(IMAGE_ID_KEY, image_id))
-        if prior is None:
+        reuse = None
+        if image_id is not None:
+            prior = self.store.find_succeeded_job(
+                operation_slug=job.operation_slug, args_json=canonical_json(snapshot["resolved_args"]),
+                operation_version=snapshot["operation"].get("version"), image_id=image_id)
+            if prior is not None:
+                reuse = {"job_id": prior.id, "finished_at": str(prior.finished_at),
+                         "summary": (prior.output_tail or "")[-4096:]}
+        return canonical_json({"image_id": image_id, "reuse": reuse})
+
+    @staticmethod
+    def _pinned_snapshot(job, snapshot: dict) -> dict:
+        """The snapshot the worker runs: the stored one plus the test_run pin."""
+        from .test_run import IMAGE_ID_KEY
+
+        pin = json.loads(job.test_run_pin_json) if getattr(job, "test_run_pin_json", None) else None
+        if not pin:
             return snapshot
-        return {**snapshot, TEST_RUN_REUSE_KEY: {
-            "job_id": prior.id, "finished_at": str(prior.finished_at),
-            "summary": (prior.output_tail or "")[-4096:]}}
+        if pin.get("image_id"):
+            snapshot = {**snapshot, IMAGE_ID_KEY: pin["image_id"]}
+        if pin.get("reuse"):
+            snapshot = {**snapshot, TEST_RUN_REUSE_KEY: pin["reuse"]}
+        return snapshot
 
     def _test_run_docker_api(self):
         from .executor import DockerAPI
@@ -981,6 +990,10 @@ class OpsService:
                 executor.preflight(snapshot)
                 self._check_gpu_handoff(job, snapshot)
                 occupied = self._house_occupied_now(snapshot)
+                if (snapshot.get("spec") or {}).get("action") == TEST_RUN_ACTION:
+                    if current.test_run_pin_json is None:
+                        current = self.store.pin_test_run(job.id, self._test_run_pin(current, snapshot))
+                    snapshot = self._pinned_snapshot(current, snapshot)
             except ExecutorError as exc:
                 # No target action can have been submitted before the claim. Keep
                 # QUEUED for an operator fixing prerequisites, with a visible reason,
@@ -1136,7 +1149,7 @@ class OpsService:
                 if self.gate_driver is not None:
                     self.gate_driver.reconcile(job)
             else:
-                snapshot = json.loads(job.invocation_snapshot_json)
+                snapshot = self._pinned_snapshot(job, json.loads(job.invocation_snapshot_json))
                 executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
                 # A dispatcher may be between claim and Docker create. A grace
                 # interval prevents a concurrent status read declaring it lost.

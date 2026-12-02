@@ -348,7 +348,7 @@ def test_reused_receipt_returns_without_any_container():
     assert api.created == {} and api.calls == []
 
 
-def test_service_reuse_is_keyed_on_version_args_and_image_id():
+def test_reconciler_pin_reuse_is_keyed_on_version_args_and_image_id():
     import json as _json
     from datetime import datetime, timezone
     from types import SimpleNamespace
@@ -370,7 +370,7 @@ def test_service_reuse_is_keyed_on_version_args_and_image_id():
         return OpsJob(id=jid, operation_id="op", operation_slug="sample.test-run", operation_version=version,
                       args_json=canonical_json(a), state=state, idempotency_key=jid, output_tail=jid,
                       finished_at=datetime(2026, 1, 1, 0, minute, tzinfo=timezone.utc),
-                      invocation_snapshot_json=_json.dumps({test_run.IMAGE_ID_KEY: image}))
+                      test_run_pin_json=_json.dumps({"image_id": image, "reuse": None}))
 
     with Session(store.engine) as session:
         # Older than any "latest 50" window: 60 newer non-matching rows follow it.
@@ -380,19 +380,36 @@ def test_service_reuse_is_keyed_on_version_args_and_image_id():
         session.add(job("old-version", version=1, minute=2))
         session.add(job("other-image", image=img_b, minute=3))
         session.add(job("failed", state="failed", minute=4))
+        session.add(OpsJob(id="new", operation_id="op", operation_slug="sample.test-run", operation_version=2,
+                           args_json=canonical_json(args), state="queued", idempotency_key="new"))
         session.commit()
 
     images = {"img": img_a}
     svc = SimpleNamespace(store=store, _test_run_docker_api=lambda: SimpleNamespace(
         request=lambda method, path, **kw: {"Id": images["img"]}))
     snap = {"spec": _spec(), "resolved_args": args, "operation": {"version": 2}}
-    out = OpsService._test_run_reuse(svc, "sample.test-run", snap)
-    assert out[test_run.REUSE_KEY]["job_id"] == "match" and out[test_run.IMAGE_ID_KEY] == img_a
+    new = store.get_job("new")
+    pin = OpsService._test_run_pin(svc, new, snap)
+    assert _json.loads(pin)["reuse"]["job_id"] == "match"
     images["img"] = "sha256:" + "c" * 64  # tag moved to a new build: no reuse, new pin
-    out = OpsService._test_run_reuse(svc, "sample.test-run", snap)
-    assert test_run.REUSE_KEY not in out and out[test_run.IMAGE_ID_KEY] == images["img"]
-    assert test_run.REUSE_KEY not in OpsService._test_run_reuse(svc, "sample.test-run",
-                                                                {**snap, "operation": {"version": 3}})
+    moved = OpsService._test_run_pin(svc, new, snap)
+    assert _json.loads(moved) == {"image_id": images["img"], "reuse": None}
+    assert _json.loads(OpsService._test_run_pin(svc, new, {**snap, "operation": {"version": 3}}))["reuse"] is None
+    # Written once: a later pass never replaces the pin the worker request used.
+    pinned = store.pin_test_run("new", pin)
+    assert store.pin_test_run("new", moved).test_run_pin_json == pin
+    out = OpsService._pinned_snapshot(pinned, snap)
+    assert out[test_run.IMAGE_ID_KEY] == img_a and out[test_run.REUSE_KEY]["job_id"] == "match"
+    assert OpsService._pinned_snapshot(new, snap) == snap
+
+
+def test_app_never_resolves_toolchain_images():
+    import inspect
+    from llm_bawt.ops.service import OpsService
+
+    admit = inspect.getsource(OpsService.dispatch_job)
+    assert "_test_run_pin" not in admit and "_test_run_docker_api" not in admit
+    assert "_test_run_pin" in inspect.getsource(OpsService._dispatch_queued)
 
 
 def test_worker_runs_the_pinned_image_id_not_the_tag():

@@ -276,7 +276,8 @@ class OpsStore:
         for table, columns in (
             ("ops_jobs", (("invocation_snapshot_json", "TEXT"), ("request_payload_json", "TEXT"),
                           ("caller_actor", "VARCHAR(128)"), *_JOB_QUIESCE_COLUMNS,
-                          *_JOB_WORKER_SLOT_COLUMNS, ("sequence_json", "TEXT"))),
+                          *_JOB_WORKER_SLOT_COLUMNS, ("sequence_json", "TEXT"),
+                          ("test_run_pin_json", "TEXT"))),
             ("ops_operations", (*_OP_QUIESCE_COLUMNS, ("execution_tag", "VARCHAR(64)"),
                                 ("notify_bell", "BOOLEAN NOT NULL DEFAULT false"),
                                 ("approval_required", "BOOLEAN NOT NULL DEFAULT true"))),
@@ -638,26 +639,37 @@ class OpsStore:
             return list(session.exec(select(OpsJob).where(*self._job_filters(operation_slug, state))
                 .order_by(OpsJob.submitted_at.desc(), OpsJob.id.desc()).offset(offset).limit(limit)).all())
 
-    def find_succeeded_job(self, *, operation_slug, args_json, operation_version, snapshot_field):
+    def find_succeeded_job(self, *, operation_slug, args_json, operation_version, image_id):
         """Newest succeeded job of exactly this operation, version and args
-        whose snapshot pins ``snapshot_field`` (name, value). Keyed in SQL; the
-        pinned field is confirmed on the parsed snapshot."""
+        whose reconciler-written test_run pin names ``image_id``. Keyed in
+        SQL; the pinned ID is confirmed on the parsed pin."""
         if self.engine is None:
             return None
-        name, value = snapshot_field
         with Session(self.engine) as session:
             rows = session.exec(select(OpsJob).where(
                 OpsJob.operation_slug == operation_slug, OpsJob.state == JOB_SUCCEEDED,
                 OpsJob.args_json == args_json, OpsJob.operation_version == operation_version,
-                OpsJob.invocation_snapshot_json.contains(value))
+                OpsJob.test_run_pin_json.contains(image_id))
                 .order_by(OpsJob.finished_at.desc(), OpsJob.id.desc())).all()
         for row in rows:
             try:
-                if json.loads(row.invocation_snapshot_json or "{}").get(name) == value:
+                if json.loads(row.test_run_pin_json or "{}").get("image_id") == image_id:
                     return row
             except ValueError:
                 continue
         return None
+
+    def pin_test_run(self, job_id, pin_json):
+        """Write a queued job's test_run pin once; an existing pin always wins
+        (a retried dispatch reuses it, so the worker request never changes)."""
+        if self.engine is None:
+            return None
+        with Session(self.engine) as session:
+            session.execute(update(OpsJob).where(
+                OpsJob.id == job_id, OpsJob.state == JOB_QUEUED, OpsJob.test_run_pin_json.is_(None))
+                .values(test_run_pin_json=pin_json).execution_options(synchronize_session=False))
+            session.commit()
+        return self.get_job(job_id)
 
     def count_jobs(self, *, operation_slug=None, state=None):
         if self.engine is None:
