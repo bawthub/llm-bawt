@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import httpx
 from pydantic import Field
@@ -463,6 +464,14 @@ async def update_task(
     image_role: ImageRole | None = None,
     image_captions: dict[str, str] | None = None,
     replace_current_results: bool = False,
+    release: Annotated[
+        str | None,
+        Field(description='Tag the card to a release: "next" (soonest planned) or a release name.'),
+    ] = None,
+    release_components: Annotated[
+        list[str] | None,
+        Field(description="Images the card changes in that release, e.g. frontend, app, agent-bridge."),
+    ] = None,
 ) -> dict:
     """Update a task's fields. Only provided fields are changed.
 
@@ -579,6 +588,9 @@ async def update_task(
                   results not labelled "result" in this call move to History.
                   Nothing is removed. Without it, a new result joins the
                   current set.
+        release: Tag this card to a release ("next" or its name, e.g.
+                 "v0.1.144"); tagging again adds components.
+        release_components: Components it changes in that release.
 
     Returns:
         Compact updated task summary, or error dict. Use tasks_get for full detail.
@@ -663,6 +675,13 @@ async def update_task(
     if replace_current_results:
         body["replaceResults"] = True
 
+    if release is not None or release_components is not None:
+        tagged = await _tag_release(task_id, release, release_components or [])
+        if "error" in tagged or not body:
+            if not body and associate_current_turn and "error" not in tagged:
+                tagged["currentTurnAssociation"] = await associate_task_to_current_turn(task_id)
+            return tagged
+
     if not body:
         if associate_current_turn:
             return _turn_images(await associate_task_to_current_turn(task_id), [], turn_error)
@@ -721,6 +740,32 @@ async def update_task(
         return updated
     except httpx.HTTPStatusError as e:
         return _patch_error(e)
+
+
+async def _tag_release(task_id: str, release: str | None, components: list[str]) -> dict:
+    """TASK-2717: tag a card to a release on BawtHub's Releases page."""
+    ref = (release or "next").strip()
+    try:
+        if ref.lower() == "next":
+            page = await _api_get("/tasks/releases")
+            nxt = page.get("next") if isinstance(page, dict) else None
+            if not isinstance(nxt, dict) or not nxt.get("name"):
+                return {"error": "no planned release; a coordinator creates the next one"}
+            ref = str(nxt["name"])
+        short = task_id.upper()
+        if not short.startswith("TASK-"):
+            row = await _api_get(f"/tasks/{task_id}")
+            short = str((row or {}).get("shortId") or "")
+        view = await _api_post(
+            f"/tasks/releases/{quote(ref, safe='')}/tasks",
+            json={"tasks": [{"task": short, "components": components}]},
+        )
+    except httpx.HTTPStatusError as error:
+        return _http_error(error)
+    tasks = view.get("tasks", []) if isinstance(view, dict) else []
+    mine = next((t for t in tasks if str(t.get("shortId", "")).upper() == short), None)
+    return {"ok": True, "release": ref, "task": short,
+            "components": (mine or {}).get("components", components)}
 
 
 def _turn_images(result: Any, attached: list[str], error: str | None) -> Any:
