@@ -165,12 +165,24 @@ def export_body(spec: dict, commit: str, job_id: str, volume: str) -> dict:
             "HostConfig": _host(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=mounts, network="none")}
 
 
+#: The stock postgres entrypoint starts as root, chowns the data and socket
+#: directories, then drops to the postgres user (gosu). Exactly these three
+#: capabilities make that work (proven on the Docker host with the pinned
+#: image: none of them fails at chown; CHOWN+SETUID+SETGID reaches
+#: pg_isready). Everything else stays dropped; no-new-privileges still holds.
+PG_CAPS = ["CHOWN", "SETUID", "SETGID"]
+
+
+def _pg_host(*, mounts: list, network: str) -> dict:
+    return {**_host(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=mounts, network=network),
+            "CapAdd": list(PG_CAPS), "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}
+
+
 def postgres_body(job_id: str, network: str, password: str) -> dict:
     return {"Image": PG_IMAGE, "Env": ["POSTGRES_USER=test", f"POSTGRES_PASSWORD={password}",
                                        "POSTGRES_DB=test"],
             "Labels": _labels(job_id, "postgres"),
-            "HostConfig": {**_host(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=[], network=network),
-                           "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}}
+            "HostConfig": _pg_host(mounts=[], network=network)}
 
 
 def private_postgres_body(job_id: str, socket_volume: str) -> dict:
@@ -182,8 +194,7 @@ def private_postgres_body(job_id: str, socket_volume: str) -> dict:
                     f"POSTGRES_DB={PRIVATE_PG_DATABASE}"],
             "Cmd": ["postgres", "-c", "listen_addresses=", "-c", f"port={PRIVATE_PG_PORT}"],
             "Labels": _labels(job_id, "postgres"),
-            "HostConfig": {**_host(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=mounts, network="none"),
-                           "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}}
+            "HostConfig": _pg_host(mounts=mounts, network="none")}
 
 
 def private_pg_binding(job_id: str, commit: str) -> dict:

@@ -523,3 +523,12 @@ def test_private_socket_postgres_matches_binding_contract():
 def _valid_job_for_mode():
     from llm_bawt.ops.seeds import _TEST_RUN_SUITES
     return dict(_TEST_RUN_SUITES["llm-bawt"]["gate"][0])
+
+
+def test_postgres_sidecars_add_back_only_the_bootstrap_caps():
+    for body in (test_run.postgres_body("job1", "net", "pw"), test_run.private_postgres_body("job1", "sock")):
+        host = body["HostConfig"]
+        assert host["CapDrop"] == ["ALL"] and sorted(host["CapAdd"]) == ["CHOWN", "SETGID", "SETUID"]
+        assert host["SecurityOpt"] == ["no-new-privileges:true"] and host["Privileged"] is False
+    suite = test_run.suite_body(_spec(), _spec()["suites"]["gate"][0], "job1", "v", "jv", "net", None)
+    assert "CapAdd" not in suite["HostConfig"]
