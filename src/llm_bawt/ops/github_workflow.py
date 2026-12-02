@@ -19,6 +19,13 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _SEMVER_TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
+def _created_at(run: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(run.get("created_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 class GitHubWorkflowError(RuntimeError):
     """A classified GitHub transport or contract failure."""
 
@@ -82,6 +89,7 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
     MAX_JSON_BYTES = 1024 * 1024
     MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
     CORRELATION_PAGE_SIZE = 100
+    CORRELATION_FALLBACK_PAGE_SIZE = 10
 
     def __init__(
         self,
@@ -250,18 +258,54 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
         if after is not None:
             floor = after.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             path += f"&created=%3E%3D{floor}"
-        data = self._json(path)
-        total = data.get("total_count")
-        items = data.get("workflow_runs")
-        if type(total) is not int or total < 0 or not isinstance(items, list):
-            raise GitHubWorkflowError("github_contract", "GitHub run list lacks total_count/workflow_runs")
+        total, items = self._run_page(path)
         if total > len(items):
             raise GitHubWorkflowError(
                 "correlation_truncated",
                 f"{total} workflow runs in the dispatch window exceed one {len(items)}-run response; "
                 "refusing to guess",
             )
-        runs = [run for run in items if isinstance(run, dict)]
+        matches = self._matching_runs(items, expected_title, repository, branch, after)
+        if matches or after is None:
+            return matches
+        # TASK-2715: GitHub serves the created= filter from an index that can lag
+        # the run list by more than the correlation window, so a run the plain
+        # newest-first listing already shows is missing from the filtered one.
+        # Check one small unfiltered page (bounded size, unlike TASK-2667's
+        # 100-run listing). Unless that page reaches back past the dispatch, a
+        # second matching run could sit beyond it, so refuse rather than guess.
+        path = (f"/repos/{repository}/actions/workflows/{workflow_path}/runs"
+                f"?event=workflow_dispatch&branch={branch}"
+                f"&per_page={self.CORRELATION_FALLBACK_PAGE_SIZE}")
+        total, items = self._run_page(path)
+        if total > len(items) and not any(
+            (created := _created_at(run)) is not None and created < after for run in items
+        ):
+            raise GitHubWorkflowError(
+                "correlation_truncated",
+                f"the newest {len(items)} workflow runs are all inside the dispatch window; "
+                "refusing to guess",
+            )
+        return self._matching_runs(items, expected_title, repository, branch, after)
+
+    def _run_page(self, path: str) -> tuple[int, list[dict[str, Any]]]:
+        data = self._json(path)
+        total = data.get("total_count")
+        items = data.get("workflow_runs")
+        if type(total) is not int or total < 0 or not isinstance(items, list):
+            raise GitHubWorkflowError("github_contract", "GitHub run list lacks total_count/workflow_runs")
+        # Non-object entries still count toward the page (for the truncation
+        # check) but can never match: an empty dict has no title.
+        return total, [run if isinstance(run, dict) else {} for run in items]
+
+    @staticmethod
+    def _matching_runs(
+        runs: list[dict[str, Any]],
+        expected_title: str,
+        repository: str,
+        branch: str,
+        after: datetime | None,
+    ) -> list[dict[str, Any]]:
         matches = []
         for run in runs:
             if run.get("display_title") != expected_title:
@@ -271,11 +315,8 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
             if (run.get("repository") or {}).get("full_name") != repository:
                 continue
             if after is not None:
-                try:
-                    created = datetime.fromisoformat(str(run.get("created_at")).replace("Z", "+00:00"))
-                except ValueError:
-                    continue
-                if created < after:
+                created = _created_at(run)
+                if created is None or created < after:
                     continue
             matches.append(run)
         return matches

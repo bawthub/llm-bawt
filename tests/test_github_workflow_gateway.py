@@ -146,6 +146,53 @@ def test_correlation_response_over_the_json_bound_still_refuses():
     assert exc.value.code == "response_too_large"
 
 
+def _recent_url():
+    return f"{API}/repos/{REPO}/actions/workflows/{WF}/runs?event=workflow_dispatch&branch=main&per_page=10"
+
+
+def test_correlation_falls_back_to_the_newest_runs_while_the_created_filter_lags():
+    """TASK-2715: GitHub's created= index lagged the run list past the 5-minute
+    window, returning 0 runs while the plain newest-first list showed the run."""
+    recent = [_bulky(1), _run(), _bulky(2, created_at="2026-10-07T11:59:00Z")]
+    gateway, fake = _gateway({
+        ("GET", _list_url()): _page([], 0),
+        ("GET", _recent_url()): _page(recent, 40),
+    })
+    found = gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert [run["id"] for run in found] == [99]
+    assert len(fake.seen) == 2
+    # Bounded: a full fallback page of real-size runs stays far under the JSON limit.
+    page = [_bulky(i) for i in range(HttpGitHubWorkflowGateway.CORRELATION_FALLBACK_PAGE_SIZE)]
+    assert len(json.dumps({"workflow_runs": page})) < HttpGitHubWorkflowGateway.MAX_JSON_BYTES // 4
+
+
+def test_correlation_fallback_still_applies_the_window_and_finds_nothing_when_absent():
+    old = _run(created_at="2026-10-07T11:00:00Z")
+    gateway, _ = _gateway({
+        ("GET", _list_url()): _page([], 0),
+        ("GET", _recent_url()): _page([old], 5),
+    })
+    assert gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER) == []
+
+
+def test_correlation_fallback_refuses_when_its_page_does_not_reach_the_dispatch():
+    full = [_run(id=i, title=f"Release frontend release-{i:032x}") for i in range(10)]
+    full[3] = _run()
+    gateway, _ = _gateway({
+        ("GET", _list_url()): _page([], 0),
+        ("GET", _recent_url()): _page(full, 30),
+    })
+    with pytest.raises(GitHubWorkflowError) as exc:
+        gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert exc.value.code == "correlation_truncated"
+
+
+def test_correlation_skips_the_fallback_when_the_filtered_list_matches():
+    gateway, fake = _gateway({("GET", _list_url()): _page([_run()], 1)})
+    gateway.find_correlated_runs(REPO, WF, "main", REQ, created_after=AFTER)
+    assert len(fake.seen) == 1
+
+
 def test_dispatch_requires_204_and_full_rerun_requires_201():
     dispatch = f"{API}/repos/{REPO}/actions/workflows/{WF}/dispatches"
     rerun = f"{API}/repos/{REPO}/actions/runs/99/rerun"
