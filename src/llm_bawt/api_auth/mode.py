@@ -15,6 +15,7 @@ Contract (design rev 3, reviewed under TASK-2380):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -93,6 +94,18 @@ class ModeResolver:
             if self._failing:
                 logger.info("API auth settings readable again; mode %s", mode)
             self._mode, self._read_at, self._failing = mode, now, False
+
+    async def arefresh(self) -> None:
+        """Refresh a stale cache off the event loop (TASK-2672).
+
+        The settings read is a synchronous DB query; on the loop thread it
+        stalled every request behind it. A fresh cache returns at once.
+        """
+        if self._force:
+            return
+        if self._read_at is not None and self._clock() - self._read_at < self._ttl:
+            return
+        await asyncio.to_thread(self._refresh)
 
     def mode(self) -> str:
         if self._force:

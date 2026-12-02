@@ -77,7 +77,9 @@ def _adapter_or_404(provider_id: str):
 @router.get("/v1/providers")
 async def list_providers():
     service = get_service()
-    return {"providers": [a.descriptor() for a in all_adapters(service.config)]}
+    # TASK-2672: descriptors read health, which can query the DB; off the loop.
+    return {"providers": await run_in_threadpool(
+        lambda: [a.descriptor() for a in all_adapters(service.config)])}
 
 
 @router.get("/v1/providers/health")
@@ -116,7 +118,7 @@ async def providers_health():
 
 @router.get("/v1/providers/{provider_id}")
 async def get_provider(provider_id: str):
-    return _adapter_or_404(provider_id).descriptor()
+    return await run_in_threadpool(_adapter_or_404(provider_id).descriptor)
 
 
 @router.post("/v1/providers/{provider_id}/connect/start")

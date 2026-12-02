@@ -6,6 +6,8 @@ from web pages, including JS-rendered content.
 
 import logging
 import os
+import threading
+import time
 
 import httpx
 
@@ -16,6 +18,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_CRAWL4AI_URL = "http://localhost:11235"
 DEFAULT_MAX_CONTENT_CHARS = 50_000
 DEFAULT_TIMEOUT = 30
+AVAILABILITY_TTL_SECONDS = 60.0
 
 
 class WebFetchClient:
@@ -38,6 +41,8 @@ class WebFetchClient:
             or max_content_chars
         )
         self._client: httpx.Client | None = None
+        self._available: bool | None = None
+        self._available_at: float | None = None
 
     def _get_client(self) -> httpx.Client:
         """Lazy-initialize the HTTP client."""
@@ -139,17 +144,38 @@ class WebFetchClient:
             return f"Error: Crawl4AI HTTP {status}"
 
     def is_available(self) -> bool:
-        """Check if the Crawl4AI service is reachable."""
+        """Check if the Crawl4AI service is reachable (cached briefly, TASK-2672)."""
+        now = time.monotonic()
+        if self._available_at is not None and now - self._available_at < AVAILABILITY_TTL_SECONDS:
+            return bool(self._available)
         try:
             client = self._get_client()
             resp = client.get("/health")
-            return resp.status_code == 200
+            ok = resp.status_code == 200
         except Exception:
-            return False
+            ok = False
+        self._available, self._available_at = ok, now
+        return ok
 
-    def __del__(self) -> None:
+    def close(self) -> None:
         if self._client:
             self._client.close()
+            self._client = None
+
+
+# TASK-2672: one client per process. Bot setup used to build a client (and its
+# connection pool) per bot instance, and a dropped one closed its sockets in a
+# finalizer, which runs wherever GC happens, often on the event loop.
+_shared: WebFetchClient | None = None
+_shared_lock = threading.Lock()
+
+
+def shared_client() -> WebFetchClient:
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = WebFetchClient()
+        return _shared
 
 
 _TRUNCATION_MARKER = "\n\n[Content truncated]"

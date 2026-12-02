@@ -168,6 +168,9 @@ class ApiAuthMiddleware:
         path = scope.get("path") or ""
         if kind == "http" and (path in self.allowed_paths or scope.get("method") == "OPTIONS"):
             return await self.app(scope, receive, send)
+        arefresh = getattr(self.resolver, "arefresh", None)
+        if arefresh is not None:  # read a stale setting off the loop (TASK-2672)
+            await arefresh()
         mode = self.resolver.mode()
         if mode == "off":
             return await self.app(scope, receive, send)

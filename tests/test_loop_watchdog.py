@@ -1,6 +1,7 @@
 """Exercise the production metrics route and watchdog against real ASGI requests."""
 
 import asyncio
+import gc
 import io
 import json
 import logging
@@ -122,7 +123,9 @@ def test_stall_captures_in_flight_stack_without_holding_app_log_sink(monkeypatch
             root.removeHandler(app_handler)
             app_handler.close()
 
-        assert len(output) == 1
+        # Each capture is a stall line plus an all-threads line (TASK-2672).
+        assert [line.split(b" ", 2)[1] for line in output] == [b"event_loop_stall", b"event_loop_stall_threads"]
+        assert all(len(line) <= 4096 for line in output)
         prefix = b"WARNING event_loop_stall "
         assert output[0].startswith(prefix) and len(output[0]) <= 4096
         payload = json.loads(output[0][len(prefix):])
@@ -170,11 +173,40 @@ def test_long_stall_is_captured_once_during_cooldown_and_blocked_output(monkeypa
         release.set()
         monitor._writer.join(HANG_GUARD)
     assert not monitor._writer.is_alive()
-    assert len(lines) == 2
-    long = json.loads(lines[1][len(b"WARNING event_loop_stall "):])
+    # Each capture adds one all-threads line after its stall line (TASK-2672).
+    assert len(lines) == 4
+    long = json.loads(lines[2][len(b"WARNING event_loop_stall "):])
     assert long["long_stall"] is True and long["lag_ms_at_capture"] >= 3100
     assert any(frame["function"] == "test_long_stall_is_captured_once_during_cooldown_and_blocked_output"
                for frame in long["frames"])
+    assert "cpus" in long
+    dump = json.loads(lines[3][len(b"WARNING event_loop_stall_threads "):])
+    assert dump["stall_episode"] == long["stall_episode"]
+    assert any(t.startswith("event-loop-watchdog-output:") for t in dump["threads"])
+
+
+def test_gc_clock_reports_a_running_collection_and_recent_pauses():
+    clock = loop_watchdog._GcClock()
+    clock("start", {"generation": 2})
+    started = clock.started
+    running = clock.describe(started + 0.4, 0.4)
+    assert running["gc_generation"] == 2 and running["gc_running_ms"] == 400.0
+    clock.started = started - 0.3  # the collection took 300 ms
+    clock("stop", {"generation": 2})
+    done = clock.describe(time.monotonic(), 0.5)
+    assert "gc_running_ms" not in done
+    assert done["gc_pauses_ms"][-1][1] == 2 and done["gc_pauses_ms"][-1][0] >= 300
+    assert "gc_pauses_ms" not in clock.describe(time.monotonic() + 10, 0.5)  # outside the stall
+
+
+def test_watchdog_registers_its_gc_callback_only_while_running():
+    async def exercise():
+        monitor = LoopStallWatchdog()
+        monitor.start()
+        assert monitor._gc in gc.callbacks
+        await monitor.stop()
+        assert monitor._gc not in gc.callbacks
+    asyncio.run(exercise())
 
 
 def test_health_handler_keeps_serving_other_requests_during_sync_work(monkeypatch):

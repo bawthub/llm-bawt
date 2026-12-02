@@ -17,10 +17,32 @@ logger = logging.getLogger(__name__)
 POOL_FILE_ENV = "BAWT_HOUSE_POOL_FILE"
 
 
+_cache: tuple[tuple, dict | None] | None = None
+
+
 def _validated_pool() -> dict | None:
+    """The validated pool, re-read only when the file changes (TASK-2672).
+
+    Async routes call this on the event loop; reading and validating the file
+    on every call stalled it. A stat is cheap; the read and validate are not.
+    """
+    global _cache
     path = os.environ.get(POOL_FILE_ENV, "").strip()
     if not path:
         return None
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        key = (path, None)
+    if _cache is not None and _cache[0] == key and key[1] is not None:
+        return _cache[1]
+    pool = _read_pool(path)
+    _cache = (key, pool)
+    return pool
+
+
+def _read_pool(path: str) -> dict | None:
     try:
         from agent_bridge.house_pool import validate_pool
 

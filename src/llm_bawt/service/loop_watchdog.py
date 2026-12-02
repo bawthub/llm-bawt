@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import gc
 import math
+import os
 import sys
 import threading
 import time
@@ -43,23 +45,112 @@ def _stack_frames(frame: FrameType | None) -> list[dict[str, str | int]]:
     return frames
 
 
-def _emit_warning(lag: float, frames: list[dict[str, str | int]], episode: int, *, long: bool) -> None:
+class _GcClock:
+    """Cyclic GC timing from ``gc.callbacks`` (TASK-2672).
+
+    Tells a stall with no app frame apart: a collection running, or one that
+    just paused the process, shows here. The callback runs in whichever
+    thread triggered the collection, so it only stores numbers.
+    """
+
+    def __init__(self) -> None:
+        self.started: float | None = None
+        self.generation = -1
+        self.recent: deque[tuple[float, float, int]] = deque(maxlen=GC_RECENT)
+
+    def __call__(self, phase: str, info: dict) -> None:
+        now = time.monotonic()
+        if phase == "start":
+            self.started, self.generation = now, int(info.get("generation", -1))
+        elif self.started is not None:
+            took = now - self.started
+            if took >= GC_RECORD_SECONDS:
+                self.recent.append((now, took, self.generation))
+            self.started = None
+
+    def describe(self, now: float, lag: float) -> dict:
+        """GC running now, and the pauses that ended inside this stall."""
+        out: dict = {}
+        started = self.started
+        if started is not None:
+            out["gc_running_ms"] = round((now - started) * 1000, 1)
+            out["gc_generation"] = self.generation
+        paused = [(round(took * 1000, 1), gen) for end, took, gen in list(self.recent) if now - end <= lag + 0.05]
+        if paused:
+            out["gc_pauses_ms"] = paused[-5:]
+        return out
+
+
+GC_RECENT = 64
+GC_RECORD_SECONDS = 0.005
+
+
+def _read_first_line(path: str) -> str | None:
+    try:
+        with open(path, encoding="ascii") as handle:
+            return handle.readline().strip()
+    except OSError:
+        return None
+
+
+def _host_load() -> dict:
+    """Host load and CPU pressure, so CPU starvation shows in the stall line."""
+    out: dict = {}
+    try:
+        out["loadavg1"] = round(os.getloadavg()[0], 2)
+    except OSError:
+        pass
+    out["cpus"] = os.cpu_count() or 0
+    psi = _read_first_line("/proc/pressure/cpu")  # "some avg10=… avg60=… avg300=… total=…"
+    if psi:
+        fields = dict(part.split("=", 1) for part in psi.split()[1:] if "=" in part)
+        if "avg10" in fields:
+            out["cpu_pressure_avg10"] = fields["avg10"]
+    return out
+
+
+def _thread_dump(skip: set[int]) -> list[str]:
+    """Innermost three frames of every other thread: a busy one holds the GIL."""
+    names = {t.ident: t.name for t in threading.enumerate()}
+    out = []
+    for ident, frame in sys._current_frames().items():
+        if ident in skip:
+            continue
+        frames = _stack_frames(frame)[:3]
+        where = " < ".join(f"{f['module']}.{f['function']}:{f['line']}" for f in frames)
+        out.append(f"{names.get(ident, ident)}: {where}")
+    return out[:MAX_DUMP_THREADS]
+
+
+MAX_DUMP_THREADS = 40
+
+
+def _write_line(tag: str, payload: dict, shrink: list) -> None:
     # One write within Linux PIPE_BUF, without StreamHandler or TextIO locks.
     # The OS sink can still block this daemon, but it cannot hold a logging
     # lock that the serving thread needs. Heartbeat accounting is independent.
-    payload = {"stall_episode": episode, "lag_ms_at_capture": round(lag * 1000, 3), "frames": frames}
-    if long:
-        payload["long_stall"] = True
     while True:
-        line = ("WARNING event_loop_stall " + json.dumps(payload, separators=(",", ":")) + "\n").encode()
-        if len(line) <= 4096:
+        line = (f"WARNING {tag} " + json.dumps(payload, separators=(",", ":")) + "\n").encode()
+        if len(line) <= 4096 or not shrink:
             break
-        frames.pop()
+        shrink.pop()
     try:
         _write_fd(2, line)
     except OSError:
         # No retry and no fallback to the shared logger if stderr is unavailable.
         pass
+
+
+def _emit_warning(lag: float, frames: list[dict[str, str | int]], episode: int, *, long: bool,
+                  context: dict | None = None, threads: list[str] | None = None) -> None:
+    payload = {"stall_episode": episode, "lag_ms_at_capture": round(lag * 1000, 3), "frames": frames}
+    if long:
+        payload["long_stall"] = True
+    if context:
+        payload.update(context)
+    _write_line("event_loop_stall", payload, frames)
+    if threads:
+        _write_line("event_loop_stall_threads", {"stall_episode": episode, "threads": threads}, threads)
 
 
 class LoopStallWatchdog:
@@ -84,18 +175,22 @@ class LoopStallWatchdog:
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._watcher = threading.Thread(target=self._watch, name="event-loop-watchdog", daemon=True)
         self._writer = threading.Thread(target=self._write_warnings, name="event-loop-watchdog-output", daemon=True)
+        self._gc = _GcClock()
 
     def start(self) -> None:
         """Call once, from the serving loop."""
         loop = asyncio.get_running_loop()
         self._loop_thread = threading.get_ident()
         self._deadline = time.monotonic() + self._heartbeat_interval
+        gc.callbacks.append(self._gc)
         self._writer.start()
         self._watcher.start()
         self._heartbeat_task = loop.create_task(self._heartbeat())
 
     async def stop(self) -> None:
         self._stop.set()
+        if self._gc in gc.callbacks:
+            gc.callbacks.remove(self._gc)
         if self._heartbeat_task is not None:
             self._heartbeat_task.cancel()
             await asyncio.gather(self._heartbeat_task, return_exceptions=True)
@@ -152,7 +247,9 @@ class LoopStallWatchdog:
             else:
                 return
             frames = _stack_frames(sys._current_frames().get(self._loop_thread))
-            warning = (lag, frames, self._stall_count)
+            context = self._gc.describe(now, lag)
+            threads = _thread_dump({self._loop_thread, threading.get_ident()})
+            warning = (lag, frames, self._stall_count, context, threads)
 
         # A blocked sink cannot stop sampling. Keep the newest severe captures
         # under sustained output backpressure and prefer them to a short warning.
@@ -179,7 +276,8 @@ class LoopStallWatchdog:
                 else:
                     return
             # No sink access while holding either monitor lock.
-            _emit_warning(*warning, long=long)
+            lag, frames, episode, context, threads = warning
+            _emit_warning(lag, frames, episode, long=long, context={**context, **_host_load()}, threads=threads)
 
     def snapshot(self) -> dict[str, float | int]:
         """Non-destructive rolling window; independent scrape clients cannot erase peaks."""

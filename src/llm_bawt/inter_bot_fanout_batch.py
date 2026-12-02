@@ -117,10 +117,10 @@ class FanoutBatch:
         body = self._body
         deliveries: list[dict[str, Any]] = []
         refused: list[dict[str, Any]] = []
-        recorded = ledger.recorded(sender, batch_id) if ledger is not None else None
+        recorded = await ledger.arecorded(sender, batch_id) if ledger is not None else None
         if recorded is None and principal.kind == "bot":
             try:
-                ledger.check(sender, batch_id)
+                await ledger.acheck(sender, batch_id)
             except FanoutRateLimited as exc:
                 raise DeliveryRefused(status_code=429, detail={
                     "error": "fanout_rate_limited", "detail": str(exc),

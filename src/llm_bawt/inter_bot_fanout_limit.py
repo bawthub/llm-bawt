@@ -98,6 +98,13 @@ class FanoutLedger:
         if recent >= LIMIT:
             raise FanoutRateLimited(sender, recent)
 
+    # Loop-safe forms (TASK-2672): the same reads in a worker thread.
+    async def arecorded(self, sender: str, batch_id: str) -> Mapping[str, Any] | None:
+        return await asyncio.to_thread(self.recorded, sender, batch_id)
+
+    async def acheck(self, sender: str, batch_id: str) -> None:
+        await asyncio.to_thread(self.check, sender, batch_id)
+
 
 def _local_lock(sender: str) -> asyncio.Lock:
     locks = _LOCAL_LOCKS.setdefault(asyncio.get_running_loop(), {})
@@ -111,17 +118,31 @@ async def sender_batch_lock(engine, sender: str) -> AsyncIterator[FanoutLedger]:
     Raises :class:`FanoutBusy` at entry when another process holds it.
     """
     async with _local_lock(sender):
-        with engine.connect() as conn, conn.begin():
-            held = conn.execute(sa_text(
-                "SELECT pg_try_advisory_xact_lock(hashtext(:namespace), hashtext(:sender))"
-            ), {"namespace": _LOCK_NAMESPACE, "sender": sender}).scalar()
-            if not held:
-                raise FanoutBusy(sender)
-            yield FanoutLedger(conn)
+        # TASK-2672: every blocking DB step runs in a worker thread. The one
+        # connection is only ever used by one step at a time, in order.
+        conn = await asyncio.to_thread(engine.connect)
+        try:
+            tx = await asyncio.to_thread(conn.begin)
+            try:
+                held = await asyncio.to_thread(lambda: conn.execute(sa_text(
+                    "SELECT pg_try_advisory_xact_lock(hashtext(:namespace), hashtext(:sender))"
+                ), {"namespace": _LOCK_NAMESPACE, "sender": sender}).scalar())
+                if not held:
+                    raise FanoutBusy(sender)
+                yield FanoutLedger(conn)
+            except BaseException:
+                await asyncio.to_thread(tx.rollback)
+                raise
+            await asyncio.to_thread(tx.commit)
+        finally:
+            await asyncio.to_thread(conn.close)
 
 
 @asynccontextmanager
 async def batch_reader(engine) -> AsyncIterator[FanoutLedger]:
     """An unlocked ledger, for callers that are not rate limited."""
-    with engine.connect() as conn:
+    conn = await asyncio.to_thread(engine.connect)
+    try:
         yield FanoutLedger(conn)
+    finally:
+        await asyncio.to_thread(conn.close)

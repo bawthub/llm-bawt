@@ -629,8 +629,8 @@ class ToolExecutor:
         if self.web_fetch_client:
             return
         try:
-            from ..integrations.web_fetch.client import WebFetchClient
-            client = WebFetchClient()
+            from ..integrations.web_fetch.client import shared_client
+            client = shared_client()
             if client.is_available():
                 self.web_fetch_client = client
                 logger.debug("Web fetch client initialized")
