@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Query
 from ...bots import BotManager, bot_registry_error
 from ...steer_capabilities import bot_steer_caps
 from ...voice_resolution import global_default_voice, resolve_bot_voice
+from ...entity_presentation import stable_entity_color
+from ...message_authorship import normalize_entity_id
 from ..dependencies import get_service
 from ..providers.registry import access_path_connections, route_eligibility
 from ..schemas import (
@@ -227,6 +229,7 @@ def list_bots():
             uses_home_assistant=bot.uses_home_assistant,
             default_model=bot.default_model,
             color=bot.color,
+            display_color=bot.color or stable_entity_color("bot", normalize_entity_id(bot.slug)),
             cli_color=getattr(bot, "cli_color", None),
             avatar=bot.avatar,
             avatar_render=getattr(bot, "avatar_render", None),

@@ -145,3 +145,36 @@ def test_unresolved_legacy_author_uses_neutral_unknown() -> None:
     assert result.display_name == "Unknown participant"
     assert result.color == "slate"
     assert result.status == "unknown"
+
+
+def test_colorless_bot_envelope_matches_bots_list_display_color() -> None:
+    """TASK-2732: the live bubble (bots list) and persisted envelope agree."""
+    from llm_bawt.entity_presentation import stable_entity_color
+
+    engine = Engine()
+    engine.bot_rows[0].update(color=None)
+    author = EntityPresentationResolver(engine).resolve_many([AuthorReference.bot("snark")])[("bot", "snark")]
+    assert author.color == stable_entity_color("bot", "snark")
+
+
+def test_bots_list_sends_display_color(monkeypatch) -> None:
+    from llm_bawt.entity_presentation import stable_entity_color
+    from llm_bawt.service.routes import models
+
+    bot = SimpleNamespace(
+        slug="Sample", name="Sample", description=None, system_prompt="", requires_memory=False,
+        voice_optimized=False, tts_mode=False, include_summaries=False, include_in_global_search=False,
+        tags=[], default_voice=None, uses_tools=False, uses_search=False, uses_home_assistant=False,
+        default_model=None, color=None, avatar=None, agent_backend=None, agent_backend_config=None,
+        bot_type="chat", endpoint_id=None, harness=None,
+    )
+    monkeypatch.setattr(models, "get_service", lambda: SimpleNamespace(config=SimpleNamespace()))
+    monkeypatch.setattr(models, "BotManager", lambda _config: SimpleNamespace(list_bots=lambda: [bot]))
+    monkeypatch.setattr(models, "global_default_voice", lambda _config: None)
+    monkeypatch.setattr(models, "resolve_bot_voice", lambda *_a: SimpleNamespace(voice=None, source=None))
+    monkeypatch.setattr(models, "_read_slug_aliases", lambda _config: None)
+    monkeypatch.setattr(models, "bot_steer_caps", lambda *_a, **_k: [], raising=False)
+
+    listed = models.list_bots().data[0]
+    assert listed.color is None
+    assert listed.display_color == stable_entity_color("bot", "sample")

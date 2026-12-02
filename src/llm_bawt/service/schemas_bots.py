@@ -39,6 +39,9 @@ class BotInfo(BaseModel):
     uses_home_assistant: bool = False
     default_model: str | None = None
     color: str | None = None
+    # The color shown: ``color`` or, when unset, the same stable fallback
+    # message author envelopes use (TASK-2732). Editors keep using ``color``.
+    display_color: str | None = None
     cli_color: str | None = None
     avatar: str | None = None
     avatar_render: str | None = None

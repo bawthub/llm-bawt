@@ -26,6 +26,16 @@ _DEFAULT_COLORS = (
 )
 
 
+def stable_entity_color(entity_type: str, entity_id: str) -> str:
+    """The one color for an entity with none set (TASK-2732).
+
+    Message author envelopes and the bots list both use it, so a live reply
+    paints the same color its persisted message will carry.
+    """
+    digest = hashlib.sha256(f"{entity_type}:{entity_id}".encode()).digest()
+    return _DEFAULT_COLORS[digest[0] % len(_DEFAULT_COLORS)]
+
+
 @dataclass(frozen=True)
 class EntityPresentation:
     entity_type: str | None
@@ -152,8 +162,7 @@ class EntityPresentationResolver:
 
     @staticmethod
     def _stable_color(entity_type: str, entity_id: str) -> str:
-        digest = hashlib.sha256(f"{entity_type}:{entity_id}".encode()).digest()
-        return _DEFAULT_COLORS[digest[0] % len(_DEFAULT_COLORS)]
+        return stable_entity_color(entity_type, entity_id)
 
     def _system(self, author: AuthorReference) -> EntityPresentation:
         """TASK-1807: fixed first-party label; no profile lookup."""
