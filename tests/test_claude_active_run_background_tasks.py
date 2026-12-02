@@ -182,8 +182,8 @@ async def test_endless_progress_hits_the_hard_background_bound():
 
 @pytest.mark.anyio
 async def test_result_after_a_steer_over_background_ends_the_run():
-    """A user correction or ops quiesce steered during the wait must not stall
-    behind subagents that are still running."""
+    """An ops quiesce (system steer) during the wait must not stall behind
+    subagents that are still running."""
     client = _FakeClient()
     run = _run(client, background_tasks=True)
     client._query.frames.put_nowait(_started("a"))
