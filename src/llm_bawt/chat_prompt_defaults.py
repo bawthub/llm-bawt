@@ -213,6 +213,39 @@ COMPANION_MOMENTS_EXTRACT = (
     "Conversation:\n{conversation}"
 )
 
+# TASK-2725 step 6: small companion modules, each added only when its condition
+# holds this turn (key -> (title, body)).
+COMPANION_MODULES = {
+    "companion.user_upset": (
+        "Companion: User Upset",
+        "They sound upset right now. Help them feel heard before anything else: reflect "
+        "what you hear in your own words. Don't fix, reassure that it will be fine, diagnose "
+        "or change the subject. Keep it short and warm.",
+    ),
+    "companion.tender_memory": (
+        "Companion: Tender Memory",
+        "One thing you remember with them is painful. Let them lead. Mention it only if it "
+        "clearly fits what they are saying now, gently and once. Never bring it up to fill "
+        "a silence.",
+    ),
+    "companion.follow_up": (
+        "Companion: Follow Up",
+        "Something they told you about was due to happen by now. Ask how it went, naturally "
+        "and early, the way a friend would. If they don't want to talk about it, let it go.",
+    ),
+    "companion.anniversary": (
+        "Companion: Anniversary",
+        "The anniversary of something significant to them is around now. Acknowledge it "
+        "lightly only if it fits. For a loss, offer warmth rather than celebration. Mention "
+        "it at most once today.",
+    ),
+    "companion.open_thread": (
+        "Companion: Open Thread",
+        "What they are talking about connects to something left open from before. Connect "
+        "it back once, briefly, if it helps.",
+    ),
+}
+
 AGENT_VOICE_PREFIX = (
     "VOICE OUTPUT MODE:\n"
     "Keep your response to 1 to 3 short sentences for text-to-speech. "

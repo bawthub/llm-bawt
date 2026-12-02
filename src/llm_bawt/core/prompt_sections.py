@@ -240,6 +240,31 @@ class PromptSectionsMixin:
                           "reasons": [o.reasons for o in offers]},
             )
 
+    def _sec_companion_modules(self, builder: PromptBuilder, prompt: str) -> None:
+        """TASK-2725 step 6: companion modules whose condition holds this turn."""
+        if not self._companion_memory_on():
+            return
+        from ..memory import companion_modules
+        keys = companion_modules.select(prompt or "", getattr(self, "_companion_offers", []))
+        bodies, sources = [], []
+        for key in keys:
+            try:
+                resolved = self.config_resolver.resolve_body(key, scope_type="bot", scope_id=self.bot_id)
+            except Exception:
+                logger.warning("companion module %s unavailable; skipped", key, exc_info=True)
+                continue
+            if resolved and resolved.body and resolved.body.strip():
+                bodies.append(resolved.body.strip())
+                sources.append(f"{key}:{resolved.source}")
+        if bodies:
+            builder.add_section(
+                "companion_modules",
+                "\n\n".join(bodies),
+                position=SectionPosition.GLOBAL_INSTRUCTIONS,
+                metadata={"source": "registry", "modules": sources,
+                          "gate": "companion_memory & module condition"},
+            )
+
     def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2725: companion behaviour (registry ``companion.base``, bot-overridable)."""
         if not self._companion_memory_on():
