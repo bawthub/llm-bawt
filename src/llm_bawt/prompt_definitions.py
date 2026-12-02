@@ -17,6 +17,7 @@ from .chat_prompt_defaults import (
     COMPANION_BASE,
     COMPANION_DIGEST_MONTHLY,
     COMPANION_DIGEST_WEEKLY,
+    COMPANION_MODULES,
     COMPANION_MOMENTS_EXTRACT,
     AGENT_VOICE_PREFIX,
     MCP_TOOL_CONTEXT_TEMPLATE,
@@ -1294,6 +1295,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         loader=load_refine_user_frame,
         metadata={"notes": "Target text is encoded as a JSON string and inserted only after one-pass variable rendering."},
     ),
+    # TASK-2725 step 6: condition-triggered companion modules.
+    **{
+        key: PromptDefinition(
+            key=key, title=title, category="chat", required_vars=(),
+            loader=(lambda body=body: body),
+            metadata={"notes": "Companion module added to a companion bot's turn only "
+                               "when its condition holds (TASK-2725). Override per bot."},
+        )
+        for key, (title, body) in COMPANION_MODULES.items()
+    },
 }
 
 

@@ -73,6 +73,9 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     SectionSpec("companion_digests", PER_TURN, "_sec_companion_digests", applies_to=("chat",)),
     # TASK-2725 step 5: recalled moments, after the faded digests.
     SectionSpec("companion_moments", PER_TURN, "_sec_companion_moments", applies_to=("chat",)),
+    # TASK-2725 step 6: modules read this turn's moments, so they walk after
+    # them; GLOBAL_INSTRUCTIONS places them after companion_base.
+    SectionSpec("companion_modules", PER_TURN, "_sec_companion_modules", applies_to=("chat",)),
     SectionSpec("cold_start_memory", PER_TURN, "_sec_cold_start_memory"),
     SectionSpec("tts_output", PER_TURN, "_sec_tts_output", applies_to=("chat",)),
     SectionSpec("agent_global_prompt", PER_TURN, "_sec_agent_global_prompt", applies_to=("agent",)),
