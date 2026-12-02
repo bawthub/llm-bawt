@@ -439,7 +439,14 @@ def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=ti
             "Cmd": list(probe), "AttachStdout": False,
             "AttachStderr": False})["Id"]
         api.request("POST", f"/exec/{quote(exec_id, safe='')}/start", body={"Detach": False})
-        if api.request("GET", f"/exec/{quote(exec_id, safe='')}/json").get("ExitCode") == 0:
+        # With nothing attached, Docker returns from start before the probe
+        # exits, so read the exit code only once the exec stops running.
+        while True:
+            state = api.request("GET", f"/exec/{quote(exec_id, safe='')}/json") or {}
+            if not state.get("Running") or clock() >= deadline:
+                break
+            sleep(0.2)
+        if state.get("ExitCode") == 0:
             return
         sleep(POLL_SECONDS)
     raise RuntimeError("throwaway postgres was not ready in time")

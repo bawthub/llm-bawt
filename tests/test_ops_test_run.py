@@ -579,3 +579,23 @@ def test_two_pre_start_grants_cannot_both_admit_on_17_gib(tmp_path):
         ledger.reserve("b", "jb", memory_mb=6144, cpus=1, host_cpus=16, available=free,
                        sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
     assert not ledger.units()["b"]["granted"]
+
+
+def test_postgres_probe_waits_for_exec_to_finish_before_reading_exit_code():
+    # Docker returns from an unattached exec start before the probe exits:
+    # the first inspect still says Running with no exit code.
+    inspects = iter([{"Running": True, "ExitCode": None}, {"Running": False, "ExitCode": 0}])
+
+    execs = []
+
+    class Api:
+        def request(self, method, path, body=None):
+            if path.endswith("/exec"):
+                execs.append(path)
+                return {"Id": "e1"}
+            if path.endswith("/json"):
+                return next(inspects)
+            return None
+
+    test_run._wait_postgres(Api(), "pg", deadline=10.0, sleep=lambda _s: None, clock=lambda: 0.0)
+    assert len(execs) == 1  # the first probe's success was read, not raced past
