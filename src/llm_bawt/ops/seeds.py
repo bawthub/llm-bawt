@@ -977,9 +977,12 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
 
 # TASK-2699: test runs as ops jobs. The read-only checkout and toolchain image
 # are deployment configuration (env), so the product carries no host paths; a
-# seed stays disabled until both are set.
+# seed stays disabled until both are set. llm-bawt runs test-offline, not
+# test-all: the general-use contract guard reads a private, host-only policy
+# that never enters a test container (the commit hook and integrator gate
+# still enforce it).
 _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
-    "llm-bawt": {"gate": [{"name": "test-all", "targets": ["test-all"], "postgres": "private-socket",
+    "llm-bawt": {"gate": [{"name": "test-offline", "targets": ["test-offline"], "postgres": "private-socket",
                            "memory_mb": 8192, "cpus": 4}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-install-frontend", "ci-pre-commit"]},

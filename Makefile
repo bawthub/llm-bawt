@@ -288,7 +288,7 @@ endif  # not Windows
 # DEV TOOLS
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-.PHONY: lint format typecheck test test-cov test-integration test-pg-acceptance test-all contract-guard test-offline-integration test-sdk-probe test-profile test-target test-snapshot test-stress test-timing-report test-sweep gate gate-receipt test-service test-paid
+.PHONY: lint format typecheck test test-cov test-integration test-pg-acceptance test-all test-offline contract-guard test-offline-integration test-sdk-probe test-profile test-target test-snapshot test-stress test-timing-report test-sweep gate gate-receipt test-service test-paid
 
 # Every scenario enters the same locked runner; CI calls these targets too.
 # Dev tools share that locked, isolated env: the shared .venv has no dev extra
@@ -326,8 +326,10 @@ test-sdk-probe: ## Opt-in installed SDK CLI vs fake localhost providers; optiona
 contract-guard: ## General-use ratchet; private policy is external to tracked source
 	python3 scripts/general_use_contract.py
 
-test-all: contract-guard ## Exhaustive fail-closed offline gate: contract + unit + private PG + local integration
+test-offline: ## Unit + private PG + local integration, without the host-private contract guard
 	$(TEST_RUNNER) offline
+
+test-all: contract-guard test-offline ## Exhaustive fail-closed offline gate: contract + unit + private PG + local integration
 
 test-profile: ## Report all unit durations including setup/call/teardown
 	$(TEST_RUNNER) profile
