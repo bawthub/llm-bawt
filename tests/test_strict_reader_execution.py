@@ -150,12 +150,29 @@ def test_mismatched_profile_refuses(endpoint_ok):
         strict.create_strict_instance(_service(), _request(), read_bot=read, instance_type=FakeInstance)
 
 
-@pytest.mark.parametrize("req", [_request(model=None), _request(user=None), _request(bot="other-agent")])
+@pytest.mark.parametrize("req", [_request(user=None), _request(bot="other-agent")])
 def test_missing_inputs_or_other_bot_refuse(endpoint_ok, req):
     read, profiles, _ = _reader([_row()])
     with pytest.raises(strict.StrictReaderRefused):
         strict.create_strict_instance(_service(), req, read_bot=read, instance_type=FakeInstance)
     assert profiles.calls == []
+
+
+def test_missing_model_uses_admitted_profile_default(endpoint_ok):
+    read, profiles, _ = _reader([_row(default_model="profile-model")])
+    model, instance = strict.create_strict_instance(
+        _service(), _request(model=None), read_bot=read, instance_type=FakeInstance,
+    )
+    assert model == "sample-endpoint-ref"
+    assert endpoint_ok == [(SLUG, "profile-model")]
+    assert profiles.calls == [SLUG]
+
+
+def test_missing_model_without_profile_default_refuses(endpoint_ok):
+    read, *_ = _reader([_row(default_model=None)])
+    with pytest.raises(strict.StrictReaderRefused):
+        strict.create_strict_instance(_service(), _request(model=None), read_bot=read, instance_type=FakeInstance)
+    assert endpoint_ok == []
 
 
 def test_invalid_endpoint_refuses(monkeypatch):

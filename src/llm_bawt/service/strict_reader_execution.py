@@ -20,6 +20,7 @@ import re
 
 from ..bot_types import durable_agent_backend
 from ..bots import Bot, load_named_bot
+from ..model_catalog import bot_model_ref
 from .request_model_execution import BoundAgentLLMBawt, build_bound_instance, validate_bound_endpoint
 
 
@@ -359,8 +360,8 @@ def create_strict_instance(service, request, *, read_bot=load_named_bot,
     requested = (request.bot_id or "").strip().lower()
     if not slug or requested != slug:
         raise StrictReaderRefused("Request is not for the strict reader's bot")
-    if not request.user or not request.model:
-        raise StrictReaderRefused("Strict execution needs an explicit user and model")
+    if not request.user:
+        raise StrictReaderRefused("Strict execution needs an explicit user")
     # Only one ordinary human turn is supported: no inter-bot, scheduled or
     # routed delivery, and no explicit thread selection. A durable claim is
     # accepted only when the claim validator marked it as that same ordinary
@@ -383,7 +384,13 @@ def create_strict_instance(service, request, *, read_bot=load_named_bot,
         raise StrictReaderRefused("Strict execution requires the claude-code backend")
     house = strict_house(service, bot)
     skill_source = strict_skill_source(service)
-    model = validate_bound_endpoint(service, bot, request.model)
+    # Like ordinary agent-backend turns, a request with no model runs on the
+    # admitted profile's own bound endpoint (read from that one row, never the
+    # registry). Either way the endpoint is validated against the backend.
+    requested_model = request.model or bot_model_ref(service.config, bot)
+    if not requested_model:
+        raise StrictReaderRefused("Strict reader bot has no model and none was requested")
+    model = validate_bound_endpoint(service, bot, requested_model)
 
     def build(**kwargs):
         instance = instance_type(admitted_bot=bot, skill_source=skill_source, house=house, **kwargs)
