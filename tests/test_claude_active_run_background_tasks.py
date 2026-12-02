@@ -206,3 +206,54 @@ async def test_steer_without_background_work_changes_nothing():
     run = _run(_FakeClient(), background_tasks=True)
     run._mark_steer_over_background()
     assert run._steered_over_background is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("origin", ["user", "bot"])
+async def test_message_during_held_wait_keeps_the_background_command_alive(origin):
+    """TASK-2704 replay: a background command is running and the result is held;
+    a user or fleet message arrives and is answered inside the held turn. The
+    answer must not end the run (the next turn would kill the command); the
+    command's completion still arrives and ends it."""
+    client = _FakeClient()
+    run = _run(client, background_tasks=True)
+    consumer = asyncio.create_task(_consume_until_result(run))
+    client._query.frames.put_nowait(_started("a"))
+    client._query.frames.put_nowait(_result("standing by"))
+    try:
+        for _ in range(50):
+            if run._background_result is not None:
+                break
+            await asyncio.sleep(0)
+        assert run._background_result is not None
+
+        await run.steer("fleet note", priority="now", origin=origin, framed_message="fleet note")
+        assert not run._steered_over_background
+        client._query.frames.put_nowait(_result("answered the note"))
+        for _ in range(50):
+            if run._background_result is not None:
+                break
+            await asyncio.sleep(0)
+        assert not consumer.done(), "the reply to a message ended the held wait"
+        assert run._background_result is not None and run._active_tasks == {"a"}
+
+        client._query.frames.put_nowait(_notified("a"))
+        client._query.frames.put_nowait({**_result("command finished: output"), **NOTE})
+        client._query.frames.put_nowait(None)
+        assert _results(await asyncio.wait_for(consumer, 2)) == ["command finished: output"]
+    finally:
+        if not consumer.done():
+            consumer.cancel()
+        await asyncio.gather(consumer, return_exceptions=True)
+        run.mark_completed()
+
+
+@pytest.mark.anyio
+async def test_only_a_system_steer_marks_the_wait_as_ending():
+    run = _run(_FakeClient(), background_tasks=True)
+    run._active_tasks.add("a")
+    run._mark_steer_over_background("bot")
+    run._mark_steer_over_background("user")
+    assert run._steered_over_background is False
+    run._mark_steer_over_background("system")
+    assert run._steered_over_background is True

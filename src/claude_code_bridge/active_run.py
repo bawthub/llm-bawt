@@ -346,7 +346,7 @@ class ClaudeActiveRun:
             raise ValueError("User next steer requires a UUID message_id")
         # Published before the write: the consumer can take the reply while
         # this await is still cleaning up. Undone if the steer fails.
-        prior = self._mark_steer_over_background()
+        prior = self._mark_steer_over_background(origin)
         try:
             if priority == "next":
                 await self._steer_next(
@@ -545,7 +545,7 @@ class ClaudeActiveRun:
             self.steering_attempted = True
             # TASK-595: same idle-background rule as a now-steer; the override
             # is published before any write and undone on failure.
-            prior_override = self._mark_steer_over_background()
+            prior_override = self._mark_steer_over_background(held.origin)
             idle_saved = self._release_idle_wait() if self._idle_background_wait() else None
             boundary_armed = idle_saved is None
             if boundary_armed:
@@ -926,7 +926,7 @@ class ClaudeActiveRun:
             if not self._active_tasks:
                 return "pass"
             if self._steered_over_background:
-                # Someone steered during the wait: their reply ends the turn.
+                # A quiesce steered during the wait: its reply ends the turn.
                 logger.info(
                     "Steered result ends background wait: request=%s tasks=%s",
                     self.request_id, sorted(self._active_tasks),
@@ -952,13 +952,18 @@ class ClaudeActiveRun:
     def _background_pending(self) -> bool:
         return self.background_tasks and bool(self._active_tasks or self._background_result is not None)
 
-    def _mark_steer_over_background(self) -> object:
+    def _mark_steer_over_background(self, origin: str | None = "system") -> object:
         """Let the next result end the run if background work is pending.
-        Return this attempt's intent so failure removes only its own override."""
+        Return this attempt's intent so failure removes only its own override.
+
+        Only a ``system`` steer (the ops quiesce) ends the wait. A user or bot
+        message is answered inside the held turn, which keeps waiting so the
+        background command is neither cut off nor killed by the next turn
+        (TASK-2704)."""
         if self._background_steer_baseline is None:
             self._background_steer_baseline = self._steered_over_background
         intent = object()
-        if self._background_pending():
+        if origin == "system" and self._background_pending():
             self._background_steer_intents.add(intent)
             self._steered_over_background = True
         return intent

@@ -157,7 +157,7 @@ async def accept_inbox_input(
                 run._refuse_new_command()
             except RuntimeError as exc:
                 return not_written(str(exc))
-            override = run._mark_steer_over_background()
+            override = run._mark_steer_over_background("bot")
             try:
                 await run._write_next_locked(
                     framed_message, interrupt_item, command_uuid,
