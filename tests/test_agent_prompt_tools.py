@@ -61,6 +61,12 @@ class _PromptProbe:
     def _sec_tts_output(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 
+    # TASK-2725 companion sections: chat-only, off unless companion_memory is on.
+    def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
+        return None
+
+    _sec_companion_digests = _sec_companion_moments = _sec_companion_modules = _sec_companion_base
+
     def _sec_agent_global_prompt(self, builder: PromptBuilder, prompt: str) -> None:
         return None
 
