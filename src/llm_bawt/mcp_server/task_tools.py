@@ -464,14 +464,8 @@ async def update_task(
     image_role: ImageRole | None = None,
     image_captions: dict[str, str] | None = None,
     replace_current_results: bool = False,
-    release: Annotated[
-        str | None,
-        Field(description='Tag the card to a release: "next" (soonest planned) or a release name.'),
-    ] = None,
-    release_components: Annotated[
-        list[str] | None,
-        Field(description="Images the card changes in that release, e.g. frontend, app, agent-bridge."),
-    ] = None,
+    release: str | None = None,
+    release_components: list[str] | None = None,
 ) -> dict:
     """Update a task's fields. Only provided fields are changed.
 

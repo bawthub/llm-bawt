@@ -365,7 +365,8 @@ async def test_catalog_token_budgets():
     # beside the chat and reports whether it did. Measured 20,111 (+109).
     # TASK-2630: ops_catalog_edit(action, slug, items, reason) lets bots hand the
     # user a ready catalog change instead of JSON data entry. Measured 20,315 (+204).
-    assert total <= 20315, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
+    # TASK-2717: tasks_update release tagging (release, release_components): +89.
+    assert total <= 20404, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
     assert all("Args:" not in (tool.description or "") for tool in tools)
 
 
