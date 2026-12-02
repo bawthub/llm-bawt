@@ -599,6 +599,17 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         help="Render \"About the User\" from the curated profile attributes instead "
              "of the legacy stored summary.",
     ),
+    # TASK-2725: companion memory (third memory type) for chat bots.
+    "companion_memory": SettingDefinition(
+        key="companion_memory",
+        type="bool",
+        default=False,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Companion memory",
+        help="Talk like a companion and recall relevant memories on every turn, "
+             "not only at the start of a conversation.",
+    ),
     # TASK-893: feed the user's approved guidance into this bot's prompt.
     # Dormant by default; enabling is a separate activation decision.
     "guidance_prompt_feed": SettingDefinition(

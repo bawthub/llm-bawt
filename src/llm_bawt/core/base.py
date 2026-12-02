@@ -657,15 +657,22 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             if not results:
                 return ""
 
+            # TASK-2725: carry intent/stakes so the categorizer can file active
+            # concerns; skip raw-message fallback rows, which are not memories.
             memories = [
                 {
                     "content": m.content,
                     "relevance": m.relevance,
                     "tags": m.tags,
                     "importance": m.importance,
+                    "intent": getattr(m, "intent", None),
+                    "stakes": getattr(m, "stakes", None),
                 }
                 for m in results
+                if m.content
             ]
+            if not memories:
+                return ""
 
             from ..memory.context_builder import build_memory_context_string
 

@@ -62,6 +62,8 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     # per turn like agent_global_prompt; a registry edit reaches the next prompt
     # pin without a bot rebuild. Same body -> same bytes, so the cache holds.
     SectionSpec("global_instructions", PER_TURN, "_sec_global_instructions"),
+    # TASK-2725: registry-backed companion behaviour, same position; after it.
+    SectionSpec("companion_base", PER_TURN, "_sec_companion_base", applies_to=("chat",)),
     # Native agent harnesses (Claude Code, Codex) own their tool
     # schemas and calling protocol. App-side tool prompts are chat-only; injecting
     # them into an agent system prompt duplicates and contradicts the harness.
