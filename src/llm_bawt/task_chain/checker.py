@@ -51,6 +51,10 @@ CHECK_BATCH = 500
 #: Only ops jobs that finished this recently become events.
 EVENT_WINDOW_HOURS = 24
 BOARD_TIMEOUT_SECONDS = 10.0
+#: BawtHub verifies a bearer-only call as a caller only with sign-in sessions
+#: on; naming the checker as a cron job verifies it either way.
+ACTIVITY_CALLER_HEADER = "X-Agent-Cron"
+ACTIVITY_CALLER = "task-chain"
 
 _COORDINATORS = text("""
     SELECT DISTINCT t.bot_slug FROM bot_profile_tags t
@@ -131,6 +135,7 @@ def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
     try:
         resp = httpx.post(f"{_task_api()}/api/tasks/tasks/{task_ref}/activity",
                           json={"type": kind, "meta": meta}, auth=service_auth(),
+                          headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                           timeout=BOARD_TIMEOUT_SECONDS)
         resp.raise_for_status()
     except Exception:  # noqa: BLE001
