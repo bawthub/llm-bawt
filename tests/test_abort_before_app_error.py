@@ -78,3 +78,22 @@ def test_hung_bridge_abort_times_out_and_is_recorded(monkeypatch) -> None:
 
 def test_missing_row_skips_abort() -> None:
     assert turn_abort.abort_bridge_run_before_app_error(_service(None), "t1", None, None) == "no_turn_row"
+
+
+def test_turn_refused_before_publish_skips_the_abort(monkeypatch) -> None:
+    """TASK-2705: no bridge runs the harness, so nothing would answer chat.abort."""
+    from agent_bridge.consumer_liveness import BridgeUnavailable
+
+    async def must_not_run(*_args):
+        raise AssertionError("abort RPC sent for a turn that never published")
+
+    monkeypatch.setattr(turn_abort, "_abort_bridge_run", must_not_run)
+    turn = SimpleNamespace(id="t1", agent_session_key="k", agent_request_id="r")
+    direct = BridgeUnavailable("no codex bridge")
+    try:
+        raise RuntimeError("wrapped") from direct
+    except RuntimeError as wrapped:
+        chained = wrapped
+    for err in (direct, chained):
+        assert turn_abort.abort_bridge_run_before_app_error(
+            _service(turn), "t1", None, None, error=err) == "not_published"

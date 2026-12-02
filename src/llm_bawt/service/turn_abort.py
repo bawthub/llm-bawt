@@ -227,14 +227,32 @@ async def _abort_bridge_run(service, turn, execution) -> dict:
             "contract": reply.contract, "detail": reply.detail}
 
 
-def abort_bridge_run_before_app_error(service, turn_id: str, execution, loop) -> str:
+def _never_published(error: BaseException | None) -> bool:
+    """TASK-2705: the turn was refused before any command reached a bridge."""
+    from agent_bridge.consumer_liveness import BridgeUnavailable
+
+    seen = 0
+    while error is not None and seen < 8:
+        if isinstance(error, BridgeUnavailable):
+            return True
+        error = error.__cause__ or error.__context__
+        seen += 1
+    return False
+
+
+def abort_bridge_run_before_app_error(service, turn_id: str, execution, loop, error=None) -> str:
     """TASK-1385: before the app marks a turn errored, abort its bridge run.
 
     Called from the stream worker thread when an app-side exception ends the
     turn. Uses the Stop path's exact (session, request) abort, so it can only
     hit this turn's own run; the bridge replies not-active if that run is gone.
     Best-effort: returns the bridge state for the error record and never raises.
+    A turn refused because no bridge runs its harness has no run to abort, and
+    nothing would answer the RPC, so it ends at once (TASK-2705).
     """
+    if _never_published(error):
+        log.info("Turn %s refused before publish (no bridge); no abort needed", turn_id)
+        return "not_published"
     try:
         turn = service._turn_log_store.get_turn(turn_id)
         if turn is None:

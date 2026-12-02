@@ -538,7 +538,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     from .turn_abort import abort_bridge_run_before_app_error
 
                     bridge_state = abort_bridge_run_before_app_error(
-                        self, turn_log_id, execution, loop)
+                        self, turn_log_id, execution, loop, error=e)
                     error_text = f"{error_text} [bridge abort: {bridge_state}]"
                 # Protocol rows reject the generic writer. Carry the actual
                 # failure into the frozen terminal instead of losing it there.
