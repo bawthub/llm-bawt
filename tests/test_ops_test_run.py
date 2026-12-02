@@ -499,8 +499,8 @@ def test_memory_admission_keeps_headroom_and_never_bypasses_the_probe_alone(tmp_
     ledger.reserve("u", "j", memory_mb=6144, cpus=1, host_cpus=16, available=lambda: next(free),
                    sleep=slept.append, poll=1)
     assert slept == [1, 1]
-    # Half of what granted units may still grow into is held back too.
-    free2 = iter([need + 3072 - 1, need + 3072])
+    # The full limit of every granted unit is held back too.
+    free2 = iter([need + 6144 - 1, need + 6144])
     ledger.reserve("v", "k", memory_mb=6144, cpus=1, host_cpus=16, available=lambda: next(free2),
                    sleep=slept.append, poll=1)
     assert slept == [1, 1, 1]
@@ -567,3 +567,15 @@ def test_postgres_sidecars_add_back_only_the_bootstrap_caps():
         assert host["SecurityOpt"] == ["no-new-privileges:true"] and host["Privileged"] is False
     suite = test_run.suite_body(_spec(), _spec()["suites"]["gate"][0], "job1", "v", "jv", "net", None)
     assert "CapAdd" not in suite["HostConfig"]
+
+
+def test_two_pre_start_grants_cannot_both_admit_on_17_gib(tmp_path):
+    """17 GiB free, two 6 GiB units not yet started, 8 GiB headroom: the
+    first fits (6 + 8 <= 17); the second must wait (6 + 6 + 8 > 17)."""
+    ledger = _ledger(tmp_path)
+    free = lambda: 17 * 1024  # noqa: E731 - nothing has started, so MemAvailable is unchanged
+    assert ledger.reserve("a", "ja", memory_mb=6144, cpus=1, host_cpus=16, available=free) == 0
+    with pytest.raises(StopIteration):
+        ledger.reserve("b", "jb", memory_mb=6144, cpus=1, host_cpus=16, available=free,
+                       sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
+    assert not ledger.units()["b"]["granted"]

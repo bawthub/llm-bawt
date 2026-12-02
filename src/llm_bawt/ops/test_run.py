@@ -390,7 +390,10 @@ class AdmissionLedger:
                 return False  # strictly first come, first served
             held = [e for e in units.values() if e["granted"]]
             fits_cpu = sum(e["cpus"] for e in held) + cpus <= budget
-            fits_memory = (available() - sum(e["mb"] for e in held) // 2) >= memory_mb + MEMORY_HEADROOM_MB
+            # Every granted unit is charged its full hard limit, started or
+            # not: a pre-start grant is not yet in MemAvailable at all.
+            # (Conservative once running, since its use is then counted twice.)
+            fits_memory = (available() - sum(e["mb"] for e in held)) >= memory_mb + MEMORY_HEADROOM_MB
             if fits_cpu and fits_memory:
                 mine.update(granted=True, granted_at=now)
                 return True
