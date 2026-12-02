@@ -25,7 +25,7 @@ from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0007_playground_revisions"
+HEAD = "0008_test_run_pin"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -299,3 +299,23 @@ def test_failed_upgrade_rolls_back_and_releases_lock(make_db):
         assert got is True
         conn.execute(text("SELECT pg_advisory_unlock(hashtext('llm-bawt-runtime-schema'))"))
     assert alembic_state.upgrade_on_startup(engine) == HEAD
+
+
+def test_0008_adds_test_run_pin_to_a_stamped_0007_database(make_db):
+    """TASK-2699: a DB stamped at 0007 skips the runtime ops bootstrap, so only
+    0008 can add ops_jobs.test_run_pin_json, which every OpsJob read selects."""
+    engine = make_db()
+    runtime_bootstrap(engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE ops_jobs DROP COLUMN test_run_pin_json"))
+    stamp(engine, "0007_playground_revisions")
+    assert alembic_state.upgrade_on_startup(engine) == HEAD
+    assert "test_run_pin_json" in {c["name"] for c in inspect(engine).get_columns("ops_jobs")}
+    restarted = new_process(engine)
+    store = ops_store.OpsStore(None, engine=restarted)
+    assert store.list_jobs(limit=1) == []  # the ORM's column list now reads cleanly
+    # Idempotent where the runtime bootstrap already added it.
+    again = make_db()
+    runtime_bootstrap(again)
+    stamp(again, "0007_playground_revisions")
+    assert alembic_state.upgrade_on_startup(again) == HEAD
