@@ -614,7 +614,9 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
          # bridge git identity (TASK-1985).
          ["/app/.logs", "/home/bridge/dev", "${HOME}/dev", "/home/bridge/.claude", "/home/bridge/.claude.json",
           "/home/bridge/.config/bawthub-git", "/home/bridge/.ssh", "/etc/ssh/ssh_config", "/opt/agent-skills/bin",
-          "/run/llm-bawt-bridge-tokens", "/run/llm-bawt-api-key"],
+          "/run/llm-bawt-bridge-tokens", "/run/llm-bawt-api-key",
+          # TASK-2707: the app's skill-source store, read-only.
+          "/var/lib/bawthub/skill-sources"],
          ["ANTHROPIC_API_KEY", "BAWT_WT_DEV_ROOT", "BRIDGE_BROKER_TOKEN_FILE", "BRIDGE_GIT_CREDENTIAL_TOKEN_FILE",
           "BRIDGE_VAULT_TOKEN_FILE", "CLAUDE_CODE_BAWTHUB_MCP_URL", "CLAUDE_CODE_BRIDGE_LOG_LEVEL", "CLAUDE_CODE_CRAWL4AI_MCP_URL",
           "CLAUDE_CODE_CWD", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_PERMISSION_MODE",
@@ -622,7 +624,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
           "CRAWL4AI_API_TOKEN_FILE", "ENABLE_TOOL_SEARCH", "LLM_BAWT_API_KEY_FILE", "LLM_BAWT_API_URL", "LLM_BAWT_REDIS_URL",
           "LLM_BAWT_CLAUDE_BACKGROUND_TASKS", "LLM_BAWT_HARNESS_TELEMETRY",
           "LLM_BAWT_SERVICE_HOST", "LLM_BAWT_XAI_API_KEY", "LOCAL_ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_BASE_URL",
-          "OPENAI_API_KEY", "REDIS_URL", "XAI_API_KEY"]),
+          "OPENAI_API_KEY", "REDIS_URL", "SKILL_SOURCES_CURRENT", "XAI_API_KEY"]),
     )
 )]
 
