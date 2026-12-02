@@ -66,3 +66,25 @@ def test_app_reads_the_bridge_skill_tree_at_the_bridge_path_read_only(compose):
     app_source, app_read_only = _backing(app, path)
     assert app_source == _backing(bridge, path)[0]
     assert app_read_only
+
+
+@pytest.mark.parametrize("compose", ["docker-compose.yml"])
+def test_bridge_reads_the_app_skill_store_current_read_only(compose):
+    """TASK-2707: as on tenants, the store's ``current`` wins in both containers.
+
+    The app owns the store volume (writes generations); the bridge sees the
+    same volume read-only at the same path, so a rendered base_dir is the
+    path the bridge loads. CLAUDE_CODE_SKILLS_PATH stays as the fallback.
+    """
+    services = yaml.safe_load((ROOT / compose).read_text())["services"]
+    app, bridge = services["app"], services["claude-code-bridge"]
+
+    current = _env(bridge)["SKILL_SOURCES_CURRENT"]
+    assert _env(app).get("SKILL_SOURCES_CURRENT") == current
+    root = _env(app)["SKILL_SOURCES_ROOT"]
+    assert PurePosixPath(current).parent == PurePosixPath(root)
+    app_source, app_read_only = _backing(app, current)
+    bridge_source, bridge_read_only = _backing(bridge, current)
+    assert app_source == bridge_source == "skill-sources/current"
+    assert bridge_read_only and not app_read_only
+    assert _env(bridge).get(SKILLS_ENV) == _env(app).get(SKILLS_ENV)

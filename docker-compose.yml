@@ -126,6 +126,9 @@ services:
       # keeps this equal to claude-code-bridge's value.
       - CLAUDE_CODE_SKILLS_PATH=/home/bridge/dev/agent-skills
       - SKILL_SOURCES_ROOT=/var/lib/bawthub/skill-sources
+      # TASK-2707: the skill-source store's `current` generation wins while it
+      # resolves (as on tenants); CLAUDE_CODE_SKILLS_PATH stays the fallback.
+      - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current
       # TASK-636: CODEX_AUTH_PATH removed — the app reads the codex bundle
       # from the encrypted DB store (provider_connection:openai_chatgpt).
       # -- From .env (TASK-1476) --
@@ -365,6 +368,9 @@ services:
       # off by default; set to 1 to send them to Anthropic / OpenAI again.
       - LLM_BAWT_HARNESS_TELEMETRY=${LLM_BAWT_HARNESS_TELEMETRY:-0}
       - CLAUDE_CODE_SKILLS_PATH=/home/bridge/dev/agent-skills
+      # TASK-2707: same store `current` as the app (mounted read-only below);
+      # the bootstrap falls back to CLAUDE_CODE_SKILLS_PATH when it doesn't resolve.
+      - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current
       - CLAUDE_CODE_BAWTHUB_MCP_URL=http://app:8001/mcp
       - CLAUDE_CODE_PLAYWRIGHT_MCP_URL=http://playwright-mcp:8931/mcp
       - CLAUDE_CODE_CRAWL4AI_MCP_URL=http://crawl4ai:11235/mcp/sse
@@ -415,6 +421,8 @@ services:
       - bridge-tokens:/run/llm-bawt-bridge-tokens:ro
       # TASK-2380: this bridge's own API key directory, read-only.
       - api-key-bridge-claude-code:/run/llm-bawt-api-key:ro
+      # TASK-2707: the app's skill-source store, read-only (SKILL_SOURCES_CURRENT).
+      - skill-sources:/var/lib/bawthub/skill-sources:ro
     depends_on:
       redis:
         condition: service_healthy
