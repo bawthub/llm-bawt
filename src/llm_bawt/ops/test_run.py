@@ -25,6 +25,9 @@ RUN_LABEL = "llm-bawt.ops.test-run"
 PG_IMAGE = "pgvector/pgvector:pg16"
 PG_PORT = 5432
 PG_READY_SECONDS = 120
+#: Limits of the side containers; admission counts them like suite jobs.
+EXPORT_MEMORY_MB, EXPORT_CPUS = 1024, 2
+PG_MEMORY_MB, PG_CPUS = 1024, 2
 OUTPUT_TAIL = 16384
 POLL_SECONDS = 2
 #: Snapshot key the ops service sets when a PASSED run for the same
@@ -138,14 +141,14 @@ def export_body(spec: dict, commit: str, job_id: str, volume: str) -> dict:
             "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": True,
             "Labels": _labels(job_id, "export"),
-            "HostConfig": _host(memory_mb=1024, cpus=2, mounts=mounts, network="none")}
+            "HostConfig": _host(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=mounts, network="none")}
 
 
 def postgres_body(job_id: str, network: str, password: str) -> dict:
     return {"Image": PG_IMAGE, "Env": ["POSTGRES_USER=test", f"POSTGRES_PASSWORD={password}",
                                        "POSTGRES_DB=test"],
             "Labels": _labels(job_id, "postgres"),
-            "HostConfig": {**_host(memory_mb=1024, cpus=2, mounts=[], network=network),
+            "HostConfig": {**_host(memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, mounts=[], network=network),
                            "Tmpfs": {"/var/lib/postgresql/data": "rw,size=2147483648"}}}
 
 
@@ -230,45 +233,59 @@ def host_memory_available_mb(path: str = "/proc/meminfo") -> int:
     raise RuntimeError("host MemAvailable is unavailable")
 
 
-def ahead_of(api, cid: str) -> tuple[int, int]:
-    """Memory (MiB) and CPUs of test-run job containers that are running, or were
-    created before ``cid`` (FIFO by creation), from any ops job. Later arrivals
-    are ignored, so two jobs deciding at once never wait on each other."""
+class AdmissionRefused(RuntimeError):
+    """The container can never fit this host's test budget."""
+
+    outcome_known = True
+
+
+def _limits(api, cid: str) -> tuple[int, int]:
+    host = api.request("GET", f"/containers/{quote(cid, safe='')}/json").get("HostConfig") or {}
+    return int(host.get("Memory") or 0) // (1024 * 1024), int(host.get("NanoCpus") or 0) // 1_000_000_000
+
+
+def ahead_of(api, cid: str) -> tuple[int, int, int]:
+    """Reservations ahead of ``cid`` across every test-run container (export,
+    database sidecar and suite jobs) from any ops job: ``(running_mb,
+    pending_mb, cpus)``. A created container is a reservation from the moment
+    it exists; FIFO by creation, so later arrivals never hold up an earlier one
+    and no lock is held while suites run."""
     rows = api.request("GET", "/containers/json?" + urlencode(
         {"all": "1", "filters": json.dumps({"label": [RUN_LABEL]})})) or []
     mine = next(((r.get("Created", 0), r["Id"]) for r in rows if r["Id"] == cid), (float("inf"), cid))
-    memory = cpus = 0
+    running_mb = pending_mb = cpus = 0
     for row in rows:
-        role = (row.get("Labels") or {}).get(RUN_LABEL, "")
         state = row.get("State")
-        if row["Id"] == cid or not role.startswith("job-") or state in ("exited", "dead", "removing"):
+        if row["Id"] == cid or state in ("exited", "dead", "removing"):
             continue
         if state != "running" and (row.get("Created", 0), row["Id"]) > mine:
             continue
-        info = api.request("GET", f"/containers/{quote(row['Id'], safe='')}/json")
-        host = info.get("HostConfig") or {}
-        memory += int(host.get("Memory") or 0) // (1024 * 1024)
-        cpus += int(host.get("NanoCpus") or 0) // 1_000_000_000
-    return memory, cpus
+        memory, cores = _limits(api, row["Id"])
+        if state == "running":
+            running_mb += memory
+        else:
+            pending_mb += memory
+        cpus += cores
+    return running_mb, pending_mb, cpus
 
 
-def admit(api, cid: str, job: dict, *, host_cpus: int, available=host_memory_available_mb,
-          sleep=time.sleep, poll: float = 5.0) -> float:
-    """Hold a created job container until the host can take it: free memory
-    covers its hard limit plus headroom and the CPU limits of what is running
-    or queued ahead fit the host. Returns seconds waited; the job deadline
-    bounds the wait. A job alone on the host is always admitted."""
-    need_mb, need_cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
+def admit(api, cid: str, *, memory_mb: int, cpus: int, host_cpus: int,
+          available=None, sleep=time.sleep, poll: float = 5.0) -> float:
+    """Hold a created container until the host can take it, every time, even
+    alone: free memory, less half of what running test containers may still
+    grow into and all of what is reserved ahead, covers its hard limit plus
+    headroom; and its CPU limit plus everything ahead fits the test budget.
+    A container larger than the budget is refused outright. Returns seconds
+    waited; the job deadline bounds the wait."""
+    available = available or host_memory_available_mb
+    budget = cpu_budget(host_cpus)
+    if cpus > budget:
+        raise AdmissionRefused(f"test_run needs {cpus} CPUs; this host's test budget is {budget}")
     waited = 0.0
     while True:
-        others_mb, others_cpus = ahead_of(api, cid)
-        if not others_mb:
-            return waited
-        # MemAvailable already reflects what running containers use; the half
-        # of their limits stands in for growth still to come.
-        fits_memory = available() - others_mb // 2 >= need_mb + MEMORY_HEADROOM_MB
-        fits_cpu = others_cpus + need_cpus <= max(cpu_budget(host_cpus), need_cpus)
-        if fits_memory and fits_cpu:
+        running_mb, pending_mb, others_cpus = ahead_of(api, cid)
+        fits_memory = (available() - running_mb // 2 - pending_mb) >= memory_mb + MEMORY_HEADROOM_MB
+        if fits_memory and others_cpus + cpus <= budget:
             return waited
         sleep(poll)
         waited += poll
@@ -401,13 +418,14 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus) -> dict:
     if job.get("postgres"):
         password = secrets.token_hex(16)
         pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
+        admit(api, pg, memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, host_cpus=host_cpus)
         api.request("POST", f"/containers/{quote(pg, safe='')}/start")
         _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
         host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
         url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
     cid = _create(api, f"{n['volume']}-job-{job['name']}",
                   suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url), created)
-    queued = admit(api, cid, job, host_cpus=host_cpus)
+    queued = admit(api, cid, memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4), host_cpus=host_cpus)
     status, output = _run_attached(api, cid)
     return {"name": job["name"], "targets": job["targets"], "exit": status,
             "passed": completed(status, output), "queued_seconds": queued,
@@ -452,6 +470,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             raise
         api.request("POST", "/volumes/create", body={"Name": n["volume"], "Labels": _labels(job_id, "volume")})
         cid = _create(api, f"{n['volume']}-export", export_body(spec, commit, job_id, n["volume"]), created)
+        admit(api, cid, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, host_cpus=host_cpus)
         status, output = _run_attached(api, cid)
         if status != 0:
             result.update(verdict="ERROR", error="source_export_failed", output_tail=output)

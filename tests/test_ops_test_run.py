@@ -75,6 +75,11 @@ class FakeStream:
 DONE = test_run.DONE_MARKER.encode()
 
 
+@pytest.fixture(autouse=True)
+def _plenty_of_memory(monkeypatch):
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: 1 << 20)
+
+
 class FakeAPI:
     def __init__(self, exits, *, outputs=None, image=True, survivors=()):
         self.exits, self.outputs, self.image = exits, outputs or {}, image
@@ -194,8 +199,10 @@ def test_interrupt_removes_every_container_before_verdict(monkeypatch):
     """Codex D-review lesson: an interrupt must leave nothing running."""
     api, receipt = FakeAPI({}), {}
 
-    def boom(*_a, **_k):
-        raise TimeoutError("job deadline")
+    def boom(_api, _cid, **kw):
+        if kw["memory_mb"] != test_run.EXPORT_MEMORY_MB:  # the suite job hits the deadline
+            raise TimeoutError("job deadline")
+        return 0.0
 
     monkeypatch.setattr(test_run, "admit", boom)
     with pytest.raises(RuntimeError):
@@ -244,18 +251,18 @@ def _row(cid, state, created):
     return {"Id": cid, "State": state, "Created": created, "Labels": {test_run.RUN_LABEL: "job-x"}}
 
 
-def test_admit_alone_is_immediate_and_later_arrivals_are_ignored():
+def test_admit_later_arrivals_are_ignored():
     api = AdmitAPI([_row("me", "created", 10), _row("later", "created", 20)],
                    {"me": (6144, 4), "later": (60000, 16)})
-    assert test_run.admit(api, "me", {"memory_mb": 6144, "cpus": 4}, host_cpus=16,
-                          available=lambda: 1000, sleep=lambda _s: None) == 0
+    assert test_run.admit(api, "me", memory_mb=6144, cpus=4, host_cpus=16,
+                          available=lambda: 64000, sleep=lambda _s: None) == 0
 
 
 def test_admit_waits_for_memory_then_proceeds():
     api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (8192, 4), "me": (6144, 4)})
     free = iter([5000, 5000, 20000])
     waits = []
-    waited = test_run.admit(api, "me", {"memory_mb": 6144, "cpus": 4}, host_cpus=16,
+    waited = test_run.admit(api, "me", memory_mb=6144, cpus=4, host_cpus=16,
                             available=lambda: next(free), sleep=waits.append, poll=5)
     assert waited == 10 and len(waits) == 2
 
@@ -269,7 +276,7 @@ def test_admit_respects_cpu_budget():
         if len(calls) > 2:
             api.rows = [_row("me", "created", 10)]
 
-    test_run.admit(api, "me", {"memory_mb": 1024, "cpus": 4}, host_cpus=16,
+    test_run.admit(api, "me", memory_mb=1024, cpus=4, host_cpus=16,
                    available=lambda: 64000, sleep=sleep)
     assert len(calls) == 3
 
@@ -287,7 +294,7 @@ def test_aggregate_cpu_budget_leaves_cores_for_the_app():
     assert test_run.cpu_budget(16) == 16 - test_run.APP_RESERVED_CPUS
     # 8 running + 4 needed = 12 fits a 16-core host's budget of 12; 9 + 4 does not.
     fits = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 8), "me": (1024, 4)})
-    assert test_run.admit(fits, "me", {"memory_mb": 1024, "cpus": 4}, host_cpus=16,
+    assert test_run.admit(fits, "me", memory_mb=1024, cpus=4, host_cpus=16,
                           available=lambda: 64000, sleep=lambda _s: None) == 0
     over = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 9), "me": (1024, 4)})
     slept = []
@@ -296,7 +303,7 @@ def test_aggregate_cpu_budget_leaves_cores_for_the_app():
         slept.append(1)
         over.rows = [_row("me", "created", 10)]
 
-    test_run.admit(over, "me", {"memory_mb": 1024, "cpus": 4}, host_cpus=16, available=lambda: 64000, sleep=sleep)
+    test_run.admit(over, "me", memory_mb=1024, cpus=4, host_cpus=16, available=lambda: 64000, sleep=sleep)
     assert slept == [1]
 
 
@@ -305,7 +312,7 @@ def test_memory_admission_keeps_headroom_for_live_services():
     need = 6144 + test_run.MEMORY_HEADROOM_MB
     slept = []
     free = iter([need + 1024 - 1, need + 1024])  # minus half of the 2048 running limit
-    test_run.admit(api, "me", {"memory_mb": 6144, "cpus": 1}, host_cpus=16,
+    test_run.admit(api, "me", memory_mb=6144, cpus=1, host_cpus=16,
                    available=lambda: next(free), sleep=slept.append, poll=1)
     assert slept == [1]
 
@@ -402,3 +409,40 @@ def test_cleanup_sweeps_a_labelled_container_that_was_never_recorded():
     api = Api()
     assert test_run._cleanup(api, "job-1", [], [], None) == []
     assert api.live == set()
+
+
+def test_admit_never_bypasses_the_memory_probe_even_alone():
+    api = AdmitAPI([_row("me", "created", 10)], {"me": (6144, 4)})
+    probes, slept = [], []
+    free = iter([500, 500, 64000])
+
+    def available():
+        probes.append(1)
+        return next(free)
+
+    test_run.admit(api, "me", memory_mb=6144, cpus=4, host_cpus=16, available=available,
+                   sleep=slept.append, poll=1)
+    assert len(probes) == 3 and slept == [1, 1]
+
+
+def test_admit_refuses_a_container_larger_than_the_cpu_budget():
+    api = AdmitAPI([_row("me", "created", 10)], {"me": (6144, 16)})
+    with pytest.raises(test_run.AdmissionRefused):
+        test_run.admit(api, "me", memory_mb=6144, cpus=16, host_cpus=16, available=lambda: 500,
+                       sleep=lambda _s: None)
+
+
+def test_admission_counts_sidecars_and_pending_reservations():
+    rows = [{"Id": "pg", "State": "running", "Created": 1, "Labels": {test_run.RUN_LABEL: "postgres"}},
+            {"Id": "exp", "State": "created", "Created": 2, "Labels": {test_run.RUN_LABEL: "export"}},
+            _row("me", "created", 10)]
+    api = AdmitAPI(rows, {"pg": (1024, 2), "exp": (1024, 2), "me": (1024, 4)})
+    assert test_run.ahead_of(api, "me") == (1024, 1024, 4)
+
+
+def test_worker_admits_export_and_sidecar_before_starting_them(monkeypatch):
+    seen = []
+    monkeypatch.setattr(test_run, "admit", lambda api, cid, **kw: seen.append(kw["memory_mb"]) or 0.0)
+    api, receipt = FakeAPI({}), {}
+    test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16)
+    assert test_run.EXPORT_MEMORY_MB in seen and len(seen) >= 2
