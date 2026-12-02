@@ -36,7 +36,7 @@ from .send_errors import (
     result_message_error,
     retry_exhausted_text,
 )
-from .run_teardown import RunTeardown
+from .run_teardown import RunTeardown, cli_process
 from .run_terminal import RunTerminalLatch
 from .send_admission import ClaudeSendAdmissionMixin
 from .send_preflight import SendPreflight
@@ -49,6 +49,7 @@ from .subagent_usage import SubagentUsage
 from .worker_liveness import WorkerLiveness
 from .turn_phase import TurnPhaseTracker
 from .turn_prompt_cache import TurnPromptCache
+from .turn_activity import TreeActivityProbe
 from .turn_watchdog import TurnWatchdog, TurnWatchdogTimeout
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -586,6 +587,10 @@ class ClaudeSendMixin(
                             resolve_parent=subagent_usage.host_parent,
                             liveness=worker_liveness,
                             stop_task=getattr(sdk_client, "stop_task", None),
+                            background_wait=active_run.background_wait_remaining,
+                            activity=TreeActivityProbe(
+                                lambda: getattr(cli_process(sdk_client), "pid", None),
+                            ),
                         )
                         # Register the live run controller for chat.steer (SDK
                         # interrupt -> replacement query on this same client).

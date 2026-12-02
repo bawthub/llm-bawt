@@ -176,6 +176,24 @@ class ProcTable:
         except (IndexError, ValueError):
             return None
 
+    def cpu_ticks(self, pid: int) -> int | None:
+        """CPU clock ticks used by *pid* and its reaped children (``stat``
+        fields 14-17), or ``None`` if gone."""
+        fields = self._stat_fields(pid)
+        try:
+            return sum(int(value) for value in fields[11:15]) if fields else None
+        except ValueError:
+            return None
+
+    def name(self, pid: int) -> str | None:
+        """The process's ``comm``, or ``None`` if gone."""
+        try:
+            raw = (self._root / str(pid) / "stat").read_text()
+        except OSError:
+            return None
+        start, end = raw.find("("), raw.rfind(")")
+        return raw[start + 1:end] if 0 <= start < end else None
+
     def is_alive(self, pid: int, start_time: int) -> bool:
         """True while *pid* is still the same process and not a zombie."""
         fields = self._stat_fields(pid)

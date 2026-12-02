@@ -73,6 +73,7 @@ from agent_bridge.steer_contract import (
 
 from .mcp_reconnect import McpReconnectMonitor
 from .run_teardown import RunTeardown
+from .turn_watchdog import MAX_OVERRUN_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -85,10 +86,13 @@ _REJECTED = LIFECYCLE_REJECTED
 _STARTED = LIFECYCLE_STARTED
 # Mirrors claude_agent_sdk.types.TERMINAL_TASK_STATUSES.
 _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
-# TASK-595: the longest a run may wait for background subagents after its
-# first result. Progress frames keep the watchdog's idle timer alive, so this
-# is the hard bound; a silent subagent hits the watchdog's idle timeout first.
+# TASK-595: how long a run waits for background subagents after its first
+# result. A silent background task is expected, so the watchdog applies this
+# bound instead of its SDK-idle limit while the run holds its result, and
+# extends it while the process tree is still working (TASK-2698). Frames that
+# keep arriving (progress) are work too; the hard ceiling ends any wait.
 DEFAULT_BACKGROUND_WAIT_MAX_S = 900.0
+DEFAULT_BACKGROUND_WAIT_CEILING_S = DEFAULT_BACKGROUND_WAIT_MAX_S + MAX_OVERRUN_SECONDS
 
 
 class BackgroundWaitTimeout(RuntimeError):
@@ -245,6 +249,7 @@ class ClaudeActiveRun:
     _background_wait: bool = False
     _background_result: Any = None
     background_wait_max_s: float = DEFAULT_BACKGROUND_WAIT_MAX_S
+    background_wait_ceiling_s: float = DEFAULT_BACKGROUND_WAIT_CEILING_S
     _background_since: float | None = None
     # A steer accepted while subagents run means someone wants this turn to
     # end with a reply (a user correction, an ops quiesce): later results stop
@@ -966,16 +971,29 @@ class ClaudeActiveRun:
         )
 
     def _check_background_deadline(self) -> None:
-        """Fail the run once background work outlives the hard bound."""
+        """Fail the run once background work outlives the hard ceiling."""
         if self._background_result is None or self._background_since is None:
             return
         waited = asyncio.get_running_loop().time() - self._background_since
-        if waited > self.background_wait_max_s:
+        if waited > self.background_wait_ceiling_s:
             self._take_background_result()
             raise BackgroundWaitTimeout(
-                f"Background subagents still running after {self.background_wait_max_s:.0f}s: "
+                f"Background subagents still running after {self.background_wait_ceiling_s:.0f}s: "
                 f"{', '.join(sorted(self._active_tasks)) or 'unknown'}"
             )
+
+    def background_wait_remaining(self) -> float | None:
+        """Seconds left on the hard bound while the run idly holds its result
+        for live background tasks; None otherwise (TASK-2698).
+
+        Only the idle hold counts: once a notification turn is live, the model
+        is running again and the ordinary watchdog rules apply.
+        """
+        if (not self._idle_background_wait() or not self._active_tasks
+                or self._background_since is None):
+            return None
+        waited = asyncio.get_running_loop().time() - self._background_since
+        return self.background_wait_max_s - waited
 
     def _note_task_message(self, msg: Any) -> None:
         subtype = getattr(msg, "subtype", None)

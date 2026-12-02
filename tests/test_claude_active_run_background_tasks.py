@@ -175,7 +175,7 @@ async def test_endless_progress_hits_the_hard_background_bound():
     for frame in [_started("a"), _result("launched"), _progress("a"), _progress("a")]:
         client._query.frames.put_nowait(frame)
     run = _run(client, background_tasks=True)
-    run.background_wait_max_s = 0.0
+    run.background_wait_ceiling_s = 0.0
     with pytest.raises(BackgroundWaitTimeout, match="still running after 0s: a"):
         await asyncio.wait_for(_consume_until_result(run), 2)
 

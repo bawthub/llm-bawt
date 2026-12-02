@@ -19,6 +19,18 @@ inactivity window OR any live descendant's own deadline is open
 600s timeout is judged exactly like the parent running it. Depth only
 decides what happens on expiry: a top-level containable host is stopped on
 its own; everything else keeps the parent-terminal behaviour.
+
+TASK-2698: while the run holds its result for live background tasks (the
+model's query has ended and the CLI re-invokes it when a task reports), SDK
+silence is expected. The run's own background bound (``background_wait``)
+replaces the SDK-idle limit for that wait; it ends the turn with phase
+``background_wait`` when the tasks outlive it.
+
+TASK-2698 second layer: with an activity probe wired, no limit ends a turn on
+the clock alone. An expired limit first checks the CLI process tree
+(``turn_activity``); CPU use or new processes extend it, an idle tree ends
+the turn as before, and ``max_overrun`` past the first expiry is the hard
+ceiling for busy loops that never finish.
 """
 
 from __future__ import annotations
@@ -41,16 +53,26 @@ from claude_agent_sdk.types import (
     UserMessage,
 )
 
+from .turn_activity import ActivityEvidence, TreeActivityProbe, TreeSample
 from .worker_liveness import WorkerLiveness, WorkerStop
 
 HealthCallback = Callable[[dict[str, Any]], None]
 StopTask = Callable[[str], Awaitable[None]]
+# Seconds left on the run's background-wait bound while it idly holds a result
+# for live background tasks; None when no such wait is in progress.
+BackgroundWait = Callable[[], float | None]
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
 DEFAULT_HEALTH_INTERVAL_SECONDS = 30.0
 DEFAULT_TOOL_GRACE_SECONDS = 30.0
 MAX_TOOL_TIMEOUT_SECONDS = 600.0
+# TASK-2698 second layer: an expired limit first samples the process tree for
+# this long; work seen extends it by the extension window, up to the hard
+# ceiling past the original deadline.
+ACTIVITY_SAMPLE_SECONDS = 30.0
+ACTIVITY_EXTENSION_SECONDS = 60.0
+MAX_OVERRUN_SECONDS = 3600.0
 
 
 class TurnWatchdogTimeout(TimeoutError):
@@ -126,6 +148,11 @@ class TurnWatchdog:
         resolve_parent: Callable[[str], str | None] | None = None,
         liveness: WorkerLiveness | None = None,
         stop_task: StopTask | None = None,
+        background_wait: BackgroundWait | None = None,
+        activity: TreeActivityProbe | None = None,
+        activity_sample: float = ACTIVITY_SAMPLE_SECONDS,
+        activity_extension: float = ACTIVITY_EXTENSION_SECONDS,
+        max_overrun: float = MAX_OVERRUN_SECONDS,
     ) -> None:
         if idle_timeout <= 0:
             raise ValueError("idle_timeout must be positive")
@@ -150,6 +177,16 @@ class TurnWatchdog:
         # without either, every expiry stays parent-terminal (old behaviour).
         self._liveness = liveness
         self._stop_task = stop_task if liveness is not None else None
+        self._background_wait = background_wait
+        # Without a probe every expiry stays clock-terminal (old behaviour).
+        self._activity = activity
+        self._activity_sample = float(activity_sample)
+        self._activity_extension = float(activity_extension)
+        self._max_overrun = float(max_overrun)
+        # One overrun episode: from the first expiry until a limit is open again.
+        self._overdue_since: float | None = None
+        self._grace_until: float | None = None
+        self._baseline: TreeSample | None = None
 
     @property
     def active_tools(self) -> tuple[ActiveTool, ...]:
@@ -277,19 +314,15 @@ class TurnWatchdog:
                 )
                 now = self._clock()
                 deadline, phase = self._deadline(wait_started_at)
+                if deadline > now:
+                    self._end_overrun()
+                else:
+                    deadline = self._judge_overrun(
+                        now, phase,
+                        request_id=request_id, session_key=session_key,
+                        wait_started_at=wait_started_at,
+                    )
                 remaining = deadline - now
-                if remaining <= 0:
-                    logger.warning(
-                        "turn_watchdog_failure request_id=%s session=%s phase=%s "
-                        "wait_elapsed_ms=%.0f active_tools=%s",
-                        request_id, session_key, phase,
-                        (now - wait_started_at) * 1000,
-                        ",".join(tool.name for tool in self._active_tools.values()) or "none",
-                    )
-                    raise TurnWatchdogTimeout(
-                        self._timeout_message(phase),
-                        phase=phase,
-                    )
 
                 done, _ = await asyncio.wait(
                     {receive_task},
@@ -315,6 +348,84 @@ class TurnWatchdog:
             if not receive_task.done():
                 receive_task.cancel()
                 await asyncio.gather(receive_task, return_exceptions=True)
+
+    def _end_overrun(self) -> None:
+        self._overdue_since = self._grace_until = None
+        self._baseline = None
+
+    def _judge_overrun(
+        self,
+        now: float,
+        phase: str,
+        *,
+        request_id: str,
+        session_key: str,
+        wait_started_at: float,
+    ) -> float:
+        """A limit expired: return the extended deadline, or raise.
+
+        TASK-2698: the clock alone never ends the turn when a probe is wired.
+        The first expiry samples the CLI process tree; at the end of the
+        sample window, CPU use or new processes extend the deadline (logged
+        as ``watchdog_extended``). An idle tree, a vanished CLI, an
+        unacknowledged worker stop or the hard ceiling ends the turn.
+        """
+        if self._grace_until is not None and now < self._grace_until:
+            return self._grace_until
+        if self._overdue_since is None:
+            self._overdue_since = now
+        overrun = now - self._overdue_since
+        evidence: ActivityEvidence | None = None
+        reason = "no_probe"
+        if self._activity is not None and not any(
+            tool.stop_outstanding for tool in self._active_tools.values()
+        ):
+            sample = self._activity.sample(now)
+            if sample is None:
+                reason = "cli_gone"
+            elif overrun >= self._max_overrun:
+                evidence = self._activity.compare(self._baseline or sample, sample)
+                reason = "ceiling"
+            elif self._baseline is None:
+                self._baseline = sample
+                self._grace_until = now + self._activity_sample
+                return self._grace_until
+            else:
+                evidence = self._activity.compare(self._baseline, sample)
+                if evidence.active:
+                    self._baseline = sample
+                    self._grace_until = min(
+                        now + self._activity_extension,
+                        self._overdue_since + self._max_overrun,
+                    )
+                    logger.warning(
+                        "watchdog_extended request_id=%s session=%s phase=%s "
+                        "overrun_s=%.0f extend_s=%.0f %s",
+                        request_id, session_key, phase, overrun,
+                        self._grace_until - now, evidence.detail(),
+                    )
+                    return self._grace_until
+                reason = "idle"
+        elif self._activity is not None:
+            reason = "stop_unacknowledged"
+        logger.warning(
+            "turn_watchdog_failure request_id=%s session=%s phase=%s "
+            "wait_elapsed_ms=%.0f active_tools=%s reason=%s overrun_s=%.0f%s",
+            request_id, session_key, phase,
+            (now - wait_started_at) * 1000,
+            ",".join(tool.name for tool in self._active_tools.values()) or "none",
+            reason, overrun,
+            f" {evidence.detail()}" if evidence is not None else "",
+        )
+        message = self._timeout_message(phase)
+        if reason == "ceiling":
+            running = ", ".join(evidence.names) if evidence and evidence.names else "the CLI only"
+            message = (
+                f"{message}; still busy after the {self._max_overrun:.0f}s "
+                f"overrun ceiling (running: {running})"
+            )
+        self._end_overrun()
+        raise TurnWatchdogTimeout(message, phase=phase)
 
     def _containable(self, tool: ActiveTool) -> str | None:
         # Top-level hosts only: a nested stop_task/ack is unproven on the real
@@ -390,6 +501,9 @@ class TurnWatchdog:
 
     def _deadline(self, wait_started_at: float) -> tuple[float, str]:
         if not self._active_tools:
+            remaining = self._background_wait() if self._background_wait else None
+            if remaining is not None:
+                return self._clock() + remaining, "background_wait"
             return wait_started_at + self._idle_timeout, "sdk_idle"
         deadlines = [
             tool.deadline(self._tool_grace) for tool in self._active_tools.values()
@@ -412,6 +526,8 @@ class TurnWatchdog:
     def _timeout_message(self, phase: str) -> str:
         if phase == "sdk_idle":
             return f"No SDK messages for {self._idle_timeout}s — CLI may be hung"
+        if phase == "background_wait":
+            return "Background tasks still running at the run's background wait bound"
         tools = ", ".join(
             f"{tool.name}({tool.tool_use_id})"
             + (" [worker stop unacknowledged]" if tool.stop_outstanding else "")
