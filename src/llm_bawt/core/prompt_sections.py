@@ -193,6 +193,25 @@ class PromptSectionsMixin:
     def _companion_memory_on(self) -> bool:
         return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory", False) is True
 
+    def _sec_companion_digests(self, builder: PromptBuilder, prompt: str) -> None:
+        """TASK-2725 step 3: faded weekly/monthly digests of older conversations."""
+        if not (self._db_available and self._companion_memory_on()):
+            return
+        try:
+            from ..memory import companion_digests
+            from ..utils.db import get_shared_engine
+            body = companion_digests.load_section(get_shared_engine(self.config), self.bot_id)
+        except Exception:
+            logger.warning("companion digests unavailable; section skipped", exc_info=True)
+            return
+        if body:
+            builder.add_section(
+                "companion_digests",
+                body,
+                position=SectionPosition.MEMORY_CONTEXT,
+                metadata={"source": "companion_digests", "gate": "companion_memory & requires_memory"},
+            )
+
     def _sec_companion_base(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2725: companion behaviour (registry ``companion.base``, bot-overridable)."""
         if not self._companion_memory_on():

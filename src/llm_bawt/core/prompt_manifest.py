@@ -69,6 +69,8 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     # them into an agent system prompt duplicates and contradicts the harness.
     SectionSpec("tools", PER_TURN, "_sec_tools", applies_to=("chat",)),
     SectionSpec("client_context", PER_TURN, "_sec_client_context"),
+    # TASK-2725 step 3: faded digests share MEMORY_CONTEXT, before recalled memories.
+    SectionSpec("companion_digests", PER_TURN, "_sec_companion_digests", applies_to=("chat",)),
     SectionSpec("cold_start_memory", PER_TURN, "_sec_cold_start_memory"),
     SectionSpec("tts_output", PER_TURN, "_sec_tts_output", applies_to=("chat",)),
     SectionSpec("agent_global_prompt", PER_TURN, "_sec_agent_global_prompt", applies_to=("agent",)),

@@ -15,6 +15,8 @@ from .chat_prompt_defaults import (
     AGENT_USER_PREFIX,
     COMPACT_SUMMARY_DEFAULT,
     COMPANION_BASE,
+    COMPANION_DIGEST_MONTHLY,
+    COMPANION_DIGEST_WEEKLY,
     AGENT_VOICE_PREFIX,
     MCP_TOOL_CONTEXT_TEMPLATE,
     RESPONSE_STYLE_DEEP_DIVE,
@@ -327,6 +329,24 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "and uses what it remembers."
             ),
         },
+    ),
+    "companion.digest.weekly": PromptDefinition(
+        key="companion.digest.weekly",
+        title="Companion Weekly Digest",
+        category="summarization",
+        required_vars=("week", "summaries"),
+        loader=lambda: COMPANION_DIGEST_WEEKLY,
+        metadata={"notes": "Folds a companion bot's older summaries into one faded "
+                           "memory per week (TASK-2725)."},
+    ),
+    "companion.digest.monthly": PromptDefinition(
+        key="companion.digest.monthly",
+        title="Companion Monthly Digest",
+        category="summarization",
+        required_vars=("month", "weeks"),
+        loader=lambda: COMPANION_DIGEST_MONTHLY,
+        metadata={"notes": "Folds a companion bot's weekly digests of an old month "
+                           "into one line (TASK-2725)."},
     ),
     "chat.response_style.tldr": PromptDefinition(
         key="chat.response_style.tldr",
