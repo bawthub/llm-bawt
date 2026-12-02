@@ -58,7 +58,8 @@ class _Owner(PromptSectionsMixin):
 def _render(owner):
     builder = PromptBuilder()
     owner._sec_conversation_gap(builder, "hi")
-    return builder.build()
+    assert builder.build() == ""  # never in the system prompt
+    return owner._turn_gap_note or ""
 
 
 def test_old_conversation_gets_note_and_opener(monkeypatch):
@@ -74,3 +75,20 @@ def test_recent_conversation_and_disabled_threshold_get_nothing(monkeypatch):
     old = [_msg("assistant", 6 * DAY), _msg("user", 0)]
     assert _render(_Owner(old, threshold=0)) == ""
     assert _render(_Owner([_msg("user", 0)])) == ""
+
+
+def test_gap_reads_stored_turns_outside_the_loaded_window(monkeypatch):
+    """Regression: the previous turn is older than anything in the loaded
+    window (or in another thread); the gap still comes from stored turns."""
+    monkeypatch.setattr("llm_bawt.core.conversation_gap.time.time", lambda: NOW)
+    owner = _Owner([_msg("summary", 60), _msg("user", 0)])
+    calls = []
+
+    def reader(*, user_id):
+        calls.append(user_id)
+        return [_msg("assistant", 5 * DAY), _msg("user", 0)]
+
+    owner.history_manager.user_id = "someone"
+    owner.history_manager._db_backend = SimpleNamespace(latest_conversation_rows=reader)
+    assert _render(owner) == "Last talk ended 5 days ago.\n\nAsk about their day."
+    assert calls == ["someone"]

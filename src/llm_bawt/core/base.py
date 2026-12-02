@@ -588,6 +588,19 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     )
                     break
 
+        # TASK-2722: the fresh-conversation note sits next to the turn it is
+        # about, on the same outbound copy; in the system prompt a long history
+        # buried it and the model carried on the old thread.
+        gap_note = getattr(self, "_turn_gap_note", None)
+        if gap_note:
+            for i in range(len(messages) - 1, -1, -1):
+                if messages[i].role == "user":
+                    messages[i] = Message(
+                        role="user",
+                        content=f"[Context for this turn, not from the user]\n{gap_note}\n\n---\n\n{messages[i].content or ''}",
+                    )
+                    break
+
         return messages
 
     def _get_tool_definitions(self) -> list:

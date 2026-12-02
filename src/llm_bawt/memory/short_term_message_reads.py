@@ -34,6 +34,29 @@ def history_owner_clause(params: dict, *, bot_id: str, user_id: str) -> str:
 class ShortTermMessageReadsMixin:
     """Message reads for ``PostgreSQLShortTermManager``."""
 
+    def latest_conversation_rows(self, *, user_id: str, limit: int = 2) -> list:
+        """Newest user/assistant rows for this bot and user, newest last.
+
+        Reads every stored turn (summarized or not, any thread), so the
+        time-gap note (TASK-2722) never depends on the loaded context window.
+        """
+        from types import SimpleNamespace
+
+        params: dict = {"lim": int(limit)}
+        owner = history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)
+        with self._backend.engine.connect() as conn:
+            rows = conn.execute(
+                text(f"""
+                    SELECT role, timestamp
+                    FROM {self._backend._messages_table_name}
+                    WHERE role IN ('user', 'assistant') AND {owner}
+                    ORDER BY timestamp DESC, id DESC
+                    LIMIT :lim
+                """),
+                params,
+            ).fetchall()
+        return [SimpleNamespace(role=r.role, timestamp=r.timestamp) for r in reversed(rows)]
+
     def load_fork_scoped(
         self, *, session_id: str, parent_session_id: str, at_message_id: str,
         user_id: str | None = None,

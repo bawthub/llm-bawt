@@ -306,7 +306,12 @@ class PromptSectionsMixin:
         """Fresh-conversation note (TASK-2722, chat bots only): when the message
         before this turn is older than ``conversation_gap_hours``, tell the bot
         the real time apart and how to open. Computed from history timestamps
-        at context time; no idle job or stored marker."""
+        at context time; no idle job or stored marker.
+
+        The text rides the outbound copy of the current user message
+        (``_turn_gap_note``), not the system prompt: buried under a long
+        history, a system-prompt note was ignored (Mira, 2026-12-02)."""
+        self._turn_gap_note = None
         if self._ha_mode:
             return
         try:
@@ -315,7 +320,7 @@ class PromptSectionsMixin:
             return
         if threshold_hours <= 0:
             return
-        gap_seconds = previous_message_gap(self.history_manager.messages)
+        gap_seconds = previous_message_gap(self._latest_conversation_rows())
         if gap_seconds is None or gap_seconds < threshold_hours * 3600:
             return
         parts: list[str] = []
@@ -336,15 +341,26 @@ class PromptSectionsMixin:
             parts.append(opener.body.strip())
             sources.append(f"opener:{opener.source}")
         if parts:
-            builder.add_section(
-                "conversation_gap",
-                "\n\n".join(parts),
-                position=SectionPosition.CUSTOM,
-                metadata={
-                    "source": "registry:" + ",".join(sources),
-                    "gate": f"chat & gap>={threshold_hours:g}h",
-                },
+            self._turn_gap_note = "\n\n".join(parts)
+            logger.info(
+                "conversation_gap: bot=%s gap=%ss threshold=%sh sources=%s",
+                self.bot_id, int(gap_seconds), f"{threshold_hours:g}", ",".join(sources),
             )
+
+    def _latest_conversation_rows(self) -> list:
+        """Last stored user/assistant rows for this bot and user, independent
+        of the loaded context window; the loaded pool is the fallback when the
+        backend has no such read."""
+        hm = self.history_manager
+        backend = getattr(hm, "_db_backend", None)
+        reader = getattr(backend, "latest_conversation_rows", None)
+        user_id = getattr(hm, "user_id", None)
+        if callable(reader) and user_id:
+            try:
+                return reader(user_id=user_id)
+            except Exception as e:  # noqa: BLE001 - note is best-effort
+                logger.warning("conversation_gap: stored-turn read failed: %s", e)
+        return list(hm.messages)
 
     def _sec_agent_global_prompt(self, builder: PromptBuilder, prompt: str) -> None:
         """Agent global prompt (agent backends only — manifest applies_to gates
