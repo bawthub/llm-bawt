@@ -157,6 +157,43 @@ def store(conn, bot_id: str, moments: list[Moment], *, told_at: datetime,
     return written
 
 
+# --------------------------------------------------------------------------- manage (step 7)
+
+STATUSES = ("active", "muted", "resolved")
+LIST_COLUMNS = ("id", "what", "kind", "when_happened", "told_at", "significance", "sensitivity",
+                "follow_up_after", "last_mentioned_at", "mention_count", "status")
+
+
+def list_for_panel(conn, bot_id: str) -> list[dict[str, Any]]:
+    """Every moment this bot holds, newest told first, for the Memories panel."""
+    if conn.execute(text("SELECT to_regclass(:t)"), {"t": TABLE}).scalar() is None:
+        return []
+    return [dict(r) for r in conn.execute(text(
+        f"SELECT {', '.join(LIST_COLUMNS)} FROM {TABLE} WHERE bot_id=:b "
+        "ORDER BY told_at DESC, id"), {"b": bot_id}).mappings()]
+
+
+def update(conn, bot_id: str, moment_id: str, *, what: str | None = None,
+           status: str | None = None) -> dict[str, Any] | None:
+    """Edit a moment's wording and/or status. Returns the updated row, or None if absent."""
+    sets, params = ["updated_at=CURRENT_TIMESTAMP"], {"b": bot_id, "id": moment_id}
+    if what is not None:
+        sets.append("what=:what")
+        params["what"] = what
+    if status is not None:
+        sets.append("status=:status")
+        params["status"] = status
+    row = conn.execute(text(
+        f"UPDATE {TABLE} SET {', '.join(sets)} WHERE bot_id=:b AND id=:id "
+        f"RETURNING {', '.join(LIST_COLUMNS)}"), params).mappings().first()
+    return dict(row) if row else None
+
+
+def forget(conn, bot_id: str, moment_id: str) -> bool:
+    return conn.execute(text(f"DELETE FROM {TABLE} WHERE bot_id=:b AND id=:id"),
+                        {"b": bot_id, "id": moment_id}).rowcount > 0
+
+
 def _transcript(conn, messages_table: str, message_ids: list[str]) -> str:
     if not message_ids:
         return ""
