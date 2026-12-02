@@ -38,6 +38,8 @@ from .chat_prompt_defaults import (
     ASSIGNED_CARDS,
     SCHEDULED_RUN_NOTICE,
     TTS_OUTPUT_INSTRUCTIONS,
+    CONVERSATION_GAP_NOTE,
+    CONVERSATION_OPENER,
 )
 from .prompt_default_loaders import (
     load_agents_docs,
@@ -268,6 +270,34 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="chat",
         required_vars=(),
         loader=lambda: TTS_OUTPUT_INSTRUCTIONS,
+    ),
+    "chat.conversation_gap_note": PromptDefinition(
+        key="chat.conversation_gap_note",
+        title="Conversation Gap Note",
+        category="chat",
+        required_vars=("gap",),
+        loader=lambda: CONVERSATION_GAP_NOTE,
+        metadata={
+            "notes": (
+                "Chat bots only. Added to the system prompt when the previous "
+                "message is older than the conversation_gap_hours setting. {gap} "
+                "is the real time apart, e.g. '6 days'. Empty body disables it."
+            ),
+        },
+    ),
+    "chat.conversation_opener": PromptDefinition(
+        key="chat.conversation_opener",
+        title="Conversation Opener",
+        category="chat",
+        required_vars=(),
+        loader=lambda: CONVERSATION_OPENER,
+        metadata={
+            "notes": (
+                "Chat bots only. Follows the conversation gap note to shape how "
+                "the bot opens a fresh conversation (icebreakers, follow-ups). "
+                "Supports per-bot overrides."
+            ),
+        },
     ),
     "chat.system_prompt_refine_instruction": PromptDefinition(
         key="chat.system_prompt_refine_instruction",

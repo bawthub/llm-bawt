@@ -195,6 +195,20 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     # (TASK-615) The standalone seed_summary_on_new_session setting is retired —
     # session_memory_continuity (above) is the canonical seed gate, and it
     # already carries seed_summary_on_new_session as a legacy_key for migration.
+    "conversation_gap_hours": SettingDefinition(
+        key="conversation_gap_hours",
+        type="float",
+        default=6.0,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Fresh-conversation gap (hours)",
+        help=(
+            "Chat bots only: when the previous message is older than this many "
+            "hours, the prompt tells the bot how long it has been and to open a "
+            "fresh conversation (chat.conversation_gap_note and "
+            "chat.conversation_opener). 0 turns it off."
+        ),
+    ),
     "agent_global_prompt_enabled": SettingDefinition(
         key="agent_global_prompt_enabled",
         type="bool",

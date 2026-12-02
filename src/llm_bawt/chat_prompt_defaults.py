@@ -246,6 +246,25 @@ COMPANION_MODULES = {
     ),
 }
 
+
+# Companion chat time-gap note (TASK-2722). {gap} is a humanized duration
+# ("6 days"). Injected only when the previous message is older than the
+# conversation_gap_hours setting; chat bots only.
+CONVERSATION_GAP_NOTE = (
+    "TIME SINCE YOUR LAST CONVERSATION:\n"
+    "Your last conversation with the user ended {gap} ago. Treat this as a fresh "
+    "conversation, not a continuation: don't pick up the old thread as if no time "
+    "has passed, and let the time apart show naturally in how you greet them."
+)
+
+CONVERSATION_OPENER = (
+    "Open like a friend catching up. Greet them, ask how they've been or how "
+    "their day is going, and if something from your recent history is worth "
+    "following up on (a plan, a problem, something they were looking forward "
+    "to), ask how it went. Keep it light and short. If they came with something "
+    "specific, answer that first."
+)
+
 AGENT_VOICE_PREFIX = (
     "VOICE OUTPUT MODE:\n"
     "Keep your response to 1 to 3 short sentences for text-to-speech. "

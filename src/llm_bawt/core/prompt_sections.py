@@ -13,6 +13,8 @@ from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434
 from ..shared.rich_safe import escape
 
 from ..tools import get_tools_prompt
+from ..prompt_template_text import render_template
+from .conversation_gap import humanize_gap, previous_message_gap
 from .prompt_builder import GLOBAL_SYSTEM_PROMPT, PromptBuilder, SectionPosition
 
 logger = logging.getLogger(__name__)
@@ -299,6 +301,50 @@ class PromptSectionsMixin:
                         "gate": "tts_mode & not agent_backend",
                     },
                 )
+
+    def _sec_conversation_gap(self, builder: PromptBuilder, prompt: str) -> None:
+        """Fresh-conversation note (TASK-2722, chat bots only): when the message
+        before this turn is older than ``conversation_gap_hours``, tell the bot
+        the real time apart and how to open. Computed from history timestamps
+        at context time; no idle job or stored marker."""
+        if self._ha_mode:
+            return
+        try:
+            threshold_hours = float(self._resolve_setting("conversation_gap_hours", 6.0) or 0)
+        except (TypeError, ValueError):
+            return
+        if threshold_hours <= 0:
+            return
+        gap_seconds = previous_message_gap(self.history_manager.messages)
+        if gap_seconds is None or gap_seconds < threshold_hours * 3600:
+            return
+        parts: list[str] = []
+        sources: list[str] = []
+        note = self.config_resolver.resolve_body(
+            "chat.conversation_gap_note", scope_type="bot", scope_id=self.bot_id
+        )
+        if note and note.body and note.body.strip():
+            try:
+                parts.append(render_template(note.body.strip(), {"gap": humanize_gap(gap_seconds)}))
+                sources.append(f"note:{note.source}")
+            except KeyError:
+                logger.warning("chat.conversation_gap_note has an unknown placeholder; skipped")
+        opener = self.config_resolver.resolve_body(
+            "chat.conversation_opener", scope_type="bot", scope_id=self.bot_id
+        )
+        if opener and opener.body and opener.body.strip():
+            parts.append(opener.body.strip())
+            sources.append(f"opener:{opener.source}")
+        if parts:
+            builder.add_section(
+                "conversation_gap",
+                "\n\n".join(parts),
+                position=SectionPosition.CUSTOM,
+                metadata={
+                    "source": "registry:" + ",".join(sources),
+                    "gate": f"chat & gap>={threshold_hours:g}h",
+                },
+            )
 
     def _sec_agent_global_prompt(self, builder: PromptBuilder, prompt: str) -> None:
         """Agent global prompt (agent backends only — manifest applies_to gates

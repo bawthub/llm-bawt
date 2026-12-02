@@ -1,0 +1,76 @@
+"""TASK-2722: chat bots get a fresh-conversation note after a time gap."""
+from types import SimpleNamespace
+
+from llm_bawt.core.conversation_gap import humanize_gap, previous_message_gap
+from llm_bawt.core.prompt_builder import PromptBuilder
+from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
+from llm_bawt.core.prompt_sections import PromptSectionsMixin
+
+NOW = 1_000_000_000.0
+DAY = 86400
+
+
+def _msg(role, age):
+    return SimpleNamespace(role=role, timestamp=NOW - age)
+
+
+def test_gap_skips_the_current_user_turn_and_non_conversation_rows():
+    msgs = [_msg("user", 6 * DAY + 60), _msg("assistant", 6 * DAY),
+            _msg("summary", 10), _msg("user", 0)]
+    assert previous_message_gap(msgs, now=NOW) == 6 * DAY
+    assert previous_message_gap([_msg("user", 0)], now=NOW) is None
+    assert previous_message_gap([], now=NOW) is None
+
+
+def test_humanize_gap():
+    assert humanize_gap(30) == "1 hour"
+    assert humanize_gap(7 * 3600) == "7 hours"
+    assert humanize_gap(6 * DAY) == "6 days"
+    assert humanize_gap(21 * DAY) == "3 weeks"
+    assert humanize_gap(90 * DAY) == "3 months"
+
+
+def test_section_is_chat_only():
+    spec = next(s for s in PROMPT_MANIFEST if s.name == "conversation_gap")
+    assert spec.applies_to == ("chat",)
+
+
+class _Owner(PromptSectionsMixin):
+    def __init__(self, messages, threshold=6.0, bodies=None):
+        self._ha_mode = False
+        self.bot_id = "companion"
+        self.history_manager = SimpleNamespace(messages=messages)
+        self._threshold = threshold
+        self._bodies = bodies or {
+            "chat.conversation_gap_note": "Last talk ended {gap} ago.",
+            "chat.conversation_opener": "Ask about their day.",
+        }
+        self.config_resolver = SimpleNamespace(resolve_body=self._resolve)
+
+    def _resolve_setting(self, key, fallback=None):
+        return self._threshold
+
+    def _resolve(self, key, scope_type="global", scope_id=None):
+        body = self._bodies.get(key)
+        return None if body is None else SimpleNamespace(body=body, source="code_default")
+
+
+def _render(owner):
+    builder = PromptBuilder()
+    owner._sec_conversation_gap(builder, "hi")
+    return builder.build()
+
+
+def test_old_conversation_gets_note_and_opener(monkeypatch):
+    monkeypatch.setattr("llm_bawt.core.conversation_gap.time.time", lambda: NOW)
+    out = _render(_Owner([_msg("assistant", 6 * DAY), _msg("user", 0)]))
+    assert out == "Last talk ended 6 days ago.\n\nAsk about their day."
+
+
+def test_recent_conversation_and_disabled_threshold_get_nothing(monkeypatch):
+    monkeypatch.setattr("llm_bawt.core.conversation_gap.time.time", lambda: NOW)
+    recent = [_msg("assistant", 3600), _msg("user", 0)]
+    assert _render(_Owner(recent)) == ""
+    old = [_msg("assistant", 6 * DAY), _msg("user", 0)]
+    assert _render(_Owner(old, threshold=0)) == ""
+    assert _render(_Owner([_msg("user", 0)])) == ""
