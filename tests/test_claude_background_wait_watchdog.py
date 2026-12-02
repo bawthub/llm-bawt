@@ -248,3 +248,38 @@ def test_probe_reads_cpu_and_new_processes_from_proc(tmp_path) -> None:
     busy = probe.compare(second, probe.sample(60.0))
     assert busy.active and busy.cpu_seconds == 0.99 and busy.new_processes == 0
     assert TreeActivityProbe(lambda: None, procs=table).sample(0.0) is None
+
+
+def _held_wait(probe, silence_s: float):
+    async def run():
+        loop = asyncio.get_running_loop()
+        began = probe.origin = loop.time()
+        watchdog = TurnWatchdog(
+            IDLE_TIMEOUT_S, clock=loop.time, activity=probe,
+            background_wait=lambda: DEFAULT_BACKGROUND_WAIT_MAX_S - (loop.time() - began),
+        )
+        try:
+            msg = await watchdog.receive_next(
+                _silent(silence_s), request_id="req-held", session_key="gavel:operator",
+            )
+        except TurnWatchdogTimeout as exc:
+            return exc, loop.time() - began
+        return msg, loop.time() - began
+
+    return virtual_clock.run_timing(run())
+
+
+def test_held_wait_on_a_quiet_live_child_outlives_the_background_bound() -> None:
+    """A background ssh waiting on a remote gate uses no CPU but is the work."""
+    silence = DEFAULT_BACKGROUND_WAIT_MAX_S + 1500
+    outcome, elapsed = _held_wait(_ScriptedProbe(busy_until=0.0, names=("ssh",)), silence)
+    assert outcome == "late message"
+    # timing-ok: virtual clock (run_timing): loop.time() is exact and never waits
+    assert elapsed == silence
+
+
+def test_held_wait_with_no_child_left_ends_after_one_sample() -> None:
+    outcome, elapsed = _held_wait(_ScriptedProbe(busy_until=0.0, names=()), 10**6)
+    assert isinstance(outcome, TurnWatchdogTimeout) and outcome.phase == "background_wait"
+    # timing-ok: virtual clock (run_timing): loop.time() is exact and never waits
+    assert elapsed == DEFAULT_BACKGROUND_WAIT_MAX_S + ACTIVITY_SAMPLE_SECONDS

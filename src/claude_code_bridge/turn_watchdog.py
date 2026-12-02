@@ -392,7 +392,13 @@ class TurnWatchdog:
                 return self._grace_until
             else:
                 evidence = self._activity.compare(self._baseline, sample)
-                if evidence.active:
+                # A held background wait is waiting on the CLI's own
+                # background command: a live child is that work, even
+                # while it only waits (e.g. on a remote gate over ssh).
+                waiting_on_child = (
+                    phase == "background_wait" and evidence.live_processes > 1
+                )
+                if evidence.active or waiting_on_child:
                     self._baseline = sample
                     self._grace_until = min(
                         now + self._activity_extension,
