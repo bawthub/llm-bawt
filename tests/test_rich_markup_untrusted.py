@@ -196,7 +196,7 @@ def test_profile_previews_print_profile_text_literally(monkeypatch, token):
 
     console = _plain_console(monkeypatch, prompt_sections)
     profiles = NS(
-        get_user_profile_summary=lambda user_id, curated=False: "likes " + token,
+        get_user_profile_summary=lambda user_id, curated=False, viewer_bot_id=None: "likes " + token,
         get_bot_profile_summary=lambda bot_id: "tends " + token,
     )
     owner = NS(
