@@ -331,6 +331,34 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "that would push a skill over this cap is refused."
         ),
     ),
+    # TASK-2700: which succeeded ops operations count as the event a WAITING
+    # RELEASE or RESTART card waits on. fnmatch patterns over operation slugs.
+    "task_chain_release_operations": SettingDefinition(
+        key="task_chain_release_operations",
+        type="string_list",
+        default=["*.release-*"],
+        applies_to=(),  # GLOBAL-ONLY
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Chain check: release operations",
+        help=(
+            "Global only: operation slug patterns (fnmatch). When an ops job of a "
+            "matching operation succeeds, the owner of every card WAITING RELEASE is "
+            "woken to check it. Empty: only POST /v1/task-chain/events fires releases."
+        ),
+    ),
+    "task_chain_restart_operations": SettingDefinition(
+        key="task_chain_restart_operations",
+        type="string_list",
+        default=["*.restart-*", "container.restart", "*.deploy-*-image"],
+        applies_to=(),  # GLOBAL-ONLY
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Chain check: restart operations",
+        help=(
+            "Global only: operation slug patterns (fnmatch). When an ops job of a "
+            "matching operation succeeds, the owner of every card WAITING RESTART is "
+            "woken to check it. Empty: only POST /v1/task-chain/events fires restarts."
+        ),
+    ),
     "claude_code_disallowed_tools": SettingDefinition(
         key="claude_code_disallowed_tools",
         type="string_list",

@@ -82,6 +82,7 @@ RETAINED = (
         "working_memory_namespaces", "working_memory_items", "working_memory_changes",
         "working_memory_task_suppressions", "message_route_eligibility", "talk_reply_subscriptions",
         "recall_evidence_ledgers", "notify_log", "ops_resume_notices", "system_events",
+        "task_chain_checks", "task_chain_breaks", "task_chain_holds",
     )),
     scoped("skill_assignments", disposition="retained", reason=_RETAINED_REASON),
     scoped("mcp_server_grants", disposition="retained", reason=_RETAINED_REASON),

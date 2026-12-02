@@ -25,6 +25,8 @@ MEMORY = 16 * 1024**3
 HEADROOM = 4 * 1024**3
 WALL_SECONDS = 1800
 CALLBACK_ATTEMPTS = 5
+#: How long a job's chain hold lasts unreleased: queue wait plus its wall limit.
+HOLD_SECONDS = 4 * 3600
 DEFAULT_ROOT = Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache")) / "bawt-heavy-queue"
 
 
@@ -113,6 +115,36 @@ def notify(job, receipt, *, opener=urllib.request.urlopen):
     return delivery_id
 
 
+def chain_hold(job, action, *, opener=urllib.request.urlopen):
+    """Tell the chain check (TASK-2700) this job is working on its card, or is done.
+
+    ``action`` is ``"register"`` at submit or ``"release"`` once the result
+    delivery is enqueued. Best effort: a failure only means the card may be
+    flagged as idle while the job runs, so it is reported, never raised.
+    """
+    if not job.get("task_id"):
+        return False
+    if action == "register":
+        path, payload = "/v1/task-chain/holds", {
+            "task_id": job["task_id"], "source": "heavy-queue", "ref": job["id"],
+            "ttl_seconds": HOLD_SECONDS, "bot_id": job["notify_bot"],
+            "note": "heavy-queue job; its result delivery wakes the owner"}
+    else:
+        path, payload = "/v1/task-chain/holds/release", {"source": "heavy-queue", "ref": job["id"]}
+    headers = {"Content-Type": "application/json"}
+    key = api_key_header()
+    if key:
+        headers["X-LLM-Bawt-Key"] = key
+    request = urllib.request.Request(job["notify_url"].rstrip("/") + path, data=json.dumps(payload).encode(),
+                                     headers=headers, method="POST")
+    try:
+        with opener(request, timeout=15):
+            return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"heavy-queue: chain hold {action} failed ({type(exc).__name__})", file=sys.stderr)
+        return False
+
+
 def notify_with_retry(job, receipt, receipt_path, *, attempts=CALLBACK_ATTEMPTS):
     """Bound callback work, keeping the job result and manual retry recoverable."""
     for attempt in range(1, attempts + 1):
@@ -122,6 +154,7 @@ def notify_with_retry(job, receipt, receipt_path, *, attempts=CALLBACK_ATTEMPTS)
             receipt["callback_delivery_id"] = notify(job, receipt)
             receipt.pop("callback_error", None)
             save(receipt_path, receipt)
+            chain_hold(job, "release")
             return True
         except Exception as exc:
             # Never retain HTTP bodies, URLs or arbitrary exception messages.
@@ -324,6 +357,7 @@ def main(argv=None):
         # The worker inherits this already-locked ticket before submit returns:
         # FIFO means admission order, never worker scheduling or wall-clock order.
         ticket.close()
+    chain_hold(job, "register")
     print(json.dumps({"id": identifier, "pid": process.pid, "directory": str(directory)}))
     return 0
 

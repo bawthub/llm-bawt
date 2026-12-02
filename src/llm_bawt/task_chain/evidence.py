@@ -1,0 +1,100 @@
+"""The database reads behind the chain check (TASK-2700).
+
+One :func:`gather` per pass reads everything at once: which bots are still
+busy, and which cards have something working on them. An open turn counts
+only if it started within :data:`OPEN_TURN_HOURS`, so an orphaned turn row
+the reaper has not settled yet cannot hide a broken chain forever.
+"""
+from __future__ import annotations
+
+from sqlalchemy import text
+
+from ..ops.models import JOB_TERMINAL_STATES
+from ..turn_task import resolve_turn_tasks
+from .rules import Evidence
+
+OPEN_TURN_HOURS = 6
+PENDING_DELIVERY = ("QUEUED", "STEERING", "DISPATCHING")
+#: Message kinds of the chain check's own notices.
+OWNER_KIND = "TASK_CHAIN_BREAK"
+ESCALATION_KIND = "TASK_CHAIN_ESCALATION"
+EVENT_KIND = "TASK_CHAIN_EVENT"
+CHAIN_KINDS = (OWNER_KIND, ESCALATION_KIND, EVENT_KIND)
+#: ``prompt_occurrences`` states of a wake-up that is firing now.
+FIRING_OCCURRENCE = ("pending", "queued", "running")
+
+_OPEN_TURNS = text("""
+    SELECT id, bot_id FROM turn_logs
+    WHERE ended_at IS NULL AND created_at > now() - make_interval(hours => :hours)
+""")
+
+# A delivery stays DISPATCHING until the dispatcher settles it after its turn
+# ends, so one whose turn already ended is not pending work: it is the very
+# turn whose end is being checked.
+_PENDING_DELIVERIES = text("""
+    SELECT d.target_bot_id, d.task_id, d.message_kind FROM inter_bot_deliveries d
+    WHERE d.status = ANY(:pending)
+      AND NOT (d.status = 'DISPATCHING' AND EXISTS (
+          SELECT 1 FROM turn_logs t
+          WHERE t.id IN (d.target_turn_id, 'turn-' || d.id) AND t.ended_at IS NOT NULL))
+""")
+
+_ACTIVE_JOBS = text("""
+    SELECT id, operation_slug, caller_bot_id, caller_turn_id FROM ops_jobs
+    WHERE NOT (state = ANY(:terminal))
+""")
+
+_WAKEUPS = text("""
+    SELECT ps.task_id, j.bot_id, j.next_run_at FROM prompt_schedules ps
+    JOIN scheduled_jobs j ON j.id = ps.job_id
+    WHERE ps.task_id IS NOT NULL
+      AND ((ps.lifecycle = 'active' AND j.enabled)
+           OR EXISTS (SELECT 1 FROM prompt_occurrences o
+                      WHERE o.job_id = ps.job_id AND o.state = ANY(:firing)))
+""")
+
+_HOLDS = text("""
+    SELECT task_ref, source, ref, expires_at FROM task_chain_holds
+    WHERE released_at IS NULL AND expires_at > now()
+""")
+
+
+def _when(value) -> str:
+    return value.strftime("%Y-%m-%d %H:%M UTC") if value is not None else "now"
+
+
+def gather(conn) -> Evidence:
+    """Every bot still busy and every card with a next event, as of now."""
+    evidence = Evidence()
+    open_turns = conn.execute(_OPEN_TURNS, {"hours": OPEN_TURN_HOURS}).mappings().all()
+    for row in open_turns:
+        evidence.add_busy(row["bot_id"], "a turn is running")
+    for turn in resolve_turn_tasks(conn, turn_ids=[row["id"] for row in open_turns]) if open_turns else []:
+        evidence.add_running(turn.task_ref, f"{turn.bot_id} has a turn running on it")
+
+    for row in conn.execute(_PENDING_DELIVERIES, {"pending": list(PENDING_DELIVERY)}).mappings():
+        evidence.add_busy(row["target_bot_id"], "a delivery to it is queued or running")
+        if row["message_kind"] in CHAIN_KINDS:
+            # The chain check's own notice is not the card's next event: the
+            # card is judged again when the turn it starts ends.
+            evidence.add_running(row["task_id"], f"a chain notice to {row['target_bot_id']} is pending")
+        else:
+            evidence.add_card(row["task_id"], f"a delivery to {row['target_bot_id']} is queued or running")
+
+    jobs = conn.execute(_ACTIVE_JOBS, {"terminal": list(JOB_TERMINAL_STATES)}).mappings().all()
+    for row in jobs:
+        evidence.add_busy(row["caller_bot_id"], f"its ops job {row['operation_slug']} is running")
+    caller_turns = {row["caller_turn_id"]: row for row in jobs if row["caller_turn_id"]}
+    for turn in resolve_turn_tasks(conn, turn_ids=list(caller_turns)) if caller_turns else []:
+        evidence.add_card(turn.task_ref, f"ops job {caller_turns[turn.turn_id]['operation_slug']} is running")
+
+    for row in conn.execute(_WAKEUPS, {"firing": list(FIRING_OCCURRENCE)}).mappings():
+        evidence.add_card(row["task_id"], f"a wake-up for {row['bot_id']} at {_when(row['next_run_at'])}")
+
+    for row in conn.execute(_HOLDS).mappings():
+        evidence.add_card(row["task_ref"], f"{row['source']} {row['ref']} (held until {_when(row['expires_at'])})")
+    return evidence
+
+
+__all__ = ["CHAIN_KINDS", "ESCALATION_KIND", "EVENT_KIND", "FIRING_OCCURRENCE", "OPEN_TURN_HOURS",
+           "OWNER_KIND", "PENDING_DELIVERY", "gather"]

@@ -45,6 +45,7 @@ from .ops import router as ops_router
 from .ops_approvals import router as ops_approvals_router
 from .tasks import router as tasks_router
 from .task_events import router as task_events_router
+from .task_chain import router as task_chain_router
 from .ha_weather import router as ha_weather_router
 from .turn_logs import router as turn_logs_router
 from .recall_evidence import router as recall_evidence_router
@@ -81,6 +82,7 @@ all_routers = [
     chat_router,
     tasks_router,
     task_events_router,
+    task_chain_router,
     turn_logs_router,
     recall_evidence_router,
     workspace_provenance_router,

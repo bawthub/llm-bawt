@@ -467,6 +467,9 @@ async def lifespan(app):
     # dispatcher, so each is announced (QUEUED) at once.
     from .ops_receipt_outbox import run_ops_receipt_outbox
     service._ops_receipt_task = asyncio.create_task(run_ops_receipt_outbox(service))
+    # TASK-2700: every ended turn's chain check of its bot's open cards.
+    from .task_chain_outbox import run_task_chain_outbox
+    service._task_chain_task = asyncio.create_task(run_task_chain_outbox(service))
     # TASK-1233 B1 (b)/(c): run.status exit evidence for held quiesce members;
     # needs the shared Redis transport started above.
     from .quiesce_exit_sweep import run_quiesce_exit_sweep
@@ -561,6 +564,7 @@ BACKGROUND_TASK_ATTRIBUTES = (
     "_tool_persist_task",
     "_mcp_continuation_task",
     "_ops_receipt_task",
+    "_task_chain_task",
     "_quiesce_exit_task",
     "_gate_change_task",
     "_commit_wake_task",

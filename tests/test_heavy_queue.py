@@ -128,6 +128,34 @@ def test_callback_enqueues_one_idempotent_self_delivery_without_log_output():
     assert requests[0][0].data == requests[1][0].data
 
 
+def test_a_task_job_holds_its_card_for_the_chain_check_until_its_result_is_sent():
+    requests = []
+
+    @contextmanager
+    def opener(request, timeout):
+        requests.append(request)
+        yield io.StringIO("{}")
+
+    job = dict(id="job", notify_bot="requester", notify_url="http://example.test/", task_id="TASK-1")
+    assert heavy_queue.chain_hold(job, "register", opener=opener)
+    assert heavy_queue.chain_hold(job, "release", opener=opener)
+    assert [r.full_url for r in requests] == ["http://example.test/v1/task-chain/holds",
+                                              "http://example.test/v1/task-chain/holds/release"]
+    hold = json.loads(requests[0].data)
+    assert (hold["task_id"], hold["source"], hold["ref"], hold["bot_id"]) == ("TASK-1", "heavy-queue", "job", "requester")
+    assert json.loads(requests[1].data) == {"source": "heavy-queue", "ref": "job"}
+    assert not heavy_queue.chain_hold(dict(job, task_id=None), "register", opener=opener)
+    assert len(requests) == 2
+
+
+def test_a_chain_hold_failure_never_fails_the_job():
+    def opener(_request, timeout):
+        raise OSError("down")
+
+    job = dict(id="job", notify_bot="requester", notify_url="http://example.test", task_id="TASK-1")
+    assert heavy_queue.chain_hold(job, "register", opener=opener) is False
+
+
 @pytest.mark.parametrize("response", [{}, {"delivery_id": None}])
 def test_callback_requires_durable_receipt(response):
     @contextmanager

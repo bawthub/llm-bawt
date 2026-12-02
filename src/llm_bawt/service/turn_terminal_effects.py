@@ -25,3 +25,7 @@ def record_terminal_effects(session, row) -> None:
     # including a checkpointed cost on a turn that Stop or recovery settles.
     record_turn_charge(session.connection(), turn_id=row.id, created_at=row.created_at,
                        token_usage_json=row.token_usage_json)
+    # TASK-2700: queue the chain check of the bot's open cards; commits with the turn.
+    from ..task_chain.schema import stage_turn_end
+
+    stage_turn_end(session, row)

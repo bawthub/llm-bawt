@@ -956,6 +956,46 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "verbatim; a blank body falls back to the seed. Target-bot overrides supported."
         )},
     ),
+    "tasks.chain_break_owner": PromptDefinition(
+        key="tasks.chain_break_owner",
+        title="Chain Check: Owner Notice",
+        category="agent_execution",
+        loader=lambda: __import__("llm_bawt.task_chain.prompts", fromlist=["DEFAULT_OWNER"]).DEFAULT_OWNER,
+        metadata={"notes": (
+            "TASK-2700: prefix of the system delivery sent to a card's owner when a turn "
+            "ends and the card (IN_PROGRESS or WAITING) has no next event. JSON with the "
+            "card, its status and what is missing is appended. It must ask for the next "
+            "step now, a next event, or a status naming who acts. Used verbatim; a blank "
+            "body falls back to the seed. Target-bot overrides supported."
+        )},
+    ),
+    "tasks.chain_break_escalation": PromptDefinition(
+        key="tasks.chain_break_escalation",
+        title="Chain Check: Coordinator Escalation",
+        category="agent_execution",
+        loader=lambda: __import__("llm_bawt.task_chain.prompts", fromlist=["DEFAULT_ESCALATION"]).DEFAULT_ESCALATION,
+        metadata={"notes": (
+            "TASK-2700: prefix of the system delivery sent to one bot holding the "
+            "coordinate capability when a card is still chainless after its owner was "
+            "woken and the owner's turn ended. JSON with the card, owner and what is "
+            "missing is appended. Used verbatim; a blank body falls back to the seed. "
+            "Target-bot overrides supported."
+        )},
+    ),
+    "tasks.chain_event_wake": PromptDefinition(
+        key="tasks.chain_event_wake",
+        title="Chain Check: Waiting Event Fired",
+        category="agent_execution",
+        loader=lambda: __import__("llm_bawt.task_chain.prompts", fromlist=["DEFAULT_EVENT"]).DEFAULT_EVENT,
+        metadata={"notes": (
+            "TASK-2700: prefix of the system delivery sent to the owner of each card "
+            "WAITING RELEASE or RESTART when a matching event fires (a succeeded "
+            "operation listed in task_chain_release_operations or "
+            "task_chain_restart_operations, or POST /v1/task-chain/events). JSON with "
+            "the event and the card is appended. Used verbatim; a blank body falls back "
+            "to the seed. Target-bot overrides supported."
+        )},
+    ),
     "ops.quiesce_request": PromptDefinition(
         key="ops.quiesce_request",
         title="Ops Quiesce Request (control steer)",
