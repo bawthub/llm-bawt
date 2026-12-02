@@ -53,7 +53,7 @@ DELETED = (
                   "Legacy payloads selected through owned tool records, not shared content-addressed blobs.",
                   (("tool_call_records", ("id", "bot_id")),)),
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
-    owned("session_resumption_receipts"),
+    owned("session_resumption_receipts"), owned("companion_digests"),
 )
 
 _RETAINED_REASON = "Not deleted by the existing standalone purge; operational records can survive."

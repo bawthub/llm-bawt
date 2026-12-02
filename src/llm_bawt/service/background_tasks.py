@@ -595,6 +595,12 @@ class BackgroundTasksMixin:
             extraction_results = {"skipped": True, "reason": "Memory system disabled (memory_system_enabled=false)"}
         result["extraction"] = extraction_results
 
+        # TASK-2725 step 3: a companion's summaries that left the prompt window
+        # fold into weekly and monthly digests instead of vanishing.
+        if client is not None and resolver.resolve("companion_memory", False) is True:
+            result["companion_digests"] = self._roll_up_companion_digests(
+                summarizer, client, bot_id, resolver)
+
         # Summary writes change context composition; invalidate cached history views
         # for this bot so next request reloads from DB immediately.
         # Snapshot: this runs on a job thread while the event loop may add
@@ -607,6 +613,21 @@ class BackgroundTasksMixin:
                 invalidate()
 
         return result
+
+    def _roll_up_companion_digests(self, summarizer, client, bot_id: str, resolver) -> dict:
+        from ..memory import companion_digests
+        from ..setting_definitions import setting_default
+
+        try:
+            backend = summarizer._backend
+            return companion_digests.roll_up(
+                backend.engine, backend._messages_table_name, bot_id,
+                keep_recent=int(resolver.resolve("summary_count", setting_default("summary_count", 5))),
+                write=lambda build: companion_digests.write_digest(client, self.config, bot_id, build),
+            )
+        except Exception as e:  # noqa: BLE001 - digests never fail the summary job
+            log.warning("Companion digest rollup failed for %s: %s", bot_id, e)
+            return {"error": str(e)}
 
     def _process_memory_extraction(self, task: Task) -> dict:
         """Extract memories from unprocessed conversation messages.

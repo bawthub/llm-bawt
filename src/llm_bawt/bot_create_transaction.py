@@ -71,6 +71,7 @@ class BotCreateTransaction:
             ("memory_ownership_activations", "bot_id", storage_id),
             ("forgotten_messages", "bot_id", storage_id),
             ("sessions", "bot_id", slug),
+            ("companion_digests", "bot_id", slug),
             ("turn_logs", "bot_id", slug),
             ("tool_call_records", "bot_id", slug),
             ("working_memory_namespaces", "bot_id", slug),

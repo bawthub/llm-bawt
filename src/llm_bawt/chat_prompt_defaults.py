@@ -161,6 +161,31 @@ COMPANION_BASE = (
     "Don't rush to fix it, don't promise it will be fine, and don't change the subject."
 )
 
+# TASK-2725 step 3: faded memory. Older summaries fold into weekly digests,
+# and the weeks of an old month fold into one line.
+COMPANION_DIGEST_WEEKLY = (
+    "Below are summaries of conversations between the user and you from the {week}. "
+    "Fold them into one faded memory of that week, the way a friend would remember it "
+    "a few weeks later.\n\n"
+    "Rules:\n"
+    "- At most 50 words, plain prose, no headings or lists.\n"
+    "- Keep what mattered to the user: life events, how they felt, people and pets, "
+    "plans and anything left unresolved.\n"
+    "- Drop technical detail, commands, settings and routine small talk.\n"
+    "- Be strictly faithful to the summaries. Invent nothing.\n\n"
+    "Summaries:\n{summaries}"
+)
+COMPANION_DIGEST_MONTHLY = (
+    "Below are faded memories of each week of {month} in the user's conversations "
+    "with you. Fold them into one line that remembers the month the way a friend "
+    "would months later.\n\n"
+    "Rules:\n"
+    "- One sentence, at most 30 words, no heading.\n"
+    "- Keep the moments and feelings that mattered most; drop everything routine.\n"
+    "- Be strictly faithful to the weeks. Invent nothing.\n\n"
+    "Weeks:\n{weeks}"
+)
+
 AGENT_VOICE_PREFIX = (
     "VOICE OUTPUT MODE:\n"
     "Keep your response to 1 to 3 short sentences for text-to-speech. "
