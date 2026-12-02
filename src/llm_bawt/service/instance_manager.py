@@ -10,7 +10,12 @@ from typing import Any
 
 from ..bot_types import agent_backend_for_model_def
 from ..bots import BotManager
-from ..model_catalog import bot_model_ref, resolve_model_config
+from ..model_catalog import (
+    ModelNotFoundError,
+    ModelResolutionError,
+    bot_model_ref,
+    resolve_model_config,
+)
 from ..utils.bot_identity import optional_default_bot_id
 from .logging import get_service_logger
 
@@ -333,6 +338,36 @@ class InstanceManagerMixin:
                 with self._bg_client_lock:
                     self._chat_build_key = None
 
+    def _canonical_model_ref(self, model_alias: str, bot_id: str) -> str:
+        """Return the exact ``model@access_path`` ref for this bot's harness.
+
+        Refs pass through. Unknown names stay as-is for legacy virtual models;
+        an ambiguous or incompatible name fails this request only.
+        """
+        if not model_alias or "@" in model_alias:
+            return model_alias
+        ensure_catalog = getattr(self.config, "ensure_model_catalog", None)
+        catalog = ensure_catalog() if callable(ensure_catalog) else None
+        if catalog is None:
+            return model_alias
+        bot = BotManager(self.config).get_bot(bot_id)
+        harness = getattr(bot, "harness", None)
+        # The bot's own binding wins: a proxy harness can reach several access
+        # paths for the same key, so harness alone may not pick one.
+        bound_id = getattr(bot, "endpoint_id", None)
+        if bound_id is not None:
+            try:
+                bound = catalog.resolve_endpoint(bound_id, harness=harness)
+            except ModelResolutionError:
+                bound = None
+            if bound is not None and bound.model.key == model_alias:
+                return bound.ref
+        try:
+            endpoint = catalog.resolve_endpoint(model_alias, harness=harness)
+        except ModelNotFoundError:
+            return model_alias
+        return endpoint.ref
+
     def _resolve_chat_instance(self, model_alias: str, bot_id: str, user_id: str, local_mode: bool):
         """Get or create an LLMBawt instance with caching.
 
@@ -356,6 +391,12 @@ class InstanceManagerMixin:
                 self._session_model_overrides[session_key] = pending
             override = self._session_model_overrides.get(session_key)
             model_alias = override or model_alias
+        # A bare model key can name several endpoints (one per harness). Pin it
+        # to this bot's endpoint before it becomes a cache key or the
+        # process-wide primary, which other bots' requests resolve without a
+        # harness (TASK-2726).
+        model_alias = self._canonical_model_ref(model_alias, bot_id)
+        with self._bg_client_lock:
             cache_key = (model_alias, bot_id, user_id, local_mode)
             self._chat_build_key = cache_key
         if pending:
@@ -371,7 +412,13 @@ class InstanceManagerMixin:
         # distinct real aliases (e.g. opus-4-7 vs gpt-5.4-codex).
         current_model = self._model_lifecycle.current_model
         if current_model and current_model != model_alias:
-            prev_def = resolve_model_config(self.config, current_model, default={})
+            try:
+                prev_def = resolve_model_config(self.config, current_model, default={})
+            except ModelResolutionError as exc:
+                # Only the unload decision reads it; another bot's model must
+                # never fail this request.
+                log.debug(f"Previous model {current_model} unresolvable: {exc}")
+                prev_def = {}
             if prev_def.get("type") in ("gguf", "vllm", "llamacpp"):
                 log.info(f"🔄 Model: {current_model} → {model_alias}")
                 # Unloading triggers _on_model_unloaded which clears caches

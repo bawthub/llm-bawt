@@ -40,6 +40,8 @@ def _make_service(**overrides: Any) -> BackgroundService:
 
     config = MagicMock()
     config.defined_models = {"models": {"test-model": {"type": "openai"}}}
+    # Legacy-config fixture: no normalized catalog to pin bare keys against.
+    config.ensure_model_catalog.return_value = None
     config.model_copy.return_value = config
     svc.config = config
 
