@@ -82,6 +82,23 @@ async def list_providers():
         lambda: [a.descriptor() for a in all_adapters(service.config)])}
 
 
+_GUIDE_FIELDS = ("category", "description", "credential_help", "setup_url")
+
+
+def _credential_guide(adapter) -> dict[str, str]:
+    """What a failing credential is for and how to replace it (TASK-2728).
+
+    Read from the adapter's own descriptor so the alert and the settings card
+    say the same thing; only non-empty strings, and never health or secrets.
+    """
+    try:
+        desc = adapter.descriptor()
+    except Exception as e:  # noqa: BLE001 — the alert still shows without a guide
+        logger.warning("descriptor failed for %s: %s", adapter.id, e)
+        return {}
+    return {k: v for k in _GUIDE_FIELDS if isinstance(v := desc.get(k), str) and v.strip()}
+
+
 @router.get("/v1/providers/health")
 async def providers_health():
     """Cheap aggregate credential health for UI polling (TASK-637).
@@ -104,6 +121,7 @@ async def providers_health():
             out.append({
                 "id": a.id,
                 "label": a.label,
+                **(_credential_guide(a) if h.get("state") in ("warning", "broken") else {}),
                 **h,
                 # TASK-2104: a server-URL provider's failures aren't credential problems.
                 "endpoint": AUTH_ENDPOINT in a.auth_methods,

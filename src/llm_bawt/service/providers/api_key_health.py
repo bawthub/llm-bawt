@@ -69,11 +69,18 @@ def api_key_health(record: ConnectionRecord | None, *, detail: str | None = None
         return health_block(HEALTH_BROKEN, detail=reason, expires_at=expiry, fix="reconnect")
     remaining = expiry - datetime.now(timezone.utc).timestamp() * 1000 if expiry else None
     if remaining is not None and remaining <= 0:
-        return health_block(HEALTH_BROKEN, detail="API key expired; reconnect.", expires_at=expiry, fix="reconnect")
+        return health_block(HEALTH_BROKEN, detail=f"API key expired on {expiry_date(expiry)}; "
+                            "create a new one and paste it in.", expires_at=expiry, fix="reconnect")
     if remaining is not None and remaining <= WARNING_MS:
-        return health_block(HEALTH_WARNING, detail="API key expires within 7 days; replace it before expiry.",
-                            expires_at=expiry, fix="reconnect")
+        return health_block(HEALTH_WARNING, detail=f"API key expires on {expiry_date(expiry)}; "
+                            "create a new one and paste it in before then.", expires_at=expiry, fix="reconnect")
     return health_block(HEALTH_OK, detail=detail, expires_at=expiry)
+
+
+def expiry_date(expires_at_ms: int) -> str:
+    """Plain UTC date for a person, e.g. ``Dec 8, 2026``."""
+    when = datetime.fromtimestamp(expires_at_ms / 1000, tz=timezone.utc)
+    return f"{when:%b} {when.day}, {when.year}"
 
 
 def record_observation(store: CredentialStore, provider: str, key: str, meta: dict[str, Any]) -> bool:

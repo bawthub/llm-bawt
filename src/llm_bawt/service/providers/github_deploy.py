@@ -83,8 +83,8 @@ class GitHubReleaseAdapter(_GitHubTokenAdapter):
     label = "GitHub release verification"
     description = ("Read-only check that a BawtHub release run, receipt and tag are genuine "
                    "before a production deploy approval is shown.")
-    credential_help = ("Fine-grained token, resource owner bawthub, only the bawthub repository, "
-                       "permissions Actions: Read and Contents: Read.")
+    credential_help = ("Fine-grained token, resource owner bawthub, only the bawthub and "
+                       "bawthub-private repositories, permissions Actions: Read and Contents: Read.")
     setup_url = "https://github.com/settings/personal-access-tokens/new"
 
 
@@ -96,8 +96,8 @@ class GitHubReleaseDispatchAdapter(_GitHubTokenAdapter):
         "the read-only deployment verifier."
     )
     credential_help = (
-        "Fine-grained token, resource owner bawthub, only the bawthub and llm-bawt "
-        "repositories, permissions Actions: Read and write and Contents: Read."
+        "Fine-grained token, resource owner bawthub, only the bawthub, bawthub-private "
+        "and llm-bawt repositories, permissions Actions: Read and write and Contents: Read."
     )
     setup_url = "https://github.com/settings/personal-access-tokens/new"
 
