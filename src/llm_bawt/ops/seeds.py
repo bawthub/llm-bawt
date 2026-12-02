@@ -975,7 +975,61 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
 ]
 
 
+# TASK-2699: test runs as ops jobs. The read-only checkout and toolchain image
+# are deployment configuration (env), so the product carries no host paths; a
+# seed stays disabled until both are set.
+_TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
+    "llm-bawt": {"gate": [{"name": "test-all", "targets": ["test-all"], "postgres": True,
+                           "memory_mb": 8192, "cpus": 4}]},
+    "bawthub": {"gate": [
+        {"name": "pre-commit", "targets": ["ci-install-frontend", "ci-pre-commit"]},
+        {"name": "tenant-migrations", "postgres": True,
+         "targets": ["ci-install-frontend", "ci-tenant-migrations", "ci-pg-tests"]},
+        {"name": "frontend-node-tests",
+         "targets": ["ci-install-frontend", "ci-frontend-typecheck", "ci-frontend-node-tests"]},
+        {"name": "backend-unit-tests", "targets": ["ci-backend-unit"]},
+    ]},
+}
+
+
+def _test_run_env(repo: str, field: str) -> str:
+    return os.getenv(f"LLM_BAWT_OPS_TEST_RUN_{repo.upper().replace('-', '_')}_{field}", "").strip()
+
+
+def _test_run_seed(repo: str) -> dict[str, Any]:
+    source, image = _test_run_env(repo, "SOURCE"), _test_run_env(repo, "TOOLCHAIN_IMAGE")
+    suites = _TEST_RUN_SUITES[repo]
+    return {
+        "slug": f"{repo}.test-run",
+        "title": f"Run {repo} tests at a commit",
+        "description": (f"Run a {repo} test suite at one exact commit in disposable containers, with a "
+                        "throwaway database where needed. The result wakes the bot that asked."),
+        "enabled": bool(source and image),
+        "executor_kind": EXECUTOR_DOCKER,
+        "target_host": "",
+        "working_directory": None,
+        "command_script": _spec(action="test_run", repo=repo, source_path=source or "/unset",
+                                toolchain_image=image or "unset", suites=suites),
+        "args_schema_json": _schema({
+            "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "suite": {"type": "string", "enum": sorted(suites)},
+        }, required=["commit", "suite"]),
+        "args_defaults_json": _defaults({"suite": "gate"}),
+        "timeout_seconds": 3600,
+        "start_delay_seconds": 0,
+        "max_output_bytes": 65536,
+        "max_concurrent": 4,
+        "risk_level": RISK_LOW,
+        "category": "tests",
+        "approval_prompt_prefix": f"Run {repo} tests",
+    }
+
+
+_TEST_RUN_SEEDS: list[dict[str, Any]] = [_test_run_seed(repo) for repo in _TEST_RUN_SUITES]
+
+
 SEEDS: list[dict[str, Any]] = [
+    *_TEST_RUN_SEEDS,
     *_LLM_BAWT_SEEDS,
     *_BAWTHUB_SEEDS,
     *_STANDALONE_CONTAINER_SEEDS,

@@ -34,6 +34,7 @@ if __package__:
     from .runtime_source import selected_runtime_spec, verify_runtime_source
     from . import sequence
     from . import wake_on_lan
+    from . import test_run
     from . import host_key
     from . import compose_secrets
     from . import import_preflight
@@ -53,6 +54,7 @@ else:  # pragma: no cover - standalone worker image
     from runtime_source import selected_runtime_spec, verify_runtime_source
     import sequence
     import wake_on_lan
+    import test_run
     import host_key
     import compose_secrets
     import import_preflight
@@ -309,6 +311,8 @@ def execute_action(api, snapshot, job_id, *, lock_root, receipt, before_submit=N
     action = snapshot["spec"]["action"]
     if action == wake_on_lan.ACTION:
         return wake_on_lan.run_worker(api, snapshot, job_id, receipt)
+    if action == test_run.ACTION:
+        return test_run.run_worker(api, snapshot, job_id, receipt)
     if action == compose_secrets.ACTION:
         return compose_secrets.run_worker(api, snapshot, job_id, receipt)
     if action == host_key.ACTION:

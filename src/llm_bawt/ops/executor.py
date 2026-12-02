@@ -56,6 +56,7 @@ from .tagged_config_reconcile import (ACTION as TAGGED_CONFIG_ACTION, TAGGED_GUA
 from .validation import canonical_json
 from . import sequence
 from . import wake_on_lan
+from . import test_run
 from . import host_key
 from . import compose_secrets
 from . import import_preflight
@@ -99,6 +100,8 @@ def spec_capability_labels(spec: dict) -> tuple[str, ...]:
         labels.append(wake_on_lan.WORKER_CAPABILITY_LABEL)
     if spec.get("action") == host_key.ACTION:
         labels.append(host_key.WORKER_CAPABILITY_LABEL)
+    if spec.get("action") == test_run.ACTION:
+        labels.append(test_run.WORKER_CAPABILITY_LABEL)
     if spec.get("action") == compose_secrets.ACTION:
         labels.append(compose_secrets.WORKER_CAPABILITY_LABEL)
     if "compose_secrets" in (spec.get("compose_config") or {}):
@@ -321,6 +324,8 @@ def validate_spec(command_script: str) -> dict:
         return wake_on_lan.validate_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == host_key.ACTION:
         return host_key.validate_spec(spec)
+    if isinstance(spec, dict) and spec.get("action") == test_run.ACTION:
+        return test_run.validate_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == compose_secrets.ACTION:
         return compose_secrets.validate_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == ROUTING_ACTION:
@@ -766,6 +771,13 @@ class DockerExecutor(Executor):
             wake_on_lan.validate_spec(spec)
             if args:
                 raise ExecutorError("wake_on_lan accepts no caller arguments")
+            self.check_spec_capabilities(spec)
+            return
+        if spec.get("action") == test_run.ACTION:
+            try:
+                test_run.validate_args(test_run.validate_spec(spec), args or {})
+            except ValueError as exc:
+                raise ExecutorError(str(exc)) from exc
             self.check_spec_capabilities(spec)
             return
         if spec.get("action") == compose_secrets.ACTION:

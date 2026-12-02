@@ -21,6 +21,7 @@ from .wake_on_lan import ACTION as WAKE_ACTION
 from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
 from .freeze_spec import FREEZE_ACTION
 from .host_key import ACTION as HOST_KEY_ACTION
+from .test_run import ACTION as TEST_RUN_ACTION
 
 #: The product's own GPU voice services, by Compose identity.
 GPU_VOICE_PROJECT = "bawthub"
@@ -34,7 +35,8 @@ STOP_ACTION = "stop"
 #: ``operator_freeze`` (TASK-1489) writes an admission gate row and no container.
 #: ``host_key`` (TASK-2520) talks SSH to a user host and starts no container.
 UNGATED_ACTIONS = frozenset({STOP_ACTION, "pull", RELEASE_ACTION, REMOVE_ACTION, WAKE_ACTION,
-                             COMPOSE_SECRETS_ACTION, FREEZE_ACTION, HOST_KEY_ACTION})
+                             COMPOSE_SECRETS_ACTION, FREEZE_ACTION, HOST_KEY_ACTION,
+                             TEST_RUN_ACTION})
 #: Actions the worker resolves with :func:`target_selector`; every other
 #: action names its target by literal Compose identity plus container_name.
 SELECTOR_ACTIONS = frozenset({"start", "restart"})
