@@ -205,6 +205,8 @@ COMPANION_MOMENTS_EXTRACT = (
     '"follow_up_after": "YYYY-MM-DD or null"}}]}}\n\n'
     "Rules:\n"
     "- Be strictly faithful to the conversation. Invent nothing.\n"
+    "- significance: 10 = a parent's death or a birth, 1 = what they had for lunch. "
+    "Only include moments of 6 or higher.\n"
     "- Mark grief, illness, breakups and similar as \"tender\".\n"
     "- Set follow_up_after only when a friend would naturally check in later "
     "(an interview, a surgery, a trip).\n\n"
