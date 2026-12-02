@@ -61,6 +61,16 @@ def test_export_mounts_checkout_read_only_without_network():
     assert body["Cmd"] == [SHA]
 
 
+def test_export_is_an_isolated_git_checkout_of_exactly_the_commit():
+    script = test_run.export_body(_spec(), SHA, "job1", "vol")["Entrypoint"][2]
+    assert "git init" in script and "fetch -q --depth 1" in script and "file:///repo" in script
+    assert 'test "$(git rev-parse HEAD)" = "$1"' in script
+    assert "archive" not in script
+    suite = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"]}, "j", "v", "jv", "n", None)
+    mounts = suite["HostConfig"]["Mounts"]
+    assert all(m["Type"] == "volume" for m in mounts)  # the live checkout never enters a test container
+
+
 class FakeStream:
     def __init__(self, data):
         self.chunks = [data]

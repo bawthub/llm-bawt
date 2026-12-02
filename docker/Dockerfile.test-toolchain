@@ -1,5 +1,5 @@
 # TASK-2699 toolchain image for ops test runs (test_run action).
-# Tools only: the source arrives at run time as a git-archive export, and each
+# Tools only: the source arrives at run time as an isolated shallow Git checkout, and each
 # suite job installs its own locked dependencies. One recipe serves both
 # repositories; build it per repo with that repo's NODE_VERSION
 # (scripts/build-test-toolchain.sh reads .node-version when present).

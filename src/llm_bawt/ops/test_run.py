@@ -2,7 +2,7 @@
 
 A catalog operation names one repository and its suites. The caller supplies
 only an exact commit and a suite name. The worker exports that commit from the
-read-only checkout into a per-job volume, then runs each suite job in its own
+read-only checkout into a per-job volume as an isolated shallow Git checkout, then runs each suite job in its own
 disposable container from the repository's toolchain image, with a throwaway
 PostgreSQL sidecar when the job declares one. Nothing touches a live database,
 the Docker socket never enters a test container and no host secrets or
@@ -130,11 +130,19 @@ def _host(*, memory_mb: int, cpus: int, mounts: list, network: str) -> dict:
 
 
 def export_body(spec: dict, commit: str, job_id: str, volume: str) -> dict:
-    """git archive of exactly ``commit`` from the read-only checkout into the job volume."""
-    script = ("set -eu; mkdir -p /work/src /work/home /work/cache; "
-              "git -c safe.directory='*' -C /repo cat-file -e \"$1^{commit}\"; "
-              "git -c safe.directory='*' -C /repo archive --format=tar \"$1\" | tar -x -C /work/src; "
-              "git -c safe.directory='*' -C /repo rev-parse \"$1^{tree}\"")
+    """A shallow, isolated Git checkout of exactly ``commit`` in the job volume.
+
+    Fetched over the local file transport from the read-only checkout, so the
+    tree has its own ``.git`` (tools like pre-commit need tracked files and
+    ``HEAD == commit``) while the live checkout never enters a test container.
+    Prints the commit's tree ID last."""
+    script = ("set -eu; mkdir -p /work/src /work/home /work/cache; cd /work/src; "
+              "git init -q; "
+              "git -c protocol.version=2 -c safe.directory='*' fetch -q --depth 1 --no-tags "
+              "file:///repo \"$1\"; "
+              "git -c advice.detachedHead=false checkout -q FETCH_HEAD; "
+              "test \"$(git rev-parse HEAD)\" = \"$1\"; "
+              "git rev-parse 'HEAD^{tree}'")
     mounts = [{"Type": "bind", "Source": spec["source_path"], "Target": "/repo", "ReadOnly": True},
               {"Type": "volume", "Source": volume, "Target": "/work"}]
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "export"],
@@ -167,6 +175,7 @@ def suite_body(spec: dict, job: dict, job_id: str, volume: str, job_volume: str,
         # Both names CI uses for its throwaway cluster.
         env += [f"DATABASE_URL={database_url}", f"TENANT_PG_TEST_URL={database_url}"]
     script = ("set -eu; mkdir -p /work/home /work/cache; cp -a /base/src/. /work/src; cd /work/src; "
+              "git config --global --add safe.directory /work/src; "
               "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
               "for target in \"$@\"; do make --no-print-directory \"$target\"; done; "
               f"echo {DONE_MARKER}")
