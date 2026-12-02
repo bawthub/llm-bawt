@@ -187,6 +187,10 @@ class TurnWatchdog:
         self._overdue_since: float | None = None
         self._grace_until: float | None = None
         self._baseline: TreeSample | None = None
+        # The tree once the CLI is up (after its first message): persistent
+        # helpers (stdio MCP servers) are in it, this turn's commands are not.
+        self._turn_tree: TreeSample | None = None
+        self._messages_seen = 0
 
     @property
     def active_tools(self) -> tuple[ActiveTool, ...]:
@@ -194,6 +198,7 @@ class TurnWatchdog:
 
     def observe(self, message: Any) -> None:
         """Update tool state and refresh active Agent workers on child activity."""
+        self._messages_seen += 1
         now = self._clock()
         if self._liveness is not None:
             if isinstance(message, TaskStartedMessage):
@@ -305,6 +310,8 @@ class TurnWatchdog:
         checks. This is important: repeatedly timing out ``__anext__`` directly
         would cancel the SDK stream read and could corrupt the iterator.
         """
+        if self._activity is not None and self._turn_tree is None and self._messages_seen:
+            self._turn_tree = self._activity.sample(self._clock())
         receive_task = asyncio.create_task(message_stream.__anext__())
         wait_started_at = self._clock()
         try:
@@ -395,8 +402,11 @@ class TurnWatchdog:
                 # A held background wait is waiting on the CLI's own
                 # background command: a live child is that work, even
                 # while it only waits (e.g. on a remote gate over ssh).
+                # Only a child started this turn counts; a persistent helper
+                # that predates it (an idle stdio MCP server) does not.
                 waiting_on_child = (
-                    phase == "background_wait" and evidence.live_processes > 1
+                    phase == "background_wait" and self._turn_tree is not None
+                    and bool(sample.children_since(self._turn_tree))
                 )
                 if evidence.active or waiting_on_child:
                     self._baseline = sample

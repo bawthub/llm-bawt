@@ -138,10 +138,12 @@ from claude_code_bridge.turn_watchdog import (  # noqa: E402
 class _ScriptedProbe(TreeActivityProbe):
     """CPU ticks grow until ``busy_until`` seconds after ``origin``."""
 
-    def __init__(self, busy_until: float, *, names=("sleep",), gone: bool = False) -> None:
+    def __init__(self, busy_until: float, *, names=("sleep",), late=(), gone: bool = False) -> None:
         super().__init__(lambda: 1, ticks_per_second=100)
         self.busy_until = busy_until
         self._names = names
+        self._late = late  # children that appear after the first sample
+        self._sampled = False
         self._gone = gone
         self._ticks = 0
         self.origin = 0.0
@@ -152,8 +154,11 @@ class _ScriptedProbe(TreeActivityProbe):
         if at - self.origin <= self.busy_until:
             self._ticks += 500  # 5 s of CPU since the last sample
         names = {1: "claude", **{10 + i: n for i, n in enumerate(self._names)}}
+        if self._sampled:
+            names.update({50 + i: n for i, n in enumerate(self._late)})
+        self._sampled = True
         ticks = {(pid, 1): self._ticks if pid == 1 else 0 for pid in names}
-        return TreeSample(at=at, ticks=ticks, names=names)
+        return TreeSample(at=at, root=(1, 1), ticks=ticks, names=names)
 
 
 async def _silent(seconds: float):
@@ -221,10 +226,10 @@ def test_vanished_cli_ends_the_turn_at_the_limit() -> None:
     assert elapsed == IDLE_TIMEOUT_S
 
 
-def _write_stat(root, pid: int, comm: str, utime: int, children: str = "") -> None:
+def _write_stat(root, pid: int, comm: str, utime: int, children: str = "", state: str = "S") -> None:
     proc = root / str(pid)
     (proc / "task" / str(pid)).mkdir(parents=True, exist_ok=True)
-    fields = ["S"] + ["0"] * 10 + [str(utime), "0", "0", "0"] + ["0"] * 4 + ["4242", "0", "0"]
+    fields = [state] + ["0"] * 10 + [str(utime), "0", "0", "0"] + ["0"] * 4 + ["4242", "0", "0"]
     (proc / "stat").write_text(f"{pid} ({comm}) " + " ".join(fields) + "\n")
     (proc / "task" / str(pid) / "children").write_text(children)
 
@@ -249,6 +254,17 @@ def test_probe_reads_cpu_and_new_processes_from_proc(tmp_path) -> None:
     assert busy.active and busy.cpu_seconds == 0.99 and busy.new_processes == 0
     assert TreeActivityProbe(lambda: None, procs=table).sample(0.0) is None
 
+    # An unreaped zombie child is not live work.
+    _write_stat(tmp_path, 88, "grep (x)", 0, state="Z")
+    after_exit = probe.sample(90.0)
+    assert after_exit.children_since(first) == ()
+
+
+async def _init_then_silent(seconds: float):
+    yield "init"
+    await asyncio.sleep(seconds)
+    yield "late message"
+
 
 def _held_wait(probe, silence_s: float):
     async def run():
@@ -258,9 +274,12 @@ def _held_wait(probe, silence_s: float):
             IDLE_TIMEOUT_S, clock=loop.time, activity=probe,
             background_wait=lambda: DEFAULT_BACKGROUND_WAIT_MAX_S - (loop.time() - began),
         )
+        stream = _init_then_silent(silence_s)
         try:
+            await watchdog.receive_next(stream, request_id="req-held", session_key="gavel:operator")
+            # The turn's process tree is sampled here, once the CLI is up.
             msg = await watchdog.receive_next(
-                _silent(silence_s), request_id="req-held", session_key="gavel:operator",
+                stream, request_id="req-held", session_key="gavel:operator",
             )
         except TurnWatchdogTimeout as exc:
             return exc, loop.time() - began
@@ -272,14 +291,17 @@ def _held_wait(probe, silence_s: float):
 def test_held_wait_on_a_quiet_live_child_outlives_the_background_bound() -> None:
     """A background ssh waiting on a remote gate uses no CPU but is the work."""
     silence = DEFAULT_BACKGROUND_WAIT_MAX_S + 1500
-    outcome, elapsed = _held_wait(_ScriptedProbe(busy_until=0.0, names=("ssh",)), silence)
+    probe = _ScriptedProbe(busy_until=0.0, names=("node",), late=("ssh",))
+    outcome, elapsed = _held_wait(probe, silence)
     assert outcome == "late message"
     # timing-ok: virtual clock (run_timing): loop.time() is exact and never waits
     assert elapsed == silence
 
 
-def test_held_wait_with_no_child_left_ends_after_one_sample() -> None:
-    outcome, elapsed = _held_wait(_ScriptedProbe(busy_until=0.0, names=()), 10**6)
+@pytest.mark.parametrize("helpers", [(), ("node",)], ids=["no_child", "idle_mcp_helper"])
+def test_held_wait_with_no_child_of_this_turn_ends_after_one_sample(helpers) -> None:
+    """A persistent helper that predates the turn (stdio MCP server) is not held work."""
+    outcome, elapsed = _held_wait(_ScriptedProbe(busy_until=0.0, names=helpers), 10**6)
     assert isinstance(outcome, TurnWatchdogTimeout) and outcome.phase == "background_wait"
     # timing-ok: virtual clock (run_timing): loop.time() is exact and never waits
     assert elapsed == DEFAULT_BACKGROUND_WAIT_MAX_S + ACTIVITY_SAMPLE_SECONDS

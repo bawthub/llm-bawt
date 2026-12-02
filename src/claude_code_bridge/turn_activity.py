@@ -33,8 +33,18 @@ class TreeSample:
     """CPU ticks per process (keyed by pid and start time) at one instant."""
 
     at: float
+    root: tuple[int, int]
     ticks: dict[tuple[int, int], int]
     names: dict[int, str]
+
+    def children_since(self, earlier: "TreeSample") -> tuple[str, ...]:
+        """Names of live children absent from *earlier* (same CLI only)."""
+        if earlier.root != self.root:
+            return ()
+        return tuple(sorted(
+            self.names.get(key[0], "?") for key in self.ticks
+            if key != self.root and key not in earlier.ticks
+        ))
 
 
 @dataclass(frozen=True)
@@ -75,16 +85,20 @@ class TreeActivityProbe:
         start = self._procs.start_time(pid)
         if start is None:
             return None
+        if not self._procs.is_alive(pid, start):
+            return None
         tree = {pid: start, **self._procs.descendants(pid)}
         ticks: dict[tuple[int, int], int] = {}
         names: dict[int, str] = {}
         for child, child_start in tree.items():
+            if child != pid and not self._procs.is_alive(child, child_start):
+                continue  # zombie or gone: not work
             used = self._procs.cpu_ticks(child)
             if used is None:
                 continue
             ticks[(child, child_start)] = used
             names[child] = self._procs.name(child) or "?"
-        return TreeSample(at=at, ticks=ticks, names=names)
+        return TreeSample(at=at, root=(pid, start), ticks=ticks, names=names)
 
     def compare(self, before: TreeSample, after: TreeSample) -> ActivityEvidence:
         used = sum(
@@ -95,8 +109,7 @@ class TreeActivityProbe:
         cpu_seconds = used / self._hz
         window = max(after.at - before.at, 0.0)
         busy = used > 0 and cpu_seconds >= window * MIN_CPU_SHARE
-        root = next(iter(after.names), None)
-        names = tuple(sorted({n for pid, n in after.names.items() if pid != root}))
+        names = tuple(sorted({n for pid, n in after.names.items() if pid != after.root[0]}))
         return ActivityEvidence(
             active=busy or new > 0,
             cpu_seconds=cpu_seconds,
