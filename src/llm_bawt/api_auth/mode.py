@@ -77,7 +77,7 @@ class ModeResolver:
                     logger.error("API auth settings unreadable (%s); keeping mode %s",
                                  type(error).__name__, self._mode or UNRESOLVED)
                 self._failing = True
-                self._read_at = now  # retry after one TTL, not every request
+                self._read_at = self._clock()  # retry after one TTL, not every request
                 return
             # Only an absent key takes the default; a present value that isn't a
             # mode (JSON null included) is garbled and must not open anything.
@@ -93,19 +93,19 @@ class ModeResolver:
                 logger.error("%s is not a list; keeping the previous denylist", DENYLIST_KEY)
             if self._failing:
                 logger.info("API auth settings readable again; mode %s", mode)
-            self._mode, self._read_at, self._failing = mode, now, False
+            self._mode, self._read_at, self._failing = mode, self._clock(), False
 
-    async def arefresh(self) -> None:
-        """Refresh a stale cache off the event loop (TASK-2672).
+    async def aresolve(self) -> tuple[str, frozenset[str]]:
+        """This request's (mode, denylist), read off the event loop (TASK-2672).
 
         The settings read is a synchronous DB query; on the loop thread it
-        stalled every request behind it. A fresh cache returns at once.
+        stalled every request behind it. A stale cache refreshes in a worker
+        thread, and the answer comes from that one refresh: no synchronous
+        fallback re-reads on the loop. Forced mode and last-known-good hold.
         """
-        if self._force:
-            return
-        if self._read_at is not None and self._clock() - self._read_at < self._ttl:
-            return
-        await asyncio.to_thread(self._refresh)
+        if self._read_at is None or self._clock() - self._read_at >= self._ttl:
+            await asyncio.to_thread(self._refresh)
+        return (self._force or self._mode or UNRESOLVED), self._denylist
 
     def mode(self) -> str:
         if self._force:

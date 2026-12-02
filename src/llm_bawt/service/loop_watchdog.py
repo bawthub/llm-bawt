@@ -30,10 +30,10 @@ MAX_STACK_FRAMES = 24
 MAX_PENDING_LONG_STACKS = 32
 
 
-def _stack_frames(frame: FrameType | None) -> list[dict[str, str | int]]:
+def _stack_frames(frame: FrameType | None, limit: int = MAX_STACK_FRAMES) -> list[dict[str, str | int]]:
     """Innermost first; never read source files, locals, or request values."""
     frames: list[dict[str, str | int]] = []
-    while frame is not None and len(frames) < MAX_STACK_FRAMES:
+    while frame is not None and len(frames) < limit:
         code = frame.f_code
         frames.append({
             "module": str(frame.f_globals.get("__name__", "")),
@@ -116,10 +116,12 @@ def _thread_dump(skip: set[int]) -> list[str]:
     for ident, frame in sys._current_frames().items():
         if ident in skip:
             continue
-        frames = _stack_frames(frame)[:3]
+        if len(out) >= MAX_DUMP_THREADS:
+            break
+        frames = _stack_frames(frame, 3)
         where = " < ".join(f"{f['module']}.{f['function']}:{f['line']}" for f in frames)
         out.append(f"{names.get(ident, ident)}: {where}")
-    return out[:MAX_DUMP_THREADS]
+    return out
 
 
 MAX_DUMP_THREADS = 40
@@ -248,8 +250,11 @@ class LoopStallWatchdog:
                 return
             frames = _stack_frames(sys._current_frames().get(self._loop_thread))
             context = self._gc.describe(now, lag)
-            threads = _thread_dump({self._loop_thread, threading.get_ident()})
-            warning = (lag, frames, self._stall_count, context, threads)
+            warning_head = (lag, frames, self._stall_count, context)
+
+        # The all-threads capture runs outside the heartbeat lock so it can
+        # never extend a stall; it is bounded per thread and in thread count.
+        warning = (*warning_head, _thread_dump({self._loop_thread, threading.get_ident()}))
 
         # A blocked sink cannot stop sampling. Keep the newest severe captures
         # under sustained output backpressure and prefer them to a short warning.

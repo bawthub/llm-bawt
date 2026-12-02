@@ -105,9 +105,9 @@ def test_auth_mode_settings_are_read_off_the_loop_and_cached():
     resolver = ModeResolver(settings, environ={})
 
     async def run():
-        await resolver.arefresh()
-        await resolver.arefresh()  # fresh cache: no second read
-        return threading.get_ident(), resolver.mode()
+        await resolver.aresolve()
+        mode, _deny = await resolver.aresolve()  # fresh cache: no second read
+        return threading.get_ident(), mode
 
     loop_thread, mode = asyncio.run(run())
     assert mode == "log" and len(reads) == 1 and reads[0] != loop_thread
@@ -119,7 +119,7 @@ def test_house_pool_file_is_read_once_until_it_changes(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setenv(house_pool_config.POOL_FILE_ENV, str(path))
     monkeypatch.setattr(house_pool_config, "_cache", None)
-    monkeypatch.setattr(house_pool_config, "_read_pool", lambda p: calls.append(p) or {"houses": []})
+    monkeypatch.setattr(house_pool_config, "_read_pool", lambda p: calls.append(p) or (True, {"houses": []}))
     house_pool_config._validated_pool()
     house_pool_config._validated_pool()
     assert len(calls) == 1
@@ -171,3 +171,96 @@ def test_web_fetch_client_is_shared_and_availability_is_cached(monkeypatch):
     assert first.is_available() and first.is_available()
     assert len(probes) == 1
     assert not hasattr(web_fetch.WebFetchClient, "__del__")
+
+
+class _GatedEngine(_Engine):
+    """connect (or a ledger read) blocks in its worker thread until released."""
+
+    def __init__(self, gate_on: str):
+        super().__init__(held=True)
+        self.gate_on, self.entered, self.release = gate_on, threading.Event(), threading.Event()
+        conn, engine = self.conn, self
+        plain_execute = conn.execute
+        self.execute_calls = 0
+
+        def execute(*args, **kwargs):
+            engine.execute_calls += 1
+            if engine.gate_on == "read" and engine.execute_calls == 2:
+                engine.entered.set()
+                engine.release.wait(5)
+                conn.events.append("read-done")
+            return plain_execute(*args, **kwargs)
+        conn.execute = execute
+
+    def connect(self):
+        if self.gate_on == "connect":
+            self.entered.set()
+            self.release.wait(5)
+        return super().connect()
+
+
+def _cancel_when_entered(engine, body):
+    async def run():
+        task = asyncio.ensure_future(body())
+        await asyncio.to_thread(engine.entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        engine.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("context", ["lock", "reader"])
+def test_cancel_during_checkout_still_closes_the_connection(context):
+    engine = _GatedEngine("connect")
+
+    async def body():
+        cm = sender_batch_lock(engine, "bot-a") if context == "lock" else batch_reader(engine)
+        async with cm:
+            pass
+
+    _cancel_when_entered(engine, body)
+    assert engine.conn.events[-1] == "close"
+
+
+def test_cancel_during_a_ledger_read_cleans_up_only_after_the_read():
+    engine = _GatedEngine("read")
+
+    async def body():
+        async with sender_batch_lock(engine, "bot-a") as ledger:
+            await ledger.arecorded("bot-a", "b1")
+
+    _cancel_when_entered(engine, body)
+    events = engine.conn.events
+    assert events.index("read-done") < events.index("rollback") < events.index("close")
+    assert "commit" not in events
+
+
+def test_a_slow_failing_auth_read_is_not_repeated_on_the_loop():
+    now = [0.0]
+    reads: list[int] = []
+
+    def settings():
+        reads.append(threading.get_ident())
+        now[0] += 6.0  # the read takes longer than the 5 s cache
+        raise OSError("db down")
+
+    resolver = ModeResolver(settings, environ={}, clock=lambda: now[0])
+
+    async def run():
+        return await resolver.aresolve()
+
+    mode, deny = asyncio.run(run())
+    assert mode == "unresolved" and deny == frozenset() and len(reads) == 1
+
+
+def test_a_transient_pool_read_failure_is_retried(tmp_path, monkeypatch):
+    path = tmp_path / "houses.json"
+    path.write_text("{}")
+    results = iter([(False, None), (True, {"houses": []})])
+    monkeypatch.setenv(house_pool_config.POOL_FILE_ENV, str(path))
+    monkeypatch.setattr(house_pool_config, "_cache", None)
+    monkeypatch.setattr(house_pool_config, "_read_pool", lambda _p: next(results))
+    assert house_pool_config._validated_pool() is None
+    assert house_pool_config._validated_pool() == {"houses": []}

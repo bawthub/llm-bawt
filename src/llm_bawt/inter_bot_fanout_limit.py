@@ -100,15 +100,50 @@ class FanoutLedger:
 
     # Loop-safe forms (TASK-2672): the same reads in a worker thread.
     async def arecorded(self, sender: str, batch_id: str) -> Mapping[str, Any] | None:
-        return await asyncio.to_thread(self.recorded, sender, batch_id)
+        return await _owned(self.recorded, sender, batch_id)
 
     async def acheck(self, sender: str, batch_id: str) -> None:
-        await asyncio.to_thread(self.check, sender, batch_id)
+        await _owned(self.check, sender, batch_id)
+
+
+async def _owned(fn, *args, orphan=None):
+    """Run a blocking DB step in a worker thread and keep owning it (TASK-2672).
+
+    Cancelling ``to_thread`` doesn't stop the worker, so a cancelled caller
+    could move on to rollback/close while the step still uses the
+    connection, or drop a connection the step was still checking out. Here
+    a cancellation waits for the step to finish, hands a result the caller
+    will never see to ``orphan`` (to close it), then re-raises. Cleanup is
+    therefore always serialized after the last step.
+    """
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(work)
+            break
+        except asyncio.CancelledError:
+            if not work.done():
+                cancelled = True
+                continue
+            if work.cancelled() or work.exception() is not None:
+                raise
+            cancelled, result = True, work.result()
+            break
+    if cancelled:
+        if orphan is not None:
+            await _owned(orphan, result)
+        raise asyncio.CancelledError
+    return result
 
 
 def _local_lock(sender: str) -> asyncio.Lock:
     locks = _LOCAL_LOCKS.setdefault(asyncio.get_running_loop(), {})
     return locks.setdefault(sender, asyncio.Lock())
+
+
+def _close(conn) -> None:
+    conn.close()
 
 
 @asynccontextmanager
@@ -118,31 +153,32 @@ async def sender_batch_lock(engine, sender: str) -> AsyncIterator[FanoutLedger]:
     Raises :class:`FanoutBusy` at entry when another process holds it.
     """
     async with _local_lock(sender):
-        # TASK-2672: every blocking DB step runs in a worker thread. The one
-        # connection is only ever used by one step at a time, in order.
-        conn = await asyncio.to_thread(engine.connect)
+        # TASK-2672: every blocking DB step runs in a worker thread through
+        # _owned, so steps and cleanup never overlap on the one connection,
+        # even under cancellation, and the local lock is released last.
+        conn = await _owned(engine.connect, orphan=_close)
         try:
-            tx = await asyncio.to_thread(conn.begin)
+            tx = await _owned(conn.begin)
             try:
-                held = await asyncio.to_thread(lambda: conn.execute(sa_text(
+                held = await _owned(lambda: conn.execute(sa_text(
                     "SELECT pg_try_advisory_xact_lock(hashtext(:namespace), hashtext(:sender))"
                 ), {"namespace": _LOCK_NAMESPACE, "sender": sender}).scalar())
                 if not held:
                     raise FanoutBusy(sender)
                 yield FanoutLedger(conn)
             except BaseException:
-                await asyncio.to_thread(tx.rollback)
+                await _owned(tx.rollback)
                 raise
-            await asyncio.to_thread(tx.commit)
+            await _owned(tx.commit)
         finally:
-            await asyncio.to_thread(conn.close)
+            await _owned(conn.close)
 
 
 @asynccontextmanager
 async def batch_reader(engine) -> AsyncIterator[FanoutLedger]:
     """An unlocked ledger, for callers that are not rate limited."""
-    conn = await asyncio.to_thread(engine.connect)
+    conn = await _owned(engine.connect, orphan=_close)
     try:
         yield FanoutLedger(conn)
     finally:
-        await asyncio.to_thread(conn.close)
+        await _owned(conn.close)

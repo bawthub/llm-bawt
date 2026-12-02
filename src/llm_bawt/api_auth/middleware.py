@@ -13,6 +13,7 @@ routes answer 503 ``auth_mode_unresolved``.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import threading
@@ -23,6 +24,11 @@ from dataclasses import dataclass
 
 from . import keys
 from .mode import UNRESOLVED, ModeResolver
+
+# This request's denylist, resolved off the loop with its mode (TASK-2672), so
+# key checks never fall back to a synchronous settings read on the loop.
+_REQUEST_DENYLIST: contextvars.ContextVar[frozenset[str] | None] = contextvars.ContextVar(
+    "api_auth_request_denylist", default=None)
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +125,8 @@ class ApiAuthMiddleware:
         self._refuse_turn_with_key = refuse_turn_with_key
 
     def _verify_key(self, value: str):
-        kwargs = {"denylist": self.resolver.denylist()}
+        denylist = _REQUEST_DENYLIST.get()
+        kwargs = {"denylist": self.resolver.denylist() if denylist is None else denylist}
         if self._root is not None:
             kwargs["root"] = self._root
         return keys.verify(value, **kwargs)
@@ -168,10 +175,18 @@ class ApiAuthMiddleware:
         path = scope.get("path") or ""
         if kind == "http" and (path in self.allowed_paths or scope.get("method") == "OPTIONS"):
             return await self.app(scope, receive, send)
-        arefresh = getattr(self.resolver, "arefresh", None)
-        if arefresh is not None:  # read a stale setting off the loop (TASK-2672)
-            await arefresh()
-        mode = self.resolver.mode()
+        aresolve = getattr(self.resolver, "aresolve", None)
+        if aresolve is not None:  # one off-loop read per stale cache (TASK-2672)
+            mode, denylist = await aresolve()
+        else:
+            mode, denylist = self.resolver.mode(), None
+        token = _REQUEST_DENYLIST.set(denylist)
+        try:
+            return await self._gate(scope, receive, send, mode)
+        finally:
+            _REQUEST_DENYLIST.reset(token)
+
+    async def _gate(self, scope, receive, send, mode):
         if mode == "off":
             return await self.app(scope, receive, send)
         if mode == UNRESOLVED:
