@@ -312,7 +312,7 @@ def execute_action(api, snapshot, job_id, *, lock_root, receipt, before_submit=N
     if action == wake_on_lan.ACTION:
         return wake_on_lan.run_worker(api, snapshot, job_id, receipt)
     if action == test_run.ACTION:
-        return test_run.run_worker(api, snapshot, job_id, receipt)
+        return test_run.run_worker(api, snapshot, job_id, receipt, lock_root=lock_root)
     if action == compose_secrets.ACTION:
         return compose_secrets.run_worker(api, snapshot, job_id, receipt)
     if action == host_key.ACTION:

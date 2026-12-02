@@ -274,7 +274,7 @@ def completed(status: int, output: str) -> bool:
     return status == 0 and bool(lines) and lines[-1] == DONE_MARKER
 
 
-# --- Admission: by free memory and CPU, never one global lock ---------------
+# --- Admission: whole units reserved in one shared, locked ledger -----------
 
 #: Free memory left for the live services after a test job's hard limit.
 MEMORY_HEADROOM_MB = 8192
@@ -303,56 +303,127 @@ class AdmissionRefused(RuntimeError):
     outcome_known = True
 
 
-def _limits(api, cid: str) -> tuple[int, int]:
-    host = api.request("GET", f"/containers/{quote(cid, safe='')}/json").get("HostConfig") or {}
-    return int(host.get("Memory") or 0) // (1024 * 1024), int(host.get("NanoCpus") or 0) // 1_000_000_000
+#: A waiting ticket whose worker stopped polling this long is abandoned.
+WAITING_STALE_SECONDS = 120.0
+#: A granted unit is never pruned this soon after its grant (its containers
+#: are created right after); later only once none of its job's are live.
+GRANT_GRACE_SECONDS = 120.0
+#: Where the ledger lives when the worker passes no lock directory (tests).
+DEFAULT_LEDGER_DIR = "/tmp/llm-bawt-test-run-admission"
 
 
-def ahead_of(api, cid: str) -> tuple[int, int, int]:
-    """Reservations ahead of ``cid`` across every test-run container (export,
-    database sidecar and suite jobs) from any ops job: ``(running_mb,
-    pending_mb, cpus)``. A created container is a reservation from the moment
-    it exists; FIFO by creation, so later arrivals never hold up an earlier one
-    and no lock is held while suites run."""
-    rows = api.request("GET", "/containers/json?" + urlencode(
-        {"all": "1", "filters": json.dumps({"label": [RUN_LABEL]})})) or []
-    mine = next(((r.get("Created", 0), r["Id"]) for r in rows if r["Id"] == cid), (float("inf"), cid))
-    running_mb = pending_mb = cpus = 0
-    for row in rows:
-        state = row.get("State")
-        if row["Id"] == cid or state in ("exited", "dead", "removing"):
-            continue
-        if state != "running" and (row.get("Created", 0), row["Id"]) > mine:
-            continue
-        memory, cores = _limits(api, row["Id"])
-        if state == "running":
-            running_mb += memory
-        else:
-            pending_mb += memory
-        cpus += cores
-    return running_mb, pending_mb, cpus
+class AdmissionLedger:
+    """The one reservation ledger every test-run worker on this host shares.
+
+    A unit (the export, or one suite job together with its Postgres sidecar)
+    reserves its whole memory and CPU limit atomically before any of its
+    containers exists, and holds it until those containers are removed. All
+    reads and writes happen under one lock (a process lock plus an exclusive
+    flock on a shared file), so two workers can never both admit against the
+    same budget. Waiters are served in strict ticket order, so arrival in the
+    ledger, not container creation time or ID, decides who goes first."""
+
+    _thread_lock = None
+
+    def __init__(self, directory, *, clock=time.time):
+        import threading
+        from pathlib import Path
+
+        if AdmissionLedger._thread_lock is None:
+            AdmissionLedger._thread_lock = threading.Lock()
+        self.dir = Path(directory)
+        self.clock = clock
+
+    def _locked(self, mutate):
+        import fcntl
+        import os
+
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self.dir / "test-run-admission.json"
+        with AdmissionLedger._thread_lock, open(self.dir / "test-run-admission.lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                state = json.loads(path.read_text()) if path.exists() else {}
+            except ValueError:
+                state = {}
+            state.setdefault("seq", 0)
+            state.setdefault("units", {})
+            result = mutate(state)
+            temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            temp.write_text(json.dumps(state, sort_keys=True))
+            os.replace(temp, path)
+            return result
+
+    def _prune(self, state, alive, now):
+        for unit, entry in list(state["units"].items()):
+            if not entry["granted"]:
+                if now - entry["seen"] > WAITING_STALE_SECONDS:
+                    del state["units"][unit]
+            elif now - entry["granted_at"] > GRANT_GRACE_SECONDS and not alive(entry["job"]):
+                del state["units"][unit]
+
+    def reserve(self, unit: str, job_id: str, *, memory_mb: int, cpus: int, host_cpus: int,
+                alive=lambda _job: True, available=None, sleep=time.sleep, poll: float = 5.0) -> float:
+        """Block until the whole unit fits, then hold it. A unit larger than
+        the host's test CPU budget can never fit and is refused at once.
+        Returns seconds waited; the job deadline bounds the wait."""
+        available = available or host_memory_available_mb
+        budget = cpu_budget(host_cpus)
+        if cpus > budget:
+            raise AdmissionRefused(f"test_run unit {unit} needs {cpus} CPUs (suite plus its database); "
+                                   f"this host's test budget is {budget}")
+        waited = 0.0
+
+        def attempt(state):
+            now = self.clock()
+            self._prune(state, alive, now)
+            units = state["units"]
+            mine = units.get(unit)
+            if mine is None:
+                state["seq"] += 1
+                mine = units[unit] = {"job": job_id, "mb": memory_mb, "cpus": cpus,
+                                      "ticket": state["seq"], "granted": False, "seen": now}
+            mine["seen"] = now
+            if mine["granted"]:
+                return True
+            if any(not e["granted"] and e["ticket"] < mine["ticket"] for e in units.values()):
+                return False  # strictly first come, first served
+            held = [e for e in units.values() if e["granted"]]
+            fits_cpu = sum(e["cpus"] for e in held) + cpus <= budget
+            fits_memory = (available() - sum(e["mb"] for e in held) // 2) >= memory_mb + MEMORY_HEADROOM_MB
+            if fits_cpu and fits_memory:
+                mine.update(granted=True, granted_at=now)
+                return True
+            return False
+
+        while not self._locked(attempt):
+            sleep(poll)
+            waited += poll
+        return waited
+
+    def release(self, unit: str) -> None:
+        self._locked(lambda state: state["units"].pop(unit, None))
+
+    def release_job(self, job_id: str) -> None:
+        def drop(state):
+            for unit in [u for u, e in state["units"].items() if e["job"] == job_id]:
+                del state["units"][unit]
+        self._locked(drop)
+
+    def units(self) -> dict:
+        return self._locked(lambda state: dict(state["units"]))
 
 
-def admit(api, cid: str, *, memory_mb: int, cpus: int, host_cpus: int,
-          available=None, sleep=time.sleep, poll: float = 5.0) -> float:
-    """Hold a created container until the host can take it, every time, even
-    alone: free memory, less half of what running test containers may still
-    grow into and all of what is reserved ahead, covers its hard limit plus
-    headroom; and its CPU limit plus everything ahead fits the test budget.
-    A container larger than the budget is refused outright. Returns seconds
-    waited; the job deadline bounds the wait."""
-    available = available or host_memory_available_mb
-    budget = cpu_budget(host_cpus)
-    if cpus > budget:
-        raise AdmissionRefused(f"test_run needs {cpus} CPUs; this host's test budget is {budget}")
-    waited = 0.0
-    while True:
-        running_mb, pending_mb, others_cpus = ahead_of(api, cid)
-        fits_memory = (available() - running_mb // 2 - pending_mb) >= memory_mb + MEMORY_HEADROOM_MB
-        if fits_memory and others_cpus + cpus <= budget:
-            return waited
-        sleep(poll)
-        waited += poll
+def job_alive(api, job_id: str) -> bool:
+    """Whether any of this ops job's test containers is still not exited.
+    Unknown (Docker unreachable) counts as alive: a reservation is never
+    dropped on a guess."""
+    try:
+        rows = api.request("GET", "/containers/json?" + urlencode({"all": "1", "filters": json.dumps(
+            {"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})) or []
+    except (OSError, RuntimeError, ValueError):
+        return True
+    return any(row.get("State") not in ("exited", "dead") for row in rows)
 
 
 def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=time.monotonic,
@@ -490,43 +561,69 @@ class ToolchainUnavailable(RuntimeError):
     outcome_known = True
 
 
-def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit) -> dict:
+def _release_unit(api, ledger, unit: str, cids: list) -> None:
+    """Remove the unit's containers, then free its reservation. If any removal
+    fails the reservation stays; the final sweep and the ledger's liveness
+    pruning settle it, so nothing is admitted against a host still busy."""
+    for cid in cids:
+        try:
+            api.request("DELETE", f"/containers/{quote(cid, safe='')}?force=1&v=1")
+        except (OSError, RuntimeError) as exc:
+            if "404" not in str(exc):
+                return
+    ledger.release(unit)
+
+
+def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger) -> dict:
     started = time.monotonic()
     url = None
     job_volume = f"{n['volume']}-{job['name']}"
     volumes.append(job_volume)  # recorded first: a create that lands is always swept
     api.request("POST", "/volumes/create", body={"Name": job_volume, "Labels": _labels(job_id, "volume")})
-    binding = socket_volume = None
-    if job.get("postgres") == PRIVATE_PG_MODE:
-        socket_volume = f"{n['volume']}-pgsock-{job['name']}"
-        volumes.append(socket_volume)
-        api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": _labels(job_id, "volume")})
-        pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created)
-        admit(api, pg, memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, host_cpus=host_cpus)
-        api.request("POST", f"/containers/{quote(pg, safe='')}/start")
-        _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS, probe=(
-            "pg_isready", "-q", "-h", "/var/run/postgresql", "-p", PRIVATE_PG_PORT,
-            "-U", PRIVATE_PG_USER, "-d", PRIVATE_PG_DATABASE))
-        binding = private_pg_binding(job_id, commit)
-    elif job.get("postgres"):
-        password = secrets.token_hex(16)
-        pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
-        admit(api, pg, memory_mb=PG_MEMORY_MB, cpus=PG_CPUS, host_cpus=host_cpus)
-        api.request("POST", f"/containers/{quote(pg, safe='')}/start")
-        _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
-        host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
-        url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
-    cid = _create(api, f"{n['volume']}-job-{job['name']}",
-                  suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url,
-                             pg_binding=binding, socket_volume=socket_volume), created)
-    queued = admit(api, cid, memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4), host_cpus=host_cpus)
-    status, output = _run_attached(api, cid)
+    memory, cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
+    if job.get("postgres"):
+        memory, cpus = memory + PG_MEMORY_MB, cpus + PG_CPUS
+    # The suite and its database are one unit: reserved together, before
+    # either container exists, and freed together after both are removed.
+    unit = f"{job_id}:{job['name']}"
+    queued = ledger.reserve(unit, job_id, memory_mb=memory, cpus=cpus, host_cpus=host_cpus,
+                            alive=lambda other: job_alive(api, other))
+    mine: list = []
+    try:
+        binding = socket_volume = None
+        if job.get("postgres") == PRIVATE_PG_MODE:
+            socket_volume = f"{n['volume']}-pgsock-{job['name']}"
+            volumes.append(socket_volume)
+            api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": _labels(job_id, "volume")})
+            pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created)
+            mine.append(pg)
+            api.request("POST", f"/containers/{quote(pg, safe='')}/start")
+            _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS, probe=(
+                "pg_isready", "-q", "-h", "/var/run/postgresql", "-p", PRIVATE_PG_PORT,
+                "-U", PRIVATE_PG_USER, "-d", PRIVATE_PG_DATABASE))
+            binding = private_pg_binding(job_id, commit)
+        elif job.get("postgres"):
+            password = secrets.token_hex(16)
+            pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
+            mine.append(pg)
+            api.request("POST", f"/containers/{quote(pg, safe='')}/start")
+            _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
+            host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
+            url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
+        cid = _create(api, f"{n['volume']}-job-{job['name']}",
+                      suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url,
+                                 pg_binding=binding, socket_volume=socket_volume), created)
+        mine.append(cid)
+        status, output = _run_attached(api, cid)
+    finally:
+        _release_unit(api, ledger, unit, mine)
     return {"name": job["name"], "targets": job["targets"], "exit": status,
             "passed": completed(status, output), "queued_seconds": queued,
             "seconds": round(time.monotonic() - started, 1), "output_tail": output}
 
 
-def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None) -> str:
+def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
+               lock_root=None) -> str:
     """Export the commit once, then run the suite's jobs in parallel, each
     admitted by free memory/CPU. PASSED needs every job to have run to its
     completion marker, and verified cleanup. On a deadline or any interrupt
@@ -540,6 +637,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     args = validate_args(spec, snapshot.get("resolved_args") or {})
     commit, suite = args["commit"], args["suite"]
     host_cpus = host_cpus or os.cpu_count() or 4
+    ledger = AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR)
     reuse = snapshot.get(REUSE_KEY)
     if reuse is not None:
         if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
@@ -569,9 +667,16 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             result.update(verdict="ERROR", error="toolchain_unavailable", detail=str(exc))
             raise
         api.request("POST", "/volumes/create", body={"Name": n["volume"], "Labels": _labels(job_id, "volume")})
-        cid = _create(api, f"{n['volume']}-export", export_body(spec, commit, job_id, n["volume"]), created)
-        admit(api, cid, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, host_cpus=host_cpus)
-        status, output = _run_attached(api, cid)
+        unit = f"{job_id}:export"
+        ledger.reserve(unit, job_id, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, host_cpus=host_cpus,
+                       alive=lambda other: job_alive(raw_api, other))
+        mine: list = []
+        try:
+            mine.append(_create(api, f"{n['volume']}-export",
+                                export_body(spec, commit, job_id, n["volume"]), created))
+            status, output = _run_attached(api, mine[0])
+        finally:
+            _release_unit(api, ledger, unit, mine)
         if status != 0:
             result.update(verdict="ERROR", error="source_export_failed", output_tail=output)
             raise RuntimeError(f"test_run could not export {commit}: exit {status}")
@@ -584,7 +689,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
 
         def one(job):
             try:
-                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit)
+                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger)
             except Exception as exc:  # recorded; the job counts as not passed
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
@@ -616,6 +721,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         if not settled:
             leftover.append("docker-calls-unsettled")
         result["cleanup_verified"] = not leftover
+        if not leftover:
+            ledger.release_job(job_id)  # anything a failed unit removal kept
         if leftover:
             receipt["test_run_cleanup"] = {"removed": False, "leftover": leftover}
             if result.get("verdict") == "PASSED":

@@ -86,8 +86,9 @@ DONE = test_run.DONE_MARKER.encode()
 
 
 @pytest.fixture(autouse=True)
-def _plenty_of_memory(monkeypatch):
+def _plenty_of_memory(monkeypatch, tmp_path):
     monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: 1 << 20)
+    monkeypatch.setattr(test_run, "DEFAULT_LEDGER_DIR", str(tmp_path / "ledger"))
 
 
 class FakeAPI:
@@ -152,7 +153,7 @@ def test_run_worker_passes_and_cleans_up():
     assert any(e.startswith("DATABASE_URL=postgresql://test:") and "@pg-host:5432/test" in e
                for e in db["Entrypoint"])
     deletes = [p for m, p in api.calls if m == "DELETE"]
-    assert len([p for p in deletes if p.startswith("/containers/")]) == len(api.created)
+    assert api.removed == set(api.created)
     assert any(p.startswith("/networks/") for p in deletes) and any(p.startswith("/volumes/") for p in deletes)
     assert "test_run_cleanup" not in receipt
 
@@ -163,7 +164,7 @@ def test_run_worker_reports_failure_and_still_cleans_up():
         test_run.run_worker(api, _snapshot(), "job1", receipt)
     assert receipt["test_run"]["verdict"] == "FAILED"
     assert receipt["test_run"]["jobs"][0]["exit"] == 2
-    assert len([p for m, p in api.calls if m == "DELETE" and p.startswith("/containers/")]) == len(api.created)
+    assert api.removed == set(api.created)
 
 
 def test_export_failure_is_an_error_not_a_pass():
@@ -209,12 +210,14 @@ def test_interrupt_removes_every_container_before_verdict(monkeypatch):
     """Codex D-review lesson: an interrupt must leave nothing running."""
     api, receipt = FakeAPI({}), {}
 
-    def boom(_api, _cid, **kw):
-        if kw["memory_mb"] != test_run.EXPORT_MEMORY_MB:  # the suite job hits the deadline
-            raise TimeoutError("job deadline")
-        return 0.0
+    real = test_run.AdmissionLedger.reserve
 
-    monkeypatch.setattr(test_run, "admit", boom)
+    def boom(self, unit, job_id, **kw):
+        if not unit.endswith(":export"):  # the suite job hits the deadline
+            raise TimeoutError("job deadline")
+        return real(self, unit, job_id, **kw)
+
+    monkeypatch.setattr(test_run.AdmissionLedger, "reserve", boom)
     with pytest.raises(RuntimeError):
         test_run.run_worker(api, _snapshot(), "job1", receipt)
     assert api.removed == set(api.created)
@@ -245,52 +248,6 @@ def test_jobs_run_in_parallel():
     assert receipt["test_run"]["verdict"] == "PASSED"
 
 
-class AdmitAPI:
-    def __init__(self, rows, limits):
-        self.rows, self.limits = rows, limits
-
-    def request(self, method, path, body=None):
-        if path.startswith("/containers/json"):
-            return self.rows
-        cid = path.split("/")[2]
-        mem, cpus = self.limits[cid]
-        return {"HostConfig": {"Memory": mem * 1024 * 1024, "NanoCpus": cpus * 1_000_000_000}}
-
-
-def _row(cid, state, created):
-    return {"Id": cid, "State": state, "Created": created, "Labels": {test_run.RUN_LABEL: "job-x"}}
-
-
-def test_admit_later_arrivals_are_ignored():
-    api = AdmitAPI([_row("me", "created", 10), _row("later", "created", 20)],
-                   {"me": (6144, 4), "later": (60000, 16)})
-    assert test_run.admit(api, "me", memory_mb=6144, cpus=4, host_cpus=16,
-                          available=lambda: 64000, sleep=lambda _s: None) == 0
-
-
-def test_admit_waits_for_memory_then_proceeds():
-    api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (8192, 4), "me": (6144, 4)})
-    free = iter([5000, 5000, 20000])
-    waits = []
-    waited = test_run.admit(api, "me", memory_mb=6144, cpus=4, host_cpus=16,
-                            available=lambda: next(free), sleep=waits.append, poll=5)
-    assert waited == 10 and len(waits) == 2
-
-
-def test_admit_respects_cpu_budget():
-    api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 14), "me": (1024, 4)})
-    calls = []
-
-    def sleep(_s):
-        calls.append(1)
-        if len(calls) > 2:
-            api.rows = [_row("me", "created", 10)]
-
-    test_run.admit(api, "me", memory_mb=1024, cpus=4, host_cpus=16,
-                   available=lambda: 64000, sleep=sleep)
-    assert len(calls) == 3
-
-
 def test_test_containers_have_low_cpu_weight_and_hard_limits():
     body = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"], "cpus": 3, "memory_mb": 2048},
                                "j", "v", "jv", "n", None)
@@ -298,33 +255,6 @@ def test_test_containers_have_low_cpu_weight_and_hard_limits():
     assert host["CpuShares"] == test_run.CPU_SHARES < 1024
     assert host["NanoCpus"] == 3_000_000_000
     assert host["Memory"] == host["MemorySwap"] == 2048 * 1024 * 1024  # no swap use
-
-
-def test_aggregate_cpu_budget_leaves_cores_for_the_app():
-    assert test_run.cpu_budget(16) == 16 - test_run.APP_RESERVED_CPUS
-    # 8 running + 4 needed = 12 fits a 16-core host's budget of 12; 9 + 4 does not.
-    fits = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 8), "me": (1024, 4)})
-    assert test_run.admit(fits, "me", memory_mb=1024, cpus=4, host_cpus=16,
-                          available=lambda: 64000, sleep=lambda _s: None) == 0
-    over = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (1024, 9), "me": (1024, 4)})
-    slept = []
-
-    def sleep(_s):
-        slept.append(1)
-        over.rows = [_row("me", "created", 10)]
-
-    test_run.admit(over, "me", memory_mb=1024, cpus=4, host_cpus=16, available=lambda: 64000, sleep=sleep)
-    assert slept == [1]
-
-
-def test_memory_admission_keeps_headroom_for_live_services():
-    api = AdmitAPI([_row("run", "running", 1), _row("me", "created", 10)], {"run": (2048, 1), "me": (6144, 1)})
-    need = 6144 + test_run.MEMORY_HEADROOM_MB
-    slept = []
-    free = iter([need + 1024 - 1, need + 1024])  # minus half of the 2048 running limit
-    test_run.admit(api, "me", memory_mb=6144, cpus=1, host_cpus=16,
-                   available=lambda: next(free), sleep=slept.append, poll=1)
-    assert slept == [1]
 
 
 def test_seeds_are_general_and_disabled_until_configured(monkeypatch):
@@ -470,41 +400,146 @@ def test_cleanup_sweeps_a_labelled_container_that_was_never_recorded():
     assert api.live == set()
 
 
-def test_admit_never_bypasses_the_memory_probe_even_alone():
-    api = AdmitAPI([_row("me", "created", 10)], {"me": (6144, 4)})
-    probes, slept = [], []
-    free = iter([500, 500, 64000])
-
-    def available():
-        probes.append(1)
-        return next(free)
-
-    test_run.admit(api, "me", memory_mb=6144, cpus=4, host_cpus=16, available=available,
-                   sleep=slept.append, poll=1)
-    assert len(probes) == 3 and slept == [1, 1]
+def _ledger(tmp_path, now=None):
+    clock = now or (lambda: 1000.0)
+    return test_run.AdmissionLedger(tmp_path / "ledger", clock=clock)
 
 
-def test_admit_refuses_a_container_larger_than_the_cpu_budget():
-    api = AdmitAPI([_row("me", "created", 10)], {"me": (6144, 16)})
-    with pytest.raises(test_run.AdmissionRefused):
-        test_run.admit(api, "me", memory_mb=6144, cpus=16, host_cpus=16, available=lambda: 500,
-                       sleep=lambda _s: None)
+def test_aggregate_cpu_budget_leaves_cores_for_the_app():
+    assert test_run.cpu_budget(16) == 16 - test_run.APP_RESERVED_CPUS
+    assert test_run.cpu_budget(8) == 4
 
 
-def test_admission_counts_sidecars_and_pending_reservations():
-    rows = [{"Id": "pg", "State": "running", "Created": 1, "Labels": {test_run.RUN_LABEL: "postgres"}},
-            {"Id": "exp", "State": "created", "Created": 2, "Labels": {test_run.RUN_LABEL: "export"}},
-            _row("me", "created", 10)]
-    api = AdmitAPI(rows, {"pg": (1024, 2), "exp": (1024, 2), "me": (1024, 4)})
-    assert test_run.ahead_of(api, "me") == (1024, 1024, 4)
-
-
-def test_worker_admits_export_and_sidecar_before_starting_them(monkeypatch):
-    seen = []
-    monkeypatch.setattr(test_run, "admit", lambda api, cid, **kw: seen.append(kw["memory_mb"]) or 0.0)
+def test_suite_and_its_postgres_never_fitting_the_budget_fail_fast_without_any_container(tmp_path):
+    """8 cores, budget 4: a 4-CPU suite plus its 2-CPU database is one 6-CPU
+    unit. It is refused at once; no database starts and then blocks forever."""
+    spec = _spec(suites={"gate": [{"name": "db", "targets": ["ci-db"], "postgres": True}]})
     api, receipt = FakeAPI({}), {}
-    test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16)
-    assert test_run.EXPORT_MEMORY_MB in seen and len(seen) >= 2
+    with pytest.raises(RuntimeError, match="FAILED"):
+        test_run.run_worker(api, {"spec": spec, "resolved_args": {"commit": SHA, "suite": "gate"}},
+                            "job1", receipt, host_cpus=8, lock_root=tmp_path / "ledger")
+    job = receipt["test_run"]["jobs"][0]
+    assert "AdmissionRefused" in job["error"] and "6 CPUs" in job["error"]
+    roles = [b["Labels"][test_run.RUN_LABEL] for b in api.created.values()]
+    assert roles == ["export"]  # no postgres, no suite container was ever created
+    assert _ledger(tmp_path).units() == {}
+    with pytest.raises(test_run.AdmissionRefused):
+        _ledger(tmp_path).reserve("u", "j", memory_mb=1024, cpus=6, host_cpus=8, available=lambda: 1 << 20)
+
+
+def test_reservation_is_atomic_across_concurrent_workers(tmp_path):
+    """Two units of 4 CPUs against budget 4 contend at the same instant (the
+    old creation-time/ID ordering let both in): exactly one is granted."""
+    import threading
+
+    barrier, granted, results = threading.Barrier(8), [], []
+    lock = threading.Lock()
+
+    def contend(i):
+        ledger = _ledger(tmp_path)
+        barrier.wait()
+        slept = []
+        ledger.reserve(f"u{i}", f"job{i}", memory_mb=1024, cpus=4, host_cpus=8,
+                       available=lambda: 1 << 20, sleep=lambda _s: (slept.append(1), (_ for _ in ()).throw(
+                           StopIteration)), poll=0)
+        with lock:
+            granted.append(i)
+
+    def run(i):
+        try:
+            contend(i)
+        except StopIteration:
+            with lock:
+                results.append(i)
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(granted) == 1 and len(results) == 7
+    held = [u for u, e in _ledger(tmp_path).units().items() if e["granted"]]
+    assert held == [f"u{granted[0]}"]
+
+
+def test_later_ticket_waits_for_release_regardless_of_container_ids(tmp_path):
+    first, second = _ledger(tmp_path), _ledger(tmp_path)
+    assert first.reserve("z-first", "job-z", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20) == 0
+    sleeps = []
+
+    def sleep(_s):
+        sleeps.append(1)
+        if len(sleeps) == 2:
+            first.release("z-first")
+
+    waited = second.reserve("a-second", "job-a", memory_mb=1024, cpus=2, host_cpus=8,
+                            available=lambda: 1 << 20, sleep=sleep, poll=1)
+    assert waited == 2 and sleeps == [1, 1]
+
+
+def test_waiters_are_served_first_come_first_served(tmp_path):
+    ledger = _ledger(tmp_path)
+    ledger.reserve("big-holder", "j0", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20)
+    stop = StopIteration
+    with pytest.raises(stop):  # the 4-CPU waiter takes ticket 2 and waits
+        ledger.reserve("early", "j1", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20,
+                       sleep=lambda _s: (_ for _ in ()).throw(stop))
+    ledger.release("big-holder")
+    ledger.reserve("big-holder2", "j9", memory_mb=1024, cpus=1, host_cpus=8, available=lambda: 1 << 20,
+                   sleep=lambda _s: ledger.release("early"))
+    # The later 1-CPU arrival could only go once the earlier waiter left the queue.
+    assert "early" not in ledger.units() and ledger.units()["big-holder2"]["granted"]
+
+
+def test_memory_admission_keeps_headroom_and_never_bypasses_the_probe_alone(tmp_path):
+    ledger = _ledger(tmp_path)
+    need = 6144 + test_run.MEMORY_HEADROOM_MB
+    free = iter([need - 1, need - 1, need])
+    slept = []
+    ledger.reserve("u", "j", memory_mb=6144, cpus=1, host_cpus=16, available=lambda: next(free),
+                   sleep=slept.append, poll=1)
+    assert slept == [1, 1]
+    # Half of what granted units may still grow into is held back too.
+    free2 = iter([need + 3072 - 1, need + 3072])
+    ledger.reserve("v", "k", memory_mb=6144, cpus=1, host_cpus=16, available=lambda: next(free2),
+                   sleep=slept.append, poll=1)
+    assert slept == [1, 1, 1]
+
+
+def test_stale_reservations_are_pruned_only_when_their_job_is_gone(tmp_path):
+    now = [1000.0]
+    ledger = _ledger(tmp_path, now=lambda: now[0])
+    ledger.reserve("dead", "gone-job", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20)
+    now[0] += test_run.GRANT_GRACE_SECONDS + 1
+    slept = []
+    alive = {"gone-job": True}
+    ledger.reserve("next", "j2", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20,
+                   alive=lambda job: alive.get(job, True),
+                   sleep=lambda _s: (slept.append(1), alive.update({"gone-job": False})), poll=1)
+    assert slept == [1] and "dead" not in ledger.units()
+
+
+def test_units_are_released_after_their_containers_are_removed(tmp_path):
+    api, receipt = FakeAPI({}), {}
+    test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16, lock_root=tmp_path / "ledger")
+    assert _ledger(tmp_path).units() == {}
+    assert receipt["test_run"]["verdict"] == "PASSED"
+
+
+def test_suite_and_database_reserve_as_one_unit(tmp_path, monkeypatch):
+    seen = []
+    real = test_run.AdmissionLedger.reserve
+
+    def spy(self, unit, job_id, **kw):
+        seen.append((unit, kw["memory_mb"], kw["cpus"]))
+        return real(self, unit, job_id, **kw)
+
+    monkeypatch.setattr(test_run.AdmissionLedger, "reserve", spy)
+    test_run.run_worker(FakeAPI({}), _snapshot(), "job-1", {}, host_cpus=16, lock_root=tmp_path / "ledger")
+    assert sorted(seen) == sorted([
+        ("job-1:export", test_run.EXPORT_MEMORY_MB, test_run.EXPORT_CPUS),
+        ("job-1:unit", 6144, 4),
+        ("job-1:db", 6144 + test_run.PG_MEMORY_MB, 4 + test_run.PG_CPUS)])
 
 
 def test_private_socket_postgres_matches_binding_contract():
