@@ -21,6 +21,35 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 CLONE_TIMEOUT = 120
 
 
+# Git's stderr can echo remote URLs, so it never leaves the bridge. Only one of
+# these fixed codes does, so users see why a clone failed.
+_CLONE_FAILURES = (
+    ("clone_branch_not_found", re.compile(r"Remote branch .* not found", re.I),
+     "That branch does not exist in the repository."),
+    ("clone_network", re.compile(
+        r"Could not resolve host|Failed to connect|Connection (timed out|refused|reset)"
+        r"|Network is unreachable|SSL certificate problem",
+        re.I),
+     "Could not reach the Git server. Check the network and try again."),
+    ("clone_no_access", re.compile(
+        r"Repository not found|returned error: 40[134]|Authentication failed"
+        r"|could not read Username|Permission denied|access denied",
+        re.I),
+     "The repository was not found, or this install's Git login cannot read it. "
+     "Check the URL and that the connected account has access."),
+)
+_CLONE_FAILED = "Git could not clone the repository. Check URL, branch and access."
+CLONE_FAILURE_MESSAGES = {code: message for code, _, message in _CLONE_FAILURES} | {"clone_failed": _CLONE_FAILED}
+
+
+def clone_failure(stderr: str) -> tuple[str, str]:
+    """Map Git's clone stderr to a fixed (code, message); never returns stderr text."""
+    for code, pattern, message in _CLONE_FAILURES:
+        if pattern.search(stderr):
+            return code, message
+    return "clone_failed", _CLONE_FAILED
+
+
 class WorkspaceError(Exception):
     def __init__(self, status: int, detail: str, code: str = "clone_failed"):
         self.status, self.detail, self.code = status, detail, code
@@ -135,14 +164,15 @@ class Workspace:
             args += ["--", item.url, str(staging)]
             proc = await asyncio.create_subprocess_exec(
                 *args, cwd=self.root, env=env, start_new_session=True,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )
             try:
-                await asyncio.wait_for(proc.wait(), self.timeout)
+                _, stderr = await asyncio.wait_for(proc.communicate(), self.timeout)
             except TimeoutError:
                 raise WorkspaceError(504, "Clone timed out.", "clone_timeout") from None
             if proc.returncode:
-                raise WorkspaceError(502, "Git could not clone the repository. Check URL, branch and access.")
+                code, message = clone_failure(stderr[-16384:].decode(errors="replace"))
+                raise WorkspaceError(502, message, code)
             current = target.lstat()
             if (current.st_dev, current.st_ino) != (claimed.st_dev, claimed.st_ino):
                 raise WorkspaceError(409, "Workspace folder changed during clone.", "folder_exists")

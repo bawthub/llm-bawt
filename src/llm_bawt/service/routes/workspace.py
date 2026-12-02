@@ -7,7 +7,7 @@ import logging
 from urllib.parse import urlsplit
 
 import httpx
-from agent_bridge.workspace import CloneInput, WorkspaceError, clone_input
+from agent_bridge.workspace import CLONE_FAILURE_MESSAGES, CloneInput, WorkspaceError, clone_input
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
@@ -38,6 +38,15 @@ def _bridge_url() -> str:
     except ValueError:
         raise WorkspaceError(503, "Workspace bridge configuration is invalid.", "bridge_unavailable") from None
     return url
+
+
+def _bridge_failure_code(response: httpx.Response) -> str:
+    """Only a known fixed code crosses from the bridge; its text never does."""
+    try:
+        code = response.json().get("code")
+    except (ValueError, AttributeError):
+        return "clone_failed"
+    return code if code in CLONE_FAILURE_MESSAGES else "clone_failed"
 
 
 def _error(status: int, detail: str, code: str) -> JSONResponse:
@@ -73,9 +82,13 @@ async def _proxy(method: str, item: CloneInput | None = None):
         if response.status_code == 504:
             return _error(504, "Clone timed out.", "clone_timeout")
         if response.status_code == 502:
-            if item and item.github and await run_in_threadpool(_github_disconnected):
+            code = _bridge_failure_code(response)
+            if (
+                item and item.github and code in {"clone_failed", "clone_no_access"}
+                and await run_in_threadpool(_github_disconnected)
+            ):
                 return _error(503, "Connect GitHub in Providers before cloning private repositories.", "github_not_connected")
-            return _error(502, "Git could not clone the repository. Check URL, branch and access.", "clone_failed")
+            return _error(502, CLONE_FAILURE_MESSAGES[code], code)
         if response.status_code != 200:
             return _error(503, "Workspace bridge is unavailable.", "bridge_unavailable")
         result = response.json()

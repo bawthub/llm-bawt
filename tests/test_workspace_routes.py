@@ -76,6 +76,25 @@ def test_github_disconnected_only_after_failure(client, monkeypatch):
     assert response.json()["code"] == "github_not_connected"
 
 
+@pytest.mark.parametrize("code,expected", [
+    ("clone_branch_not_found", "clone_branch_not_found"), ("clone_network", "clone_network"),
+    ("clone_no_access", "clone_no_access"), ("made_up", "clone_failed"), (None, "clone_failed"),
+])
+def test_bridge_failure_code_passes_only_known_codes(client, monkeypatch, code, expected):
+    upstream(monkeypatch, httpx.Response(502, json={"detail": "secret https://token@github.com", "code": code}))
+    monkeypatch.setattr(routes, "_github_disconnected", lambda: False)
+    response = client.post("/v1/workspace/clone", json={"url": "https://github.com/team/repo"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": routes.CLONE_FAILURE_MESSAGES[expected], "code": expected}
+
+
+def test_disconnected_does_not_mask_branch_or_network(client, monkeypatch):
+    upstream(monkeypatch, httpx.Response(502, json={"code": "clone_network"}))
+    monkeypatch.setattr(routes, "_github_disconnected", lambda: True)
+    response = client.post("/v1/workspace/clone", json={"url": "https://github.com/team/repo"})
+    assert response.json()["code"] == "clone_network"
+
+
 @pytest.mark.parametrize("status,expected", [(None, True), ("disconnected", True), ("error", True), ("connected", False)])
 def test_github_uses_connection_not_app_configuration(client, monkeypatch, status, expected):
     from llm_bawt.service.providers import registry

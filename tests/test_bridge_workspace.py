@@ -10,7 +10,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agent_bridge.health_http import health_app
-from agent_bridge.workspace import Workspace, WorkspaceError, add_workspace_routes, clone_input
+from agent_bridge.workspace import (
+    CLONE_FAILURE_MESSAGES,
+    Workspace,
+    WorkspaceError,
+    add_workspace_routes,
+    clone_failure,
+    clone_input,
+)
 
 
 @pytest.mark.parametrize("url", [
@@ -105,13 +112,16 @@ async def test_real_git_clone_clean_and_visible(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_failure_cleanup_static_diagnostic(tmp_path, monkeypatch):
+    stderr = b"fatal: unable to access 'https://secret@example.test/repo.git/': odd failure\n"
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=SimpleNamespace(
-        wait=AsyncMock(return_value=128), returncode=128,
+        communicate=AsyncMock(return_value=(None, stderr)), wait=AsyncMock(return_value=128), returncode=128,
     )))
     workspace = Workspace(tmp_path)
     with pytest.raises(WorkspaceError) as error:
         await workspace.clone(clone_input({"url": "https://example.test/repo.git"}))
     assert error.value.status == 502
+    assert error.value.code == "clone_failed"
+    assert "secret" not in error.value.detail
     assert list(tmp_path.iterdir()) == []
     assert workspace._active == 0
 
@@ -123,7 +133,11 @@ async def test_concurrent_duplicate_and_cancellation_cleanup(tmp_path, monkeypat
     async def wait():
         await released.wait()
         proc.returncode = -9
+    async def communicate():
+        await wait()
+        return None, b""
     proc.wait = wait
+    proc.communicate = communicate
     async def spawn(*args, **kwargs):
         entered.set()
         return proc
@@ -155,7 +169,11 @@ async def test_timeout_kills_group_and_cleans(tmp_path, monkeypatch):
     async def wait():
         await released.wait()
         proc.returncode = -9
+    async def communicate():
+        await wait()
+        return None, b""
     proc.wait = wait
+    proc.communicate = communicate
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc))
     monkeypatch.setattr("agent_bridge.workspace.os.killpg", lambda *_: released.set())
     # Zero deadline exercises wait_for's timeout path without wall-clock sleeps.
@@ -204,3 +222,20 @@ def test_health_and_models_preserved(monkeypatch):
         models.side_effect = RuntimeError("secret")
         response = client.get("/models")
         assert response.status_code == 503 and "secret" not in response.text
+
+
+@pytest.mark.parametrize("stderr,code", [
+    ("remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found", "clone_no_access"),
+    ("fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403", "clone_no_access"),
+    ("fatal: could not read Username for 'https://github.com': terminal prompts disabled", "clone_no_access"),
+    ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", "clone_no_access"),
+    ("warning: Could not find remote branch nope to clone.\nfatal: Remote branch nope not found in upstream origin", "clone_branch_not_found"),
+    ("fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com", "clone_network"),
+    ("fatal: unable to access 'https://h/r/': Failed to connect to h port 443", "clone_network"),
+    ("fatal: something new", "clone_failed"),
+])
+def test_clone_failure_classified_without_stderr(stderr, code):
+    got, message = clone_failure(stderr)
+    assert got == code
+    assert message == CLONE_FAILURE_MESSAGES[code]
+    assert "github.com" not in message and "fatal" not in message
