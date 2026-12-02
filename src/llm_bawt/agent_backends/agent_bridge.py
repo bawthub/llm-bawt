@@ -365,6 +365,18 @@ class AgentBridgeBackend(AgentBackend):
                             execution.check_detached()
                         from llm_bawt.house_fallback import house_fallback_for
 
+                        if not config.get("house"):
+                            # TASK-2692: a mansion turn nobody reads would hang
+                            # until the inactivity timeout; refuse it now.
+                            from agent_bridge.consumer_liveness import (
+                                BridgeUnavailable,
+                                mansion_consumer_live,
+                                unavailable_message,
+                            )
+
+                            if await mansion_consumer_live(local_sub._pub_redis, self.name) is False:
+                                raise BridgeUnavailable(unavailable_message(self.name))
+
                         await local_sub.send_command(
                             session_key=session_key,
                             message=prompt,

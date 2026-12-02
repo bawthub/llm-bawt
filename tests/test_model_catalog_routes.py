@@ -86,14 +86,37 @@ def test_access_path_prompt_overrides_reject_unknown_harness_and_non_string():
         )
 
 
+def _harness_rows(live: set[str]):
+    import asyncio
+
+    async def runnable(_url, backend):
+        return backend in live
+
+    service = MagicMock()
+    service.config.REDIS_URL = "redis://example.invalid:6379"
+    with patch("llm_bawt.service.routes.model_catalog.get_service", return_value=service), \
+            patch("agent_bridge.consumer_liveness.backend_runnable", runnable):
+        return {row["key"]: row for row in asyncio.run(list_harnesses())["harnesses"]}
+
+
 def test_catalog_harnesses_are_driven_by_protocol_compatibility():
-    rows = {row["key"]: row for row in list_harnesses()["harnesses"]}
+    rows = _harness_rows({"codex", "claude-code"})
 
     assert rows["chat"]["protocol"] == "chat-completions"
     assert rows["codex"]["protocol"] == "responses"
     assert rows["claude-proxy"]["proxies"] is True
     assert rows["background"]["bot_runtime"] is False
     assert all(rows[key]["bot_runtime"] for key in ("chat", "codex", "claude-code"))
+
+
+def test_harness_without_a_running_bridge_is_not_offered():
+    # TASK-2692: no codex bridge on this install -> codex is not a bot runtime.
+    rows = _harness_rows({"claude-code"})
+
+    assert rows["codex"]["available"] is False
+    assert rows["codex"]["bot_runtime"] is False
+    assert rows["claude-code"]["bot_runtime"] is True
+    assert rows["chat"]["available"] is True
 
 
 def test_unknown_harness_is_rejected_before_querying_catalog():

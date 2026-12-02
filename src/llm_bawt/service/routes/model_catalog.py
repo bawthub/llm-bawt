@@ -226,19 +226,28 @@ def _delete_catalog_model(conn, model_key: str):
 
 
 @router.get("/harnesses")
-def list_harnesses():
-    """List harnesses and the protocol rule used by the cascade UI."""
-    return {
-        "harnesses": [
-            {
-                "key": key,
-                "protocol": protocol,
-                "proxies": key == "claude-proxy",
-                "bot_runtime": key not in ProtocolCompatibility.NON_BOT_RUNTIME_HARNESSES,
-            }
-            for key, protocol in ProtocolCompatibility.HARNESS_PROTOCOLS.items()
-        ]
-    }
+async def list_harnesses():
+    """List harnesses and the protocol rule used by the cascade UI.
+
+    TASK-2692: a bridged harness nothing on this install runs is reported with
+    ``bot_runtime: false`` and ``available: false``, so bot settings don't offer it.
+    """
+    from agent_bridge.consumer_liveness import BACKEND_GROUPS, backend_runnable
+
+    redis_url = getattr(get_service().config, "REDIS_URL", None)
+    harnesses = []
+    for key, protocol in ProtocolCompatibility.HARNESS_PROTOCOLS.items():
+        available = True
+        if key in BACKEND_GROUPS:
+            available = await backend_runnable(redis_url, key)
+        harnesses.append({
+            "key": key,
+            "protocol": protocol,
+            "proxies": key == "claude-proxy",
+            "bot_runtime": available and key not in ProtocolCompatibility.NON_BOT_RUNTIME_HARNESSES,
+            "available": available,
+        })
+    return {"harnesses": harnesses}
 
 
 @router.get("/models")

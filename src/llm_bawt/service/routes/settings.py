@@ -359,6 +359,20 @@ async def _provision_bot_storage(service, slug: str) -> None:
         logger.exception("Could not provision storage for new bot %s", slug)
 
 
+async def _refuse_unrunnable_backend(service, payload: dict[str, object], previous) -> None:
+    """TASK-2692: don't switch an unhoused bot to a harness nothing here runs."""
+    backend = str(payload.get("agent_backend") or "").strip()
+    house = payload["house"] if "house" in payload else getattr(previous, "house", None)
+    if not backend or house:
+        return
+    if previous is not None and (getattr(previous, "agent_backend", None) or "") == backend:
+        return
+    from agent_bridge.consumer_liveness import backend_runnable, unavailable_message
+
+    if not await backend_runnable(getattr(service.config, "REDIS_URL", None), backend):
+        raise HTTPException(status_code=400, detail=unavailable_message(backend))
+
+
 async def _persist_bot_profile(
     payload: dict[str, object],
     *,
@@ -382,6 +396,7 @@ async def _persist_bot_profile(
 
     requested_model = payload.get("default_model") if create_only else None
     _validate_profile_payload(payload)
+    await _refuse_unrunnable_backend(service, payload, previous)
     if requested_model is not None and payload.get("default_model") != requested_model:
         raise HTTPException(status_code=422, detail="default_model must match the chosen endpoint")
 
