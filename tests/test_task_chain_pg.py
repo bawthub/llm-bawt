@@ -31,6 +31,9 @@ def chain(private_app_pg):
     OpsStore(private_app_pg)
     create_scheduler_tables(engine)
     ensure_schema(engine)
+    from llm_bawt.approval_models import ToolApprovalRequest
+
+    ToolApprovalRequest.__table__.create(engine, checkfirst=True)
     tag = uuid.uuid4().hex[:10]
     owner, lead, other_lead = f"owner-{tag}", f"aa-lead-{tag}", f"ab-lead-{tag}"
     role = f"lead_{tag}"
@@ -215,6 +218,51 @@ def test_a_protected_owner_is_left_alone(chain):
     chain.turn_end()
     assert chain.checker.run_pass()["judged"] == {chain.short: "protected"}
     assert chain.notices() == []
+
+
+def test_a_pending_approval_chains_the_card_and_its_dropped_result_wakes_the_idle_requester(chain):
+    """An approval that resolves after its requester's turn ended, whose result
+    steer is then dropped (``not_needed:no_active_run``), must not strand the card."""
+    from llm_bawt.approval_models import ToolApprovalRequest
+    from llm_bawt.bot_identities import SYSTEM_BOT_ID
+    from llm_bawt.message_authorship import AuthorReference
+    from llm_bawt.task_chain.schema import EPOCH_EVENT
+
+    chain.sql("UPDATE task_chain_events SET created_at = now() - interval '1 hour' WHERE id = :e", e=EPOCH_EVENT)
+    chain.card()
+    turn = f"turn-appr-{uuid.uuid4().hex}"
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status,"
+              " user_prompt, response_text, task_ref) VALUES (:id, now() - interval '5 minutes', now(),"
+              " '/test', true, :b, 'operator', 'completed', '', '', :r)", id=turn, b=chain.owner, r=chain.short)
+    approval = f"mcp-appr-{uuid.uuid4().hex}"
+    with Session(chain.engine) as session:
+        session.add(ToolApprovalRequest(id=approval, bot_id=chain.owner, user_id="operator", turn_id=turn,
+                                        tool_name="ops_run", tool_arguments_json="{}", subject="restart",
+                                        grant_key="ops_run"))
+        session.commit()
+
+    # The requester's turn ends while the approval is pending: that is its next event.
+    chain.turn_end()
+    assert chain.checker.run_pass()["judged"] == {chain.short: "chained"}
+
+    # The approver answers after the turn ended; the result steer finds no run and is dropped.
+    chain.sql("UPDATE tool_approval_requests SET status = 'denied', resolved_at = now() - interval '2 minutes'"
+              " WHERE id = :id", id=approval)
+    steer, _ = chain.checker.deliveries.enqueue(
+        sender_bot_id=SYSTEM_BOT_ID, target_bot_id=chain.owner, message="approval result",
+        author=AuthorReference.bot(SYSTEM_BOT_ID), message_kind="APPROVAL_RESULT_STEER",
+        payload={"bot_id": chain.owner, "messages": [{"role": "user", "content": "approval result"}]})
+    chain.sql("UPDATE inter_bot_deliveries SET status = 'CANCELLED', last_error = 'not_needed:no_active_run',"
+              " updated_at = now() WHERE id = :id", id=steer.id)
+
+    # No turn ends, yet the next pass re-checks the requester and wakes it.
+    assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
+    [wake] = chain.notices(chain.owner)
+    assert wake["message_kind"] == "TASK_CHAIN_BREAK"
+    staged = {r[0].split(":", 1)[0] for r in chain.sql(
+        "SELECT turn_id FROM task_chain_checks WHERE turn_id IN (:a, :d)",
+        a=f"approval:{approval}", d=f"dropped:{steer.id}").all()}
+    assert staged == {"approval", "dropped"}
 
 
 def test_a_release_event_wakes_each_card_waiting_on_releases_once(chain):

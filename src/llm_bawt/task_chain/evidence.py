@@ -53,6 +53,13 @@ _WAKEUPS = text("""
                       WHERE o.job_id = ps.job_id AND o.state = ANY(:firing)))
 """)
 
+# A gated tool call waiting on an approver: the approver's answer is the
+# card's next event. When it resolves, the checker re-checks the requester.
+_PENDING_APPROVALS = text("""
+    SELECT id, bot_id, turn_id, tool_name FROM tool_approval_requests
+    WHERE status = 'pending'
+""")
+
 _HOLDS = text("""
     SELECT task_ref, source, ref, expires_at FROM task_chain_holds
     WHERE released_at IS NULL AND expires_at > now()
@@ -90,6 +97,11 @@ def gather(conn) -> Evidence:
 
     for row in conn.execute(_WAKEUPS, {"firing": list(FIRING_OCCURRENCE)}).mappings():
         evidence.add_card(row["task_id"], f"a wake-up for {row['bot_id']} at {_when(row['next_run_at'])}")
+
+    approvals = {row["turn_id"]: row for row in conn.execute(_PENDING_APPROVALS).mappings().all()}
+    for turn in resolve_turn_tasks(conn, turn_ids=list(approvals)) if approvals else []:
+        row = approvals[turn.turn_id]
+        evidence.add_card(turn.task_ref, f"{row['bot_id']}'s {row['tool_name']} call is waiting on approval")
 
     for row in conn.execute(_HOLDS).mappings():
         evidence.add_card(row["task_ref"], f"{row['source']} {row['ref']} (held until {_when(row['expires_at'])})")

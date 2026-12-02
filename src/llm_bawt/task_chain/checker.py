@@ -2,8 +2,9 @@
 
 One pass, under a session advisory lock so only one app process runs it:
 
-1. Expired holds queue a check of their card; succeeded release and restart
-   operations are recorded as events.
+1. Expired holds queue a check of their card; so do settled approvals (the
+   requester's wait is over) and deliveries dropped without a turn. Succeeded
+   release and restart operations are recorded as events.
 2. Due checks (one per ended turn) name the cards to judge: every open card
    of the bot whose turn ended, the card that turn worked on, and every card
    with an open break.
@@ -58,6 +59,35 @@ _COORDINATORS = text("""
       AND NOT EXISTS (SELECT 1 FROM bot_profile_tags p
                       WHERE p.bot_slug = t.bot_slug AND p.tag_slug = :private)
     ORDER BY t.bot_slug
+""")
+
+#: Seconds after an approval resolves before its requester is re-checked, so
+#: the result delivery it queues is already visible (and the bot counts busy).
+APPROVAL_SETTLE_SECONDS = 60
+#: Check rows that stand for something other than an ended turn.
+SYNTHETIC_CHECK_PREFIXES = ("hold-expired:", "approval:", "dropped:")
+
+# A resolved approval ends the wait its pending row stood for. Its result
+# either starts a turn (whose end checks again) or is dropped, so the
+# requester is re-checked once it settles.
+_RESOLVED_APPROVALS = text("""
+    SELECT a.id, a.bot_id, a.turn_id FROM tool_approval_requests a
+    WHERE a.resolved_at IS NOT NULL AND a.status <> 'pending'
+      AND a.resolved_at > now() - make_interval(hours => :hours)
+      AND a.resolved_at <= now() - make_interval(secs => :settle)
+      AND a.resolved_at > (SELECT e.created_at FROM task_chain_events e WHERE e.id = :epoch)
+      AND NOT EXISTS (SELECT 1 FROM task_chain_checks c WHERE c.turn_id = 'approval:' || a.id)
+""")
+
+# A delivery dropped without running a turn (say an approval result steered at
+# a turn that had already ended) leaves no turn end to check, so it checks its
+# target directly.
+_DROPPED_DELIVERIES = text("""
+    SELECT d.id, d.target_bot_id, d.task_id FROM inter_bot_deliveries d
+    WHERE d.status = 'CANCELLED' AND d.last_error LIKE 'not\\_needed:%'
+      AND d.updated_at > now() - make_interval(hours => :hours)
+      AND d.updated_at > (SELECT e.created_at FROM task_chain_events e WHERE e.id = :epoch)
+      AND NOT EXISTS (SELECT 1 FROM task_chain_checks c WHERE c.turn_id = 'dropped:' || d.id)
 """)
 
 _SUCCEEDED_JOBS = text("""
@@ -148,6 +178,7 @@ class ChainChecker:
 
     def _pass(self) -> dict[str, Any]:
         self._expire_holds()
+        self._record_settled()
         self._record_ops_events()
         with self.engine.connect() as conn:
             checks = [dict(r) for r in conn.execute(text(
@@ -164,7 +195,7 @@ class ChainChecker:
         by_ref = {ref: card for card in board for ref in card_refs(card)}
         with self.engine.connect() as conn:
             evidence = gather(conn)
-            turn_ids = [c["turn_id"] for c in checks if not c["turn_id"].startswith("hold-expired:")]
+            turn_ids = [c["turn_id"] for c in checks if not c["turn_id"].startswith(SYNTHETIC_CHECK_PREFIXES)]
             worked = resolve_turn_tasks(conn, turn_ids=turn_ids) if turn_ids else []
 
         targets: dict[str, dict] = {}
@@ -343,6 +374,23 @@ class ChainChecker:
             conn.execute(text("UPDATE task_chain_events SET processed_at = now() WHERE id = :id"),
                          {"id": event["id"]})
         return {"event": event["id"], "woken": woken}
+
+    def _record_settled(self) -> None:
+        """Queue a check for each settled approval and each dropped delivery."""
+        stage = text("INSERT INTO task_chain_checks (turn_id, bot_id, task_ref) VALUES (:t, :b, :r)"
+                     " ON CONFLICT (turn_id) DO NOTHING")
+        params = {"hours": EVENT_WINDOW_HOURS, "epoch": EPOCH_EVENT}
+        with self.engine.begin() as conn:
+            approvals = conn.execute(_RESOLVED_APPROVALS,
+                                     {**params, "settle": APPROVAL_SETTLE_SECONDS}).mappings().all()
+            turn_ids = list({row["turn_id"] for row in approvals})
+            refs = {t.turn_id: t.task_ref for t in resolve_turn_tasks(conn, turn_ids=turn_ids)} if turn_ids else {}
+            for row in approvals:
+                conn.execute(stage, {"t": f"approval:{row['id']}"[:160], "b": row["bot_id"],
+                                     "r": refs.get(row["turn_id"])})
+            for row in conn.execute(_DROPPED_DELIVERIES, params).mappings().all():
+                conn.execute(stage, {"t": f"dropped:{row['id']}"[:160], "b": row["target_bot_id"],
+                                     "r": row["task_id"]})
 
     def _expire_holds(self) -> None:
         with self.engine.begin() as conn:
