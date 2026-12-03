@@ -599,3 +599,59 @@ def test_postgres_probe_waits_for_exec_to_finish_before_reading_exit_code():
 
     test_run._wait_postgres(Api(), "pg", deadline=10.0, sleep=lambda _s: None, clock=lambda: 0.0)
     assert len(execs) == 1  # the first probe's success was read, not raced past
+
+
+def test_reaps_only_abandoned_jobs_of_other_runs():
+    """A worker SIGKILLed at its deadline or by a reboot never runs its own
+    cleanup; the next run removes those leftovers, and nothing recent or live."""
+    now = 100_000.0
+    old, recent = now - test_run.STALE_SECONDS - 60, now - 60
+
+    def lab(job):
+        return {test_run.JOB_LABEL: job, test_run.RUN_LABEL: "volume"}
+
+    class Api:
+        def __init__(self):
+            self.containers = [
+                {"Id": "dead-pg", "State": "exited", "Created": old, "Labels": lab("dead")},
+                {"Id": "busy-suite", "State": "running", "Created": old, "Labels": lab("busy")},
+                {"Id": "new-pg", "State": "exited", "Created": recent, "Labels": lab("new")},
+                {"Id": "mine", "State": "exited", "Created": old, "Labels": lab("me")}]
+            self.volumes = [
+                {"Name": "dead-vol", "CreatedAt": "1970-01-01T00:00:01.123456789Z", "Labels": lab("dead")},
+                {"Name": "busy-vol", "CreatedAt": "1970-01-01T00:00:01Z", "Labels": lab("busy")},
+                {"Name": "orphan-vol", "CreatedAt": "1970-01-01T00:00:01Z", "Labels": lab("gone")}]
+            self.deleted = []
+
+        def request(self, method, path, body=None):
+            if method == "DELETE":
+                self.deleted.append(path.split("?")[0])
+                return None
+            if path.startswith("/containers/json"):
+                job = None
+                if "filters" in path and test_run.JOB_LABEL + "%3D" in path:
+                    job = path.split(test_run.JOB_LABEL + "%3D")[1].split("%22")[0]
+                rows = self.containers
+                if job:
+                    rows = [r for r in rows if r["Labels"][test_run.JOB_LABEL] == job
+                            and f"/containers/{r['Id']}" not in self.deleted]
+                return rows
+            if path.startswith("/volumes"):
+                return {"Volumes": self.volumes}
+            if path.startswith("/networks"):
+                return []
+            return None
+
+    api = Api()
+    assert test_run.reap_abandoned(api, "me", now=now) == ["dead", "gone"]
+    assert sorted(api.deleted) == ["/containers/dead-pg", "/volumes/dead-vol", "/volumes/orphan-vol"]
+
+
+def test_reaper_leaves_everything_when_docker_is_unreadable():
+    class Api:
+        def request(self, method, path, body=None):
+            if method == "DELETE":
+                raise AssertionError("nothing may be removed on a guess")
+            raise RuntimeError("Docker HTTP 500")
+
+    assert test_run.reap_abandoned(Api(), "me") == []

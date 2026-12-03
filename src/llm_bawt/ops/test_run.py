@@ -546,6 +546,62 @@ def _cleanup(api, job_id: str, created: list, volumes: list, network: str | None
     return leftover
 
 
+#: A job's leftovers count as abandoned once nothing of it runs and its newest
+#: resource is older than this, well past any worker deadline. A worker killed
+#: at its deadline (SIGKILL) or by a host reboot never reaches its own cleanup.
+STALE_SECONDS = 3 * 3600
+
+
+def _docker_time(value) -> float | None:
+    """Docker reports Unix seconds for containers, RFC 3339 for the rest."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str):
+        return None
+    from datetime import datetime
+    text = re.sub(r"(\.\d{1,6})\d*", r"\1", value.strip()).replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def reap_abandoned(api, own_job_id: str, *, now=None) -> list:
+    """Remove other test-run jobs' leftover containers, networks and volumes
+    once they are abandoned (see STALE_SECONDS). Returns the reaped job IDs.
+    Anything unreadable is left alone: nothing is removed on a guess."""
+    now = time.time() if now is None else now
+    query = "?" + urlencode({"filters": json.dumps({"label": [RUN_LABEL]})})
+    jobs: dict = {}
+    try:
+        containers = api.request("GET", "/containers/json?" + urlencode({"all": "1", "filters": json.dumps(
+            {"label": [RUN_LABEL]})})) or []
+        volumes = (api.request("GET", "/volumes" + query) or {}).get("Volumes") or []
+        networks = api.request("GET", "/networks" + query) or []
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return []
+    for kind, rows, stamp in (("containers", containers, "Created"), ("volumes", volumes, "CreatedAt"),
+                              ("networks", networks, "Created")):
+        for row in rows:
+            job = (row.get("Labels") or {}).get(JOB_LABEL)
+            if not job or job == own_job_id:
+                continue
+            entry = jobs.setdefault(job, {"containers": [], "volumes": [], "networks": [], "fresh": False})
+            entry[kind].append(row.get("Id") if kind == "containers" else row.get("Name"))
+            created = _docker_time(row.get(stamp))
+            if created is None or now - created < STALE_SECONDS or (
+                    kind == "containers" and row.get("State") not in ("exited", "dead", "created")):
+                entry["fresh"] = True
+    reaped = []
+    for job, entry in sorted(jobs.items()):
+        if entry["fresh"]:
+            continue
+        network = entry["networks"][0] if entry["networks"] else None
+        if not _cleanup(api, job, entry["containers"], entry["volumes"], network):
+            reaped.append(job)
+    return reaped
+
+
 def toolchain_ready(api, image: str) -> None:
     """Fail fast and clearly when the toolchain image is missing."""
     try:
@@ -674,6 +730,9 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
               "key": receipt_key(spec["repo"], commit, suite), "jobs": []}
     receipt["test_run"] = result
     try:
+        reaped = reap_abandoned(raw_api, job_id)
+        if reaped:
+            receipt["test_run_reaped"] = reaped
         try:
             toolchain_ready(api, spec["toolchain_image"])
         except ToolchainUnavailable as exc:
