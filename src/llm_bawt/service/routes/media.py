@@ -728,5 +728,9 @@ async def serve_thumbnail(gen_id: str):
 def thumbnail_mime_type(thumb_path: str) -> str:
     """The thumbnail's own type. A video's row mime is video/mp4, but its poster
     frame is a JPEG; Safari refuses to paint an <img> labelled video/mp4."""
+    # Python 3.12 knows .webp only from the host's mime.types, which slim
+    # images lack; our thumbnails are WebP, so never fall back to JPEG for them.
+    if thumb_path.lower().endswith(".webp"):
+        return "image/webp"
     guessed, _ = mimetypes.guess_type(thumb_path)
     return guessed if guessed and guessed.startswith("image/") else "image/jpeg"
