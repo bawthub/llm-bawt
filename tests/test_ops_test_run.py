@@ -742,3 +742,14 @@ def test_run_attached_demuxes_stdout_and_stderr_in_order():
     status, out = test_run._run_attached(API(), "c1")
     assert out == "ok\nwarn\n" + test_run.DONE_MARKER + "\n"
     assert test_run.completed(status, out)
+
+
+def test_disk_scratch_is_a_named_env_on_a_job_volume():
+    job = {"name": "unit", "targets": ["a"], "disk_scratch_env": "RELEASE_CACHE_TEST_DIR"}
+    assert test_run.validate_job(job) is job
+    body = test_run.suite_body(_spec(), job, "j", "n", None, SHA, scratch_volume="vol-scratch-unit")
+    assert "RELEASE_CACHE_TEST_DIR=/scratch" in body["Entrypoint"]
+    assert {"Type": "volume", "Source": "vol-scratch-unit", "Target": "/scratch"} in body["HostConfig"]["Mounts"]
+    for bad in ("lower", "PATH", "1X", 3):
+        with pytest.raises(ValueError):
+            test_run.validate_job({**job, "disk_scratch_env": bad})
