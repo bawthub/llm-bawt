@@ -286,7 +286,7 @@ async def notify_review_owner(task_id: str, reviewer: str, review: dict) -> dict
         from .inter_bot_tools import _enqueue_durable
 
         return await _enqueue_durable(
-            prefer_steer=True, target_bot_id=owner,
+            prefer_steer=True, auto=True, target_bot_id=owner,
             message=review_callback_message(task, reviewer, review),
             sender_bot_id=reviewer, max_tokens=None, temperature=0.7,
             timeout_seconds=300, idempotency_key=f"review-callback:{review_id}",

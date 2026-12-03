@@ -73,18 +73,20 @@ def submission_result(
 ) -> tuple[int, dict[str, Any]]:
     """Return HTTP status + public enqueue result for one durable row."""
     accepted = record.status in {QUEUED, STEERING, DISPATCHING, DELIVERED}
-    mode = "when_idle" if requested_delivery == "when_idle" else "steer_or_idle"
+    mode = requested_delivery if requested_delivery in ("when_idle", "auto") else "steer_or_idle"
+    notes = {
+        "when_idle": "Delivery is durable and will start one normal target turn when that bot is idle.",
+        "auto": ("Delivery is durable. It steers the target's running turn only if that turn "
+                 "is on the same task; otherwise it starts the target's next turn."),
+        "steer_or_idle": "Delivery is durable and will steer an active Claude turn or start one safe idle fallback turn.",
+    }
     result = record.to_api(duplicate=duplicate)
     result.update({
         "success": accepted,
         "queued": record.status == QUEUED,
         "delivery": mode,
         "note": (
-            (
-                "Delivery is durable and will start one normal target turn when that bot is idle."
-                if mode == "when_idle"
-                else "Delivery is durable and will steer an active Claude turn or start one safe idle fallback turn."
-            )
+            notes[mode]
             if accepted
             else f"Delivery was recorded but is already in terminal {record.status} state; inspect last_error."
         ),

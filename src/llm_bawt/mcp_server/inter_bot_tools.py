@@ -22,7 +22,7 @@ from .inter_bot_fanout import (
     selector_error, send_batch, send_outcome_unknown, single_explicit_target, uncertain_receipt,
 )
 from .inter_bot_send_mode import (
-    STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE, SendMode, SendModeError,
+    AUTO, STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE, SendMode, SendModeError,
     require_one_recipient, resolve_send_mode,
 )
 from .inter_bot_sender import SenderIdentityError, resolve_message_sender, resolve_sender_bot_id
@@ -259,6 +259,7 @@ async def _enqueue_durable(
     headers: dict[str, str] | None = None,
     steer_only: bool = False,
     from_selector: bool = False,
+    auto: bool = False,
 ) -> dict:
     """``headers`` is for first-party tool code only (the self-model continue
     forwards its signed turn capability); bots_send_message never sets it.
@@ -266,9 +267,10 @@ async def _enqueue_durable(
     header, which the route uses only to record the sending turn (TASK-1249).
 
     ``steer_only`` and ``from_selector`` are sent only when set, so every other
-    body is unchanged.
+    body is unchanged. ``auto`` (TASK-2773) steers only a turn on the same task.
     """
-    delivery_name = STEER_ONLY if steer_only else STEER_OR_IDLE if prefer_steer else WHEN_IDLE
+    delivery_name = (STEER_ONLY if steer_only else AUTO if auto
+                     else STEER_OR_IDLE if prefer_steer else WHEN_IDLE)
     body = {
         "reply_mode": reply_mode,
         "target_bot_id": target_bot_id,
@@ -290,6 +292,8 @@ async def _enqueue_durable(
     }
     if steer_only:
         body["steer_only"] = True
+    elif auto and prefer_steer:
+        body["auto_delivery"] = True
     if from_selector:
         body["from_selector"] = True
     try:
@@ -402,8 +406,13 @@ async def send_message_to_bot(
     Mode flags (validated together before any side effect; contradictions are
     rejected with ``dispatched: false``):
 
-    * default — steer an active Claude Code turn in place, else start exactly
-      one safe idle turn. Returns immediately.
+    * default (``delivery`` unset, or ``"auto"``) — steer the target's running
+      turn only when that turn is on the same card as ``task_id``; otherwise
+      the message starts the target's next turn, after the current one ends.
+      An idle target starts one turn now. Leave it unset unless you have a
+      specific reason. Returns immediately.
+    * ``delivery="steer_or_idle"`` — steer any active Claude Code turn in
+      place, else start one safe idle turn. Returns immediately.
     * ``delivery="when_idle"`` (or ``queue_if_busy=True``) — never steer; wait
       for one separate idle turn. Returns immediately.
     * ``delivery="steer_only"`` — steer an executing Claude Code turn, else
@@ -533,6 +542,7 @@ async def send_message_to_bot(
             receipt = await enqueue(
                 prefer_steer=mode.prefer_steer,
                 **({"steer_only": True} if mode.steer_only else {}),
+                **({"auto": True} if mode.auto else {}),
                 **durable_kwargs,
             )
         dispatched = (None if receipt.get("outcome") == "uncertain"

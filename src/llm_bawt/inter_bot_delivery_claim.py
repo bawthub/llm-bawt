@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text as sa_text
 
 from .agent_context import SessionPolicy
+from .inter_bot_auto_delivery import hold_for_next_turn, is_auto, on_same_card
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
 from .inter_bot_delivery_user import resolve_delivery_user
@@ -153,6 +154,22 @@ class DeliveryClaim:
                     """), {"turn_id": state.rows[0]["id"]}).first()
                     if committed:
                         active = state.rows[0]
+                if (busy and active is not None and is_auto(payload)
+                        and head.get("delivery_mode") != "steer"
+                        and not on_same_card(conn, active, head.get("task_id"))):
+                    # TASK-2773: an auto row steers only a turn on its own card;
+                    # otherwise it waits for that turn to end, for good.
+                    converted = hold_for_next_turn(conn, head)
+                    if converted is None:
+                        return None
+                    if jumped:
+                        # It may not pass the held head as a wait row; look
+                        # for another jumper behind it instead.
+                        head, jumped, exempt_owner = held_head, False, held_exempt
+                        continue
+                    head = converted
+                    payload = head["payload_json"] if isinstance(head["payload_json"], dict) else {}
+                    prefer_steer = False
                 # TASK-1243: the active run's own pinned capability decides; the
                 # bot's current answer only stands in for a run not bound yet.
                 provisional = _provisional_caps(steer_capable)
@@ -257,6 +274,7 @@ class DeliveryClaim:
                         jumper = load_steer_jumper(conn, head, store.config)
                         if jumper is None or jumper["status"] != QUEUED:
                             return None
+                        held_head, held_exempt = head, exempt_owner
                         head, jumped, exempt_owner = jumper, True, None
                         continue
                     if not can_steer or not prefer_steer:

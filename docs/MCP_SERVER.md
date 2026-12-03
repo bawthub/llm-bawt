@@ -66,8 +66,10 @@ server in `log`/`off`, or run them inside the app with its key.
 ## Notes on inter-bot tools
 
 Default asynchronous `bots_send_message` is durable: it returns a stable delivery
-ID, steers an active Claude Code turn in place when possible, and otherwise starts
-one safe idle fallback turn. `delivery="when_idle"` deliberately skips steering.
+ID. Its `auto` delivery steers the target's running turn only when that turn is
+on the same task as `task_id`; otherwise it starts the target's next turn.
+`delivery="steer_or_idle"` steers any running turn; `delivery="when_idle"`
+deliberately skips steering.
 `force=true` never authorizes concurrent agent turns. `session_policy` accepts
 `continue`, `reset_retain_history`, or `reset_without_history`; reset policies wait
 for idle and rotate non-destructively before delivery. Use `bots_delivery_get`,

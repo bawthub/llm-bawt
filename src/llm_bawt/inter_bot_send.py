@@ -33,6 +33,7 @@ from .inter_bot_fanout_batch import FanoutBatch
 from .inter_bot_send_targets import Expansion, SelectorError, TargetExpander, TargetSelector
 from .inter_bot_send_types import DeliveryRefused, Principal  # noqa: F401  (re-exported)
 from .inter_bot_wait_admission import WaitAdmissionRefused
+from .inter_bot_auto_delivery import AUTO, AUTO_KEY
 from .inter_bot_steer_only import (
     NOT_NEEDED_PREFIX, STEER_ONLY, STEER_ONLY_KEY, STEER_OR_IDLE, WHEN_IDLE,
 )
@@ -42,7 +43,7 @@ from .request_identity import AdmissionUnavailable, IdentityConflict, InvalidIde
 
 logger = logging.getLogger(__name__)
 
-SendModeName = Literal["steer_or_idle", "when_idle", "steer_only"]
+SendModeName = Literal["auto", "steer_or_idle", "when_idle", "steer_only"]
 
 # A message that is only a slash command ("/new", "/clear"); prose mentioning one is fine.
 _BARE_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w-]*")
@@ -125,6 +126,11 @@ class DeliveryCreate(_DeliveryFields):
         default=False,
         description="Steer an executing Claude turn or do nothing; never starts a turn.",
     )
+    auto_delivery: bool | None = Field(
+        default=None,
+        description=("Steer only a running turn on the same task_id; otherwise start the "
+                     "target's next turn. Unset: auto unless prefer_steer or steer_only is given."),
+    )
     from_selector: bool = Field(
         default=False,
         description=("The target came from a one-bot `targets` selector: refuse it as a "
@@ -152,7 +158,17 @@ class DeliveryCreate(_DeliveryFields):
             raise ValueError("steer_only requires prefer_steer=true")
         if self.steer_only and self.reset_requested:
             raise ValueError("steer_only never resets a session; use session_policy=continue")
+        if self.auto_delivery and (self.steer_only or not self.prefer_steer):
+            raise ValueError("auto_delivery cannot be combined with steer_only or prefer_steer=false")
         return self
+
+    @property
+    def is_auto(self) -> bool:
+        """TASK-2773: a send that names no delivery mode is ``auto``."""
+        if self.auto_delivery is not None:
+            return self.auto_delivery
+        return (self.prefer_steer and not self.steer_only
+                and "prefer_steer" not in self.model_fields_set)
 
 
 class BatchDeliveryCreate(_DeliveryFields):
@@ -167,7 +183,7 @@ class BatchDeliveryCreate(_DeliveryFields):
     targets: dict[str, Any] | list[str]
     exclude: list[str] = Field(default_factory=list)
     include_self: bool = False
-    mode: SendModeName = STEER_OR_IDLE
+    mode: SendModeName = AUTO
     reply_mode: Literal["async", "waited"] = "async"
 
     def for_target(self, target: str, metadata: dict[str, Any]) -> DeliveryCreate:
@@ -178,6 +194,7 @@ class BatchDeliveryCreate(_DeliveryFields):
         return DeliveryCreate(
             **common, target_bot_id=target, metadata=metadata,
             prefer_steer=self.mode != WHEN_IDLE, steer_only=self.mode == STEER_ONLY,
+            auto_delivery=self.mode == AUTO,
         )
 
 
@@ -555,6 +572,8 @@ class DeliverySender:
         }
         if body.steer_only:
             payload[STEER_ONLY_KEY] = True
+        if body.is_auto:
+            payload[AUTO_KEY] = True
         if body.session_id is not None:
             self._require_owned_session(body.session_id, target, delivery_user)
             payload["session_id"] = body.session_id
@@ -615,7 +634,8 @@ class DeliverySender:
             duplicate=duplicate,
             target_exists=target_exists,
             requested_delivery=(
-                STEER_OR_IDLE if stored_payload.get("prefer_steer", True) else WHEN_IDLE
+                AUTO if stored_payload.get(AUTO_KEY) is True
+                else STEER_OR_IDLE if stored_payload.get("prefer_steer", True) else WHEN_IDLE
             ),
         )
         if stored_payload.get(STEER_ONLY_KEY):

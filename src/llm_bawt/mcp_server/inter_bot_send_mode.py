@@ -2,9 +2,11 @@
 
 Every send is durable. The flags only choose three orthogonal things:
 
-* **delivery** — ``steer_or_idle`` (steer an active Claude turn, else one idle
-  turn), ``when_idle`` (never steer; one separate idle turn) or ``steer_only``
-  (steer an active Claude turn, else settle as not needed; never a turn).
+* **delivery** — ``auto``, the default (steer a running turn only when it is
+  on the same task as ``task_id``, else start the target's next turn; TASK-2773),
+  ``steer_or_idle`` (steer an active Claude turn, else one idle turn),
+  ``when_idle`` (never steer; one separate idle turn) or ``steer_only`` (steer
+  an active Claude turn, else settle as not needed; never a turn).
 * **wait** — whether the caller blocks (bounded) for the target turn's reply.
 * **addressing** — exactly one of ``target_bot_id`` or ``targets``
   (:func:`require_one_recipient`).
@@ -20,14 +22,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ..inter_bot_auto_delivery import AUTO
 from ..inter_bot_steer_only import STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
 
 __all__ = [
-    "STEER_ONLY", "STEER_OR_IDLE", "WHEN_IDLE", "SendMode", "SendModeError",
+    "AUTO", "STEER_ONLY", "STEER_OR_IDLE", "WHEN_IDLE", "SendMode", "SendModeError",
     "require_one_recipient", "resolve_send_mode",
 ]
 
 _DELIVERY_ALIASES = {
+    "auto": AUTO,
+    "default": AUTO,
     "steer_or_idle": STEER_OR_IDLE,
     "immediate": STEER_OR_IDLE,
     "when_idle": WHEN_IDLE,
@@ -48,7 +53,11 @@ class SendMode:
 
     @property
     def prefer_steer(self) -> bool:
-        return self.delivery in (STEER_OR_IDLE, STEER_ONLY)
+        return self.delivery in (AUTO, STEER_OR_IDLE, STEER_ONLY)
+
+    @property
+    def auto(self) -> bool:
+        return self.delivery == AUTO
 
     @property
     def steer_only(self) -> bool:
@@ -86,14 +95,14 @@ def resolve_send_mode(
         if explicit_delivery is None:
             raise SendModeError(
                 f"Unknown delivery mode '{delivery}'. "
-                "Use 'steer_or_idle', 'when_idle' or 'steer_only'."
+                "Use 'auto' (the default), 'steer_or_idle', 'when_idle' or 'steer_only'."
             )
 
     if wait_for_reply and fire_and_forget is True:
         raise SendModeError(
             "wait_for_reply=true contradicts fire_and_forget=true; pass only one."
         )
-    if queue_if_busy and explicit_delivery in (STEER_OR_IDLE, STEER_ONLY):
+    if queue_if_busy and explicit_delivery in (AUTO, STEER_OR_IDLE, STEER_ONLY):
         raise SendModeError(
             f"queue_if_busy=true contradicts delivery='{delivery}'; "
             "use delivery='when_idle' alone."
@@ -101,7 +110,7 @@ def resolve_send_mode(
 
     wait = bool(wait_for_reply or fire_and_forget is False)
     resolved_delivery = (
-        WHEN_IDLE if queue_if_busy else explicit_delivery or STEER_OR_IDLE
+        WHEN_IDLE if queue_if_busy else explicit_delivery or AUTO
     )
 
     if wait:

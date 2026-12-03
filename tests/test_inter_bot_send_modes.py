@@ -16,6 +16,7 @@ import pytest
 import llm_bawt.mcp_server.server as server  # registers tools; import first
 import llm_bawt.mcp_server.inter_bot_tools as tools  # noqa: E402
 from llm_bawt.mcp_server.inter_bot_send_mode import (
+    AUTO,
     STEER_OR_IDLE,
     WHEN_IDLE,
     SendModeError,
@@ -34,9 +35,38 @@ def _mode(**overrides: Any):
 
 # ---- resolver -------------------------------------------------------------
 
-def test_default_is_async_steer_or_idle() -> None:
+def test_default_is_async_auto() -> None:
+    """TASK-2773: an unset delivery is auto, a steer row limited to the same card."""
     mode = _mode()
-    assert (mode.delivery, mode.wait) == (STEER_OR_IDLE, False)
+    assert (mode.delivery, mode.wait) == (AUTO, False)
+    assert mode.auto and mode.prefer_steer and not mode.steer_only
+    assert _mode(delivery="auto").delivery == AUTO
+    explicit = _mode(delivery="steer_or_idle")
+    assert explicit.delivery == STEER_OR_IDLE and not explicit.auto
+
+
+def test_auto_contradicts_queue_if_busy_and_a_wait_is_when_idle() -> None:
+    with pytest.raises(SendModeError):
+        _mode(delivery="auto", queue_if_busy=True)
+    assert _mode(wait_for_reply=True).delivery == WHEN_IDLE
+
+
+def test_http_body_without_prefer_steer_is_auto_and_explicit_flags_are_not() -> None:
+    from llm_bawt.inter_bot_send import BatchDeliveryCreate, DeliveryCreate
+
+    def body(**kw):
+        return DeliveryCreate(target_bot_id="b", message="m", **kw)
+
+    assert body().is_auto
+    assert body(auto_delivery=True, prefer_steer=True).is_auto
+    assert not body(prefer_steer=True).is_auto
+    assert not body(prefer_steer=False).is_auto
+    assert not body(steer_only=True).is_auto
+    with pytest.raises(ValueError):
+        body(auto_delivery=True, prefer_steer=False)
+    batch = BatchDeliveryCreate(targets=["b"], message="m")
+    assert batch.mode == "auto" and batch.for_target("b", {}).is_auto
+    assert not BatchDeliveryCreate(targets=["b"], message="m", mode="steer_or_idle").for_target("b", {}).is_auto
 
 
 def test_queue_if_busy_and_aliases_mean_when_idle() -> None:

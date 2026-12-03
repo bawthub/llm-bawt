@@ -447,6 +447,10 @@ def test_a_default_single_send_body_does_not_name_steer_only(mcp_sends):
     _send(target_bot_id="fx-a")
     assert "steer_only" not in mcp_sends["single"][0]
     assert "from_selector" not in mcp_sends["single"][0]
+    # TASK-2773: the default is auto; an explicit steer_or_idle is not.
+    assert mcp_sends["single"][0]["auto"] is True
+    _send(target_bot_id="fx-a", delivery="steer_or_idle")
+    assert "auto" not in mcp_sends["single"][1]
 
 
 def test_the_single_send_body_carries_from_selector_only_when_set(monkeypatch):

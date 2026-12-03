@@ -12,7 +12,8 @@ and the application-owned drain loop lives in
 
 | Mode | Invocation | Busy behavior | Durable | Intended use |
 |---|---|---|---|---|
-| Steer or idle (default async) | omit `wait_for_reply`/`delivery` | steers the active Claude Code turn in place; otherwise starts one safe idle turn | Yes | Delegation, corrections, READY/BLOCKED/PROGRESS callbacks |
+| Auto (default async, TASK-2773) | omit `wait_for_reply`/`delivery`, or `delivery="auto"` | steers the running turn only when the app attributes it to the same task as `task_id`; any other running turn (another card, no known card, untagged message) holds the row for the target's next turn, for good; an idle target starts one turn | Yes | Delegation, corrections, READY/BLOCKED/PROGRESS callbacks |
+| Steer or idle | `delivery="steer_or_idle"` | steers the active Claude Code turn in place whatever it is on; otherwise starts one safe idle turn | Yes | A deliberate interruption |
 | When idle | `delivery="when_idle"` or `queue_if_busy=true` | never steers; waits for one fresh idle turn | Yes | Work that must begin in a separate turn |
 | Waited | `wait_for_reply=true` (or `fire_and_forget=false`) | unkeyed: rejects a busy target with no side effect; keyed: re-attaches to the existing delivery | Yes (`when_idle`) | Bounded wait for the exact target turn's reply |
 | Forced compatibility | `force=true` | uses the same durable steer-or-idle path | Yes | Legacy callers; never authorizes agent concurrency |
@@ -95,8 +96,10 @@ For each target, PostgreSQL selects the oldest active delivery by insertion
 ordinal. A transaction-scoped per-target advisory lock atomically chooses one
 path:
 
-1. active Claude Code turn + default mode -> `QUEUED -> STEERING` against that
-   exact turn ID;
+1. active Claude Code turn + `steer_or_idle`, or `auto` with the turn on the
+   row's task -> `QUEUED -> STEERING` against that exact turn ID (an `auto` row
+   for any other turn becomes a wait-for-turn-end row, see
+   `inter_bot_auto_delivery.py`);
 2. active unsupported backend or explicit `when_idle` -> remain `QUEUED`;
 3. no active turn -> reserve deterministic `turn-delivery-*` and transition to
    `DISPATCHING`.
@@ -324,10 +327,10 @@ The event-driven project workflow is explicit:
    transports are unavailable.
 3. Worker sends the callback with default `bots_send_message`, plus `task_id`,
    `message_kind`, and a stable idempotency key such as `TASK-700:READY`.
-4. If the manager has an active steer-capable Claude turn, the callback redirects
-   that same run. During the bridge-not-ready race it remains queued without
-   consuming attempts. If no steer is possible, exactly one safe idle fallback
-   turn starts. Use `delivery="when_idle"` only to request a separate turn.
+4. If the manager's running turn is on the same task, the callback joins that
+   run. During the bridge-not-ready race it remains queued without consuming
+   attempts. If the manager is busy with other work, the callback waits for its
+   next turn; if it is idle, exactly one turn starts. Leave `delivery` unset.
 5. The manager reloads task/dependency state, verifies the worker result, and
    releases the next safe task. Polling is fallback diagnostics, not scheduling.
 
