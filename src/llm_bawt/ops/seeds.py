@@ -985,13 +985,40 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
     "llm-bawt": {"gate": [{"name": "test-offline", "targets": ["test-offline"], "postgres": "private-socket",
                            "memory_mb": 8192, "cpus": 4}]},
     "bawthub": {"gate": [
-        {"name": "pre-commit", "targets": ["ci-install-frontend", "ci-pre-commit"]},
-        {"name": "tenant-migrations", "postgres": True,
-         "targets": ["ci-install-frontend", "ci-tenant-migrations", "ci-pg-tests"]},
-        {"name": "frontend-node-tests",
-         "targets": ["ci-install-frontend", "ci-frontend-typecheck", "ci-frontend-node-tests"]},
+        {"name": "pre-commit", "targets": ["ci-pre-commit"], "memory_mb": 8192},
+        {"name": "tenant-migrations", "postgres": True, "memory_mb": 8192,
+         "targets": ["ci-tenant-migrations", "ci-pg-tests"]},
+        {"name": "frontend-node-tests", "memory_mb": 10240,
+         "targets": ["ci-frontend-typecheck", "ci-frontend-node-tests"]},
         {"name": "backend-unit-tests", "targets": ["ci-backend-unit"]},
     ]},
+}
+
+# Dependencies are prepared once per lockfile content into a shared read-only
+# volume; each run's checkout, HOME and caches live in memory, so a run writes
+# next to nothing to the Docker host's disk (TASK-2699).
+_PURELIB = "python -c 'import sysconfig; print(sysconfig.get_path(\"purelib\"))'"
+_TEST_RUN_DEPS: dict[str, dict[str, Any]] = {
+    "llm-bawt": {
+        "lockfiles": ["uv.lock", "pyproject.toml"],
+        "build": ('cd "$SRC" && UV_PROJECT_ENVIRONMENT=/deps/venv uv sync -q --frozen --no-install-project '
+                  "--extra dev --extra service --extra mcp --extra search --extra memory"),
+        # A throwaway in-memory venv layered over the shared one, holding only
+        # this commit's editable install (its entry points matter).
+        "setup": ("python3 -m venv --without-pip /work/venv && "
+                  f'echo "import site; site.addsitedir(\'$(/deps/venv/bin/{_PURELIB})\')" '
+                  f'> "$(/work/venv/bin/{_PURELIB})/_deps.pth" && '
+                  "UV_CACHE_DIR=/work/cache/uv uv pip install -q --offline --python /work/venv/bin/python "
+                  "--no-deps --no-build-isolation -e ."),
+        "make_vars": ["DEV_ENV=env PATH=/work/venv/bin:/deps/venv/bin:/usr/local/bin:/usr/bin:/bin "
+                      "VIRTUAL_ENV=/work/venv"],
+    },
+    "bawthub": {
+        "lockfiles": ["frontend/pnpm-lock.yaml", "frontend/package.json"],
+        "build": ('cd "$SRC/frontend" && pnpm install --frozen-lockfile --store-dir /deps/.build/store '
+                  "&& mv node_modules /deps/node_modules"),
+        "setup": "cp -a /deps/node_modules frontend/node_modules",
+    },
 }
 
 
@@ -1012,7 +1039,8 @@ def _test_run_seed(repo: str) -> dict[str, Any]:
         "target_host": "",
         "working_directory": None,
         "command_script": _spec(action="test_run", repo=repo, source_path=source or "/unset",
-                                toolchain_image=image or "unset", suites=suites),
+                                toolchain_image=image or "unset", suites=suites,
+                                deps=_TEST_RUN_DEPS[repo]),
         "args_schema_json": _schema({
             "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
             "suite": {"type": "string", "enum": sorted(suites)},

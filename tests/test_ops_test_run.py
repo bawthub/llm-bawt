@@ -45,30 +45,32 @@ def test_validate_args_refuses(args):
 
 
 def test_suite_container_is_sealed():
-    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["ci-unit"]}, "job1", "vol", "jvol", "net", None)
+    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["ci-unit"]}, "job1", "net", None, SHA)
     host = body["HostConfig"]
     assert body["Entrypoint"][:2] == ["/usr/bin/env", "-i"]
     assert not any(e.startswith(("MAKEFLAGS", "MFLAGS", "MAKELEVEL")) for e in body["Entrypoint"])
     assert host["Privileged"] is False and host["CapDrop"] == ["ALL"]
     assert all("docker.sock" not in str(m) for m in host["Mounts"])
-    assert host["Memory"] == 6144 * 1024 * 1024 and body["Cmd"] == ["ci-unit"]
+    assert host["Memory"] == 6144 * 1024 * 1024 and body["Cmd"] == [SHA, "ci-unit"]
 
 
 def test_export_mounts_checkout_read_only_without_network():
-    body = test_run.export_body(_spec(), SHA, "job1", "vol")
+    body = test_run.export_body(_spec(), SHA, "job1")
     repo = [m for m in body["HostConfig"]["Mounts"] if m["Target"] == "/repo"][0]
     assert repo["ReadOnly"] is True and body["HostConfig"]["NetworkMode"] == "none"
     assert body["Cmd"] == [SHA]
 
 
 def test_export_is_an_isolated_git_checkout_of_exactly_the_commit():
-    script = test_run.export_body(_spec(), SHA, "job1", "vol")["Entrypoint"][2]
+    script = test_run.export_body(_spec(), SHA, "job1")["Entrypoint"][2]
     assert "git init" in script and "fetch -q --depth 1" in script and "file:///repo" in script
     assert 'test "$(git rev-parse HEAD)" = "$1"' in script
     assert "archive" not in script
-    suite = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"]}, "j", "v", "jv", "n", None)
-    mounts = suite["HostConfig"]["Mounts"]
-    assert all(m["Type"] == "volume" for m in mounts)  # the live checkout never enters a test container
+    suite = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"]}, "j", "n", None, SHA)
+    binds = [m for m in suite["HostConfig"]["Mounts"] if m["Type"] == "bind"]
+    # Only the Git object store, read-only: the live working tree never enters a test container.
+    assert binds == [{"Type": "bind", "Source": "/srv/sample/.git", "Target": "/repo", "ReadOnly": True}]
+    assert "/work" in suite["HostConfig"]["Tmpfs"]  # the checkout lives in memory
 
 
 class FakeStream:
@@ -154,7 +156,8 @@ def test_run_worker_passes_and_cleans_up():
                for e in db["Entrypoint"])
     deletes = [p for m, p in api.calls if m == "DELETE"]
     assert api.removed == set(api.created)
-    assert any(p.startswith("/networks/") for p in deletes) and any(p.startswith("/volumes/") for p in deletes)
+    assert any(p.startswith("/networks/") for p in deletes)
+    assert not any(c[0] == "POST" and c[1].startswith("/volumes/create") for c in api.calls)  # nothing on disk
     assert "test_run_cleanup" not in receipt
 
 
@@ -186,7 +189,7 @@ def test_exit_zero_without_completion_marker_is_not_a_pass():
 
 
 def test_suite_script_clears_make_controls_and_ends_with_marker():
-    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["a"]}, "j", "v", "jv", "n", None)
+    body = test_run.suite_body(_spec(), {"name": "unit", "targets": ["a"]}, "j", "n", None, SHA)
     script = body["Entrypoint"][-2]
     assert "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES" in script
     assert script.rstrip().endswith(f"echo {test_run.DONE_MARKER}")
@@ -250,7 +253,7 @@ def test_jobs_run_in_parallel():
 
 def test_test_containers_have_low_cpu_weight_and_hard_limits():
     body = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"], "cpus": 3, "memory_mb": 2048},
-                               "j", "v", "jv", "n", None)
+                               "j", "n", None, SHA)
     host = body["HostConfig"]
     assert host["CpuShares"] == test_run.CPU_SHARES < 1024
     assert host["NanoCpus"] == 3_000_000_000
@@ -565,7 +568,7 @@ def test_postgres_sidecars_add_back_only_the_bootstrap_caps():
         host = body["HostConfig"]
         assert host["CapDrop"] == ["ALL"] and sorted(host["CapAdd"]) == ["CHOWN", "SETGID", "SETUID"]
         assert host["SecurityOpt"] == ["no-new-privileges:true"] and host["Privileged"] is False
-    suite = test_run.suite_body(_spec(), _spec()["suites"]["gate"][0], "job1", "v", "jv", "net", None)
+    suite = test_run.suite_body(_spec(), _spec()["suites"]["gate"][0], "job1", "net", None, SHA)
     assert "CapAdd" not in suite["HostConfig"]
 
 
@@ -655,3 +658,54 @@ def test_reaper_leaves_everything_when_docker_is_unreadable():
             raise RuntimeError("Docker HTTP 500")
 
     assert test_run.reap_abandoned(Api(), "me") == []
+
+
+_DEPS = {"lockfiles": ["uv.lock"], "build": "make deps", "setup": "link-deps",
+         "make_vars": ["DEV_ENV=env PATH=/work/venv/bin"]}
+
+
+def test_deps_spec_is_validated():
+    test_run.validate_spec(_spec(deps=_DEPS))
+    for bad in ({"build": "x"}, {**_DEPS, "lockfiles": ["../x"]}, {**_DEPS, "make_vars": ["lower=x"]},
+                {**_DEPS, "extra": 1}, {**_DEPS, "build": ""}):
+        with pytest.raises(ValueError):
+            test_run.validate_spec(_spec(deps=bad))
+
+
+def test_deps_are_built_once_into_a_shared_read_only_volume():
+    """A run installs nothing itself: the deps volume is keyed by lockfile
+    content, mounted read-only, and survives the run's own cleanup."""
+    out = {"export": b"lock uv.lock blob1\ntree0123\n", "deps": b"deps-built\n"}
+    api, receipt = FakeAPI({}, outputs=out), {}
+    test_run.run_worker(api, {"spec": _spec(deps=_DEPS), "resolved_args": {"commit": SHA, "suite": "gate"}},
+                        "job1", receipt)
+    result = receipt["test_run"]
+    vol = test_run.deps_volume(_spec(deps=_DEPS), "sample-toolchain:1", {"uv.lock": "blob1"})  # fake has no image ID
+    assert result["verdict"] == "PASSED" and result["deps"] == "built" and result["deps_volume"] == vol
+    assert result["tree"] == "tree0123"
+    deps = [b for b in api.created.values() if b["Labels"][test_run.RUN_LABEL] == "deps"][0]
+    assert "flock" in deps["Entrypoint"][2] and "/deps/.ready" in deps["Entrypoint"][2]
+    suites = [b for b in api.created.values() if b["Labels"][test_run.RUN_LABEL].startswith("job-")]
+    for body in suites:
+        mount = [m for m in body["HostConfig"]["Mounts"] if m["Target"] == "/deps"][0]
+        assert mount == {"Type": "volume", "Source": vol, "Target": "/deps", "ReadOnly": True}
+        script = body["Entrypoint"][-2]
+        assert "(link-deps); " in script and "'DEV_ENV=env PATH=/work/venv/bin'" in script
+    assert not any(m == "DELETE" and p == f"/volumes/{vol}" for m, p in api.calls)
+    assert api.removed == set(api.created)
+
+
+def test_deps_key_changes_with_lockfile_image_or_recipe():
+    spec = _spec(deps=_DEPS)
+    base = test_run.deps_volume(spec, "sha256:a", {"uv.lock": "b1"})
+    assert base == test_run.deps_volume(spec, "sha256:a", {"uv.lock": "b1"})
+    assert base != test_run.deps_volume(spec, "sha256:a", {"uv.lock": "b2"})
+    assert base != test_run.deps_volume(spec, "sha256:b", {"uv.lock": "b1"})
+    assert base != test_run.deps_volume(_spec(deps={**_DEPS, "build": "other"}), "sha256:a", {"uv.lock": "b1"})
+
+
+def test_seed_deps_recipes_are_valid():
+    for seed in seeds._TEST_RUN_SEEDS:
+        spec = json.loads(seed["command_script"])
+        test_run.validate_spec(spec)
+        assert spec["deps"]["lockfiles"]

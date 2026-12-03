@@ -53,6 +53,14 @@ _IMAGE = re.compile(r"[a-z0-9][a-z0-9._/:-]{0,254}(@sha256:[0-9a-f]{64})?")
 _SPEC_KEYS = frozenset({"action", "repo", "source_path", "toolchain_image", "suites"})
 _JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus"})
 _ARG_KEYS = frozenset({"commit", "suite"})
+_DEPS_KEYS = frozenset({"lockfiles", "build", "setup", "make_vars"})
+_MAKE_VAR = re.compile(r"[A-Z][A-Z0-9_]{0,63}=[^\x00\n]{0,512}")
+#: Shared dependency volumes carry this label, never the per-job one, so a
+#: job's cleanup and the abandoned-run reaper never touch them.
+DEPS_LABEL = "llm-bawt.ops.test-deps"
+DEPS_MEMORY_MB, DEPS_CPUS = 4096, 4
+#: Every per-run byte lives in memory: checkout, HOME, caches, coverage.
+WORK_TMPFS = "rw,exec,nosuid,nodev,size=8589934592,mode=1777"
 # Inside every test container: a fixed, minimal environment. Make control
 # variables are never inherited, so a recipe cannot be skipped (`-n`) silently.
 _ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -80,9 +88,35 @@ def validate_job(job: object) -> dict:
     return job
 
 
+def validate_deps(deps: object) -> dict:
+    """``deps`` prepares a repo's dependencies once per lockfile content into a
+    shared read-only volume, so a run installs nothing. ``build`` runs in a
+    checkout at ``$SRC`` and writes only under ``/deps``; ``setup`` runs in
+    each suite container's in-memory checkout; ``make_vars`` are Make
+    command-line overrides (``NAME=value``) that point recipes at them."""
+    if not isinstance(deps, dict) or set(deps) - _DEPS_KEYS or not {"lockfiles", "build"} <= set(deps):
+        raise ValueError("test_run deps needs lockfiles and build (optional setup, make_vars)")
+    files = deps["lockfiles"]
+    if (not isinstance(files, list) or not files
+            or not all(isinstance(f, str) and _TARGET.fullmatch(f) and ".." not in f.split("/") for f in files)):
+        raise ValueError("test_run deps lockfiles must be a nonempty list of repo-relative paths")
+    for key in ("build", "setup"):
+        if key in deps and (not isinstance(deps[key], str) or not deps[key].strip() or "\x00" in deps[key]):
+            raise ValueError(f"test_run deps {key} must be a nonempty shell script")
+    make_vars = deps.get("make_vars", [])
+    if not isinstance(make_vars, list) or not all(
+            isinstance(v, str) and _MAKE_VAR.fullmatch(v) for v in make_vars):
+        raise ValueError("test_run deps make_vars must be NAME=value strings")
+    return deps
+
+
 def validate_spec(spec: object) -> dict:
-    if not isinstance(spec, dict) or set(spec) != _SPEC_KEYS or spec.get("action") != ACTION:
-        raise ValueError("test_run requires exactly repo, source_path, toolchain_image and suites")
+    if (not isinstance(spec, dict) or not _SPEC_KEYS <= set(spec) <= _SPEC_KEYS | {"deps"}
+            or spec.get("action") != ACTION):
+        raise ValueError("test_run requires exactly repo, source_path, toolchain_image and suites "
+                         "(optional deps)")
+    if "deps" in spec:
+        validate_deps(spec["deps"])
     if not isinstance(spec["repo"], str) or not _NAME.fullmatch(spec["repo"]):
         raise ValueError("test_run repo must be a short lowercase slug")
     path = spec["source_path"]
@@ -133,39 +167,88 @@ def _labels(job_id: str, role: str) -> dict:
             "com.docker.compose.service": f"test-{role}"}
 
 
-def _host(*, memory_mb: int, cpus: int, mounts: list, network: str) -> dict:
+def _host(*, memory_mb: int, cpus: int, mounts: list, network: str, work: bool = False) -> dict:
+    tmpfs = {"/tmp": "rw,exec,nosuid,nodev,size=2147483648,mode=1777"}
+    if work:
+        tmpfs["/work"] = WORK_TMPFS
     return {"NetworkMode": network, "Mounts": mounts, "CapDrop": ["ALL"],
             "SecurityOpt": ["no-new-privileges:true"], "Privileged": False,
             "RestartPolicy": {"Name": "no"}, "AutoRemove": False,
             "Memory": memory_mb * 1024 * 1024, "MemorySwap": memory_mb * 1024 * 1024,
             "NanoCpus": cpus * 1_000_000_000, "CpuShares": CPU_SHARES, "PidsLimit": 4096,
-            "Tmpfs": {"/tmp": "rw,exec,nosuid,nodev,size=2147483648,mode=1777"}}
+            "Tmpfs": tmpfs}
 
 
-def export_body(spec: dict, commit: str, job_id: str, volume: str) -> dict:
-    """A shallow, isolated Git checkout of exactly ``commit`` in the job volume.
-
-    Fetched over the local file transport from the read-only checkout, so the
+def checkout_script(dest: str) -> str:
+    """A shallow, isolated Git checkout of exactly ``$1`` at ``dest``, fetched
+    over the local file transport from the read-only ``/repo`` bind, so the
     tree has its own ``.git`` (tools like pre-commit need tracked files and
-    ``HEAD == commit``) while the live checkout never enters a test container.
-    Prints the commit's tree ID last."""
-    script = ("set -eu; mkdir -p /work/src /work/home /work/cache; cd /work/src; "
-              "git init -q; "
-              # The checkout belongs to the host user, not root. upload-pack
-              # ignores a -c override, so trust it in the job's own global config.
-              "git config --global --add safe.directory '*'; "
-              "git -c protocol.version=2 fetch -q --depth 1 --no-tags "
-              "file:///repo \"$1\"; "
-              "git -c advice.detachedHead=false checkout -q FETCH_HEAD; "
-              "test \"$(git rev-parse HEAD)\" = \"$1\"; "
-              "git rev-parse 'HEAD^{tree}'")
-    mounts = [{"Type": "bind", "Source": spec["source_path"], "Target": "/repo", "ReadOnly": True},
-              {"Type": "volume", "Source": volume, "Target": "/work"}]
+    ``HEAD == commit``) while the live checkout never enters a test container."""
+    return (f"mkdir -p {dest}; cd {dest}; git init -q; "
+            # The checkout belongs to the host user, not root. upload-pack
+            # ignores a -c override, so trust it in the job's own global config.
+            "git config --global --add safe.directory '*'; "
+            "git -c protocol.version=2 fetch -q --depth 1 --no-tags file:///repo \"$1\"; "
+            "git -c advice.detachedHead=false checkout -q FETCH_HEAD; "
+            "test \"$(git rev-parse HEAD)\" = \"$1\"; ")
+
+
+def _repo_mount(spec: dict) -> dict:
+    """Only the checkout's Git directory, read-only: commits are fetched from
+    its object store, and the live working tree (untracked or host-private
+    files included) never enters a test container."""
+    return {"Type": "bind", "Source": spec["source_path"].rstrip("/") + "/.git", "Target": "/repo",
+            "ReadOnly": True}
+
+
+def export_body(spec: dict, commit: str, job_id: str) -> dict:
+    """Verify ``commit`` exists, in memory only. Prints one ``lock <path>
+    <blob>`` line per deps lockfile (``-`` when absent), then the commit's tree
+    ID last."""
+    locks = "".join(
+        f"printf 'lock %s %s\\n' {quote_sh(f)} \"$(git rev-parse -q --verify {quote_sh('HEAD:' + f)} || echo -)\"; "
+        for f in (spec.get("deps") or {}).get("lockfiles", []))
+    script = "set -eu; mkdir -p /work/home; " + checkout_script("/work/src") + locks + "git rev-parse 'HEAD^{tree}'"
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "export"],
             "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": True,
             "Labels": _labels(job_id, "export"),
-            "HostConfig": _host(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=mounts, network="none")}
+            "HostConfig": _host(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=[_repo_mount(spec)],
+                                network="none", work=True)}
+
+
+def quote_sh(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def deps_volume(spec: dict, image_id: str, locks: dict) -> str:
+    """The shared dependency volume for this repo, recipe, toolchain image and
+    lockfile content. Changing any of them names a new volume."""
+    deps = spec["deps"]
+    digest = hashlib.sha256(json.dumps({"build": deps["build"], "image": image_id, "locks": locks},
+                                       sort_keys=True).encode()).hexdigest()[:20]
+    return f"llm-bawt-ops-deps-{spec['repo']}-{digest}"
+
+
+def deps_body(spec: dict, commit: str, volume: str, job_id: str) -> dict:
+    """Build the shared dependencies once, under a lock in the volume itself.
+    A finished build leaves ``/deps/.ready``; a crashed one is redone from
+    scratch. Work files go under ``/deps/.build`` and are removed after."""
+    build = spec["deps"]["build"]
+    script = ("set -eu; exec 9>/deps/.lock; flock 9; "
+              "if [ -e /deps/.ready ]; then echo deps-ready; exit 0; fi; "
+              "find /deps -mindepth 1 -maxdepth 1 ! -name .lock -exec rm -rf {} +; "
+              "mkdir -p /deps/.build/home; export HOME=/deps/.build/home XDG_CACHE_HOME=/deps/.build/cache "
+              "UV_CACHE_DIR=/deps/.build/cache/uv SRC=/deps/.build/src; "
+              + checkout_script("/deps/.build/src") + "(" + build + "); "
+              "rm -rf /deps/.build; touch /deps/.ready; echo deps-built")
+    mounts = [_repo_mount(spec), {"Type": "volume", "Source": volume, "Target": "/deps"}]
+    host = _host(memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, mounts=mounts, network="bridge")
+    return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "deps"],
+            "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
+            "AttachStdout": True, "AttachStderr": True, "Tty": True,
+            "Labels": {**_labels(job_id, "deps"), DEPS_LABEL: spec["repo"]},
+            "HostConfig": host}
 
 
 #: The stock postgres entrypoint starts as root, chowns the data and socket
@@ -215,11 +298,13 @@ def private_pg_binding(job_id: str, commit: str) -> dict:
 DONE_MARKER = "@@llm-bawt-test-run-complete@@"
 
 
-def suite_body(spec: dict, job: dict, job_id: str, volume: str, job_volume: str, network: str,
-               database_url: str | None, *, pg_binding: dict | None = None,
-               socket_volume: str | None = None) -> dict:
-    """One CI job: a private writable copy of the exported tree, so parallel jobs
-    never share installs; make runs with an empty Make environment (env -i)."""
+def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: str | None, commit: str = "",
+               *, pg_binding: dict | None = None, socket_volume: str | None = None,
+               deps_volume: str | None = None) -> dict:
+    """One CI job in its own in-memory checkout, so parallel jobs never share
+    files and a run writes nothing to the Docker host's disk. Dependencies
+    come read-only from the shared deps volume; make runs with an empty Make
+    environment (env -i) apart from the spec's own make_vars."""
     env = list(_ENV)
     if database_url:
         # Both names CI uses for its throwaway cluster.
@@ -230,22 +315,27 @@ def suite_body(spec: dict, job: dict, job_id: str, volume: str, job_volume: str,
                 "OPS_GATE_PG_BINDING_JSON=" + json.dumps(pg_binding, sort_keys=True)]
         write_binding = (f"printf '%s' \"$OPS_GATE_PG_BINDING_JSON\" > {PRIVATE_PG_BINDING_PATH}; "
                          f"chmod 0444 {PRIVATE_PG_BINDING_PATH}; unset OPS_GATE_PG_BINDING_JSON; ")
-    script = ("set -eu; mkdir -p /work/home /work/cache; cp -a /base/src/. /work/src; cd /work/src; "
-              "git config --global --add safe.directory /work/src; " + write_binding +
+    deps = spec.get("deps") or {}
+    setup = f"({deps['setup']}); " if deps_volume and deps.get("setup") else ""
+    make_vars = " ".join(quote_sh(v) for v in deps.get("make_vars", [])) if deps_volume else ""
+    script = ("set -eu; commit=$1; shift; mkdir -p /work/home /work/cache; "
+              + checkout_script("/work/src").replace('"$1"', '"$commit"') +
+              "cd /work/src; " + write_binding + setup +
               "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
-              "for target in \"$@\"; do make --no-print-directory \"$target\"; done; "
+              f"for target in \"$@\"; do make --no-print-directory {make_vars} \"$target\"; done; "
               f"echo {DONE_MARKER}")
-    mounts = [{"Type": "volume", "Source": volume, "Target": "/base", "ReadOnly": True},
-              {"Type": "volume", "Source": job_volume, "Target": "/work"}]
+    mounts = [_repo_mount(spec)]
+    if deps_volume:
+        mounts.append({"Type": "volume", "Source": deps_volume, "Target": "/deps", "ReadOnly": True})
     if socket_volume:
         mounts.append({"Type": "volume", "Source": socket_volume, "Target": PRIVATE_PG_SOCKET})
     return {"Image": spec["toolchain_image"],
             "Entrypoint": ["/usr/bin/env", "-i", *env, "/bin/sh", "-c", script, "suite"],
-            "Cmd": list(job["targets"]), "Env": [], "WorkingDir": "/",
+            "Cmd": [commit, *job["targets"]], "Env": [], "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": True,
             "Labels": _labels(job_id, f"job-{job['name']}"),
             "HostConfig": _host(memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4),
-                                mounts=mounts, network=network)}
+                                mounts=mounts, network=network, work=True)}
 
 
 def _create(api, name: str, body: dict, created: list) -> str:
@@ -643,12 +733,9 @@ def _release_unit(api, ledger, unit: str, cids: list) -> None:
     ledger.release(unit)
 
 
-def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger) -> dict:
+def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger, deps_vol=None) -> dict:
     started = time.monotonic()
     url = None
-    job_volume = f"{n['volume']}-{job['name']}"
-    volumes.append(job_volume)  # recorded first: a create that lands is always swept
-    api.request("POST", "/volumes/create", body={"Name": job_volume, "Labels": _labels(job_id, "volume")})
     memory, cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
     if job.get("postgres"):
         memory, cpus = memory + PG_MEMORY_MB, cpus + PG_CPUS
@@ -680,8 +767,9 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
             url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
         cid = _create(api, f"{n['volume']}-job-{job['name']}",
-                      suite_body(spec, job, job_id, n["volume"], job_volume, n["network"], url,
-                                 pg_binding=binding, socket_volume=socket_volume), created)
+                      suite_body(spec, job, job_id, n["network"], url, commit,
+                                 pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol),
+                      created)
         mine.append(cid)
         status, output = _run_attached(api, cid)
     finally:
@@ -689,6 +777,37 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
     return {"name": job["name"], "targets": job["targets"], "exit": status,
             "passed": completed(status, output), "queued_seconds": queued,
             "seconds": round(time.monotonic() - started, 1), "output_tail": output}
+
+
+def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, raw_api) -> str:
+    """Build the shared deps volume unless it is ready; prune this repo's other
+    deps volumes (one in use by another run refuses removal and stays)."""
+    api.request("POST", "/volumes/create", body={"Name": volume, "Labels": {DEPS_LABEL: spec["repo"]}})
+    unit = f"{job_id}:deps"
+    ledger.reserve(unit, job_id, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
+                   alive=lambda other: job_alive(raw_api, other))
+    mine: list = []
+    try:
+        mine.append(_create(api, f"llm-bawt-ops-deps-{names(job_id)['tag']}", deps_body(spec, commit, volume, job_id),
+                            created))
+        status, output = _run_attached(api, mine[0])
+    finally:
+        _release_unit(api, ledger, unit, mine)
+    if status != 0:
+        raise RuntimeError(f"test_run could not prepare dependencies: exit {status}\n{output[-4000:]}")
+    state = "built" if "deps-built" in output else "reused"
+    try:
+        rows = (api.request("GET", "/volumes?" + urlencode({"filters": json.dumps(
+            {"label": [f"{DEPS_LABEL}={spec['repo']}"]})})) or {}).get("Volumes") or []
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        rows = []
+    for row in rows:
+        if row.get("Name") and row["Name"] != volume:
+            try:
+                api.request("DELETE", f"/volumes/{quote(row['Name'], safe='')}")
+            except (OSError, RuntimeError):
+                pass  # in use by a run still going; the next build prunes it
+    return state
 
 
 def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
@@ -724,7 +843,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         spec = {**spec, "toolchain_image": pinned}
     n = names(job_id)
     created: list = []
-    volumes: list = [n["volume"]]
+    volumes: list = []
     network_made = None
     result = {"repo": spec["repo"], "commit": commit, "suite": suite,
               "key": receipt_key(spec["repo"], commit, suite), "jobs": []}
@@ -738,21 +857,28 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         except ToolchainUnavailable as exc:
             result.update(verdict="ERROR", error="toolchain_unavailable", detail=str(exc))
             raise
-        api.request("POST", "/volumes/create", body={"Name": n["volume"], "Labels": _labels(job_id, "volume")})
         unit = f"{job_id}:export"
         ledger.reserve(unit, job_id, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, host_cpus=host_cpus,
                        alive=lambda other: job_alive(raw_api, other))
         mine: list = []
         try:
             mine.append(_create(api, f"{n['volume']}-export",
-                                export_body(spec, commit, job_id, n["volume"]), created))
+                                export_body(spec, commit, job_id), created))
             status, output = _run_attached(api, mine[0])
         finally:
             _release_unit(api, ledger, unit, mine)
         if status != 0:
             result.update(verdict="ERROR", error="source_export_failed", output_tail=output)
             raise RuntimeError(f"test_run could not export {commit}: exit {status}")
-        result["tree"] = output.strip().splitlines()[-1] if output.strip() else None
+        lines = output.strip().splitlines()
+        result["tree"] = lines[-1].strip() if lines else None
+        deps_vol = None
+        if spec.get("deps"):
+            locks = dict(line.split()[1:3] for line in lines if line.startswith("lock ") and len(line.split()) == 3)
+            image_id = pinned or toolchain_image_id(api, spec["toolchain_image"]) or spec["toolchain_image"]
+            deps_vol = deps_volume(spec, image_id, locks)
+            result["deps_volume"] = deps_vol
+            result["deps"] = _ensure_deps(api, spec, commit, deps_vol, job_id, created, host_cpus, ledger, raw_api)
         api.request("POST", "/networks/create", body={"Name": n["network"], "Driver": "bridge",
                                                       "Labels": _labels(job_id, "network")})
         network_made = n["network"]
@@ -761,7 +887,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
 
         def one(job):
             try:
-                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger)
+                entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit,
+                                                ledger, deps_vol)
             except Exception as exc:  # recorded; the job counts as not passed
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}

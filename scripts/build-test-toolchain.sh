@@ -17,5 +17,5 @@ if [ -f "$checkout/.node-version" ]; then
 fi
 docker build "${args[@]}" -f "$here/docker/Dockerfile.test-toolchain" -t "$tag" "$here/docker"
 docker run --rm --network none --entrypoint /bin/sh "$tag" -c \
-  'python3 --version && uv --version && node --version && corepack --version && make --version | head -1 && git --version'
+  'python3 --version && uv --version && node --version && corepack --version && make --version | head -1 && git --version && redis-server --version'
 echo "toolchain image ready: $tag"
