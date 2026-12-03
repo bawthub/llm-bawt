@@ -51,7 +51,11 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _IMAGE = re.compile(r"[a-z0-9][a-z0-9._/:-]{0,254}(@sha256:[0-9a-f]{64})?")
 _SPEC_KEYS = frozenset({"action", "repo", "source_path", "toolchain_image", "suites"})
-_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus"})
+_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env"})
+#: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
+#: tests that need real filesystem features such as reflinks.
+DISK_SCRATCH = "/scratch"
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _ARG_KEYS = frozenset({"commit", "suite"})
 _DEPS_KEYS = frozenset({"lockfiles", "build", "setup", "make_vars"})
 _MAKE_VAR = re.compile(r"[A-Z][A-Z0-9_]{0,63}=[^\x00\n]{0,512}")
@@ -70,7 +74,7 @@ _ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 
 def validate_job(job: object) -> dict:
     if not isinstance(job, dict) or set(job) - _JOB_KEYS or not {"name", "targets"} <= set(job):
-        raise ValueError("test_run job needs name and targets (optional postgres, memory_mb, cpus)")
+        raise ValueError("test_run job needs name and targets (optional postgres, memory_mb, cpus, disk_scratch_env)")
     if not isinstance(job["name"], str) or not _NAME.fullmatch(job["name"]):
         raise ValueError("test_run job name must be a short lowercase slug")
     targets = job["targets"]
@@ -85,6 +89,10 @@ def validate_job(job: object) -> dict:
     cpus = job.get("cpus", 4)
     if type(cpus) is not int or not 1 <= cpus <= 64:
         raise ValueError("test_run job cpus must be an integer in 1..64")
+    scratch_env = job.get("disk_scratch_env")
+    if scratch_env is not None and not (isinstance(scratch_env, str) and _ENV_NAME.fullmatch(scratch_env)
+                                        and scratch_env not in {e.split("=", 1)[0] for e in _ENV}):
+        raise ValueError("test_run job disk_scratch_env must be an uppercase environment variable name")
     return job
 
 
@@ -302,7 +310,7 @@ DONE_MARKER = "@@llm-bawt-test-run-complete@@"
 
 def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: str | None, commit: str = "",
                *, pg_binding: dict | None = None, socket_volume: str | None = None,
-               deps_volume: str | None = None) -> dict:
+               deps_volume: str | None = None, scratch_volume: str | None = None) -> dict:
     """One CI job in its own in-memory checkout, so parallel jobs never share
     files and a run writes nothing to the Docker host's disk. Dependencies
     come read-only from the shared deps volume; make runs with an empty Make
@@ -313,6 +321,8 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     if database_url:
         # Both names CI uses for its throwaway cluster.
         env += [f"DATABASE_URL={database_url}", f"TENANT_PG_TEST_URL={database_url}"]
+    if scratch_volume:
+        env.append(f"{job['disk_scratch_env']}={DISK_SCRATCH}")
     write_binding = ""
     if pg_binding is not None:
         env += ["OPS_GATE_SANDBOX=1", f"OPS_GATE_PG_BINDING={PRIVATE_PG_BINDING_PATH}",
@@ -333,6 +343,8 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
         mounts.append({"Type": "volume", "Source": deps_volume, "Target": "/deps", "ReadOnly": True})
     if socket_volume:
         mounts.append({"Type": "volume", "Source": socket_volume, "Target": PRIVATE_PG_SOCKET})
+    if scratch_volume:
+        mounts.append({"Type": "volume", "Source": scratch_volume, "Target": DISK_SCRATCH})
     return {"Image": spec["toolchain_image"],
             "Entrypoint": ["/usr/bin/env", "-i", *env, "/bin/sh", "-c", script, "suite"],
             "Cmd": [commit, *job["targets"]], "Env": [], "WorkingDir": "/",
@@ -761,7 +773,11 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
                             alive=lambda other: job_alive(api, other))
     mine: list = []
     try:
-        binding = socket_volume = None
+        binding = socket_volume = scratch_volume = None
+        if job.get("disk_scratch_env"):
+            scratch_volume = f"{n['volume']}-scratch-{job['name']}"
+            volumes.append(scratch_volume)
+            api.request("POST", "/volumes/create", body={"Name": scratch_volume, "Labels": _labels(job_id, "volume")})
         if job.get("postgres") == PRIVATE_PG_MODE:
             socket_volume = f"{n['volume']}-pgsock-{job['name']}"
             volumes.append(socket_volume)
@@ -783,7 +799,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
         cid = _create(api, f"{n['volume']}-job-{job['name']}",
                       suite_body(spec, job, job_id, n["network"], url, commit,
-                                 pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol),
+                                 pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol,
+                                 scratch_volume=scratch_volume),
                       created)
         mine.append(cid)
         status, output = _run_attached(api, cid)
