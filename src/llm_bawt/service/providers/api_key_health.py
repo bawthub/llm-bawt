@@ -94,6 +94,23 @@ def record_observation(store: CredentialStore, provider: str, key: str, meta: di
         return False
 
 
+def _current(store: CredentialStore, provider: str, value: dict[str, Any]) -> tuple[ConnectionRecord, Any]:
+    """The stored record and its current API key, for the same-key check.
+
+    The ops reconciler has no master key (TASK-2386): it compares against the
+    app's exported copy of the key instead of decrypting the row, which would
+    fail and log a warning on every GitHub call (TASK-2736). A provider with
+    no exported copy yields no key, so nothing is recorded."""
+    from ...ops import secret_exports
+
+    if secret_exports.read_dir() is None:
+        current = store._record(provider, value)
+        return current, current.secret.get("api_key")
+    current = store._record(provider, {k: v for k, v in value.items() if k != "secret_enc"})
+    exported = provider in (secret_exports.GITHUB_RELEASE, secret_exports.GITHUB_RELEASE_DISPATCH)
+    return current, secret_exports.read(provider) if exported else None
+
+
 def _record_observation(store: CredentialStore, provider: str, key: str, meta: dict[str, Any]) -> bool:
     from sqlalchemy import select, update
 
@@ -109,8 +126,7 @@ def _record_observation(store: CredentialStore, provider: str, key: str, meta: d
         if raw is None:
             return False
         value = json.loads(raw)
-        current = store._record(provider, value)
-        current_key = current.secret.get("api_key")
+        current, current_key = _current(store, provider, value)
         if (current.status != STATUS_CONNECTED or current.auth_method != AUTH_API_KEY
                 or not isinstance(current_key, str) or not hmac.compare_digest(current_key, key)):
             return False

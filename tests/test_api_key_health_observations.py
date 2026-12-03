@@ -106,6 +106,36 @@ def test_auth_failure_updates_same_key_only_and_preserves_secret(stored, status)
     assert record.meta["auth_error_status"] == (403 if status == 403 else None)
 
 
+def test_reconciler_matches_exported_key_without_decrypting(stored, monkeypatch, tmp_path, caplog):
+    store, engine, events = stored
+    table = RuntimeSetting.__table__
+    record = base.ConnectionRecord(provider="github-release", status="connected", auth_method="api_key",
+                                   secret={"api_key": "test-key"})
+    with engine.begin() as conn:
+        conn.execute(insert(table).values(scope_type="global", scope_id="*", key=store._key("github-release"),
+                                          value_json=json.dumps(store._payload(record)),
+                                          updated_at=datetime.now(timezone.utc)))
+
+    def no_key(_text):
+        raise ValueError("no master key")
+
+    monkeypatch.setattr(base.crypto, "decrypt", no_key)
+    monkeypatch.setenv("LLM_BAWT_OPS_SECRETS_DIR", str(tmp_path))
+    meta = {"expires_at": 1793923200000}
+    assert not health.record_observation(store, "github-release", "test-key", meta)  # no export yet
+    (tmp_path / "github-release").write_text("test-key\n")
+    assert not health.record_observation(store, "github-release", "stale-key", meta)
+    assert health.record_observation(store, "github-release", "test-key", meta)
+    # Providers the app doesn't export are never recorded from the reconciler.
+    assert not health.record_observation(store, "example-api", "test-key", meta)
+    with engine.connect() as conn:
+        row = json.loads(conn.execute(select(table.c.value_json).where(
+            table.c.key == store._key("github-release"))).scalar_one())
+    assert row["meta"]["expires_at"] == 1793923200000
+    assert row["secret_enc"]
+    assert "Failed to decode secret" not in caplog.text
+
+
 def test_concurrent_rotation_wins_compare_and_swap(stored):
     store, engine, events = stored
     rotated = False
