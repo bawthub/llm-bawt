@@ -5,14 +5,13 @@ passwords. The base file requires a non-secret marker that only
 scripts/compose-secrets and the ops renderer set, so every scoped render keeps
 its own secret inputs while plain compose fails before touching a service."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
 import yaml
 
 from llm_bawt.ops.compose_render import renderer_env
+from tests.host_only import host_only
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = "LLM_BAWT_COMPOSE_GUARD"
@@ -30,7 +29,7 @@ def test_compose_secrets_and_the_ops_renderer_set_the_marker():
     assert f"{GUARD}=1" in renderer_env(spec, "img", "/srv/project")
 
 
-@pytest.mark.skipif(not shutil.which("docker"), reason="needs the docker CLI")
+@host_only
 def test_plain_compose_refuses_and_the_marker_renders_a_narrow_service(tmp_path):
     compose = tmp_path / "c.yml"
     compose.write_text(
