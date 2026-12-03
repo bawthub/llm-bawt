@@ -1001,8 +1001,11 @@ _PURELIB = "python -c 'import sysconfig; print(sysconfig.get_path(\"purelib\"))'
 _TEST_RUN_DEPS: dict[str, dict[str, Any]] = {
     "llm-bawt": {
         "lockfiles": ["uv.lock", "pyproject.toml"],
+        # --compile-bytecode: the volume is mounted read-only, so without .pyc
+        # files every test subprocess recompiles its imports (real-process
+        # timing tests then miss their budget).
         "build": ('cd "$SRC" && UV_PROJECT_ENVIRONMENT=/deps/venv uv sync -q --frozen --no-install-project '
-                  "--extra dev --extra service --extra mcp --extra search --extra memory"),
+                  "--compile-bytecode --extra dev --extra service --extra mcp --extra search --extra memory"),
         # A throwaway in-memory venv layered over the shared one, holding only
         # this commit's editable install (its entry points matter).
         "setup": ("python3 -m venv --without-pip /work/venv && "
