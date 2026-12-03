@@ -405,6 +405,7 @@ async def disconnect(provider_id: str):
 @router.get("/v1/providers/claude/token")
 async def claude_access_token(
     request: Request,
+    response: Response,
     force: bool = False,
     rejected_token_sha256: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ):
@@ -419,6 +420,8 @@ async def claude_access_token(
     from ..usage.claude_oauth import get_inference_token  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
+    # The fallback is a year-long bearer: never let anything cache it.
+    response.headers["Cache-Control"] = "no-store"
 
     # Inference only: falls back to the long-lived setup-token when the full
     # login can't serve inference (TASK-2768); usage still reads the login.
@@ -426,7 +429,10 @@ async def claude_access_token(
         get_inference_token, force_refresh=force, rejected_token_sha256=rejected_token_sha256,
     )
     if result.token is None:
-        raise HTTPException(status_code=503, detail="no Claude credential installed")
+        raise HTTPException(
+            status_code=503, detail="no Claude credential installed",
+            headers={"Cache-Control": "no-store"},
+        )
     return {
         "access_token": result.token,
         "expires_at": result.expires_at,

@@ -87,12 +87,11 @@ _pending: tuple[str, dict] | None = None  # (consumed refresh token, rotated bun
 # Migration import runs at most once per process.
 _migrated = False
 
-# SHA-256 of a refresh token the OAuth server rejected outright (HTTP 400-403,
-# e.g. invalid_grant after a revoke). While the bundle still holds it, the
-# login can't serve inference and the broker hands out the setup-token
-# fallback without retrying the dead refresh per request (TASK-2768). A
-# Reconnect stores a new refresh token, which clears this by itself.
-_dead_refresh_sha256: str | None = None
+# SHA-256 of a login access token that inference rejected and that a forced
+# recovery could not replace (TASK-2768). While the login still holds that
+# bearer, the broker serves the setup-token fallback without another 401 per
+# request. Any refresh or Reconnect yields a new bearer, which clears it.
+_rejected_access_sha256: str | None = None
 
 
 def _record_refresh_outcome(error: str | None) -> None:
@@ -335,29 +334,6 @@ def _expired(expires_at: int | None, *, buffer_ms: int = 0) -> bool:
     return (int(time.time() * 1000) + buffer_ms) >= int(expires_at)
 
 
-class RefreshRejected(RuntimeError):
-    """The OAuth server refused this refresh token; retrying it can't succeed."""
-
-
-_REJECTED_STATUSES = frozenset({400, 401, 403})
-
-
-def _sha256(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
-def _mark_refresh_dead(refresh_token: str) -> None:
-    global _dead_refresh_sha256
-    _dead_refresh_sha256 = _sha256(refresh_token)
-
-
-def _refresh_chain_dead(bundle: dict) -> bool:
-    refresh_token = bundle.get("refreshToken")
-    return bool(
-        _dead_refresh_sha256 and refresh_token and _sha256(refresh_token) == _dead_refresh_sha256
-    )
-
-
 def _refresh_upstream(bundle: dict) -> dict:
     """Exchange the refresh token upstream. Caller must hold _REFRESH_LOCK."""
     refresh_token = bundle.get("refreshToken")
@@ -377,8 +353,7 @@ def _refresh_upstream(bundle: dict) -> dict:
     )
     if resp.is_error:
         detail = (resp.text or "").strip().replace("\n", " ")[:300]
-        error = RefreshRejected if resp.status_code in _REJECTED_STATUSES else RuntimeError
-        raise error(f"Claude OAuth refresh failed ({resp.status_code}): {detail}")
+        raise RuntimeError(f"Claude OAuth refresh failed ({resp.status_code}): {detail}")
     payload = resp.json()
     return {
         **bundle,
@@ -421,8 +396,6 @@ def _refresh_serialized(
             refreshed = _refresh_upstream(bundle)
         except Exception as e:  # noqa: BLE001 — record then re-raise for callers
             _record_refresh_outcome(str(e))
-            if isinstance(e, RefreshRejected) and bundle.get("refreshToken"):
-                _mark_refresh_dead(bundle["refreshToken"])
             raise
         # Health stays degraded until the rotated bundle is saved.
         _persist_rotated(raw, consumed, refreshed)
@@ -467,36 +440,24 @@ def get_inference_token(
 ) -> UsageToken:
     """The token the bridge should run inference on (TASK-2768).
 
-    The full login while it can serve inference; otherwise the stored
-    long-lived setup-token, with state ``fallback``. The login can't serve
-    inference when it is missing, expired after a failed refresh, its refresh
-    token was rejected, or a forced recovery handed back the very token the
-    caller just saw rejected. Usage keeps reading :func:`get_access_token`, so
-    the meter still shows Reconnect. Without a stored setup-token this returns
-    exactly what :func:`get_access_token` does.
+    The full login whenever its bearer is current (``ok``) and inference
+    hasn't rejected it; otherwise the stored long-lived setup-token, with
+    state ``fallback``. A refresh failure alone never displaces a working
+    login. The login's bearer counts as rejected only when a forced recovery
+    for that exact bearer hands it back unchanged. Usage keeps reading
+    :func:`get_access_token`, so the meter still shows Reconnect. Without a
+    stored setup-token this returns exactly what :func:`get_access_token` does.
     """
+    global _rejected_access_sha256
     from ..providers.claude_setup_token import setup_token  # noqa: PLC0415 — import cycle
 
-    _, bundle = _load()
-    if bundle and _refresh_chain_dead(bundle):
-        # Don't retry a refresh token the server already refused.
-        fallback = setup_token()
-        if fallback:
-            return UsageToken(fallback, "fallback")
     result = get_access_token(
         force_refresh=force_refresh, rejected_token_sha256=rejected_token_sha256,
     )
-    usable = (
-        result.token is not None
-        and result.state == "ok"
-        and not (rejected_token_sha256 and _sha256(result.token) == rejected_token_sha256)
-    )
-    if usable and force_refresh:
-        # A forced recovery whose refresh was just refused returns the old,
-        # rejected token as "ok"; the dead chain is the tell.
-        _, bundle = _load()
-        usable = not (bundle and _refresh_chain_dead(bundle))
-    if usable:
+    token_sha = hashlib.sha256(result.token.encode()).hexdigest() if result.token else None
+    if rejected_token_sha256 and token_sha == rejected_token_sha256:
+        _rejected_access_sha256 = token_sha
+    if result.state == "ok" and token_sha is not None and token_sha != _rejected_access_sha256:
         return result
     fallback = setup_token()
     if fallback:

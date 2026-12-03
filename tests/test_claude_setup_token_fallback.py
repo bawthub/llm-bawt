@@ -5,7 +5,6 @@ Hermetic: dummy tokens, no credential DB and no upstream calls.
 import hashlib
 import time
 
-import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -40,14 +39,14 @@ def login(monkeypatch):
     monkeypatch.setattr(oauth, "_save", lambda _raw, bundle, **_: state.update(bundle) or True)
     monkeypatch.setattr(oauth, "_record_refresh_outcome", lambda _error: None)
     monkeypatch.setattr(oauth, "_refresh_upstream", refresh)
-    monkeypatch.setattr(oauth, "_dead_refresh_sha256", None)
+    monkeypatch.setattr(oauth, "_rejected_access_sha256", None)
     stored = {"token": SETUP}
     monkeypatch.setattr(claude_setup_token, "setup_token", lambda: stored["token"])
     return state, calls, outcome, stored
 
 
-def rejected(bundle):
-    raise oauth.RefreshRejected("Claude OAuth refresh failed (400): invalid_grant")
+def refused(bundle):
+    raise RuntimeError("Claude OAuth refresh failed (400): invalid_grant")
 
 
 def test_healthy_login_is_used_and_setup_token_ignored(login):
@@ -58,50 +57,70 @@ def test_healthy_login_is_used_and_setup_token_ignored(login):
 def test_missing_login_falls_back(login):
     state, *_ = login
     state.clear()
-    assert (oauth.get_inference_token().token, oauth.get_inference_token().state) == (SETUP, "fallback")
+    result = oauth.get_inference_token()
+    assert (result.token, result.state) == (SETUP, "fallback")
 
 
 def test_expired_login_with_failing_refresh_falls_back_but_usage_stays_stale(login):
     state, _calls, outcome, _ = login
     state["expiresAt"] = 1
-
-    def outage(bundle):
-        raise RuntimeError("Claude OAuth refresh failed (503): upstream down")
-
-    outcome["refresh"] = outage
+    outcome["refresh"] = refused
     result = oauth.get_inference_token()
     assert (result.token, result.state) == (SETUP, "fallback")
     usage = oauth.get_access_token()
     assert (usage.token, usage.state) == ("login-a", "stale")
 
 
-def test_revoked_login_falls_back_after_one_rejected_refresh(login):
+def test_refused_refresh_alone_keeps_a_working_login(login):
+    """Review blocker: a proactive invalid_grant with time left on the bearer."""
+    state, _calls, outcome, _ = login
+    outcome["refresh"] = refused
+    state["expiresAt"] = int(time.time() * 1000) + 15 * 60 * 1000  # inside the proactive window
+    with pytest.raises(RuntimeError):
+        oauth._refresh_serialized(buffer_ms=oauth._PROACTIVE_BUFFER_MS)
+    assert oauth.get_inference_token().token == "login-a"
+    # The setup-token itself is rejected: recovery must hand back the working login.
+    recovered = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest(SETUP))
+    assert (recovered.token, recovered.state) == ("login-a", "ok")
+
+
+def test_revoked_login_falls_back_after_its_bearer_is_rejected(login):
     _state, calls, outcome, _ = login
-    outcome["refresh"] = rejected
+    outcome["refresh"] = refused
     # Revoked but not yet expired: the login still looks fine until a 401.
     assert oauth.get_inference_token().token == "login-a"
     recovered = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest("login-a"))
     assert (recovered.token, recovered.state) == (SETUP, "fallback")
     assert calls == ["refresh-a"]
-    # The dead refresh token isn't retried; later requests go straight to the fallback.
+    # Later requests go straight to the fallback; no refresh retry per request.
     for _ in range(3):
         assert oauth.get_inference_token().token == SETUP
-        assert oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest(SETUP)).token == SETUP
     assert calls == ["refresh-a"]
 
 
-def test_legacy_force_without_digest_also_falls_back_on_rejected_refresh(login):
+def test_rejected_fallback_with_rejected_login_has_nothing_new(login):
     _state, _calls, outcome, _ = login
-    outcome["refresh"] = rejected
-    assert oauth.get_inference_token(force_refresh=True).token == SETUP
+    outcome["refresh"] = refused
+    oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest("login-a"))
+    again = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest(SETUP))
+    assert again.token == SETUP  # same bearer: the gateway keeps the real 401
+
+
+def test_refresh_without_new_refresh_token_serves_the_new_bearer(login):
+    """Review: a successful exchange that keeps the same refresh token."""
+    _state, _calls, outcome, _ = login
+    outcome["refresh"] = lambda bundle: {**bundle, "accessToken": "login-b"}
+    result = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest("login-a"))
+    assert (result.token, result.state) == ("login-b", "ok")
+    assert oauth.get_inference_token().token == "login-b"
 
 
 def test_reconnect_switches_back_to_the_login(login):
     state, _calls, outcome, _ = login
-    outcome["refresh"] = rejected
+    outcome["refresh"] = refused
     oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest("login-a"))
     assert oauth.get_inference_token().token == SETUP
-    # Reconnect stores a fresh bundle with a new refresh token.
+    # Reconnect stores a fresh bundle.
     state.update(accessToken="login-new", refreshToken="refresh-new", expiresAt=hour_from_now())
     result = oauth.get_inference_token()
     assert (result.token, result.state) == ("login-new", "ok")
@@ -110,7 +129,9 @@ def test_reconnect_switches_back_to_the_login(login):
 def test_without_setup_token_behavior_is_unchanged(login):
     state, _calls, outcome, stored = login
     stored["token"] = None
-    outcome["refresh"] = rejected
+    outcome["refresh"] = refused
+    recovered = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest("login-a"))
+    assert (recovered.token, recovered.state) == ("login-a", "ok")
     state["expiresAt"] = 1
     result = oauth.get_inference_token()
     assert (result.token, result.state) == ("login-a", "stale")
@@ -118,26 +139,18 @@ def test_without_setup_token_behavior_is_unchanged(login):
     assert oauth.get_inference_token().state == "missing"
 
 
-@pytest.mark.parametrize("status,error", [(400, oauth.RefreshRejected), (401, oauth.RefreshRejected),
-                                          (403, oauth.RefreshRejected), (429, RuntimeError), (503, RuntimeError)])
-def test_only_refusals_mark_the_refresh_token_dead(monkeypatch, status, error):
-    monkeypatch.setattr(oauth.httpx, "post", lambda *_a, **_k: httpx.Response(status, text="nope"))
-    with pytest.raises(RuntimeError) as raised:
-        oauth._refresh_upstream({"refreshToken": "refresh-a", "scopes": []})
-    assert type(raised.value) is error
-
-
-def test_broker_route_serves_the_fallback(login, monkeypatch):
+def test_broker_route_serves_the_fallback_uncached(login, monkeypatch):
     monkeypatch.setenv("BRIDGE_GATE_DEFAULT_ENFORCED", "0")  # route test, gate opted out (TASK-2369)
     monkeypatch.delenv("BRIDGE_CLAUDE_TOKEN_SECRET", raising=False)
-    state, *_ = login
+    state, _calls, outcome, _ = login
     state["expiresAt"] = 1
-    login[2]["refresh"] = rejected
+    outcome["refresh"] = refused
     app = FastAPI()
     app.include_router(router)
     with TestClient(app) as client:
-        body = client.get("/v1/providers/claude/token").json()
-    assert body == {"access_token": SETUP, "expires_at": None, "state": "fallback"}
+        resp = client.get("/v1/providers/claude/token")
+    assert resp.json() == {"access_token": SETUP, "expires_at": None, "state": "fallback"}
+    assert resp.headers["cache-control"] == "no-store"
 
 
 def test_setup_token_probe_rejects_a_non_setup_token():
