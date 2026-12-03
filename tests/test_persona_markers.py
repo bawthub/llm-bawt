@@ -138,3 +138,11 @@ def test_marker_detection_and_visibility():
     assert not is_visible_message({"role": "system", "author_entity_type": None})
     assert not is_visible_message({"role": "summary"})
     assert is_visible_message({"role": "user"})
+
+
+def test_outbound_marker_copy_is_not_the_operator_turn():
+    from llm_bawt.core.base import is_operator_turn
+
+    assert is_operator_turn(Message(role="user", content="hi"))
+    assert not is_operator_turn(Message(role="user", content=MARKER.content))
+    assert not is_operator_turn(Message(role="assistant", content="hi"))

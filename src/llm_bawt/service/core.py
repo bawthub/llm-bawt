@@ -13,7 +13,7 @@ from ..shared.rich_safe import escape
 
 from ..clients import LLMClient, GrokClient
 from ..clients.openai_client import OpenAIClient
-from ..core.base import BaseLLMBawt, has_mcp_discovery, mcp_tool_kwargs
+from ..core.base import BaseLLMBawt, is_operator_turn, has_mcp_discovery, mcp_tool_kwargs
 from ..utils.config import Config, has_database_credentials
 from ..utils.history import Message
 from ..tools import query_with_tools
@@ -726,7 +726,7 @@ class ServiceLLMBawt(BaseLLMBawt):
         # ``attachments`` kwarg above is what gets persisted.
         if user_attachments:
             for i in range(len(messages) - 1, -1, -1):
-                if messages[i].role == "user":
+                if is_operator_turn(messages[i]):
                     image_parts = []
                     for att in user_attachments:
                         mime = att.get("mimeType", "image/png")
