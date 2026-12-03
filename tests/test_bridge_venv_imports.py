@@ -164,10 +164,14 @@ def _imports(src: Path, module: str) -> list[tuple[str, int, bool, bool]]:
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]
     found: list[tuple[str, int, bool, bool]] = []
 
-    def visit(node: ast.AST, parents: list[ast.AST], optional: bool = False) -> None:
+    def visit(node: ast.AST, deferred: bool = False, optional: bool = False) -> None:
+        # Imports are statements: never descend into expressions (TASK-2699:
+        # the old per-child parent-chain copy made this test ~1 s alone).
         guarded = {id(stmt) for body in _optional_bodies(node) for stmt in body}
+        inner = deferred or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         for child in ast.iter_child_nodes(node):
-            chain = [*parents, node]
+            if isinstance(child, ast.expr):
+                continue
             child_optional = optional or id(child) in guarded
             names: list[str] = []
             if isinstance(child, ast.ImportFrom):
@@ -180,11 +184,10 @@ def _imports(src: Path, module: str) -> list[tuple[str, int, bool, bool]]:
                 names = [base, *(f"{base}.{a.name}" for a in child.names)]
             elif isinstance(child, ast.Import):
                 names = [a.name for a in child.names]
-            deferred = any(isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef)) for p in chain)
-            found.extend((n, child.lineno, deferred, child_optional) for n in names)
-            visit(child, chain, child_optional)
+            found.extend((n, child.lineno, inner, child_optional) for n in names)
+            visit(child, inner, child_optional)
 
-    visit(ast.parse(path.read_text(encoding="utf-8")), [])
+    visit(ast.parse(path.read_text(encoding="utf-8")))
     return found
 
 
@@ -213,10 +216,34 @@ def _startup_violations(src: Path, roots: list[str], allowed: set[str], owners) 
     return sorted(set(bad))
 
 
+def _packages_distributions(md) -> dict[str, list[str]]:
+    """``packages_distributions()`` without stat-ing every installed file.
+
+    The stdlib version checks each RECORD entry exists (~1 s here); reading
+    ``top_level.txt`` or the RECORD names is enough to map a module to its
+    distribution."""
+    owners: dict[str, list[str]] = {}
+    for dist in md.distributions():
+        name = dist.metadata["Name"]
+        if not name:
+            continue
+        tops = (dist.read_text("top_level.txt") or "").split()
+        if not tops:
+            for line in (dist.read_text("RECORD") or "").splitlines():
+                first = line.split(",", 1)[0].split("/", 1)[0]
+                if first.endswith(".py"):
+                    first = first[:-3]
+                if first and not first.endswith((".dist-info", ".data")) and first.isidentifier():
+                    tops.append(first)
+        for top in set(tops):
+            owners.setdefault(top, []).append(name)
+    return owners
+
+
 def test_bridge_startup_imports_stay_in_lean_venv() -> None:
     import importlib.metadata as md
 
-    bad = _startup_violations(ROOT / "src", ENTRYPOINTS, _allowed_dists(), md.packages_distributions())
+    bad = _startup_violations(ROOT / "src", ENTRYPOINTS, _allowed_dists(), _packages_distributions(md))
     assert not bad, "bridge startup needs modules outside the agent-bridge venv:\n" + "\n".join(bad)
 
 
