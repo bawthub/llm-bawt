@@ -452,7 +452,9 @@ def _fetch_broker_token(
         return None, None
 
 
-def _get_fresh_oauth_token(*, force_refresh: bool = False) -> str | None:
+def _get_fresh_oauth_token(
+    *, force_refresh: bool = False, rejected_token_sha256: str | None = None,
+) -> str | None:
     """Return the app-owned Claude token without ever refreshing locally.
 
     Every call consults the broker because the app's proactive OAuth rotation
@@ -463,7 +465,9 @@ def _get_fresh_oauth_token(*, force_refresh: bool = False) -> str | None:
     stale_candidate: str | None = None
 
     # 1. Broker endpoint — the app owns the refresh chain (DB row is truth).
-    token, _expires_at = _fetch_broker_token(force=force_refresh)
+    token, _expires_at = _fetch_broker_token(
+        force=force_refresh, rejected_token_sha256=rejected_token_sha256,
+    )
     if token:
         return token
 

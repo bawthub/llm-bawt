@@ -98,14 +98,26 @@ def test_revoked_login_falls_back_after_its_bearer_is_rejected(login):
     assert calls == ["refresh-a"]
 
 
-def test_direct_retry_without_digest_falls_back_on_refused_refresh(login):
-    """Review round 2: the proxy-disabled SDK retry sends force with no digest."""
+def test_digestless_force_falls_back_once_without_recording(login):
+    """Review rounds 2-3: an older caller's force names no bearer."""
     _state, calls, outcome, _ = login
     outcome["refresh"] = refused
     recovered = oauth.get_inference_token(force_refresh=True)
     assert (recovered.token, recovered.state) == (SETUP, "fallback")
     assert calls == ["refresh-a"]
-    assert oauth.get_inference_token().token == SETUP
+    # The guess isn't recorded: unrelated callers keep the login.
+    assert oauth.get_inference_token().token == "login-a"
+
+
+def test_late_retry_for_superseded_bearer_gets_the_newer_login(login):
+    """Review round 3: A rejected after rotation to B; the retry names A."""
+    state, calls, outcome, _ = login
+    state.update(accessToken="login-b", refreshToken="refresh-b")
+    outcome["refresh"] = refused
+    retry = oauth.get_inference_token(force_refresh=True, rejected_token_sha256=digest("login-a"))
+    assert (retry.token, retry.state) == ("login-b", "ok")
+    assert calls == []
+    assert oauth.get_inference_token().token == "login-b"
 
 
 def test_direct_retry_without_digest_uses_a_refreshed_bearer(login):

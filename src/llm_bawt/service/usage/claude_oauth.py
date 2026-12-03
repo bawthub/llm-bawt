@@ -454,20 +454,25 @@ def get_inference_token(
     def digest(token: str | None) -> str | None:
         return hashlib.sha256(token.encode()).hexdigest() if token else None
 
-    rejected = rejected_token_sha256
-    if force_refresh and rejected is None:
-        # A legacy forced recovery (the direct SDK retry) names no bearer. It
-        # always refreshes, so the bearer the login held just before it is the
-        # one inference rejected; only an unchanged bearer afterwards counts.
+    guessed = None
+    if force_refresh and rejected_token_sha256 is None:
+        # An older caller's forced recovery names no bearer. It always
+        # refreshes; if the login comes back unchanged, answer this one call
+        # with the fallback, but record nothing: the guess may be a newer
+        # bearer inference never rejected.
         _, before = _load()
-        rejected = digest((before or {}).get("accessToken"))
+        guessed = digest((before or {}).get("accessToken"))
     result = get_access_token(
         force_refresh=force_refresh, rejected_token_sha256=rejected_token_sha256,
     )
     token_sha = digest(result.token)
-    if force_refresh and rejected and token_sha == rejected:
+    if force_refresh and rejected_token_sha256 and token_sha == rejected_token_sha256:
         _rejected_access_sha256 = token_sha
-    if result.state == "ok" and token_sha is not None and token_sha != _rejected_access_sha256:
+    if (
+        result.state == "ok"
+        and token_sha is not None
+        and token_sha not in (_rejected_access_sha256, guessed)
+    ):
         return result
     fallback = setup_token()
     if fallback:

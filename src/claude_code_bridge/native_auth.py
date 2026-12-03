@@ -20,6 +20,7 @@ that disagrees with the model's proxy routing, is an error.
 
 from __future__ import annotations
 
+import hashlib
 from abc import ABC, abstractmethod
 from typing import Callable, ClassVar
 
@@ -69,6 +70,16 @@ class NativeAuthRoute(ABC):
     def _cleared() -> dict[str, str]:
         return {key: "" for key in AUTH_ENV_KEYS}
 
+    # The Claude bearer this turn's previous attempt ran on. A forced retry
+    # names it by digest so the broker judges that bearer, not whatever the
+    # login holds by now (TASK-2768). One route instance serves one turn.
+    _last_oauth_token: str | None = None
+
+    def _rejected_digest(self, force_refresh: bool) -> str | None:
+        if not (force_refresh and self._last_oauth_token):
+            return None
+        return hashlib.sha256(self._last_oauth_token.encode()).hexdigest()
+
 
 class LegacyNativeRoute(NativeAuthRoute):
     """A command with no ``access_path`` using broker or legacy-file credentials."""
@@ -81,9 +92,13 @@ class LegacyNativeRoute(NativeAuthRoute):
         # The SDK overlays this on the parent env: suppress a retired setup
         # token even when neither the broker nor a legacy file provides one.
         env: dict[str, str] = {"CLAUDE_CODE_OAUTH_TOKEN": ""}
-        fresh_token = _get_fresh_oauth_token(force_refresh=force_refresh)
+        fresh_token = _get_fresh_oauth_token(
+            force_refresh=force_refresh,
+            rejected_token_sha256=self._rejected_digest(force_refresh),
+        )
         if fresh_token:
             env["CLAUDE_CODE_OAUTH_TOKEN"] = fresh_token
+            self._last_oauth_token = fresh_token
         if gateway_base_url:
             env["ANTHROPIC_BASE_URL"] = gateway_base_url
         return env
@@ -99,13 +114,16 @@ class AnthropicOAuthRoute(NativeAuthRoute):
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         # Broker only: the legacy credentials-file and env-token fallbacks may
         # belong to a different account than the connected subscription.
-        token, _expires_at = _fetch_broker_token(force=force_refresh)
+        token, _expires_at = _fetch_broker_token(
+            force=force_refresh, rejected_token_sha256=self._rejected_digest(force_refresh),
+        )
         if not token:
             raise NativeCredentialUnavailable(
                 "endpoint is anthropic-oauth but no Claude subscription is "
                 "connected (the app's Claude token broker returned nothing); "
                 "connect Claude in Settings → Providers"
             )
+        self._last_oauth_token = token
         env = self._cleared()
         env["CLAUDE_CODE_OAUTH_TOKEN"] = token
         env["ANTHROPIC_BASE_URL"] = gateway_base_url or ANTHROPIC_API_BASE_URL

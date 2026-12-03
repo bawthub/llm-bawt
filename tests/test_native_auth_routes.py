@@ -62,11 +62,11 @@ class Sources:
             raise self.api_key
         return self.api_key
 
-    def _fetch_oauth(self, *, force=False):
+    def _fetch_oauth(self, *, force=False, rejected_token_sha256=None):
         self.calls.append(("oauth", force))
         return (self.oauth, 1.0) if self.oauth else (None, None)
 
-    def _legacy(self, *, force_refresh=False):
+    def _legacy(self, *, force_refresh=False, rejected_token_sha256=None):
         self.calls.append(("legacy", force_refresh))
         return "credentials-file-token"
 
