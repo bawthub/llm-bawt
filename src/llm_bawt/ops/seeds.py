@@ -983,7 +983,10 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
 # still enforce it).
 _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
     "llm-bawt": {"gate": [{"name": "test-offline", "targets": ["test-offline"], "postgres": "private-socket",
-                           "memory_mb": 12288, "cpus": 4}]},
+                           "memory_mb": 12288, "cpus": 4}],
+                 # Only the caller's tests: args.tests become NODES for make test-focused.
+                 "focused": [{"name": "test-focused", "targets": ["test-focused"], "postgres": "private-socket",
+                              "tests_var": "NODES", "memory_mb": 8192, "cpus": 4}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-pre-commit"], "memory_mb": 8192},
         {"name": "tenant-migrations", "postgres": True, "memory_mb": 8192,
@@ -991,7 +994,10 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
         {"name": "frontend-node-tests", "memory_mb": 10240,
          "targets": ["ci-frontend-typecheck", "ci-frontend-node-tests"]},
         {"name": "backend-unit-tests", "targets": ["ci-backend-unit"]},
-    ]},
+    ],
+        # Only the caller's tests (frontend node tests and/or Python tests).
+        "focused": [{"name": "focused", "targets": ["ci-focused"], "postgres": True, "tests_var": "TESTS",
+                     "memory_mb": 8192}]},
 }
 
 # Dependencies are prepared once per lockfile content into a shared read-only
@@ -1047,6 +1053,9 @@ def _test_run_seed(repo: str) -> dict[str, Any]:
         "args_schema_json": _schema({
             "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
             "suite": {"type": "string", "enum": sorted(suites)},
+            "tests": {"type": "array", "minItems": 1, "maxItems": 100,
+                      "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,255}$"},
+                      "description": "Focused suite only: repo-relative test files or pytest node IDs"},
         }, required=["commit", "suite"]),
         "args_defaults_json": _defaults({"suite": "gate"}),
         "timeout_seconds": 3600,

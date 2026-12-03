@@ -753,3 +753,40 @@ def test_disk_scratch_is_a_named_env_on_a_job_volume():
     for bad in ("lower", "PATH", "1X", 3):
         with pytest.raises(ValueError):
             test_run.validate_job({**job, "disk_scratch_env": bad})
+
+
+FOCUSED = [{"name": "focused", "targets": ["ci-focused"], "tests_var": "TESTS"}]
+
+
+@pytest.mark.parametrize("tests", [
+    None, [], ["a b"], ["../x.py"], ["x/../../y"], ["-k"], ["x[1]"], ["$(rm)"], ["t.py"] * 101,
+])
+def test_focused_suite_requires_safe_tests(tests):
+    args = {"commit": SHA, "suite": "focused"} | ({} if tests is None else {"tests": tests})
+    with pytest.raises(ValueError):
+        test_run.validate_args(_spec(suites={"focused": FOCUSED}), args)
+
+
+def test_full_suite_refuses_tests():
+    with pytest.raises(ValueError):
+        test_run.validate_args(_spec(), {"commit": SHA, "suite": "gate", "tests": ["t.py"]})
+
+
+def test_focused_tests_reach_make_as_one_variable_and_key_the_receipt():
+    tests = ["tests/test_x.py::test_y", "frontend/src/a.test.ts"]
+    spec = _spec(suites={"focused": FOCUSED})
+    assert test_run.validate_args(spec, {"commit": SHA, "suite": "focused", "tests": tests})
+    body = test_run.suite_body(spec, FOCUSED[0], "j", "n", None, SHA, tests=tests)
+    script = body["Entrypoint"][-2]
+    assert "'TESTS=tests/test_x.py::test_y frontend/src/a.test.ts'" in script
+    assert body["Cmd"] == [SHA, "ci-focused"]
+    full = test_run.receipt_key("sample", SHA, "focused")
+    assert test_run.receipt_key("sample", SHA, "focused", tests) not in {full, test_run.receipt_key(
+        "sample", SHA, "focused", tests[:1])}
+
+
+def test_seeded_focused_suites_validate():
+    for seed in seeds._TEST_RUN_SEEDS:
+        spec = test_run.validate_spec(json.loads(seed["command_script"]) | {"source_path": "/srv/x"})
+        assert test_run.focused(spec["suites"]["focused"])
+        assert "tests" in json.loads(seed["args_schema_json"])["properties"]
