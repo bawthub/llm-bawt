@@ -151,6 +151,31 @@ def _turn_responses(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
     }
 
 
+def _hidden_trigger_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]]:
+    """(bot_id, trigger id) pairs whose user message was hidden (ignored). Never raises.
+
+    History omits forgotten rows; the chat's turn-log backfill uses this flag so
+    it does not resurrect them as sender-less rows.
+    """
+    pairs = {(t.bot_id, t.trigger_message_id) for t in turns
+             if getattr(t, "bot_id", None) and getattr(t, "trigger_message_id", None)}
+    if store.engine is None or not pairs:
+        return set()
+    from sqlalchemy import text
+
+    try:
+        with store.engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT bot_id, id FROM forgotten_messages "
+                     "WHERE bot_id = ANY(:bots) AND id = ANY(:ids)"),
+                {"bots": sorted({b for b, _ in pairs}), "ids": sorted({i for _, i in pairs})},
+            ).all()
+    except Exception:
+        log.warning("Hidden trigger lookup unavailable", exc_info=True)
+        return set()
+    return {(r[0], r[1]) for r in rows} & pairs
+
+
 def _turn_workers(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
     """TASK-2169: persisted worker lifecycle for turns, keyed by turn id. Never raises."""
     turn_ids = [t.id for t in turns if getattr(t, "id", None)]
@@ -453,6 +478,7 @@ def list_turn_logs(
     except Exception:
         log.warning("Active turn durable sessions unavailable", exc_info=True)
         active_sessions = {}  # unknown session is fail-closed at submit, not idle
+    hidden_triggers = _hidden_trigger_ids(store, rows)
     items = []
     for row in rows:
         tool_call_count = live_tool_counts.get(row.id, 0)
@@ -481,6 +507,7 @@ def list_turn_logs(
                 agent_session_key=getattr(row, "agent_session_key", None),
                 agent_request_id=getattr(row, "agent_request_id", None),
                 trigger_message_id=getattr(row, "trigger_message_id", None),
+                trigger_hidden=(row.bot_id, getattr(row, "trigger_message_id", None)) in hidden_triggers,
                 session_id=active_sessions.get(row.id),
                 assistant_message_id=getattr(row, "assistant_message_id", None),
                 token_usage=_parse_token_usage(getattr(row, "token_usage_json", None)),
