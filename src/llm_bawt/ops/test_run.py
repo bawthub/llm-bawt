@@ -51,12 +51,17 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _IMAGE = re.compile(r"[a-z0-9][a-z0-9._/:-]{0,254}(@sha256:[0-9a-f]{64})?")
 _SPEC_KEYS = frozenset({"action", "repo", "source_path", "toolchain_image", "suites"})
-_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env"})
+_JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env", "tests_var"})
+#: A focused run's test selectors: repo-relative paths or pytest node IDs.
+#: No spaces, quotes, globs or brackets (Make passes them through a shell).
+_TEST_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,255}")
+MAX_TESTS = 100
 #: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
 #: tests that need real filesystem features such as reflinks.
 DISK_SCRATCH = "/scratch"
 _ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _ARG_KEYS = frozenset({"commit", "suite"})
+_OPTIONAL_ARG_KEYS = frozenset({"tests"})
 _DEPS_KEYS = frozenset({"lockfiles", "build", "setup", "make_vars"})
 _MAKE_VAR = re.compile(r"[A-Z][A-Z0-9_]{0,63}=[^\x00\n]{0,512}")
 #: Shared dependency volumes carry this label, never the per-job one, so a
@@ -93,7 +98,15 @@ def validate_job(job: object) -> dict:
     if scratch_env is not None and not (isinstance(scratch_env, str) and _ENV_NAME.fullmatch(scratch_env)
                                         and scratch_env not in {e.split("=", 1)[0] for e in _ENV}):
         raise ValueError("test_run job disk_scratch_env must be an uppercase environment variable name")
+    tests_var = job.get("tests_var")
+    if tests_var is not None and not (isinstance(tests_var, str) and _ENV_NAME.fullmatch(tests_var)):
+        raise ValueError("test_run job tests_var must be an uppercase Make variable name")
     return job
+
+
+def focused(jobs: list) -> bool:
+    """A focused suite's jobs take the caller's test selectors in a Make variable."""
+    return any(job.get("tests_var") for job in jobs)
 
 
 def validate_deps(deps: object) -> dict:
@@ -150,18 +163,31 @@ def validate_spec(spec: object) -> dict:
 
 
 def validate_args(spec: dict, args: object) -> dict:
-    if not isinstance(args, dict) or set(args) != _ARG_KEYS:
-        raise ValueError("test_run takes exactly commit and suite")
+    if not isinstance(args, dict) or not _ARG_KEYS <= set(args) <= _ARG_KEYS | _OPTIONAL_ARG_KEYS:
+        raise ValueError("test_run takes commit and suite (optional tests)")
     if not isinstance(args["commit"], str) or not _SHA.fullmatch(args["commit"]):
         raise ValueError("test_run commit must be a full 40-character lowercase SHA")
     if args["suite"] not in spec["suites"]:
         raise ValueError(f"test_run suite must be one of {sorted(spec['suites'])}")
+    tests = args.get("tests")
+    if focused(spec["suites"][args["suite"]]):
+        if (not isinstance(tests, list) or not 1 <= len(tests) <= MAX_TESTS
+                or not all(isinstance(t, str) and _TEST_PATH.fullmatch(t) and ".." not in t.split("/")
+                           for t in tests)):
+            raise ValueError(f"test_run suite {args['suite']} needs tests: 1..{MAX_TESTS} repo-relative "
+                             "test paths or node IDs")
+    elif tests is not None:
+        raise ValueError(f"test_run suite {args['suite']} runs whole; tests applies only to a focused suite")
     return args
 
 
-def receipt_key(repo: str, commit: str, suite: str) -> str:
-    """Reuse identity: a PASSED run for this key never needs to run again."""
-    return f"{repo}:{commit}:{suite}"
+def receipt_key(repo: str, commit: str, suite: str, tests: list | None = None) -> str:
+    """Reuse identity: a PASSED run for this key never needs to run again. A
+    focused run's key names its selectors, so it never stands in for a full one."""
+    key = f"{repo}:{commit}:{suite}"
+    if tests:
+        key += ":" + hashlib.sha256("\n".join(tests).encode()).hexdigest()[:16]
+    return key
 
 
 def names(job_id: str) -> dict:
@@ -309,7 +335,7 @@ DONE_MARKER = "@@llm-bawt-test-run-complete@@"
 
 
 def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: str | None, commit: str = "",
-               *, pg_binding: dict | None = None, socket_volume: str | None = None,
+               *, tests: list | None = None, pg_binding: dict | None = None, socket_volume: str | None = None,
                deps_volume: str | None = None, scratch_volume: str | None = None) -> dict:
     """One CI job in its own in-memory checkout, so parallel jobs never share
     files and a run writes nothing to the Docker host's disk. Dependencies
@@ -332,6 +358,8 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     deps = spec.get("deps") or {}
     setup = f"({deps['setup']}); " if deps_volume and deps.get("setup") else ""
     make_vars = " ".join(quote_sh(v) for v in deps.get("make_vars", [])) if deps_volume else ""
+    if job.get("tests_var") and tests:
+        make_vars = (make_vars + " " + quote_sh(f"{job['tests_var']}={' '.join(tests)}")).strip()
     script = ("set -eu; commit=$1; shift; mkdir -p /work/home /work/cache; "
               + checkout_script("/work/src").replace('"$1"', '"$commit"') +
               "cd /work/src; " + write_binding + setup +
@@ -760,7 +788,8 @@ def _release_unit(api, ledger, unit: str, cids: list) -> None:
     ledger.release(unit)
 
 
-def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger, deps_vol=None) -> dict:
+def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger, deps_vol=None,
+             tests=None) -> dict:
     started = time.monotonic()
     url = None
     memory, cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
@@ -798,7 +827,7 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             host = api.request("GET", f"/containers/{quote(pg, safe='')}/json")["Name"].lstrip("/")
             url = f"postgresql://test:{password}@{host}:{PG_PORT}/test"
         cid = _create(api, f"{n['volume']}-job-{job['name']}",
-                      suite_body(spec, job, job_id, n["network"], url, commit,
+                      suite_body(spec, job, job_id, n["network"], url, commit, tests=tests,
                                  pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol,
                                  scratch_volume=scratch_volume),
                       created)
@@ -863,7 +892,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
             raise ValueError("test_run reuse record is malformed")
         receipt["test_run"] = {"repo": spec["repo"], "commit": commit, "suite": suite,
-                               "key": receipt_key(spec["repo"], commit, suite), "verdict": "PASSED",
+                               "key": receipt_key(spec["repo"], commit, suite, args.get("tests")), "verdict": "PASSED",
                                "reused_from_job": reuse["job_id"], "jobs": []}
         return (f"{spec['repo']} {commit[:12]} {suite}: PASSED (reused job {reuse['job_id']}, "
                 f"finished {reuse.get('finished_at')})\n{reuse.get('summary', '')}").rstrip()
@@ -877,8 +906,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     created: list = []
     volumes: list = []
     network_made = None
-    result = {"repo": spec["repo"], "commit": commit, "suite": suite,
-              "key": receipt_key(spec["repo"], commit, suite), "jobs": []}
+    result = {"repo": spec["repo"], "commit": commit, "suite": suite, **({"tests": args["tests"]} if args.get("tests") else {}),
+              "key": receipt_key(spec["repo"], commit, suite, args.get("tests")), "jobs": []}
     receipt["test_run"] = result
     try:
         reaped = reap_abandoned(raw_api, job_id)
@@ -920,7 +949,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         def one(job):
             try:
                 entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit,
-                                                ledger, deps_vol)
+                                                ledger, deps_vol, args.get("tests"))
             except Exception as exc:  # recorded; the job counts as not passed
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
