@@ -93,7 +93,11 @@ def append_persona_markers(conn, *, bot_id: str, before_id: int | None,
     that cannot be written is logged and never blocks the persona change.
     Returns the number of conversations marked.
     """
-    savepoint = conn.begin_nested()
+    try:
+        savepoint = conn.begin_nested()
+    except Exception:
+        logger.exception("Persona marker for %s was not written; the persona change stands", bot_id)
+        return 0
     try:
         before, after = _persona(conn, before_id), _persona(conn, after_id)
         content = render_marker(after, bot_id, template_for) if before != after else None

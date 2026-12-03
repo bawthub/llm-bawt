@@ -41,7 +41,7 @@ BOT, USER_ID = "private_fixture", "user_a"
 # ---------------------------------------------------------------- author model
 
 def test_system_reference_is_allowlisted():
-    assert set(SYSTEM_AUTHORS) == {MCP_ID, HARNESS_ID, SETUP_ID}
+    assert set(SYSTEM_AUTHORS) == {MCP_ID, HARNESS_ID, SETUP_ID, "persona-change"}
     assert AuthorReference.system(MCP_ID).to_dict() == {
         "entity_type": "system", "entity_id": MCP_ID, "status": "canonical"}
     with pytest.raises(ValueError):

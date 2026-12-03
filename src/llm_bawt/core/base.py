@@ -23,7 +23,7 @@ from ..shared.rich_safe import escape
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
-from ..persona_markers import is_persona_marker
+from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..utils.history import HistoryManager, Message, _is_tool_result_system, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
@@ -46,6 +46,12 @@ console = Console()
 _SLASH_COMMAND_RE = re.compile(r"^\s*/[a-zA-Z][\w-]*\b")
 
 
+
+
+def _is_operator_turn(message) -> bool:
+    """A real user turn on the outbound list, not a persona-switch marker's
+    user-role copy (TASK-2733): per-turn stamps belong on the operator's message."""
+    return message.role == "user" and not str(message.content or "").startswith(PERSONA_MARKER_PREFIX)
 
 
 def has_mcp_discovery(bot) -> bool:
@@ -576,7 +582,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # as the response-style directive below).
         if context_prefix:
             for i in range(len(messages) - 1, -1, -1):
-                if messages[i].role == "user":
+                if _is_operator_turn(messages[i]):
                     messages[i] = Message(
                         role="user",
                         content=f"{context_prefix}\n\n{messages[i].content or ''}",
@@ -590,7 +596,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # stored history/memory.
         if response_style:
             for i in range(len(messages) - 1, -1, -1):
-                if messages[i].role == "user":
+                if _is_operator_turn(messages[i]):
                     original = messages[i].content or ""
                     messages[i] = Message(
                         role="user",
@@ -605,7 +611,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         gap_note = self._turn_context_block()
         if gap_note:
             for i in range(len(messages) - 1, -1, -1):
-                if messages[i].role == "user":
+                if _is_operator_turn(messages[i]):
                     messages[i] = Message(
                         role="user",
                         content=f"[Context for this turn, not from the user]\n{gap_note}\n\n---\n\n{messages[i].content or ''}",
