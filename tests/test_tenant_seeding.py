@@ -18,7 +18,7 @@ from llm_bawt.seeding.data import (
     ModelSeed,
 )
 from llm_bawt.seeding.engine import TenantSeeder
-from tests.private_policy import requires_private_policy
+from tests.host_only import host_only
 
 
 # ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ def test_standard_paths_include_openai_platform_responses_route():
     assert path.auth_mechanism == "api-key"
 
 
-@requires_private_policy
+@host_only
 def test_first_agent_prompt_seed_is_generic():
     """No owner name, no personal traits — it's a tenant starter, not Operator's bot."""
     from pathlib import Path

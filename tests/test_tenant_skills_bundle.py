@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from scripts.general_use_contract import load_policy
-from tests.private_policy import requires_private_policy
+from tests.host_only import host_only
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "tenant-skills"
@@ -51,7 +51,7 @@ def test_bundle_ships_product_skills_and_no_private_ones():
     assert not PRIVATE & skills
 
 
-@requires_private_policy
+@host_only
 def test_bundle_has_no_private_references():
     policy = load_policy(ROOT)
     private_values = (*policy["operator_identities"], *policy["personal_domains"])

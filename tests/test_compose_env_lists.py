@@ -27,6 +27,7 @@ import pytest
 import yaml
 
 from llm_bawt.env_import import SPECS
+from tests.host_only import host_only
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -151,6 +152,7 @@ def test_optional_oauth_compose_entries_are_app_only_and_repeat_a_fixed_assignme
     assert _FALLBACK in _services(ROOT / "docker-compose.yml")["app"]["environment"]
 
 
+@host_only
 def test_compose_resolves_optional_oauth_names_without_nulls(tmp_path):
     """Exercise the native Compose output consumed by the named app renderer."""
     env = {"PATH": os.defpath + os.pathsep + os.environ.get("PATH", ""),

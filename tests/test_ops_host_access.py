@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from llm_bawt.ops import host_access as ha
 from llm_bawt.ops import host_key as hk
+from tests.host_only import host_only
 
 FP = hk.fingerprint(base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"a" * 32).decode())
 HOSTKEY = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"h" * 32).decode()
@@ -158,6 +159,7 @@ def test_tenant_seeds_name_the_bridge_and_adopt_untouched_rows(monkeypatch):
     assert updates == []
 
 
+@host_only
 def test_bridge_ssh_identity(tmp_path, monkeypatch):
     import shutil
 
