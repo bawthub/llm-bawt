@@ -84,6 +84,7 @@ def _build_history_search_response(
             id=msg.get("id"),
             role=msg.get("role", ""),
             content=msg.get("content", ""),
+            session_id=msg.get("session_id") or None,
             timestamp=msg.get("timestamp", 0.0),
             attachments=attachments_by_id.get(str(msg.get("id") or ""), []),
             reasoning=reasoning_by_id.get(str(msg.get("id") or "")),

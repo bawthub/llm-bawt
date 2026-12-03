@@ -69,6 +69,9 @@ class HistoryMessage(BaseModel):
     id: str | None = None
     role: str
     content: str
+    # TASK-2749: the conversation (session) this row is stored in. The chat
+    # draws a divider wherever adjacent rows differ. None when unknown.
+    session_id: str | None = None
     timestamp: float
     attachments: list[dict] = []
     # TASK-301: persisted model reasoning ("thinking"), hydrated by the
