@@ -22,6 +22,7 @@ from .base import (
     ProviderAdapter,
 )
 from .claude import ClaudeAdapter
+from .claude_setup_token import ClaudeSetupTokenAdapter
 from .codex import CodexAdapter
 from .chatgpt_app import ChatGPTAppAdapter
 from .github import GitHubAdapter
@@ -54,6 +55,8 @@ HEALTH_PROBE_FAILED_DETAIL = "Health check failed; see service logs"
 _ADAPTER_CLASSES: dict[str, type[ProviderAdapter]] = {
     GitHubAdapter.id: GitHubAdapter,
     ClaudeAdapter.id: ClaudeAdapter,
+    # TASK-2768: inference-only fallback for the Claude login (broker reads it).
+    ClaudeSetupTokenAdapter.id: ClaudeSetupTokenAdapter,
     CodexAdapter.id: CodexAdapter,
     ChatGPTAppAdapter.id: ChatGPTAppAdapter,
     OpenRouterAdapter.id: OpenRouterAdapter,

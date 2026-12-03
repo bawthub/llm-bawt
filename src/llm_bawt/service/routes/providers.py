@@ -416,12 +416,14 @@ async def claude_access_token(
     chain — readers never refresh. Same trust model as git credentials: internal
     network plus the ``X-Bridge-Token`` broker gate (``bridge_gate``).
     """
-    from ..usage.claude_oauth import get_access_token  # noqa: PLC0415
+    from ..usage.claude_oauth import get_inference_token  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
+    # Inference only: falls back to the long-lived setup-token when the full
+    # login can't serve inference (TASK-2768); usage still reads the login.
     result = await run_in_threadpool(
-        get_access_token, force_refresh=force, rejected_token_sha256=rejected_token_sha256,
+        get_inference_token, force_refresh=force, rejected_token_sha256=rejected_token_sha256,
     )
     if result.token is None:
         raise HTTPException(status_code=503, detail="no Claude credential installed")

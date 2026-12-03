@@ -157,7 +157,13 @@ class ClaudeAdapter(ClaudeSubAdapter):
         last_ok = status.get("last_refresh_at")
         err = status.get("last_refresh_error")
         if status.get("expired"):
-            detail = "Access token expired — claude-code bots and usage are down."
+            from .claude_setup_token import setup_token  # noqa: PLC0415
+
+            detail = (
+                "Access token expired — bots run on the long-lived token; usage needs Reconnect."
+                if setup_token()
+                else "Access token expired — claude-code bots and usage are down."
+            )
             if err:
                 detail += f" Last refresh error: {err}"
             return health_block(
