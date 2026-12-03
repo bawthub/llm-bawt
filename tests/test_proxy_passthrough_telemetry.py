@@ -274,3 +274,31 @@ def test_route_completion_uses_same_final_snapshot_without_content_logging(monke
     assert "cache_create=10" in completion[0] and 'serving_provider="Example"' in completion[0]
     assert "upstream_ttfb_ms=na" not in completion[0] and "first_output_ms=na" not in completion[0]
     assert "private output" not in caplog.text and "private prompt" not in caplog.text
+
+
+@pytest.mark.parametrize("bad", [None, "0.1", -1, float("nan"), True])
+def test_openrouter_usage_cost_is_captured_and_invalid_ignored(bad):
+    # TASK-2751: OpenRouter's /messages stream reports billed USD in usage.cost.
+    tap = PassthroughTelemetry(context())
+    assert tap.reported_cost_usd is None
+    tap.feed(frame("message_delta", usage={"output_tokens": 14, "cost": 0.00001548}), 5)
+    assert tap.reported_cost_usd == 0.00001548
+    tap.feed(frame("message_delta", usage={"cost": bad}), 6)
+    assert tap.reported_cost_usd == 0.00001548
+
+
+def test_provider_reported_cost_sums_per_turn_and_overrides_session_cost():
+    from claude_code_bridge.event_ops import ClaudeEventMixin
+    from claude_code_bridge.send_usage import ClaudeUsageMixin
+
+    class Bridge(ClaudeEventMixin, ClaudeUsageMixin):
+        pass
+
+    b = Bridge.__new__(Bridge)
+    b._proxy_request_sessions = {"r1": "s"}
+    for c in (0.25, 0.5):
+        b.publish_proxy_status("r1", {"state": "provider_cost", "cost_usd": c})
+    b.publish_proxy_status("gone", {"state": "provider_cost", "cost_usd": 9})
+    out = b._apply_provider_reported_cost("r1", {"total_cost_usd": 33.0, "input_tokens": 1})
+    assert out == {"total_cost_usd": 0.75, "cost_source": "provider_reported", "input_tokens": 1}
+    assert b._apply_provider_reported_cost("other", {"total_cost_usd": 1.0}) == {"total_cost_usd": 1.0}

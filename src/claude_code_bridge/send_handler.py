@@ -816,6 +816,9 @@ class ClaudeSendMixin(
                                     latest_stream_usage=live_usage.stream_usage,
                                     cost_baseline_usd=cost_baseline_usd,
                                 )
+                                interrupted_usage = self._apply_provider_reported_cost(
+                                    request_id, interrupted_usage,
+                                )
                                 if cancel_event is not None and cancel_event.is_set():
                                     aborted = True
                                     break
@@ -1131,6 +1134,7 @@ class ClaudeSendMixin(
                 self._discard_changed_file_request(request_id)
                 self._proxy_request_sessions.pop(request_id, None)
                 getattr(self, "_proxy_tool_errors", {}).pop(request_id, None)
+                getattr(self, "_proxy_reported_costs", {}).pop(request_id, None)
                 getattr(self, "_proxy_egress_seq", {}).pop(request_id, None)
                 self._turn_phase_trackers.pop(request_id, None)
                 self._trigger_message_ids.pop(request_id, None)

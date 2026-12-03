@@ -7,6 +7,7 @@ previous counts. This tap never yields, rewrites, retries or logs stream content
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from .request_context import ProxyRequestContext
@@ -86,6 +87,7 @@ class PassthroughTelemetry(SSEObserver):
         self.context = context
         self.usage: dict[str, int] = {}
         self.serving_provider: str | None = None
+        self.reported_cost_usd: float | None = None
         self.first_byte_ms: float | None = None
         self.first_output_ms: float | None = None
 
@@ -115,6 +117,12 @@ class PassthroughTelemetry(SSEObserver):
                     value = usage.get(field)
                     if type(value) is int and value >= 0:
                         self.usage[field] = value
+                # TASK-2751: OpenRouter reports the billed USD cost of this
+                # request in usage.cost (cumulative snapshot, like the counts).
+                cost = usage.get("cost")
+                if (type(cost) in (int, float) and math.isfinite(cost)
+                        and cost >= 0):
+                    self.reported_cost_usd = float(cost)
             # Only an explicit upstream metadata field identifies the serving
             # provider. Never substitute the adapter/routing provider or model.
             provider = event.get("provider") or message.get("provider")

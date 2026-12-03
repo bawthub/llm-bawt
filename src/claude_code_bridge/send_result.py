@@ -62,6 +62,9 @@ class ClaudeResultMixin:
             latest_stream_usage=latest_stream_usage,
             cost_baseline_usd=cost_baseline_usd,
         )
+        token_usage_payload = self._apply_provider_reported_cost(
+            request_id, token_usage_payload,
+        )
         if compact_status == "success":
             cm = await asyncio.to_thread(
                 _read_latest_compact_metadata, turn_session_id

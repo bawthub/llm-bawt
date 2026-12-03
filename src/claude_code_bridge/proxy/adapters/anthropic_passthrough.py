@@ -255,6 +255,13 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
                 # Also retain observed usage on early disconnect/upstream error;
                 # counts are only what was supplied, not an estimate of billing.
                 self._log_usage(telemetry, upstream_model)
+                if telemetry.reported_cost_usd is not None and context is not None:
+                    # TASK-2751: one report per upstream request; the bridge
+                    # sums them into the turn. Best-effort, never raises.
+                    context.report_status({
+                        "state": "provider_cost",
+                        "cost_usd": telemetry.reported_cost_usd,
+                    })
 
     def _supports_deferral(self, upstream_model: str) -> bool:
         """Hook so adapters can decide per-model (OpenRouter overrides)."""

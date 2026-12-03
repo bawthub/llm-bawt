@@ -244,6 +244,12 @@ class ClaudeEventMixin(ToolImageMixin):
                 "Dropping proxy status for inactive request_id=%s", request_id
             )
             return
+        if status.get("state") == "provider_cost":
+            # TASK-2751: provider-reported USD per upstream request, summed
+            # per turn and applied to the result's total_cost_usd.
+            costs = self.__dict__.setdefault("_proxy_reported_costs", {})
+            costs[request_id] = costs.get(request_id, 0.0) + float(status["cost_usd"])
+            return
         cause = status.get("terminal_tool_error")
         if isinstance(cause, str) and cause:
             if not hasattr(self, "_proxy_tool_errors"):
