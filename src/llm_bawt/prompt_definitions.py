@@ -40,6 +40,8 @@ from .chat_prompt_defaults import (
     TTS_OUTPUT_INSTRUCTIONS,
     CONVERSATION_GAP_NOTE,
     CONVERSATION_OPENER,
+    PERSONA_CHANGE_MARKER,
+    PERSONA_OFF_MARKER,
 )
 from .prompt_default_loaders import (
     load_agents_docs,
@@ -282,6 +284,33 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "Chat bots only. Added to the system prompt when the previous "
                 "message is older than the conversation_gap_hours setting. {gap} "
                 "is the real time apart, e.g. '6 days'. Empty body disables it."
+            ),
+        },
+    ),
+    "chat.persona_change_marker": PromptDefinition(
+        key="chat.persona_change_marker",
+        title="Persona Change Marker",
+        category="chat",
+        required_vars=("persona", "persona_prompt"),
+        loader=lambda: PERSONA_CHANGE_MARKER,
+        metadata={
+            "notes": (
+                "Added once to the open conversation when a bot's persona is "
+                "switched on or changed, so it sits after the history it overrides. "
+                "{persona} is the persona's title, {persona_prompt} its text."
+            ),
+        },
+    ),
+    "chat.persona_off_marker": PromptDefinition(
+        key="chat.persona_off_marker",
+        title="Persona Off Marker",
+        category="chat",
+        required_vars=(),
+        loader=lambda: PERSONA_OFF_MARKER,
+        metadata={
+            "notes": (
+                "Added once to the open conversation when a bot's persona is "
+                "turned off."
             ),
         },
     ),

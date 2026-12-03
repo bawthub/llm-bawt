@@ -489,6 +489,12 @@ class BotProfileStore:
             profile_changes.record_change(
                 session.connection(), slug, before, profile_changes.snapshot(session.connection(), row),
                 payload, default_by=API_ASSIGNER)
+            if previous is not None and before.get("prompt_override_id") != row.prompt_override_id:
+                # TASK-2733: one marker at the switch point of each open chat.
+                from .persona_markers import append_persona_markers
+                append_persona_markers(
+                    session.connection(), bot_id=slug,
+                    before_id=before.get("prompt_override_id"), after_id=row.prompt_override_id)
             if previous is None or previous_searchable != row.include_in_global_search:
                 from .bot_policy_events import policy_changed
                 policy_changed(session.connection())

@@ -27,7 +27,9 @@ def load_history_page(
         if engine is None:
             return None
         table = partition_name(MESSAGES_PARENT, bot_id)
-        scope = ["m.role NOT IN ('system', 'summary')"]
+        from ...message_authorship import visible_message_sql
+
+        scope = [visible_message_sql("m")]
         if session_id:
             scope.append("m.session_id = :session_id")
         else:

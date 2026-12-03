@@ -23,10 +23,15 @@ AuthorStatus = Literal["canonical", "legacy", "unknown"]
 # inputs keep ``normalize_author`` (user|bot only). The value is the
 # presentation label.
 SETUP_ORIENTATION_AUTHOR_ID = "setup-orientation"
+# TASK-2733: the one role='system' row a persona switch appends to an open
+# conversation. Unlike other system rows it is chat content: shown as a divider
+# and sent to the model at its place in the history.
+PERSONA_CHANGE_AUTHOR_ID = "persona-change"
 SYSTEM_AUTHORS: Mapping[str, str] = MappingProxyType({
     "approval-continuation:mcp": "Tool result",
     "approval-continuation:harness": "Approval result",
     SETUP_ORIENTATION_AUTHOR_ID: "BawtHub setup",
+    PERSONA_CHANGE_AUTHOR_ID: "Persona change",
 })
 
 
@@ -43,6 +48,31 @@ def not_setup_orientation_sql(alias: str) -> str:
     """
     return (f"({alias}.author_entity_type IS DISTINCT FROM 'system' OR "
             f"{alias}.author_entity_id IS DISTINCT FROM '{SETUP_ORIENTATION_AUTHOR_ID}')")
+
+
+def visible_message_sql(alias: str) -> str:
+    """Rows the chat shows: user/assistant turns plus persona-change markers.
+
+    ``alias`` is a trusted query-local identifier, never request input.
+    """
+    return (f"({alias}.role NOT IN ('system', 'summary') OR ({alias}.role = 'system' "
+            f"AND {alias}.author_entity_type = 'system' "
+            f"AND {alias}.author_entity_id = '{PERSONA_CHANGE_AUTHOR_ID}'))")
+
+
+def is_visible_message(message: Mapping[str, Any]) -> bool:
+    """Python twin of :func:`visible_message_sql` for already-loaded rows."""
+    role = message.get("role")
+    if role == "summary":
+        return False
+    if role != "system":
+        return True
+    author = message.get("author")
+    if isinstance(author, Mapping):
+        entity_type, entity_id = author.get("entity_type"), author.get("entity_id")
+    else:
+        entity_type, entity_id = message.get("author_entity_type"), message.get("author_entity_id")
+    return entity_type == "system" and entity_id == PERSONA_CHANGE_AUTHOR_ID
 
 
 @dataclass(frozen=True)

@@ -406,7 +406,9 @@ def _load_sorted_visible_messages(
         messages = client.get_messages(since_seconds=None, session_id=session_id)
     else:
         messages = client.get_messages(since_seconds=None)
-    visible = [m for m in messages if m.get("role") not in ("system", "summary")]
+    from ...message_authorship import is_visible_message
+
+    visible = [m for m in messages if is_visible_message(m)]
     if user_id:
         # Match the timeline/around owner rule without changing the legacy
         # unscoped history contract. Do not infer ownership from message author.
@@ -486,7 +488,9 @@ def _load_window_via_sql(
         "m.id, m.role, m.content, m.timestamp, m.session_id, "
         "m.author_entity_type, m.author_entity_id"
     )
-    scope = "m.role NOT IN ('system', 'summary')"
+    from ...message_authorship import visible_message_sql
+
+    scope = visible_message_sql("m")
     if session_id:
         scope += " AND m.session_id = :session_id"
     if user_id:

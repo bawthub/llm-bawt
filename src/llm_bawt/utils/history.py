@@ -14,6 +14,7 @@ from rich.rule import Rule
 from .config import Config
 from .token_estimate import estimate_message_tokens, estimate_tokens  # noqa: F401  (estimate_tokens re-exported)
 from ..setting_definitions import HISTORY_SCOPES, setting_default
+from ..persona_markers import is_persona_marker
 
 if TYPE_CHECKING:
     from ..memory.postgresql import PostgreSQLShortTermManager as ShortTermMemoryManager
@@ -609,7 +610,9 @@ class HistoryManager:
         raw_stream = []  # chronological user/assistant (+ inline tool-evidence)
 
         for msg in self.messages:
-            if _is_tool_result_system(msg):
+            # TASK-2733: a persona-switch marker is conversation, not persona:
+            # it keeps its place in the raw stream like tool evidence.
+            if _is_tool_result_system(msg) or is_persona_marker(msg):
                 if charge_system:
                     raw_stream.append(msg)
             elif msg.role == "system":
@@ -883,6 +886,13 @@ class HistoryManager:
             if role == "summary":
                 if include_summaries:
                     payload.summary_messages.append(msg)
+                continue
+            if is_persona_marker(msg):
+                # TASK-2733: stays in chronological order with the conversation
+                # so it follows the history it overrides. Chat only: an agent
+                # seed carries no system rows.
+                if delivery != "seed" and (include_history or is_current_turn):
+                    payload.regular_messages.append(msg)
                 continue
             if role == "system":
                 if _is_tool_result_system(msg):

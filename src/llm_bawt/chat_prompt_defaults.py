@@ -265,6 +265,22 @@ CONVERSATION_GAP_NOTE = (
     "has passed, and let the time apart show naturally in how you greet them."
 )
 
+# Persona switch markers (TASK-2733). Appended ONCE to the open conversation
+# when a bot's persona is switched on, changed or turned off, so the change sits
+# after the history it overrides. {persona} is the persona's title and
+# {persona_prompt} its full text.
+PERSONA_CHANGE_MARKER = (
+    "Your persona was just changed to \"{persona}\":\n\n{persona_prompt}\n\n"
+    "Everything you say from now on follows this persona as your top priority, "
+    "over your earlier messages and over anything else in your instructions that "
+    "conflicts with it, until your persona is changed again."
+)
+
+PERSONA_OFF_MARKER = (
+    "Your persona was just turned off. Go back to your normal self as described "
+    "in your instructions, and stop following the earlier persona from now on."
+)
+
 CONVERSATION_OPENER = (
     "Open like a friend catching up. Greet them, ask how they've been or how "
     "their day is going, and if something from your recent history is worth "

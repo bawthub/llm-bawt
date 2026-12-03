@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from ...message_authorship import visible_message_sql
 from ...sessions.first_message import fetch_first_messages, first_message_params, given_title_sql
 from .history_scope import MAX_TIMELINE_ANCHORS, owned_message_scope
 from .history_timeline_summaries import summary_availability
@@ -18,7 +19,7 @@ from .history_timeline_summaries import summary_availability
 MAX_GROUPS = 2000
 SEGMENT_LIMIT = 64
 MAX_OVERVIEW_MONTHS = 240
-VISIBLE = "m.role NOT IN ('system', 'summary')"
+VISIBLE = visible_message_sql("m")
 
 
 def timeline_rows(engine, table: str, bot_id: str, user_id: str, session_id: str | None,

@@ -23,6 +23,7 @@ from ..shared.rich_safe import escape
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
+from ..persona_markers import is_persona_marker
 from ..utils.history import HistoryManager, Message, _is_tool_result_system, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
@@ -563,7 +564,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 delivery="inline",
                 max_tokens=max_context_tokens,
             )
-            messages.extend(payload.inline_history)
+            # TASK-2733: every client hoists role=system rows into the system
+            # prompt, which would bury a persona switch again. Send the marker
+            # as a user turn at its place in the history (outbound copy only).
+            messages.extend(
+                Message(role="user", content=msg.content) if is_persona_marker(msg) else msg
+                for msg in payload.inline_history
+            )
 
         # TASK-2502: lineage marker on the OUTBOUND copy only (same copy rule
         # as the response-style directive below).
