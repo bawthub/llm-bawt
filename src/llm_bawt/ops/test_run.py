@@ -211,7 +211,7 @@ def export_body(spec: dict, commit: str, job_id: str) -> dict:
     script = "set -eu; mkdir -p /work/home; " + checkout_script("/work/src") + locks + "git rev-parse 'HEAD^{tree}'"
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "export"],
             "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
-            "AttachStdout": True, "AttachStderr": True, "Tty": True,
+            "AttachStdout": True, "AttachStderr": True, "Tty": False,
             "Labels": _labels(job_id, "export"),
             "HostConfig": _host(memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, mounts=[_repo_mount(spec)],
                                 network="none", work=True)}
@@ -246,7 +246,7 @@ def deps_body(spec: dict, commit: str, volume: str, job_id: str) -> dict:
     host = _host(memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, mounts=mounts, network="bridge")
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "deps"],
             "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
-            "AttachStdout": True, "AttachStderr": True, "Tty": True,
+            "AttachStdout": True, "AttachStderr": True, "Tty": False,
             "Labels": {**_labels(job_id, "deps"), DEPS_LABEL: spec["repo"]},
             "HostConfig": host}
 
@@ -334,7 +334,7 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     return {"Image": spec["toolchain_image"],
             "Entrypoint": ["/usr/bin/env", "-i", *env, "/bin/sh", "-c", script, "suite"],
             "Cmd": [commit, *job["targets"]], "Env": [], "WorkingDir": "/",
-            "AttachStdout": True, "AttachStderr": True, "Tty": True,
+            "AttachStdout": True, "AttachStderr": True, "Tty": False,
             "Labels": _labels(job_id, f"job-{job['name']}"),
             "HostConfig": _host(memory_mb=job.get("memory_mb", 6144), cpus=job.get("cpus", 4),
                                 mounts=mounts, network=network, work=True)}
@@ -350,13 +350,24 @@ def _run_attached(api, cid: str) -> tuple[int, str]:
     """Start and follow one container to exit, keeping only the output tail.
 
     The stream has no idle timeout: test steps can be silent for minutes, and
-    the worker's own job deadline bounds the whole run."""
+    the worker's own job deadline bounds the whole run.
+
+    Containers run without a TTY, as in CI: with one, scripts that open
+    ``/dev/tty`` (an installer menu) wait forever for an answer. So the stream
+    is Docker's multiplexed form, 8-byte frame headers ahead of each payload,
+    and stdout and stderr frames are kept in arrival order."""
     stream = api.attach_stream(cid, idle_timeout=None)
-    tail = b""
+    tail, pending = b"", b""
     try:
         api.request("POST", f"/containers/{quote(cid, safe='')}/start")
         while chunk := stream.read(65536):
-            tail = (tail + chunk)[-OUTPUT_TAIL:]
+            pending += chunk
+            while len(pending) >= 8:
+                size = int.from_bytes(pending[4:8], "big")
+                if len(pending) < 8 + size:
+                    break
+                tail = (tail + pending[8:8 + size])[-OUTPUT_TAIL:]
+                pending = pending[8 + size:]
     finally:
         stream.close()
     status = api.request("POST", f"/containers/{quote(cid, safe='')}/wait").get("StatusCode")

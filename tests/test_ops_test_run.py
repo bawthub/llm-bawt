@@ -73,9 +73,17 @@ def test_export_is_an_isolated_git_checkout_of_exactly_the_commit():
     assert "/work" in suite["HostConfig"]["Tmpfs"]  # the checkout lives in memory
 
 
+def _frames(data):
+    """Docker's non-TTY attach form: one stdout frame per line, then the bytes
+    split at odd offsets so headers and payloads straddle reads."""
+    framed = b"".join(b"\x01\x00\x00\x00" + len(line).to_bytes(4, "big") + line
+                      for line in data.splitlines(keepends=True))
+    return [framed[i:i + 5] for i in range(0, len(framed), 5)]
+
+
 class FakeStream:
     def __init__(self, data):
-        self.chunks = [data]
+        self.chunks = _frames(data)
 
     def read(self, _limit):
         return self.chunks.pop(0) if self.chunks else b""
@@ -709,3 +717,28 @@ def test_seed_deps_recipes_are_valid():
         spec = json.loads(seed["command_script"])
         test_run.validate_spec(spec)
         assert spec["deps"]["lockfiles"]
+
+
+def test_suite_containers_have_no_tty():
+    # With a TTY, scripts that open /dev/tty (the installer menu) block forever.
+    body = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"]}, "job1", "none", None, SHA)
+    assert body["Tty"] is False
+    assert test_run.export_body(_spec(), SHA, "job1")["Tty"] is False
+
+
+def test_run_attached_demuxes_stdout_and_stderr_in_order():
+    raw = (b"\x01\x00\x00\x00\x00\x00\x00\x03ok\n" + b"\x02\x00\x00\x00\x00\x00\x00\x05warn\n"
+           + b"\x01\x00\x00\x00" + len(DONE + b"\n").to_bytes(4, "big") + DONE + b"\n")
+
+    class API:
+        def attach_stream(self, cid, idle_timeout=...):
+            s = FakeStream(b"")
+            s.chunks = [raw[i:i + 3] for i in range(0, len(raw), 3)]
+            return s
+
+        def request(self, method, path, body=None):
+            return {"StatusCode": 0}
+
+    status, out = test_run._run_attached(API(), "c1")
+    assert out == "ok\nwarn\n" + test_run.DONE_MARKER + "\n"
+    assert test_run.completed(status, out)
