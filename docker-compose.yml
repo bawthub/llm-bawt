@@ -132,22 +132,25 @@ services:
       # TASK-636: CODEX_AUTH_PATH removed — the app reads the codex bundle
       # from the encrypted DB store (provider_connection:openai_chatgpt).
       # -- From .env (TASK-1476) --
-      # Database (bootstrap).
+      # Database (bootstrap). TASK-2765: the secrets come from the root-only
+      # volume, so plain `docker compose` would render them empty and the app
+      # would crash-loop (or mint a new root key). `:?` refuses to render
+      # instead; fresh tenants without the volume still pass them via .env.
       - POSTGRES_HOST
       - POSTGRES_PORT
       - POSTGRES_USER
-      - POSTGRES_PASSWORD
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?run docker compose through scripts/compose-secrets or an ops action}
       - POSTGRES_DATABASE
       - LLM_BAWT_POSTGRES_HOST
       - LLM_BAWT_POSTGRES_PORT
       - LLM_BAWT_POSTGRES_USER
-      - LLM_BAWT_POSTGRES_PASSWORD
+      - LLM_BAWT_POSTGRES_PASSWORD=${LLM_BAWT_POSTGRES_PASSWORD:?run docker compose through scripts/compose-secrets or an ops action}
       - LLM_BAWT_POSTGRES_DATABASE
       # TASK-2379: libpq sslmode (unset = libpq default "prefer").
       - PGSSLMODE=${PGSSLMODE:-prefer}
       # Root key (TASK-2386): injected at creation from the root-only secrets
       # volume (ops compose_secrets or scripts/compose-secrets); never in .env.
-      - LLM_BAWT_SECRET_KEY
+      - LLM_BAWT_SECRET_KEY=${LLM_BAWT_SECRET_KEY:?run docker compose through scripts/compose-secrets or an ops action}
       # Config (utils/config.py, env_prefix LLM_BAWT_) and runtime settings.
       - LLM_BAWT_DEFAULT_USER
       - LLM_BAWT_DEFAULT_BOT
@@ -516,12 +519,12 @@ services:
       - POSTGRES_HOST
       - POSTGRES_PORT
       - POSTGRES_USER
-      - POSTGRES_PASSWORD
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?run docker compose through scripts/compose-secrets or an ops action}
       - POSTGRES_DATABASE
       - LLM_BAWT_POSTGRES_HOST
       - LLM_BAWT_POSTGRES_PORT
       - LLM_BAWT_POSTGRES_USER
-      - LLM_BAWT_POSTGRES_PASSWORD
+      - LLM_BAWT_POSTGRES_PASSWORD=${LLM_BAWT_POSTGRES_PASSWORD:?run docker compose through scripts/compose-secrets or an ops action}
       - LLM_BAWT_POSTGRES_DATABASE
       # TASK-2379: libpq sslmode (unset = libpq default "prefer").
       - PGSSLMODE=${PGSSLMODE:-prefer}

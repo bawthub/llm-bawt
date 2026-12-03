@@ -891,8 +891,11 @@ An operator setting up a new installation must:
    merged Compose config before recreating the reconciler.
 5. With explicit deployment permission, recreate **only** app and the new
    ops-reconciler service. Confirm the declared dependencies are already healthy,
-   then name both services with `docker compose up -d --no-deps app ops-reconciler`
-   (append the deployed Compose overlays before `up`). Without `--no-deps`, an
+   then name both services with
+   `scripts/compose-secrets -- up -d --no-deps --no-build app ops-reconciler`
+   (append the deployed Compose overlays before `up`). Never use plain
+   `docker compose` here: it skips the bootstrap secrets, and the app
+   crash-looped on an empty DB password (TASK-2765). Without `--no-deps`, an
    authorized worker repin also recreated Redis and interrupted the bridges
    (TASK-1831). A restart alone cannot add mounts/environment. A dependency
    change requires separate authorization; never recreate bridges/Redis as an
@@ -1164,8 +1167,8 @@ Activation order:
 1. Rebuild the worker with a verified local base tag or qualified image digest
    (not a bare sha256 image ID) and confirm both labels. The operator approves
    the `LLM_BAWT_OPS_WORKER_IMAGE` repin; after verifying dependencies are healthy,
-   recreate **only** app and ops-reconciler with `docker compose up -d --no-deps
-   app ops-reconciler` (using the deployed Compose overlays). Check that source is
+   recreate **only** app and ops-reconciler with `scripts/compose-secrets --
+   up -d --no-deps --no-build app ops-reconciler`, never plain `docker compose` (using the deployed Compose overlays). Check that source is
    at a clean published HEAD before any bind-mounted service recreation.
 2. Immediately after the repin, PATCH every frontend image row with
    `health_probe {"type":"http_exec","port":3000,"path":"/api/health"}`, and

@@ -72,7 +72,7 @@ Compose configuration to recreate only the target:
 # Substitute IDs recorded and revalidated for this exact run, not stale examples.
 docker tag OLD_IMAGE_ID llm-bawt-agent-bridge:task-1061-rollback
 docker tag VERIFIED_CANDIDATE_IMAGE_ID llm-bawt-agent-bridge:latest
-docker compose up -d --no-deps --no-build --force-recreate claude-code-bridge
+scripts/compose-secrets -- up -d --no-deps --no-build --force-recreate claude-code-bridge
 ```
 
 Both bridges share the image tag, but a running Codex container keeps

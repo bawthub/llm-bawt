@@ -154,7 +154,7 @@ secret-guard: ## Refuse secret values in .env/compose files (names only; TASK-23
 run: ## Stop app + bridges, rebuild dev, tail logs
 	$(DEV_COMPOSE) down --remove-orphans --timeout 5 app claude-code-bridge
 	$(DEV_COMPOSE) up -d app claude-code-bridge
-	docker compose logs -f --tail=50 app claude-code-bridge
+	$(DEV_COMPOSE) logs -f --tail=50 app claude-code-bridge
 
 up: ## Docker compose up (production)
 	@echo "Starting containers (production mode)..."
@@ -167,11 +167,11 @@ docker-dev: ## Docker compose up (dev mode — mounts ./src)
 	@echo "$(GREEN)✓ Dev mode started — src/ mounted live$(NC)"
 
 down: ## Docker compose down
-	docker compose down
+	scripts/compose-secrets -- down
 	@echo "$(GREEN)✓ Containers stopped$(NC)"
 
 restart: ## Restart containers
-	docker compose restart
+	scripts/compose-secrets -- restart
 	@echo "$(GREEN)✓ Containers restarted$(NC)"
 
 restart-app: ## Restart ONLY the app (leaves bridges/agents alive)
@@ -179,21 +179,23 @@ restart-app: ## Restart ONLY the app (leaves bridges/agents alive)
 	@echo "$(GREEN)✓ app restarted (bridges untouched)$(NC)"
 
 rebuild: ## Rebuild and restart containers
-	docker compose down
+	scripts/compose-secrets -- down
 	scripts/compose-secrets -- up -d --build
 	@echo "$(GREEN)✓ Containers rebuilt and started$(NC)"
 
+# TASK-2765: compose refuses to render without the secrets, so even read-only
+# commands go through compose-secrets.
 logs: ## Follow container logs
-	docker compose logs -f --tail=50
+	scripts/compose-secrets -- logs -f --tail=50
 
 docker-status: ## Show container status
-	docker compose ps
+	scripts/compose-secrets -- ps
 
 docker-shell: ## Open bash shell in app container
-	docker compose exec app bash
+	scripts/compose-secrets -- exec app bash
 
 docker-exec: ## Run command in container (make docker-exec CMD="curl -s localhost:8642/health")
-	docker compose exec app $(CMD)
+	scripts/compose-secrets -- exec app $(CMD)
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # LOCAL SERVERS (uv-based — Linux / macOS only)
