@@ -316,7 +316,7 @@ def test_deploy_renders_the_target_compose_service_sealed_at_the_new_ref(tmp_pat
     body = api.render_bodies[0]
     assert body["Image"] == RENDERER and body["Entrypoint"] == [
         "env", "-i", f"PATH={RENDER_PATH}", f"DOCKER_CONFIG={RENDER_DOCKER_CONFIG}",
-        f"BAWTHUB_FRONTEND_IMAGE={REPO}@{DIGEST}", "docker"]
+        "LLM_BAWT_COMPOSE_GUARD=1", f"BAWTHUB_FRONTEND_IMAGE={REPO}@{DIGEST}", "docker"]
     assert body["Cmd"] == ["compose", "-p", "bawthub", "-f", COMPOSE_FILES[0], "-f", COMPOSE_FILES[1],
                            "config", "--format", "json", "frontend-prod"]
     assert api.render_bodies[1]["Cmd"][-3:] == ["config", "--hash", "frontend-prod"]
