@@ -43,7 +43,7 @@ from .send_preflight import SendPreflight
 from .send_result import ClaudeResultMixin
 from .send_stream import ClaudeStreamMixin, background_tasks_enabled
 from .send_stream_events import StreamBlockState
-from .send_usage import ClaudeUsageMixin, LiveUsagePublisher, turn_session_ledger
+from .send_usage import ClaudeUsageMixin, LiveUsagePublisher, apply_provider_reported_cost, turn_session_ledger
 from .response_tracker import ResponseTracker
 from .subagent_usage import SubagentUsage
 from .worker_liveness import WorkerLiveness
@@ -816,8 +816,8 @@ class ClaudeSendMixin(
                                     latest_stream_usage=live_usage.stream_usage,
                                     cost_baseline_usd=cost_baseline_usd,
                                 )
-                                interrupted_usage = self._apply_provider_reported_cost(
-                                    request_id, interrupted_usage,
+                                interrupted_usage = apply_provider_reported_cost(
+                                    self, request_id, interrupted_usage,
                                 )
                                 if cancel_event is not None and cancel_event.is_set():
                                     aborted = True

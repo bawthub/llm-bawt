@@ -11,7 +11,7 @@ from agent_bridge.events import AgentEventKind
 from ._bridge_helpers import _fmt_tokens, _read_latest_compact_metadata
 from .context_breakdown import compact_context_breakdown
 from .reasoning_ledger import record_thinking, resident_reasoning
-from .send_usage import CONTEXT_BREAKDOWN_UNAVAILABLE
+from .send_usage import CONTEXT_BREAKDOWN_UNAVAILABLE, apply_provider_reported_cost
 from .send_errors import retry_exhausted_text
 
 
@@ -62,8 +62,8 @@ class ClaudeResultMixin:
             latest_stream_usage=latest_stream_usage,
             cost_baseline_usd=cost_baseline_usd,
         )
-        token_usage_payload = self._apply_provider_reported_cost(
-            request_id, token_usage_payload,
+        token_usage_payload = apply_provider_reported_cost(
+            self, request_id, token_usage_payload,
         )
         if compact_status == "success":
             cm = await asyncio.to_thread(

@@ -289,9 +289,9 @@ def test_openrouter_usage_cost_is_captured_and_invalid_ignored(bad):
 
 def test_provider_reported_cost_sums_per_turn_and_overrides_session_cost():
     from claude_code_bridge.event_ops import ClaudeEventMixin
-    from claude_code_bridge.send_usage import ClaudeUsageMixin
+    from claude_code_bridge.send_usage import apply_provider_reported_cost
 
-    class Bridge(ClaudeEventMixin, ClaudeUsageMixin):
+    class Bridge(ClaudeEventMixin):
         pass
 
     b = Bridge.__new__(Bridge)
@@ -299,6 +299,6 @@ def test_provider_reported_cost_sums_per_turn_and_overrides_session_cost():
     for c in (0.25, 0.5):
         b.publish_proxy_status("r1", {"state": "provider_cost", "cost_usd": c})
     b.publish_proxy_status("gone", {"state": "provider_cost", "cost_usd": 9})
-    out = b._apply_provider_reported_cost("r1", {"total_cost_usd": 33.0, "input_tokens": 1})
+    out = apply_provider_reported_cost(b, "r1", {"total_cost_usd": 33.0, "input_tokens": 1})
     assert out == {"total_cost_usd": 0.75, "cost_source": "provider_reported", "input_tokens": 1}
-    assert b._apply_provider_reported_cost("other", {"total_cost_usd": 1.0}) == {"total_cost_usd": 1.0}
+    assert apply_provider_reported_cost(b, "other", {"total_cost_usd": 1.0}) == {"total_cost_usd": 1.0}

@@ -301,6 +301,15 @@ class LiveUsagePublisher:
         return seq
 
 
+def apply_provider_reported_cost(owner, request_id: str, payload: dict | None) -> dict | None:
+    """TASK-2751: prefer the upstream's billed cost (e.g. OpenRouter
+    ``usage.cost``) summed over this turn's proxy requests."""
+    cost = getattr(owner, "_proxy_reported_costs", {}).get(request_id)
+    if payload is None or cost is None:
+        return payload
+    return {**payload, "total_cost_usd": cost, "cost_source": "provider_reported"}
+
+
 class ClaudeUsageMixin:
     """Token-usage / context-window extraction for completed and interrupted turns."""
 
@@ -426,16 +435,6 @@ class ClaudeUsageMixin:
                             attempt, (time.monotonic() - started) * 1000)
             return usage
         return None
-
-    def _apply_provider_reported_cost(
-        self, request_id: str, payload: dict | None,
-    ) -> dict | None:
-        """TASK-2751: prefer the upstream's billed cost (e.g. OpenRouter
-        ``usage.cost``) summed over this turn's proxy requests."""
-        cost = getattr(self, "_proxy_reported_costs", {}).get(request_id)
-        if payload is None or cost is None:
-            return payload
-        return {**payload, "total_cost_usd": cost, "cost_source": "provider_reported"}
 
     def _compute_result_usage(
         self,
