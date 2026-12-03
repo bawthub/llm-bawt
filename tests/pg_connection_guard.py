@@ -33,7 +33,10 @@ def private_cluster_socket(socket_dir: Path, data_dir: Path | None, port: str = 
     try:
         yield
     finally:
-        _private_sockets.remove(key)
+        # discard, not remove: a test that swaps the registry (monkeypatch) while
+        # the session fixture sets up must not fail this teardown. In the ops
+        # gate every worker shares one socket path, so this order does happen.
+        _private_sockets.discard(key)
 
 
 def checked_connect(*args, **kwargs):
