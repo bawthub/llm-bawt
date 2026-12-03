@@ -305,7 +305,9 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     files and a run writes nothing to the Docker host's disk. Dependencies
     come read-only from the shared deps volume; make runs with an empty Make
     environment (env -i) apart from the spec's own make_vars."""
-    env = list(_ENV)
+    # The container sees every host CPU, so size parallel workers to its CPU
+    # cap: in-memory scratch shares the memory limit with them.
+    env = [*_ENV, f"LLM_BAWT_TEST_WORKERS={job.get('cpus', 4)}"]
     if database_url:
         # Both names CI uses for its throwaway cluster.
         env += [f"DATABASE_URL={database_url}", f"TENANT_PG_TEST_URL={database_url}"]

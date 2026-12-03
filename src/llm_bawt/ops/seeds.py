@@ -983,7 +983,7 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
 # still enforce it).
 _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
     "llm-bawt": {"gate": [{"name": "test-offline", "targets": ["test-offline"], "postgres": "private-socket",
-                           "memory_mb": 8192, "cpus": 4}]},
+                           "memory_mb": 12288, "cpus": 4}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-pre-commit"], "memory_mb": 8192},
         {"name": "tenant-migrations", "postgres": True, "memory_mb": 8192,
