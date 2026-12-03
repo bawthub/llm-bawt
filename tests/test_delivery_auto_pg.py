@@ -213,3 +213,51 @@ def test_a_possibly_sent_steer_replays_to_the_same_turn(gated):
     claimed = _claim(deliveries, bot)
     assert claimed is not None and claimed.id == auto.id
     assert claimed.status == "STEERING" and claimed.target_turn_id == turn
+
+
+@pytest.mark.integration
+def test_a_first_attempt_refused_before_any_rpc_checks_the_card_again(gated):
+    from llm_bawt.inter_bot_auto_delivery import unclaim
+
+    bot = gated.bot()
+    deliveries, auto = _send(gated, bot, "run not ready yet", task_id="TASK-55")
+    turn = _open(gated.store, bot)
+    _on_card(gated, turn, "TASK-55")
+    claimed = _claim(deliveries, bot)
+    assert claimed.status == "STEERING"
+
+    # The app refused before publishing (run not ready); the turn then moved cards.
+    assert deliveries.requeue(claimed.id, claimed.claim_token, "Active bridge run is not ready",
+                              delay_seconds=0, refund_attempt=True,
+                              metadata_merge=unclaim(claimed.metadata))
+    _on_card(gated, turn, "TASK-56")
+
+    assert _claim(deliveries, bot) is None
+    held = _row(deliveries, auto.id)
+    assert held["status"] == "QUEUED" and held["payload_json"]["prefer_steer"] is False
+    assert held["delivery_mode"] is None and held["target_turn_id"] is None
+
+
+@pytest.mark.integration
+def test_a_refusal_after_an_earlier_attempt_of_that_generation_stays_a_replay(gated):
+    from llm_bawt.inter_bot_auto_delivery import unclaim
+
+    bot = gated.bot()
+    deliveries, auto = _send(gated, bot, "maybe already sent", task_id="TASK-57")
+    turn = _open(gated.store, bot)
+    _on_card(gated, turn, "TASK-57")
+    first = _claim(deliveries, bot)
+    # Attempt 1 timed out (it may have reached the bridge): same generation requeued.
+    assert deliveries.requeue(first.id, first.claim_token, "timeout", delay_seconds=0)
+    second = _claim(deliveries, bot)
+    assert second.status == "STEERING"
+    # Attempt 2 is refused before any RPC; that says nothing about attempt 1.
+    assert unclaim(second.metadata) == {}
+    assert deliveries.requeue(second.id, second.claim_token, "Active bridge run is not ready",
+                              delay_seconds=0, refund_attempt=True,
+                              metadata_merge=unclaim(second.metadata))
+    _on_card(gated, turn, "TASK-58")
+
+    replay = _claim(deliveries, bot)
+    assert replay is not None and replay.id == auto.id
+    assert replay.status == "STEERING" and replay.target_turn_id == turn

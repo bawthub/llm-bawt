@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
+from ..inter_bot_auto_delivery import unclaim
 from ..inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
 from ..inter_bot_delivery_retry import fail_claim_with_restart_retry
 from ..inter_bot_delivery_user import resolve_delivery_user
@@ -673,13 +674,16 @@ class InterBotDeliveryDispatcher:
             # A live system gate refused before any RPC (TASK-1233). Not an
             # attempt, and the steer target is kept: the claim gate holds the
             # row until release, then the same target is steered or, if its
-            # run ended meanwhile, the usual fallback applies.
+            # run ended meanwhile, the usual fallback applies. TASK-2773: a
+            # generation this attempt was first to claim goes back unsent, so
+            # an auto row checks the turn's card again before steering it.
             queued = self.store.requeue(
                 record.id,
                 claim_token,
                 str(refused.detail),
                 delay_seconds=self.TARGET_BUSY_REQUEUE_SECONDS,
                 refund_attempt=True,
+                metadata_merge=unclaim((self.store.get(record.id) or record).metadata),
             )
             if queued:
                 await self._emit(queued)
@@ -740,12 +744,15 @@ class InterBotDeliveryDispatcher:
                 # Turn metadata registration races its first tool/model work.
                 # Waiting for agent_session_key must not consume the bounded
                 # delivery attempt budget or prematurely dead-letter the message.
+                # No RPC was published: hand back a generation this attempt
+                # was first to claim (TASK-2773 same-card check on reclaim).
                 queued = self.store.requeue(
                     record.id,
                     claim_token,
                     error,
                     delay_seconds=1,
                     refund_attempt=True,
+                    metadata_merge=unclaim(current.metadata),
                 )
                 if queued:
                     await self._emit(queued)

@@ -391,3 +391,22 @@ def test_unsent_steer_needs_a_newer_generation_than_the_claim(metadata, unsent):
 
     assert unsent_steer({"delivery_mode": "steer", "metadata_json": metadata}) is unsent
     assert unsent_steer({"delivery_mode": None, "metadata_json": metadata}) is False
+
+
+@pytest.mark.parametrize("row,after", [
+    ({"delivery_mode": None, "metadata_json": {}}, {}),               # first claim
+    ({"delivery_mode": "steer", "metadata_json": {"steer_generation": 1,
+      "steer_claimed_generation": 0}}, {"steer_claimed_generation": 0}),  # unsent generation
+    ({"delivery_mode": "steer", "metadata_json": {"steer_claimed_generation": 0}}, None),  # replay
+    ({"delivery_mode": "steer", "metadata_json": {}}, None),           # legacy: unknown
+])
+def test_unclaim_hands_back_only_a_generation_this_attempt_first_claimed(row, after):
+    from llm_bawt.inter_bot_auto_delivery import claimed_generation, unclaim, unsent_steer
+
+    meta = {**row["metadata_json"], **claimed_generation(row)}
+    merged = unclaim(meta)
+    if after is None:
+        assert merged == {}
+    else:
+        restored = {**meta, **merged}
+        assert unsent_steer({"delivery_mode": "steer", "metadata_json": restored})

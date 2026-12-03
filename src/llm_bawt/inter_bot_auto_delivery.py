@@ -22,7 +22,9 @@ name only matches itself, so an unknown mapping waits.
 A row already pinned to a steer target keeps it only while its current RPC
 generation may have reached the bridge (an ambiguous replay must reuse the
 same target and id). A generation the bridge definitively rejected was never
-sent, so that row is re-checked like a new one (:func:`unsent_steer`).
+sent, so that row is re-checked like a new one (:func:`unsent_steer`). So is
+a first attempt the app refused before publishing any RPC (run not ready, or
+a system gate): the dispatcher hands that generation back (:func:`unclaim`).
 
 The conversion is permanent on purpose: once a message has been held for the
 next turn, a later re-attribution of the running turn does not pull it back
@@ -46,6 +48,7 @@ AUTO_KEY = "steer_same_task"  # the stored payload flag; "held" once converted
 ALIASES_KEY = "task_aliases"  # every name of the row's card, resolved at send
 # Claim metadata: the steer generation last moved to STEERING (possibly sent).
 CLAIMED_GENERATION_KEY = "steer_claimed_generation"
+PRIOR_CLAIM_KEY = "steer_prior_claimed_generation"  # before the current attempt
 
 
 def is_auto(payload: Mapping[str, Any] | None) -> bool:
@@ -80,12 +83,41 @@ def unsent_steer(row: Mapping[str, Any]) -> bool:
 
 
 def claimed_generation(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Metadata merge for a claim that moves the row to STEERING."""
+    """Metadata merge for a claim that moves the row to STEERING.
+
+    Also keeps what was claimed before this attempt (:data:`PRIOR_CLAIM_KEY`)
+    so a refusal before any RPC can hand the generation back
+    (:func:`unclaim`). ``-1`` means never claimed; ``None`` means unknown (a
+    steer row claimed before this field existed), which stays ambiguous.
+    """
+    meta = _metadata(row)
     try:
-        generation = max(0, int(_metadata(row).get("steer_generation") or 0))
+        generation = max(0, int(meta.get("steer_generation") or 0))
     except (TypeError, ValueError):
         generation = 0
-    return {CLAIMED_GENERATION_KEY: generation}
+    if CLAIMED_GENERATION_KEY in meta:
+        prior = meta.get(CLAIMED_GENERATION_KEY)
+    else:
+        prior = None if row.get("delivery_mode") == "steer" else -1
+    return {CLAIMED_GENERATION_KEY: generation, PRIOR_CLAIM_KEY: prior}
+
+
+def unclaim(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Metadata merge for a steer refused before any RPC was published.
+
+    This attempt sent nothing, so the generation returns to what was claimed
+    before it. When an earlier attempt already claimed the same generation
+    (it may have reached the bridge), or that is unknown, nothing changes and
+    the row stays an ambiguous replay.
+    """
+    meta = metadata or {}
+    prior, claimed = meta.get(PRIOR_CLAIM_KEY), meta.get(CLAIMED_GENERATION_KEY)
+    try:
+        if prior is None or claimed is None or int(prior) >= int(claimed):
+            return {}
+    except (TypeError, ValueError):
+        return {}
+    return {CLAIMED_GENERATION_KEY: int(prior)}
 
 
 def card_names(payload: Mapping[str, Any] | None, task_id: Any) -> set[str]:
