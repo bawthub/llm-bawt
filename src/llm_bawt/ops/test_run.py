@@ -168,7 +168,9 @@ def _labels(job_id: str, role: str) -> dict:
 
 
 def _host(*, memory_mb: int, cpus: int, mounts: list, network: str, work: bool = False) -> dict:
-    tmpfs = {"/tmp": "rw,exec,nosuid,nodev,size=2147483648,mode=1777"}
+    # A size cap, not a reservation: pages count against the container's memory
+    # limit only when used. Installer tests need at least 5 GB free under /tmp.
+    tmpfs = {"/tmp": "rw,exec,nosuid,nodev,size=8589934592,mode=1777"}
     if work:
         tmpfs["/work"] = WORK_TMPFS
     return {"NetworkMode": network, "Mounts": mounts, "CapDrop": ["ALL"],
