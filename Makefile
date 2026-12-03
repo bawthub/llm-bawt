@@ -338,6 +338,9 @@ test-profile: ## Report all unit durations including setup/call/teardown
 test-target: ## Safe explicit nodes, e.g. make test-target NODES=tests/test_ops_health.py
 	$(TEST_RUNNER) target $(NODES)
 
+test-focused: ## Explicit nodes in a disposable test container (the llm-bawt.test-run focused suite)
+	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) target $(NODES)
+
 # Gate exactly BASE + patches in a throwaway worktree outside ~/dev (TASK-1137).
 # PATHS=... AUTHOR=<bot> builds the patch from this tree; PATCHES=... applies files in order.
 SNAPSHOT_SUITE := $(if $(SUITE),$(SUITE),$(if $(NODES),target,offline))
