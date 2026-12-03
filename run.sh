@@ -10,9 +10,9 @@ COMPOSE_DEV="docker-compose.dev.yml"
 # COMPOSE_FILE is defined nowhere.
 dev_compose() {
   if [[ -n "${COMPOSE_FILE:-}" ]] || grep -qE '^COMPOSE_FILE=' .env 2>/dev/null; then
-    docker compose "$@"
+    scripts/compose-secrets -- "$@"
   else
-    docker compose -f "$COMPOSE_BASE" -f "$COMPOSE_DEV" "$@"
+    scripts/compose-secrets -- -f "$COMPOSE_BASE" -f "$COMPOSE_DEV" "$@"
   fi
 }
 
@@ -74,7 +74,7 @@ EOF
 case "${1:-help}" in
   up)
     echo "Starting containers (production mode)..."
-    docker compose up -d
+    scripts/compose-secrets -- up -d
     echo "✓ Services started on ports 8001 (MCP) and 8642 (LLM)"
     echo "Run './run.sh logs' to view output"
     ;;
@@ -89,19 +89,19 @@ case "${1:-help}" in
 
   down)
     echo "Stopping containers..."
-    docker compose down
+    scripts/compose-secrets -- down
     echo "✓ Containers stopped and removed"
     ;;
 
   restart)
     echo "Restarting containers..."
-    if docker compose ps | grep -q llm-bawt-app; then
+    if scripts/compose-secrets -- ps | grep -q llm-bawt-app; then
       # Check if dev mode (has source mount)
       if docker inspect llm-bawt-app 2>/dev/null | grep -q "/app/src"; then
         dev_compose restart
         echo "✓ Dev containers restarted"
       else
-        docker compose restart
+        scripts/compose-secrets -- restart
         echo "✓ Production containers restarted"
       fi
     else
@@ -112,20 +112,20 @@ case "${1:-help}" in
 
   rebuild)
     echo "Rebuilding and restarting containers..."
-    docker compose down
-    docker compose up -d --build
+    scripts/compose-secrets -- down
+    scripts/compose-secrets -- up -d --build
     echo "✓ Containers rebuilt and started"
     echo "Run './run.sh logs' to view output"
     ;;
 
   logs)
     echo "Following container logs (Ctrl+C to exit)..."
-    docker compose logs -f --tail=50
+    scripts/compose-secrets -- logs -f --tail=50
     ;;
 
   status|ps)
     echo "Container status:"
-    docker compose ps
+    scripts/compose-secrets -- ps
     echo ""
     echo "To check service health: ./run.sh exec curl -s localhost:8642/health"
     ;;
@@ -137,12 +137,12 @@ case "${1:-help}" in
       echo "Example: ./run.sh exec curl -s localhost:8642/health"
       exit 1
     fi
-    docker compose exec app "$@"
+    scripts/compose-secrets -- exec app "$@"
     ;;
 
   shell|bash)
     echo "Opening shell in container..."
-    docker compose exec app bash
+    scripts/compose-secrets -- exec app bash
     ;;
 
   help|-h|--help)

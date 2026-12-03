@@ -376,7 +376,8 @@ def _home_api(running_source=f"{OPERATOR_HOME}/.codex"):
 
 
 def test_renderer_env_is_clean_with_only_declared_values():
-    fixed = [f"PATH={RENDER_PATH}", f"DOCKER_CONFIG={RENDER_DOCKER_CONFIG}", f"BAWTHUB_FRONTEND_IMAGE={REF}"]
+    fixed = [f"PATH={RENDER_PATH}", f"DOCKER_CONFIG={RENDER_DOCKER_CONFIG}", "LLM_BAWT_COMPOSE_GUARD=1",
+             f"BAWTHUB_FRONTEND_IMAGE={REF}"]
     assert renderer_env(_home_spec()["compose_config"], REF, PROJECT_DIR) == fixed
     assert renderer_env(_home_spec(OPERATOR_HOME)["compose_config"], REF, PROJECT_DIR) == [
         *fixed, f"HOME={OPERATOR_HOME}"]

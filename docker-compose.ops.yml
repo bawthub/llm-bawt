@@ -47,13 +47,12 @@ services:
       POSTGRES_HOST:
       POSTGRES_PORT:
       POSTGRES_USER:
-      # TASK-2765: refuse to render without the secrets (see the app).
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run docker compose through scripts/compose-secrets or an ops action}
+      POSTGRES_PASSWORD:
       POSTGRES_DATABASE:
       LLM_BAWT_POSTGRES_HOST:
       LLM_BAWT_POSTGRES_PORT:
       LLM_BAWT_POSTGRES_USER:
-      LLM_BAWT_POSTGRES_PASSWORD: ${LLM_BAWT_POSTGRES_PASSWORD:?run docker compose through scripts/compose-secrets or an ops action}
+      LLM_BAWT_POSTGRES_PASSWORD:
       LLM_BAWT_POSTGRES_DATABASE:
       PGSSLMODE: ${PGSSLMODE:-prefer}
       LLM_BAWT_DEFAULT_USER:

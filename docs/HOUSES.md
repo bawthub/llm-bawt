@@ -174,7 +174,8 @@ The dev source and optional signed Git/GitHub account-config mount are included
 explicitly: extending the base file does not inherit later dev overlays.
 Do not use a new Compose project: the house must join the existing app/Redis
 network. The frontend network and service-token volume are external references,
-not new copies. Inspect `docker compose config` without publishing credentials.
+not new copies. Inspect `scripts/compose-secrets -- config` without publishing
+credentials; plain `docker compose` refuses to load this project (TASK-2765).
 
 ```sh
 python -m agent_bridge.house_pool compose /private/houses.json \
@@ -187,7 +188,7 @@ python -m agent_bridge.house_pool routes /private/houses.json \
 Review the rendered files; they are JSON, also valid YAML. Use the Compose output
 as a final overlay after the deployment's existing files. Pin `base_image` to
 the running mansion bridge image for builds. Build only `house-h1`; start only
-that service with `up -d --no-deps`, never recreate the mansion to start a house.
+that service with `scripts/compose-secrets -- up -d --no-deps`, never recreate the mansion to start a house.
 `CODEX_MODEL` is intentionally empty: bot/endpoint configuration supplies models.
 Houses do not allocate themselves or write bot profiles/Redis leases. Do not
 route bots into them before the house-reader/fencing change is active.

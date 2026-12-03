@@ -294,7 +294,9 @@ def renderer_env(config: dict, image_ref: str, project_dir: str) -> list[str]:
     if variable and (variable == "PATH" or variable in INTERPOLATION_NAMES
                      or variable.startswith(_CONTROL_PREFIXES)):
         raise ValueError("compose_config.image_variable must not be an execution-control name")
-    return [f"PATH={RENDER_PATH}", f"DOCKER_CONFIG={RENDER_DOCKER_CONFIG}",
+    # TASK-2765: the compose file refuses to load without this non-secret
+    # marker, which only scripts/compose-secrets and this renderer set.
+    return [f"PATH={RENDER_PATH}", f"DOCKER_CONFIG={RENDER_DOCKER_CONFIG}", "LLM_BAWT_COMPOSE_GUARD=1",
             *([f"{variable}={image_ref}"] if variable else []), *declared]
 
 
