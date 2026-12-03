@@ -64,7 +64,10 @@ def test_steer_only_refuses_queueing_and_waiting(overrides):
 
 
 def test_existing_modes_are_not_steer_only():
-    assert not _mode().steer_only and _mode().delivery == STEER_OR_IDLE
+    assert not _mode().steer_only and _mode().delivery == "auto" and _mode().auto
+    assert _mode(force=True).delivery == STEER_OR_IDLE and not _mode(force=True).auto
+    assert _mode(force=True, delivery="auto").auto
+    assert _mode(force=True, queue_if_busy=True).delivery == WHEN_IDLE
     assert not _mode(delivery="when_idle").prefer_steer
     assert _mode(wait_for_reply=True).delivery == WHEN_IDLE
 

@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 from sqlalchemy import text as sa_text
 
 from .agent_context import SessionPolicy
-from .inter_bot_auto_delivery import hold_for_next_turn, is_auto, on_same_card
+from .inter_bot_auto_delivery import (
+    claimed_generation, hold_for_next_turn, is_auto, on_same_card, unsent_steer,
+)
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
 from .inter_bot_delivery_user import resolve_delivery_user
@@ -155,10 +157,11 @@ class DeliveryClaim:
                     if committed:
                         active = state.rows[0]
                 if (busy and active is not None and is_auto(payload)
-                        and head.get("delivery_mode") != "steer"
-                        and not on_same_card(conn, active, head.get("task_id"))):
+                        and (head.get("delivery_mode") != "steer" or unsent_steer(head))
+                        and not on_same_card(conn, active, head.get("task_id"), payload)):
                     # TASK-2773: an auto row steers only a turn on its own card;
-                    # otherwise it waits for that turn to end, for good.
+                    # otherwise it waits for that turn to end, for good. A
+                    # possibly-sent steer generation keeps its pinned target.
                     converted = hold_for_next_turn(conn, head)
                     if converted is None:
                         return None
@@ -363,9 +366,11 @@ class DeliveryClaim:
                     "claim_owner": claim_owner,
                     "target_turn_id": target_turn_id,
                     "delivery_mode": delivery_mode,
-                    "inbox_merge": json.dumps(
-                        {INBOX: claimed_metadata(inbox_run, head)} if inbox_run else {},
-                    ),
+                    "inbox_merge": json.dumps({
+                        **({INBOX: claimed_metadata(inbox_run, head)} if inbox_run else {}),
+                        # TASK-2773: from here this generation may reach the bridge.
+                        **(claimed_generation(head) if status == STEERING else {}),
+                    }),
                 }).mappings().first()
                 DeliveryTransitionEvents.stage(conn, row)
                 if row is not None:

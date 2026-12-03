@@ -371,3 +371,23 @@ def test_await_delivery_surfaces_failed_terminal(monkeypatch) -> None:
         {"delivery_id": "delivery-1", "status": "QUEUED"}, 5.0,
     ))
     assert result["success"] is False and result["error"] == "dead-lettered"
+
+
+def test_a_held_auto_row_still_reports_auto_and_no_longer_steers():
+    from llm_bawt.inter_bot_auto_delivery import AUTO_KEY, is_auto, requested_auto
+
+    held = {AUTO_KEY: "held", "prefer_steer": False}
+    assert requested_auto(held) and not is_auto(held)
+    assert is_auto({AUTO_KEY: True}) and not requested_auto({"prefer_steer": True})
+
+
+@pytest.mark.parametrize("metadata,unsent", [
+    ({"steer_generation": 1, "steer_claimed_generation": 0}, True),
+    ({"steer_generation": 0, "steer_claimed_generation": 0}, False),
+    ({"steer_generation": 1}, False),  # claimed before the field existed: ambiguous
+])
+def test_unsent_steer_needs_a_newer_generation_than_the_claim(metadata, unsent):
+    from llm_bawt.inter_bot_auto_delivery import unsent_steer
+
+    assert unsent_steer({"delivery_mode": "steer", "metadata_json": metadata}) is unsent
+    assert unsent_steer({"delivery_mode": None, "metadata_json": metadata}) is False

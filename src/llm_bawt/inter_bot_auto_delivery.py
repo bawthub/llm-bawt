@@ -13,21 +13,39 @@ under the target lock, the dispatcher decides:
   target's next turn after the current one ends and keeps FIFO order with
   other waiting rows.
 
+A card has two names (``TASK-N`` and its canonical id), and either may be on
+the row or the turn. The send route resolves the row's ``task_id`` to both
+before enqueue (:func:`resolve_task_aliases`, outside any lock) and stores
+them as :data:`ALIASES_KEY`; the claim never does network I/O. An unresolved
+name only matches itself, so an unknown mapping waits.
+
+A row already pinned to a steer target keeps it only while its current RPC
+generation may have reached the bridge (an ambiguous replay must reuse the
+same target and id). A generation the bridge definitively rejected was never
+sent, so that row is re-checked like a new one (:func:`unsent_steer`).
+
 The conversion is permanent on purpose: once a message has been held for the
 next turn, a later re-attribution of the running turn does not pull it back
 in. Explicit ``steer_or_idle``, ``steer_only`` and ``when_idle`` rows never
-carry the key and are untouched.
+carry the key and are untouched. The receipt keeps reporting ``auto``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from typing import Any, Mapping
 
 from sqlalchemy import text
 
+logger = logging.getLogger(__name__)
+
 AUTO = "auto"
-AUTO_KEY = "steer_same_task"  # the stored payload flag
+AUTO_KEY = "steer_same_task"  # the stored payload flag; "held" once converted
+ALIASES_KEY = "task_aliases"  # every name of the row's card, resolved at send
+# Claim metadata: the steer generation last moved to STEERING (possibly sent).
+CLAIMED_GENERATION_KEY = "steer_claimed_generation"
 
 
 def is_auto(payload: Mapping[str, Any] | None) -> bool:
@@ -35,26 +53,109 @@ def is_auto(payload: Mapping[str, Any] | None) -> bool:
     return bool(payload.get(AUTO_KEY)) and payload.get("prefer_steer", True) is not False
 
 
-def on_same_card(conn, active: Mapping[str, Any] | None, task_id: Any) -> bool:
+def requested_auto(payload: Mapping[str, Any] | None) -> bool:
+    """The sender asked for auto, whether or not the row is held now."""
+    return bool((payload or {}).get(AUTO_KEY))
+
+
+def _metadata(row: Mapping[str, Any]) -> dict[str, Any]:
+    meta = row.get("metadata_json") or {}
+    if isinstance(meta, str):
+        meta = json.loads(meta)
+    return meta if isinstance(meta, dict) else {}
+
+
+def unsent_steer(row: Mapping[str, Any]) -> bool:
+    """A steer row whose current generation never went out (definitive rejection)."""
+    if row.get("delivery_mode") != "steer":
+        return False
+    meta = _metadata(row)
+    claimed = meta.get(CLAIMED_GENERATION_KEY)
+    if claimed is None:
+        return False  # claimed before this field existed: treat as ambiguous
+    try:
+        return int(meta.get("steer_generation") or 0) > int(claimed)
+    except (TypeError, ValueError):
+        return False
+
+
+def claimed_generation(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Metadata merge for a claim that moves the row to STEERING."""
+    try:
+        generation = max(0, int(_metadata(row).get("steer_generation") or 0))
+    except (TypeError, ValueError):
+        generation = 0
+    return {CLAIMED_GENERATION_KEY: generation}
+
+
+def card_names(payload: Mapping[str, Any] | None, task_id: Any) -> set[str]:
+    from .turn_task import normalize_task_ref
+
+    names = {normalize_task_ref(task_id)}
+    aliases = (payload or {}).get(ALIASES_KEY)
+    if isinstance(aliases, list):
+        names.update(normalize_task_ref(alias) for alias in aliases)
+    names.discard(None)
+    return names  # type: ignore[return-value]
+
+
+def on_same_card(conn, active: Mapping[str, Any] | None, task_id: Any,
+                 payload: Mapping[str, Any] | None = None) -> bool:
     """True when the running turn is attributed to the row's task."""
     from .turn_task import normalize_task_ref, resolve_turn_tasks
 
-    wanted = normalize_task_ref(task_id)
-    if active is None or wanted is None:
+    wanted = card_names(payload, task_id)
+    if active is None or not wanted:
         return False
     found = resolve_turn_tasks(conn, turn_ids=[str(active["id"])])
-    return bool(found) and normalize_task_ref(found[0].task_ref) == wanted
+    return bool(found) and normalize_task_ref(found[0].task_ref) in wanted
+
+
+async def resolve_task_aliases(task_id: str | None, *, timeout: float = 0.5) -> list[str]:
+    """``[shortId, id]`` for the card, from BawtHub; ``[]`` when unknown.
+
+    Called by the send route before enqueue, never under a lock. A failure
+    leaves the row matching its own name only (it then waits, never steers).
+    """
+    ref = (task_id or "").strip()
+    if not ref:
+        return []
+    try:
+        import httpx
+
+        from .bawthub_auth import service_auth
+        from .mcp_server.task_api import API_PREFIX, BASE_URL
+
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(base_url=BASE_URL, timeout=timeout,
+                                         auth=service_auth()) as client:
+                response = await client.get(f"{API_PREFIX}/refs", params={"ref": ref})
+                response.raise_for_status()
+                match = (response.json().get("tasks") or {}).get(ref)
+    except Exception:
+        logger.warning("auto delivery: could not resolve card names for %s", ref, exc_info=True)
+        return []
+    if not isinstance(match, dict):
+        return []
+    return [str(name) for name in (match.get("shortId"), match.get("id")) if name]
 
 
 def hold_for_next_turn(conn, head: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Turn an ``auto`` row into a wait-for-turn-end row; return the locked row."""
+    """Turn an ``auto`` row into a wait-for-turn-end row; return the locked row.
+
+    An unsent steer also drops its stale steer target, as the dispatcher's
+    own fallback requeue does; its generation counter is kept, so a later
+    steer never reuses a rejected RPC id.
+    """
     payload = head.get("payload_json") or {}
     if isinstance(payload, str):
         payload = json.loads(payload)
     payload = {**payload, "prefer_steer": False, AUTO_KEY: "held"}
-    row = conn.execute(text("""
+    clear = (", delivery_mode=NULL, target_turn_id=NULL, transport_accepted_at=NULL"
+             if unsent_steer(head) else "")
+    row = conn.execute(text(f"""
         UPDATE inter_bot_deliveries SET payload_json=CAST(:payload AS jsonb),
-            updated_at=CURRENT_TIMESTAMP
+            updated_at=CURRENT_TIMESTAMP{clear}
         WHERE id=:id AND status='QUEUED' RETURNING *
     """), {"id": head["id"], "payload": json.dumps(payload)}).mappings().first()
     return dict(row) if row is not None else None

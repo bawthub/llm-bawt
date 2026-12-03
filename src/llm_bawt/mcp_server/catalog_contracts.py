@@ -116,7 +116,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "ops_approvals_get": "approve_ops holders: read one ops approval you may decide by ID, pending or resolved; sensitive args masked.",
     "ops_approval_resolve": "approve_ops holders: approve or deny another bot's pending ops approval with a reason; never your own. Loser of a race gets already_resolved.",
     "ops_approval_withdraw": "Cancel your own pending ops approval with a reason, no grant required; never approves or cancels approved/running work.",
-    "bots_send_message": "Durable async message. Leave delivery unset (auto): it steers the target's running turn only on the same task_id, else starts its next turn. steer_or_idle steers any turn; when_idle never steers; steer_only never starts a turn; wait_for_reply blocks. targets fans out (key required). force never permits concurrent turns.",
+    "bots_send_message": "Durable async message. Default auto steers the running turn only on the same task_id, else waits for its next turn. steer_or_idle always steers; when_idle never; steer_only never starts a turn; wait_for_reply blocks. targets fans out (key required). force never permits concurrent turns.",
     "bots_route_message": "Queue a separate routed bot turn using trusted caller identity; never steer or broaden opt-in. Reuse idempotency_key for retries.",
     "bots_delivery_get": "Read durable delivery status/error by delivery_id; accepted or queued is not completed.",
     "bots_deliveries_list": "Compact delivery rows, newest first; bots_delivery_get reads one full receipt. bot_id matches either side; active_only=in flight; status takes a comma list; chat/self rows hidden unless include_chat. Limit ≤50.",

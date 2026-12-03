@@ -13,10 +13,10 @@ and the application-owned drain loop lives in
 | Mode | Invocation | Busy behavior | Durable | Intended use |
 |---|---|---|---|---|
 | Auto (default async, TASK-2773) | omit `wait_for_reply`/`delivery`, or `delivery="auto"` | steers the running turn only when the app attributes it to the same task as `task_id`; any other running turn (another card, no known card, untagged message) holds the row for the target's next turn, for good; an idle target starts one turn | Yes | Delegation, corrections, READY/BLOCKED/PROGRESS callbacks |
-| Steer or idle | `delivery="steer_or_idle"` | steers the active Claude Code turn in place whatever it is on; otherwise starts one safe idle turn | Yes | A deliberate interruption |
+| Steer or idle | `delivery="steer_or_idle"` | steers an active Claude Code turn in place whatever card it is on; otherwise starts one safe idle turn | Yes | A deliberate interruption |
 | When idle | `delivery="when_idle"` or `queue_if_busy=true` | never steers; waits for one fresh idle turn | Yes | Work that must begin in a separate turn |
 | Waited | `wait_for_reply=true` (or `fire_and_forget=false`) | unkeyed: rejects a busy target with no side effect; keyed: re-attaches to the existing delivery | Yes (`when_idle`) | Bounded wait for the exact target turn's reply |
-| Forced compatibility | `force=true` | uses the same durable steer-or-idle path | Yes | Legacy callers; never authorizes agent concurrency |
+| Forced compatibility | `force=true` | with no `delivery`, means `steer_or_idle` (any card) | Yes | Legacy callers; never authorizes agent concurrency |
 
 Every send is durable. Async sends return a stable delivery ID immediately; a
 waited send enqueues the same durable `when_idle` row first, then polls it

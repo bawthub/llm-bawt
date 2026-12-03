@@ -429,7 +429,8 @@ async def send_message_to_bot(
     deliveries, refused}``, needs an ``idempotency_key``, never waits or
     resets, and is limited to 3 new batches per 10 minutes.
 
-    ``force=True`` is accepted for compatibility but never permits concurrency.
+    ``force=True`` with no ``delivery`` means ``steer_or_idle`` (steer any
+    running turn); it never permits concurrency.
     In a signed inbound waited turn, a callback to that sender is redundant:
     answer in this turn's final response instead. Pass ``separate_message_reason``
     only for an intentional, distinct follow-up to the waiting sender.
@@ -459,6 +460,7 @@ async def send_message_to_bot(
             wait_for_reply=wait_for_reply,
             task_id=task_id,
             idempotency_key=idempotency_key,
+            force=force,
         )
     except SendModeError as exc:
         return {

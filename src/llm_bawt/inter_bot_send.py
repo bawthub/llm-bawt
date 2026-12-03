@@ -33,7 +33,9 @@ from .inter_bot_fanout_batch import FanoutBatch
 from .inter_bot_send_targets import Expansion, SelectorError, TargetExpander, TargetSelector
 from .inter_bot_send_types import DeliveryRefused, Principal  # noqa: F401  (re-exported)
 from .inter_bot_wait_admission import WaitAdmissionRefused
-from .inter_bot_auto_delivery import AUTO, AUTO_KEY
+from .inter_bot_auto_delivery import (
+    ALIASES_KEY, AUTO, AUTO_KEY, requested_auto, resolve_task_aliases,
+)
 from .inter_bot_steer_only import (
     NOT_NEEDED_PREFIX, STEER_ONLY, STEER_ONLY_KEY, STEER_OR_IDLE, WHEN_IDLE,
 )
@@ -574,6 +576,11 @@ class DeliverySender:
             payload[STEER_ONLY_KEY] = True
         if body.is_auto:
             payload[AUTO_KEY] = True
+            if body.task_id:
+                # Both names of the card, resolved here, never under the claim lock.
+                aliases = await resolve_task_aliases(body.task_id)
+                if aliases:
+                    payload[ALIASES_KEY] = aliases
         if body.session_id is not None:
             self._require_owned_session(body.session_id, target, delivery_user)
             payload["session_id"] = body.session_id
@@ -634,7 +641,7 @@ class DeliverySender:
             duplicate=duplicate,
             target_exists=target_exists,
             requested_delivery=(
-                AUTO if stored_payload.get(AUTO_KEY) is True
+                AUTO if requested_auto(stored_payload)
                 else STEER_OR_IDLE if stored_payload.get("prefer_steer", True) else WHEN_IDLE
             ),
         )

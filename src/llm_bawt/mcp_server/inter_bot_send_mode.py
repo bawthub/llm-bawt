@@ -86,8 +86,13 @@ def resolve_send_mode(
     wait_for_reply: bool,
     task_id: str | None,
     idempotency_key: str | None,
+    force: bool = False,
 ) -> SendMode:
-    """Return the one effective mode or raise :class:`SendModeError`."""
+    """Return the one effective mode or raise :class:`SendModeError`.
+
+    ``force`` keeps its old meaning when no delivery is named: interrupt the
+    target's running turn whatever card it is on (``steer_or_idle``).
+    """
     explicit_delivery: str | None = None
     if delivery is not None and str(delivery).strip():
         normalized = str(delivery).strip().lower().replace("-", "_")
@@ -110,7 +115,8 @@ def resolve_send_mode(
 
     wait = bool(wait_for_reply or fire_and_forget is False)
     resolved_delivery = (
-        WHEN_IDLE if queue_if_busy else explicit_delivery or AUTO
+        WHEN_IDLE if queue_if_busy
+        else explicit_delivery or (STEER_OR_IDLE if force else AUTO)
     )
 
     if wait:
