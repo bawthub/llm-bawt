@@ -451,11 +451,21 @@ def get_inference_token(
     global _rejected_access_sha256
     from ..providers.claude_setup_token import setup_token  # noqa: PLC0415 — import cycle
 
+    def digest(token: str | None) -> str | None:
+        return hashlib.sha256(token.encode()).hexdigest() if token else None
+
+    rejected = rejected_token_sha256
+    if force_refresh and rejected is None:
+        # A legacy forced recovery (the direct SDK retry) names no bearer. It
+        # always refreshes, so the bearer the login held just before it is the
+        # one inference rejected; only an unchanged bearer afterwards counts.
+        _, before = _load()
+        rejected = digest((before or {}).get("accessToken"))
     result = get_access_token(
         force_refresh=force_refresh, rejected_token_sha256=rejected_token_sha256,
     )
-    token_sha = hashlib.sha256(result.token.encode()).hexdigest() if result.token else None
-    if rejected_token_sha256 and token_sha == rejected_token_sha256:
+    token_sha = digest(result.token)
+    if force_refresh and rejected and token_sha == rejected:
         _rejected_access_sha256 = token_sha
     if result.state == "ok" and token_sha is not None and token_sha != _rejected_access_sha256:
         return result

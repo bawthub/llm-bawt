@@ -98,6 +98,26 @@ def test_revoked_login_falls_back_after_its_bearer_is_rejected(login):
     assert calls == ["refresh-a"]
 
 
+def test_direct_retry_without_digest_falls_back_on_refused_refresh(login):
+    """Review round 2: the proxy-disabled SDK retry sends force with no digest."""
+    _state, calls, outcome, _ = login
+    outcome["refresh"] = refused
+    recovered = oauth.get_inference_token(force_refresh=True)
+    assert (recovered.token, recovered.state) == (SETUP, "fallback")
+    assert calls == ["refresh-a"]
+    assert oauth.get_inference_token().token == SETUP
+
+
+def test_direct_retry_without_digest_uses_a_refreshed_bearer(login):
+    result = oauth.get_inference_token(force_refresh=True)
+    assert (result.token, result.state) == ("login-b", "ok")
+
+
+def test_digest_without_force_records_nothing(login):
+    oauth.get_inference_token(rejected_token_sha256=digest("login-a"))
+    assert oauth.get_inference_token().token == "login-a"
+
+
 def test_rejected_fallback_with_rejected_login_has_nothing_new(login):
     _state, _calls, outcome, _ = login
     outcome["refresh"] = refused
