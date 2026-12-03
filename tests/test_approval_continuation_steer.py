@@ -160,6 +160,21 @@ def test_uncertain_or_accepted_then_ended_steer_is_never_resent():
         assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
+def test_accepted_steer_that_never_started_settles_once_stale():
+    """TASK-2737: an accepted steer whose started frame never came must not
+    hold the continuation forever; past the settle window it is uncertain."""
+    stale = _started_row(started=False)
+    stale["accepted_stale"] = True
+    store = _store()
+    row = _ready_row(store)
+    service = _service(FakeDeliveryStore(row=stale))
+
+    asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+
+    assert service.requests == []
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+
+
 def test_stale_generation_start_does_not_count():
     row = SimpleNamespace(id="r", bot_id="b", request_kind="mcp")
     stale = {"status": "QUEUED", "delivery_mode": "steer", "transport_accepted_at": None,

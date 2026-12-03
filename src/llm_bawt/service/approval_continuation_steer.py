@@ -50,6 +50,11 @@ UNCERTAIN = "uncertain"  # accepted, outcome unknown: never resend
 PENDING = "pending"    # not settled yet: wait, never race an idle turn
 FALLBACK = "fallback"  # settled without ever reaching the bridge: idle path
 
+# TASK-2737: a started frame can only arrive while the target turn runs, and
+# no bridge turn outlives this. An accepted steer still unproven after it will
+# never settle on its own, so it is treated as UNCERTAIN (never resent).
+STEER_SETTLE_HOURS = 6
+
 
 def steer_lane(service, row) -> str:
     """Which lane owns this continuation's result, from its steer row.
@@ -69,10 +74,12 @@ def steer_lane(service, row) -> str:
         return NONE
     with dispatcher.store.engine.connect() as conn:
         found = conn.execute(sa_text(
-            "SELECT status, delivery_mode, metadata_json, transport_accepted_at"
+            "SELECT status, delivery_mode, metadata_json, transport_accepted_at,"
+            " transport_accepted_at < now() - make_interval(hours => :settle) AS accepted_stale"
             " FROM inter_bot_deliveries"
             " WHERE sender_bot_id=:sender AND target_bot_id=:target AND idempotency_key=:key"
-        ), {"sender": SYSTEM_BOT_ID, "target": row.bot_id, "key": steer_key(row)}).mappings().first()
+        ), {"sender": SYSTEM_BOT_ID, "target": row.bot_id, "key": steer_key(row),
+              "settle": STEER_SETTLE_HOURS}).mappings().first()
     if found is None:
         return NONE
     if steer_started(found):
@@ -89,6 +96,10 @@ def steer_lane(service, row) -> str:
         if found.get("delivery_mode") == "steer" or found.get("transport_accepted_at") is not None:
             return UNCERTAIN
         return FALLBACK
+    if found.get("accepted_stale"):
+        log.warning("Approval continuation id=%s: accepted steer never proved started"
+                    " after %d h; settling as uncertain", row.id, STEER_SETTLE_HOURS)
+        return UNCERTAIN
     return PENDING
 
 
