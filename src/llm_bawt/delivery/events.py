@@ -56,9 +56,12 @@ def record(conn, delivery_id: str, attempt_no: int, kind: EventKind | str,
         WHERE delivery_id=:id AND attempt_no=:n AND kind=:kind
     """), {"id": delivery_id, "n": int(attempt_no), "kind": kind}).scalar_one_or_none()
     # TASK-2741: the steer fence and the dispatcher both record ACCEPTED; a
-    # later body that only repeats fields the first already holds agrees.
+    # later body agrees when every field both bodies carry matches, in either
+    # order (the dispatcher's {turn_id} often lands before the fence's
+    # {generation, turn_id}).
     new = dict(evidence or {})
-    agrees = isinstance(existing, dict) and all(existing.get(k) == v for k, v in new.items())
+    agrees = isinstance(existing, dict) and all(
+        existing[k] == v for k, v in new.items() if k in existing)
     if existing is not None and not agrees:
         logger.warning(
             "delivery_event conflict: %s attempt %s %s already recorded with a different body",

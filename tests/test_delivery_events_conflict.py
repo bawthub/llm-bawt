@@ -43,3 +43,13 @@ def test_subset_body_is_quiet_and_real_conflict_warns(caplog):
         assert not caplog.records
         assert _record(conn, {"turn_id": "t2"}) is False
     assert len(caplog.records) == 1
+
+
+def test_dispatcher_first_then_fence_with_generation_is_quiet(caplog):
+    conn = _Conn()
+    with caplog.at_level(logging.WARNING, logger=events.logger.name):
+        assert _record(conn, {"turn_id": "t1"}) is True
+        assert _record(conn, {"generation": 3, "turn_id": "t1"}) is False
+        assert not caplog.records
+        assert _record(conn, {"generation": 3, "turn_id": "t2"}) is False
+    assert len(caplog.records) == 1
