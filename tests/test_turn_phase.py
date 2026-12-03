@@ -84,6 +84,21 @@ def test_compaction_lifecycle_is_a_phase_not_text():
     assert published[1][0] == "Compacting conversation"
 
 
+def test_compaction_model_stream_does_not_relabel_the_turn():
+    # CLI 2.1.332 wire order: status=requesting, status=compacting with
+    # compact_output_chars, the compaction call's stream, then compact_result.
+    tracker, published, _clock = _tracker()
+    tracker.on_turn_start()
+    tracker.on_system_status({"status": "requesting"})
+    tracker.on_system_status({"status": "compacting", "compact_output_chars": 0})
+    tracker.on_stream_event({"type": "content_block_start", "content_block": {"type": "thinking"}})
+    tracker.on_stream_event({"type": "content_block_start", "content_block": {"type": "text"}})
+    assert _phases(published) == ["waiting_model", "compacting"]
+    tracker.on_system_status({"status": None, "compact_result": "success"})
+    tracker.on_stream_event({"type": "content_block_start", "content_block": {"type": "thinking"}})
+    assert _phases(published) == ["waiting_model", "compacting", "waiting_model", "reasoning"]
+
+
 def test_compact_result_outside_compaction_is_ignored():
     tracker, published, _clock = _tracker()
     tracker.on_turn_start()

@@ -151,6 +151,11 @@ class TurnPhaseTracker:
     def on_stream_event(self, event: dict) -> None:
         if event.get("type") != "content_block_start":
             return
+        # Compaction runs its own model call; its stream blocks (a thinking
+        # block first) must not relabel the turn "Thinking" until the SDK
+        # reports compact_result.
+        if self.phase == TurnPhase.COMPACTING:
+            return
         block_type = (event.get("content_block") or {}).get("type")
         phase = _BLOCK_PHASES.get(block_type or "")
         if phase is not None:
