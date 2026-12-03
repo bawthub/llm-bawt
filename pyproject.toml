@@ -180,5 +180,6 @@ markers = [
     "sdk_probe: opt-in subprocess SDK proof against a fake localhost provider",
     "external: needs independently provisioned test service or PostgreSQL target; never operational infrastructure",
     "real_time(reason): deliberately waits real time (time.sleep on the test thread); reported by make test-timing-report (TASK-1457)",
+    "host_only: needs the host checkout (private policy, host CLIs); deselected in ops test containers",
     "real_process(reason): deliberately spawns a real subprocess; reported by make test-timing-report (TASK-1457)",
 ]

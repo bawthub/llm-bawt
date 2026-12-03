@@ -326,8 +326,8 @@ test-sdk-probe: ## Opt-in installed SDK CLI vs fake localhost providers; optiona
 contract-guard: ## General-use ratchet; private policy is external to tracked source
 	python3 scripts/general_use_contract.py
 
-test-offline: ## Unit + private PG + local integration, without the host-private contract guard or tests reading its policy
-	LLM_BAWT_TEST_WITHOUT_PRIVATE_POLICY=1 $(TEST_RUNNER) offline
+test-offline: ## Unit + private PG + local integration, without the host-private contract guard or host_only tests
+	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) offline
 
 test-all: contract-guard ## Exhaustive fail-closed offline gate: contract + unit + private PG + local integration
 	$(TEST_RUNNER) offline

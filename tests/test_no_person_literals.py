@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from scripts.general_use_contract import load_policy
-from tests.private_policy import requires_private_policy
+from tests.host_only import host_only
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -128,7 +128,7 @@ def test_scanner_retains_overlapping_rules_and_report_order():
     assert _hits("x.py", "İſKı", _patterns(("ISKI",), ()))[0][-1] == "İſKı"
 
 
-@requires_private_policy
+@host_only
 def test_src_has_no_person_or_deployment_infrastructure():
     patterns = _deployment_patterns()
     unused = dict(ALLOWED)
@@ -150,7 +150,7 @@ def test_src_has_no_person_or_deployment_infrastructure():
     assert stale == [], "EXEMPT_FILES entries match nothing; delete them"
 
 
-@requires_private_policy
+@host_only
 def test_compose_files_hold_no_deployment_hosts():
     # TASK-2030: shipped compose files take LAN names/addresses from .env.
     patterns = _deployment_patterns()

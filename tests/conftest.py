@@ -84,6 +84,13 @@ def pytest_configure(config):
     config._task1189_durations = _DURATIONS
 
 
+def pytest_collection_modifyitems(config, items):
+    # TASK-2699: an ops test container has no host policy or host CLIs.
+    from tests.host_only import deselect_host_only
+
+    deselect_host_only(config, items)
+
+
 def pytest_deselected(items):
     # pytest calls this with every item removed by the -m/-k expression.
     if not items:
