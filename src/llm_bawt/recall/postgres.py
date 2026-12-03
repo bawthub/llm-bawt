@@ -111,6 +111,12 @@ def utc_iso(value) -> str | None:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def regex_literal(token: str) -> str:
+    """``token`` as a literal PostgreSQL regex: a backslash before any
+    non-alphanumeric character always means that character itself."""
+    return "".join(char if char.isalnum() else "\\" + char for char in token)
+
+
 def partition_id(bot_id: str) -> str:
     from llm_bawt.memory.postgresql import _sanitize_table_name
     return _sanitize_table_name(bot_id)
@@ -189,6 +195,8 @@ class RecallDatabase:
 
 
 class PostgresSource(SourceProvider):
+    timeout_ms = 2000
+
     def __init__(self, database: RecallDatabase):
         self.database = database
 
@@ -216,7 +224,8 @@ class PostgresSource(SourceProvider):
                   "phrase": query.lower(), "terms": terms_for(query), **self.extra_params(scope, query),
                   **bound}
         try:
-            rows = await DATABASE_WORKER.run(self.database.read, statement or self.statement_for(query), params)
+            rows = await DATABASE_WORKER.run(self.database.read, statement or self.statement_for(query), params,
+                                             self.timeout_ms)
         except RecallError:
             raise
         except Exception as error:
@@ -237,6 +246,9 @@ class PostgresSource(SourceProvider):
 class MessageSource(PostgresSource):
     source = "messages"
     max_records = MAX_SOURCE_RECORDS * (1 + MAX_FOLLOW_ONS_PER_HIT)
+    # Every searchable bot's whole history in one statement: an exact literal
+    # with common trigrams rechecks thousands of long messages (TASK-2738).
+    timeout_ms = 4000
     clock = staticmethod(time.time)
 
     async def search(self, query: str, scope: RecallScope, task_ids: tuple[str, ...]) -> list[Evidence]:
@@ -280,43 +292,33 @@ class MessageSource(PostgresSource):
                           THEN 1 ELSE 0 END DESC,
                      ts_rank(m.content_tsv, to_tsquery('english', :query)) DESC,
                      m.timestamp DESC, m.id LIMIT :candidate_limit
-        ), exact_topic AS MATERIALIZED (
+        ), exact_rows AS MATERIALIZED (
+            -- One substring pass serves all three exact tiers (TASK-2738): a
+            -- topic or all-literals match is also an any-literal match, and
+            -- rescanning each bot's history per tier ran past the timeout.
             SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   TRUE AS exact_match
-            FROM messages m
-            JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
-                 AS p(source_bot, partition) ON m.bot_id = p.partition
-            JOIN sessions s ON s.id = m.session_id
-            WHERE {PUBLIC_HISTORY_AUTHORITY} {_IN_WINDOW} AND :topic_enabled AND __EXACT_ALL__
-              AND m.content_tsv @@ plainto_tsquery('english', :topic)
-              AND NOT EXISTS (SELECT 1 FROM focused)
-            ORDER BY ts_rank(m.content_tsv, to_tsquery('english', :query)) DESC,
-                     m.timestamp DESC, m.id LIMIT :candidate_limit
-        ), exact_all AS MATERIALIZED (
-            SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   TRUE AS exact_match
-            FROM messages m
-            JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
-                 AS p(source_bot, partition) ON m.bot_id = p.partition
-            JOIN sessions s ON s.id = m.session_id
-            WHERE {PUBLIC_HISTORY_AUTHORITY} {_IN_WINDOW} AND __EXACT_ALL__
-              AND NOT EXISTS (SELECT 1 FROM focused)
-              AND NOT EXISTS (SELECT 1 FROM exact_topic)
-            ORDER BY ts_rank(m.content_tsv, to_tsquery('english', :query)) DESC,
-                     m.timestamp DESC, m.id LIMIT :candidate_limit
-        ), exact_any AS MATERIALIZED (
-            SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   TRUE AS exact_match
+                   __EXACT_ALL__ AS all_match,
+                   (:topic_enabled AND m.content_tsv @@ plainto_tsquery('english', :topic)) AS topic_match,
+                   ts_rank(m.content_tsv, to_tsquery('english', :query)) AS rank
             FROM messages m
             JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
                  AS p(source_bot, partition) ON m.bot_id = p.partition
             JOIN sessions s ON s.id = m.session_id
             WHERE {PUBLIC_HISTORY_AUTHORITY} {_IN_WINDOW} AND __EXACT_ANY__
               AND NOT EXISTS (SELECT 1 FROM focused)
-              AND NOT EXISTS (SELECT 1 FROM exact_topic)
-              AND NOT EXISTS (SELECT 1 FROM exact_all)
-            ORDER BY ts_rank(m.content_tsv, to_tsquery('english', :query)) DESC,
-                     m.timestamp DESC, m.id LIMIT :candidate_limit
+        ), exact_topic AS MATERIALIZED (
+            SELECT id, partition, source_bot, session_id, timestamp, TRUE AS exact_match
+            FROM exact_rows WHERE all_match AND topic_match
+            ORDER BY rank DESC, timestamp DESC, id LIMIT :candidate_limit
+        ), exact_all AS MATERIALIZED (
+            SELECT id, partition, source_bot, session_id, timestamp, TRUE AS exact_match
+            FROM exact_rows WHERE all_match AND NOT EXISTS (SELECT 1 FROM exact_topic)
+            ORDER BY rank DESC, timestamp DESC, id LIMIT :candidate_limit
+        ), exact_any AS MATERIALIZED (
+            SELECT id, partition, source_bot, session_id, timestamp, TRUE AS exact_match
+            FROM exact_rows
+            WHERE NOT EXISTS (SELECT 1 FROM exact_topic) AND NOT EXISTS (SELECT 1 FROM exact_all)
+            ORDER BY rank DESC, timestamp DESC, id LIMIT :candidate_limit
         ), strong AS MATERIALIZED (
             SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
                    FALSE AS exact_match
@@ -454,7 +456,9 @@ class MessageSource(PostgresSource):
         # Require every explicit identity in the query before its candidate cap.
         return (self.statement.replace("__FOCUS_EXACT__", "(" + " AND ".join(clauses) + ")" if clauses else "TRUE")
                 .replace("__EXACT_ALL__", "(" + " AND ".join(clauses) + ")" if clauses else "FALSE")
-                .replace("__EXACT_ANY__", "(" + " OR ".join(clauses) + ")" if clauses else "FALSE")
+                # One regex alternation reads each message once; one ILIKE per
+                # literal re-read every long message per literal (TASK-2738).
+                .replace("__EXACT_ANY__", "m.content ~* :exact_any" if clauses else "FALSE")
                 .replace("__LEXICAL_ORDER__", _WINDOW_LEXICAL_ORDER if windowed else ""))
 
     def extra_params(self, scope: RecallScope, query: str) -> dict:
@@ -484,6 +488,7 @@ class MessageSource(PostgresSource):
                 "strong": " ".join(strong), "query": search, "terms": terms,
                 "allow_lexical": not exact or bool(parsed.parts),
                 "candidate_limit": 96, **UNBOUNDED_WINDOW,
+                "exact_any": "|".join(regex_literal(token) for token in exact),
                 **{f"exact_{i}": like_pattern(token) for i, token in enumerate(exact)}}
 
 

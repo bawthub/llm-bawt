@@ -7,7 +7,9 @@ import pytest
 
 from llm_bawt.recall.contracts import RecallError, RecallScope
 from llm_bawt.recall.http import BoundedHTTP
-from llm_bawt.recall.postgres import MESSAGE_AUTHORITY, MemorySource, MessageSource, RecallDatabase, ToolEvidenceSource
+from llm_bawt.recall.postgres import (
+    MESSAGE_AUTHORITY, MemorySource, MessageSource, RecallDatabase, ToolEvidenceSource, regex_literal,
+)
 from llm_bawt.recall.task_source import TaskSource
 
 SCOPE = RecallScope("reviewer", "operator", "session-a", frozenset({"excluded"}), frozenset({"reviewer", "peer"}))
@@ -152,8 +154,9 @@ class Database:
         self.error = error
         self.reads = []
 
-    def read(self, sql, params):
+    def read(self, sql, params, timeout_ms=2000, retry_transient=True):
         self.reads.append((sql, params))
+        self.timeouts = [*getattr(self, "timeouts", []), timeout_ms]
         if self.error:
             raise self.error
         return self.rows
@@ -181,6 +184,16 @@ async def test_postgres_read_projects_bounded_excerpt_without_legacy_mutating_se
     assert "m.content ILIKE :exact_0" not in MessageSource(db).statement_for("evidence")
     exact = MessageSource(db).statement_for("TASK-1144 app recreate 8ee7d89")
     assert "m.content ILIKE :exact_0" in exact and "__EXACT_ANY__" not in exact
+    # One substring pass over history serves every exact tier (TASK-2738).
+    assert exact.count("m.content ~* :exact_any") == 1
+    assert db.timeouts == [4000]
+
+
+def test_exact_any_is_one_literal_regex():
+    db = Database()
+    params = MessageSource(db).extra_params(SCOPE, "Did v0.1.141 or skill/design-system (a+b)? change?")
+    assert params["exact_any"].split("|")[:2] == [r"v0\.1\.141", r"skill\/design\-system"]
+    assert regex_literal("a_b%c\\d") == r"a\_b\%c\\d"
 
 
 def test_memory_requires_every_source_to_resolve_in_non_deleted_caller_session():

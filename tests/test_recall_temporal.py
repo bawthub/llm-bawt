@@ -96,8 +96,9 @@ async def test_undated_question_searches_unbounded_with_no_window_note():
     assert len(db.reads) == 1
     statement, params = db.reads[0]
     assert {key: params[key] for key in UNBOUNDED_WINDOW} == UNBOUNDED_WINDOW
-    # Every direct-hit tier is windowed; recency is measured from rank_at.
-    assert statement.count("m.timestamp >= :since AND m.timestamp < :until") == 6
+    # Every direct-hit scan is windowed (the three exact tiers share one);
+    # recency is measured from rank_at.
+    assert statement.count("m.timestamp >= :since AND m.timestamp < :until") == 4
     assert "LEAST(extract(epoch FROM now()), :rank_at)" in statement
 
 
@@ -116,8 +117,8 @@ async def test_dated_question_searches_its_period_without_the_date_terms():
 @pytest.mark.asyncio
 async def test_empty_period_falls_back_to_the_whole_history_and_says_so():
     class EmptyFirst(Database):
-        def read(self, sql, params):
-            super().read(sql, params)
+        def read(self, sql, params, *args):
+            super().read(sql, params, *args)
             return [] if len(self.reads) == 1 else self.rows
 
     db = EmptyFirst([{"id": "m9", "excerpt": "answer from April"}])

@@ -363,6 +363,18 @@ def test_task_scope_answer_survives_exact_id_candidate_cap(rig):
     assert "scope is B plus notice" in next(row.text for row in rows if row.id == answer)
 
 
+def test_exact_literals_match_literally_in_one_pass(rig):
+    """Regex metacharacters in a literal match themselves, never any character."""
+    answer = rig.add("Shipped v0.1.141 with the install.sh asset.", at=rig.now - 5 * DAY)
+    decoy = rig.add("Shipped v0x1y141 with the installXsh asset.", at=rig.now - 60)
+    either = rig.add("Only install.sh changed in that one.", at=rig.now - 2 * DAY)
+    rows = rig.recall("Which release shipped v0.1.141 and install.sh?")
+    assert [row.id for row in rows][:1] == [answer]
+    assert decoy not in {row.id for row in rows}
+    rows = rig.recall("Was v0.1.999 or install.sh mentioned?")
+    assert {row.id for row in rows} == {answer, either}
+
+
 def test_exact_topic_miss_falls_back_to_authorized_identifier(rig):
     answer = rig.add("TASK-42 was completed and verified.", at=rig.now - 3 * DAY)
     rows = rig.recall("What did TASK-42 decide about scope and notice?")
