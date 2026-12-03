@@ -68,7 +68,8 @@ _URL_WAIT_S = 30.0
 _COMPLETE_WAIT_S = 45.0
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[=>()][A-Za-z0-9]?")
-_URL_RE = re.compile(r"https://claude\.com/\S*oauth/authorize\S*")
+# TASK-2769: the CLI moved its authorize link from claude.com to claude.ai.
+_URL_RE = re.compile(r"https://claude\.(?:ai|com)/\S*oauth/authorize\S*")
 _SUCCESS_RE = re.compile(r"created successfully|login successful|logged in as", re.I)
 # CLI-reported exchange failure (e.g. "Login failed: Request failed with status
 # code 400" on a bad/expired/mismatched code). Surface it fast — don't sit out
