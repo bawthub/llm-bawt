@@ -448,3 +448,16 @@ async def test_failed_get_retries_entry_instead_of_publishing_empty_inventory(tr
     transport.get = real_get
     await recovery.scan()
     assert recovery.last_inventory["uncertain"] == 1
+
+
+@pytest.mark.anyio
+async def test_unchanged_legacy_set_warns_once(transport, caplog):
+    """TASK-2741: uncertain churn alone must not re-warn about old legacy entries."""
+    o = owner(transport, started=0.0)
+    legacy = {"legacy": 5, "uncertain": 1, "oldest_legacy_id": "1-0", "max_deliveries": 1}
+    with caplog.at_level("INFO", logger="agent_bridge.command_ack"):
+        for uncertain in (1, 2, 3):
+            o._cycle_inventory = {**legacy, "uncertain": uncertain}
+            o._publish_inventory()
+    levels = [r.levelname for r in caplog.records if "Command PEL" in r.message]
+    assert levels == ["WARNING", "INFO", "INFO"]

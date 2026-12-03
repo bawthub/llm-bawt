@@ -55,7 +55,11 @@ def record(conn, delivery_id: str, attempt_no: int, kind: EventKind | str,
         SELECT evidence_json FROM delivery_events
         WHERE delivery_id=:id AND attempt_no=:n AND kind=:kind
     """), {"id": delivery_id, "n": int(attempt_no), "kind": kind}).scalar_one_or_none()
-    if existing is not None and json.dumps(existing, sort_keys=True) != body:
+    # TASK-2741: the steer fence and the dispatcher both record ACCEPTED; a
+    # later body that only repeats fields the first already holds agrees.
+    new = dict(evidence or {})
+    agrees = isinstance(existing, dict) and all(existing.get(k) == v for k, v in new.items())
+    if existing is not None and not agrees:
         logger.warning(
             "delivery_event conflict: %s attempt %s %s already recorded with a different body",
             delivery_id, attempt_no, kind,

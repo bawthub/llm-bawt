@@ -190,7 +190,12 @@ class CommandAckOwner:
     def _publish_inventory(self) -> None:
         inventory, self._cycle_inventory = self._cycle_inventory, self._empty_inventory()
         if inventory != self.last_inventory:
-            level = logging.WARNING if inventory["legacy"] else logging.INFO
+            # TASK-2741: warn only when the legacy set changes; uncertain
+            # counts move with every live run and stay at INFO.
+            last = self.last_inventory or {}
+            legacy_changed = (inventory["legacy"], inventory["oldest_legacy_id"]) != (
+                last.get("legacy"), last.get("oldest_legacy_id"))
+            level = logging.WARNING if inventory["legacy"] and legacy_changed else logging.INFO
             log.log(level, "Command PEL retained without receipt (no ACK/replay): %s", inventory)
         self.last_inventory = inventory
 
