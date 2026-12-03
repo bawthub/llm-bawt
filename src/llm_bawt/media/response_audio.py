@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from ..utils.schema import SchemaBootstrapGuard
 from .assets import new_asset_id
@@ -210,8 +211,12 @@ class ResponseAudioStore:
                     """
                 ),
                 {
+                    # The message is bound below under the row lock. Inserting
+                    # it here let two concurrent reservations of one turn race
+                    # on the assistant_message_id unique index, which ON
+                    # CONFLICT (turn_id) does not arbitrate (TASK-2746).
                     "id": "ra_" + new_asset_id()[3:],
-                    "t": turn_id, "m": assistant_message_id, "b": bot_id, "s": session_id,
+                    "t": turn_id, "m": None, "b": bot_id, "s": session_id,
                     "o": owner_user_id, "tok": token, "lease": int(lease_s),
                 },
             )
@@ -232,13 +237,17 @@ class ResponseAudioStore:
             return
         if current:
             raise ResponseAudioConflict("turn already bound to another message")
-        updated = conn.execute(
-            text(
-                f"UPDATE {TABLE_NAME} SET assistant_message_id = :m, updated_at = NOW() "
-                "WHERE turn_id = :t AND assistant_message_id IS NULL"
-            ),
-            {"m": assistant_message_id, "t": row["turn_id"]},
-        ).rowcount
+        try:
+            with conn.begin_nested():
+                updated = conn.execute(
+                    text(
+                        f"UPDATE {TABLE_NAME} SET assistant_message_id = :m, updated_at = NOW() "
+                        "WHERE turn_id = :t AND assistant_message_id IS NULL"
+                    ),
+                    {"m": assistant_message_id, "t": row["turn_id"]},
+                ).rowcount
+        except IntegrityError:  # another turn already holds this message
+            raise ResponseAudioConflict("message already has a recording") from None
         if not updated:  # lost a race to another bind; callers hold the row lock
             raise ResponseAudioConflict("turn already bound to another message")
 
@@ -296,10 +305,29 @@ class ResponseAudioStore:
         row.pop("lease_token", None)
         row.pop("lease_expires_at", None)
         if updated:
+            if status != STATUS_FAILED:
+                self._drop_older(row)
             return row
         if row["status"] == status and row.get("media_asset_id") == media_asset_id:
             return row  # idempotent repeat
         raise ResponseAudioConflict("lease not held or reservation already finished")
+
+    def _drop_older(self, row: dict[str, Any]) -> None:
+        """Keep only the newest saved reply per bot and owner (TASK-2746).
+
+        Older finished rows are deleted; their assets lose this reference and
+        the media GC collects them. Older replies stay readable by
+        re-synthesis in the client. A row still recording is left alone.
+        """
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"DELETE FROM {TABLE_NAME} WHERE bot_id = :b AND owner_user_id = :o "
+                    "AND turn_id <> :t AND status <> 'recording' AND created_at <= :c"
+                ),
+                {"b": row["bot_id"], "o": row["owner_user_id"], "t": row["turn_id"],
+                 "c": row["created_at"]},
+            )
 
 
 def reap_orphans(conn, *, dry_run: bool = False) -> int:

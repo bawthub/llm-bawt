@@ -92,6 +92,52 @@ def test_bind_then_finalize_idempotent(store, engine):
     assert store.get_for_message("m1", OTHER) is None, "owner scoped"
 
 
+def test_concurrent_reservations_of_one_turn_never_500(store):
+    """TASK-2746: two producers reserving the same turn with its message id."""
+    import threading
+
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+    leases: list[str | None] = []
+
+    def reserve() -> None:
+        barrier.wait()
+        try:
+            leases.append(_reserve(store, msg="m-dup").lease_token)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=reserve) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert sum(1 for lease in leases if lease) == 1
+
+
+def test_second_turn_binding_a_taken_message_conflicts(store):
+    _reserve(store, turn="t1", msg="m1")
+    with pytest.raises(ra.ResponseAudioConflict):
+        _reserve(store, turn="t2", msg="m1")
+
+
+def test_only_the_newest_saved_reply_is_kept(store, engine):
+    """TASK-2746: saving a reply drops the bot's older recordings for that owner."""
+    for turn, msg in (("t1", "m1"), ("t2", "m2")):
+        _message(engine, msg)
+    old = _reserve(store, turn="t1", msg="m1")
+    store.finalize(turn_id="t1", lease_token=old.lease_token, status="finalized", media_asset_id="ma_1")
+    other_owner = _reserve(store, turn="t-other", owner=OTHER)
+    store.finalize(turn_id="t-other", lease_token=other_owner.lease_token, status="finalized", media_asset_id="ma_o")
+    new = _reserve(store, turn="t2", msg="m2")
+    store.finalize(turn_id="t2", lease_token=new.lease_token, status="partial", media_asset_id="ma_2")
+    with engine.connect() as conn:
+        left = {r[0] for r in conn.execute(text("SELECT turn_id FROM response_audio"))}
+    assert left == {"t2", "t-other"}
+    assert store.get_for_message("m1", OWNER) is None
+
+
 def test_reap_follows_message_lifetime(store, engine):
     for turn, msg in (("live", "m-live"), ("forgot", "m-forgot"), ("gone", "m-gone"), ("pending", None)):
         _reserve(store, turn=turn, msg=msg)
