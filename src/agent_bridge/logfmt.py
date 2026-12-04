@@ -313,14 +313,22 @@ class BackgroundFileHandler(QueueHandler):
     def flush(self) -> None:
         """Wait for queued records to reach disk. Logging never calls this
         per record; only explicit flushes and shutdown do."""
-        if self.listener._thread is not None:
+        if self.listener._thread is not None and self.listener._thread.is_alive():
             self.queue.join()
         self.target.flush()
 
     def stop(self) -> None:
         """Drain pending records to disk and close the target."""
-        if self.listener._thread is not None:
-            self.listener.stop()
+        thread = self.listener._thread
+        if thread is not None:
+            self.listener._thread = None
+            try:
+                # Wait for room for the stop marker; a disk stalled past
+                # this leaves the daemon thread behind rather than hanging.
+                self.queue.put(self.listener._sentinel, timeout=5)
+                thread.join(timeout=5)
+            except queue.Full:
+                return
         self.target.close()
 
 
