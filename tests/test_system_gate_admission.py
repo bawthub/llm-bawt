@@ -293,8 +293,10 @@ def test_held_steer_requeues_same_target_without_spending_an_attempt(monkeypatch
     (args, kwargs), = requeued
     assert args[:2] == ("delivery-1", "claim")
     assert args[2].startswith("system_held: restart app")
+    # TASK-2773: a gate refusal hands back a generation this attempt claimed;
+    # this record has no steer metadata, so there is nothing to release.
     assert kwargs == {"delay_seconds": InterBotDeliveryDispatcher.TARGET_BUSY_REQUEUE_SECONDS,
-                      "refund_attempt": True}
+                      "refund_attempt": True, "metadata_merge": {}}
 
 
 # --- producer dispositions -------------------------------------------------
