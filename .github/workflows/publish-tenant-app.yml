@@ -6,9 +6,10 @@ name: Tenant app image
 # latest. Master pushes build nothing; a tenant install or upgrade dispatches
 # this for the SHA it needs and pins the digests the run reports.
 #
-# Four tenant images come from this repo: the CPU app, the agent bridge
+# Five tenant images come from this repo: the CPU app, the agent bridge
 # every tenant runs for its first agent (TASK-1293), the ops job worker
-# (TASK-2128) and the CPU embed sidecar (TASK-2448). The bridge image is built
+# (TASK-2128), the CPU embed sidecar (TASK-2448) and the optional PDF
+# converter (TASK-2796). The bridge image is built
 # with Bitwarden's public server as its vault default: Dockerfile.agent-bridge
 # defaults to the operator's own vault, which a tenant must never point at.
 #
@@ -49,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        image: [app, agent-bridge, ops-worker, embed]
+        image: [app, agent-bridge, ops-worker, embed, docconv]
         include:
           - image: app
             dockerfile: Dockerfile.app-cpu
@@ -66,6 +67,10 @@ jobs:
           # TASK-2448: CPU MiniLM embed sidecar for tenants without echo's GPU.
           - image: embed
             dockerfile: Dockerfile.embed-cpu
+            build-args: ""
+          # TASK-2796: optional Docling PDF converter for the pdf_convert tool.
+          - image: docconv
+            dockerfile: Dockerfile.docconv-cpu
             build-args: ""
     steps:
       - uses: actions/checkout@v5
@@ -122,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [app, agent-bridge, ops-worker, embed]
+        image: [app, agent-bridge, ops-worker, embed, docconv]
     steps:
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4

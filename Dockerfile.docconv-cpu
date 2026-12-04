@@ -1,0 +1,43 @@
+# Optional PDF converter image (TASK-2796).
+#
+# Docling on CPU behind a small HTTP service (docker/docconv/server.py): a PDF
+# goes in, Markdown with tables plus one PNG per figure come out. The app's
+# `pdf_convert` MCP tool calls it at http://docconv:8690 and stores the results
+# in BawtHub media. It is a separate image so the app image stays small: torch,
+# Docling and the layout/table models add about 2.5 GB, which only installs
+# that turn the converter on pay for.
+#
+# torch comes from PyTorch's CPU wheel index; the default PyPI wheel pulls the
+# CUDA runtime on amd64. Docling then finds the pinned torch already satisfied.
+# The models are baked in, so the service never downloads at run time.
+FROM python:3.12-slim
+
+ARG SOURCE_SHA=unknown
+LABEL org.opencontainers.image.revision="${SOURCE_SHA}"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --index-url https://download.pytorch.org/whl/cpu \
+        torch==2.15.0 torchvision==0.29.2 \
+    && pip install docling==2.156.0
+
+# Layout (torch) and table-structure models only. The layout download also
+# fetches an ONNX copy of the same model, which the torch pipeline never loads.
+RUN docling-tools models download -o /models layout tableformer \
+    && rm -rf /models/*-onnx
+
+RUN useradd --uid 10001 --create-home docconv
+COPY docker/docconv/server.py /app/server.py
+
+USER docconv
+ENV DOCCONV_ARTIFACTS=/models \
+    HF_HUB_OFFLINE=1 \
+    PYTHONUNBUFFERED=1
+EXPOSE 8690
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8690/health', timeout=3)"]
+CMD ["python", "/app/server.py"]

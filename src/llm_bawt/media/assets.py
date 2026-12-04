@@ -328,6 +328,13 @@ class MediaAssetStore:
             rows = conn.execute(sql, {"ids": list(asset_ids)}).mappings().all()
             return [dict(r) for r in rows]
 
+    def get_by_storage_key(self, storage_key: str) -> dict[str, Any] | None:
+        """The row of one named slot (``named/…``), or None."""
+        sql = text(f"SELECT * FROM {TABLE_NAME} WHERE storage_key = :key")
+        with self.engine.connect() as conn:
+            row = conn.execute(sql, {"key": storage_key}).mappings().first()
+            return dict(row) if row else None
+
     def get_by_sha256(self, sha256: str) -> dict[str, Any] | None:
         sql = text(f"SELECT * FROM {TABLE_NAME} WHERE sha256 = :sha AND storage_key IS NULL")
         with self.engine.connect() as conn:

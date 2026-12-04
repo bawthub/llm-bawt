@@ -631,6 +631,20 @@ services:
       - /home/bridge:uid=1000,gid=1000
     restart: unless-stopped
 
+  docconv:
+    # TASK-2796: PDF to Markdown + figure images (Docling on CPU) for the
+    # pdf_convert MCP tool. The app reaches it at http://docconv:8690 by
+    # default; without this service the tool reports it isn't installed.
+    # Tenants get it from bawthub deploy/compose/docker-compose.docconv.yml.
+    build:
+      context: .
+      dockerfile: Dockerfile.docconv-cpu
+    image: llm-bawt-docconv
+    # Docling uses every CPU it can see; leave the rest of the host alone.
+    cpus: 4
+    mem_limit: 6g
+    restart: unless-stopped
+
   crawl4ai:
     # Stays tag-based: llm-bawt.reconcile-crawl4ai-config binds this exact tag
     # (seeds image_tag). Digest-pinning needs that op to accept digests first.
