@@ -669,6 +669,7 @@ async def update_task(
     if replace_current_results:
         body["replaceResults"] = True
 
+    tagged: dict | None = None
     if release is not None or release_components is not None:
         tagged = await _tag_release(task_id, release, release_components or [])
         if "error" in tagged or not body:
@@ -718,6 +719,11 @@ async def update_task(
                     "task": _compact_task(updated),
                     "detail": "Use tasks_get for a compact briefing; path=/task opens complete paginated detail.",
                 }
+            if tagged is not None:
+                # TASK-2779: the tag landed before the PATCH; report it, or a
+                # combined call looks like the release was ignored.
+                result["updated"] = sorted([*result["updated"], "release"])
+                result["release"] = {"name": tagged["release"], "components": tagged["components"]}
             if associate_current_turn:
                 try:
                     task_ref = str(updated.get("shortId") or task_id)

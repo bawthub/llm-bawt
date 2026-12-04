@@ -46,3 +46,21 @@ def test_a_cuid_is_resolved_to_its_short_id(monkeypatch: pytest.MonkeyPatch) -> 
     assert result["task"] == "TASK-9"
     assert ("get", "/tasks/cmx123") in calls
     assert calls[-1][1] == "/releases/v0.1.150/tasks"
+
+
+def test_a_combined_update_reports_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-2779: release plus other fields must say the tag landed."""
+    calls = _fakes(monkeypatch)
+
+    async def fake_patch(path: str, json: Any = None, **_kw: Any) -> Any:
+        calls.append(("patch", path, json))
+        return {"id": "cmx9", "shortId": "TASK-9", "status": "IN_PROGRESS"}
+
+    monkeypatch.setattr(task_tools, "_api_patch", fake_patch)
+    result = asyncio.run(task_tools.update_task(
+        "TASK-9", status="IN_PROGRESS", release="next", release_components=["app"]))
+    assert result["ok"] is True
+    assert result["updated"] == ["release", "status"]
+    assert result["release"] == {"name": "v0.1.144", "components": ["app"]}
+    assert ("post", "/releases/v0.1.144/tasks",
+            {"tasks": [{"task": "TASK-9", "components": ["app"]}]}) in calls
