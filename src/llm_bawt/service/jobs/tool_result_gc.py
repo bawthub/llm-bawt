@@ -21,8 +21,9 @@ What it prunes past ``retention_days``:
 The ``tool_call_records`` rows THEMSELVES are never deleted — they are the tool
 timeline / audit. Only the heavy result body is reclaimed.
 
-Re-entrancy: everything runs in one transaction computed from deterministic
-SQL; a crash mid-run is safe because the next sweep recomputes the same set.
+Re-entrancy: blob deletes run outside any DB transaction, in batches that each
+commit their pointer clear; legacy pruning is one short transaction. A crash
+mid-run is safe because the next sweep recomputes the remaining set.
 Blob deletes are idempotent (missing keys are not an error).
 
 Result payload
@@ -45,6 +46,9 @@ logger = logging.getLogger(__name__)
 #: Default retention for overflow tool results. Overridable per task via
 #: ``payload["retention_days"]`` (scheduler reads it from ``config_json``).
 DEFAULT_RETENTION_DAYS = 14
+
+#: Blob deletes per committed pointer-clear batch.
+BLOB_DELETE_BATCH = 500
 
 
 def _distinct_keys(conn, *, older_than: bool, retention_days: int) -> set[str]:
@@ -134,36 +138,42 @@ def run_tool_result_gc(
             )
             return result
 
-        deleted: list[str] = []
-        if backend is not None:
-            for key in to_delete:
+    # Object-store deletes run with no DB transaction open, in batches that each
+    # commit their own pointer clear. One transaction spanning thousands of
+    # network deletes outlived idle_in_transaction_session_timeout, rolled back
+    # every night and left the same backlog to redo (TASK-2789).
+    clear_sql = text(
+        """
+        UPDATE tool_call_records
+        SET result_blob_key = NULL, result_payload_available = FALSE
+        WHERE result_blob_key IN :keys
+        """
+    ).bindparams(bindparam("keys", expanding=True))
+    if backend is not None:
+        for start in range(0, len(to_delete), BLOB_DELETE_BATCH):
+            deleted: list[str] = []
+            for key in to_delete[start : start + BLOB_DELETE_BATCH]:
                 try:
                     backend.delete(key)  # idempotent
                     deleted.append(key)
                 except Exception as exc:  # pragma: no cover - backend transport
                     logger.warning("tool_result_gc: blob delete failed key=%s: %s", key, exc)
                     result["errors"].append({"key": key, "error": safe_error_text(exc)})
-            result["blobs_deleted"] = len(deleted)
-        elif to_delete:
-            logger.warning(
-                "tool_result_gc: %d blob(s) eligible but no object store available; "
-                "leaving keys in place",
-                len(to_delete),
-            )
+            # Clear record pointers only for blobs we actually removed. Records
+            # that share a surviving key keep their download link.
+            if deleted:
+                with engine.begin() as conn:
+                    res = conn.execute(clear_sql, {"keys": deleted})
+                result["blobs_deleted"] += len(deleted)
+                result["records_cleared"] += res.rowcount or 0
+    elif to_delete:
+        logger.warning(
+            "tool_result_gc: %d blob(s) eligible but no object store available; "
+            "leaving keys in place",
+            len(to_delete),
+        )
 
-        # Clear record pointers only for blobs we actually removed. Records that
-        # share a surviving key keep their download link.
-        if deleted:
-            clear_sql = text(
-                """
-                UPDATE tool_call_records
-                SET result_blob_key = NULL, result_payload_available = FALSE
-                WHERE result_blob_key IN :keys
-                """
-            ).bindparams(bindparam("keys", expanding=True))
-            res = conn.execute(clear_sql, {"keys": deleted})
-            result["records_cleared"] = res.rowcount or 0
-
+    with engine.begin() as conn:
         # Prune legacy payloads and clear their availability in one DB transaction.
         # Preserve previews and any surviving object-store reference.
         prune_sql = text(
