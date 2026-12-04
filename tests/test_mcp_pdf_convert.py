@@ -53,6 +53,8 @@ class FakeStore:
     # store surface
     def read_variant(self, asset_id, variant):
         assert variant == "original"
+        if asset_id not in self.blobs:
+            raise FileNotFoundError(asset_id)
         return self.blobs[asset_id], self.rows[asset_id]["mime_type"]
 
     def upload(self, raw, mime, source, owner, expires_at=None, *, filename=None, kind=None, replace_key=None):
@@ -126,6 +128,14 @@ def test_cache_is_ignored_when_a_stored_asset_is_gone(store, converter):
     assert again["cached"] is False and len(converter) == 2
     manifest_row = store.get_by_storage_key(f"named/{pdf_tools._cache_key(store.rows[SOURCE]['sha256'], 100)}")
     assert json.loads(store.blobs[manifest_row["id"]])["markdown"] == again["markdown"]
+
+
+def test_cache_is_ignored_when_a_stored_blob_is_gone(store, converter):
+    first = asyncio.run(pdf_tools.pdf_convert(SOURCE))
+    del store.blobs[first["markdown"]["asset_id"]]  # row kept, file wiped
+
+    again = asyncio.run(pdf_tools.pdf_convert(SOURCE))
+    assert again["cached"] is False and len(converter) == 2
 
 
 def test_missing_converter_is_reported_as_not_installed(store, monkeypatch):

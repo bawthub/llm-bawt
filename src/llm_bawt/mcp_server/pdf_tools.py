@@ -115,6 +115,10 @@ def _cached(key: str) -> dict[str, Any] | None:
     ids = [manifest["markdown"]["asset_id"]] + [f["asset_id"] for f in manifest["figures"] if f.get("asset_id")]
     if len(store.db.get_many(ids)) != len(set(ids)):
         return None
+    try:  # a row can outlive its blob (wiped volume, partial restore); convert again then
+        store.read_variant(manifest["markdown"]["asset_id"], "original")
+    except FileNotFoundError:
+        return None
     return manifest
 
 
@@ -194,7 +198,7 @@ async def _convert(pdf: bytes, max_pages: int) -> dict[str, Any]:
         except ValueError:
             detail = None
         raise PdfConvertError(f"the PDF converter returned {resp.status_code}: {detail or resp.text[:200]}")
-    return resp.json()
+    return await asyncio.to_thread(resp.json)  # figures can make this tens of MB
 
 
 def _pdf_filename(row: dict[str, Any] | None, ref: str) -> str:
