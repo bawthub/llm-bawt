@@ -95,7 +95,9 @@ class ChatNonStreamMixin:
         3. Runs blocking LLM calls in a thread pool
         4. Stores messages and extracts memories for future use
         """
-        inter_bot_author = validate_inter_bot_claim(self, request)
+        # Claim validation reads the DB and may call the MCP server
+        # synchronously: keep it off the event loop (TASK-2802).
+        inter_bot_author = await asyncio.to_thread(validate_inter_bot_claim, self, request)
 
         # Create request context for logging
         if request.client_system_context is not None:

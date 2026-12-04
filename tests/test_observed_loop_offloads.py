@@ -76,6 +76,31 @@ def test_chat_lazy_history_initialization_keeps_loop_runnable(monkeypatch, strea
     asyncio.run(_while_blocked(start, complete=stop_after_lookup))
 
 
+@pytest.mark.parametrize("stream", [True, False])
+def test_inter_bot_claim_validation_keeps_loop_runnable(monkeypatch, stream):
+    """TASK-2802: claim validation (sync MCP get_session, DB reads) runs off the loop."""
+    class Chat(chat_streaming.ChatStreamingMixin, chat_nonstream.ChatNonStreamMixin):
+        config = SimpleNamespace(DEFAULT_USER="fixture-user")
+        _default_bot = "fixture-bot"
+        _turn_log_store = None
+
+    async def start(blocking):
+        monkeypatch.setattr(chat_nonstream, "validate_inter_bot_claim", lambda *_: blocking())
+        monkeypatch.setattr(chat_streaming, "validate_inter_bot_claim", lambda *_: blocking())
+        req = ChatCompletionRequest(model="fixture-model", messages=[{"role": "user", "content": "hello"}])
+        with pytest.raises(_Done):
+            if stream:
+                async for _ in Chat()._chat_completion_stream(req, terminal_scope=None):
+                    pass
+            else:
+                await Chat()._chat_completion(req, terminal_scope=None)
+
+    def stop_after_claim():
+        raise _Done
+
+    asyncio.run(_while_blocked(start, complete=stop_after_claim))
+
+
 def test_delivery_renewal_commit_keeps_loop_runnable():
     async def start(blocking):
         def renew(delivery_id, claim_token):
