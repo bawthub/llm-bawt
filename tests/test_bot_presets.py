@@ -296,7 +296,7 @@ def test_existing_custom_bot_is_left_alone(crew_catalog):
     with _fakes(profiles=_Profiles({"helper"})) as f:
         body = _client().post("/v1/setup/bot-presets",
                               json={"selection": ["stock/helper", "stock/builder"]}).json()
-    assert [r["action"] for r in body["results"]] == ["skip", "created"]
+    assert {r["slug"]: r["action"] for r in body["results"]} == {"helper": "skip", "builder": "created"}
     assert [p["slug"] for p in f.created] == ["builder"]
 
 
