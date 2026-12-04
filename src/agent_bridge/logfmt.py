@@ -18,14 +18,17 @@ turn, `` ERROR `` or `` WARN `` for problems, or an event name.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import contextvars
 import json
 import logging
 import os
+import queue
 import re
 import sys
 import time
+from logging.handlers import QueueHandler, QueueListener
 from typing import Any, Iterator, TextIO
 
 CORRELATION_KEYS: tuple[str, ...] = ("req", "bot", "task", "session", "tool_use")
@@ -276,6 +279,51 @@ def env_level(default: int = logging.INFO) -> int:
     return getattr(logging, "WARNING" if name == "WARN" else name, default) if name else default
 
 
+class BackgroundFileHandler(QueueHandler):
+    """Runs ``target``'s disk writes on a background thread.
+
+    A slow disk (a big delete on the same filesystem, say) must never stall
+    the caller, which is usually an event loop. Filtering and formatting stay
+    on the caller's thread, so log-context variables and level checks behave
+    exactly as before and the file gets the same line; only the write moves.
+    When the queue is full the record is dropped rather than blocking.
+    """
+
+    def __init__(self, target: logging.Handler, maxsize: int = 10_000) -> None:
+        super().__init__(queue.Queue(maxsize))
+        self.target = target
+        self.dropped = 0
+        self.setLevel(target.level)
+        self.setFormatter(target.formatter)
+        for flt in target.filters:
+            self.addFilter(flt)
+        # The record arrives fully formatted; the target only writes it.
+        target.filters = []
+        target.setFormatter(logging.Formatter("%(message)s"))
+        self.listener = QueueListener(self.queue, target)
+        self.listener.start()
+        atexit.register(self.stop)
+
+    def enqueue(self, record: logging.LogRecord) -> None:
+        try:
+            self.queue.put_nowait(record)
+        except queue.Full:
+            self.dropped += 1
+
+    def flush(self) -> None:
+        """Wait for queued records to reach disk. Logging never calls this
+        per record; only explicit flushes and shutdown do."""
+        if self.listener._thread is not None:
+            self.queue.join()
+        self.target.flush()
+
+    def stop(self) -> None:
+        """Drain pending records to disk and close the target."""
+        if self.listener._thread is not None:
+            self.listener.stop()
+        self.target.close()
+
+
 def configure_logging(
     component: str,
     *,
@@ -294,6 +342,9 @@ def configure_logging(
 
     stdout_level = env_level() if level is None else level
     root = logging.getLogger()
+    for old in root.handlers:
+        if isinstance(old, BackgroundFileHandler):
+            old.stop()
     root.handlers.clear()
     handler = logging.StreamHandler(stream or sys.stderr)
     handler.setFormatter(LogfmtFormatter(component, json_mode=os.getenv("LOG_FORMAT", "").lower() == "json"))
@@ -308,7 +359,7 @@ def configure_logging(
             fh.setFormatter(LogfmtFormatter(component))
             fh.setLevel(logging.DEBUG)
             fh.addFilter(RedactFilter())
-            root.addHandler(fh)
+            root.addHandler(BackgroundFileHandler(fh))
             root_level = logging.DEBUG
         except OSError as exc:
             root.warning("debug_log_unavailable path=%s error=%s", debug_file, exc)

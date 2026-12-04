@@ -109,6 +109,64 @@ def test_debug_stays_out_of_stdout_but_reaches_debug_file(tmp_path):
         root.setLevel(saved[1])
 
 
+def test_slow_debug_file_never_blocks_the_caller(tmp_path):
+    """TASK-2794: a stalled disk write must not freeze the event loop."""
+    import threading
+    import time
+
+    root = logging.getLogger()
+    saved = (root.handlers[:], root.level)
+    path = tmp_path / "d.log"
+    release = threading.Event()
+    try:
+        logfmt.configure_logging("app", stream=io.StringIO(), debug_file=str(path))
+        bg = next(h for h in root.handlers if isinstance(h, logfmt.BackgroundFileHandler))
+        real_emit = bg.target.emit
+
+        def stalled_emit(record):
+            release.wait(5)
+            real_emit(record)
+
+        bg.target.emit = stalled_emit
+        with logfmt.log_context(bot="fixture-bot"):
+            start = time.monotonic()
+            for i in range(50):
+                logging.getLogger("llm_bawt.x").debug("slow_disk n=%d token=sk-abcdefghijklmnopqrstuvwx", i)
+            elapsed = time.monotonic() - start
+        assert elapsed < 0.5
+        release.set()
+        bg.flush()
+        text = path.read_text()
+        assert text.count("DEBUG app slow_disk") == 50
+        # Formatting happened on the caller: context and redaction survive.
+        assert "bot=fixture-bot" in text
+        assert "sk-abcdefghijklmnopqrstuvwx" not in text
+    finally:
+        release.set()
+        for h in root.handlers:
+            if isinstance(h, logfmt.BackgroundFileHandler):
+                h.stop()
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+
+
+def test_full_queue_drops_instead_of_blocking(tmp_path):
+    import threading
+
+    release = threading.Event()
+    target = logging.FileHandler(tmp_path / "d.log")
+    real_emit = target.emit
+    target.emit = lambda record: (release.wait(5), real_emit(record))
+    bg = logfmt.BackgroundFileHandler(target, maxsize=2)
+    try:
+        for i in range(10):
+            bg.handle(logging.LogRecord("x", logging.INFO, __file__, 1, "m%d", (i,), None))
+        assert bg.dropped >= 7
+    finally:
+        release.set()
+        bg.stop()
+
+
 def test_aws_sdk_debug_never_reaches_the_debug_file(tmp_path):
     """TASK-2386: botocore DEBUG prints signed request headers."""
     root = logging.getLogger()
