@@ -94,3 +94,23 @@ def test_profile_only_delete_is_unchanged(env):
     env.execute.assert_not_called()
     # TASK-2044: without a purge the data is retained, so privacy tags stay.
     env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
+
+
+def test_delete_runs_blocking_db_work_off_the_event_loop(env):
+    """TASK-2801: the purge and the plain delete must not run on the loop thread."""
+    import threading
+
+    seen = {}
+    loop_thread = {}
+
+    async def record_loop(*_a, **_k):
+        loop_thread["id"] = threading.get_ident()
+
+    env.published.side_effect = record_loop
+    env.execute.side_effect = lambda *a, **k: seen.setdefault("purge", threading.get_ident()) and {"slug": "source"}
+    env.store.delete.side_effect = lambda *a, **k: seen.setdefault("delete", threading.get_ident()) or True
+
+    assert env.client.delete(f"/v1/bots/source/profile?purge=true&manifest_digest={DIGEST}").status_code == 200
+    assert seen["purge"] != loop_thread["id"]
+    assert env.client.delete("/v1/bots/source/profile").status_code == 200
+    assert seen["delete"] != loop_thread["id"]

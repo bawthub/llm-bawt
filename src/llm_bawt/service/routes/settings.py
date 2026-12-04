@@ -389,7 +389,7 @@ async def _persist_bot_profile(
     slug = str(payload.get("slug") or "").strip().lower()
     if not slug:
         raise HTTPException(status_code=400, detail="Bot slug is required")
-    previous = store.get(slug)
+    previous = await asyncio.to_thread(store.get, slug)
     if create_only and previous is not None:
         raise HTTPException(status_code=409, detail=f"Bot '{slug}' already exists")
 
@@ -403,8 +403,6 @@ async def _persist_bot_profile(
     # A create (including first-run setup) must work without avatar egress:
     # keep the raw value for native emoji / same-origin fallback.
     if "avatar" in payload:
-        import asyncio
-
         from ...media.avatar import resolve_avatar_render
 
         new_avatar = payload.get("avatar")
@@ -422,23 +420,28 @@ async def _persist_bot_profile(
 
     # Provider health is probed here, before the save's transaction, so no
     # network call runs under the bot's admission lock (TASK-1302 A1′).
-    route_gate = ProfileRouteGate.for_payload(service.config, store.engine, payload)
+    # The probe and the save are blocking DB/network work: run them off the
+    # event loop (TASK-2801).
+    route_gate = await asyncio.to_thread(ProfileRouteGate.for_payload, service.config, store.engine, payload)
     guard = ProfileSaveGuard(ProfileSwitchGate(), route_gate)
-    try:
+
+    def _write():
         if create_only:
             # Initialize the settings table before opening the one write
             # transaction; schema bootstrap can issue DDL on a fresh install.
             settings_store = get_runtime_settings_store(service.config)
             if settings_store.engine is None:
                 raise HTTPException(status_code=503, detail="Runtime settings DB unavailable")
-            profile = BotCreateTransaction(store).create(
+            return BotCreateTransaction(store).create(
                 payload, runtime_settings or {}, guard,
                 lambda conn, writes: _validate_setting_writes(store.engine, writes, conn=conn),
                 on_create=on_create,
                 **({"before_create": before_create} if before_create is not None else {}),
             )
-        else:
-            profile = store.upsert(payload, guard=guard, require_existing=require_existing)
+        return store.upsert(payload, guard=guard, require_existing=require_existing)
+
+    try:
+        profile = await asyncio.to_thread(_write)
     except BotAlreadyExists as existing:
         raise HTTPException(status_code=409, detail=str(existing)) from existing
     except BotProfileNotFound as missing:
@@ -475,10 +478,14 @@ async def _persist_bot_profile(
     if create_only:
         await _provision_bot_storage(service, profile.slug)
     _clear_session_model_overrides(service, bot_id=profile.slug)
-    rotated_threads = _rotate_threads_on_runtime_switch(store.engine, previous, profile)
 
-    response = _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
-                                    tags=_profile_tags(store.engine, [profile.slug]))
+    def _finish():
+        rotated = _rotate_threads_on_runtime_switch(store.engine, previous, profile)
+        return rotated, _to_profile_response(
+            profile, settings=_effective_bot_settings(service, profile.slug),
+            tags=_profile_tags(store.engine, [profile.slug]))
+
+    rotated_threads, response = await asyncio.to_thread(_finish)
     await _publish_bot_profile_changed(service, profile.slug)
     await _publish_runtime_switch_threads(service, profile.slug, rotated_threads)
     return response
@@ -866,7 +873,7 @@ async def patch_bot_profile(slug: str, request: BotProfilePatchRequest, http_req
 
     actor = profile_actor(http_request, user_id, request.updated_by)
     for attempt in range(1, _PATCH_ATTEMPTS + 1):
-        existing = store.get(slug.strip().lower())
+        existing = await asyncio.to_thread(store.get, slug.strip().lower())
         if not existing:
             raise HTTPException(status_code=404, detail=f"Bot '{slug}' not found")
         payload = _patch_payload(existing, request, actor)
@@ -1007,8 +1014,10 @@ async def delete_bot_profile(
     normalized_slug = slug.strip().lower()
     if purge:
         # One transaction deletes data, tags and profile, or nothing at all.
-        purge_result = _guarded_purge_or_raise(service.config, normalized_slug, manifest_digest,
-                                               delete_profile=True)
+        # The purge is a long synchronous transaction: keep it off the loop (TASK-2801).
+        purge_result = await asyncio.to_thread(
+            _guarded_purge_or_raise, service.config, normalized_slug, manifest_digest,
+            delete_profile=True)
         _reload_bot_registry()
         _reload_service_model_catalog(service)
         _invalidate_bot_instance_cache(service, normalized_slug)
@@ -1019,19 +1028,21 @@ async def delete_bot_profile(
     store = get_bot_profile_store(service.config)
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Bot profiles DB unavailable")
-    from ...bot_slug_aliases import aliases_for
-    with store.engine.connect() as conn:
-        retired = aliases_for(conn, normalized_slug)
-    if retired:
-        raise HTTPException(status_code=409, detail=(
-            f"{normalized_slug} still has retired slug aliases ({', '.join(retired)}); remove them first"))
+    from ...bot_slug_aliases import BotHasAliases, aliases_for
 
-    from ...bot_slug_aliases import BotHasAliases
-    try:
-        # Without a purge the bot's data is retained, so its privacy tags stay.
-        deleted = store.delete(slug, drop_privacy_tags=purge)
-    except BotHasAliases as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    def _delete() -> bool:
+        with store.engine.connect() as conn:
+            retired = aliases_for(conn, normalized_slug)
+        if retired:
+            raise HTTPException(status_code=409, detail=(
+                f"{normalized_slug} still has retired slug aliases ({', '.join(retired)}); remove them first"))
+        try:
+            # Without a purge the bot's data is retained, so its privacy tags stay.
+            return store.delete(slug, drop_privacy_tags=purge)
+        except BotHasAliases as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    deleted = await asyncio.to_thread(_delete)
     if not deleted:
         raise HTTPException(status_code=404, detail="Bot profile not found")
 
