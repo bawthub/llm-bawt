@@ -69,7 +69,8 @@ def test_preview_ignores_non_conversation_rows() -> None:
     summarizer.max_context_tokens = 100
     summarizer.protected_recent_turns = 0
     summarizer.min_messages_per_session = 2
-    summarizer._get_all_messages = lambda: [
+    requested: list[dict] = []
+    summarizer._get_all_messages = lambda **kwargs: requested.append(kwargs) or [
         {
             "id": f"system-{i}",
             "role": "system",
@@ -82,6 +83,8 @@ def test_preview_ignores_non_conversation_rows() -> None:
     ]
 
     assert summarizer.preview_summarizable_sessions() == []
+    # The scheduler's per-bot probe must filter in SQL, not load whole histories.
+    assert requested == [{"unsummarized_turns_only": True}]
 
 
 def test_find_budget_overflow_sessions_identifies_overflow() -> None:

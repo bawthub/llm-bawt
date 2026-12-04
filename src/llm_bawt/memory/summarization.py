@@ -1024,14 +1024,28 @@ class HistorySummarizer:
             return self._settings_getter(key, fallback)
         return fallback
 
-    def _get_all_messages(self) -> list[dict]:
-        """Fetch all messages from the database."""
+    def _get_all_messages(self, *, unsummarized_turns_only: bool = False) -> list[dict]:
+        """Fetch messages from the database, oldest first.
+
+        ``unsummarized_turns_only`` filters in SQL to the rows the eligibility
+        check can use. The scheduler runs that check for every bot each cycle;
+        loading full histories made a large transient heap that kept RSS
+        stepping up and stalled the loop when a full GC caught it (TASK-2798).
+        """
+        where = ""
+        if unsummarized_turns_only:
+            where = """
+                WHERE role IN ('user', 'assistant')
+                  AND COALESCE(summarized, FALSE) = FALSE
+                  AND COALESCE(recalled_history, FALSE) = FALSE
+            """
         with self._backend.engine.connect() as conn:
             from sqlalchemy import text
             sql = text(f"""
                 SELECT id, role, content, timestamp, summarized, recalled_history, summary_metadata, session_id,
                        author_entity_type, author_entity_id
                 FROM {self._backend._messages_table_name}
+                {where}
                 ORDER BY timestamp ASC
             """)
             rows = conn.execute(sql).fetchall()
@@ -1163,7 +1177,7 @@ class HistorySummarizer:
         Uses budget-driven eligibility: only sessions whose messages would
         overflow the token budget are candidates for summarization.
         """
-        messages = self._get_all_messages()
+        messages = self._get_all_messages(unsummarized_turns_only=True)
         # Only conversation turns are summarizable.  Internal/system/tool rows
         # are not shown as messages in the UI and some are omitted from the
         # summarization prompt entirely; counting them here can make an
