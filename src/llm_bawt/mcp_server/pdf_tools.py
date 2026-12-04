@@ -153,7 +153,7 @@ def _link_figures(markdown: str, mark: str, figures: list[dict[str, Any]]) -> st
         if figure.get("page"):
             text += f", page {figure['page']}"
         if figure.get("caption"):
-            text += ": " + re.sub(r"[\[\]\n]+", " ", figure["caption"]).strip()
+            text += ": " + " ".join(re.sub(r"[\[\]]", " ", figure["caption"]).split())
         return text
 
     def render(figure: dict[str, Any]) -> str:

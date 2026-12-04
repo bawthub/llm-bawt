@@ -215,7 +215,8 @@ async def test_catalog_token_budgets():
     # TASK-2630: ops_catalog_edit, bot-proposed catalog edits the user approves (+44): 5,412.
     # TASK-2773: bots_send_message names the auto default (steers only the
     # same task_id) and steer_or_idle, since the default changed (+14): 5,426.
-    assert sum(descriptions) <= 5426, f"Descriptions grew to {sum(descriptions)} tokens"
+    # TASK-2796: pdf_convert, a media PDF to Markdown + figure images (+42): 5,468.
+    assert sum(descriptions) <= 5468, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     # TASK-900: explicit X search adds ~160 tokens; measured catalog 11,239.
