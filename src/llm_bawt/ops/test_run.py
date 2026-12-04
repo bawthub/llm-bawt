@@ -307,6 +307,23 @@ def postgres_body(job_id: str, network: str, password: str) -> dict:
             "HostConfig": _pg_host(mounts=[], network=network)}
 
 
+def ensure_pinned_image(api, reference: str) -> None:
+    """Pull a digest-pinned image when the host lacks it. Digest pulls carry no
+    tag, so any ``docker image prune`` counts them as dangling and deletes them
+    between runs. The digest makes the re-pull content-identical."""
+    try:
+        api.request("GET", f"/images/{quote(reference, safe='')}/json")
+        return
+    except (OSError, RuntimeError) as exc:
+        if "404" not in str(exc):
+            raise
+    repo, digest = reference.split("@", 1)
+    try:
+        api.request("POST", "/images/create?" + urlencode({"fromImage": repo, "tag": digest}))
+    except (OSError, RuntimeError) as exc:
+        raise RuntimeError(f"pinned image {reference} is missing and could not be pulled: {exc}") from exc
+
+
 def private_postgres_body(job_id: str, socket_volume: str) -> dict:
     """No network at all: the cluster listens only on its Unix socket, in a
     volume the suite container shares. Trust auth is confined to that socket."""
@@ -811,6 +828,7 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             socket_volume = f"{n['volume']}-pgsock-{job['name']}"
             volumes.append(socket_volume)
             api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": _labels(job_id, "volume")})
+            ensure_pinned_image(api, PRIVATE_PG_IMAGE)
             pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created)
             mine.append(pg)
             api.request("POST", f"/containers/{quote(pg, safe='')}/start")

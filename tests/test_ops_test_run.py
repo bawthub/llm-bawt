@@ -790,3 +790,25 @@ def test_seeded_focused_suites_validate():
         spec = test_run.validate_spec(json.loads(seed["command_script"]) | {"source_path": "/srv/x"})
         assert test_run.focused(spec["suites"]["focused"])
         assert "tests" in json.loads(seed["args_schema_json"])["properties"]
+
+
+def test_ensure_pinned_image_pulls_only_when_missing():
+    class Api:
+        def __init__(self, present):
+            self.present, self.calls = present, []
+
+        def request(self, method, path, body=None):
+            self.calls.append((method, path))
+            if method == "GET" and not self.present:
+                raise RuntimeError("Docker HTTP 404: no such image")
+
+    ref = test_run.PRIVATE_PG_IMAGE
+    present = Api(True)
+    test_run.ensure_pinned_image(present, ref)
+    assert [m for m, _ in present.calls] == ["GET"]
+    missing = Api(False)
+    test_run.ensure_pinned_image(missing, ref)
+    method, path = missing.calls[-1]
+    repo, digest = ref.split("@")
+    assert method == "POST" and path == "/images/create?" + test_run.urlencode(
+        {"fromImage": repo, "tag": digest})
