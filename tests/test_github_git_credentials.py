@@ -373,6 +373,33 @@ async def test_mint_errors_do_not_leak_secret_to_response_or_logs(client, adapte
     assert "test-sensitive-value" not in response.text + caplog.text
 
 
+_INSTALLATION_LOOKUP = httpx.Request("GET", "https://api.github.com/repos/Other/Project/installation")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, status, detail", [
+    (httpx.ReadTimeout("test-sensitive-value", request=_INSTALLATION_LOOKUP), 504,
+     "GitHub API timed out (GET /repos/Other/Project/installation)"),
+    (httpx.HTTPStatusError(
+        "test-sensitive-value", request=_INSTALLATION_LOOKUP,
+        response=httpx.Response(404, text="test-sensitive-value", request=_INSTALLATION_LOOKUP),
+    ), 502, "GitHub API returned HTTP 404 (GET /repos/Other/Project/installation)"),
+    (httpx.ConnectError("test-sensitive-value", request=_INSTALLATION_LOOKUP), 502,
+     "GitHub API unreachable: ConnectError (GET /repos/Other/Project/installation)"),
+    (httpx.ConnectError("test-sensitive-value"), 502, "GitHub API unreachable: ConnectError"),
+    (RuntimeError("test-sensitive-value"), 502, "git-credential mint failed: RuntimeError"),
+])
+async def test_mint_failure_names_the_github_call_without_bodies(
+    client, adapter, monkeypatch, caplog, error, status, detail,
+):
+    monkeypatch.setattr(adapter, "git_credential_token", Mock(side_effect=error))
+    with caplog.at_level("WARNING"):
+        response = await client.get("/v1/providers/github/git-credential?repository=Other/Project")
+    assert response.status_code == status and response.json() == {"detail": detail}
+    assert detail in caplog.text
+    assert "test-sensitive-value" not in response.text + caplog.text
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("credential", ["missing", "bad", "other-gate"])
 @pytest.mark.parametrize("malformed_json", [False, True])

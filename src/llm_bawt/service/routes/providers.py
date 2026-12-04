@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import re
 
+import httpx
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -631,6 +633,22 @@ async def git_commit_receipt(body: CommitReceiptRequest, request: Request, respo
     return {"commit_sha": sha, "repo_key": body.repo_key, "turn_id": context.turn_id, "bot_id": context.bot_id}
 
 
+def _git_credential_failure(error: Exception) -> tuple[int, str]:
+    """Name a failed mint by GitHub call and status; never bodies or headers."""
+    try:
+        request = error.request if isinstance(error, httpx.HTTPError) else None
+    except RuntimeError:  # an httpx error raised without a request attached
+        request = None
+    call = f" ({request.method} {request.url.path})" if request is not None else ""
+    if isinstance(error, httpx.TimeoutException):
+        return 504, f"GitHub API timed out{call}"
+    if isinstance(error, httpx.HTTPStatusError):
+        return 502, f"GitHub API returned HTTP {error.response.status_code}{call}"
+    if isinstance(error, httpx.TransportError):
+        return 502, f"GitHub API unreachable: {type(error).__name__}{call}"
+    return 502, f"git-credential mint failed: {type(error).__name__}"
+
+
 @router.get("/v1/providers/github/git-credential")
 async def github_git_credential(
     request: Request, repository: str | None = None, host: str = "github.com",
@@ -677,9 +695,10 @@ async def github_git_credential(
         ) from None
     except GitHubConfigError:
         raise HTTPException(status_code=503, detail="GitHub App configuration unavailable", headers=no_store) from None
-    except Exception:  # noqa: BLE001 — never log upstream bodies or credentials
-        logger.warning("git-credential mint failed")
-        raise HTTPException(status_code=502, detail="git-credential mint failed", headers=no_store) from None
+    except Exception as error:  # noqa: BLE001 — never log upstream bodies or credentials
+        status_code, detail = _git_credential_failure(error)
+        logger.warning("git-credential mint failed: %s", detail)
+        raise HTTPException(status_code=status_code, detail=detail, headers=no_store) from None
 
     # git credential helper protocol: key=value lines on stdout.
     body = f"username=x-access-token\npassword={token}\n"
