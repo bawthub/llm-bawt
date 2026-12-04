@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 
 class PresetSelection(BaseModel):
     selection: list[str] | None = Field(default=None, max_length=presets._MAX_PRESETS * 4)
-    # Optional per-preset endpoint choice: ``{"starter/helper": 12}``.
+    # Optional per-preset endpoint choice: ``{"stock/alpha": 12}``.
     endpoints: dict[str, int] | None = None
     guide_me: bool | None = None
 
@@ -92,7 +92,11 @@ def load_state(config, selection: list[str] | None = None,
         else:
             selection = presets.normalize_selection(selection, known)
     elif isinstance(stored, list):
-        selection = [ref for ref in stored if ref in known]
+        # A saved ref to a removed preset is reported, never dropped silently.
+        try:
+            selection, retired = presets.partition_selection(stored, known)
+        except presets.PresetError:
+            selection = [ref for ref in stored if isinstance(ref, str) and ref in known]
     else:
         selection = presets.recommended_refs(packs)
     profiles = get_bot_profile_store(config)
@@ -102,10 +106,8 @@ def load_state(config, selection: list[str] | None = None,
     for ref in retired:
         slug = ref.split("/", 1)[1]
         rows.append({"ref": ref, "slug": slug, "name": slug, "action": "blocked",
-                     "reason": "This preset is no longer offered. Change your selection to continue."})
-    selected = set(selection)
-    visible = [p.public() for p in packs if any(not bot.legacy or bot.ref in selected for bot in p.presets)]
-    return {"packs": visible, "selection": selection,
+                     "reason": f"'{slug}' is no longer offered. Change your selection to continue."})
+    return {"packs": [p.public() for p in packs], "selection": selection,
             "stored": isinstance(stored, list), "plan": rows,
             "_known": known, "_tags": tags}
 

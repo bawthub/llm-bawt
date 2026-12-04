@@ -2,8 +2,7 @@
 
 One catalog serves the terminal installer and the browser wizard:
 
-- the built-in ``starter`` pack: portable starting points, with legacy
-  entries retained for saved selections;
+- the generated ``stock`` pack (``setup_catalog.json``): the product lineup;
 - optional packs an operator imports (for example one exported from another
   installation with ``python -m llm_bawt.seeding.preset_cli export``). Packs
   are stored in runtime settings, never shipped as product defaults.
@@ -32,9 +31,10 @@ if TYPE_CHECKING:
 
 SELECTION_KEY = "setup.bot_presets.selected"
 PACKS_KEY = "setup.bot_presets.packs"
-BUILTIN_PACK = "starter"
 GENERATED_PACK = "stock"
-_PRODUCT_PACKS = frozenset({BUILTIN_PACK, GENERATED_PACK})
+# "starter" was the retired Helper/Builder/Critic/Planner pack; it stays
+# reserved so an import can't reuse its refs for different bots.
+_PRODUCT_PACKS = frozenset({"starter", GENERATED_PACK})
 GENERATED_CATALOG = Path(__file__).with_name("setup_catalog.json")
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
@@ -64,10 +64,9 @@ class BotPreset:
     pick_if: str = ""
     differs: str = ""
     recommended: bool = False
-    legacy: bool = False
     provider_preference: tuple[str, ...] = ()
     description: str = ""
-    # None is an external/legacy pack; an empty tuple is a generated preset
+    # None is an external (imported) pack; an empty tuple is a generated preset
     # with no role dependencies. This internal metadata never travels via API.
     role_dependencies: tuple[SetupRole, ...] | None = None
 
@@ -165,7 +164,6 @@ def parse_pack(raw: Any) -> PresetPack:
             pick_if=_text(item, "pick_if"),
             differs=_text(item, "differs"),
             recommended=bool(item.get("recommended", False)),
-            legacy=pack == BUILTIN_PACK and item.get("legacy") is True,
             provider_preference=tuple(v.lower() for v in _strings(item, "provider_preference")),
             description=_text(item, "summary"),
         ))
@@ -257,11 +255,6 @@ def pack_digest(document: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def builtin_pack() -> PresetPack:
-    raw = json.loads(Path(__file__).with_name("bot_presets.json").read_text(encoding="utf-8"))
-    return parse_pack(raw)
-
-
 def load_generated_pack(path: Path) -> PresetPack:
     from ..prompt_synced_defaults import SYNCED_DIR
     from .setup_role_dependencies import portable_role_prompt_keys, required_roles
@@ -298,13 +291,7 @@ def stored_packs(raw: Any) -> list[PresetPack]:
 
 
 def all_packs(stored: Any) -> list[PresetPack]:
-    compatibility = builtin_pack()
-    if not GENERATED_CATALOG.is_file():
-        return [compatibility, *stored_packs(stored)]
-    generated = load_generated_pack(GENERATED_CATALOG)
-    legacy = replace(compatibility, title="Previous starter lineup", description="",
-                     presets=tuple(replace(p, legacy=True) for p in compatibility.presets))
-    return [generated, legacy, *stored_packs(stored)]
+    return [load_generated_pack(GENERATED_CATALOG), *stored_packs(stored)]
 
 
 def presets_by_ref(packs: Iterable[PresetPack]) -> dict[str, BotPreset]:
@@ -313,7 +300,7 @@ def presets_by_ref(packs: Iterable[PresetPack]) -> dict[str, BotPreset]:
 
 def recommended_refs(packs: Iterable[PresetPack]) -> list[str]:
     return [p.ref for pack in packs if pack.pack in _PRODUCT_PACKS
-            for p in pack.presets if p.recommended and not p.legacy]
+            for p in pack.presets if p.recommended]
 
 
 def normalize_selection(refs: Any, known: Mapping[str, BotPreset]) -> list[str]:
@@ -395,8 +382,6 @@ def plan(selection: list[str], known: Mapping[str, BotPreset], usable: list[Endp
                         else [t for t in preset.tags if t not in known_tags])
         if preset.slug in existing:
             row.update(action="skip", reason=f"A bot named '{preset.slug}' already exists; it is left unchanged.")
-        elif preset.legacy:
-            row.update(action="blocked", reason="This legacy preset is no longer offered. Change your selection to continue.")
         elif override is not None and choice is None:
             row.update(action="blocked", reason="The chosen model is not usable by an agent on this install.")
         elif choice is None:

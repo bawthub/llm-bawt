@@ -24,9 +24,17 @@ def _pack(**over):
 
 
 @pytest.fixture
-def legacy_catalog(tmp_path, monkeypatch):
-    """Exercise old installs independently of the packaged stock resources."""
-    monkeypatch.setattr(bp, "GENERATED_CATALOG", tmp_path / "setup_catalog.json")
+def crew_catalog(tmp_path, monkeypatch):
+    """A small untagged stock lineup, independent of the packaged roster."""
+    target = tmp_path / "setup_catalog.json"
+    profiles = [{"key": slug, "slug": slug, "name": slug.title(), "summary": "Does a thing.",
+                 "system_prompt": f"You are a {slug}.", "role": "Assistant", "tags": [],
+                 "recommended": True}
+                for slug in ("helper", "builder", "critic")]
+    assert stage_catalog(lambda: SetupSeedSnapshot({"helper", "builder", "critic"}, profiles, {}, set()), target)
+    monkeypatch.setattr(bp, "GENERATED_CATALOG", target)
+    monkeypatch.setattr(routes, "install_missing_roles", MagicMock())
+    return target
 
 
 @pytest.fixture
@@ -42,28 +50,21 @@ def generated_catalog(tmp_path, monkeypatch):
     return target
 
 
-def test_builtin_pack_uses_generated_roster_and_preserves_legacy_refs(generated_catalog):
+def test_only_the_generated_stock_pack_is_offered(generated_catalog):
     packs = bp.all_packs(None)
-    assert packs[0].pack == bp.GENERATED_PACK
-    stock = [preset for preset in packs[0].presets if not preset.legacy]
+    assert [p.pack for p in packs] == [bp.GENERATED_PACK]
+    stock = list(packs[0].presets)
     assert [p.name for p in stock] == ["Alpha", "Beta", "Gamma"]
     assert stock[0].role_dependencies[0].slug == "audit"
     assert "role_dependencies" not in stock[0].public()
     assert bp.recommended_refs(packs) == ["stock/alpha"]
-    assert bp.presets_by_ref(packs)["starter/helper"].legacy
+    assert "stock/helper" not in bp.presets_by_ref(packs)
     assert stage_catalog(lambda: SetupSeedSnapshot(set(), [], {}, set()), generated_catalog)
+    assert [p.pack for p in bp.all_packs(None)] == [bp.GENERATED_PACK]
     assert not bp.all_packs(None)[0].presets
-    assert all(p.legacy for p in bp.all_packs(None)[1].presets)
 
 
 def test_shipped_catalog_loads_against_shipped_role_prompts():
-    if not bp.GENERATED_CATALOG.is_file():
-        # The generated roster is an installation's own lineup. A copy without
-        # it (the public source export) offers the current starter pack instead.
-        packs = bp.all_packs(None)
-        assert packs[0] == bp.builtin_pack()
-        assert packs[0].presets and not any(p.legacy for p in packs[0].presets)
-        return
     stock = bp.load_generated_pack(bp.GENERATED_CATALOG)
     assert stock.pack == bp.GENERATED_PACK
     # The roster is regenerated from the source lineup; check its shape, not its members.
@@ -104,15 +105,15 @@ def test_packaged_catalog_rejects_missing_role_prompt(tmp_path, monkeypatch):
 def test_bad_stored_pack_is_skipped_and_builtin_id_reserved():
     assert bp.stored_packs([{"pack": "x"}, _pack()])[0].pack == "extra"
     with pytest.raises(bp.PresetError):
-        bp.merge_pack([], bp.parse_pack({**_pack(), "pack": bp.BUILTIN_PACK}))
+        bp.merge_pack([], bp.parse_pack({**_pack(), "pack": "starter"}))
 
 
-def test_selection_refuses_unknown_and_slug_collision():
+def test_selection_refuses_unknown_and_slug_collision(crew_catalog):
     known = bp.presets_by_ref(bp.all_packs([_pack(slug="helper")]))
     with pytest.raises(bp.PresetError, match="unknown"):
         bp.normalize_selection(["nope/xx"], known)
     with pytest.raises(bp.PresetError, match="both create"):
-        bp.normalize_selection(["starter/helper", "extra/alpha"], known)
+        bp.normalize_selection(["stock/helper", "extra/alpha"], known)
 
 
 def test_plan_prefers_vendor_skips_existing_and_blocks_without_endpoint():
@@ -215,17 +216,17 @@ def test_get_offers_recommended_selection_until_one_is_stored():
     assert all(row["action"] == "create" for row in body["plan"])
 
 
-def test_subset_creates_exactly_those_bots_and_rerun_skips(legacy_catalog):
+def test_subset_creates_exactly_those_bots_and_rerun_skips(crew_catalog):
     with _fakes() as f:
         client = _client()
-        saved = client.put("/v1/setup/bot-presets", json={"selection": ["starter/critic"]})
+        saved = client.put("/v1/setup/bot-presets", json={"selection": ["stock/critic"]})
         assert saved.status_code == 200 and saved.json()["stored"] is True
         first = client.post("/v1/setup/bot-presets").json()
         again = client.post("/v1/setup/bot-presets").json()
     assert [r["action"] for r in first["results"]] == ["created"]
     assert [p["slug"] for p in f.created] == ["critic"]
-    assert f.created[0]["tags"] == ["reviewer"] and f.created[0]["endpoint_id"] == 7
-    assert f.created[0]["system_prompt"].startswith("You are a reviewer")
+    assert f.created[0]["tags"] == [] and f.created[0]["endpoint_id"] == 7
+    assert f.created[0]["system_prompt"] == "You are a critic."
     assert [r["action"] for r in again["results"]] == ["skip"]
     assert len(f.created) == 1
     f.default_bot.assert_called_once()
@@ -281,7 +282,7 @@ def test_generated_role_conflict_blocks_only_the_dependent_bot(generated_catalog
     assert [p["slug"] for p in f.created] == ["beta"]
 
 
-def test_retired_stock_choice_does_not_fall_back_to_a_legacy_name(generated_catalog):
+def test_retired_stock_choice_is_blocked_not_recreated(generated_catalog):
     assert stage_catalog(lambda: SetupSeedSnapshot(set(), [], {}, set()), generated_catalog)
     with _fakes() as f:
         client = _client()
@@ -291,15 +292,15 @@ def test_retired_stock_choice_does_not_fall_back_to_a_legacy_name(generated_cata
         assert not f.created
 
 
-def test_existing_custom_bot_is_left_alone(legacy_catalog):
+def test_existing_custom_bot_is_left_alone(crew_catalog):
     with _fakes(profiles=_Profiles({"helper"})) as f:
         body = _client().post("/v1/setup/bot-presets",
-                              json={"selection": ["starter/helper", "starter/builder"]}).json()
+                              json={"selection": ["stock/helper", "stock/builder"]}).json()
     assert [r["action"] for r in body["results"]] == ["skip", "created"]
     assert [p["slug"] for p in f.created] == ["builder"]
 
 
-def test_no_connection_blocks_and_creates_nothing(legacy_catalog):
+def test_no_connection_blocks_and_creates_nothing(crew_catalog):
     with _fakes(usable=[]) as f:
         body = _client().post("/v1/setup/bot-presets").json()
     assert {r["action"] for r in body["results"]} == {"blocked"}
@@ -322,10 +323,10 @@ def test_unknown_selection_is_rejected_without_saving():
     assert bp.SELECTION_KEY not in f.settings.values
 
 
-def test_retry_creates_valid_presets_and_reports_a_retired_choice(legacy_catalog):
+def test_retry_creates_valid_presets_and_reports_a_retired_choice(crew_catalog):
     with _fakes() as f:
         client = _client()
-        body = {"selection": ["starter/retired", "starter/critic"]}
+        body = {"selection": ["stock/retired", "stock/critic"]}
         first = client.post("/v1/setup/bot-presets", json=body)
         again = client.post("/v1/setup/bot-presets", json=body)
     assert first.status_code == again.status_code == 200
@@ -335,15 +336,30 @@ def test_retry_creates_valid_presets_and_reports_a_retired_choice(legacy_catalog
     assert [p["slug"] for p in f.created] == ["critic"]
 
 
+def test_saved_retired_starter_ref_prompts_a_change(crew_catalog, capsys):
+    settings = _Settings({bp.SELECTION_KEY: ["starter/planner", "stock/critic"]})
+    with _fakes(settings=settings) as f:
+        body = _client().get("/v1/setup/bot-presets").json()
+        assert [p["pack"] for p in body["packs"]] == ["stock"]
+        assert body["selection"] == ["stock/critic"]
+        retired = [r for r in body["plan"] if r["ref"] == "starter/planner"]
+        assert retired[0]["action"] == "blocked"
+        assert retired[0]["reason"] == "'planner' is no longer offered. Change your selection to continue."
+        with patch.object(preset_cli, "_config", return_value=f.config), \
+                patch("llm_bawt.service.dependencies.get_runtime_settings_store", return_value=settings):
+            assert preset_cli.main(["list"]) == 0
+    assert "Saved choice starter/planner: 'planner' is no longer offered" in capsys.readouterr().out
+
+
 def test_malformed_retry_ref_is_rejected_before_creation():
     with _fakes() as f:
         response = _client().post("/v1/setup/bot-presets",
-                                  json={"selection": ["starter/critic", "starter/a/b"]})
+                                  json={"selection": ["stock/critic", "stock/a/b"]})
     assert response.status_code == 400
     assert f.created == []
 
 
-def test_cli_select_by_number_and_import(tmp_path, capsys, legacy_catalog):
+def test_cli_select_by_number_and_import(tmp_path, capsys, crew_catalog):
     pack = tmp_path / "pack.json"
     pack.write_text(__import__("json").dumps(_pack()))
     with _fakes() as f, patch.object(preset_cli, "_config", return_value=f.config), \
@@ -352,12 +368,12 @@ def test_cli_select_by_number_and_import(tmp_path, capsys, legacy_catalog):
         assert preset_cli.main(["list"]) == 0
         listing = capsys.readouterr().out
         assert "Extra" in listing and "Alpha" in listing
-        builtin = bp.builtin_pack().presets
+        builtin = bp.all_packs(None)[0].presets
         helper = next(i for i, preset in enumerate(builtin, 1) if preset.key == "helper")
         assert preset_cli.main(["select", str(helper), str(len(builtin) + 1)]) == 0
-        assert f.settings.values[bp.SELECTION_KEY] == ["starter/helper", "extra/alpha"]
+        assert f.settings.values[bp.SELECTION_KEY] == ["stock/helper", "extra/alpha"]
         assert preset_cli.main(["select", "current"]) == 0
-        assert f.settings.values[bp.SELECTION_KEY] == ["starter/helper", "extra/alpha"]
+        assert f.settings.values[bp.SELECTION_KEY] == ["stock/helper", "extra/alpha"]
         assert preset_cli.main(["select", "none"]) == 0
         assert f.settings.values[bp.SELECTION_KEY] == []
         assert preset_cli.main(["select", "99"]) == 2
@@ -512,10 +528,10 @@ def test_export_snapshot_excludes_private_in_one_read_only_statement():
     engine.dispose.assert_called_once()
 
 
-def test_route_refusal_is_reported_as_failed_not_as_an_existing_bot(legacy_catalog):
+def test_route_refusal_is_reported_as_failed_not_as_an_existing_bot(crew_catalog):
     with _fakes(refuse={"critic"}) as f:
         body = _client().post("/v1/setup/bot-presets",
-                              json={"selection": ["starter/critic", "starter/builder"]}).json()
+                              json={"selection": ["stock/critic", "stock/builder"]}).json()
     assert body["ok"] is False
     builder, critic = body["results"]  # catalog order
     assert critic["action"] == "failed" and "not connected" in critic["reason"]

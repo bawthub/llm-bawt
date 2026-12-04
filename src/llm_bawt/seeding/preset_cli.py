@@ -71,7 +71,11 @@ def _plain(state: dict[str, Any], out: TextIO) -> None:
                 if preset.get(key):
                     out.write(f"        {label}: {preset[key]}\n")
     actions = {row["ref"]: row for row in state["plan"]}
-    blocked = [row for row in actions.values() if row["action"] == "blocked"]
+    offered = {p["ref"] for pack in state["packs"] for p in pack["presets"]}
+    for row in actions.values():
+        if row["ref"] not in offered:
+            out.write(f"\n  Saved choice {row['ref']}: {row['reason']}\n")
+    blocked = [row for row in actions.values() if row["action"] == "blocked" and row["ref"] in offered]
     if blocked:
         out.write("\n  Bots are created after you connect a model provider in the browser setup.\n")
 
