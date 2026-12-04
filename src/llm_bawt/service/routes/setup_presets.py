@@ -107,7 +107,7 @@ def load_state(config, selection: list[str] | None = None,
         slug = ref.split("/", 1)[1]
         rows.append({"ref": ref, "slug": slug, "name": slug, "action": "blocked",
                      "reason": f"'{slug}' is no longer offered. Change your selection to continue."})
-    return {"packs": [p.public() for p in packs], "selection": selection,
+    return {"packs": [p.public() for p in packs if p.presets], "selection": selection,
             "stored": isinstance(stored, list), "plan": rows,
             "_known": known, "_tags": tags}
 
