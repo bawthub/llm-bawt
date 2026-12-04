@@ -308,17 +308,25 @@ def build_agent_image_manifest(
         header = (
             f"[Attached Images] The user attached {n} image(s) to this message. "
             "You can see them inline; your tools can fetch the same assets by "
-            "curling these URLs (HTTP GET, no auth on the internal network). "
+            f"curling these URLs ({AGENT_FETCH_HINT}). "
             "The `public:` link is the one to paste back to the user:"
         )
     else:
         header = (
             f"[Attached Files] The user attached {n} file(s) to this message "
-            f"({n_images} image(s) visible inline). Your tools can fetch them by "
-            "curling the `original` URLs (HTTP GET, no auth on the internal "
-            "network). The `public:` link is the one to paste back to the user:"
+            f"({n_images} image(s) visible inline). Read a file by downloading its "
+            f"`original` URL ({AGENT_FETCH_HINT}). "
+            "The `public:` link is the one to paste back to the user:"
         )
     return header + "\n" + "\n".join(lines)
+
+
+#: How an agent's shell authenticates the internal upload URLs (TASK-2795).
+#: The API requires a key, so the old "no auth on the internal network" note
+#: sent agents into 401s; the bridge exports its key file path for this.
+AGENT_FETCH_HINT = (
+    'HTTP GET with the header "X-LLM-Bawt-Key: $(cat "$LLM_BAWT_API_KEY_FILE")"'
+)
 
 
 def attachment_refs(attachments: Iterable[Any] | None) -> list[dict[str, Any]]:

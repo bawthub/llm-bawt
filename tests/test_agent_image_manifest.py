@@ -141,3 +141,26 @@ def test_falls_back_to_get_by_id_without_batch():
     )
     assert "asset_id=ma_AAA" in out
     assert store.by_id_calls == 1
+
+
+def test_manifest_tells_agents_how_to_authenticate():
+    """TASK-2795: the API requires a key, so the manifest must name the header.
+
+    The old "no auth on the internal network" note sent agents into 401s.
+    """
+    store = FakeStore({
+        "ma_IMG": _row("ma_IMG"),
+        "ma_PDF": _row("ma_PDF", kind="file", mime_type="application/pdf",
+                       width=None, height=None, filename="report.pdf"),
+    })
+    images_only = build_agent_image_manifest(
+        [{"asset_id": "ma_IMG", "kind": "image"}], store, origin="http://app:8642")
+    with_file = build_agent_image_manifest(
+        [{"asset_id": "ma_IMG", "kind": "image"}, {"asset_id": "ma_PDF", "kind": "file"}],
+        store, origin="http://app:8642")
+    for out in (images_only, with_file):
+        assert "no auth" not in out
+        assert 'X-LLM-Bawt-Key: $(cat "$LLM_BAWT_API_KEY_FILE")' in out
+    assert "[Attached Files]" in with_file
+    assert "name=report.pdf" in with_file
+    assert "original: http://app:8642/v1/uploads/ma_PDF" in with_file
