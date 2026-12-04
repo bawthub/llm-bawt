@@ -15,7 +15,7 @@ def _live_sink():
     # booting the app or starting its background workers.
     source = ast.parse(textwrap.dedent(inspect.getsource(api.lifespan)))
     handler = next(node for node in ast.walk(source) if isinstance(node, ast.FunctionDef)
-                   and node.name == "_tool_event_sink")
+                   and node.name == "_persist_event")
     code = compile(ast.Module(body=[handler], type_ignores=[]), api.__file__, "exec")
     snapshots: list[str] = []
     writes: list[dict] = []
@@ -30,7 +30,7 @@ def _live_sink():
              "_partial_text": {}, "_partial_text_chunks": {},
              "_partial_reasoning": {}, "PartialText": api.PartialText}
     exec(code, scope)
-    sink = scope["_tool_event_sink"]
+    sink = scope["_persist_event"]
     sink.writes = writes
     return sink, snapshots
 

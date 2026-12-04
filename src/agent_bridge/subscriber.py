@@ -6,6 +6,7 @@ Used by the main app to read agent events from Redis Streams.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import uuid
@@ -861,7 +862,12 @@ class RedisSubscriber(CommandPublisherMixin):
                             "turn_complete", "upstream_status",
                         ):
                             try:
-                                callback(data)
+                                # An async callback is awaited before the next
+                                # message, so persistence stays in stream order
+                                # while its DB work runs off the loop (TASK-2787).
+                                result = callback(data)
+                                if inspect.isawaitable(result):
+                                    await result
                             except Exception:
                                 logger.exception("Event persistence callback failed")
                         await self._redis.xack(stream_key, consumer_group, msg_id)

@@ -267,10 +267,19 @@ async def lifespan(app):
             # a permutation that the live drawer seeded from on resume.
             _partial_reasoning: dict[str, PartialText] = {}
 
-            def _tool_event_sink(event_data: dict) -> None:
+            async def _tool_event_sink(event_data: dict) -> None:
+                """Observe the live phase on the loop, then persist off it.
+
+                TASK-2787: the Postgres writes are synchronous, so they run in
+                a worker thread. The drain awaits each event before reading the
+                next, which keeps tool and partial-text writes in stream order.
+                """
+                service._live_turn_phases.observe(event_data)
+                await asyncio.to_thread(_persist_event, event_data)
+
+            def _persist_event(event_data: dict) -> None:
                 """Persist tool_start/tool_end + text_delta + reasoning_delta events to Postgres."""
                 store = service._turn_log_store
-                service._live_turn_phases.observe(event_data)
                 _type = event_data.get("_type")
                 if _type == "reasoning_delta":
                     turn_id = event_data.get("turn_id")
