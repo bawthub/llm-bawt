@@ -112,11 +112,11 @@ def test_debug_stays_out_of_stdout_but_reaches_debug_file(tmp_path):
 def test_slow_debug_file_never_blocks_the_caller(tmp_path):
     """TASK-2794: a stalled disk write must not freeze the event loop."""
     import threading
-    import time
 
     root = logging.getLogger()
     saved = (root.handlers[:], root.level)
     path = tmp_path / "d.log"
+    stalled = threading.Event()
     release = threading.Event()
     try:
         logfmt.configure_logging("app", stream=io.StringIO(), debug_file=str(path))
@@ -124,16 +124,17 @@ def test_slow_debug_file_never_blocks_the_caller(tmp_path):
         real_emit = bg.target.emit
 
         def stalled_emit(record):
+            stalled.set()
             release.wait(5)
             real_emit(record)
 
         bg.target.emit = stalled_emit
         with logfmt.log_context(bot="fixture-bot"):
-            start = time.monotonic()
             for i in range(50):
                 logging.getLogger("llm_bawt.x").debug("slow_disk n=%d token=sk-abcdefghijklmnopqrstuvwx", i)
-            elapsed = time.monotonic() - start
-        assert elapsed < 0.5
+        # Every call returned while the writer sits inside a stalled write.
+        assert stalled.wait(5)
+        assert "slow_disk" not in path.read_text()
         release.set()
         bg.flush()
         text = path.read_text()
