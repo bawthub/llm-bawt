@@ -36,6 +36,7 @@ from sqlalchemy.engine import Connection
 from agent_bridge.abort_contract import ABORT_CAUSE_KEY, HOST_SHUTDOWN
 
 from .bot_identities import SYSTEM_BOT_ID
+from .bot_types import is_native_turn
 from .inter_bot_delivery import FAILED, InterBotDeliveryStore
 from .inter_bot_delivery_record import DeliveryRecord
 from .inter_bot_delivery_recovery import RESTART_RETRY_PENDING
@@ -386,6 +387,10 @@ def _resend_cause(conn, delivery_id: str, turn_id: str | None) -> bool:
 def _killed_by_host_shutdown(conn, original: DeliveryRecord, payload: dict[str, Any]) -> bool:
     # A standalone reset or a /new follow-up must never run a second time.
     if payload.get("inter_bot_reset_only") or payload.get("inter_bot_typed_follow_up"):
+        return False
+    # TASK-2817: an in-process chat turn that may have run tools is never
+    # resent automatically (no bridge dedupe); a user's manual retry still is.
+    if is_native_turn(original.metadata):
         return False
     return _resend_cause(conn, original.id, original.turn_id)
 

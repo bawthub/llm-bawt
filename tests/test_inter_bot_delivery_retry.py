@@ -544,6 +544,23 @@ def test_a_started_plain_abort_is_resent_once(delivery, turn_cleanup):
         (original.id, "FAILED"), (child_id, "QUEUED")]
 
 
+@pytest.mark.parametrize("audit", [{}, SHUTDOWN], ids=["plain-abort", "host-shutdown"])
+def test_a_started_native_chat_turn_is_never_auto_resent(delivery, turn_cleanup, audit):
+    """TASK-2817: an in-process chat turn that may have run tools has no bridge
+    dedupe, so neither the dispatcher nor the restart sweep spawns a child."""
+    store, slug = delivery
+    original = submit(store, slug, metadata={"native_turn": True})
+    end_turn(store, original, audit=audit)
+    _claimed(store, original)
+
+    events = _dispatch_aborted_turn(store, original, executed=True)
+
+    assert [(e["delivery_id"], e["status"]) for e in events] == [(original.id, "FAILED")]
+    assert not _children(store, original.id)
+    assert restart_retry_delivery(store, original.id) is None
+    assert not _children(store, original.id)
+
+
 @pytest.mark.parametrize("audit, status", [
     ({**SHUTDOWN, "abort_request": {"source": "chat_stop"}}, "CANCELLED"),
     # Only the ": connected" keepalive arrived: nothing executed, no resend.
