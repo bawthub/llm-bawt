@@ -79,6 +79,7 @@ class CommandPublisherMixin:
         remote_mcp: Sequence[str] | None = None,
         access_path: str | None = None,
         access_path_provider: str | None = None,
+        secondary_route: Mapping | None = None,
         skill_selection: Mapping | None = None,
         injected_skills: Sequence[str] | None = None,
         room_freeze: str | None = None,
@@ -202,6 +203,9 @@ class CommandPublisherMixin:
             fields["access_path"] = access_path
         if access_path_provider:
             fields["access_path_provider"] = access_path_provider
+        if secondary_route:
+            # TASK-2836: the catalog-resolved Claude fallback route bundle.
+            fields["secondary_route"] = json.dumps(dict(secondary_route), sort_keys=True)
 
         # TASK-2077: decided once, here. No house -> the mansion, unchanged.
         stream = COMMANDS_STREAM

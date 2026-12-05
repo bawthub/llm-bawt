@@ -37,6 +37,7 @@ from .send_errors import (
     retry_exhausted_text,
 )
 from .run_teardown import RunTeardown, cli_process
+from .secondary_fallback import CONTINUE_NUDGE, is_usage_exhausted, mark_transcript, plan_flip
 from .run_terminal import RunTerminalLatch
 from .send_admission import ClaudeSendAdmissionMixin
 from .send_preflight import SendPreflight
@@ -287,6 +288,10 @@ class ClaudeSendMixin(
 
                 auth_retry = AuthRetryPolicy()
                 fresh_session_retry = False
+                # TASK-2836 path B: one flip per turn to the secondary route.
+                secondary_used = False
+                pending_flip: tuple[BaseException, object] | None = None
+                attempt_mark = None
                 # Pull (or create) the cooperative cancel event for this session so a
                 # chat.abort that arrives mid-loop is observed at the next message
                 # boundary — without waiting for `task.cancel()` to fire CancelledError
@@ -296,20 +301,62 @@ class ClaudeSendMixin(
                 )
                 while True:
                     interrupted_usage = None
+                    attempt_content = user_content
+                    flipped_now = False
+                    if pending_flip is not None:
+                        # TASK-2836: the failed attempt's teardown ran in its
+                        # finally; decide only now that its CLI has exited.
+                        flip_error, flip_teardown = pending_flip
+                        pending_flip = None
+                        outcome = getattr(flip_teardown, "outcome", None)
+                        plan = await asyncio.to_thread(
+                            plan_flip, mark=attempt_mark, turn_session_id=turn_session_id,
+                            cli_exited=getattr(outcome, "exited", None),
+                        )
+                        if plan is None or (cancel_event is not None and cancel_event.is_set()):
+                            raise flip_error
+                        route = req.secondary_route or {}
+                        model = route["model"]
+                        proxy_provider = (
+                            self._model_provider_prefix(model)
+                            if self._proxy_base_url is not None else None
+                        )
+                        direct_anthropic = proxy_provider is None
+                        if not direct_anthropic:
+                            self._proxy_request_sessions[request_id] = session_key
+                        native_route = resolve_native_route(
+                            route.get("access_path"), proxy_provider=proxy_provider,
+                            access_path_provider=route.get("access_path_provider"),
+                        )
+                        claude_subscription_auth = (
+                            native_route is not None and native_route.claude_subscription
+                        )
+                        auth_retry = AuthRetryPolicy()
+                        resume_id = plan.resume_id
+                        session_start = None
+                        if plan.nudge:
+                            attempt_content = CONTINUE_NUDGE
+                        flipped_now = True
+                        logger.warning(
+                            "Quota exhausted for %s; continuing on secondary model %s "
+                            "(resume=%s nudge=%s)", request_id, model, resume_id, plan.nudge,
+                        )
                     # An async generator is single-use and the auth/session retry
                     # paths below re-enter this loop, so build a fresh prompt +
                     # completion gate per attempt.  turn_done releases the prompt
                     # generator (closing SDK input) only once the turn finishes —
                     # see _make_prompt_input for why it must stay open until then.
-                    prompt_input, turn_done = self._make_prompt_input(user_content)
+                    prompt_input, turn_done = self._make_prompt_input(attempt_content)
                     stderr_lines: list[str] = []
                     # Per-attempt: the auth/session retry paths re-run the turn
                     # from scratch, so reset screenshot tracking to avoid double-
                     # counting an earlier attempt's uploads on the final DONE event.
-                    tool_names_by_id.clear()
-                    tool_arguments_by_id.clear()
-                    turn_screenshot_assets.clear()
-                    screenshot_artifacts_by_tool_use_id.clear()
+                    # A quota flip continues the same turn, so it keeps them.
+                    if not flipped_now:
+                        tool_names_by_id.clear()
+                        tool_arguments_by_id.clear()
+                        turn_screenshot_assets.clear()
+                        screenshot_artifacts_by_tool_use_id.clear()
 
                     def _log_stderr(line: str) -> None:
                         line = line.rstrip()
@@ -544,6 +591,9 @@ class ClaudeSendMixin(
                     teardown = None
                     msg_stream = None
                     try:
+                        # TASK-2836: pre-input checkpoint for the quota flip.
+                        if req.secondary_route and not secondary_used:
+                            attempt_mark = await asyncio.to_thread(mark_transcript, resume_id)
                         sdk_client = ClaudeSDKClient(options=options)
                         teardown = RunTeardown(sdk_client)
                         self._run_teardowns[request_id] = teardown
@@ -1062,6 +1112,19 @@ class ClaudeSendMixin(
                                         "new-session seed failed on retry: "
                                         f"{(reseed or {}).get('reason')}"
                                     )
+                            continue
+
+                        # 3) TASK-2836: quota/usage exhausted -> one flip to the
+                        #    bot's secondary Claude route. The decision waits for
+                        #    this attempt's teardown (top of the next iteration).
+                        if (
+                            not secondary_used
+                            and req.secondary_route
+                            and is_usage_exhausted(e)
+                        ):
+                            secondary_used = True
+                            pending_flip = (e, teardown)
+                            text_parts.clear()
                             continue
 
                         raise

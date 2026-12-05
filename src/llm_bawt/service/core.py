@@ -176,6 +176,26 @@ class ServiceLLMBawt(BaseLLMBawt):
                     self.client._bot_config["provider_system_prompt"] = (
                         provider_system_prompt
                     )
+                # TASK-2836: the per-bot quota fallback is always a Claude SDK
+                # endpoint, resolved here from the same catalog as the primary.
+                self.client._bot_config.pop("secondary_route", None)
+                secondary_id = getattr(self.bot, "secondary_endpoint_id", None)
+                if secondary_id is not None:
+                    try:
+                        sec_def = resolve_model_config(
+                            self.config, secondary_id, harness="claude-code", default={},
+                        ) or {}
+                    except Exception:  # noqa: BLE001 - a bad fallback never blocks the turn
+                        logger.warning("Secondary endpoint %s unresolvable for %s",
+                                       secondary_id, self.bot_id, exc_info=True)
+                        sec_def = {}
+                    if sec_def.get("model_id"):
+                        self.client._bot_config["secondary_route"] = {
+                            "model": sec_def["model_id"],
+                            "access_path": sec_def.get("access_path"),
+                            "access_path_provider": sec_def.get("access_path_provider"),
+                            "endpoint_id": sec_def.get("endpoint_id"),
+                        }
 
                 # TASK-609: resolve the catalog context window app-side and
                 # inject it so the bridge reports the true window for

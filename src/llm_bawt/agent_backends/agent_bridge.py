@@ -476,6 +476,7 @@ class AgentBridgeBackend(AgentBackend):
                                 str(config.get("access_path_provider") or "").strip()
                                 or None
                             ),
+                            secondary_route=config.get("secondary_route") or None,
                         )
                         if execution is not None and execution.dispatched():
                             # Stop won while send_command was in flight. Publish

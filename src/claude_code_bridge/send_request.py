@@ -34,6 +34,26 @@ from .proxy.transport_policy import normalize_responses_transport
 # pre-split monolith (which logged under ``claude_code_bridge.bridge``).
 logger = logging.getLogger("claude_code_bridge.bridge")
 
+
+def _parse_secondary_route(raw) -> dict | None:
+    """TASK-2836: a malformed bundle means no fallback, never a failed send."""
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+    except (TypeError, ValueError):
+        logger.warning("Ignoring malformed secondary_route field")
+        return None
+    if not isinstance(value, dict) or not str(value.get("model") or "").strip():
+        return None
+    return {
+        "model": str(value["model"]).strip(),
+        "access_path": (str(value["access_path"]).strip()
+                        if value.get("access_path") is not None else None),
+        "access_path_provider": str(value.get("access_path_provider") or "").strip() or None,
+        "endpoint_id": value.get("endpoint_id"),
+    }
+
 _ALLOWED_EFFORT = {"low", "medium", "high", "xhigh", "max"}
 
 
@@ -100,6 +120,10 @@ class SendRequest:
     # The proxy provider the app derived from that access path (None for a
     # native or non-proxy path); a proxy turn must match the model's prefix.
     access_path_provider: str | None = None
+    # TASK-2836: catalog-resolved Claude fallback route used once per turn on
+    # quota/usage exhaustion: {model, access_path, access_path_provider,
+    # endpoint_id}. None = no fallback.
+    secondary_route: dict | None = None
     # Explicit app-pinned capability; absent/legacy commands never attach a drain.
     inbox_next: bool = False
     user_id: str | None = None
@@ -311,6 +335,7 @@ class SendRequest:
                 if fields.get("access_path") is not None else None
             ),
             access_path_provider=str(fields.get("access_path_provider") or "").strip() or None,
+            secondary_route=_parse_secondary_route(fields.get("secondary_route")),
             inbox_next=fields.get("inbox_next") == "1",
             user_id=str(fields.get("user_id") or "").strip() or None,
         )

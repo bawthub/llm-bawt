@@ -99,6 +99,9 @@ class BotProfile(SQLModel, table=True):
     default_model: str | None = Field(default=None, sa_column=Column(String(255), nullable=True))
     harness: str | None = Field(default=None, sa_column=Column(String(32), nullable=True))
     endpoint_id: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True, index=True))
+    # TASK-2836: Claude endpoint used for the rest of a turn when the primary's
+    # quota/usage is exhausted. NULL = no fallback.
+    secondary_endpoint_id: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True))
     # Runtime-owned: accepted turn binding, never changed by profile edits.
     # FK is installed after both independently bootstrapped tables exist.
     last_session_id: str | None = Field(default=None, sa_column=Column(String(36), nullable=True))
@@ -258,6 +261,7 @@ class BotProfileStore:
             "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS prompt_override_id INTEGER",
             "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS house VARCHAR(32)",
             "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS house_pinned BOOLEAN NOT NULL DEFAULT FALSE",
+            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS secondary_endpoint_id BIGINT",
         ]
         for stmt in migrations:
             conn.execute(text(stmt))
@@ -379,6 +383,7 @@ class BotProfileStore:
                     default_model=payload.get("default_model"),
                     harness=payload.get("harness"),
                     endpoint_id=payload.get("endpoint_id"),
+                    secondary_endpoint_id=payload.get("secondary_endpoint_id"),
                     color=payload.get("color"),
                     cli_color=payload.get("cli_color"),
                     avatar=payload.get("avatar"),
@@ -418,6 +423,8 @@ class BotProfileStore:
                     row.harness = payload.get("harness")
                 if "endpoint_id" in payload:
                     row.endpoint_id = payload.get("endpoint_id")
+                if "secondary_endpoint_id" in payload:
+                    row.secondary_endpoint_id = payload.get("secondary_endpoint_id")
                 # A named color: null clears it, so a rollback can restore "no
                 # color" (TASK-1521); callers that leave color out keep it.
                 if "color" in payload:

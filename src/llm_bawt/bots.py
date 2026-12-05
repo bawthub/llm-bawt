@@ -35,6 +35,7 @@ class Bot:
     default_model: str | None = None  # Default model alias for this bot
     harness: str | None = None  # Turn execution harness
     endpoint_id: int | None = None  # Canonical normalized model endpoint
+    secondary_endpoint_id: int | None = None  # TASK-2836 quota fallback (Claude SDK)
     house: str | None = None  # TASK-2077 command slot; None = mansion
     house_pinned: bool = False  # TASK-2080: keep the house through /new and the janitor
     uses_tools: bool = False  # Whether this bot can use tools (memory search, etc.)
@@ -231,6 +232,7 @@ def _profile_entry(row, tags: list[str] | None) -> dict[str, Any]:
         entry["default_model"] = row.default_model
     entry["harness"] = getattr(row, "harness", None)
     entry["endpoint_id"] = getattr(row, "endpoint_id", None)
+    entry["secondary_endpoint_id"] = getattr(row, "secondary_endpoint_id", None)
     if getattr(row, "house", None):
         entry["house"] = row.house
     if getattr(row, "house_pinned", False):
@@ -284,6 +286,7 @@ def _bot_from_entry(slug: str, data: dict[str, Any], resolved_bot_type: str) -> 
         default_model=data.get("default_model"),
         harness=data.get("harness"),
         endpoint_id=data.get("endpoint_id"),
+        secondary_endpoint_id=data.get("secondary_endpoint_id"),
         house=data.get("house") or None,
         house_pinned=bool(data.get("house_pinned", False)),
         uses_tools=data.get("uses_tools", False),
