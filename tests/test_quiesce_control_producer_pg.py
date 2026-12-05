@@ -182,12 +182,15 @@ def test_a_run_that_cannot_be_asked_is_settled_without_a_row(rig, turn, expected
         *expected, None)
 
 
-def test_the_callers_own_turn_is_never_asked(rig):
+def test_the_callers_own_running_turn_is_asked_like_any_member(rig):
+    """TASK-2861: a caller that keeps working must get the quiesce ask, or its job waits on it."""
     turn_id = _turn(rig)
     job_id = _open(rig)
     rig.sql("UPDATE ops_jobs SET caller_turn_id=:t WHERE id=:id", t=turn_id, id=job_id)
-    assert _producer(rig).run_pass().linked == 0 and _controls(rig) == []
-    assert _member(rig, turn_id)["control_state"] == "self"
+    assert _producer(rig).run_pass().enqueued == 1
+    member = _member(rig, turn_id)
+    assert member["control_state"] != "self" and member["control_delivery_id"] is not None
+    assert len(_controls(rig)) == 1
 
 
 def test_an_unpinned_member_writes_nothing_and_asks_for_a_recheck(rig):

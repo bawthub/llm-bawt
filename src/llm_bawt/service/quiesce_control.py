@@ -15,8 +15,9 @@ Per live member (``LIVE_MEMBER_SQL``) that is ``pending`` with no link, or
   ``bind_agent_bridge`` locks the turn row and then updates its members, so
   locking a turn row while holding a member could deadlock with a bind (review,
   df30f61).
-* Member-local decisions: revoked, turn gone or ended -> ``not_needed``; the
-  job's caller's own turn -> ``self``; no pinned request yet -> skipped,
+* Member-local decisions: revoked, turn gone or ended -> ``not_needed``
+  (the job's caller's own running turn is asked like any other, TASK-2861;
+  ``self`` survives only on historical rows); no pinned request yet -> skipped,
   nothing written; a pinned run whose own steer capabilities (TASK-1243)
   lack ``next`` -> ``unsupported``; a binding that is unknown -> ``unconfirmed``; a pinned
   turn with no user -> ``unconfirmed`` (``turn_user_missing``: the steer's
@@ -158,8 +159,9 @@ class QuiesceControlProducer:
     def _decide(self, conn, row: Mapping[str, Any], message: str) -> str:
         if row["disposition"] == REVOKED_UNSTARTED or row["turn_present"] is None or row["turn_ended"]:
             return self._set_state(conn, row["id"], "not_needed", "turn_not_running")
-        if row["caller_turn_id"] and row["caller_turn_id"] == row["turn_id"]:
-            return self._set_state(conn, row["id"], "self")
+        # The caller's own turn is asked like any other member (TASK-2861): the
+        # gate waits on it, and ops_run returns before admission, so a caller
+        # that keeps working would otherwise hold its own job until Stop.
         target = control_target(row)
         if target is None:
             return UNPINNED
