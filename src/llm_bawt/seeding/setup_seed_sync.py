@@ -42,9 +42,11 @@ _FALLBACK_SUMMARY = "General-purpose assistant."
 def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collection[str]) -> SetupSeedSnapshot:
     """Project the live lineup into preset fields; nothing is renamed or rewritten.
 
-    A missing summary falls back to the bot's first role description. Avatars
-    and colors travel only in their portable forms (an emoji, a hex or palette
-    color); anything else is left out rather than copied.
+    The summary is the bot's first role description; a bot's own description
+    is written for this installation's fleet (siblings, house jargon), so it
+    travels only for a bot without a role (TASK-2828). Avatars and colors
+    travel only in their portable forms (an emoji, a hex or palette color);
+    anything else is left out rather than copied.
     """
     bots = []
     for row in source.profiles:
@@ -53,7 +55,7 @@ def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collectio
         first = source.roles[roles[0]] if roles else {}
         avatar = str(row.get("avatar") or "").strip()
         color = str(row.get("color") or "").strip()
-        summary = (str(row.get("description") or "").strip() or str(first.get("description") or "").strip()
+        summary = (str(first.get("description") or "").strip() or str(row.get("description") or "").strip()
                    or _FALLBACK_SUMMARY)
         if len(summary) > 400:
             summary = summary[:399].rstrip() + "\u2026"

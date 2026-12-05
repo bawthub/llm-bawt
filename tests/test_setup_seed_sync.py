@@ -126,7 +126,8 @@ def test_held_bot_is_reported_by_kind_and_left_out_when_collected(tmp_path):
 
 def test_live_projection_keeps_real_identity_and_portable_assets():
     source = LiveSetupSource(
-        [{"slug": "pilot", "name": "Pilot", "description": None, "system_prompt": "  Steer the work.  ",
+        [{"slug": "pilot", "name": "Pilot", "description": "Covers for the other coordinator.",
+          "system_prompt": "  Steer the work.  ",
           "avatar": "🦊", "color": "#123abc", "roles": ["steer"]},
          {"slug": "plain", "name": None, "description": "x" * 450, "system_prompt": "Be plain.",
           "avatar": "uploads/face.png", "color": "rgb(1,2,3)", "roles": []}],
