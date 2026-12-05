@@ -292,6 +292,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 messages = working_memory.after_pin(messages, system_prompt_pin)
                 # TASK-1956: a kept pin may name the model from before a switch.
                 messages = apply_model_switch_notice(ctx, llm_bawt.client, messages, system_prompt_pin)
+                # TASK-2836: what a quota-fallback follow-up did while the primary was out.
+                from .quota_fallback_digest import apply_fallback_digests
+
+                messages = apply_fallback_digests(ctx, llm_bawt.bot, messages)
                 # TASK-2432: the bot's open cards, on every eligible turn.
                 messages = apply_assigned_cards(ctx, messages, system_prompt_pin)
 

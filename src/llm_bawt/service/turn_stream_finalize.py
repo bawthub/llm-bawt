@@ -95,6 +95,12 @@ class TurnStreamFinalizer:
                 log.info("Turn %s detached; skipping terminal persistence", ctx.turn_log_id)
             else:
                 self._finalize(prepared_messages=prepared_messages)
+                if ctx.is_agent_backend and getattr(getattr(ctx, "request", None),
+                                                    "inter_bot_delivery_id", None):
+                    # TASK-2836: a completed follow-up leaves its digest for the primary.
+                    from .quota_fallback_digest import record_after_followup
+
+                    record_after_followup(ctx)
                 if ctx.is_agent_backend and getattr(ctx, "terminal_error_code", None):
                     # TASK-2836 path C: after the terminal is durable, never on Stop.
                     from .quota_fallback import enqueue_after_failed_turn

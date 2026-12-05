@@ -128,6 +128,11 @@ class TurnLog(SQLModel, table=True):
     # TASK-2836: structured terminal error code from the bridge ERROR event
     # (e.g. "usage_exhausted"); NULL when none was reported.
     error_code: str | None = Field(default=None, sa_column=Column(String(64), nullable=True))
+    # TASK-2836 path C carry-back, on the failed primary turn: what its
+    # secondary follow-up did, and the primary turn that was handed it.
+    fallback_digest_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    fallback_digest_claimed_by: str | None = Field(
+        default=None, sa_column=Column(String(64), nullable=True))
     # tool_use_id of the AskUserQuestion this turn ended on (FK-ish into
     # chat_pending_questions.tool_use_id).  Only set when end_reason="question".
     question_id: str | None = Field(default=None, index=True, max_length=128)
@@ -274,6 +279,12 @@ def bootstrap_turn_log_schema(conn) -> None:
         ))
         conn.execute(sa_text(
             "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS error_code VARCHAR(64)"
+        ))
+        conn.execute(sa_text(
+            "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS fallback_digest_json TEXT"
+        ))
+        conn.execute(sa_text(
+            "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS fallback_digest_claimed_by VARCHAR(64)"
         ))
         conn.execute(sa_text(
             "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS question_id VARCHAR(128)"
