@@ -274,7 +274,8 @@ async def steer_active_turn(
     """
     if control is not None and not steer_request_id:
         raise HTTPException(status_code=409, detail="control steer requires a steer_request_id")
-    turn = service._turn_log_store.get_turn(request.turn_id)
+    # TASK-2819: durable steers reach this from the dispatcher loop.
+    turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     bot_id = request.bot_id.strip().lower()
@@ -333,7 +334,7 @@ async def steer_active_turn(
     from ...steer_capabilities import CANCEL_QUEUED, ESCALATE, IMAGES, steer_refusal
     # TASK-1243: the run's own pinned capabilities, never the bot's current backend.
     if caps is None:
-        backend_name, caps = _run_steer_caps(service, turn)
+        backend_name, caps = await asyncio.to_thread(_run_steer_caps, service, turn)
     request.priority = SendNow.priority() if send_now_delivery_id else request.priority  # TASK-1749
     refusal = steer_refusal(caps, request.priority)
     if refusal is None and asset_ids:

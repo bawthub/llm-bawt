@@ -106,6 +106,11 @@ def _dispatcher(store, *, side=()):
 
     d._off_loop = inline
 
+    async def eligible():  # the eligibility seam, separate from the deadline query
+        return list(store.eligible_targets())
+
+    d._eligible_targets = eligible
+
     async def recover():  # lease recovery is unrelated to the deadline clock
         store.recover_expired(live_owner=d.claim_owner)
 
@@ -226,3 +231,21 @@ def test_stop_during_the_deadline_query_claims_nothing_after():
 
     scans, claimed = _drive(body)
     assert scans == [0.0] and claimed == []
+
+
+def test_stop_during_the_eligibility_scan_schedules_nothing_after():
+    async def body():
+        store = _Store(_Clock(), rows=[(0.0, True)])
+        d = _dispatcher(store)
+
+        async def stopping():
+            d._stop_event.set()
+            d._wake_event.set()
+            return ["target"]
+
+        d._eligible_targets = stopping
+        await asyncio.wait_for(d.run(), timeout=30.0)
+        return store.scans, store.claimed
+
+    scans, claimed = _drive(body)
+    assert scans == [] and claimed == []

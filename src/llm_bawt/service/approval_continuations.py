@@ -240,11 +240,16 @@ async def dispatch_mcp_result_continuation(
         continuation_payload_from_row(row, result_override=result_override)
         if row.request_kind == KIND_MCP else None
     )
-    prompt = (build_mcp_result_prompt(payload, bot_id=row.bot_id) if payload else
-              build_respond_prompt(row.resolution_message, row.subject, row.tool_name, bot_id=row.bot_id)
-              if row.status == REQ_RESPONDED else
-              build_continuation_prompt(row.status == REQ_APPROVED, row.subject, row.tool_name,
-                                        tool_arguments_json=row.tool_arguments_json, bot_id=row.bot_id))
+
+    def render_prompt() -> str:
+        return (build_mcp_result_prompt(payload, bot_id=row.bot_id) if payload else
+                build_respond_prompt(row.resolution_message, row.subject, row.tool_name, bot_id=row.bot_id)
+                if row.status == REQ_RESPONDED else
+                build_continuation_prompt(row.status == REQ_APPROVED, row.subject, row.tool_name,
+                                          tool_arguments_json=row.tool_arguments_json, bot_id=row.bot_id))
+
+    # TASK-2819: prompt templates resolve from the DB; render off the loop.
+    prompt = await asyncio.to_thread(render_prompt)
     request = ChatCompletionRequest(
         messages=[ChatMessage(role="user", content=prompt)], bot_id=row.bot_id, user=row.user_id,
         stream=True, parent_turn_id=row.turn_id, session_id=_continuation_session(row),
@@ -260,7 +265,7 @@ async def dispatch_mcp_result_continuation(
 
     turn_store = getattr(service, "_turn_log_store", None)
     # One trusted claim fences reservation, consumption (save_turn) and release.
-    admission_claim = turn_admission_claim(service, request, store=store)
+    admission_claim = await asyncio.to_thread(turn_admission_claim, service, request, store=store)
 
     async def drive():
         # A committed successful deterministic turn needs only its outbox ack.
@@ -299,7 +304,9 @@ async def dispatch_mcp_result_continuation(
                 # reuse their IDs in a different session or replay uncertain work.
                 raise RuntimeError("Cannot redirect an already-started approval continuation after reset")
             request.session_id = target_session
-            guidance = _continuation_guidance("approvals.continuation_reset_guidance", row.bot_id)
+            guidance = await asyncio.to_thread(
+                _continuation_guidance, "approvals.continuation_reset_guidance", row.bot_id,
+            )
             if payload:
                 request.messages[0].content = append_reset_guidance(request.messages[0].content, guidance)
             else:

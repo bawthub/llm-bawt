@@ -445,8 +445,12 @@ class InterBotDeliveryDispatcher:
                     break
                 # TASK-2819: the eligibility read also fails expired accepted
                 # deliveries (a write); it waits on locks under load, so it
-                # runs in a worker, never on the loop.
-                eligible = await self._off_loop(lambda: list(self.store.eligible_targets()))
+                # runs in a worker, never on the loop. Like recovery, a
+                # cancellation waits for that write to finish.
+                eligible = await self._eligible_targets()
+                if self._stop_event.is_set():
+                    # stop() detached/cancelled workers while the scan was out.
+                    break
                 self._schedule_eligible_targets(eligible)
                 side_pumps = getattr(self, "side_pumps", None)
                 if side_pumps is not None:
@@ -474,6 +478,10 @@ class InterBotDeliveryDispatcher:
         # Keep the transaction and its commit hooks together in the worker.
         # A cancelled sweep must not leave a live writer behind its leadership.
         await run_in_thread(self.store.recover_expired, live_owner=self.claim_owner)
+
+    async def _eligible_targets(self) -> list[str]:
+        """TASK-2819: the write-bearing eligibility scan, owned like recovery."""
+        return await run_in_thread(lambda: list(self.store.eligible_targets()))
 
     @staticmethod
     async def _db(fn, *args, **kwargs):
@@ -554,7 +562,7 @@ class InterBotDeliveryDispatcher:
     async def _drain_target(self, target_bot_id: str) -> bool:
         from ..bots import BotManager
 
-        bot = await self._db(BotManager(self.service.config).get_bot, target_bot_id)
+        bot = await self._db(lambda: BotManager(self.service.config).get_bot(target_bot_id))
         caps = bot_steer_caps(bot)
         if INBOX_NEXT in caps:
             # Existing commit/gate/release wakes reach this async path even
@@ -927,7 +935,7 @@ class InterBotDeliveryDispatcher:
             if self._is_context_overflow(error):
                 from ..bots import BotManager
 
-                bot = await self._db(BotManager(self.service.config).get_bot, record.target_bot_id)
+                bot = await self._db(lambda: BotManager(self.service.config).get_bot(record.target_bot_id))
                 backend = (
                     (getattr(bot, "agent_backend", None) or getattr(bot, "harness", None))
                     if bot else None
