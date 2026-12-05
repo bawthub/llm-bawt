@@ -531,3 +531,56 @@ def test_streamed_react_signs_mcp_calls(monkeypatch):
     assert executed == [("fish", None, "fixture-bot", "fixture-owner")]
     assert sent[0][MCP_CALL_CONTEXT_KEY]["tool_use_id"] == "react_1"
     assert "All done." in "".join(chunk for chunk in out if isinstance(chunk, str))
+
+
+def test_mcp_only_bot_runs_the_tool_loop_streamed_or_not():
+    # requires_memory=false and no HA: BawtHub MCP is the only tool backend,
+    # and both the stream worker and non-streaming use this eligibility.
+    from llm_bawt.core.base import uses_tool_loop
+
+    def bot(**overrides):
+        fields = dict(bot=SimpleNamespace(uses_tools=True), tool_format="native", memory=None,
+                      home_client=None, ha_native_client=None, bawthub_mcp=object(), remote_mcp=None)
+        return SimpleNamespace(**{**fields, **overrides})
+
+    assert uses_tool_loop(bot(), is_agent_backend=False)
+    assert not uses_tool_loop(bot(), is_agent_backend=True)
+    assert not uses_tool_loop(bot(tool_format="none"), is_agent_backend=False)
+    assert not uses_tool_loop(bot(bot=SimpleNamespace(uses_tools=False)), is_agent_backend=False)
+    assert not uses_tool_loop(bot(bawthub_mcp=None), is_agent_backend=False)
+
+
+def test_stream_worker_uses_the_shared_tool_loop_eligibility():
+    import inspect
+
+    from llm_bawt.service import turn_stream_worker
+
+    assert "uses_tool_loop(" in inspect.getsource(turn_stream_worker)
+
+
+def test_native_schema_keeps_structured_mcp_arguments():
+    # The real server schemas: optional objects/arrays are anyOf with null,
+    # which the lossy ToolParameter path advertised as strings.
+    import jsonschema
+
+    import llm_bawt.mcp_server.server  # noqa: F401  registers tools
+    from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition
+    from llm_bawt.mcp_server.registry import mcp
+    from llm_bawt.tools.formats.native_openai import NativeOpenAIFormatHandler
+
+    served = {t.name: t for t in asyncio.run(mcp.list_tools())
+              if t.name in ("bots_send_message", "tasks_update")}
+    executor = ToolExecutor(user_id="fixture-owner", bot_id="fixture-bot")
+    for name, tool in served.items():
+        executor.mcp_loaded[name] = McpToolDefinition(name, tool.description or "", tool.input_schema)
+    schemas = {s["function"]["name"]: s["function"]["parameters"]
+               for s in NativeOpenAIFormatHandler().get_tools_schema(executor.mcp_tool_definitions())}
+
+    send, update = schemas["bots_send_message"], schemas["tasks_update"]
+    jsonschema.validate({"message": "hi", "metadata": {"k": "v"}}, send)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"message": "hi", "metadata": '{"k": "v"}'}, send)
+    links = [{"label": "Chat", "path": "/chat", "steps": ["Open it"]}]
+    jsonschema.validate({"task_id": "TASK-1", "check_links": links}, update)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"task_id": "TASK-1", "check_links": "[]"}, update)

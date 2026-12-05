@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 
+from ..core.base import uses_tool_loop
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
@@ -337,11 +338,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # tool execution in their own bridge/runtime and may report
             # tool_format="none" at the llm-bawt model layer, so they must not
             # be forced through llm-bawt's text/native tool loop here.
-            should_use_llm_bawt_tool_streaming = (
-                not is_agent_backend
-                and llm_bawt.bot.uses_tools
-                and (llm_bawt.memory or llm_bawt.home_client or llm_bawt.ha_native_client)
-            )
+            # Same eligibility as non-streaming, so a bot whose only tool
+            # backend is BawtHub MCP still gets its tools (TASK-2807).
+            should_use_llm_bawt_tool_streaming = uses_tool_loop(
+                llm_bawt, is_agent_backend=is_agent_backend)
             if ctx.chat_reset is not None and ctx.chat_reset.follow_up is None:
                 from .session_lifecycle.receipt import RESET_CONFIRMATION
 

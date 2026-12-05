@@ -300,9 +300,9 @@ class ToolExecutor:
 
     def mcp_tool_definitions(self) -> list:
         """Tools a tool_search loaded this turn, for the next round's schema."""
-        from .definitions import ha_tools_to_tool_definitions
+        from .definitions import mcp_tools_to_tool_definitions
 
-        return ha_tools_to_tool_definitions(list(self.mcp_loaded.values()))
+        return mcp_tools_to_tool_definitions(list(self.mcp_loaded.values()))
 
     def _execute_tool_search(self, tool_call: ToolCall) -> str:
         """Deferred discovery: load matching tool schemas for the next step.

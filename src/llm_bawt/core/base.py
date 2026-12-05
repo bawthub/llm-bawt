@@ -62,6 +62,26 @@ def has_mcp_discovery(bot) -> bool:
     return remote is not None and remote.has_servers()
 
 
+def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
+    """Whether a turn runs llm-bawt's own tool loop; streamed and not alike.
+
+    Agent backends run tools in their own bridge. Otherwise the bot must use
+    tools, its model must not be tool_format=none, and at least one tool
+    backend must exist, BawtHub MCP discovery included (TASK-2807).
+    """
+    if is_agent_backend or not bot.bot.uses_tools:
+        return False
+    tool_format = str(getattr(bot.tool_format, "value", bot.tool_format)).strip().lower()
+    if tool_format == "none":
+        return False
+    return bool(has_mcp_discovery(bot) or any(
+        getattr(bot, name, None) for name in (
+            "memory", "search_client", "news_client", "web_fetch_client",
+            "home_client", "ha_native_client", "model_lifecycle",
+        )
+    ))
+
+
 def mcp_tool_kwargs(bot, turn_capability: str | None) -> dict:
     """The MCP arguments every tool loop passes to its ToolExecutor."""
     remote = getattr(bot, "remote_mcp", None)

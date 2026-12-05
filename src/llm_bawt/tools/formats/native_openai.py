@@ -109,6 +109,13 @@ class NativeOpenAIFormatHandler(ToolFormatHandler):
         for tool in tools or []:
             if not hasattr(tool, "name"):
                 continue
+            native = getattr(tool, "input_schema", None)
+            if isinstance(native, dict):
+                # An MCP tool's own schema, unchanged: the server validates
+                # arguments against it (objects, arrays, anyOf, $defs).
+                schema.append({"type": "function", "function": {
+                    "name": tool.name, "description": tool.description, "parameters": native}})
+                continue
             properties: dict[str, Any] = {}
             required: list[str] = []
             for param in getattr(tool, "parameters", []) or []:

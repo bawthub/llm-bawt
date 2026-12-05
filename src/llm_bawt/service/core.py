@@ -13,7 +13,7 @@ from ..shared.rich_safe import escape
 
 from ..clients import LLMClient, GrokClient
 from ..clients.openai_client import OpenAIClient
-from ..core.base import BaseLLMBawt, is_operator_turn, has_mcp_discovery, mcp_tool_kwargs
+from ..core.base import BaseLLMBawt, is_operator_turn, mcp_tool_kwargs, uses_tool_loop
 from ..utils.config import Config, has_database_credentials
 from ..utils.history import Message
 from ..tools import query_with_tools
@@ -809,20 +809,9 @@ class ServiceLLMBawt(BaseLLMBawt):
         # here so non-streaming stays consistent AND so inject_messages reaches
         # the single client.query below instead of being dropped in the tool
         # branch.
-        tool_format_value = str(getattr(self.tool_format, "value", self.tool_format)).strip().lower()
-        tools_enabled_for_model = tool_format_value != "none"
-
         # Use tool loop if bot has tools enabled, model supports tool format,
         # and at least one tool backend is available.
-        if not _is_agent_backend and self.bot.uses_tools and tools_enabled_for_model and (
-            has_mcp_discovery(self)
-            or self.search_client
-            or self.news_client
-            or self.web_fetch_client
-            or self.home_client
-            or self.ha_native_client
-            or self.model_lifecycle
-        ):
+        if uses_tool_loop(self, is_agent_backend=_is_agent_backend):
             tool_definitions = self._get_tool_definitions()
             if not tool_definitions:
                 response = self.client.query(

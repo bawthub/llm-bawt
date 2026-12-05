@@ -37,6 +37,10 @@ class Tool:
     name: str
     description: str
     parameters: list[ToolParameter] = field(default_factory=list)
+    # The server's own JSON schema, when the tool came from MCP. Native tool
+    # formats send it as-is: ``parameters`` is lossy for anyOf/object/array
+    # arguments (TASK-2807), and the server validates against this schema.
+    input_schema: dict[str, Any] | None = None
 
     def to_prompt_string(self) -> str:
         """Format tool for inclusion in system prompt."""
@@ -289,6 +293,16 @@ TOOL_SEARCH_TOOL = Tool(
 # =============================================================================
 # Tool Selection Functions
 # =============================================================================
+
+def mcp_tools_to_tool_definitions(mcp_tools: list) -> list[Tool]:
+    """MCP tools as Tools that keep the server's full argument schema."""
+    tools = ha_tools_to_tool_definitions(mcp_tools)
+    for tool, source in zip(tools, mcp_tools):
+        schema = getattr(source, "input_schema", None)
+        if isinstance(schema, dict) and schema.get("type", "object") == "object":
+            tool.input_schema = {"type": "object", "properties": {}, **schema}
+    return tools
+
 
 def ha_tools_to_tool_definitions(ha_tools: list) -> list[Tool]:
     """Convert HAToolDefinition objects to Tool dataclass instances.
