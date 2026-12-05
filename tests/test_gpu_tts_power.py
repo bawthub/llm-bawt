@@ -157,9 +157,22 @@ def test_wake_starts_tts_and_returns_the_gpu_to_voice(power):
     assert power.handoff.status().phase == "idle"
 
 
+@pytest.mark.parametrize("instances", [
+    [instance(started=datetime.now(UTC) - timedelta(hours=1))],
+    [instance(restarts=1)],
+])
+def test_wake_accepts_tts_that_is_already_running(power, instances):
+    """TASK-2833: TTS started by hand or restarted by Docker's policy while the
+    GPU said asleep must not hold the wake forever."""
+    asleep(power)
+    wake(power)
+    finish(power, "tts-wake:w1", "succeeded", exit_code=0)
+    power.health.instances = instances
+    result = status(power, "wake", "w1")
+    assert (result["outcome"], result["owner"]) == ("released", "voice")
+
+
 @pytest.mark.parametrize(("instances", "reason"), [
-    ([instance(started=datetime.now(UTC) - timedelta(hours=1))], "awaiting_start_evidence"),
-    ([instance(restarts=1)], "policy_restart_observed"),
     ([instance(health="unhealthy")], "unhealthy"),
     ([instance(), instance(iid="b")], "ambiguous_instances"),
 ])

@@ -651,10 +651,23 @@ class GpuHandoff:
         return None
 
     async def _wake_evidence(self, power: dict, dispatched_at: str) -> str | None:
-        """Like :meth:`_start_evidence`, but a Docker health of ``starting`` is
-        enough: the voice backend waits for Moshi itself, and the health
-        interval would add up to 30s to every wake."""
-        return await self._start_evidence(power, dispatched_at, healthy=("healthy", "starting", None))
+        """None when exactly one TTS instance is running and not unhealthy.
+
+        A wake only needs TTS up; unlike a restart it need not prove this job
+        started it. TTS that is already running (started by hand, or restarted
+        by Docker's policy after a crash) used to hold the wake forever on
+        ``awaiting_start_evidence`` / ``policy_restart_observed``, leaving voice
+        silent with Moshi listening (TASK-2833). Health ``starting`` is enough:
+        the voice backend waits for Moshi itself."""
+        try:
+            observed = await self.adapter.observe_service("tts")
+        except HandoffConflict as exc:
+            return "ambiguous_instances" if exc.code == "ambiguous_instances" else "observation_unavailable"
+        power.update(observed_started_at=observed.get("started_at"),
+                     observed_restart_count=observed.get("restart_count"))
+        if observed.get("running") is not True or observed.get("health") not in ("healthy", "starting", None):
+            return "unhealthy"
+        return None
 
     async def _start_evidence(self, restart: dict, dispatched_at: str, *,
                               healthy: tuple = ("healthy",)) -> str | None:
