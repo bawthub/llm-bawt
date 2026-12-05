@@ -48,6 +48,7 @@ DEFAULT_ALLOWLIST = frozenset({
     "memory_list_recent", "memory_search_all", "memory_list_sources",
     "memory_search_source", "messages_find", "messages_context",
     "messages_get_by_id", "context_recall", "profile",
+    "companion_memory_search",  # TASK-2808: gated by the bot's companion_memory
 })
 
 
