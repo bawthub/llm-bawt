@@ -99,6 +99,24 @@ def test_stop_kills_the_childs_own_children(tmp_path):
     raise AssertionError("grandchild survived the sidecar's stop")
 
 
+def test_sessions_link_into_the_persisted_home(tmp_path):
+    persisted = tmp_path / "claude"
+    persisted.mkdir()
+    codex_home = tmp_path / "codex"
+    target = persisted / "codex-sessions"
+    codex_sidecar.persist_sessions(str(codex_home), str(target))
+    link = codex_home / "sessions"
+    assert link.is_symlink() and link.resolve() == target.resolve()
+    codex_sidecar.persist_sessions(str(codex_home), str(target))  # idempotent
+    assert link.is_symlink()
+
+
+def test_sessions_left_alone_without_a_persisted_home(tmp_path):
+    codex_home = tmp_path / "codex"
+    codex_sidecar.persist_sessions(str(codex_home), str(tmp_path / "missing" / "s"))
+    assert not (codex_home / "sessions").exists()
+
+
 def test_redis_url_password_is_redacted():
     assert _redact_url("redis://:secret@redis:6379/0") == "redis://:***@redis:6379/0"
     assert _redact_url("redis://user:secret@redis/0") == "redis://user:***@redis/0"

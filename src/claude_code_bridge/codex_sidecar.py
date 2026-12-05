@@ -49,6 +49,30 @@ def enabled(env: dict[str, str] | None = None) -> bool:
     return not (env.get("BAWT_HOUSE") or "").strip()
 
 
+#: Codex thread sessions live under the bridge's persisted Claude home, so a
+#: resume survives a container recreate without another mount.
+PERSISTED_SESSIONS = "/home/bridge/.claude/codex-sessions"
+
+
+def persist_sessions(codex_home: str, target: str = PERSISTED_SESSIONS) -> None:
+    """Point ``<CODEX_HOME>/sessions`` at ``target`` unless it already is a real dir."""
+    link = os.path.join(codex_home, "sessions")
+    try:
+        if not os.path.isdir(os.path.dirname(target)):
+            return  # no persisted home here (tests, odd layouts): leave Codex's default
+        os.makedirs(target, exist_ok=True)
+        os.makedirs(codex_home, exist_ok=True)
+        if os.path.islink(link) or not os.path.exists(link):
+            if os.path.islink(link):
+                os.unlink(link)
+            os.symlink(target, link)
+        elif os.path.isdir(link) and not os.listdir(link):
+            os.rmdir(link)
+            os.symlink(target, link)
+    except OSError:
+        logger.warning("Codex sessions stay container-local", exc_info=True)
+
+
 def child_env(env: dict[str, str] | None = None) -> dict[str, str]:
     merged = dict(os.environ if env is None else env)
     for key, value in CODEX_DEFAULTS.items():
@@ -67,6 +91,7 @@ class CodexSidecar:
 
     async def run_forever(self) -> None:
         loop = asyncio.get_running_loop()
+        persist_sessions(self.env["CODEX_HOME"])
         backoff = MIN_BACKOFF
         while not self._stopping:
             started = loop.time()

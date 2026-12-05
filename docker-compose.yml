@@ -422,9 +422,6 @@ services:
       - ${HOME}/.config/claude-code-bridge/ssh_config:/etc/ssh/ssh_config:ro
       # TASK-636: codex auth.json bind mount REMOVED — the proxy adapter
       # resolves tokens via the broker endpoint (DB-backed, encrypted at rest).
-      # TASK-2811: this bridge also runs the Codex harness (codex_sidecar.py);
-      # its thread sessions persist on the host so a resume survives a restart.
-      - ${HOME}/.codex/sessions:/home/bridge/.codex/sessions
       # Shared agent scripts (bw-secret etc.) — live, no rebuild needed
       - ${HOME}/dev/agent-skills/scripts:/opt/agent-skills/bin:ro
       # TASK-1604: the app's exported bridge tokens, read-only.
