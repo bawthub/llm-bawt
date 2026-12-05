@@ -47,9 +47,14 @@ def _error(code: str, message: str) -> str:
     return _dump({"error": code, "message": message})
 
 
+# Three-letter filler; companion_recall's _STOP covers longer words only.
+_SHORT_STOP = frozenset(
+    "the and are was for has had his her its our did any can not but who why how all she him you".split())
+
+
 def _terms(query: str) -> list[str]:
     words = re.findall(r"[a-z0-9][a-z0-9']{2,}", (query or "").lower())
-    return list(dict.fromkeys(w for w in words if w not in _STOP))
+    return list(dict.fromkeys(w for w in words if w not in _STOP and w not in _SHORT_STOP))
 
 
 def match(terms: list[str], body: str) -> float:

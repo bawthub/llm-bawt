@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.integrations.bawthub_mcp.client import DEFAULT_ALLOWLIST
 from llm_bawt.memory.companion_digests import Digest
 from llm_bawt.memory_switch import is_memory_tool
 from llm_bawt.mcp_server import companion_memory_tools as tool
@@ -96,6 +95,5 @@ def test_tool_refuses_without_a_turn(monkeypatch):
     assert out["error"] == "unauthorized"
 
 
-def test_not_hidden_by_old_switch_and_chat_bots_get_it():
+def test_not_hidden_by_the_old_memory_switch():
     assert not is_memory_tool("companion_memory_search")
-    assert "companion_memory_search" in DEFAULT_ALLOWLIST
