@@ -444,13 +444,13 @@ def test_answer_claim_wins_timeout_race(store):
 
 def test_timeout_endpoint_and_hydration_include_deadline(store, app):
     deadline = add(store)
-    hydrated = asyncio.run(chat.list_pending_questions(bot_id="loopy", user_id="operator"))
+    hydrated = chat.list_pending_questions(bot_id="loopy", user_id="operator")
     assert hydrated.data[0].status == "awaiting_live"
     assert hydrated.data[0].live_deadline == deadline.isoformat()
-    first = asyncio.run(chat.timeout_question("t1", chat.QuestionTimeoutRequest(session_key="loopy:operator")))
+    first = chat.timeout_question("t1", chat.QuestionTimeoutRequest(session_key="loopy:operator"))
     assert first["expired"] is True
     assert store.get("t1").status == "awaiting"
-    second = asyncio.run(chat.timeout_question("t1", chat.QuestionTimeoutRequest(session_key="loopy:operator")))
+    second = chat.timeout_question("t1", chat.QuestionTimeoutRequest(session_key="loopy:operator"))
     assert second["expired"] is True
     assert not second["answers"] and not second["message"]
 
@@ -500,9 +500,9 @@ def test_dismiss_delivery_failure_is_recovered_by_timeout(store, app):
         "t1", chat.QuestionAnswerRequest(bot_id="loopy", user_id="operator", dismiss=True),
     ))
     assert response.live
-    timeout = asyncio.run(chat.timeout_question(
+    timeout = chat.timeout_question(
         "t1", chat.QuestionTimeoutRequest(session_key="loopy:operator"),
-    ))
+    )
     assert timeout["dismissed"]
     assert timeout["message"] == "[Question dismissed by user.]"
     assert timeout["answers"] is None
