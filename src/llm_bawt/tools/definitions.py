@@ -325,11 +325,19 @@ def ha_tools_to_tool_definitions(ha_tools: list) -> list[Tool]:
         required_names = set(schema.get("required", []))
 
         for prop_name, prop_def in properties.items():
-            # Map JSON schema types to our ToolParameter types
+            # Map JSON schema types to our ToolParameter types. An optional
+            # MCP argument is anyOf [<type>, null]: use its non-null branch.
+            if "type" not in prop_def and isinstance(prop_def.get("anyOf"), list):
+                branch = next((b for b in prop_def["anyOf"]
+                               if isinstance(b, dict) and b.get("type") not in (None, "null")), None)
+                if branch is None and any(isinstance(b, dict) and "$ref" in b for b in prop_def["anyOf"]):
+                    branch = {"type": "object"}
+                if branch is not None:
+                    prop_def = {**branch, **{k: v for k, v in prop_def.items() if k != "anyOf"}}
             prop_type = prop_def.get("type", "string")
             if prop_type == "array":
                 items = prop_def.get("items", {})
-                item_type = items.get("type", "string")
+                item_type = items.get("type", "object" if "$ref" in items else "string")
                 prop_type = f"array[{item_type}]"
             elif prop_type == "number":
                 prop_type = "number"

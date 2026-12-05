@@ -584,3 +584,18 @@ def test_native_schema_keeps_structured_mcp_arguments():
     jsonschema.validate({"task_id": "TASK-1", "check_links": links}, update)
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"task_id": "TASK-1", "check_links": "[]"}, update)
+
+
+def test_inline_tool_help_names_structured_argument_types():
+    # ReAct/text bots read tool_search's inline help, not the native schema.
+    import llm_bawt.mcp_server.server  # noqa: F401  registers tools
+    from llm_bawt.mcp_server.registry import mcp
+    from llm_bawt.tools.definitions import ha_tools_to_tool_definitions
+
+    served = [SimpleNamespace(name=t.name, description=t.description, input_schema=t.input_schema)
+              for t in asyncio.run(mcp.list_tools()) if t.name in ("bots_send_message", "tasks_update")]
+    types = {(tool.name, p.name): p.type for tool in ha_tools_to_tool_definitions(served)
+             for p in tool.parameters}
+    assert types[("bots_send_message", "metadata")] == "object"
+    assert types[("tasks_update", "check_links")] == "array[object]"
+    assert types[("bots_send_message", "message")] == "string"
