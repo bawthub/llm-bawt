@@ -236,6 +236,7 @@ def list_bots():
             bot_type=bot.bot_type,
             harness=bot.harness,
             endpoint_id=bot.endpoint_id,
+            secondary_endpoint_id=getattr(bot, "secondary_endpoint_id", None),
             agent_backend=bot.agent_backend,
             agent_backend_config=bot.agent_backend_config or {},
             steer_capabilities=sorted(bot_steer_caps(bot)),

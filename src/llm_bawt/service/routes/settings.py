@@ -62,6 +62,7 @@ from ..schemas import (
 from .bot_profile_validation import (
     _humanize_bot_constraint_error,
     _request_to_profile_payload,
+    _harness_family,
     _validate_profile_payload,
 )
 
@@ -202,6 +203,7 @@ def _to_profile_response(profile, settings: dict[str, object] | None = None,
         bot_type=normalize_bot_type(getattr(profile, "bot_type", None), profile.agent_backend),
         harness=getattr(profile, "harness", None),
         endpoint_id=getattr(profile, "endpoint_id", None),
+        secondary_endpoint_id=getattr(profile, "secondary_endpoint_id", None),
         agent_backend=profile.agent_backend,
         agent_backend_config=profile.agent_backend_config,
         house=getattr(profile, "house", None),
@@ -913,6 +915,7 @@ def _patch_payload(existing, request: BotProfilePatchRequest,
         "default_model": existing.default_model,
         "harness": getattr(existing, "harness", None),
         "endpoint_id": getattr(existing, "endpoint_id", None),
+        "secondary_endpoint_id": getattr(existing, "secondary_endpoint_id", None),
         "color": existing.color,
         "cli_color": getattr(existing, "cli_color", None),
         "avatar": existing.avatar,
@@ -928,7 +931,12 @@ def _patch_payload(existing, request: BotProfilePatchRequest,
     }
     for field_name in request.model_fields_set - {"updated_by"}:
         payload[field_name] = getattr(request, field_name)
-    actor = actor or request.updated_by or API_ASSIGNER
+    # TASK-2836: the quota-fallback secondary is chosen for one harness; a
+    # harness change drops it unless this PATCH names a new one.
+    if ("secondary_endpoint_id" not in request.model_fields_set
+            and _harness_family(payload.get("harness")) != _harness_family(getattr(existing, "harness", None))):
+        payload["secondary_endpoint_id"] = None
+    actor =actor or request.updated_by or API_ASSIGNER
     if "tags" in request.model_fields_set:
         # A full-set replace (BOT_TAGS.md §8). The legacy flag mirrors
         # ``not private``, so naming both is only allowed when they agree.

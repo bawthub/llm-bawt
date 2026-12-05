@@ -50,6 +50,7 @@ def _request_to_profile_payload(
         "bot_type",
         "harness",
         "endpoint_id",
+        "secondary_endpoint_id",
         "agent_backend",
         "agent_backend_config",
         "house",
@@ -232,6 +233,45 @@ def _validate_model_endpoint(payload: dict[str, object]) -> None:
     }[harness]
     payload["default_model"] = endpoint.model.key
     payload["agent_backend"] = expected_backend
+    _validate_secondary_endpoint(payload, harness, endpoint_id, catalog)
+
+
+#: Primary harnesses whose quota failures can fall back to a Claude Code
+#: secondary (TASK-2836); the secondary itself always runs on claude-code.
+SECONDARY_PRIMARY_HARNESSES = frozenset({"claude-code", "claude-proxy", "codex"})
+
+
+def _harness_family(harness: object) -> str:
+    """Harness identity for the secondary's lifetime: the Claude pair is one."""
+    value = str(harness or "").strip().lower() or "chat"
+    return "claude-code" if value == "claude-proxy" else value
+
+
+def _validate_secondary_endpoint(payload: dict[str, object], harness: str,
+                                 primary_id: int, catalog) -> None:
+    """Check ``secondary_endpoint_id``: a claude-code endpoint other than the primary."""
+    from ...model_catalog import ModelNotFoundError, ProtocolCompatibility
+
+    secondary_id = payload.get("secondary_endpoint_id")
+    if secondary_id is None:
+        return
+    if not isinstance(secondary_id, int) or isinstance(secondary_id, bool):
+        raise HTTPException(status_code=422, detail="secondary_endpoint_id must be an endpoint id")
+    if harness not in SECONDARY_PRIMARY_HARNESSES:
+        raise HTTPException(status_code=422, detail=(
+            f"harness={harness} has no quota fallback; secondary_endpoint_id needs a "
+            "claude-code, claude-proxy or codex primary"))
+    if secondary_id == primary_id:
+        raise HTTPException(status_code=422,
+                            detail="secondary_endpoint_id must differ from endpoint_id")
+    try:
+        secondary = catalog.resolve_endpoint(secondary_id)
+    except ModelNotFoundError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not ProtocolCompatibility.is_compatible("claude-code", secondary.access_path):
+        raise HTTPException(status_code=422, detail=(
+            f"secondary_endpoint_id={secondary_id} access_path={secondary.access_path.key} "
+            "is not a Claude Code endpoint"))
 
 
 def _humanize_bot_constraint_error(exc: Exception) -> str | None:

@@ -48,6 +48,7 @@ class BotInfo(BaseModel):
     bot_type: BotKind = "chat"
     harness: str | None = None
     endpoint_id: int | None = None
+    secondary_endpoint_id: int | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] = Field(default_factory=dict)
     settings: dict[str, Any] = Field(default_factory=dict)
@@ -104,6 +105,7 @@ class BotProfileResponse(BaseModel):
     bot_type: BotKind = "chat"
     harness: str | None = None
     endpoint_id: int | None = None
+    secondary_endpoint_id: int | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None
@@ -136,6 +138,7 @@ class BotProfileUpsertRequest(BaseModel):
     bot_type: BotKind | None = None
     harness: str | None = None
     endpoint_id: int | None = None
+    secondary_endpoint_id: int | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None
@@ -166,6 +169,7 @@ class BotProfilePatchRequest(BaseModel):
     bot_type: BotKind | None = None
     harness: str | None = None
     endpoint_id: int | None = None
+    secondary_endpoint_id: int | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None
