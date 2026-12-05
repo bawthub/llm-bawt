@@ -222,6 +222,16 @@ def test_secrets_are_not_in_runtime_settings(store):
     assert "runtime_settings" not in tables
 
 
+def test_web_push_vapid_pair_is_create_only(client):
+    """TASK-2812: replacing the pair would orphan every device subscription."""
+    assert valid_secret_name("web-push/vapid") and not valid_secret_name("web-push/other")
+    first = client.put(f"{URL}/web-push/vapid", headers=AUTH, json={"value": "pair-one"})
+    assert first.status_code == 201
+    again = client.put(f"{URL}/web-push/vapid", headers=AUTH, json={"value": "pair-two"})
+    assert again.status_code == 409
+    assert client.get(f"{URL}/web-push/vapid", headers=AUTH).json()["value"] == "pair-one"
+
+
 def test_monitor_credentials_upsert_and_read_back(client):
     """TASK-2458: monitor/<name> holds a probe credential; a rotate replaces it."""
     assert valid_secret_name("monitor/ha-recorder")

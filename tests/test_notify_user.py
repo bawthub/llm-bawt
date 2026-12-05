@@ -10,7 +10,7 @@ import pytest
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag
-from llm_bawt.integrations import notify, notify_bell
+from llm_bawt.integrations import notify, notify_bell, notify_web_push
 from llm_bawt.integrations.ha_credentials import HACredentials, HomeAssistantUnavailable
 from llm_bawt.integrations.notify import (
     Notifier, NotifyNotConfigured, NotifySettings, build_payload, resolve_link,
@@ -44,7 +44,13 @@ class Rig:
         self.statuses: dict[str, int] = {}
         self.requests: list[httpx.Request] = []
         self.unreachable = False
+        self.web_push_result = "no_devices"
+        self.web_push_bodies: list[dict] = []
         rig = self
+
+        async def web_push(body):
+            rig.web_push_bodies.append(body)
+            return rig.web_push_result
 
         class Settings:
             def __init__(self, config):
@@ -62,6 +68,7 @@ class Rig:
         monkeypatch.setattr(notify, "RuntimeSettingsStore", Settings)
         monkeypatch.setattr(notify, "resolve_ha_credentials", credentials)
         monkeypatch.setattr(notify, "sender_name", lambda bot_id: f"Name-{bot_id}")
+        monkeypatch.setattr(notify_web_push, "send_web_push", web_push)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -152,7 +159,10 @@ def test_settings_defaults_and_validation():
     assert parsed.quiet_hours is None
     assert (parsed.limits.per_bot_interval_seconds, parsed.limits.global_per_hour,
             parsed.limits.dedupe_window_seconds) == (600, 6, 3600)
-    for raw in (None, [], {}, {"ha_services": []}, {"ha_services": ["notify.mobile_app_a"]},
+    # TASK-2812: web push needs no setting; HA services are optional.
+    for raw in (None, {}, {"ha_services": []}):
+        assert NotifySettings.parse(raw).services == ()
+    for raw in ([], {"ha_services": "a"}, {"ha_services": ["notify.mobile_app_a"]},
                 {"ha_services": ["Mobile"]}, {"ha_services": ["a"], "global_per_hour": 0},
                 {"ha_services": ["a"], "per_bot_interval_seconds": True},
                 {"ha_services": ["a"], "quiet_hours": {"start": "22:00", "end": "07:00"}},
@@ -167,11 +177,15 @@ def test_settings_defaults_and_validation():
 
 
 @pytest.mark.anyio
-async def test_missing_or_invalid_setting_is_not_configured_and_sends_nothing(rig, store):
+async def test_no_device_and_no_home_assistant_is_not_configured_and_not_counted(rig, store):
     rig.setting = None
     receipt = await send(rig, store)
     assert receipt["result"] == "not_configured" and rig.requests == []
+    assert receipt["services"] == {"web_push": "no_devices"}
     assert store.get(receipt["id"])["result"] == "not_configured"
+    # Released, not counted: a device enabled a second later gets the next one.
+    rig.web_push_result = "sent"
+    assert (await send(rig, store, at=NOON + timedelta(seconds=1)))["result"] == "sent"
     rig.setting = {"ha_services": ["Bad Name"]}
     assert (await send(rig, store))["result"] == "not_configured"
 
@@ -192,7 +206,8 @@ async def test_sent_posts_to_each_configured_notify_service(rig, store):
     rig.setting = {"ha_services": ["mobile_app_one", "mobile_app_two"]}
     receipt = await send(rig, store, title="Approval", urgency="high", link="/approvals")
     assert receipt["result"] == "sent"
-    assert receipt["services"] == {"mobile_app_one": "sent", "mobile_app_two": "sent"}
+    assert receipt["services"] == {"web_push": "no_devices", "mobile_app_one": "sent",
+                                   "mobile_app_two": "sent"}
     assert [r.url.path for r in rig.requests] == ["/api/services/notify/mobile_app_one",
                                                   "/api/services/notify/mobile_app_two"]
     request = rig.requests[0]
@@ -231,7 +246,8 @@ async def test_partial_delivery_still_counts_toward_the_rate_limit(rig, store):
     rig.statuses["mobile_app_two"] = 502
     receipt = await send(rig, store)
     assert receipt["result"] == "partial:ha_error:502"
-    assert receipt["services"] == {"mobile_app_one": "sent", "mobile_app_two": "ha_error:502"}
+    assert receipt["services"] == {"web_push": "no_devices", "mobile_app_one": "sent",
+                                   "mobile_app_two": "ha_error:502"}
     later = await send(rig, store, at=NOON + timedelta(minutes=1))
     assert later["result"] == "suppressed:rate_limit"
 
@@ -453,3 +469,92 @@ def test_bell_link_keeps_only_the_app_path():
     assert notify_bell.bell_link("/\\evil.example/x") is None
     assert notify_bell.bell_link("/a\tb") is None
     assert notify_bell.bell_link("https://app.example.test//evil.example/x") is None
+
+
+# --- web push (TASK-2812) ---------------------------------------------------
+
+@pytest.mark.anyio
+async def test_web_push_alone_delivers_without_home_assistant(rig, store):
+    rig.setting, rig.credentials, rig.web_push_result = None, None, "sent"
+    receipt = await send(rig, store, title="Deploy", user_id="fixture-user")
+    assert receipt["result"] == "sent" and receipt["services"] == {"web_push": "sent"}
+    assert rig.requests == []
+    assert rig.web_push_bodies == [{
+        "userId": "fixture-user", "botId": "fixture-bot", "title": "Name-fixture-bot: Deploy",
+        "body": "Approval waiting", "url": "/chat/fixture-bot", "tag": "bawthub-fixture-bot",
+        "urgency": "normal"}]
+
+
+@pytest.mark.anyio
+async def test_web_push_link_is_the_app_path(rig, store):
+    rig.web_push_result = "sent"
+    await send(rig, store, link="/tasks/TASK-1")
+    assert rig.web_push_bodies[0]["url"] == "/tasks/TASK-1"
+
+
+@pytest.mark.anyio
+async def test_both_channels_and_mixed_results(rig, store):
+    rig.web_push_result = "sent"
+    receipt = await send(rig, store)
+    assert receipt["services"] == {"web_push": "sent", "mobile_app_fixture": "sent"}
+    rig.web_push_result = "webpush_error:failed"
+    receipt = await send(rig, store, bot="other-bot")
+    assert receipt["result"] == "partial:webpush_error:failed"
+    # HA broken but a device got it: delivered, and counted toward limits.
+    rig.web_push_result, rig.credentials = "sent", HomeAssistantUnavailable("not_connected")
+    receipt = await send(rig, store, bot="third-bot")
+    assert receipt["result"] == "partial:ha_error:not_connected"
+
+
+@pytest.mark.anyio
+async def test_quiet_hours_and_limits_cover_web_push(rig, store):
+    rig.setting = {"quiet_hours": {"start": "11:00", "end": "13:00",
+                                   "timezone": "America/New_York"}}
+    rig.web_push_result = "sent"
+    assert (await send(rig, store))["result"] == "suppressed:quiet_hours"
+    assert rig.web_push_bodies == []
+    assert (await send(rig, store, urgency="high"))["result"] == "sent"
+    later = await send(rig, store, urgency="high", at=NOON + timedelta(minutes=1))
+    assert later["result"] == "suppressed:rate_limit" and len(rig.web_push_bodies) == 1
+
+
+def test_web_push_channel_result():
+    from llm_bawt.integrations.notify_web_push import channel_result
+    assert channel_result({"devices": 0, "sent": 0}) == "no_devices"
+    assert channel_result({}) == "no_devices"
+    assert channel_result({"devices": 2, "sent": 2}) == "sent"
+    assert channel_result({"devices": 2, "sent": 1}) == "partial:webpush_error"
+    assert channel_result({"devices": 2, "sent": 0}) == "webpush_error:failed"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("respond,expected", [
+    (lambda r: httpx.Response(200, json={"devices": 1, "sent": 1}), "sent"),
+    (lambda r: httpx.Response(503, text="Approval waiting"), "webpush_error:503"),
+    (lambda r: (_ for _ in ()).throw(httpx.ConnectError("down", request=r)),
+     "webpush_error:unreachable"),
+    (lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("lost", request=r)), "unknown"),
+    (lambda r: httpx.Response(200, text="not json"), "unknown"),
+])
+async def test_send_web_push_maps_transport_outcomes(respond, expected, caplog):
+    from llm_bawt.integrations.notify_web_push import SEND_PATH, send_web_push
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return respond(request)
+
+    async with httpx.AsyncClient(base_url="http://bawthub.test",
+                                 transport=httpx.MockTransport(handler)) as http:
+        with caplog.at_level("WARNING"):
+            assert await send_web_push({"body": "Approval waiting"}, http) == expected
+    assert seen[0].url.path == SEND_PATH and "Approval waiting" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_notify_user_sends_web_push_to_the_callers_user(tool, rig, store):
+    rig.web_push_result = "sent"
+    tool.caller = signed("fixture-bot")
+    receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="hi")
+    assert receipt["result"] == "sent"
+    assert rig.web_push_bodies[0]["userId"] == "fixture-user"

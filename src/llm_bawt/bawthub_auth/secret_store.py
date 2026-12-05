@@ -24,6 +24,8 @@ from llm_bawt.service.providers import crypto
 from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 SESSION_SECRET = "session-secret"
+# TASK-2812: the web push VAPID key pair, generated once by BawtHub.
+WEB_PUSH_VAPID = "web-push/vapid"
 _OIDC_NAME = re.compile(r"oidc/[a-z0-9][a-z0-9_-]{0,62}")
 # TASK-2458: credentials BawtHub monitors send to the services they probe.
 _MONITOR_NAME = re.compile(r"monitor/[a-z0-9][a-z0-9_-]{0,62}")
@@ -46,15 +48,17 @@ class SecretUnreadable(Exception):
 
 
 def valid_secret_name(name: str) -> bool:
-    """Only ``session-secret``, ``oidc/<providerId>`` and ``monitor/<name>`` exist."""
-    return (name == SESSION_SECRET or _OIDC_NAME.fullmatch(name) is not None
+    """Only ``session-secret``, ``web-push/vapid``, ``oidc/<providerId>`` and
+    ``monitor/<name>`` exist."""
+    return (name in (SESSION_SECRET, WEB_PUSH_VAPID) or _OIDC_NAME.fullmatch(name) is not None
             or _MONITOR_NAME.fullmatch(name) is not None)
 
 
 def is_create_only(name: str) -> bool:
-    """``session-secret`` is written once (create-if-absent); OIDC and monitor
-    credentials upsert, so a rotated token replaces the old one in place."""
-    return name == SESSION_SECRET
+    """``session-secret`` and the VAPID pair are written once (create-if-absent:
+    replacing the VAPID pair would orphan every device subscription); OIDC and
+    monitor credentials upsert, so a rotated token replaces the old one in place."""
+    return name in (SESSION_SECRET, WEB_PUSH_VAPID)
 
 
 class BawtHubAuthSecretStore:

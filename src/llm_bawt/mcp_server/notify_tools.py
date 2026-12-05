@@ -1,11 +1,12 @@
-"""``notify_user``: push to the user's phone through Home Assistant (TASK-1531).
+"""``notify_user``: push to the user's phone (TASK-1531), by web push to the
+devices they enabled in BawtHub and through Home Assistant if set up (TASK-2812).
 
 The caller must be a signed turn (or approved/service) identity for
 ``bot_id``: no credential, one that doesn't open, or one for another bot is
 refused rather than trusting the ``bot_id`` argument. Private and
 unknown bots are refused, and an unreadable tag snapshot refuses everyone.
 Every call, refused or not, writes one ``notify_log`` audit row. A push that
-reached Home Assistant also gets one BawtHub bell entry (TASK-2002).
+reached a phone also gets one BawtHub bell entry (TASK-2002).
 """
 from __future__ import annotations
 
@@ -92,7 +93,7 @@ async def notify_user(
     link: Annotated[str | None, Field(max_length=2000)] = None,
     dedupe_key: Annotated[str | None, Field(max_length=128)] = None,
 ) -> dict:
-    """Push a phone notification to the user through Home Assistant."""
+    """Push a phone notification to the user (web push and/or Home Assistant)."""
     if not message.strip():
         raise ValueError("message must not be blank")
     bot_id = bot_id.strip().lower()
@@ -106,7 +107,8 @@ async def notify_user(
         return {"result": refusal, "id": row}
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
-            bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key)
+            bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,
+            user_id=getattr(caller, "user_id", None))
     await _record_bell(receipt, bot_id=bot_id, user_id=getattr(caller, "user_id", None),
                        message=message, title=title, urgency=urgency, link=link)
     return receipt

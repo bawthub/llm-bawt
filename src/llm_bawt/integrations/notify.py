@@ -1,16 +1,22 @@
-"""Phone push notifications through Home Assistant ``notify`` services (TASK-1531).
+"""Phone push notifications (TASK-1531, TASK-2812).
 
-Targets, quiet hours and limits come from the global ``notify`` runtime
-setting, never from source::
+Each push goes to two channels side by side:
+
+* BawtHub web push to every device the user enabled in the app
+  (:mod:`.notify_web_push`); needs no setting.
+* Home Assistant ``notify`` services, when the setting lists any.
+
+Quiet hours, limits and the optional HA targets come from the global
+``notify`` runtime setting, never from source::
 
     {"ha_services": ["mobile_app_<device>"],
      "quiet_hours": {"start": "22:00", "end": "07:00", "timezone": "<IANA zone>"},
      "per_bot_interval_seconds": 600, "global_per_hour": 6,
      "dedupe_window_seconds": 3600}
 
-Only ``ha_services`` is required. The Home Assistant URL and token are the
-shared integration credentials (:mod:`.ha_credentials`), resolved per call.
-Results never carry the token or a Home Assistant response body.
+Every key is optional. The Home Assistant URL and token are the shared
+integration credentials (:mod:`.ha_credentials`), resolved per call. Results
+never carry the token or a response body.
 """
 from __future__ import annotations
 
@@ -69,14 +75,16 @@ class NotifySettings:
 
     @classmethod
     def parse(cls, raw) -> NotifySettings:
+        # TASK-2812: web push needs no setting, so an absent one means "web
+        # push only, default limits". Home Assistant services are optional.
         if raw is None:
-            raise NotifyNotConfigured("notify setting is not set")
+            raw = {}
         if not isinstance(raw, dict):
             raise NotifyNotConfigured("notify setting must be an object")
-        services = raw.get("ha_services")
-        if (not isinstance(services, list) or not services
+        services = raw.get("ha_services", [])
+        if (not isinstance(services, list)
                 or not all(isinstance(s, str) and _SERVICE.fullmatch(s) for s in services)):
-            raise NotifyNotConfigured("notify.ha_services must be a nonempty list of notify service names")
+            raise NotifyNotConfigured("notify.ha_services must be a list of notify service names")
         return cls(services=tuple(dict.fromkeys(services)),
                    quiet_hours=_quiet_hours(raw.get("quiet_hours")),
                    limits=Limits(_positive(raw, "per_bot_interval_seconds", 600),
@@ -184,16 +192,39 @@ async def send_to_service(http: httpx.AsyncClient, credentials: HACredentials, s
     return f"ha_error:{response.status_code}"
 
 
+#: Channel results meaning "nothing to send to here"; they don't count as a try.
+ABSENT = ("no_devices", "not_connected")
+
+
+def combine(results: dict[str, str]) -> str:
+    """One receipt result from the per-target results that were attempted."""
+    failed = [r for r in results.values() if r != "sent"]
+    if not failed:
+        return "sent"
+    # Some phone already got it: "partial:" keeps counting toward the limits
+    # so a retry can't push to that phone twice.
+    if len(failed) < len(results):
+        return f"partial:{failed[0]}"
+    # No confirmed delivery, but one may have gone out: keep it counted.
+    if "unknown" in failed:
+        return "unknown"
+    return failed[0]
+
+
 class Notifier:
-    """Settings → credentials → suppression → send → audit, for one verified bot."""
+    """Settings → suppression → send to every channel → audit, for one verified bot."""
 
     def __init__(self, config, store: NotifyStore, http: httpx.AsyncClient, *,
-                 now=lambda: datetime.now(timezone.utc)):
+                 now=lambda: datetime.now(timezone.utc), web_push=None):
+        from llm_bawt.integrations.notify_web_push import send_web_push
         self.config, self.store, self.http, self.now = config, store, http, now
+        self.web_push = web_push or send_web_push
 
     async def notify(self, bot_id: str, message: str, *, title: str | None = None,
                      urgency: str = "normal", link: str | None = None,
-                     dedupe_key: str | None = None) -> dict:
+                     dedupe_key: str | None = None, user_id: str | None = None) -> dict:
+        """``user_id`` picks whose devices get the web push; None means the
+        app's default recipients."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -211,12 +242,15 @@ class Notifier:
             settings = await asyncio.to_thread(NotifySettings.load, self.config)
         except NotifyNotConfigured as error:
             return await done("not_configured", detail=str(error))
-        try:
-            credentials = await asyncio.to_thread(resolve_ha_credentials, self.config)
-        except HomeAssistantUnavailable as error:
-            return await done(f"ha_error:{error.code}")
-        if credentials is None:
-            return await done("not_configured", detail="Home Assistant is not connected")
+        credentials, ha_problem = None, None
+        if settings.services:
+            try:
+                credentials = await asyncio.to_thread(resolve_ha_credentials, self.config)
+            except HomeAssistantUnavailable as error:
+                ha_problem = f"ha_error:{error.code}"
+            else:
+                if credentials is None:
+                    ha_problem = "not_connected"
         now = self.now()
         if urgency != "high" and settings.quiet_hours and settings.quiet_hours.active(now):
             return await done("suppressed:quiet_hours")
@@ -227,20 +261,21 @@ class Notifier:
         sender = await asyncio.to_thread(sender_name, bot_id)
         payload = build_payload(message, title=title, urgency=urgency, bot_id=bot_id, url=url,
                                 sender=sender)
-        results = {}
+        from llm_bawt.integrations.notify_web_push import web_push_body
+        results = {"web_push": await self.web_push(web_push_body(
+            payload, message=message, bot_id=bot_id, urgency=urgency, url=url, user_id=user_id))}
         for service in settings.services:
-            results[service] = await send_to_service(self.http, credentials, service, payload)
-        failed = [r for r in results.values() if r != "sent"]
-        result = "sent"
-        if failed:
-            # Some phone already got it: "partial:" keeps counting toward the
-            # limits so a retry can't push to that phone twice.
-            if len(failed) < len(results):
-                result = f"partial:{failed[0]}"
-            elif "unknown" in failed:
-                # No confirmed delivery, but one may have gone out: keep it counted.
-                result = "unknown"
-            else:
-                result = failed[0]
+            results[service] = ha_problem or await send_to_service(
+                self.http, credentials, service, payload)
+        attempted = {k: v for k, v in results.items() if v not in ABSENT}
+        if not attempted:
+            # No enabled device and no connected HA: nothing went out, so the
+            # reservation is released rather than counted.
+            result = "not_configured"
+            await asyncio.to_thread(self.store.finish, row, result)
+            return {"result": result, "id": row, "services": results,
+                    "detail": "no device has notifications enabled and Home Assistant "
+                              "is not set up"}
+        result = combine(attempted)
         await asyncio.to_thread(self.store.finish, row, result)
         return {"result": result, "id": row, "services": results}

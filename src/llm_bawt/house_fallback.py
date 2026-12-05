@@ -29,7 +29,8 @@ async def push_system_notice(*, bot_id: str, user_id: str | None, title: str, me
     store = await asyncio.to_thread(lambda: NotifyStore(get_shared_engine(config)))
     async with httpx.AsyncClient() as http:
         receipt = await Notifier(config, store, http).notify(
-            bot_id, message, title=title, urgency=urgency, link=None, dedupe_key=dedupe_key)
+            bot_id, message, title=title, urgency=urgency, link=None, dedupe_key=dedupe_key,
+            user_id=user_id)
     if not user_id or not notify_bell.delivered(str(receipt.get("result", ""))) \
             or not receipt.get("id"):
         return receipt
