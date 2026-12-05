@@ -217,7 +217,9 @@ async def test_catalog_token_budgets():
     # same task_id) and steer_or_idle, since the default changed (+14): 5,426.
     # TASK-2796: pdf_convert, a media PDF to Markdown + figure images (+42): 5,468.
     # TASK-2808: companion_memory_search, a bot's own moments and digests (+40): 5,508.
-    assert sum(descriptions) <= 5508, f"Descriptions grew to {sum(descriptions)} tokens"
+    # TASK-2839: bots_send_message leads with "Send a message to another bot"
+    # so plain-words tool_search finds it (+7): 5,515.
+    assert sum(descriptions) <= 5515, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     # TASK-900: explicit X search adds ~160 tokens; measured catalog 11,239.
@@ -372,7 +374,8 @@ async def test_catalog_token_budgets():
     # TASK-2717: tasks_update release tagging (release, release_components): +89.
     # TASK-2796: pdf_convert(ref, max_pages), one media PDF conversion tool (+60).
     # TASK-2808: companion_memory_search(query, kind enum, since, limit) (+128): 20,592.
-    assert total <= 20592, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
+    # TASK-2839: bots_send_message leads with "Send a message to another bot" (+2): 20,594.
+    assert total <= 20594, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
     assert all("Args:" not in (tool.description or "") for tool in tools)
 
 

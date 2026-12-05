@@ -15,6 +15,7 @@ schemas a turn has loaded lives in the turn's ToolExecutor.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
@@ -55,18 +56,43 @@ class McpToolDefinition:
     input_schema: dict[str, Any] = field(default_factory=dict)
 
 
+# Filler words in a plain-language search ("can you message the reviewer") match
+# nearly every description, so they would rank noise above the real hit.
+STOP_WORDS = frozenset(
+    "a an and are can could do for from i in is it me my of on or please the "
+    "to with would you your".split())
+
+
+def _singular(word: str) -> str:
+    """Strip a plural ending so substring matching finds both forms.
+
+    Matching is by substring, so the singular query word also hits the plural
+    in a name or description ("messages" finds "message" and "messages").
+    """
+    if len(word) <= 3 or word.endswith(("ss", "us", "is")):
+        return word
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    if word.endswith(("ches", "shes", "sses", "xes")):
+        return word[:-2]
+    return word[:-1] if word.endswith("s") else word
+
+
 def rank_tools(tools: Iterable[McpToolDefinition], query: str, limit: int) -> list[McpToolDefinition]:
     """Best matches for a keyword query, covering as many of its words as possible.
 
     A tool qualifies when any query word appears in its name or description;
     a name hit counts double. Models often send several keywords at once, so
     requiring every word would hide tools that plainly match. Each pick
-    favours the words earlier picks haven't covered yet, then a tool family
-    (name prefix) not shown yet, so a mixed-intent query isn't filled by
-    near-identical tools. An empty query lists everything, by name.
+    favours the words earlier picks haven't covered yet, then tools matching
+    every query word (strongest first), then a tool family (name prefix) not
+    shown yet, so a mixed-intent query isn't filled by near-identical tools.
+    Filler words and words no tool mentions are ignored, and plural query
+    words also match their singular. An empty query lists everything, by name.
     """
     tools, limit = list(tools), max(1, limit)
-    words = list(dict.fromkeys(w for w in (query or "").lower().split() if w))
+    words = list(dict.fromkeys(
+        _singular(w) for w in re.findall(r"[\w-]+", (query or "").lower()) if w not in STOP_WORDS))
     if not words:
         return sorted(tools, key=lambda t: t.name)[:limit]
     texts = {id(t): (t.name.lower(), f"{t.name} {t.description}".lower()) for t in tools}
@@ -75,6 +101,12 @@ def rank_tools(tools: Iterable[McpToolDefinition], query: str, limit: int) -> li
         name, text = texts[id(tool)]
         return sum(2 if w in name else 1 for w in wanted if w in text)
 
+    # Words no tool mentions (such as a bot's name) can't help rank anything.
+    words = [w for w in words if any(w in text for _, text in texts.values())] or words
+
+    def complete(tool: McpToolDefinition) -> bool:
+        return all(w in texts[id(tool)][1] for w in words)
+
     def family(tool: McpToolDefinition) -> str:
         return tool.name.split("_", 1)[0]
 
@@ -82,8 +114,11 @@ def rank_tools(tools: Iterable[McpToolDefinition], query: str, limit: int) -> li
     picked: list[McpToolDefinition] = []
     uncovered, families = set(words), set()
     while pool and len(picked) < limit:
-        # max() keeps the first of equals, so ties fall back to overall score, then name.
-        best = max(pool, key=lambda t: (hits(t, uncovered), family(t) not in families))
+        # Tools matching every query word come first, strongest first, before
+        # family variety: "message bot" shows the bot-messaging tools ahead of
+        # loose matches. max() keeps the first of equals (overall score, name).
+        best = max(pool, key=lambda t: (
+            hits(t, uncovered), hits(t, words) if complete(t) else 0, family(t) not in families))
         pool.remove(best)
         picked.append(best)
         families.add(family(best))

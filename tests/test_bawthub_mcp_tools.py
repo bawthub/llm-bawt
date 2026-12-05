@@ -601,3 +601,18 @@ def test_inline_tool_help_names_structured_argument_types():
     assert types[("bots_send_message", "metadata")] == "object"
     assert types[("tasks_update", "check_links")] == "array[object]"
     assert types[("bots_send_message", "message")] == "string"
+
+
+def test_plain_words_find_bots_send_message_in_the_shipped_catalog():
+    # TASK-2839: a chat bot searched "bawthub messages history tasks profile"
+    # and "message bot" and never saw the send tool.
+    import llm_bawt.mcp_server.server  # noqa: F401  registers tools
+    from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition, rank_tools
+    from llm_bawt.mcp_server.registry import mcp
+
+    catalog = [McpToolDefinition(t.name, t.description or "")
+               for t in asyncio.run(mcp.list_tools())]
+    for query in ("bawthub messages history tasks profile", "message bot", "can you message the reviewer?", "message bots?",
+                  "send a message to another bot", "message other bots"):
+        found = [t.name for t in rank_tools(catalog, query, 10)]
+        assert "bots_send_message" in found, (query, found)
