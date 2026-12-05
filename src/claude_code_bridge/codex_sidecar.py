@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import sys
 
 logger = logging.getLogger(__name__)
@@ -70,9 +71,13 @@ class CodexSidecar:
         while not self._stopping:
             started = loop.time()
             try:
-                self.proc = await asyncio.create_subprocess_exec(*self.argv, env=self.env)
+                # Own process group, so a crash can't leave its codex exec runs
+                # working on with nobody reading them.
+                self.proc = await asyncio.create_subprocess_exec(
+                    *self.argv, env=self.env, start_new_session=True)
                 logger.info("Codex harness started in this bridge (pid=%s)", self.proc.pid)
                 code = await self.proc.wait()
+                _kill_group(self.proc.pid)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -98,3 +103,12 @@ class CodexSidecar:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
+        _kill_group(proc.pid)
+
+
+def _kill_group(pgid: int) -> None:
+    """Kill anything the child left in its process group."""
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass

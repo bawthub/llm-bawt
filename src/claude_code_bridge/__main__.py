@@ -172,12 +172,17 @@ def main() -> None:
             await _wait_for_shutdown(bridge_task, shutdown_event)
         finally:
             logger.info("Shutting down...")
-            if codex is not None:
-                await codex.stop()
-                codex_task.cancel()
             bridge_task.cancel()
             health_task.cancel()
-            await bridge.stop()
+            # Concurrently, so Codex never eats the Claude turns' shutdown grace
+            # inside Docker's 10 s stop window.
+            await asyncio.gather(
+                bridge.stop(),
+                *([codex.stop(timeout=5)] if codex is not None else []),
+                return_exceptions=True,
+            )
+            if codex_task is not None:
+                codex_task.cancel()
             await asyncio.gather(bridge_task, health_task, *([codex_task] if codex_task else []),
                                  return_exceptions=True)
             if proxy_server is not None:

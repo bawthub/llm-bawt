@@ -64,6 +64,41 @@ def test_stop_terminates_a_running_child():
     assert asyncio.run(run()) is not None
 
 
+def test_stop_kills_the_childs_own_children(tmp_path):
+    import os
+
+    pidfile = tmp_path / "grandchild.pid"
+    script = ("import subprocess, sys, time\n"
+              "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+              "time.sleep(60)\n")
+
+    async def run():
+        sidecar = CodexSidecar(argv=[sys.executable, "-c", script], env=dict(os.environ))
+        task = asyncio.create_task(sidecar.run_forever())
+        for _ in range(250):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            await asyncio.sleep(0.02)
+        await sidecar.stop(timeout=5)
+        await asyncio.wait_for(task, 5)
+        return int(pidfile.read_text())
+
+    grandchild = asyncio.run(run())
+    for _ in range(100):
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            return
+        # A killed but unreaped (zombie) process still answers kill(0).
+        with open(f"/proc/{grandchild}/stat") as stat:
+            if stat.read().split(") ")[1].startswith("Z"):
+                return
+        import time
+        time.sleep(0.02)
+    raise AssertionError("grandchild survived the sidecar's stop")
+
+
 def test_redis_url_password_is_redacted():
     assert _redact_url("redis://:secret@redis:6379/0") == "redis://:***@redis:6379/0"
     assert _redact_url("redis://user:secret@redis/0") == "redis://user:***@redis/0"
