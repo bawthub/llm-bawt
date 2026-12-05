@@ -208,13 +208,13 @@ def load_claim_head(conn, target: str, config):
                 if not bound or payload.get("model") != bound:
                     raise ValueError("Scheduled delivery has no bound model")
                 target_service = SimpleNamespace(config=config)
-                resolve_prompt_target(target_service,
-                                      occurrence.snapshot_json["bot_id"], bound,
-                                      occurrence.snapshot_json["owner_user_id"])
                 chat = occurrence.snapshot_json.get("execution") == CHAT_EXECUTION
                 if chat != prompt_target_is_chat(target_service, occurrence.snapshot_json["bot_id"]):
                     # Never switch isolation semantics between prepare and accept.
                     raise ValueError("Scheduled target bot changed kind since it was prepared")
+                resolve_prompt_target(target_service,
+                                      occurrence.snapshot_json["bot_id"], bound,
+                                      occurrence.snapshot_json["owner_user_id"])
                 if chat:
                     # A chat turn runs in the owner's active conversation; the
                     # immutable request above already pins user, bot and model.

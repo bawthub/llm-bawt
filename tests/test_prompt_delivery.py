@@ -985,9 +985,19 @@ def test_inactive_session_identity_cannot_take_over_another_owner(rig):
 
 # ---- chat-bot targets (TASK-2817) ------------------------------------------
 
+CHAT_REF = "second@openrouter-chat"
+
+
 def as_chat_bot(rig):
     rig.bot.agent_backend = None
     rig.bot.harness = "chat"
+    # Chat bots run chat-completions endpoints.
+    catalog = ModelCatalog([
+        ModelEndpoint(i, ModelIdentity(i, name, "openrouter", name),
+                      AccessPath(2, "openrouter-chat", "openrouter", "chat-completions", None, "test"), name)
+        for i, name in [(1, "first"), (2, "second")]
+    ])
+    rig.service.config.ensure_model_catalog = lambda: catalog
 
 
 def session_count(rig):
@@ -1001,7 +1011,7 @@ def test_chat_bot_schedule_runs_in_the_active_chat_without_an_automation_thread(
     record = enqueue(rig, run)
     payload = rig.delivery.payload(record.id)
     assert payload["session_id"] is None
-    assert payload["model"] == "second@anthropic-api"
+    assert payload["model"] == CHAT_REF
     assert payload["augment_memory"] is True
     assert record.metadata["prompt_schedule"]["execution"] == "chat"
     assert occurrence(rig, run).session_id is None
@@ -1039,14 +1049,15 @@ def test_chat_schedule_stream_selection_uses_the_ordinary_instance_with_its_boun
     _, run = reserve(rig)
     record = enqueue(rig, run)
     payload = rig.delivery.payload(record.id)
-    request = ChatCompletionRequest(**{k: v for k, v in payload.items() if k != "prefer_steer"},
+    request = ChatCompletionRequest(**{k: v for k, v in payload.items()
+                                       if k not in {"prefer_steer", "inter_bot_delivery_id"}},
                                     inter_bot_delivery_id=record.id)
     resolved = []
     rig.service._resolve_request_model = lambda model, bot, local: (resolved.append(model) or (model, []))
     model, warnings, instance, prompt_record = select_stream_execution(
         rig.service, request, BOT, local_mode=False)
-    assert (model, warnings, instance, prompt_record) == ("second@anthropic-api", [], None, None)
-    assert resolved == ["second@anthropic-api"]
+    assert (model, warnings, instance, prompt_record) == (CHAT_REF, [], None, None)
+    assert resolved == [CHAT_REF]
     # A request that tries to pick a thread is not the immutable outbox.
     with pytest.raises(ValueError):
         select_stream_execution(rig.service, request.model_copy(update={"session_id": "personal"}),
@@ -1059,7 +1070,7 @@ def test_chat_schedule_stream_selection_uses_the_ordinary_instance_with_its_boun
 
 def test_resolve_prompt_target_accepts_chat_bots_but_not_other_harnesses(rig):
     as_chat_bot(rig)
-    assert resolve_prompt_target(rig.service, BOT, "second", OWNER) == "second@anthropic-api"
+    assert resolve_prompt_target(rig.service, BOT, "second", OWNER) == CHAT_REF
     rig.bot.agent_backend = rig.bot.harness = "codex"
     with pytest.raises(ValueError, match="isolation"):
         resolve_prompt_target(rig.service, BOT, None, OWNER)
