@@ -44,6 +44,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable
 
+from llm_bawt.usage_exhaustion import classify as classify_usage
+from llm_bawt.usage_exhaustion import classify_payload as classify_usage_payload
+
 if TYPE_CHECKING:
     from .stream import TranslatorState
 
@@ -62,6 +65,9 @@ class FailureBucket(Enum):
     E_TRANSLATOR_BUG = "E_translator_bug"            # our bug — never retry
     F_AUTH_BROKER = "F_auth_broker"                  # one force-refresh retry allowed
     G_PROGRESS_STALL = "G_progress_stall"            # supervised Responses liveness failure
+    # TASK-2836: account quota spent. Never retried by the proxy or the CLI;
+    # surfaced with the usage-exhaustion marker so the bridge can fall back.
+    Q_USAGE_EXHAUSTED = "Q_usage_exhausted"
 
 
 # ── Translator state — the retry decision needs to know what was yielded ────
@@ -115,6 +121,7 @@ class RetryDecision:
     backoff_s: float = 0.0
     reason: str = ""                     # human-readable classification for logs
     final_error_type: str | None = None  # Anthropic error type when retry=False
+    usage_exhausted: bool = False        # TASK-2836: final frame carries the marker
 
 
 # ── Budget + backoff schedule ──────────────────────────────────────────────
@@ -451,6 +458,12 @@ def _is_request_rejection(body: Any) -> bool:
     return err_type in _REQUEST_REJECTION_TYPES or code in _REQUEST_REJECTION_CODES
 
 
+def _usage_exhausted(body: Any, status: int | None) -> bool:
+    if not isinstance(body, dict):
+        return False
+    return bool(classify_usage_payload(body, status=status))
+
+
 def classify_initial_exception(exc: BaseException) -> FailureBucket:
     """Bucket a failure raised BEFORE any Anthropic bytes were yielded downstream.
 
@@ -489,6 +502,12 @@ def classify_initial_exception(exc: BaseException) -> FailureBucket:
     # rejection is permanent, not a network blip (TASK-1966).
     if status is None and module == "openai" and _is_request_rejection(getattr(exc, "body", None)):
         return FailureBucket.C_PERMANENT
+
+    # Q (TASK-2836): a structured quota code is exhaustion, never a rate limit.
+    if status is not None and status not in (401, 403) and _usage_exhausted(
+        getattr(exc, "body", None), status
+    ):
+        return FailureBucket.Q_USAGE_EXHAUSTED
 
     # D: rate limit. Distinct bucket so the caller can consult retry-after.
     if status == 429:
@@ -554,7 +573,11 @@ def classify_inband_error(payload: dict[str, Any]) -> FailureBucket:
     code = str(payload.get("code") or payload.get("type") or "").strip().lower()
     message = str(payload.get("message") or "").lower()
 
-    if code in ("insufficient_quota", "rate_limit", "rate_limit_exceeded", "429"):
+    # TASK-2836: structured quota code (code or type) means exhaustion.
+    if classify_usage(code=payload.get("code"), error_type=payload.get("type")):
+        return FailureBucket.Q_USAGE_EXHAUSTED
+
+    if code in ("rate_limit", "rate_limit_exceeded", "429"):
         return FailureBucket.D_RATE_LIMIT
 
     if code in (
@@ -702,6 +725,17 @@ def decide(
     - Bucket-C types (``authentication_error``, ``rate_limit_error``,
       ``invalid_request_error``) surface verbatim regardless of phase
     """
+    # Bucket Q — quota spent. Retrying cannot help and burns the window.
+    # Checked first: any phase. The route answers the CLI's resend of this
+    # request with the same 429 without sampling upstream again.
+    if bucket is FailureBucket.Q_USAGE_EXHAUSTED:
+        return RetryDecision(
+            retry=False,
+            reason="usage_exhausted",
+            final_error_type="rate_limit_error",
+            usage_exhausted=True,
+        )
+
     # Hard invariant: TOOL_COMMITTED is a no-retry state, always. Even a bucket A
     # network hiccup here means the SDK has already been handed a tool call —
     # replaying could dup-execute.

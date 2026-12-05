@@ -35,6 +35,7 @@ from typing import AsyncIterator, ClassVar
 import httpx
 
 from .base import ProviderAdapter
+from ..errors import UpstreamUsageExhausted, upstream_usage_exhausted
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
 from ...provider_key_broker import (
@@ -220,6 +221,10 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
         ) as resp:
             if resp.status_code >= 400:
                 detail = (await resp.aread()).decode("utf-8", "replace")
+                if upstream_usage_exhausted(detail, resp.status_code):
+                    raise UpstreamUsageExhausted(
+                        f"{self.LABEL} upstream {resp.status_code}: {detail[:500]}"
+                    )
                 raise RuntimeError(
                     f"{self.LABEL} upstream {resp.status_code}: {detail[:500]}"
                 )

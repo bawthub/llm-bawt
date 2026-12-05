@@ -506,6 +506,7 @@ class ProviderAdapter(ABC):
                 yield _final_error_frame(
                     decision.final_error_type or "api_error",
                     f"Proxy exhausted retries: {initial_exc}",
+                    usage_exhausted=decision.usage_exhausted,
                 )
                 return
 
@@ -690,5 +691,6 @@ class ProviderAdapter(ABC):
             yield _final_error_frame(
                 final_error_type,
                 f"Proxy stream failed: {exc_repr}",
+                usage_exhausted=decision.usage_exhausted,
             )
             return

@@ -14,6 +14,8 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse
+
+from llm_bawt.usage_exhaustion import PROXY_MARKER, classify_payload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -73,9 +75,17 @@ def anthropic_error(
     return HTTPException(status_code=status_code, detail=detail)
 
 
-def final_error_frame(error_type: str, message: str) -> bytes:
-    """One Anthropic SSE error shape for adapter and route failures."""
-    payload = {"type": "error", "error": {"type": error_type, "message": message}}
+def final_error_frame(error_type: str, message: str, *, usage_exhausted: bool = False) -> bytes:
+    """One Anthropic SSE error shape for adapter and route failures.
+
+    ``usage_exhausted`` (TASK-2836) adds the quota marker to the error object
+    and its message, so it survives the CLI's terminal-result text.
+    """
+    error: dict[str, Any] = {"type": error_type, "message": message}
+    if usage_exhausted:
+        error["message"] = f"{message} [{PROXY_MARKER}]"
+        error[PROXY_MARKER] = True
+    payload = {"type": "error", "error": error}
     return f"event: error\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
 
 
@@ -85,3 +95,16 @@ def auth_failed_error(message: str | None = None) -> HTTPException:
         "on the bridge host."
     )
     return anthropic_error(401, msg, error_type="authentication_error")
+
+
+class UpstreamUsageExhausted(RuntimeError):
+    """TASK-2836: a passthrough upstream reported spent quota (structured code)."""
+
+
+def upstream_usage_exhausted(detail: str, status: int) -> bool:
+    """Classify a passthrough upstream error body with the shared classifier."""
+    try:
+        payload = json.loads(detail)
+    except (TypeError, ValueError):
+        return False
+    return bool(classify_payload(payload, status=status))

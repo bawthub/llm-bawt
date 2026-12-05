@@ -763,7 +763,11 @@ async def responses_to_anthropic_sse(
                     # Retry loop owns the wire response — pass through cleanly
                     # WITHOUT yielding an error frame here. Close-open-block
                     # hygiene (review #1) is also the loop's responsibility.
+                    # TASK-2836: keep the provider's structured type (e.g.
+                    # usage_limit_reached) for the quota classifier.
                     state.inband_error = {"code": code, "message": msg}
+                    if getattr(err, "type", None):
+                        state.inband_error["type"] = err.type
                     return
                 # Close any open block before the error so the SDK's parser
                 # doesn't choke on a dangling block.

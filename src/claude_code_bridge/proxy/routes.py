@@ -23,7 +23,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .adapters import lookup
-from .errors import anthropic_error, auth_failed_error, final_error_frame
+from .errors import UpstreamUsageExhausted, anthropic_error, auth_failed_error, final_error_frame
+from llm_bawt.usage_exhaustion import PROXY_MARKER
 from .retry import (
     BrokerAuthorizationError, CallInFlightError, ReplayRefusedError, RetryAdmissionError,
     RetryBudgetRegistry,
@@ -136,6 +137,45 @@ def _split_model(model_field: str) -> tuple[str, str]:
             error_type="invalid_request_error",
         )
     return provider, upstream
+
+
+class _ExhaustedRequests:
+    """Request ids whose quota error was already sent, with a short TTL."""
+
+    def __init__(self, ttl_s: float = 300.0, max_entries: int = 4096) -> None:
+        self._ttl = ttl_s
+        self._max = max_entries
+        self._seen: dict[str, float] = {}
+
+    def _prune(self, now: float) -> None:
+        for key in [k for k, exp in self._seen.items() if exp <= now]:
+            del self._seen[key]
+        while len(self._seen) > self._max:
+            self._seen.pop(next(iter(self._seen)))
+
+    def add(self, request_id: str) -> None:
+        now = time.monotonic()
+        self._prune(now)
+        self._seen[request_id] = now + self._ttl
+
+    def contains(self, request_id: str) -> bool:
+        exp = self._seen.get(request_id)
+        return exp is not None and exp > time.monotonic()
+
+
+_EXHAUSTED = _ExhaustedRequests()
+
+
+def _usage_exhausted_response(message: str) -> JSONResponse:
+    """Final quota 429: marked, and the CLI is told not to retry it."""
+    if PROXY_MARKER not in message:
+        message = f"{message} [{PROXY_MARKER}]"
+    return JSONResponse(
+        {"type": "error", "error": {"type": "rate_limit_error", "message": message,
+                                    PROXY_MARKER: True}},
+        status_code=429,
+        headers={"x-should-retry": "false"},
+    )
 
 
 def _error_status(error_type: str | None) -> int:
@@ -260,6 +300,8 @@ async def _proxy_iter(
                 event_lines = frame.splitlines()
                 if b"event: error" in event_lines:
                     saw_error = True
+                    if PROXY_MARKER.encode() in frame:
+                        _EXHAUSTED.add(context.request_id)
                 if b"event: message_stop" in event_lines:
                     saw_message_stop = True
                 # Stop loops before the guard can release a held tool suffix.
@@ -339,6 +381,15 @@ async def _proxy_iter(
             context.request_id, provider, upstream_model, e,
         )
         yield final_error_frame("api_error", str(e))
+    except UpstreamUsageExhausted as e:
+        # TASK-2836: a passthrough upstream reported spent quota. Final, marked.
+        if lease is not None:
+            lease.clear_auth_failure()
+        status_code = 429
+        OBSERVABILITY.record_error(provider, status_code)
+        logger.warning("proxy_usage_exhausted request_id=%s provider=%s", context.request_id, provider)
+        context.report_status({"state": "failed", "provider": provider})
+        yield final_error_frame("rate_limit_error", str(e), usage_exhausted=True)
     except RuntimeError as e:
         if lease is not None:
             lease.clear_auth_failure()
@@ -638,6 +689,12 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
         logger.info("proxy_request_rejected_cancelled request_id=%s", context.request_id)
         raise anthropic_error(499, "Request cancelled", error_type="api_error")
 
+    # TASK-2836: the CLI's resend of a request whose quota error already went
+    # out (mid-stream SSE) gets the same final 429 without another upstream call.
+    if bridge_request_id and _EXHAUSTED.contains(context.request_id):
+        logger.info("proxy_usage_exhausted_replay request_id=%s", context.request_id)
+        return _usage_exhausted_response("Usage limit reached (already reported for this request)")
+
     logger.debug(
         "proxy_stream_start request_id=%s provider=%s bot=%s session_hash=%s "
         "upstream_model=%s messages=%d tools=%d",
@@ -679,6 +736,8 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
             await source.aclose()  # parser stops early on an error frame
         if error_payload is not None:
             err = error_payload.get("error") if isinstance(error_payload, dict) else {}
+            if isinstance(err, dict) and err.get(PROXY_MARKER):
+                return _usage_exhausted_response(err.get("message") or "Usage limit reached")
             return JSONResponse(error_payload, status_code=_error_status(err.get("type")))
         return JSONResponse(message)
 
