@@ -20,6 +20,8 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
+from llm_bawt.usage_exhaustion import USAGE_EXHAUSTED, classify
+
 logger = logging.getLogger(__name__)
 
 # exec reports a stopped turn this way; the send treats it as an abort.
@@ -107,10 +109,13 @@ class AppServerEventAdapter:
                 return SimpleNamespace(type=ABORTED)
             error = turn.get("error") if isinstance(turn, Mapping) else None
             message = error.get("message") if isinstance(error, Mapping) else None
-            return SimpleNamespace(
-                type="turn.failed",
-                error={"message": str(message or f"Codex turn {status or 'failed'}")},
-            )
+            failed: dict[str, Any] = {"message": str(message or f"Codex turn {status or 'failed'}")}
+            # TASK-2836: keep the structured cause; only this terminal
+            # notification's codexErrorInfo decides quota exhaustion.
+            info = error.get("codexErrorInfo") if isinstance(error, Mapping) else None
+            if info is not None:
+                failed["codexErrorInfo"] = info
+            return SimpleNamespace(type="turn.failed", error=failed)
         if method == "error":
             # A retryable stream error app-server is handling itself; the turn
             # still ends with turn/completed, which carries a real failure.
@@ -174,3 +179,20 @@ def _field(part: Any, name: str) -> Any:
 
 __all__ = ["ABORTED", "AppServerEventAdapter", "app_server_input", "snake_item_type",
            "usage_from_token_usage"]
+
+
+def codex_failure_raw(error: Any) -> dict | None:
+    """TASK-2836: the ERROR contract for a failed Codex turn, or None.
+
+    Only the structured ``codexErrorInfo`` of the terminal turn counts;
+    ``usageLimitExceeded`` is quota, while rateLimitExceeded,
+    sessionBudgetExceeded and serverOverloaded are not.
+    """
+    if not isinstance(error, Mapping):
+        return None
+    info = error.get("codexErrorInfo")
+    # The schema allows a bare string or a single-key object variant.
+    code = next(iter(info), None) if isinstance(info, Mapping) else info
+    if classify(code=code):
+        return {"error_code": USAGE_EXHAUSTED, "provider": "codex"}
+    return None

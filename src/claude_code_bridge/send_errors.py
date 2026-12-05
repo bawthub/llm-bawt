@@ -151,4 +151,11 @@ def classify_terminal_error(
                 f"{marker} {text}",
                 {"error_code": "credential_expired", "provider": provider},
             )
+    # TASK-2836: quota exhaustion the bridge did not (or could not) fall back
+    # from. The app's turn finalizer keys path C and the record on this code.
+    from .secondary_fallback import is_usage_exhausted
+
+    if is_usage_exhausted(exc):
+        return text, {"error_code": "usage_exhausted",
+                      "provider": "claude" if direct_anthropic else proxy_provider}
     return text, None

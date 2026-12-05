@@ -14,6 +14,7 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.tool_images import ToolImageMixin
 from agent_bridge.tool_results import ToolResultPayload
 
+from .app_server_events import codex_failure_raw
 from .reset_evidence import CodexResetEvidence
 from .rollout_usage import TokenCounts
 
@@ -269,6 +270,7 @@ class CodexEventMixin(ToolImageMixin):
                 kind=AgentEventKind.ERROR,
                 text=str(err_msg),
                 model=actual_model_ref[0],
+                extra_raw=codex_failure_raw(err),
             )
             item_buffers["__done_emitted__"] = True
             return seq, False, None
