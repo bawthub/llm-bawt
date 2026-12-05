@@ -37,6 +37,8 @@ UPSTREAM_STATUS_FIELDS: tuple[str, ...] = (
     "productive_idle_seconds",
     "elapsed_seconds",
     "provider",
+    # "success"/"failed" on the transition that ends a compaction.
+    "compaction_outcome",
 )
 
 # What a mid-turn joiner gets as ``live_phase``.

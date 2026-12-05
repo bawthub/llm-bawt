@@ -99,6 +99,20 @@ def test_compaction_model_stream_does_not_relabel_the_turn():
     assert _phases(published) == ["waiting_model", "compacting", "waiting_model", "reasoning"]
 
 
+def test_compaction_outcome_rides_the_phase_that_ends_it():
+    """The UI settles a mid-turn compaction from this event, not turn_complete (TASK-2844)."""
+    for result in ("success", "failed"):
+        tracker, published, _clock = _tracker()
+        tracker.on_turn_start()
+        tracker.on_system_status({"status": "compacting"})
+        tracker.on_system_status({"status": None, "compact_result": result})
+        assert published[-1][1]["phase"] == "waiting_model"
+        assert published[-1][1]["compaction_outcome"] == result
+        # The outcome is detail of that one transition, not of later phases.
+        tracker.on_stream_event(_block("thinking"))
+        assert "compaction_outcome" not in published[-1][1]
+
+
 def test_compact_result_outside_compaction_is_ignored():
     tracker, published, _clock = _tracker()
     tracker.on_turn_start()

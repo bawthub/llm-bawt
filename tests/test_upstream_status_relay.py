@@ -23,7 +23,7 @@ def _event(status: dict, **kw) -> SimpleNamespace:
 def test_phase_fields_survive_both_relay_hops():
     status = {
         "phase": "reasoning", "state": "reasoning", "since": 1000.0,
-        "model": "glm-5", "context_tokens": 4200,
+        "model": "glm-5", "context_tokens": 4200, "compaction_outcome": "success",
     }
     item = upstream_status_queue_item(_event(status))
     payload = upstream_status_sse_payload(

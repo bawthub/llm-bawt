@@ -172,7 +172,14 @@ class TurnPhaseTracker:
             self.transition(TurnPhase.COMPACTING)
         elif data.get("compact_result") and self.phase == TurnPhase.COMPACTING:
             # Auto-compact resumes the model call; /compact ends right after.
-            self.transition(TurnPhase.WAITING_MODEL)
+            # The outcome rides this transition so the UI can settle the
+            # compaction now instead of at turn_complete, which for an
+            # auto-compact inside a long agent turn can be many minutes away.
+            outcome = data.get("compact_result")
+            self.transition(
+                TurnPhase.WAITING_MODEL,
+                compaction_outcome=outcome if outcome in ("success", "failed") else None,
+            )
 
     def on_api_retry(self, *, attempt: Any, max_attempts: Any, error_status: Any) -> None:
         """A user-visible SDK API retry (the caller filters silent auth retries)."""
