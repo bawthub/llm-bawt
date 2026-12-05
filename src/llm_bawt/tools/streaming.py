@@ -8,6 +8,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Iterator, Callable
 
+from . import blank_reply
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
 from ..adapters import ModelAdapter, DefaultAdapter
@@ -199,6 +200,7 @@ def stream_with_tools(
     has_executed_tools = False  # Track if we've executed tools
     # Unique across turns: the UI keys tool rows by this id (TASK-2818).
     run_token = uuid.uuid4().hex[:12]
+    blank_retried = False
 
     for iteration in range(1, max_iterations + 1):
         if iteration > 1:
@@ -264,14 +266,21 @@ def stream_with_tools(
                 log.debug(f"Cleaned response: {repr(cleaned[:200])}")
             sanitized = handler.sanitize_response(cleaned)
 
-            # If sanitized is empty but original had tool-like content, the model
-            # tried to call a tool but failed (invalid name, bad JSON, etc.)
-            if not sanitized.strip() and ("action:" in full_response.lower()):
+            if sanitized.strip():
+                yield sanitized
+                return
+            # Nothing visible (empty reply, or only scaffolding such as a lone
+            # Thought or a malformed Action): retry once, then say so.
+            if not blank_retried:
+                blank_retried = True
+                current_messages = blank_reply.retry_messages(
+                    current_messages, full_response, iteration=iteration)
+                continue
+            if "action:" in full_response.lower():
                 log.warning(f"Model attempted invalid tool call: {repr(full_response)}")
                 yield f"[Model tried to use a tool but the format was invalid. Raw output: {full_response}]"
                 return
-
-            yield sanitized
+            yield blank_reply.give_up(full_response, iteration=iteration)
             return
 
         # Tool call detected - execute it

@@ -13,6 +13,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
+from . import blank_reply
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler, ToolCallRequest
 from .parser import ToolCall, format_tool_result, tool_result_is_error
@@ -157,6 +158,15 @@ class ToolLoop:
         # Text-format call ids must be unique across turns too: the UI keys tool
         # rows by them, and a bare react_1 matched an earlier turn's row (TASK-2818).
         run_token = uuid.uuid4().hex[:12]
+        blank_retried = False
+
+        def blank(raw: str):
+            """Retry a blank reply once (new messages), else the visible notice."""
+            nonlocal blank_retried
+            if blank_retried:
+                return blank_reply.give_up(raw, iteration=iteration)
+            blank_retried = True
+            return blank_reply.retry_messages(current_messages, raw, iteration=iteration)
 
         for iteration in range(1, self.max_iterations + 1):
             # Only log iteration if we're past the first one (indicates tool use)
@@ -175,8 +185,11 @@ class ToolLoop:
             )
             
             if not response:
-                logger.debug("Empty response from LLM")
-                return ""
+                outcome = blank("")
+                if isinstance(outcome, str):
+                    return outcome
+                current_messages = outcome
+                continue
             
             # Handle native tool calls (response is a dict with tool_calls)
             if isinstance(response, dict) and "tool_calls" in response:
@@ -234,7 +247,13 @@ class ToolLoop:
                     continue  # Next iteration
                 
                 # No tool calls in dict, return content
-                return content if content else ""
+                if content and content.strip():
+                    return content
+                outcome = blank(content or "")
+                if isinstance(outcome, str):
+                    return outcome
+                current_messages = outcome
+                continue
             
             # Parse tool calls from text response (ReAct/XML format)
             tool_calls, remaining_text = handler.parse_response(response)
@@ -255,12 +274,21 @@ class ToolLoop:
             if not tool_calls:
                 logger.debug("No tool calls found - returning final response")
                 final_text = remaining_text or (response if isinstance(response, str) else "")
+                sanitizer = handler
                 if isinstance(response, str):
                     lower = response.lower()
                     if "action:" in lower and "action input:" in lower:
                         from .formats.react import ReActFormatHandler
-                        return ReActFormatHandler().sanitize_response(final_text)
-                return handler.sanitize_response(final_text)
+                        sanitizer = ReActFormatHandler()
+                final = sanitizer.sanitize_response(final_text)
+                if final and final.strip():
+                    return final
+                # Only scaffolding (a lone Thought, a malformed Action) was left.
+                outcome = blank(response if isinstance(response, str) else "")
+                if isinstance(outcome, str):
+                    return outcome
+                current_messages = outcome
+                continue
             
             # Log before execution so we see what's being attempted
             for tc in tool_calls:
