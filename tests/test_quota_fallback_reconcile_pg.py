@@ -98,3 +98,31 @@ def test_lost_enqueue_is_admitted_once_and_late_proof_waits(recon):
         digest = conn.execute(text("SELECT fallback_digest_json FROM turn_logs WHERE id=:id"),
                               {"id": lost}).scalar_one()
     assert json.loads(digest)["reply"] == "fixed it"
+
+
+def _tool(store, turn_id, name, *, ended):
+    with store.engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO tool_call_records (created_at, turn_id, bot_id, user_id, tool_name,
+                arguments_json, result_text, iteration, started_at, ended_at, exec_tracked)
+            VALUES (now(), :t, 'b', 'u1', :n, '{}', :r, 1, 1.0, :e, false)
+        """), {"t": turn_id, "n": name, "r": "ok" if ended else None,
+               "e": 2.0 if ended else None})
+
+
+def test_sweep_reads_tool_call_records_and_refuses_unknown_effects(recon):
+    """Review cmxaw5f9o: the row path must fence an unfinished tool call."""
+    store = recon.store
+    unknown = _turn(store, recon.bot_id)
+    _tool(store, unknown, "Bash", ended=True)
+    _tool(store, unknown, "Edit", ended=False)
+    known = _turn(store, recon.bot_id)
+    _tool(store, known, "Bash", ended=True)
+    QuotaFallbackReconcile(recon.service).run_pass()
+    assert _followups(store, unknown) == []
+    [(_id, _meta)] = _followups(store, known)
+    with store.engine.connect() as conn:
+        message = conn.execute(text("SELECT message FROM inter_bot_deliveries"
+                                    " WHERE idempotency_key=:k"),
+                               {"k": qf.fallback_key(known)}).scalar_one()
+    assert "Bash({}): completed" in message

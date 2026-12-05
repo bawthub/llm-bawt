@@ -99,15 +99,30 @@ def should_enqueue(*, error_code: str | None, cancelled: bool, status: str | Non
     )
 
 
-def _tool_details(row: Any) -> list:
-    import json
+def load_tool_details(engine: Any, turn_id: str) -> list:
+    """A turn's tool calls from ``tool_call_records`` (turn_logs.tool_calls_json is retired).
 
-    raw = getattr(row, "tool_calls_json", None)
+    A call with no ``ended_at`` has an unknown outcome (``result`` None). Any
+    read failure is one unknown entry, so callers fail closed.
+    """
+    from sqlalchemy import text as sa_text
+
+    if engine is None or not turn_id:
+        return [None]
     try:
-        value = json.loads(raw) if raw else []
-    except (TypeError, ValueError):
-        return [None]  # unreadable: treated as an unknown tool outcome
-    return value if isinstance(value, list) else [None]
+        with engine.connect() as conn:
+            rows = conn.execute(sa_text(
+                "SELECT tool_name, arguments_json, result_text, ended_at"
+                " FROM tool_call_records WHERE turn_id=:t ORDER BY id"
+            ), {"t": turn_id}).all()
+    except Exception:
+        log.warning("Quota fallback could not read tool calls for %s", turn_id, exc_info=True)
+        return [None]
+    return [
+        {"name": name, "arguments": args,
+         "result": (result or "") if ended is not None else None}
+        for name, args, result, ended in rows
+    ]
 
 
 def resolve_bundle(bot_id: str, config: Any) -> tuple[int, str] | None:
@@ -125,7 +140,7 @@ def resolve_bundle(bot_id: str, config: Any) -> tuple[int, str] | None:
 
 
 def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: Any = None,
-                     cancelled: bool = False) -> Any:
+                     cancelled: bool = False, engine: Any = None) -> Any:
     """Enqueue the follow-up for one committed failed turn row, or None.
 
     Shared by the finalizer and the durable sweep, so a crash between the
@@ -144,7 +159,8 @@ def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: An
     if not proven:
         log.info("Quota fallback for %s not yet admitted: no exit proof (%s)", turn_id, why)
         return None
-    details = tool_details if tool_details is not None else _tool_details(row)
+    details = (tool_details if tool_details is not None
+               else load_tool_details(engine, turn_id))
     if _has_unknown_tool(details):
         log.info("Quota fallback for %s refused: a tool call has no recorded result", turn_id)
         return None
@@ -198,7 +214,9 @@ def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
         svc = ctx.svc
         row = svc._turn_log_store.get_turn(ctx.turn_log_id)
         return enqueue_for_turn(row, dispatcher=getattr(svc, "_inter_bot_dispatcher", None),
-                                config=svc.config, tool_details=ctx.tool_call_details_holder, cancelled=cancelled)
+                                config=svc.config, tool_details=ctx.tool_call_details_holder,
+                                cancelled=cancelled,
+                                engine=getattr(svc._turn_log_store, "engine", None))
     except Exception:
         log.exception("Quota fallback enqueue failed for %s", getattr(ctx, "turn_log_id", "?"))
         return None

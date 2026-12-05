@@ -85,9 +85,10 @@ def test_enqueues_once_with_idempotency_key(bot):
     assert calls[0]["payload"]["session_id"] == "th1"
 
 
-def test_sweep_admits_from_the_committed_row_alone(bot):
+def test_sweep_admits_from_the_committed_row_alone(bot, monkeypatch):
     row = _row()
-    row.tool_calls_json = json.dumps([{"name": "Bash", "arguments": "ls", "result": "ok"}])
+    monkeypatch.setattr(qf, "load_tool_details", lambda engine, turn_id: [
+        {"name": "Bash", "arguments": "ls", "result": "ok"}])
     disp = _Dispatcher()
     cfg = SimpleNamespace(ensure_model_catalog=_Catalog)
     assert qf.enqueue_for_turn(row, dispatcher=disp, config=cfg) is not None
@@ -186,3 +187,9 @@ def test_executor_uses_the_admitted_endpoint_only():
     assert qfx.admitted_endpoint_ref(rec) == "ep-7@claude-code"
     with pytest.raises(ValueError):
         qfx.admitted_endpoint_ref(SimpleNamespace(metadata={}))
+
+
+def test_row_path_without_an_engine_fails_closed(bot):
+    """Review cmxaw5f9o: no readable tool records means unknown effects."""
+    cfg = SimpleNamespace(ensure_model_catalog=_Catalog)
+    assert qf.enqueue_for_turn(_row(), dispatcher=_Dispatcher(), config=cfg) is None

@@ -73,11 +73,9 @@ def write_digest(store, *, failed_turn_id: str, followup_row: Any,
     if getattr(followup_row, "status", None) not in _SUCCEEDED:
         return False
     if tool_details is None:
-        raw = getattr(followup_row, "tool_calls_json", None)
-        try:
-            tool_details = json.loads(raw) if raw else []
-        except (TypeError, ValueError):
-            tool_details = []
+        from .quota_fallback import load_tool_details
+
+        tool_details = [d for d in load_tool_details(store.engine, str(followup_row.id)) if d]
     if reply is None:
         reply = str(getattr(followup_row, "response_text", "") or "")
     failed = store.get_turn(failed_turn_id)
@@ -111,7 +109,7 @@ def record_after_followup(ctx) -> bool:
 
 
 _ACKED = """(c.status = ANY(:succeeded) OR COALESCE(c.response_text, '') <> ''
-              OR COALESCE(c.tool_calls_json, '') NOT IN ('', '[]', 'null'))"""
+              OR EXISTS (SELECT 1 FROM tool_call_records r WHERE r.turn_id = c.id))"""
 
 
 def claim_digests(engine, *, bot_id: str, user_id: str, thread_id: str,

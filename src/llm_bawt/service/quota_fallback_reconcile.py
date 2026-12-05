@@ -69,7 +69,7 @@ class QuotaFallbackReconcile:
         for turn_id in followups:
             try:
                 if enqueue_for_turn(store.get_turn(turn_id), dispatcher=dispatcher,
-                                    config=self.service.config) is not None:
+                                    config=self.service.config, engine=engine) is not None:
                     admitted += 1
             except Exception:
                 log.warning("Quota fallback reconcile deferred for %s", turn_id, exc_info=True)
