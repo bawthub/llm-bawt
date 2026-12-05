@@ -55,7 +55,7 @@ class OrchestratorInitializationMixin:
         self.resolved_model_alias = resolved_model_alias
         self.config = config
         resolution_bot = BotManager(config).get_bot(bot_id)
-        resolution_harness = getattr(resolution_bot, "harness", None)
+        resolution_harness = self._resolution_harness(resolution_bot)
         from ..model_catalog import resolve_model_config
 
         self.model_definition = resolve_model_config(
@@ -181,6 +181,14 @@ class OrchestratorInitializationMixin:
         # Initialize history manager
         self._init_history()
     
+    def _resolution_harness(self, bot):
+        """The harness this instance resolves its model under (bot's own by default)."""
+        return getattr(bot, "harness", None)
+
+    def _adapt_bot(self, bot):
+        """Hook for request-local instances that run a bot under another harness."""
+        return bot
+
     def _get_model_lifecycle(self, config):
         """Ordinary clients register globally; isolated automation overrides this."""
         return get_model_lifecycle(config)
@@ -195,7 +203,7 @@ class OrchestratorInitializationMixin:
             bot = bot_manager.get_default_bot()
             self.bot_id = bot.slug
         
-        self.bot = bot
+        self.bot = self._adapt_bot(bot)
         self.client.bot_name = self.bot.name
         self.client.model_alias = self.resolved_model_alias
 

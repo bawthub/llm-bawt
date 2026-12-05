@@ -86,7 +86,10 @@ def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
         status = getattr(row, "status", None)
         if not should_enqueue(error_code=ctx.terminal_error_code, cancelled=cancelled,
                               status=status, secondary_endpoint_id=secondary,
-                              harness=getattr(bot, "harness", None)):
+                              # The turn's own instance: a fallback turn runs as
+                              # claude-code, so its failure never re-enqueues.
+                              harness=getattr(getattr(getattr(ctx, "llm_bawt", None), "bot", None),
+                                              "harness", None)):
             return None
         dispatcher = getattr(svc, "_inter_bot_dispatcher", None)
         if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:

@@ -155,4 +155,6 @@ class ClaudeCodeBackend(AgentBridgeBackend):
         # as a routing key.
         bot_id = str(config.get("bot_id") or "main").strip() or "main"
         user_id = str(config.get("user_id") or "default").strip() or "default"
-        return f"{bot_id}:{user_id}"
+        # TASK-2836: a quota-fallback turn runs in its own isolated session.
+        scope = str(config.get("session_scope") or "").strip()
+        return f"{bot_id}:{user_id}:{scope}" if scope else f"{bot_id}:{user_id}"

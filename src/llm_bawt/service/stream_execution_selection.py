@@ -32,5 +32,9 @@ def select_stream_execution(service, request, bot_id: str, local_mode: bool):
     if route_record:
         model, instance = create_bound_instance(service, request)
         return model, [], instance, None
+    from .quota_fallback_execution import create_quota_fallback_instance, quota_fallback_record
+    if quota_fallback_record(service, request):
+        model, instance = create_quota_fallback_instance(service, request)
+        return model, [], instance, None
     model, warnings = service._resolve_request_model(request.model, bot_id, local_mode)
     return model, warnings, None, None
