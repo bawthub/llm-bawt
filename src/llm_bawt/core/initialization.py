@@ -265,23 +265,22 @@ class OrchestratorInitializationMixin:
         """BawtHub MCP tools for every regular (non-agent) tool-using bot.
 
         Memory, history and profiles come only from here.
-        ``bawthub_mcp_tool_allowlist`` names the MCP tools the model may
-        discover and call; the server still applies the bot's own grants.
+        The model may discover and call every tool the server offers this bot,
+        as an agent bot can; ``bawthub_mcp_tool_allowlist`` optionally narrows
+        that set. The server still applies the bot's own grants and approvals.
         """
         self.bawthub_mcp = None
         if not self.bot.uses_tools or self.model_definition.get("type") in ("agent_backend", "claude-code"):
             return
-        from ..integrations.bawthub_mcp.client import (
-            DEFAULT_ALLOWLIST, BawtHubMcpClient, parse_allowlist,
-        )
+        from ..integrations.bawthub_mcp.client import BawtHubMcpClient, parse_allowlist
 
+        # An absent setting means the full catalog; an empty one allows nothing.
         allowlist = parse_allowlist(
             self._resolve_setting("bawthub_mcp_tool_allowlist", None)
         )
-        if allowlist is None:  # only an absent setting gets the default
-            allowlist = DEFAULT_ALLOWLIST
         self.bawthub_mcp = BawtHubMcpClient(config.MCP_SERVER_URL, allowlist)
-        logger.info("BawtHub MCP tools enabled for %s (%d allowed)", self.bot_id, len(allowlist))
+        logger.info("BawtHub MCP tools enabled for %s (%s)", self.bot_id,
+                    "all offered" if allowlist is None else f"{len(allowlist)} allowed")
 
     def _init_remote_mcp(self, config: Config) -> None:
         """Owner-added remote MCP servers granted to this bot (TASK-2610).

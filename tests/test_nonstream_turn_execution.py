@@ -326,7 +326,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     mcp_calls = []
     bawthub_mcp = SimpleNamespace(
         allowlist=frozenset({"memory_store"}),
-        allows=lambda name: name == "memory_store",
+        allows=lambda name, capability=None: name == "memory_store",
         call_tool=lambda capability, name, arguments, tool_use_id=None: (
             mcp_calls.append((capability, name, arguments, tool_use_id)) or "stored"),
     )

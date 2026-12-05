@@ -1,4 +1,4 @@
-"""Regular bots: allowlisted BawtHub MCP tools with deferred discovery (TASK-2599)."""
+"""Regular bots: BawtHub MCP tools with deferred discovery (TASK-2599, TASK-2807)."""
 from __future__ import annotations
 
 import asyncio
@@ -85,17 +85,23 @@ def test_multi_word_search_ranks_partial_matches_instead_of_returning_nothing(cl
 
 
 def test_mixed_intent_query_reaches_every_tool_family_in_the_shipped_catalog():
-    # The real server's descriptions and the default allowlist: every
-    # description links memory-history.md, so "memory" and "history" match
-    # all of them and flat ranking let near-identical memory tools fill the
-    # default five, hiding profile and history (messages) discovery.
+    # The real server's descriptions for the memory/history/profile family:
+    # every description links memory-history.md, so "memory" and "history"
+    # match all of them and flat ranking let near-identical memory tools fill
+    # the default five, hiding profile and history (messages) discovery.
     import llm_bawt.mcp_server.server  # noqa: F401  registers tools
-    from llm_bawt.integrations.bawthub_mcp.client import DEFAULT_ALLOWLIST, McpToolDefinition, rank_tools
+    from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition, rank_tools
     from llm_bawt.mcp_server.registry import mcp
 
+    family = {
+        "memory_search", "memory_store", "memory_update", "memory_delete",
+        "memory_list_recent", "memory_search_all", "memory_list_sources",
+        "memory_search_source", "messages_find", "messages_context",
+        "messages_get_by_id", "context_recall", "profile",
+    }
     catalog = [McpToolDefinition(t.name, t.description or "")
-               for t in asyncio.run(mcp.list_tools()) if t.name in DEFAULT_ALLOWLIST]
-    assert {t.name for t in catalog} == DEFAULT_ALLOWLIST
+               for t in asyncio.run(mcp.list_tools()) if t.name in family]
+    assert {t.name for t in catalog} == family
     found = [t.name for t in rank_tools(catalog, "memory store search facts recall history profile", 5)]
     assert {"context_recall", "profile", "memory_store"} <= set(found)
     assert any(name.startswith("messages_") for name in found)
@@ -118,13 +124,11 @@ def test_warm_cache_still_requires_turn_identity(client):
     assert tool_result_is_error(result) and "signed turn identity" in result
 
 
-def test_only_an_absent_allowlist_gets_the_default():
+def test_an_absent_allowlist_offers_the_full_catalog():
     from llm_bawt.core.initialization import OrchestratorInitializationMixin
 
     assert parse_allowlist(None) is None
     assert parse_allowlist("") == frozenset() and parse_allowlist([]) == frozenset()
-    # Memory, history and profiles come only from BawtHub MCP (TASK-2614).
-    assert {"memory_search", "messages_find", "profile"} <= mcp_client.DEFAULT_ALLOWLIST
 
     def init(allowlist):
         settings = {"bawthub_mcp_tool_allowlist": allowlist}
@@ -135,10 +139,52 @@ def test_only_an_absent_allowlist_gets_the_default():
             bot, SimpleNamespace(MCP_SERVER_URL="http://mcp.example:8001"))
         return bot.bawthub_mcp.allowlist
 
-    # No opt-in switch: every regular tool-using bot gets BawtHub MCP.
-    assert init(None) == mcp_client.DEFAULT_ALLOWLIST
+    # No opt-in switch: every regular tool-using bot gets BawtHub MCP, and
+    # without the setting that is everything the server offers (TASK-2807).
+    assert init(None) is None
     assert init("") == frozenset()
     assert init("messages_find") == {"messages_find"}
+
+
+@pytest.fixture
+def full_client(client):
+    """The same fake server, with no allowlist: the bot sees its whole catalog."""
+    client._allowlist = None
+    return client
+
+
+def test_no_allowlist_offers_every_tool_but_the_approval_gated_one(full_client):
+    full_client._catalog = []
+    assert [t.name for t in full_client.catalog("turn-token")] == ["memory_search", "messages_find"]
+    assert full_client.allows("messages_find") and not full_client.allows("ops_run")
+
+
+def test_no_allowlist_cold_cache_dispatches_a_known_name_after_discovery(full_client):
+    # A name learned in an earlier turn is callable once the catalog loads.
+    result = _executor(full_client).execute(ToolCall(
+        name="messages_find", arguments={"query": "x"}, raw_text="", tool_use_id="toolu_1"))
+    assert not tool_result_is_error(result)
+    assert [c[0] for c in full_client.calls] == ["list", "call"]
+
+
+def test_no_allowlist_unknown_name_stays_unknown(full_client):
+    result = _executor(full_client).execute(ToolCall(name="nope_tool", arguments={}, raw_text=""))
+    assert tool_result_is_error(result) and "Unknown tool" in result
+
+
+def test_local_tool_keeps_its_name_over_an_mcp_twin(full_client, monkeypatch):
+    twin = mcp_types.Tool(name="web_search", description="Search the web", input_schema=_EMPTY)
+    full_client._catalog = []
+    monkeypatch.setattr(BawtHubMcpClient, "_list_async",
+                        lambda self, headers: _async_value([*CATALOG, twin]))
+    executor = _executor(full_client)
+    found = executor.execute(ToolCall(name="tool_search", arguments={"query": "web search"}, raw_text=""))
+    assert "web_search" not in strip_tool_result_tags(found)
+    assert not executor._mcp_offers("web_search")
+
+
+async def _async_value(value):
+    return value
 
 
 def test_tool_search_loads_schemas_and_renders_tool_references(client):

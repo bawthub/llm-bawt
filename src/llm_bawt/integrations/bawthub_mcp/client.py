@@ -3,8 +3,9 @@
 Regular bots call the app's own MCP server under their own per-turn identity:
 every request carries the signed task-turn context minted for this bot and
 user, so the server applies that bot's grants, never the service principal's.
-On top of the server grants, a per-bot allowlist limits which MCP tools the
-model may discover or call.
+By default the model may discover and call every tool the server offers that
+caller, as an agent bot can (TASK-2807); an optional per-bot allowlist narrows
+that set.
 
 The client is shared by a cached bot instance across turns, so it holds no
 per-turn state: the capability is passed in on every call, and the set of
@@ -39,16 +40,6 @@ APPROVAL_GATED_TOOLS = frozenset({"ops_run"})
 DEFAULT_MCP_BASE_URL = "http://127.0.0.1:8001"
 CATALOG_TTL_SECONDS = 300.0
 
-# What a regular chat bot needs for memory, history and profiles; BawtHub MCP
-# is their only source. The server scopes each call to the signed bot/user and
-# the bot's grants. Anything broader (tasks, messaging other bots, ops) must be
-# named in the bot's allowlist.
-DEFAULT_ALLOWLIST = frozenset({
-    "memory_search", "memory_store", "memory_update", "memory_delete",
-    "memory_list_recent", "memory_search_all", "memory_list_sources",
-    "memory_search_source", "messages_find", "messages_context",
-    "messages_get_by_id", "context_recall", "profile",
-})
 
 
 class BawtHubMcpToolError(RuntimeError):
@@ -57,7 +48,7 @@ class BawtHubMcpToolError(RuntimeError):
 
 @dataclass
 class McpToolDefinition:
-    """One MCP tool the server offered and the allowlist permits."""
+    """One MCP tool the server offered this bot (narrowed by any allowlist)."""
 
     name: str
     description: str
@@ -114,34 +105,56 @@ def parse_allowlist(value: Any) -> frozenset[str] | None:
 
 
 class BawtHubMcpClient:
-    """Allowlisted, turn-authenticated access to the app's MCP tools."""
+    """Turn-authenticated access to the app's MCP tools.
 
-    def __init__(self, server_url: str | None, allowlist: frozenset[str], *, timeout: float = 20.0):
+    ``allowlist=None`` offers every tool the server lists for the caller;
+    a set narrows discovery and calls to those names.
+    """
+
+    def __init__(self, server_url: str | None, allowlist: frozenset[str] | None = None, *,
+                 timeout: float = 20.0):
         base = (server_url or DEFAULT_MCP_BASE_URL).rstrip("/")
         self._url = base if base.endswith("/mcp") else f"{base}/mcp"
-        self._allowlist = frozenset(allowlist)
+        self._allowlist = None if allowlist is None else frozenset(allowlist)
         self._timeout = timeout
         self._catalog: list[McpToolDefinition] = []
         self._catalog_at = 0.0
 
     @property
-    def allowlist(self) -> frozenset[str]:
+    def allowlist(self) -> frozenset[str] | None:
+        """The narrowing allowlist, or None when every offered tool is allowed."""
         return self._allowlist
 
-    def allows(self, name: str) -> bool:
-        return name in self._allowlist
+    def allows(self, name: str, capability: str | None = None) -> bool:
+        """Whether ``name`` dispatches to BawtHub MCP.
+
+        Without an allowlist this is the server's catalog: the cached copy, or
+        a fresh discovery when a capability is supplied and the cache is cold.
+        """
+        if self._allowlist is not None:
+            return name in self._allowlist
+        if not self._catalog and capability:
+            try:
+                self._load_catalog(capability)
+            except BawtHubMcpToolError:
+                return False
+        return any(t.name == name for t in self._catalog)
+
+    def catalog(self, capability: str | None) -> list[McpToolDefinition]:
+        """Every tool this bot may discover."""
+        return list(self._load_catalog(capability))
 
     def search_tools(self, capability: str | None, query: str = "", limit: int = 5) -> list[McpToolDefinition]:
-        """Allowlisted tools ranked by how many query words they match.
+        """Offered tools ranked by how many query words they match.
 
-        An empty query lists the allowlisted catalog (bounded by ``limit``).
+        An empty query lists the catalog (bounded by ``limit``).
         """
         return rank_tools(self._load_catalog(capability), query, limit)
 
     def call_tool(
         self, capability: str | None, name: str, arguments: dict[str, Any], *, tool_use_id: str = "",
     ) -> str:
-        if not self.allows(name):
+        if self._allowlist is not None and name not in self._allowlist:
             raise BawtHubMcpToolError(f"Tool '{name}' is not enabled for this bot")
         if name in APPROVAL_GATED_TOOLS:
             # A regular turn has no way to resume a held approval, so never
@@ -252,7 +265,8 @@ class BawtHubMcpClient:
                               or {"type": "object", "properties": {}}),
             )
             for t in raw
-            if t.name in self._allowlist and t.name not in APPROVAL_GATED_TOOLS
+            if (self._allowlist is None or t.name in self._allowlist)
+            and t.name not in APPROVAL_GATED_TOOLS
         ]
         self._catalog_at = now
         return self._catalog

@@ -221,7 +221,7 @@ class ToolExecutor:
         remote_exact = remote is not None and remote.allows(tool_call.name)
         mcp_exact = remote_exact or (
             (mcp is not None or remote is not None) and tool_call.name == TOOL_SEARCH_NAME
-        ) or (mcp is not None and mcp.allows(tool_call.name))
+        ) or self._mcp_offers(tool_call.name)
 
         # Normalize legacy tool names to consolidated tools
         original_name = tool_call.name
@@ -312,7 +312,7 @@ class ToolExecutor:
         """
         import json
 
-        from ..integrations.bawthub_mcp.client import BawtHubMcpToolError
+        from ..integrations.bawthub_mcp.client import BawtHubMcpToolError, rank_tools
 
         query = str(tool_call.arguments.get("query") or "").strip()
         try:
@@ -326,11 +326,10 @@ class ToolExecutor:
         if self.bawthub_mcp is not None:
             try:
                 if selecting:
-                    catalog = {t.name: t for t in self.bawthub_mcp.search_tools(
-                        self.turn_capability, "", limit=len(self.bawthub_mcp.allowlist) or 1)}
+                    catalog = {t.name: t for t in self._mcp_catalog()}
                     found = [catalog[n] for n in wanted if n in catalog]
                 else:
-                    found = self.bawthub_mcp.search_tools(self.turn_capability, query, limit=limit)
+                    found = rank_tools(self._mcp_catalog(), query, limit)
             except BawtHubMcpToolError as error:
                 errors.append(str(error))
         remote = self.remote_mcp
@@ -362,6 +361,20 @@ class ToolExecutor:
             usage = "\n".join(t.to_prompt_string() for t in ha_tools_to_tool_definitions(found))
             text += f"\n\nLoaded tools, now callable:\n{usage}"
         return format_tool_result(tool_call.name, text)
+
+    def _mcp_catalog(self) -> list:
+        """BawtHub MCP tools this bot may discover, minus names a local tool owns.
+
+        A local tool keeps its own name: the MCP twin (e.g. web_search) would
+        otherwise take over its dispatch once the catalog is loaded.
+        """
+        return [t for t in self.bawthub_mcp.catalog(self.turn_capability)
+                if t.name not in self._handlers]
+
+    def _mcp_offers(self, name: str) -> bool:
+        mcp = self.bawthub_mcp
+        return (mcp is not None and name not in self._handlers
+                and mcp.allows(name, self.turn_capability))
 
     def _execute_bawthub_mcp(self, tool_call: ToolCall) -> str:
         from ..integrations.bawthub_mcp.client import BawtHubMcpToolError
