@@ -461,11 +461,16 @@ class AgentBridgeBackend(AgentBackend):
                             ),
                             question_answer_wait_seconds=config.get("question_answer_wait_seconds"),
                             prompt_cache_ttl=config.get("prompt_cache_ttl"),
+                            # TASK-2836: a scoped (quota-fallback) turn has its
+                            # own SDK binding; it never resumes or writes back
+                            # the canonical thread's provider session key.
                             thread_session_id=(
+                                None if config.get("session_scope") else
                                 str(config.get("thread_session_id") or "").strip()
                                 or None
                             ),
                             thread_resume_id=(
+                                None if config.get("session_scope") else
                                 str(config.get("thread_resume_id") or "").strip()
                                 or None
                             ),

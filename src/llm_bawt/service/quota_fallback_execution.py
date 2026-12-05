@@ -10,7 +10,6 @@ from __future__ import annotations
 import dataclasses
 
 from ..bot_identities import SYSTEM_BOT_ID
-from ..bots import BotManager
 from .quota_fallback import METADATA_KEY
 from .request_model_execution import BoundAgentLLMBawt, build_bound_instance
 
@@ -47,17 +46,14 @@ def quota_fallback_record(service, request):
     return record
 
 
-def secondary_endpoint_ref(service, bot_id: str) -> str:
-    bot = BotManager(service.config).get_bot(bot_id)
-    secondary = getattr(bot, "secondary_endpoint_id", None) if bot else None
-    if secondary is None:
-        raise ValueError("Quota fallback bot no longer has a secondary endpoint")
-    catalog = service.config.ensure_model_catalog()
-    if catalog is None:
-        raise ValueError("Quota fallback model catalog unavailable")
-    return catalog.resolve_endpoint(secondary, harness=HARNESS).ref
+def admitted_endpoint_ref(record) -> str:
+    """The endpoint admitted with the follow-up, never the bot's current one."""
+    ref = str((record.metadata or {}).get("secondary_endpoint_ref") or "").strip()
+    if not ref:
+        raise ValueError("Quota fallback delivery has no admitted endpoint")
+    return ref
 
 
-def create_quota_fallback_instance(service, request):
-    model = secondary_endpoint_ref(service, request.bot_id)
+def create_quota_fallback_instance(service, request, record):
+    model = admitted_endpoint_ref(record)
     return build_bound_instance(service, request, model, instance_type=QuotaFallbackLLMBawt)

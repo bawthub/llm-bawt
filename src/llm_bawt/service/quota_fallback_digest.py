@@ -3,9 +3,11 @@
 The follow-up runs in an isolated Claude session, so the primary's own
 transcript never sees it. When the follow-up completes, a bounded digest is
 stored on the failed primary turn's row. The next primary turn for the same
-(bot, user) claims every unclaimed digest, oldest first, and gets them on its
-user message. A claim whose turn then fails, is cancelled or times out is
-released to the next primary turn; a completed claimer consumes it.
+(bot, user) on the same canonical thread claims every unclaimed digest,
+oldest first, and gets them on its user message, each under a stable
+``fallback-<failed turn id>`` label. The claim is consumed once the claimant's
+input is acknowledged: it succeeded, or it produced any reply text or tool
+call. Only a claimant that failed with no such evidence releases it.
 """
 from __future__ import annotations
 
@@ -38,9 +40,11 @@ def build_digest(*, user_prompt: str, reply: str, tool_details: Any) -> dict:
 def render_digests(digests: list[dict]) -> str:
     parts = ["[System] While your primary model was at its usage limit, your secondary "
              "model handled the following in a separate session. Treat it as your own "
-             "earlier work."]
-    for index, digest in enumerate(digests, 1):
-        block = [f"Fallback {index}. The user asked:\n{digest.get('user') or '(not recorded)'}"]
+             "earlier work. Each has a stable ID; if you have already seen an ID, "
+             "ignore the repeat."]
+    for digest in digests:
+        label = digest.get("id") or "fallback"
+        block = [f"[{label}] The user asked:\n{digest.get('user') or '(not recorded)'}"]
         if digest.get("tools"):
             block.append("Tools it used:\n" + "\n".join(digest["tools"]))
         block.append(f"It replied:\n{digest.get('reply') or '(no reply text)'}")
@@ -58,6 +62,38 @@ def _fallback_of(ctx) -> str | None:
     return str(failed) if failed else None
 
 
+def write_digest(store, *, failed_turn_id: str, followup_row: Any,
+                 reply: str | None = None, tool_details: Any = None) -> bool:
+    """Store the digest of a finished follow-up on its failed primary turn.
+
+    Shared by the finalizer and the leader sweep; idempotent (first write wins).
+    """
+    # The durable terminal protocol stores success as "ok"; the legacy
+    # finalizer stores "completed". Both are a finished follow-up.
+    if getattr(followup_row, "status", None) not in _SUCCEEDED:
+        return False
+    if tool_details is None:
+        raw = getattr(followup_row, "tool_calls_json", None)
+        try:
+            tool_details = json.loads(raw) if raw else []
+        except (TypeError, ValueError):
+            tool_details = []
+    if reply is None:
+        reply = str(getattr(followup_row, "response_text", "") or "")
+    failed = store.get_turn(failed_turn_id)
+    digest = build_digest(
+        user_prompt=str(getattr(failed, "user_prompt", "") or ""),
+        reply=reply, tool_details=tool_details,
+    )
+    with store.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE turn_logs SET fallback_digest_json=:d WHERE id=:id"
+                 " AND fallback_digest_json IS NULL"),
+            {"d": json.dumps(digest), "id": failed_turn_id},
+        )
+    return True
+
+
 def record_after_followup(ctx) -> bool:
     """Finalizer hook for a completed follow-up; best effort, never raises."""
     try:
@@ -65,43 +101,36 @@ def record_after_followup(ctx) -> bool:
         if not failed_turn_id:
             return False
         store = ctx.svc._turn_log_store
-        row = store.get_turn(ctx.turn_log_id)
-        # The durable terminal protocol stores success as "ok"; the legacy
-        # finalizer stores "completed". Both are a finished follow-up.
-        if getattr(row, "status", None) not in _SUCCEEDED:
-            return False
-        failed = store.get_turn(failed_turn_id)
-        digest = build_digest(
-            user_prompt=str(getattr(failed, "user_prompt", "") or ""),
-            reply=str(ctx.full_response_holder[0] or ""),
-            tool_details=ctx.tool_call_details_holder,
-        )
-        with store.engine.begin() as conn:
-            conn.execute(
-                text("UPDATE turn_logs SET fallback_digest_json=:d WHERE id=:id"
-                     " AND fallback_digest_json IS NULL"),
-                {"d": json.dumps(digest), "id": failed_turn_id},
-            )
-        return True
+        return write_digest(store, failed_turn_id=failed_turn_id,
+                            followup_row=store.get_turn(ctx.turn_log_id),
+                            reply=str(ctx.full_response_holder[0] or ""),
+                            tool_details=ctx.tool_call_details_holder)
     except Exception:
         log.exception("Quota fallback digest failed for %s", getattr(ctx, "turn_log_id", "?"))
         return False
 
 
-def claim_digests(engine, *, bot_id: str, user_id: str, turn_id: str) -> list[dict]:
-    """Claim pending digests for this primary turn, oldest first."""
+_ACKED = """(c.status = ANY(:succeeded) OR COALESCE(c.response_text, '') <> ''
+              OR COALESCE(c.tool_calls_json, '') NOT IN ('', '[]', 'null'))"""
+
+
+def claim_digests(engine, *, bot_id: str, user_id: str, thread_id: str,
+                  turn_id: str) -> list[dict]:
+    """Claim pending digests for this primary turn's thread, oldest first."""
     with engine.begin() as conn:
         rows = conn.execute(
-            text("""
+            text(f"""
                 SELECT f.id, f.fallback_digest_json FROM turn_logs f
                 LEFT JOIN turn_logs c ON c.id = f.fallback_digest_claimed_by
-                WHERE f.bot_id=:bot AND f.user_id=:user
+                WHERE f.bot_id=:bot AND f.user_id=:user AND f.history_session_id=:thread
                   AND f.fallback_digest_json IS NOT NULL
-                  AND (f.fallback_digest_claimed_by IS NULL OR c.status = ANY(:released))
+                  AND (f.fallback_digest_claimed_by IS NULL
+                       OR (c.status = ANY(:released) AND NOT {_ACKED}))
                 ORDER BY f.created_at ASC LIMIT :lim
                 FOR UPDATE OF f SKIP LOCKED
             """),
-            {"bot": bot_id, "user": user_id, "released": list(_RELEASED), "lim": _MAX_DIGESTS},
+            {"bot": bot_id, "user": user_id, "thread": thread_id,
+             "released": list(_RELEASED), "succeeded": list(_SUCCEEDED), "lim": _MAX_DIGESTS},
         ).all()
         if not rows:
             return []
@@ -110,11 +139,13 @@ def claim_digests(engine, *, bot_id: str, user_id: str, turn_id: str) -> list[di
             {"turn": turn_id, "ids": [row[0] for row in rows]},
         )
     out = []
-    for _, raw in rows:
+    for failed_id, raw in rows:
         try:
-            out.append(json.loads(raw))
+            digest = json.loads(raw)
         except (TypeError, ValueError):
             continue
+        if isinstance(digest, dict):
+            out.append({**digest, "id": f"fallback-{failed_id}"})
     return out
 
 
@@ -130,8 +161,12 @@ def apply_fallback_digests(ctx, bot, messages: list) -> list:
         engine = ctx.svc._turn_log_store.engine
         if engine is None:
             return messages
+        thread_id = str((getattr(ctx, "thread_binding", None) or {})
+                        .get("thread_session_id") or "").strip()
+        if not thread_id:
+            return messages
         digests = claim_digests(engine, bot_id=ctx.bot_id, user_id=str(ctx.user_id or ""),
-                                turn_id=ctx.turn_log_id)
+                                thread_id=thread_id, turn_id=ctx.turn_log_id)
         return append_to_last_user(messages, render_digests(digests)) if digests else messages
     except Exception:
         log.warning("Quota fallback digest claim failed for %s", ctx.turn_log_id, exc_info=True)

@@ -35,17 +35,26 @@ import json  # noqa: E402
 _EXIT = {"backend": "codex", "request_id": "r1", "source": "a", "exited": True}
 
 
-def _row(status="error", exit_record=_EXIT, request_id="r1", backend="codex"):
+def _row(status="error", exit_record=_EXIT, request_id="r1", backend="codex",
+         code="usage_exhausted"):
     rj = json.dumps({"execution_exit": exit_record}) if exit_record is not None else None
-    return SimpleNamespace(status=status, request_json=rj, agent_request_id=request_id,
-                           agent_backend=backend)
+    return SimpleNamespace(id="t1", status=status, request_json=rj, agent_request_id=request_id,
+                           agent_backend=backend, error_code=code, ended_at=1,
+                           bot_id="b1", user_id="u1", user_prompt="do the thing",
+                           history_session_id="th1", tool_calls_json=None)
+
+
+class _Catalog:
+    def resolve_endpoint(self, endpoint_id, harness):
+        return SimpleNamespace(ref=f"ep-{endpoint_id}@{harness}")
 
 
 def _ctx(code="usage_exhausted", status="error", harness="codex", row=None, tools=None):
     disp = _Dispatcher()
-    row = row or _row(status)
+    row = row or _row(status, backend=harness, code=code)
     turns = SimpleNamespace(get_turn=lambda _id: row)
-    svc = SimpleNamespace(_inter_bot_dispatcher=disp, _turn_log_store=turns)
+    svc = SimpleNamespace(_inter_bot_dispatcher=disp, _turn_log_store=turns,
+                          config=SimpleNamespace(ensure_model_catalog=_Catalog))
     return SimpleNamespace(
         svc=svc, llm_bawt=SimpleNamespace(bot=SimpleNamespace(harness=harness)), bot_id="b1", user_id="u1", turn_log_id="t1", terminal_error_code=code,
         user_prompt="do the thing",
@@ -69,7 +78,22 @@ def test_enqueues_once_with_idempotency_key(bot):
     assert {c["idempotency_key"] for c in calls} == {"fallback:t1"}
     msg = calls[0]["message"]
     assert "do the thing" in msg and "Bash(ls): completed" in msg
-    assert calls[0]["metadata"][qf.METADATA_KEY] == "t1"
+    meta = calls[0]["metadata"]
+    assert meta[qf.METADATA_KEY] == "t1"
+    # The admitted bundle and the canonical thread are pinned at enqueue.
+    assert (meta["secondary_endpoint_id"], meta["secondary_endpoint_ref"]) == (7, "ep-7@claude-code")
+    assert calls[0]["payload"]["session_id"] == "th1"
+
+
+def test_sweep_admits_from_the_committed_row_alone(bot):
+    row = _row()
+    row.tool_calls_json = json.dumps([{"name": "Bash", "arguments": "ls", "result": "ok"}])
+    disp = _Dispatcher()
+    cfg = SimpleNamespace(ensure_model_catalog=_Catalog)
+    assert qf.enqueue_for_turn(row, dispatcher=disp, config=cfg) is not None
+    assert "Bash(ls): completed" in disp.store.calls[0]["message"]
+    row.ended_at = None  # not yet terminal: never admitted
+    assert qf.enqueue_for_turn(row, dispatcher=_Dispatcher(), config=cfg) is None
 
 
 @pytest.mark.parametrize("row", [
@@ -155,3 +179,10 @@ def test_fallback_record_selection():
     forged = SimpleNamespace(metadata={qf.METADATA_KEY: "t1"}, sender_bot_id="other", target_bot_id="b1")
     with pytest.raises(ValueError):
         qfx.quota_fallback_record(_svc(forged), req)
+
+
+def test_executor_uses_the_admitted_endpoint_only():
+    rec = SimpleNamespace(metadata={"secondary_endpoint_ref": "ep-7@claude-code"})
+    assert qfx.admitted_endpoint_ref(rec) == "ep-7@claude-code"
+    with pytest.raises(ValueError):
+        qfx.admitted_endpoint_ref(SimpleNamespace(metadata={}))

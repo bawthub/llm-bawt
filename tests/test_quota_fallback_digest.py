@@ -14,15 +14,26 @@ def test_digest_is_bounded_and_rendered_in_order():
     first = qd.build_digest(user_prompt="a" * 5000, reply="done one",
                             tool_details=[{"name": "Bash", "arguments": "ls", "result": "x"}])
     assert len(first["user"]) == 2000
-    text = qd.render_digests([first, qd.build_digest(user_prompt="q2", reply="done two",
-                                                     tool_details=None)])
-    assert text.index("Fallback 1.") < text.index("Fallback 2.")
+    second = qd.build_digest(user_prompt="q2", reply="done two", tool_details=None)
+    text = qd.render_digests([{**first, "id": "fallback-t1"}, {**second, "id": "fallback-t2"}])
+    assert text.index("[fallback-t1]") < text.index("[fallback-t2]")
     assert "Bash(ls): completed" in text and "done two" in text
 
 
-def _ctx(prompt="hello"):
+def _ctx(prompt="hello", thread="th1"):
     return SimpleNamespace(user_prompt=prompt, bot_id="b1", user_id="u1", turn_log_id="t9",
+                           thread_binding={"thread_session_id": thread} if thread else None,
                            svc=SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object())))
+
+
+def test_claim_is_thread_scoped_and_skipped_without_a_thread(monkeypatch):
+    calls = []
+    monkeypatch.setattr(qd, "claim_digests", lambda *a, **k: calls.append(k) or [])
+    msgs = [_Msg("user", "hello")]
+    qd.apply_fallback_digests(_ctx(), SimpleNamespace(harness="codex"), msgs)
+    assert calls[0]["thread_id"] == "th1"
+    assert qd.apply_fallback_digests(_ctx(thread=None), SimpleNamespace(harness="codex"), msgs) is msgs
+    assert len(calls) == 1
 
 
 def test_only_codex_primary_claims(monkeypatch):

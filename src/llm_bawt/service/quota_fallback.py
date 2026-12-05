@@ -99,59 +99,106 @@ def should_enqueue(*, error_code: str | None, cancelled: bool, status: str | Non
     )
 
 
-def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
-    """Finalizer hook; best effort, never raises into finalization."""
+def _tool_details(row: Any) -> list:
+    import json
+
+    raw = getattr(row, "tool_calls_json", None)
     try:
-        svc = ctx.svc
+        value = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        return [None]  # unreadable: treated as an unknown tool outcome
+    return value if isinstance(value, list) else [None]
+
+
+def resolve_bundle(bot_id: str, config: Any) -> tuple[int, str] | None:
+    """The bot's current secondary endpoint id and its resolved Claude ref."""
+    from ..bots import get_bot
+
+    bot = get_bot(bot_id)
+    secondary = getattr(bot, "secondary_endpoint_id", None)
+    if secondary is None:
+        return None
+    catalog = config.ensure_model_catalog()
+    if catalog is None:
+        return None
+    return secondary, catalog.resolve_endpoint(secondary, harness="claude-code").ref
+
+
+def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: Any = None,
+                     cancelled: bool = False) -> Any:
+    """Enqueue the follow-up for one committed failed turn row, or None.
+
+    Shared by the finalizer and the durable sweep, so a crash between the
+    terminal commit and this enqueue is reconciled from the row alone.
+    """
+    if row is None or getattr(row, "ended_at", True) is None:
+        return None
+    turn_id = str(row.id)
+    if not should_enqueue(error_code=getattr(row, "error_code", None), cancelled=cancelled,
+                          status=getattr(row, "status", None), secondary_endpoint_id=0,
+                          # The row's own backend: a fallback turn runs as
+                          # claude-code, so its failure never re-enqueues.
+                          harness=getattr(row, "agent_backend", None)):
+        return None
+    proven, why = exit_proven(row)
+    if not proven:
+        log.info("Quota fallback for %s not yet admitted: no exit proof (%s)", turn_id, why)
+        return None
+    details = tool_details if tool_details is not None else _tool_details(row)
+    if _has_unknown_tool(details):
+        log.info("Quota fallback for %s refused: a tool call has no recorded result", turn_id)
+        return None
+    if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
+        log.warning("Quota fallback for %s skipped: no delivery store", turn_id)
+        return None
+    bundle = resolve_bundle(row.bot_id, config)
+    if bundle is None:
+        return None
+    secondary, ref = bundle
+    prompt = build_prompt(user_prompt=str(getattr(row, "user_prompt", "") or ""),
+                          tool_details=details)
+    record, duplicate = dispatcher.store.enqueue(
+        sender_bot_id=SYSTEM_BOT_ID, target_bot_id=row.bot_id, message=prompt,
+        idempotency_key=fallback_key(turn_id), message_kind=MESSAGE_KIND,
+        on_gate="hold",
+        # The admitted dispatch bundle: the executor runs exactly this
+        # endpoint, never whatever the bot's secondary is at dequeue time.
+        metadata={METADATA_KEY: turn_id, "secondary_endpoint_id": secondary,
+                  "secondary_endpoint_ref": ref,
+                  "history_session_id": getattr(row, "history_session_id", None)},
+        payload={
+            "bot_id": row.bot_id, "user": row.user_id,
+            # Pinned to the failed turn's canonical thread, not whichever
+            # thread is active when the delivery runs.
+            "session_id": getattr(row, "history_session_id", None) or None,
+            "messages": [{"role": "user", "content": prompt}],
+            "prefer_steer": False, "reply_mode": "async", "stream": True,
+            "extract_memory": False, "augment_memory": True,
+        },
+    )
+    try:
+        if duplicate:
+            dispatcher.wake(record.target_bot_id)
+        else:
+            dispatcher.announce_admitted(record)
+    except Exception:  # durable row; the dispatcher sweep still finds it
+        log.warning("Quota fallback announce failed for %s", turn_id)
+    return record
+
+
+def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
+    """Finalizer hook; best effort, never raises into finalization.
+
+    Returns None when exit proof has not landed yet; the leader sweep
+    (``FallbackReconcilePump``) admits it once proof arrives.
+    """
+    try:
         if getattr(ctx, "terminal_error_code", None) != USAGE_EXHAUSTED or cancelled:
             return None
-        from ..bots import get_bot
-
-        bot = get_bot(ctx.bot_id)
-        secondary = getattr(bot, "secondary_endpoint_id", None)
+        svc = ctx.svc
         row = svc._turn_log_store.get_turn(ctx.turn_log_id)
-        status = getattr(row, "status", None)
-        if not should_enqueue(error_code=ctx.terminal_error_code, cancelled=cancelled,
-                              status=status, secondary_endpoint_id=secondary,
-                              # The turn's own instance: a fallback turn runs as
-                              # claude-code, so its failure never re-enqueues.
-                              harness=getattr(getattr(getattr(ctx, "llm_bawt", None), "bot", None),
-                                              "harness", None)):
-            return None
-        proven, why = exit_proven(row)
-        if not proven:
-            log.info("Quota fallback for %s refused: no exit proof (%s)", ctx.turn_log_id, why)
-            return None
-        if _has_unknown_tool(ctx.tool_call_details_holder):
-            log.info("Quota fallback for %s refused: a tool call has no recorded result",
-                     ctx.turn_log_id)
-            return None
-        dispatcher = getattr(svc, "_inter_bot_dispatcher", None)
-        if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
-            log.warning("Quota fallback for %s skipped: no delivery store", ctx.turn_log_id)
-            return None
-        prompt = build_prompt(user_prompt=str(ctx.user_prompt or ""),
-                              tool_details=ctx.tool_call_details_holder)
-        record, duplicate = dispatcher.store.enqueue(
-            sender_bot_id=SYSTEM_BOT_ID, target_bot_id=ctx.bot_id, message=prompt,
-            idempotency_key=fallback_key(ctx.turn_log_id), message_kind=MESSAGE_KIND,
-            on_gate="hold",
-            metadata={METADATA_KEY: ctx.turn_log_id, "secondary_endpoint_id": secondary},
-            payload={
-                "bot_id": ctx.bot_id, "user": ctx.user_id, "session_id": None,
-                "messages": [{"role": "user", "content": prompt}],
-                "prefer_steer": False, "reply_mode": "async", "stream": True,
-                "extract_memory": False, "augment_memory": True,
-            },
-        )
-        try:
-            if duplicate:
-                dispatcher.wake(record.target_bot_id)
-            else:
-                dispatcher.announce_admitted(record)
-        except Exception:  # durable row; the dispatcher sweep still finds it
-            log.warning("Quota fallback announce failed for %s", ctx.turn_log_id)
-        return record
+        return enqueue_for_turn(row, dispatcher=getattr(svc, "_inter_bot_dispatcher", None),
+                                config=svc.config, tool_details=ctx.tool_call_details_holder, cancelled=cancelled)
     except Exception:
         log.exception("Quota fallback enqueue failed for %s", getattr(ctx, "turn_log_id", "?"))
         return None
