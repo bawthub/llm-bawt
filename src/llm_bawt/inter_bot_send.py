@@ -497,7 +497,7 @@ class DeliverySender:
                 from .runtime_settings import RuntimeSettingsResolver
                 from .setting_definitions import setting_default
 
-                def thresholds() -> tuple[int, int, str]:
+                def thresholds() -> tuple[int, int, str, Any]:
                     resolver = RuntimeSettingsResolver(
                         self.service.config, bot=target_bot
                     )
@@ -518,11 +518,14 @@ class DeliverySender:
                             "agent_context_critical_policy", "reset_retain_history"
                         ),
                     ))
-                    return warning, critical, critical_policy
+                    # The window can fall back to a global settings read too.
+                    window = _target_context_window(self.service.config, target_bot)
+                    return warning, critical, critical_policy, window
 
                 # TASK-2819: the settings read hits the DB on a cache miss.
-                warning_percent, critical_percent, critical_policy = await asyncio.to_thread(thresholds)
-                ceiling = _target_context_window(self.service.config, target_bot)
+                warning_percent, critical_percent, critical_policy, ceiling = (
+                    await asyncio.to_thread(thresholds)
+                )
                 # A sync DB read; keep it off the serving loop (TASK-2672 soak).
                 health = await asyncio.to_thread(
                     AgentContextStore(self.service.config).health,
