@@ -981,3 +981,85 @@ def test_inactive_session_identity_cannot_take_over_another_owner(rig):
         with pytest.raises(ValueError, match="owned thread"):
             PostgreSQLShortTermManager.create_inactive_session_row(
                 conn, bot_id=BOT, user_id="another-owner", session_id="personal")
+
+
+# ---- chat-bot targets (TASK-2817) ------------------------------------------
+
+def as_chat_bot(rig):
+    rig.bot.agent_backend = None
+    rig.bot.harness = "chat"
+
+
+def session_count(rig):
+    with rig.engine.begin() as conn:
+        return conn.execute(text("SELECT count(*) FROM sessions")).scalar_one()
+
+
+def test_chat_bot_schedule_runs_in_the_active_chat_without_an_automation_thread(rig):
+    as_chat_bot(rig)
+    _, run = reserve(rig)
+    record = enqueue(rig, run)
+    payload = rig.delivery.payload(record.id)
+    assert payload["session_id"] is None
+    assert payload["model"] == "second@anthropic-api"
+    assert payload["augment_memory"] is True
+    assert record.metadata["prompt_schedule"]["execution"] == "chat"
+    assert occurrence(rig, run).session_id is None
+    assert session_count(rig) == 1  # only the personal thread; no automation row
+    with rig.engine.begin() as conn:
+        assert load_claim_head(conn, BOT, rig.service.config)["id"] == record.id
+    assert occurrence(rig, run).state == "queued"
+
+
+def test_chat_schedule_fails_closed_when_the_bot_became_an_agent(rig):
+    as_chat_bot(rig)
+    _, run = reserve(rig)
+    record = enqueue(rig, run)
+    rig.bot.agent_backend = rig.bot.harness = "claude-code"
+    with rig.engine.begin() as conn:
+        assert load_claim_head(conn, BOT, rig.service.config) is None
+    assert rig.delivery.get(record.id).status == "FAILED"
+    assert "changed kind" in rig.delivery.get(record.id).last_error
+
+
+def test_agent_schedule_fails_closed_when_the_bot_became_a_chat_bot(rig):
+    _, run = reserve(rig)
+    record = enqueue(rig, run)
+    as_chat_bot(rig)
+    with rig.engine.begin() as conn:
+        assert load_claim_head(conn, BOT, rig.service.config) is None
+    assert rig.delivery.get(record.id).status == "FAILED"
+
+
+def test_chat_schedule_stream_selection_uses_the_ordinary_instance_with_its_bound_model(rig):
+    from llm_bawt.service.schemas import ChatCompletionRequest
+    from llm_bawt.service.stream_execution_selection import select_stream_execution
+
+    as_chat_bot(rig)
+    _, run = reserve(rig)
+    record = enqueue(rig, run)
+    payload = rig.delivery.payload(record.id)
+    request = ChatCompletionRequest(**{k: v for k, v in payload.items() if k != "prefer_steer"},
+                                    inter_bot_delivery_id=record.id)
+    resolved = []
+    rig.service._resolve_request_model = lambda model, bot, local: (resolved.append(model) or (model, []))
+    model, warnings, instance, prompt_record = select_stream_execution(
+        rig.service, request, BOT, local_mode=False)
+    assert (model, warnings, instance, prompt_record) == ("second@anthropic-api", [], None, None)
+    assert resolved == ["second@anthropic-api"]
+    # A request that tries to pick a thread is not the immutable outbox.
+    with pytest.raises(ValueError):
+        select_stream_execution(rig.service, request.model_copy(update={"session_id": "personal"}),
+                                BOT, local_mode=False)
+    # A bound model the bot can no longer run never falls back to another.
+    rig.service._resolve_request_model = lambda model, bot, local: ("first", ["fell back"])
+    with pytest.raises(ValueError, match="bound model"):
+        select_stream_execution(rig.service, request, BOT, local_mode=False)
+
+
+def test_resolve_prompt_target_accepts_chat_bots_but_not_other_harnesses(rig):
+    as_chat_bot(rig)
+    assert resolve_prompt_target(rig.service, BOT, "second", OWNER) == "second@anthropic-api"
+    rig.bot.agent_backend = rig.bot.harness = "codex"
+    with pytest.raises(ValueError, match="isolation"):
+        resolve_prompt_target(rig.service, BOT, None, OWNER)

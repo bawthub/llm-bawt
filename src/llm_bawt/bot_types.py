@@ -18,6 +18,22 @@ def durable_agent_backend(bot: Any) -> str | None:
     return None
 
 
+def is_chat_bot(bot: Any) -> bool:
+    """True for an ordinary chat bot: no agent backend and the plain chat harness."""
+    if bot is None or str(getattr(bot, "agent_backend", None) or "").strip():
+        return False
+    return str(getattr(bot, "harness", None) or "chat").strip().lower() == "chat"
+
+
+def accepts_delivery(bot: Any) -> bool:
+    """Whether a bot can receive inter-bot deliveries and scheduled prompts.
+
+    Agent bots run them in their durable bridge session; chat bots run them as
+    an ordinary chat turn in the owner's active conversation (TASK-2817).
+    """
+    return bool(durable_agent_backend(bot)) or is_chat_bot(bot)
+
+
 def agent_backend_for_model_def(model_def: dict[str, Any] | None) -> str | None:
     """Map a model-catalog definition to the agent backend it belongs to.
 

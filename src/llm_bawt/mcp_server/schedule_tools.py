@@ -208,8 +208,9 @@ async def schedule_wakeup(
     """Durable wake-up: a future message to a bot that survives restarts, /new and compaction.
 
     create: message plus one of at (ISO with offset), in_minutes or cron
-    (recurring, in timezone). target_bot_id defaults to you. Runs in a fresh
-    context, no memory augment/extract; a run missed by up to 7 days fires
+    (recurring, in timezone). target_bot_id defaults to you. An agent bot runs
+    it in a fresh context, no memory augment/extract; a chat bot runs it as a
+    normal turn in the user's current chat. A run missed by up to 7 days fires
     once on recovery. Reusing idempotency_key returns the original.
     list / cancel(schedule_id): wake-ups you created or that target you.
     """

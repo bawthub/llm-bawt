@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 
 from ..inter_bot_delivery import DeliveryRecord
 from ..inter_bot_delivery_ledger import DeliveryTransitionEvents, scheduler_sender_id
-from .prompt_capabilities import resolve_prompt_target
+from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
 from .prompt_delivery_state import gate_reason, receipt, schedule_author, transition
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_schedule_store import PromptScheduleStore
@@ -156,7 +156,8 @@ class PromptDeliveryWorker:
                 if reason:
                     transition(session, *rows, reason[0], now, error=reason[1])
                     return None
-                if not model or not session_id:
+                chat = snapshot.get("execution") == CHAT_EXECUTION
+                if not model or (not session_id and not chat) or (session_id and chat):
                     self._finish(session, rows, "failed", now,
                                  error="Prepared occurrence lost its bound model or session")
                     return None
@@ -179,6 +180,7 @@ class PromptDeliveryWorker:
                         "scheduled_for": snapshot["scheduled_for"],
                         # The audience user; a bot-created run's author is the bot.
                         "owner_user_id": snapshot["owner_user_id"],
+                        **({"execution": CHAT_EXECUTION} if chat else {}),
                     }},
                     producer="schedule", connection=session.connection(),
                     # schedule_held above already waited out any live gate; hold
@@ -378,6 +380,21 @@ class PromptDeliveryWorker:
                 try:
                     model = resolve_prompt_target(self.service, snapshot["bot_id"],
                                                   snapshot.get("model"), snapshot["owner_user_id"])
+                    if prompt_target_is_chat(self.service, snapshot["bot_id"]):
+                        # A chat bot runs the prompt as an ordinary turn in the
+                        # owner's active conversation: no automation thread, and
+                        # its normal memory so a check-in can see the current
+                        # chat (TASK-2817).
+                        snapshot["execution"] = CHAT_EXECUTION
+                        snapshot["augment_memory"] = True
+                        occurrence.snapshot_json = snapshot
+                        result["actual_model"] = model
+                        run.result_json = json.dumps(result)
+                        session.add(run)
+                        occurrence.enqueue_attempts += 1
+                        occurrence.updated_at = now
+                        session.add(occurrence)
+                        return dict(snapshot), None, model, job.id, occurrence.occurrence_key
                     scope = (f"occurrence:{run_id}" if snapshot["clear_context"] else
                              f"schedule:{job.id}:bot:{snapshot['bot_id']}:owner:{snapshot['owner_user_id']}"
                              + (f":model:{model}" if snapshot.get("target_mode") == "auto" else ""))

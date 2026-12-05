@@ -25,7 +25,7 @@ from .agent_context import (
     preventive_session_policy,
     validate_session_policy,
 )
-from .bot_types import durable_agent_backend
+from .bot_types import accepts_delivery, durable_agent_backend
 from .bots import BotManager
 from .inter_bot_delivery import CANCELLED, submission_result
 from .inter_bot_delivery_user import resolve_delivery_user
@@ -438,6 +438,8 @@ class DeliverySender:
         target_bot = bots.get_bot(target)
         target_exists = target_bot is not None
         durable_capable = bool(target_bot and durable_agent_backend(target_bot))
+        # Chat bots take deliveries as an ordinary chat turn (TASK-2817).
+        deliverable = bool(target_bot and accepts_delivery(target_bot))
         # A service dispatch: fail typed before admission rather than leaving a
         # FAILED row that also burns the caller's pinned UUID.
         service_dispatch = bool(privileged) or body.user_message_id is not None
@@ -586,7 +588,7 @@ class DeliverySender:
             payload["session_id"] = body.session_id
         dispatcher = self._dispatcher()
         unknown, not_durable = admission_refusals(target)
-        refusal = unknown if not target_exists else (None if durable_capable else not_durable)
+        refusal = unknown if not target_exists else (None if deliverable else not_durable)
         # Admission is a synchronous DB transaction (target lock, row write, the
         # commit-time delivery ledger); run it off the event loop (TASK-2552).
         def admit() -> tuple[Any, bool]:
@@ -632,7 +634,7 @@ class DeliverySender:
             raise DeliveryRefused(status_code=409, detail=str(exc)) from exc
         if not duplicate:
             await dispatcher._emit(record)
-        if durable_capable:
+        if deliverable:
             dispatcher.wake(target)
         current = await asyncio.to_thread(dispatcher.store.get, record.id) or record
         stored_payload = await asyncio.to_thread(dispatcher.store.payload, current.id) or {}

@@ -147,6 +147,11 @@ def test_all_agents_leaves_out_private_inactive_chat_non_durable_and_the_sender(
     assert _expand({"all_agents": True}, exclude=["FX-B"]).targets == ("fx-a", "fx-c")
 
 
+def test_explicit_chat_bot_target_is_accepted_but_selectors_stay_agent_only():
+    assert _expand(["fx-chat"]).targets == ("fx-chat",)
+    assert "fx-chat" not in _expand({"all_agents": True}).targets
+
+
 def test_backends_and_tags_select_inside_the_same_exclusions():
     assert _expand({"backends": ["codex"]}).targets == ("fx-b",)
     assert _expand({"tags": [ROLE]}).targets == ("fx-a",)
@@ -382,7 +387,6 @@ def selector_sender(monkeypatch):
     ("fx-private", {"author_entity_type": "user", "author_entity_id": "fixture-user"},
      403, "target_private"),
     ("fx-inactive", {}, 422, "target_inactive"),
-    ("fx-chat", {}, 422, "target_not_durable"),
     ("ghost", {}, 404, "unknown_target"),
 ])
 def test_a_one_bot_targets_send_is_refused_as_a_fan_out_would_be(
@@ -396,6 +400,8 @@ def test_a_one_bot_targets_send_is_refused_as_a_fan_out_would_be(
 
 def test_an_eligible_one_bot_target_passes_the_selector_check(selector_sender):
     selector_sender._refuse_unselectable("fx-a", SENDER, bot_caller=True)
+    # A named chat bot takes the delivery as an ordinary chat turn (TASK-2817).
+    selector_sender._refuse_unselectable("fx-chat", SENDER, bot_caller=True)
     selector_sender._refuse_unselectable(SENDER, SENDER, bot_caller=True)  # MCP never collapses self
 
 

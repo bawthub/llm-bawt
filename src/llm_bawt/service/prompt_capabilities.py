@@ -6,12 +6,26 @@ LAN-trusted registry used by ordinary chat, without a per-user access API.
 from __future__ import annotations
 
 
+#: Snapshot ``execution`` value for a prompt that runs as an ordinary chat turn.
+CHAT_EXECUTION = "chat"
+
+
+def prompt_target_is_chat(service, bot_id: str) -> bool:
+    """Whether ``bot_id`` is an enabled ordinary chat bot (TASK-2817)."""
+    from ..bot_types import is_chat_bot
+    from ..bots import BotManager
+
+    bot = BotManager(service.config).get_bot(bot_id)
+    return bool(bot is not None and getattr(bot, "enabled", True) and is_chat_bot(bot))
+
+
 def resolve_prompt_target(service, bot_id: str, requested_model: str | None, owner: str) -> str:
     """Return a canonical endpoint ref or raise ValueError for an invalid target.
 
     Bot defaults are resolved now; callers that persist a run must bind the
     returned ref once, then revalidate that bound ref before claiming a turn.
     """
+    from ..bot_types import is_chat_bot
     from ..bots import BotManager
     from ..model_catalog import bot_model_ref
 
@@ -25,7 +39,11 @@ def resolve_prompt_target(service, bot_id: str, requested_model: str | None, own
         raise ValueError("Scheduled prompt target bot is missing or disabled")
     backend = getattr(bot, "agent_backend", None)
     harness = getattr(bot, "harness", None) or backend
-    if backend != "claude-code" or harness not in {"claude-code", "claude-proxy"}:
+    if is_chat_bot(bot):
+        # Chat bots run the prompt as an ordinary turn in the owner's active
+        # conversation, so it can see the current chat (TASK-2817).
+        harness = "chat"
+    elif backend != "claude-code" or harness not in {"claude-code", "claude-proxy"}:
         raise ValueError("Scheduled prompts require Claude Code explicit thread/model isolation")
     catalog = config.ensure_model_catalog()
     if catalog is None:

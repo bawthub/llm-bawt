@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from ...bot_types import durable_agent_backend
+from ...bot_types import accepts_delivery
 from ...bots import BotManager
 from ...inter_bot_delivery_query import IN_FLIGHT_STATUSES, parse_statuses
 from ...inter_bot_delivery_retry import DeliveryRetryConflict, retry_failed_delivery
@@ -201,7 +201,7 @@ async def retry_delivery(delivery_id: str):
     )) or original.message_kind == "CONTEXT_MAINTENANCE":
         raise HTTPException(status_code=404, detail="Delivery not found")
     target = BotManager(get_service().config).get_bot(original.target_bot_id)
-    if target is None or not durable_agent_backend(target):
+    if target is None or not accepts_delivery(target):
         raise HTTPException(status_code=409, detail="Target bot cannot accept durable delivery")
     try:
         retried = retry_failed_delivery(dispatcher.store, delivery_id)

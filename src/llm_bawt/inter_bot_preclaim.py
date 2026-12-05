@@ -200,19 +200,33 @@ def load_claim_head(conn, target: str, config):
                 reason = "cancelled", "Automatic routing opt-in revoked before acceptance"
         if valid and reason is None:
             from types import SimpleNamespace
-            from .service.prompt_capabilities import resolve_prompt_target
+            from .service.prompt_capabilities import (
+                CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target,
+            )
             try:
                 bound = receipt(run).get("actual_model")
                 if not bound or payload.get("model") != bound:
                     raise ValueError("Scheduled delivery has no bound model")
-                resolve_prompt_target(SimpleNamespace(config=config),
+                target_service = SimpleNamespace(config=config)
+                resolve_prompt_target(target_service,
                                       occurrence.snapshot_json["bot_id"], bound,
                                       occurrence.snapshot_json["owner_user_id"])
-                owned = conn.execute(text("""
-                    SELECT id FROM sessions WHERE id=:id AND bot_id=:bot
-                      AND user_id=:owner AND status='archived'
-                """), {"id": occurrence.session_id, "bot": head["target_bot_id"],
-                       "owner": occurrence.snapshot_json["owner_user_id"]}).first()
+                chat = occurrence.snapshot_json.get("execution") == CHAT_EXECUTION
+                if chat != prompt_target_is_chat(target_service, occurrence.snapshot_json["bot_id"]):
+                    # Never switch isolation semantics between prepare and accept.
+                    raise ValueError("Scheduled target bot changed kind since it was prepared")
+                if chat:
+                    # A chat turn runs in the owner's active conversation; the
+                    # immutable request above already pins user, bot and model.
+                    if occurrence.session_id is not None or payload.get("session_id") is not None:
+                        raise ValueError("Chat scheduled delivery must not carry a thread")
+                    owned = True
+                else:
+                    owned = conn.execute(text("""
+                        SELECT id FROM sessions WHERE id=:id AND bot_id=:bot
+                          AND user_id=:owner AND status='archived'
+                    """), {"id": occurrence.session_id, "bot": head["target_bot_id"],
+                           "owner": occurrence.snapshot_json["owner_user_id"]}).first()
                 if not owned:
                     raise ValueError("Automation thread is missing, deleted, or active")
             except ValueError as exc:

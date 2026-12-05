@@ -1,6 +1,7 @@
 """Select request-local bound execution before ordinary cached-instance fallback."""
 from __future__ import annotations
 
+from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
 from .prompt_execution import create_prompt_instance, prompt_delivery_record
 from .request_model_execution import create_bound_instance, routed_delivery_record
 
@@ -11,6 +12,16 @@ def select_stream_execution(service, request, bot_id: str, local_mode: bool):
     if prompt_record and route_record:
         raise ValueError("Delivery cannot be both scheduled and routed")
     if prompt_record:
+        if prompt_record.metadata["prompt_schedule"].get("execution") == CHAT_EXECUTION:
+            # A chat bot runs the scheduled prompt as its ordinary turn. Recheck
+            # the bound model so it can never fall back to another (TASK-2817).
+            resolve_prompt_target(service, request.bot_id, request.model, request.user)
+            if not prompt_target_is_chat(service, request.bot_id):
+                raise ValueError("Scheduled target bot changed kind since it was prepared")
+            model, warnings = service._resolve_request_model(request.model, bot_id, local_mode)
+            if warnings:
+                raise ValueError("Scheduled chat delivery could not use its bound model")
+            return model, [], None, None
         model, instance = create_prompt_instance(service, request)
         return model, [], instance, prompt_record
     if route_record:

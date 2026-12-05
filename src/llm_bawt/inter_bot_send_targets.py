@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .bot_types import durable_agent_backend
+from .bot_types import accepts_delivery, durable_agent_backend
 
 MAX_FANOUT_TARGETS = 64
 
@@ -189,7 +189,7 @@ class TargetExpander:
             return TargetRefusal(
                 name, 422, TARGET_INACTIVE,
                 f"'{name}' is inactive; it must be reactivated before it can receive messages.")
-        if not durable_agent_backend(bot):
+        if not accepts_delivery(bot):
             return TargetRefusal(
                 name, 422, TARGET_NOT_DURABLE,
                 f"Target bot {name!r} does not support durable agent delivery")

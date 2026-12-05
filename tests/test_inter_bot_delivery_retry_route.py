@@ -28,7 +28,7 @@ async def test_retry_emits_new_row_once_and_wakes_target(monkeypatch):
     monkeypatch.setattr(routes, "_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=object()))
     monkeypatch.setattr(routes, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _id: object()))
-    monkeypatch.setattr(routes, "durable_agent_backend", lambda _bot: True)
+    monkeypatch.setattr(routes, "accepts_delivery", lambda _bot: True)
     for duplicate in (False, True):
         monkeypatch.setattr(routes, "retry_failed_delivery", lambda _store, _id: (new, duplicate))
         result = await routes.retry_delivery("delivery-old")
@@ -47,7 +47,7 @@ async def test_retry_rejects_hidden_or_unsafe_rows_without_emitting(monkeypatch)
     monkeypatch.setattr(routes, "_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=object()))
     monkeypatch.setattr(routes, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _id: object()))
-    monkeypatch.setattr(routes, "durable_agent_backend", lambda _bot: True)
+    monkeypatch.setattr(routes, "accepts_delivery", lambda _bot: True)
     monkeypatch.setattr(routes, "retry_failed_delivery",
                         lambda _store, _id: (_ for _ in ()).throw(DeliveryRetryConflict("Only failed deliveries can be retried")))
     for expected in (404, 404, 409):

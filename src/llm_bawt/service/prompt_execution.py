@@ -1,6 +1,7 @@
 """Request-local automation instance using the ordinary chat implementation."""
 from __future__ import annotations
 
+from .prompt_capabilities import CHAT_EXECUTION
 from .request_model_execution import BoundAgentLLMBawt, build_bound_instance
 from ..utils.history import HistoryManager
 
@@ -68,7 +69,12 @@ def prompt_delivery_record(service, request):
     record = dispatcher.store.get(delivery_id)
     if record and (getattr(record, "metadata", None) or {}).get("prompt_schedule"):
         payload = dispatcher.store.payload(record.id) or {}
-        if not request.session_id or not request.model:
+        chat = record.metadata["prompt_schedule"].get("execution") == CHAT_EXECUTION
+        if chat:
+            # An ordinary chat turn in the owner's active conversation (TASK-2817).
+            if request.session_id is not None or not request.model:
+                raise ValueError("Scheduled chat delivery requires its bound model and no thread")
+        elif not request.session_id or not request.model:
             raise ValueError("Scheduled delivery requires its explicit thread and bound model")
         if any(getattr(request, key, None) != payload.get(key) for key in (
                 "session_id", "model", "user", "bot_id", "augment_memory", "extract_memory")):
