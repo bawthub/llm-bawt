@@ -24,6 +24,9 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
+from typing import Callable
+
+from sqlalchemy import text as sa_text
 
 from ..service import operator_freeze
 from ..service.turn_gates import GateScope
@@ -54,8 +57,11 @@ def _iso(value: datetime | None) -> str | None:
 class FreezeExecutor(Executor):
     """In-process executor: one short DB transaction, no worker."""
 
-    def __init__(self, engine, *, scope: GateScope | None = None):
+    def __init__(self, engine, *, scope: GateScope | None = None,
+                 requester_of: Callable[[str], str | None] | None = None):
         self.engine = engine
+        # Which bot asked for a job; tests stub it, the service reads ops_jobs.
+        self._requester_of = requester_of or self._job_caller_bot
         # Every agent bot, as the UI's default freeze; tests narrow it.
         self.scope = scope or GateScope.every_agent()
         # Thaws this executor instance performed: job id -> released.
@@ -100,12 +106,26 @@ class FreezeExecutor(Executor):
             return self._freeze(job_id, args)
         return self._thaw(job_id, args)
 
+    def _job_caller_bot(self, job_id: str) -> str | None:
+        """The bot that asked for this job, if a bot did."""
+        with self.engine.connect() as conn:
+            bot = conn.execute(sa_text("SELECT caller_bot_id FROM ops_jobs WHERE id = :id"),
+                               {"id": job_id}).scalar()
+        return bot
+
     def _freeze(self, job_id: str, args: dict) -> dict:
         actor = job_actor(job_id)
+        scope = self.scope
+        # TASK-2852: the requester's own wake-up (this job's receipt) and its
+        # follow-up work must get through, or it freezes itself out until the
+        # TTL lapses. Every other bot, and its deliveries to them, stay frozen.
+        requester = (self._requester_of(job_id) or "").strip().lower() if args.get("admit_requester", True) else None
+        if requester:
+            scope = scope.excluding(requester)
         try:
             frozen = operator_freeze.freeze(
                 self.engine, actor=actor, reason=str(args.get("reason") or "").strip(),
-                scope=self.scope, ttl_seconds=args.get("ttl_seconds"),
+                scope=scope, ttl_seconds=args.get("ttl_seconds"),
                 admit_user=bool(args.get("admit_user", False)), idempotent_owner=True)
         except (ValueError, TypeError, operator_freeze.FreezeUnavailable,
                 operator_freeze.FreezeConflict) as exc:

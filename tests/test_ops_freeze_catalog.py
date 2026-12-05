@@ -59,7 +59,8 @@ def test_freeze_seeds_validate_and_ship_disabled(slug):
 def test_freeze_seed_requires_approval_and_is_high_risk():
     seed = _seed("llm-bawt.freeze")
     assert seed["approval_required"] is True and seed["risk_level"] == "high"
-    assert set(json.loads(seed["args_schema_json"])["properties"]) == {"reason", "ttl_seconds", "admit_user"}
+    assert set(json.loads(seed["args_schema_json"])["properties"]) == {"reason", "ttl_seconds", "admit_user", "admit_requester"}
+    assert json.loads(seed["args_defaults_json"])["admit_requester"] is True
 
 
 def test_freeze_spec_needs_the_freeze_executor():

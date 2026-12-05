@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -73,12 +73,15 @@ class GateScope:
     """Which agent bots a gate covers, as a predicate evaluated at check time.
 
     Exactly one of: every agent bot, agent bots on the named backends, or the
-    named agent bots. Chat bots are never covered.
+    named agent bots. Chat bots are never covered. ``except_bots`` (TASK-2852)
+    leaves the named bots out of a covering scope, so a bot that froze the
+    fleet can still be woken by its op result and do the work it froze for.
     """
 
     all_agents: bool = False
     backends: frozenset[str] = frozenset()
     bots: frozenset[str] = frozenset()
+    except_bots: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if sum((bool(self.all_agents), bool(self.backends), bool(self.bots))) != 1:
@@ -96,21 +99,32 @@ class GateScope:
     def for_bots(cls, *bots: str) -> "GateScope":
         return cls(bots=frozenset(b.strip().lower() for b in bots if b and b.strip()))
 
+    def excluding(self, *bots: str) -> "GateScope":
+        names = frozenset(b.strip().lower() for b in bots if b and b.strip())
+        return replace(self, except_bots=self.except_bots | names) if names else self
+
     def covers(self, bot_id: str, *, bot_type: str | None, agent_backend: str | None) -> bool:
         if normalize_bot_type(bot_type, agent_backend) != "agent":
+            return False
+        slug = bot_id.strip().lower()
+        if slug in self.except_bots:
             return False
         if self.all_agents:
             return True
         if self.backends:
             return (agent_backend or "").strip().lower() in self.backends
-        return bot_id.strip().lower() in self.bots
+        return slug in self.bots
 
     def to_json(self) -> str:
         if self.all_agents:
-            return json.dumps({"all_agents": True})
-        if self.backends:
-            return json.dumps({"backends": sorted(self.backends)})
-        return json.dumps({"bots": sorted(self.bots)})
+            data: dict[str, Any] = {"all_agents": True}
+        elif self.backends:
+            data = {"backends": sorted(self.backends)}
+        else:
+            data = {"bots": sorted(self.bots)}
+        if self.except_bots:
+            data["except_bots"] = sorted(self.except_bots)
+        return json.dumps(data)
 
     @classmethod
     def from_json(cls, raw: Any) -> "GateScope":
@@ -118,10 +132,12 @@ class GateScope:
         if not isinstance(data, Mapping):
             raise GateScopeError(f"unreadable gate scope: {raw!r}")
         if data.get("all_agents"):
-            return cls.every_agent()
-        if data.get("backends"):
-            return cls.on_backends(*data["backends"])
-        return cls.for_bots(*(data.get("bots") or ()))
+            scope = cls.every_agent()
+        elif data.get("backends"):
+            scope = cls.on_backends(*data["backends"])
+        else:
+            scope = cls.for_bots(*(data.get("bots") or ()))
+        return scope.excluding(*(data.get("except_bots") or ()))
 
 
 @dataclass(frozen=True)

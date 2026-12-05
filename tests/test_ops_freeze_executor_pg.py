@@ -36,8 +36,8 @@ def rig():
         engine = store.engine
         scope = GateScope.for_bots(f"test-opsfreeze-{tag}")
 
-        def executor(self):
-            return FreezeExecutor(self.engine, scope=self.scope)
+        def executor(self, requester=None):
+            return FreezeExecutor(self.engine, scope=self.scope, requester_of=lambda _job: requester)
 
         def job(self):
             return f"{tag}-{uuid.uuid4().hex[:8]}"
@@ -141,3 +141,22 @@ def test_thaw_never_reaches_a_ui_freeze_or_a_missing_gate(rig):
     assert operator_freeze.freeze_record(rig.engine, ui.gate_id).live is True
     missing = _run(rig.executor(), rig.job(), _thaw_snapshot(2**31 - 1))
     assert missing.state == JOB_FAILED and "not a freeze" in missing.error
+
+
+def test_bot_requested_freeze_admits_its_requester_and_denies_the_rest(rig):
+    """TASK-2852: the requester's wake-up gets through; every other bot stays frozen."""
+    requester = next(iter(rig.scope.bots))
+    receipt = _receipt(_run(rig.executor(requester=requester.upper()), rig.job(), _freeze_snapshot()))
+    assert receipt["scope"]["except_bots"] == [requester]
+    scope = GateScope.from_json(receipt["scope"])
+    assert not scope.covers(requester, bot_type="agent", agent_backend="claude-code")
+    other = GateScope.every_agent().excluding(requester)
+    assert other.covers("someone-else", bot_type="agent", agent_backend="claude-code")
+
+
+def test_admit_requester_false_freezes_the_requester_too(rig):
+    requester = next(iter(rig.scope.bots))
+    receipt = _receipt(_run(rig.executor(requester=requester), rig.job(),
+                            _freeze_snapshot(admit_requester=False)))
+    assert "except_bots" not in receipt["scope"]
+    assert GateScope.from_json(receipt["scope"]).covers(requester, bot_type="agent", agent_backend="claude-code")
