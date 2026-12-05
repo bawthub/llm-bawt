@@ -249,6 +249,12 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
             if terminal_follower is not None:
                 terminal_follower.check()
+            if not is_agent_backend:
+                from ..core.base import warm_mcp_catalog
+
+                # TASK-2839: tool_search lists these names in the tool list
+                # the prompt and the tool loop are about to build.
+                warm_mcp_catalog(llm_bawt, getattr(ctx, "mcp_turn_capability", None))
             with selected_history_context("initial"):
                 messages = llm_bawt.prepare_messages_for_query(
                     user_prompt,

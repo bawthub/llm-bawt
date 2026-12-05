@@ -13,7 +13,7 @@ from ..shared.rich_safe import escape
 
 from ..clients import LLMClient, GrokClient
 from ..clients.openai_client import OpenAIClient
-from ..core.base import BaseLLMBawt, is_operator_turn, mcp_tool_kwargs, uses_tool_loop
+from ..core.base import BaseLLMBawt, is_operator_turn, mcp_tool_kwargs, uses_tool_loop, warm_mcp_catalog
 from ..utils.config import Config, has_database_credentials
 from ..utils.history import Message
 from ..tools import query_with_tools
@@ -812,6 +812,11 @@ class ServiceLLMBawt(BaseLLMBawt):
         # Use tool loop if bot has tools enabled, model supports tool format,
         # and at least one tool backend is available.
         if uses_tool_loop(self, is_agent_backend=_is_agent_backend):
+            from ..task_turn_context import mint_mcp_turn_identity
+
+            mcp_capability = mint_mcp_turn_identity(
+                self, turn_id=turn_id, trigger_message_id=trigger_message_id)
+            warm_mcp_catalog(self, mcp_capability)
             tool_definitions = self._get_tool_definitions()
             if not tool_definitions:
                 response = self.client.query(
@@ -820,8 +825,6 @@ class ServiceLLMBawt(BaseLLMBawt):
                     stream=stream,
                 )
                 return response, "", []
-            from ..task_turn_context import mint_mcp_turn_identity
-
             return query_with_tools(
                 messages=messages,
                 client=self.client,
@@ -841,8 +844,7 @@ class ServiceLLMBawt(BaseLLMBawt):
                 ha_mode=self._ha_mode,
                 trigger_message_id=trigger_message_id,
                 turn_id=turn_id,
-                **mcp_tool_kwargs(self, mint_mcp_turn_identity(
-                    self, turn_id=turn_id, trigger_message_id=trigger_message_id)),
+                **mcp_tool_kwargs(self, mcp_capability),
             )
         
         response = self.client.query(

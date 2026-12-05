@@ -15,6 +15,7 @@ Consolidated tools (9 total):
 - time: Get current time
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -273,21 +274,38 @@ LEGACY_TOOL_MAP = {
 # BawtHub MCP deferred discovery (TASK-2599): only this tool is always offered;
 # the schemas it loads join the following rounds.
 TOOL_SEARCH_NAME = "tool_search"
-TOOL_SEARCH_TOOL = Tool(
-    name=TOOL_SEARCH_NAME,
-    description=(
-        "Find and load more tools: BawtHub tools (message history, profiles, "
-        "messaging other bots, tasks, and more) and tools from connected MCP "
-        "servers. Search by keywords, or load exact names with "
-        "'select:name_a,name_b'. Matching tools become callable on your next step."
-    ),
-    parameters=[
-        ToolParameter(name="query", type="string",
-                      description="Keywords, or 'select:' followed by exact tool names"),
-        ToolParameter(name="max_results", type="integer",
-                      description="Maximum tools to load (1-10, default 5)", required=False),
-    ],
+_TOOL_SEARCH_INTRO = (
+    "Find and load more tools: BawtHub tools (message history, profiles, "
+    "messaging other bots, tasks, and more) and tools from connected MCP "
+    "servers. Search by keywords, or load exact names with "
+    "'select:name_a,name_b'. Matching tools become callable on your next step."
 )
+
+
+def tool_search_tool(names: Iterable[str] = ()) -> Tool:
+    """The tool_search definition, listing the bot's discoverable tool names.
+
+    A chat bot otherwise sees no tool names until a search happens to match,
+    so it can't tell a tool exists (TASK-2839). The list is sorted so the
+    definition stays byte-stable for prompt caching while the catalog holds.
+    """
+    listed = sorted(set(names))
+    description = _TOOL_SEARCH_INTRO
+    if listed:
+        description += " Available tools (load with select:): " + ", ".join(listed) + "."
+    return Tool(
+        name=TOOL_SEARCH_NAME,
+        description=description,
+        parameters=[
+            ToolParameter(name="query", type="string",
+                          description="Keywords, or 'select:' followed by exact tool names"),
+            ToolParameter(name="max_results", type="integer",
+                          description="Maximum tools to load (1-10, default 5)", required=False),
+        ],
+    )
+
+
+TOOL_SEARCH_TOOL = tool_search_tool()
 
 
 # =============================================================================

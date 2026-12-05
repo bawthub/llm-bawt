@@ -82,6 +82,22 @@ def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
     ))
 
 
+def warm_mcp_catalog(bot, turn_capability: str | None) -> None:
+    """Discover the bot's BawtHub tools before the turn builds its tool list.
+
+    tool_search's description lists their names (TASK-2839). The client caches
+    the catalog for a few minutes, so this is usually a no-op; on failure the
+    description just omits the names and tool_search reports the error.
+    """
+    mcp = getattr(bot, "bawthub_mcp", None)
+    if mcp is None or not turn_capability:
+        return
+    try:
+        mcp.catalog(turn_capability)
+    except Exception as error:  # noqa: BLE001 - discovery reports it on use
+        logger.debug("BawtHub tool catalog not warmed: %s", error)
+
+
 def mcp_tool_kwargs(bot, turn_capability: str | None) -> dict:
     """The MCP arguments every tool loop passes to its ToolExecutor."""
     remote = getattr(bot, "remote_mcp", None)
@@ -667,8 +683,14 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             ha_native_tools=ha_native_tools,
         )
         if has_mcp_discovery(self):
-            from ..tools.definitions import TOOL_SEARCH_TOOL
-            tools.append(TOOL_SEARCH_TOOL)
+            from ..tools.definitions import tool_search_tool
+
+            # Name the BawtHub tools a search can load (TASK-2839); a local
+            # tool keeps its own name, as in ToolExecutor._mcp_catalog.
+            local = {tool.name for tool in tools}
+            mcp = getattr(self, "bawthub_mcp", None)
+            names = [n for n in mcp.cached_names() if n not in local] if mcp is not None else []
+            tools.append(tool_search_tool(names))
         return tools
 
     def _retrieve_cold_start_memories(self, prompt: str) -> str:

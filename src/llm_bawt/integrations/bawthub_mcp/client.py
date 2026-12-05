@@ -179,6 +179,10 @@ class BawtHubMcpClient:
         """Every tool this bot may discover."""
         return list(self._load_catalog(capability))
 
+    def cached_names(self) -> list[str]:
+        """Names from the last discovered catalog, without a server call."""
+        return sorted(t.name for t in self._catalog)
+
     def search_tools(self, capability: str | None, query: str = "", limit: int = 5) -> list[McpToolDefinition]:
         """Offered tools ranked by how many query words they match.
 

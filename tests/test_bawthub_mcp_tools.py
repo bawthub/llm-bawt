@@ -318,15 +318,55 @@ def test_server_error_and_unavailable_server_are_error_results(client, monkeypat
     assert tool_result_is_error(down) and "refused" in down
 
 
-def test_mcp_tool_search_replaces_local_memory_history_and_profile_tools():
+def test_mcp_tool_search_replaces_local_memory_history_and_profile_tools(client):
     from llm_bawt.core.base import BaseLLMBawt
 
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
                           home_client=None, model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=object())
+                          memory=object(), bawthub_mcp=client)
     names = {t.name for t in BaseLLMBawt._get_tool_definitions(bot)}
     assert "tool_search" in names and not names & {"memory", "history", "profile", "self"}
     assert "time" in names  # Local tools without an MCP equivalent stay.
+
+
+def test_tool_search_lists_the_bots_tool_names_once_the_catalog_is_warm(client):
+    # TASK-2839: a chat bot never saw a tool name, so it couldn't tell that
+    # bots_send_message existed; tool_search now names every offered tool.
+    from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
+
+    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+                          home_client=None, model_lifecycle=None, ha_native_client=None,
+                          memory=object(), bawthub_mcp=client)
+
+    def description():
+        return next(t.description for t in BaseLLMBawt._get_tool_definitions(bot)
+                    if t.name == "tool_search")
+
+    cold = description()
+    assert "memory_search" not in cold  # nothing discovered yet, no server call
+    assert client.calls == []
+    warm_mcp_catalog(bot, None)  # no turn identity: no discovery
+    assert client.calls == []
+    warm_mcp_catalog(bot, "turn-token")
+    warm = description()
+    assert warm.startswith(cold)
+    assert warm.endswith("Available tools (load with select:): memory_search, messages_find.")
+    assert "ops_run" not in warm  # outside this bot's allowlist
+    assert description() == warm  # byte-stable while the catalog holds
+    warm_mcp_catalog(bot, "turn-token")
+    assert [c[0] for c in client.calls] == ["list"]  # cached: one discovery
+
+
+def test_warm_catalog_failure_leaves_tool_search_without_names(client, monkeypatch):
+    from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
+
+    monkeypatch.setattr(mcp_client, "run_bounded", Mock(side_effect=OSError("refused")))
+    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+                          home_client=None, model_lifecycle=None, ha_native_client=None,
+                          memory=object(), bawthub_mcp=client)
+    warm_mcp_catalog(bot, "turn-token")
+    tool = next(t for t in BaseLLMBawt._get_tool_definitions(bot) if t.name == "tool_search")
+    assert "Available tools" not in tool.description
 
 
 def test_identity_only_turn_owns_no_conversation(monkeypatch):
@@ -362,14 +402,14 @@ def test_identity_only_turn_owns_no_conversation(monkeypatch):
 
 
 
-def test_every_tool_path_prompt_offers_discovery():
+def test_every_tool_path_prompt_offers_discovery(client):
     """ReAct, streamed and non-streamed turns share one prompt and executor setup."""
     from llm_bawt.core.base import BaseLLMBawt
     from llm_bawt.core.prompt_sections import PromptSectionsMixin
 
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
                           home_client=None, model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=object(),
+                          memory=object(), bawthub_mcp=client,
                           bot=SimpleNamespace(uses_tools=True))
     bot._get_tool_definitions = lambda: BaseLLMBawt._get_tool_definitions(bot)
     for tool_format in ("native", "react"):
