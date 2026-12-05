@@ -85,6 +85,15 @@ class LeaderSidePumps:
                 await self._send_notices(emit, self.failure_notices)
             except Exception:  # retained canonical state is retried on the next sweep
                 logger.warning("Failure notice pass deferred")
+        if getattr(self.store, "engine", None) is not None:
+            # TASK-2836: redo a quota follow-up enqueue or digest write that a
+            # crash after the terminal commit lost, or whose exit proof was late.
+            from .quota_fallback_reconcile import QuotaFallbackReconcile
+
+            try:
+                await asyncio.to_thread(QuotaFallbackReconcile(self.service).run_pass)
+            except Exception:
+                logger.warning("Quota fallback reconcile pass deferred")
         if self.approver_notices is not None:
             try:
                 await self._send_notices(emit, self.approver_notices)
