@@ -178,6 +178,15 @@ def test_run_worker_reports_failure_and_still_cleans_up():
     assert api.removed == set(api.created)
 
 
+def test_failed_run_carries_the_failing_jobs_output():
+    api = FakeAPI({"job-unit": 2}, outputs={"job-unit": b"src/a.ts(3,5): error TS2322: bad type\n"})
+    with pytest.raises(RuntimeError) as caught:
+        test_run.run_worker(api, _snapshot(), "job1", {})
+    output = caught.value.output
+    assert "===== unit (exit 2) =====" in output and "src/a.ts(3,5): error TS2322" in output
+    assert "===== db" not in output  # passing jobs stay out of the tail
+
+
 def test_export_failure_is_an_error_not_a_pass():
     api, receipt = FakeAPI({"export": 128}), {}
     with pytest.raises(RuntimeError, match="could not export"):

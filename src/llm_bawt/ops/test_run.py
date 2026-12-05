@@ -889,6 +889,17 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
     return state
 
 
+def failure_output(jobs: list) -> str:
+    """Each failed job's own output tail (or error), headed by its name."""
+    parts = []
+    for entry in jobs:
+        if entry.get("passed"):
+            continue
+        body = entry.get("output_tail") or entry.get("error") or "(no output captured)"
+        parts.append(f"===== {entry['name']} (exit {entry.get('exit')}) =====\n{body.rstrip()}")
+    return "\n\n".join(parts)
+
+
 def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
                lock_root=None) -> str:
     """Export the commit once, then run the suite's jobs in parallel, each
@@ -985,7 +996,11 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             f"{j['name']}={'ok' if j.get('passed') else (j.get('error') and 'error') or 'exit ' + str(j['exit'])}"
             for j in result["jobs"])
         if failed:
-            raise RuntimeError(summary)
+            error = RuntimeError(summary)
+            # The worker copies ``output`` into the receipt's output_tail, so a
+            # failed gate names its failing file/line instead of only an exit.
+            error.output = failure_output(result["jobs"])
+            raise error
         return summary
     except BaseException:
         result.setdefault("verdict", "INTERRUPTED")
