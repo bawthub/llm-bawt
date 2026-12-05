@@ -131,3 +131,29 @@ def test_a_steer_is_admitted_without_a_covering_gate(gated):
     assert check_steer(gated.store.engine, bot, turn_id=turn_id) is None
     _gate(gated, other, "deny")
     assert check_steer(gated.store.engine, bot, turn_id=turn_id) is None
+
+
+@pytest.mark.integration
+def test_the_users_steer_passes_a_job_quiesce_but_a_bot_steer_does_not(gated):
+    """TASK-2853: the user's own steer into a running turn passes an ops job hold."""
+    bot = gated.bot()
+    turn_id = _open(gated.store, bot)
+    _gate(gated, bot, "hold")
+    assert check_steer(gated.store.engine, bot, turn_id=turn_id, user_steer=True) is None
+    with pytest.raises(SteerGateRefused) as refused:
+        check_steer(gated.store.engine, bot, turn_id=turn_id)
+    assert refused.value.code == "system_held"
+
+
+@pytest.mark.integration
+def test_the_users_steer_still_refuses_a_freeze_or_a_non_job_hold(gated):
+    bot, other = gated.bot(), gated.bot()
+    turn_id = _open(gated.store, bot)
+    _gate(gated, bot, "deny")
+    with pytest.raises(SteerGateRefused) as refused:
+        check_steer(gated.store.engine, bot, turn_id=turn_id, user_steer=True)
+    assert refused.value.code == "system_frozen"
+    other_turn = _open(gated.store, other)
+    _activate(gated.store, _spec(gated.owner(), GateScope.for_bots(other), owner_kind="operator", mode="hold"))
+    with pytest.raises(SteerGateRefused):
+        check_steer(gated.store.engine, other, turn_id=other_turn, user_steer=True)

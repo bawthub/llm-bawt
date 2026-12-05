@@ -416,6 +416,18 @@ def room_gate_ids(conn, bot_id: str) -> frozenset[int]:
             bot_id, bot_type=profile["bot_type"], agent_backend=profile["agent_backend"]))
 
 
+def job_hold_gate_ids(conn) -> frozenset[int]:
+    """Live hold gates owned by an ops job, i.e. quiesces (TASK-2853).
+
+    The user's own steer into a running turn passes these; call after
+    ``lock_target``. Empty off PostgreSQL.
+    """
+    if not _is_postgres(conn):
+        return frozenset()
+    return frozenset(int(row["id"]) for row in _live_gates(conn)
+                     if row["mode"] == HOLD and row["owner_kind"] == "job")
+
+
 def _bot_profile(conn, bot_id: str) -> Mapping[str, Any] | None:
     return conn.execute(sa_text(
         "SELECT bot_type, agent_backend FROM bot_profiles WHERE slug=:bot"
@@ -940,6 +952,7 @@ def _carry_control_links(conn, *, predecessor: int, gate_id: int) -> None:
 __all__ = [
     "ACCEPTED",
     "ACTOR_KINDS",
+    "job_hold_gate_ids",
     "room_gate_ids",
     "DENY",
     "DISPOSITIONS",

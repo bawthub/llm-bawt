@@ -319,7 +319,9 @@ async def steer_active_turn(
         caps = target.steer_caps
     else:
         forced = {"send_now": send_now_delivery_id} if send_now_delivery_id else {}
-        await asyncio.to_thread(check_steer, engine, bot_id, turn_id=turn.id, **forced)
+        # TASK-2853: the user's own composer steer passes an ops quiesce.
+        user_steer = not steer_request_id and not send_now_delivery_id and author.entity_type == "user"
+        await asyncio.to_thread(check_steer, engine, bot_id, turn_id=turn.id, user_steer=user_steer, **forced)
         session_key, backend_name, caps = turn.agent_session_key, None, None
     if not session_key:
         # A deterministic delivery retry may inspect the original target after it
@@ -481,7 +483,8 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
     """Escalate a queued user message, only on its original active run.
 
     Escalation interrupts the running tool, so a live system gate refuses it
-    like any steer (TASK-1233). ``/steer/cancel`` only withdraws a queued
+    like any steer (TASK-1233), except an ops quiesce, which the user's own
+    escalation passes (TASK-2853). ``/steer/cancel`` only withdraws a queued
     steer and stays open.
     """
     service = get_service()
@@ -496,6 +499,7 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
 
     await asyncio.to_thread(
         check_steer, getattr(service._turn_log_store, "engine", None), turn.bot_id, turn_id=turn.id,
+        user_steer=True,  # TASK-2853: the user's own escalation passes an ops quiesce
     )
     if not turn.agent_session_key or not turn.agent_request_id:
         raise HTTPException(status_code=409, detail="Active bridge run is not ready")

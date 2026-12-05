@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 from fastapi import HTTPException
 
 from .turn_admission import SystemGateRefused, lock_target
-from .turn_gates import DENY, GateActor, GateBlock, gate_blocks, room_gate_ids
+from .turn_gates import DENY, GateActor, GateBlock, gate_blocks, job_hold_gate_ids, room_gate_ids
 
 if TYPE_CHECKING:
     from ..inter_bot_control_lane import DeliveryControlGrant
@@ -152,6 +152,7 @@ def check_steer(
     engine, bot_id: str, *, turn_id: str,
     grant: "DeliveryControlGrant | None" = None,
     send_now: str | None = None,
+    user_steer: bool = False,
 ) -> ControlTarget | None:
     """Raise ``SteerGateRefused`` when a live gate covers ``bot_id``.
 
@@ -169,6 +170,11 @@ def check_steer(
     ``send_now`` (TASK-1749) names the user's forced chat delivery. Its stamp
     is re-read from the row under the lock and only the gates it names are
     passed (``admit_send_now_steer``); any other live gate still refuses.
+
+    ``user_steer`` (TASK-2853) marks the user's own composer steer or
+    escalation into an already-running turn. It passes an ops job's hold gate
+    (a quiesce): it starts no new turn, and the gate's expiry still bounds the
+    job. Freezes, other holds and every bot steer still refuse.
     """
     if grant is not None and (grant.bot_id != bot_id or grant.turn_id != turn_id):
         raise ControlGrantRefused(grant)
@@ -187,7 +193,8 @@ def check_steer(
 
             block = admit_send_now_steer(conn, bot_id, turn_id=turn_id, delivery_id=send_now)
         else:
-            block = gate_blocks(conn, bot_id, GateActor("steer", turn_id))
+            passed = job_hold_gate_ids(conn) if user_steer else frozenset()
+            block = gate_blocks(conn, bot_id, GateActor("steer", turn_id), exclude_gate_ids=passed)
     if block is not None:
         raise SteerGateRefused(block)
     return None

@@ -151,7 +151,8 @@ def _steer(service, message="hi"):
 def test_steer_route_refuses_under_a_gate_before_the_run_checks(monkeypatch, block):
     calls = []
 
-    def check(engine, bot_id, *, turn_id):
+    def check(engine, bot_id, *, turn_id, user_steer=False):
+        assert user_steer  # TASK-2853: the user's own steer, so a quiesce is passed in the real check
         calls.append((engine, bot_id, turn_id))
         raise gates.SteerGateRefused(block)
 
@@ -208,7 +209,8 @@ def _escalate(monkeypatch, service):
 def test_escalation_interrupts_a_tool_so_a_gate_refuses_it(monkeypatch, block):
     calls = []
 
-    def check(engine, bot_id, *, turn_id):
+    def check(engine, bot_id, *, turn_id, user_steer=False):
+        assert user_steer  # TASK-2853: the user's own steer, so a quiesce is passed in the real check
         calls.append((engine, bot_id, turn_id))
         raise gates.SteerGateRefused(block)
 

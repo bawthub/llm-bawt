@@ -143,7 +143,8 @@ def test_the_public_route_carries_no_grant(monkeypatch, bridge, steer_store_fact
     assert "control" not in chat.ChatSteerRequest.model_fields
     asked = []
 
-    def check(engine, bot_id, *, turn_id):  # the public path passes no grant keyword
+    def check(engine, bot_id, *, turn_id, user_steer):  # the public path passes no grant keyword
+        assert user_steer  # TASK-2853: the composer's steer is the user's own
         asked.append(turn_id)
 
     monkeypatch.setattr(gates, "check_steer", check)
