@@ -10,6 +10,8 @@ turn was owned, and ``tasks_associate_current`` saw no trusted context.
 
 from __future__ import annotations
 
+import re
+
 import asyncio
 from datetime import datetime, timezone
 import threading
@@ -400,7 +402,8 @@ def test_native_nonstream_tools_use_service_turn_identity(
         llm.home_client.set.assert_called_once_with(entity="light.kitchen", state="on", brightness=None)
         llm.web_fetch_client.fetch.assert_called_once_with("https://example.test")
         # The second ReAct round's only call; a text format gets a turn-bound id.
-        assert mcp_calls == [("turn-capability", "memory_store", {"content": "clean fact"}, "react_2_0")]
+        assert [call[:3] for call in mcp_calls] == [("turn-capability", "memory_store", {"content": "clean fact"})]
+        assert re.fullmatch(r"react_[0-9a-f]{12}_2_0", mcp_calls[0][3])
         assert minted == [{
             "session_id": minted[0]["session_id"], "turn_id": observed["turn_id"],
             "trigger_message_id": request.user_message_id,
