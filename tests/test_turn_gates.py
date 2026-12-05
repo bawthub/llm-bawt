@@ -52,8 +52,18 @@ def test_scope_covers_agent_bots_only():
     assert GateScope.for_bots("Caid").covers("caid", bot_type="agent", agent_backend="claude-code")
 
 
+def test_scope_except_bots_leaves_the_requester_out():
+    """TASK-2852: a bot-requested freeze admits its requester, denies the rest."""
+    scope = GateScope.every_agent().excluding(" Al ")
+    assert not scope.covers("al", bot_type="agent", agent_backend="claude-code")
+    assert scope.covers("caid", bot_type="agent", agent_backend="claude-code")
+    assert GateScope.every_agent().excluding() == GateScope.every_agent()
+    assert json.loads(GateScope.every_agent().to_json()) == {"all_agents": True}
+
+
 @pytest.mark.parametrize("scope", [GateScope.every_agent(), GateScope.on_backends("a", "b"),
-                                   GateScope.for_bots("x")])
+                                   GateScope.for_bots("x"), GateScope.every_agent().excluding("al"),
+                                   GateScope.on_backends("codex").excluding("al", "vex")])
 def test_scope_round_trips_through_json(scope):
     assert GateScope.from_json(scope.to_json()) == scope
 

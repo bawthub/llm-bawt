@@ -931,7 +931,10 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
         "description": (
             "Open an operator freeze over every agent bot: new turns are refused until the "
             "freeze is thawed or its TTL (at most 12 hours) lapses. Running turns are not "
-            "cancelled. admit_user keeps the user's own chat working while bot work queues."
+            "cancelled. admit_user keeps the user's own chat working while bot work queues. "
+            "A bot that requests the freeze is left out of it (admit_requester, default true), "
+            "so this job's result wakes it to do the work and thaw; set admit_requester false "
+            "to freeze it too."
         ),
         "enabled": False,
         "executor_kind": EXECUTOR_FREEZE,
@@ -943,8 +946,9 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
             "reason": {"type": "string", "minLength": 1, "maxLength": 500},
             "ttl_seconds": {"type": "integer", "minimum": 60, "maximum": 43200},
             "admit_user": {"type": "boolean"},
+            "admit_requester": {"type": "boolean"},
         }, required=["reason", "ttl_seconds"]),
-        "args_defaults_json": _defaults({"admit_user": False}),
+        "args_defaults_json": _defaults({"admit_user": False, "admit_requester": True}),
         "timeout_seconds": 60,
         "start_delay_seconds": 0,
         "max_output_bytes": 16384,
