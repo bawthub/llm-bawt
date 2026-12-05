@@ -83,7 +83,9 @@ class WorkingMemoryTurn:
         """Render this turn's section and set it on ``ctx.llm_bawt`` (None when none applies)."""
         llm_bawt = ctx.llm_bawt
         llm_bawt._working_memory_section = None
-        if not ctx.is_agent_backend or ctx.bridge_reset_action == "reset_only":
+        # A bare reset renders too: its stored render is what the next cold
+        # turn pins (TASK-1750), so skipping it drops the section (TASK-2857).
+        if not ctx.is_agent_backend:
             return cls(ctx)
         session_id = _session_id(ctx)
         try:
@@ -126,8 +128,8 @@ class WorkingMemoryTurn:
 
     def after_pin(self, messages: list, decision: Any) -> list:
         """Fold the floor and append the notice when it fires; returns the messages to send."""
-        if self.render is None:
-            return messages
+        if self.render is None or self.ctx.bridge_reset_action == "reset_only":
+            return messages  # a bare reset never reaches a model: no pin, no notice
         if decision is None:
             metrics.record_no_pin_decision(self.ctx.bot_id)
             return messages

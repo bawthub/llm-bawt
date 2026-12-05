@@ -297,7 +297,7 @@ def _ctx(*, agent=True, pins=True, session="s1", prompt="hi", reset=None, bot="b
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"agent": False}, {"pins": False}, {"session": None}, {"reset": "reset_only"},
+    {"agent": False}, {"pins": False}, {"session": None},
 ])
 def test_begin_clears_a_stale_section_and_stays_inert(kwargs, monkeypatch):
     monkeypatch.setattr(turn, "render_section", lambda *a, **k: pytest.fail("rendered"))
@@ -307,6 +307,19 @@ def test_begin_clears_a_stale_section_and_stays_inert(kwargs, monkeypatch):
     assert (wm.active, wm.sections) == (False, None)
     assert wm.extend_suffix("S") == "S"
     msgs = [Message(role="user", content="x")]
+    assert wm.after_pin(msgs, None) is msgs
+    assert metrics.snapshot("b")["no_pin_decision"] == 0
+
+
+def test_bare_reset_renders_the_section_its_stored_render_will_pin(monkeypatch):
+    monkeypatch.setattr(turn, "render_section", lambda *a, **k: render.SectionRender("SECTION", 4, "ok"))
+    monkeypatch.setattr(turn, "scheduler_turn", lambda svc, req: True)
+    ctx = _ctx(reset="reset_only", prompt="/new")
+    wm = turn.WorkingMemoryTurn.begin(ctx)
+    assert ctx.llm_bawt._working_memory_section == "SECTION"
+    assert wm.sections == {"working_memory": {"v": 1, "version": 4, "state": "ok"}}
+    assert wm.extend_suffix("S") == "S"  # maintenance command: no scheduler note
+    msgs = [Message(role="user", content="/new")]
     assert wm.after_pin(msgs, None) is msgs
     assert metrics.snapshot("b")["no_pin_decision"] == 0
 
