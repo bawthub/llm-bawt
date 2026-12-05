@@ -19,7 +19,8 @@ from .bot_access_deliveries import ScopedDeliveryReader
 from .delivery_receipt_compact import compact_send_receipt
 from llm_bawt.inter_bot_send_targets import SelectorError
 from .inter_bot_fanout import (
-    selector_error, send_batch, send_outcome_unknown, single_explicit_target, uncertain_receipt,
+    gate_refusal_receipt, selector_error, send_batch, send_outcome_unknown, single_explicit_target,
+    uncertain_receipt,
 )
 from .inter_bot_send_mode import (
     AUTO, STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE, SendMode, SendModeError,
@@ -313,6 +314,13 @@ async def _enqueue_durable(
             body = None
         if isinstance(body, dict) and body.get("delivery_id"):
             return {**body, "status_code": exc.response.status_code}
+        gated = gate_refusal_receipt(
+            body.get("detail") if isinstance(body, dict) else None, exc.response.status_code,
+            delivery=delivery_name, bot_id=target_bot_id, sender=sender_bot_id,
+        )
+        if gated is not None:
+            # TASK-2853: a freeze/hold refusal is definite, never "may have been accepted".
+            return gated
         if exc.response.status_code >= 500:
             # No delivery receipt, and a server error can follow the committed enqueue.
             return uncertain_receipt(exc, idempotency_key, queued=None, delivery=delivery_name,

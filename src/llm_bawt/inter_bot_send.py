@@ -42,6 +42,7 @@ from .inter_bot_steer_only import (
 from .message_authorship import AuthorReference, normalize_author
 from .model_catalog import bot_model_ref
 from .request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
+from .service.turn_admission import SystemGateRefused
 
 logger = logging.getLogger(__name__)
 
@@ -372,6 +373,16 @@ class DeliverySender:
                 "error": refusal.error, "detail": refusal.detail,
             })
 
+    def _gate_refusal(self, refused: SystemGateRefused) -> dict[str, Any]:
+        """The typed refusal detail, with the gate's owner resolved (TASK-2853)."""
+        from .service.gate_refusal import refusal_detail_for
+
+        engine = getattr(self._dispatcher().store, "engine", None)
+        if engine is None:
+            return refusal_detail_for(None, refused)
+        with engine.connect() as conn:
+            return refusal_detail_for(conn, refused)
+
     def _require_owned_session(self, session_id: str, bot_id: str, user_id: str) -> None:
         """Never deliver into another bot's or user's thread, or a deleted one.
 
@@ -637,6 +648,10 @@ class DeliverySender:
 
         try:
             record, duplicate = await asyncio.to_thread(admit)
+        except SystemGateRefused as exc:
+            # TASK-2853: a definite, typed refusal (reason, owner, expiry), never a bare 503.
+            raise DeliveryRefused(status_code=exc.status_code,
+                                  detail=await asyncio.to_thread(self._gate_refusal, exc)) from exc
         except (IdentityConflict, InvalidIdentity, AdmissionUnavailable) as exc:
             raise DeliveryRefused(status_code=exc.status_code, detail=str(exc)) from exc
         except WaitAdmissionRefused as exc:

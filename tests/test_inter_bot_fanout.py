@@ -606,3 +606,69 @@ def test_send_batch_reports_a_refusal_as_not_dispatched(monkeypatch):
         "error": "fanout_rate_limited", "detail": "slow down"}})
     assert result == {"success": False, "dispatched": False, "mode": STEER_ONLY,
                       "error": "fanout_rate_limited", "detail": "slow down", "status_code": 429}
+
+
+_FROZEN = "system_frozen: worktree reap (until 2030-01-01T12:00:00+00:00)"
+
+
+def test_send_batch_reports_a_freeze_as_a_definite_refusal(monkeypatch):
+    """TASK-2853: a gate's 503 is certain non-dispatch, never "may have been accepted"."""
+    result, _ = _post_batch(monkeypatch, 503, {"detail": {"error": "system_frozen", "detail": _FROZEN}})
+    assert result["dispatched"] is False and result["outcome"] == "refused"
+    assert result["error_code"] == "system_frozen" and result["status_code"] == 503
+    assert "worktree reap" in result["error"] and "not sent" in result["error"]
+    assert "may have been accepted" not in json.dumps(result)
+
+
+def test_send_batch_still_calls_an_unknown_5xx_uncertain(monkeypatch):
+    result, _ = _post_batch(monkeypatch, 503, {"detail": "Inter-bot delivery service unavailable"})
+    assert result["dispatched"] is None and result["outcome"] == "uncertain"
+
+
+def _single_send_refused(monkeypatch, status_code, body):
+    import httpx
+
+    request = httpx.Request("POST", "http://app/v1/inter-bot-deliveries")
+    response = httpx.Response(status_code, json=body, request=request)
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def post(self, *_args, **_kwargs):
+            return response
+
+    monkeypatch.setattr(tools.httpx, "AsyncClient", Client)
+    return asyncio.run(tools._enqueue_durable(
+        prefer_steer=True, target_bot_id="fx-a", message="hi", sender_bot_id=SENDER,
+        max_tokens=None, temperature=0.7, timeout_seconds=60, idempotency_key="k-1",
+        project_id=None, task_id=None, message_kind=None, metadata=None,
+        session_policy=None, reset_session_before_delivery=None,
+        retain_history=None, reset_reason=None))
+
+
+def test_single_send_returns_the_typed_freeze_refusal(monkeypatch):
+    detail = {"error": "system_frozen", "message": "System frozen by al until 12:00 UTC. Not sent.",
+              "detail": _FROZEN, "reason": "worktree reap", "owner": "al",
+              "until": "2030-01-01T12:00:00+00:00", "gate_id": 415, "dispatched": False}
+    result = _single_send_refused(monkeypatch, 503, {"detail": detail})
+    assert result["dispatched"] is False and result["queued"] is False
+    assert result["outcome"] == "refused" and result["error_code"] == "system_frozen"
+    assert result["error"] == detail["message"]
+    assert (result["reason"], result["owner"], result["until"], result["gate_id"]) == (
+        "worktree reap", "al", "2030-01-01T12:00:00+00:00", 415)
+    assert result["bot_id"] == "fx-a" and "note" not in result
+
+
+def test_single_send_reads_the_plain_freeze_string_too(monkeypatch):
+    result = _single_send_refused(monkeypatch, 503, {"detail": _FROZEN})
+    assert result["outcome"] == "refused" and result["error_code"] == "system_frozen"
+    assert result["error"].startswith(_FROZEN)
+
+
+def test_single_send_unknown_5xx_stays_uncertain(monkeypatch):
+    result = _single_send_refused(monkeypatch, 503, {"detail": "boom"})
+    assert result["outcome"] == "uncertain" and result["dispatched"] is None
