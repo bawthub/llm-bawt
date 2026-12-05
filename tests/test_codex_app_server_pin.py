@@ -1,0 +1,42 @@
+"""TASK-2837: the app-server pin must follow the codex the image installs.
+
+TASK-2803 bumped the agent-bridge constraints to codex 0.174.0 while
+``APP_SERVER_VERSION`` stayed 0.163.0, and every ``app_server`` send (and
+every history seed) failed in production. Bump them together, with the
+generated schema fixtures for the new version.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from codex_bridge.app_server import APP_SERVER_VERSION
+
+ROOT = Path(__file__).resolve().parents[1]
+CONSTRAINTS = ROOT / "docker" / "agent-bridge-constraints.txt"
+FIXTURES = ROOT / "tests" / "fixtures" / "codex_app_server"
+
+
+def _pinned(package: str) -> str:
+    match = re.search(
+        rf"^{re.escape(package)}==(\S+)\s*$", CONSTRAINTS.read_text(), re.MULTILINE
+    )
+    assert match, f"{package} is not pinned in {CONSTRAINTS.name}"
+    return match.group(1)
+
+
+def test_app_server_pin_matches_the_installed_codex():
+    for package in ("openai-codex", "openai-codex-cli-bin"):
+        assert _pinned(package) == APP_SERVER_VERSION, (
+            f"{CONSTRAINTS.name} installs {package} {_pinned(package)} but "
+            f"codex_bridge.app_server.APP_SERVER_VERSION is {APP_SERVER_VERSION}"
+        )
+
+
+def test_the_pinned_version_has_schema_fixtures():
+    for name in ("ClientNotification", "ClientRequest", "ServerNotification", "ServerRequest"):
+        assert (FIXTURES / APP_SERVER_VERSION / f"{name}.json").is_file(), (
+            f"generate with: codex app-server generate-json-schema --out "
+            f"tests/fixtures/codex_app_server/{APP_SERVER_VERSION}"
+        )
