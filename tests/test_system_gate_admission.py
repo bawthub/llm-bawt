@@ -398,8 +398,12 @@ def test_the_public_route_reads_the_capability_header(
     })
     assert response.status_code == status, response.text
     assert seen == [disposition]
-    if status == 503:
-        assert response.json()["detail"].startswith("system_frozen: db migration")
+    if status == 503:  # TASK-2853: a typed, definite refusal, not a bare string
+        detail = response.json()["detail"]
+        assert detail["error"] == "system_frozen" and detail["dispatched"] is False
+        assert detail["detail"].startswith("system_frozen: db migration") and detail["until"]
+        assert detail["message"].startswith("System frozen by op-1 until 12:00 UTC")
+        assert (detail["reason"], detail["gate_id"]) == ("db migration", 7)
 
 
 def test_self_model_continue_forwards_the_turn_capability(monkeypatch):

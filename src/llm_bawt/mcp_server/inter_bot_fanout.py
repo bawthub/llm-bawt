@@ -92,6 +92,33 @@ def uncertain_receipt(exc: BaseException | str, key: str | None, **extra: Any) -
             "note": f"The send may have been accepted; {advice}."}
 
 
+_GATE_CODES = ("system_frozen", "system_held")
+
+
+def gate_refusal_receipt(detail: Any, status_code: int, **extra: Any) -> dict[str, Any] | None:
+    """A system freeze/hold refusal as a definite non-dispatch, else None (TASK-2853).
+
+    A gate refuses before anything is written, so even its 503 is certain:
+    the message was not sent. Reads the typed detail (``error`` plus reason,
+    owner, until) and the plain ``system_frozen: <reason> (until <iso>)`` text.
+    """
+    if isinstance(detail, dict) and detail.get("error") in _GATE_CODES:
+        code = detail["error"]
+        typed = {k: detail[k] for k in ("reason", "owner", "until", "gate_id") if detail.get(k) is not None}
+        message = detail.get("message")
+        text = str(detail.get("detail") or code)
+    elif isinstance(detail, str) and detail.split(":", 1)[0].split(" ", 1)[0] in _GATE_CODES:
+        code = detail.split(":", 1)[0].split(" ", 1)[0]
+        typed, message, text = {}, None, detail
+    else:
+        return None
+    if not message:
+        message = (f"{text}. Your message was not sent and nothing was queued; "
+                   "send it again after the time shown.")
+    return {"success": False, "dispatched": False, "queued": False, "outcome": "refused",
+            **extra, "error_code": code, "error": message, **typed, "status_code": status_code}
+
+
 def selector_error(exc: SelectorError, sender_bot_id: str) -> dict[str, Any]:
     return {"success": False, "dispatched": False, "error": str(exc), "sender": sender_bot_id}
 
@@ -141,6 +168,9 @@ async def send_batch(
                                       "status_code": response.status_code})
     detail = data.get("detail") if isinstance(data, dict) else data
     error = detail.get("error") if isinstance(detail, dict) else None
+    gated = gate_refusal_receipt(detail, response.status_code, mode=mode.delivery)
+    if gated is not None:
+        return gated
     if response.status_code >= 500:
         # No batch receipt, and a server error can follow the committed enqueue.
         return uncertain_receipt(f"HTTP {response.status_code}: {error or detail}", key,

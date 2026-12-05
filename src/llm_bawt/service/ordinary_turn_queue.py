@@ -172,6 +172,8 @@ class OrdinaryTurnQueue:
                 payload[INSPECTION_QUEUE_FIELD] = list(proof)
         sender_id = sender or bot_id
         key = f"ordinary:{canonical_uuid(message_id, 'user_message_id')}" if message_id else None
+        # TASK-2853: only the user's own chat may confirm Send anyway past a freeze.
+        force = sender is None and bool(getattr(request, "send_past_freeze", False))
         with self.turns.engine.begin() as conn:
             lock_target(conn, bot_id)
             metadata = {"ordinary_chat": {
@@ -218,6 +220,9 @@ class OrdinaryTurnQueue:
                 metadata=metadata,
                 producer="ordinary",
                 allow_media_only=payload_has_media(payload),
+                # TASK-2853: Send anyway admits the user's own row past a
+                # freeze; it then waits at the claim until stamped below.
+                on_gate="hold" if force else "deny",
             )
             reason = read_wait_reason(conn, bot_id) if record.status == "QUEUED" else None
             capable = busy = None
@@ -246,12 +251,16 @@ class OrdinaryTurnQueue:
                 bot_id=bot_id, user_id=user_id, wait_reason=reason,
                 steer_capable=capable, busy=busy,
             )
-        if rooms:
+        if force and decision.delivery_status == "QUEUED":
+            self._send_through_room(decision, None)
+        elif rooms:
             self._send_through_room(decision, rooms)
         return decision
 
-    def _send_through_room(self, decision: OrdinaryTurnDecision, rooms: frozenset[int]) -> None:
+    def _send_through_room(self, decision: OrdinaryTurnDecision, rooms: frozenset[int] | None) -> None:
         """Stamp the row past only the room gates; any other gate still holds it.
+
+        ``rooms=None`` (TASK-2853 Send anyway) stamps every gate holding it now.
 
         After commit, so the caller's dispatcher wake sees the stamp. A row
         already claimed or one the gates no longer hold is left as it is.

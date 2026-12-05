@@ -152,3 +152,52 @@ def test_notice_is_prefixed_only_while_the_room_freeze_is_live(gated):
     assert noticed("/new") == (LOCKED, "/new")
     thaw(engine, frozen.gate_id, actor=actor)
     assert noticed("hi") == (None, "hi")
+
+
+def _user_sends_anyway(gated, deliveries, bot, *, sender=None, text="send it anyway"):
+    gated.senders.append(bot)
+    queue = OrdinaryTurnQueue(SimpleNamespace(engine=gated.store.engine), deliveries)
+    request = ChatCompletionRequest(
+        bot_id=bot, user="fixture-user", model="fixture", stream=True,
+        messages=[ChatMessage(role="user", content=text)], send_past_freeze=True,
+        user_message_id=str(uuid.uuid4()), assistant_message_id=str(uuid.uuid4()),
+    )
+    if sender is not None:
+        request._internal_inter_bot_sender_id = sender
+    return queue.decide(request=request, bot_id=bot, user_id="fixture-user", user_prompt=text)
+
+
+@pytest.mark.integration
+def test_send_anyway_passes_a_plain_freeze_for_one_user_message(gated):
+    """TASK-2853: the confirmed user message runs; bot work stays frozen."""
+    from llm_bawt.service.gate_steer_escalation import gate_escalations
+
+    bot = gated.bot()
+    _actor, frozen = _freeze(gated, bot, admit_user=False)
+    deliveries = InterBotDeliveryStore(gated.store.config)
+
+    decision = _user_sends_anyway(gated, deliveries, bot)
+
+    row = deliveries.get(decision.delivery_id)
+    assert row.metadata["send_now"] == {"user_id": "fixture-user", "gate_ids": [frozen.gate_id]}
+    with gated.store.engine.connect() as conn:
+        records = gate_escalations(conn, frozen.gate_id)
+    assert [(r["kind"], r["subject"], r["actor"]) for r in records] == [
+        ("user_send_now", decision.delivery_id, "user:fixture-user")]
+    claimed = _claim(deliveries, bot)
+    assert claimed is not None and claimed.id == decision.delivery_id
+    with pytest.raises(SystemGateRefused):  # everyone else is still frozen
+        _enqueue(gated, bot, "bot to bot")
+    with pytest.raises(SystemGateRefused):  # and the next plain message too
+        _user_says(gated, deliveries, bot)
+
+
+@pytest.mark.integration
+def test_send_anyway_is_ignored_for_a_bot_authored_start(gated):
+    bot = gated.bot()
+    _freeze(gated, bot, admit_user=False)
+    deliveries = InterBotDeliveryStore(gated.store.config)
+    sender = gated.bot()
+    gated.senders.append(sender)
+    with pytest.raises(SystemGateRefused):
+        _user_sends_anyway(gated, deliveries, bot, sender=sender)
