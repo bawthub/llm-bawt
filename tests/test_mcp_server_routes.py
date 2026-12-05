@@ -26,6 +26,11 @@ class FakeServers:
 def client(monkeypatch):
     fake = FakeServers()
     monkeypatch.setattr(mcp_servers, "servers", lambda: fake)
+
+    async def built_in():
+        return [{"name": "bawthub"}]
+
+    monkeypatch.setattr(mcp_servers, "built_in", built_in)
     app = FastAPI()
     app.include_router(mcp_servers.router)
     app.include_router(integrations_router)
@@ -75,7 +80,8 @@ def test_registered_before_generic_integration_routes():
 
 
 def test_list_and_create(client):
-    assert client.get("/v1/integrations/mcp-servers").json() == {"servers": [{"slug": "alpha"}]}
+    assert client.get("/v1/integrations/mcp-servers").json() == {
+        "servers": [{"slug": "alpha"}], "built_in": [{"name": "bawthub"}]}
     response = client.post("/v1/integrations/mcp-servers", json={
         "slug": "alpha", "url": "https://alpha.example.net/mcp", "auth_kind": "bearer", "bearer_token": "tok"})
     assert response.status_code == 201

@@ -68,9 +68,18 @@ def _str(body: dict, key: str, default: str | None = None) -> str | None:
 _USER = Query(None, description="Signed-in user, bound by the trusted caller")
 
 
+async def built_in() -> list[dict] | None:
+    """What the agent bridges load directly (TASK-2845); None if unreadable."""
+    from llm_bawt.integrations.mcp_servers.inventory import read_inventory
+
+    return await read_inventory(get_service().config.REDIS_URL)
+
+
 @router.get("")
 async def list_servers():
-    return JSONResponse({"servers": await call(servers().list)}, headers=_NO_STORE)
+    """Owner-added servers, plus the bridges' own servers as read-only ``built_in`` rows."""
+    return JSONResponse({"servers": await call(servers().list), "built_in": await built_in()},
+                        headers=_NO_STORE)
 
 
 @router.post("", dependencies=_SERVICE)

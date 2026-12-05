@@ -284,6 +284,13 @@ class HouseSlot:
                 await versions.publish_mansion(redis, self.backend)
         except Exception:
             logger.warning("harness versions publish failed", exc_info=True)
+        # TASK-2845: the MCP servers this bridge's agents load, beside its versions.
+        from . import mcp_inventory
+        try:
+            await mcp_inventory.publish(redis, self.house or mcp_inventory.MANSION, self.backend,
+                                        LEASE_TTL_S if self.is_house else None)
+        except Exception:
+            logger.warning("MCP inventory publish failed", exc_info=True)
 
     def admit(self, fields: dict) -> bool:
         """False for a send routed under an older epoch (fenced, never run)."""
