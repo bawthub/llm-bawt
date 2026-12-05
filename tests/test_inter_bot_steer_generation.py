@@ -137,11 +137,12 @@ class _Bridge:
         self.forced: list[str] = []
 
     async def steer_active_turn(self, service, request, *, steer_request_id, author, wire_suffix,
-                                control=None, content_delivery_id=None):
+                                control=None, content_delivery_id=None, send_now_delivery_id=None):
         from llm_bawt.service.routes.chat import ChatSteerResponse
 
         assert control is None  # a normal row never steers under a control grant
         assert content_delivery_id == self.delivery_id
+        self.send_now_id = send_now_delivery_id
         self.calls.append((request.turn_id, steer_request_id))
         if self.forced:
             raise HTTPException(status_code=409, detail=self.forced.pop(0))
@@ -281,6 +282,31 @@ def test_a_steer_racing_target_registration_is_delivered_into_that_target(monkey
     assert row.attempt_count == 1  # only the delivering claim is an attempt
     assert row.metadata["source"] == "test"
     assert row.metadata["steer_not_ready"] == {"target_turn_id": TARGET, "count": 3}
+
+
+def test_a_send_now_steer_is_delivered_when_the_run_accepts_it(monkeypatch):
+    """TASK-2853: the user's Send now steers at ``now``, which publishes no
+    ``started``. Parked, it would settle uncertain at run end and be resent
+    as a duplicate turn; the accepted, persisted interrupt is the delivery."""
+    bridge = _Bridge()
+    dispatcher = _dispatcher(monkeypatch, bridge)
+    dispatcher.store.row.metadata = {"send_now": {"user_id": "operator", "gate_ids": [7]}}
+
+    row = _steer_once(dispatcher)
+
+    assert bridge.send_now_id == DELIVERY_ID
+    assert row.status == "DELIVERED" and not getattr(row, "parked", False)
+    assert dispatcher.emitted == ["DELIVERED"]
+
+
+def test_an_ordinary_steer_still_parks_until_started(monkeypatch):
+    bridge = _Bridge()
+    dispatcher = _dispatcher(monkeypatch, bridge)
+
+    row = _steer_once(dispatcher)
+
+    assert bridge.send_now_id is None
+    assert row.status == "STEERING" and row.parked
 
 
 def test_not_ready_waits_are_recorded_on_the_row(monkeypatch):

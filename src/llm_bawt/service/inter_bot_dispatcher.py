@@ -620,6 +620,11 @@ class InterBotDeliveryDispatcher:
         # TASK-1431: a control row steers under its delivery grant, and a miss
         # settles there; it never falls back to a turn.
         control = DeliveryControlGrant.of(record)
+        # TASK-1749/2853: the user's Send now steers at ``now`` (interrupt and
+        # replace). The bridge acks only after the replacement query entered
+        # the run, and a ``now`` steer publishes no ``started`` lifecycle, so
+        # parking it would settle it uncertain at run end and resend it.
+        send_now = bool((record.metadata or {}).get("send_now"))
         claim_token = record.claim_token or ""
         payload = await self._db(self.store.payload, record.id) or {}
         message = str((payload.get("messages") or [{}])[-1].get("content") or record.message)
@@ -650,11 +655,11 @@ class InterBotDeliveryDispatcher:
                 steer_request_id=steer.request_id, author=record.author,
                 wire_suffix=wire_suffix, control=control,
                 content_delivery_id=record.id,
-                **({"send_now_delivery_id": record.id} if (record.metadata or {}).get("send_now") else {}),
+                **({"send_now_delivery_id": record.id} if send_now else {}),
             )
             if response.ok:
                 await asyncio.to_thread(self.store.mark_transport_accepted, record.id, claim_token)
-            if response.ok and response.persisted and control is None:
+            if response.ok and response.persisted and control is None and not send_now:
                 # TASK-2480: accepted is not delivered. The row waits STEERING
                 # (claim released) until the command's own ``started``.
                 parked = await asyncio.to_thread(
