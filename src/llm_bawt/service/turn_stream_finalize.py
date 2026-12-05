@@ -95,6 +95,12 @@ class TurnStreamFinalizer:
                 log.info("Turn %s detached; skipping terminal persistence", ctx.turn_log_id)
             else:
                 self._finalize(prepared_messages=prepared_messages)
+                if ctx.is_agent_backend and getattr(ctx, "terminal_error_code", None):
+                    # TASK-2836 path C: after the terminal is durable, never on Stop.
+                    from .quota_fallback import enqueue_after_failed_turn
+
+                    enqueue_after_failed_turn(
+                        ctx, cancelled=bool(ctx.cancelled_holder[0] or self._turn_was_aborted()))
         finally:
             try:
                 put_queue_item_threadsafe(ctx.loop, ctx.chunk_queue, None)
