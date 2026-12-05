@@ -68,7 +68,7 @@ async def chat_abort(request: ChatAbortRequest, http_request: Request) -> ChatAb
     """Persist cancellation before requesting teardown of the exact bridge run."""
     service = get_service()
     store = service._turn_log_store
-    turn = store.get_turn(request.turn_id)
+    turn = await asyncio.to_thread(store.get_turn, request.turn_id)
     if not turn:
         raise HTTPException(status_code=404, detail="Turn not found")
 
@@ -485,7 +485,7 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
     steer and stays open.
     """
     service = get_service()
-    turn = service._turn_log_store.get_turn(request.turn_id)
+    turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     if (turn.ended_at is not None or turn.status not in ("streaming", "pending")
@@ -534,7 +534,7 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
 async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
     """Withdraw one still-queued user steer; never interrupt active work."""
     service = get_service()
-    turn = service._turn_log_store.get_turn(request.turn_id)
+    turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     if (turn.ended_at is not None or turn.status not in ("streaming", "pending")
@@ -587,7 +587,7 @@ class ToolResultResponse(BaseModel):
 
 
 @router.post("/v1/chat/tool-result", tags=["Agent Backends"], deprecated=True)
-async def chat_tool_result(request: ToolResultRequest) -> ToolResultResponse:
+def chat_tool_result(request: ToolResultRequest) -> ToolResultResponse:
     """DEPRECATED (TASK-269).  Use ``POST /v1/chat/questions/{id}/answer``.
 
     The blocking pause/resume model is gone: AskUserQuestion no longer holds
@@ -620,7 +620,7 @@ class QuestionTimeoutRequest(BaseModel):
 
 
 @router.post("/v1/chat/questions/{question_id}/timeout", tags=["Agent Backends"])
-async def timeout_question(question_id: str, request: QuestionTimeoutRequest) -> dict:
+def timeout_question(question_id: str, request: QuestionTimeoutRequest) -> dict:
     """CAS the live hold into durable deferral; report the answer if it won."""
     store = get_service()._pending_question_store
     row = store.get(question_id)
@@ -729,7 +729,7 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
     if pq_store is None:
         raise HTTPException(status_code=503, detail="Question store unavailable")
 
-    row = pq_store.get(question_id)
+    row = await asyncio.to_thread(pq_store.get, question_id)
     if row is None:
         raise HTTPException(
             status_code=404, detail=f"No question recorded for id={question_id}",
@@ -787,11 +787,11 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
         # "skipped" (drops it from the awaiting set so it never reappears on
         # reload), clear every tab's picker, and return an empty continuation
         # so the client dispatches no turn.
-        live = row.status == "awaiting_live" and pq_store.dismiss_live(question_id)
+        live = row.status == "awaiting_live" and await asyncio.to_thread(pq_store.dismiss_live, question_id)
         if not live:
-            pq_store.expire_live(question_id)
-            if not pq_store.dismiss_deferred(question_id):
-                current = pq_store.get(question_id)
+            await asyncio.to_thread(pq_store.expire_live, question_id)
+            if not await asyncio.to_thread(pq_store.dismiss_deferred, question_id):
+                current = await asyncio.to_thread(pq_store.get, question_id)
                 if current is not None and current.status == "answered":
                     return QuestionAnswerResponse(
                         ok=True, detail="already_answered", question_id=question_id,
@@ -821,24 +821,24 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
         question_args, request.responses, request.free_text, request.result,
     )
     responses_json = [r.model_dump() for r in (request.responses or [])]
-    live = row.status == "awaiting_live" and pq_store.claim_live_answer(
+    live = row.status == "awaiting_live" and await asyncio.to_thread(pq_store.claim_live_answer,
         question_id, prompt, responses_json or None,
     )
     if live:
         # Persist first; if Redis is unavailable the bridge's timeout
         # arbitration can still read the winning answer from the DB.
         try:
-            claimed_row = pq_store.get(question_id)
+            claimed_row = await asyncio.to_thread(pq_store.get, question_id)
             await _deliver_live(
                 prompt, answers=pq_store.tool_answers(claimed_row) if claimed_row else None,
             )
         except Exception:
             log.exception("Live question delivery failed for %s", question_id)
     else:
-        pq_store.expire_live(question_id)
-        claimed = pq_store.claim_deferred_answer(question_id, prompt, responses_json or None)
+        await asyncio.to_thread(pq_store.expire_live, question_id)
+        claimed = await asyncio.to_thread(pq_store.claim_deferred_answer, question_id, prompt, responses_json or None)
         if not claimed:
-            updated = pq_store.get(question_id)
+            updated = await asyncio.to_thread(pq_store.get, question_id)
             if updated is None:
                 raise HTTPException(status_code=404, detail="Question disappeared during answer")
             if updated.status != "answered":
@@ -890,7 +890,7 @@ class PendingQuestionList(BaseModel):
 
 
 @router.get("/v1/chat/pending-questions", tags=["Agent Backends"])
-async def list_pending_questions(
+def list_pending_questions(
     bot_id: str | None = None,
     user_id: str | None = None,
     limit: int = 50,

@@ -164,7 +164,7 @@ async def _poll_video_job(gen_id: str) -> None:
     store = _get_store()
     storage = _get_storage()
 
-    row = store.get_by_id(gen_id)
+    row = await asyncio.to_thread(store.get_by_id, gen_id)
     if not row:
         logger.error("Poll task: generation %s not found", gen_id)
         return
@@ -173,7 +173,7 @@ async def _poll_video_job(gen_id: str) -> None:
     provider_job_id = row["provider_job_id"]
     if not provider_job_id:
         logger.error("Poll task: no provider_job_id for %s", gen_id)
-        store.update(gen_id, {"status": "failed", "error": "Missing provider job ID"})
+        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": "Missing provider job ID"})
         return
 
     logger.info("Starting poll loop for generation %s (job %s)", gen_id, provider_job_id)
@@ -193,19 +193,19 @@ async def _poll_video_job(gen_id: str) -> None:
                 transient_errors += 1
                 logger.warning("Poll error for %s (%d/%d): %s", gen_id, transient_errors, max_transient_errors, e)
                 if transient_errors >= max_transient_errors:
-                    store.update(gen_id, {"status": "failed", "error": f"Too many poll errors: {e}"})
+                    await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": f"Too many poll errors: {e}"})
                     return
                 continue
 
             # Update progress
-            store.update(gen_id, {
+            await asyncio.to_thread(store.update, gen_id, {
                 "status": result.status,
                 "progress": result.progress,
                 "revised_prompt": result.revised_prompt,
             })
 
             if result.status == "failed":
-                store.update(gen_id, {"error": result.error or "Generation failed"})
+                await asyncio.to_thread(store.update, gen_id, {"error": result.error or "Generation failed"})
                 logger.warning("Generation %s failed: %s", gen_id, result.error)
                 return
 
@@ -213,13 +213,13 @@ async def _poll_video_job(gen_id: str) -> None:
                 break
         else:
             # Exhausted all polls
-            store.update(gen_id, {"status": "failed", "error": f"Generation timed out after {max_polls * 5 // 60} minutes"})
+            await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": f"Generation timed out after {max_polls * 5 // 60} minutes"})
             logger.error("Generation %s timed out", gen_id)
             return
 
         # Download the completed video
         if not result.media_url:
-            store.update(gen_id, {"status": "failed", "error": "No media URL in completed response"})
+            await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": "No media URL in completed response"})
             logger.error("Generation %s completed but no media URL", gen_id)
             return
 
@@ -254,7 +254,7 @@ async def _poll_video_job(gen_id: str) -> None:
             if thumb_path:
                 updates["thumbnail_path"] = thumb_path
 
-        store.update(gen_id, updates)
+        await asyncio.to_thread(store.update, gen_id, updates)
         if row.get("provider") == "local-video" and hasattr(client, "remove_job"):
             try:
                 await client.remove_job(provider_job_id)
@@ -267,7 +267,7 @@ async def _poll_video_job(gen_id: str) -> None:
         raise
     except Exception as e:
         logger.exception("Unexpected error polling generation %s", gen_id)
-        store.update(gen_id, {"status": "failed", "error": str(e)})
+        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(e)})
     finally:
         _poll_tasks.pop(gen_id, None)
 
@@ -279,7 +279,7 @@ async def _store_image_job(gen_id: str, img_data: bytes) -> None:
     try:
         extension, mime_type = _sniff_image_storage(img_data)
         rel_path, _sha256 = await storage.write_async(img_data, "images", extension)
-        store.update(gen_id, {
+        await asyncio.to_thread(store.update, gen_id, {
             "status": "completed",
             "progress": 100,
             "file_path": rel_path,
@@ -291,7 +291,7 @@ async def _store_image_job(gen_id: str, img_data: bytes) -> None:
         logger.info("Image generation %s completed: %s (%d bytes)", gen_id, rel_path, len(img_data))
     except Exception as e:
         logger.exception("Failed to store image for %s", gen_id)
-        store.update(gen_id, {"status": "failed", "error": str(e)})
+        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(e)})
     finally:
         _poll_tasks.pop(gen_id, None)
 
@@ -450,7 +450,7 @@ async def create_generation(request: MediaGenerationRequest):
                 status_code=400,
                 detail="Provide source_image or reference_generation_id, not both",
             )
-        reference = store.get_by_id(request.reference_generation_id)
+        reference = await asyncio.to_thread(store.get_by_id, request.reference_generation_id)
         if not reference:
             raise HTTPException(
                 status_code=404,
@@ -500,7 +500,7 @@ async def create_generation(request: MediaGenerationRequest):
         raise HTTPException(status_code=400, detail=f"{provider} does not support a negative prompt")
 
     gen_id = _gen_id()
-    store.insert({
+    await asyncio.to_thread(store.insert, {
         "id": gen_id,
         "status": "pending",
         "media_type": request.media_type,
@@ -527,7 +527,7 @@ async def create_generation(request: MediaGenerationRequest):
                 resolution=resolution,
                 num_outputs=request.num_outputs,
             )
-            store.update(gen_id, {
+            await asyncio.to_thread(store.update, gen_id, {
                 "status": "processing",
                 "provider_job_id": generated.result.provider_job_id,
                 "progress": 75,
@@ -550,7 +550,7 @@ async def create_generation(request: MediaGenerationRequest):
                    if request.calibration_generation is not None else {}),
                 **({"negative_prompt": negative_prompt} if negative_prompt else {}),
             )
-            store.update(gen_id, {
+            await asyncio.to_thread(store.update, gen_id, {
                 "status": result.status,
                 "provider_job_id": result.provider_job_id,
                 "progress": result.progress,
@@ -561,16 +561,16 @@ async def create_generation(request: MediaGenerationRequest):
                 _poll_tasks[gen_id] = task
     except Exception as exc:
         logger.exception("Failed to submit generation %s", gen_id)
-        store.update(gen_id, {"status": "failed", "error": str(exc)})
+        await asyncio.to_thread(store.update, gen_id, {"status": "failed", "error": str(exc)})
 
-    db_row = store.get_by_id(gen_id)
+    db_row = await asyncio.to_thread(store.get_by_id, gen_id)
     if not db_row:
         raise HTTPException(status_code=500, detail="Failed to retrieve generation after creation")
     return _row_to_response(db_row)
 
 
 @router.get("/v1/media/generations/{gen_id}", response_model=MediaGenerationResponse)
-async def get_generation(gen_id: str):
+def get_generation(gen_id: str):
     """Get the status and result of a media generation."""
     store = _get_store()
     row = store.get_by_id(gen_id)
@@ -580,7 +580,7 @@ async def get_generation(gen_id: str):
 
 
 @router.get("/v1/media/generations", response_model=MediaGenerationListResponse)
-async def list_generations(
+def list_generations(
     media_type: str | None = Query(default=None, description="Filter by media type"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -598,7 +598,7 @@ async def delete_generation(gen_id: str):
     store = _get_store()
     storage = _get_storage()
 
-    row = store.get_by_id(gen_id)
+    row = await asyncio.to_thread(store.get_by_id, gen_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
 
@@ -614,7 +614,7 @@ async def delete_generation(gen_id: str):
         await storage.delete_async(row["thumbnail_path"])
 
     # Delete DB record
-    store.delete(gen_id)
+    await asyncio.to_thread(store.delete, gen_id)
 
     return {"deleted": True, "id": gen_id}
 
@@ -636,7 +636,7 @@ async def stream_content(gen_id: str, request: Request):
     store = _get_store()
     storage = _get_storage()
 
-    row = store.get_by_id(gen_id)
+    row = await asyncio.to_thread(store.get_by_id, gen_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
 
@@ -699,7 +699,7 @@ async def serve_thumbnail(gen_id: str):
     store = _get_store()
     storage = _get_storage()
 
-    row = store.get_by_id(gen_id)
+    row = await asyncio.to_thread(store.get_by_id, gen_id)
     if not row:
         raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
 

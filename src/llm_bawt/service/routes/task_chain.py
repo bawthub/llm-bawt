@@ -58,7 +58,7 @@ def _engine():
 
 
 @router.post("/v1/task-chain/holds", tags=["Tasks"])
-async def create_hold(body: HoldCreate):
+def create_hold(body: HoldCreate):
     """Register (or extend) a runner's hold on a card."""
     task_ref = normalize_task_ref(body.task_id)
     if not task_ref:
@@ -81,7 +81,7 @@ async def create_hold(body: HoldCreate):
 
 
 @router.post("/v1/task-chain/holds/release", tags=["Tasks"])
-async def release_hold(body: HoldRelease):
+def release_hold(body: HoldRelease):
     """Mark a runner's hold finished. Releasing twice, or an unknown hold, is a no-op."""
     with _engine().begin() as conn:
         released = conn.execute(text(
@@ -92,7 +92,7 @@ async def release_hold(body: HoldRelease):
 
 
 @router.post("/v1/task-chain/events", tags=["Tasks"])
-async def fire_event(body: ChainEvent):
+def fire_event(body: ChainEvent):
     """Record a release or restart once; its WAITING cards are woken on the next pass."""
     with _engine().begin() as conn:
         created = conn.execute(text(

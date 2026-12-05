@@ -1,4 +1,5 @@
 """Read-only session viewer and internal bridge restoration receipts (TASK-1117)."""
+import asyncio
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -25,7 +26,8 @@ async def session_details(session_id: str, bot_id: str, user_id: str, offset: in
     metadata = info.session_metadata or {}
     continuity = metadata.get("continuity")
     continuity = continuity if isinstance(continuity, dict) else None
-    page = SessionContinuity(get_storage().engine).resolve(
+    page = await asyncio.to_thread(
+        SessionContinuity(get_storage().engine).resolve,
         continuity or {}, bot_id=bot_id, user_id=user_id, offset=offset, limit=limit,
     )
     return {"session": info, "continuity": continuity, **page}
@@ -45,13 +47,16 @@ async def get_message_session_details(
     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
 ):
     bot, owner = get_effective_bot_id(bot_id), _resolve_user(user)
-    with get_storage().engine.connect() as conn:
-        session_id = conn.execute(text("""
-            SELECT s.id FROM sessions s JOIN messages m ON m.session_id=s.id
-            WHERE m.id=:message AND m.bot_id=:partition AND s.bot_id=:bot
-              AND s.user_id=:user AND s.status <> 'deleted'
-        """), {"message": message_id, "bot": bot, "partition": sanitize_table_name(bot),
-               "user": owner}).scalar()
+    def _session_for_message():
+        with get_storage().engine.connect() as conn:
+            return conn.execute(text("""
+                SELECT s.id FROM sessions s JOIN messages m ON m.session_id=s.id
+                WHERE m.id=:message AND m.bot_id=:partition AND s.bot_id=:bot
+                  AND s.user_id=:user AND s.status <> 'deleted'
+            """), {"message": message_id, "bot": bot, "partition": sanitize_table_name(bot),
+                   "user": owner}).scalar()
+
+    session_id = await asyncio.to_thread(_session_for_message)
     if not session_id:
         raise HTTPException(404, "Session not found for this message")
     return await session_details(session_id, bot, owner, offset, limit)
@@ -63,7 +68,7 @@ class ContinuityReceipt(BaseModel):
 
 
 @router.post("/v1/sessions/{session_id}/continuity-receipt", tags=["Sessions"])
-async def acknowledge_continuity(session_id: str, body: ContinuityReceipt, bot_id: str = Query(...)):
+def acknowledge_continuity(session_id: str, body: ContinuityReceipt, bot_id: str = Query(...)):
     # Internal bridge callback, not exposed by the dedicated public viewer proxy.
     # The digest must match the payload already recorded by the app for this bot/session.
     updated = SessionContinuity(get_storage().engine).acknowledge(

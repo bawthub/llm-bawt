@@ -8,6 +8,7 @@ a one-shot allow and returns a continuation prompt the client dispatches).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -280,7 +281,7 @@ async def reload_policies():
     """
     store = _store()
     try:
-        bundle = store.compile_bundle()
+        bundle = await asyncio.to_thread(store.compile_bundle)
     except (ApprovalStoreUnavailable, SQLAlchemyError) as exc:
         raise HTTPException(status_code=503, detail="Approval policy database unavailable") from exc
     published, subscribers = False, None
@@ -404,9 +405,10 @@ async def _resolve_mcp_request(store, row, *, outcome: str, message: str, resolv
         "respond": REQ_RESPONDED,
     }[outcome]
     already_resolved = row.status != REQ_PENDING
-    updated = store.resolve_request(row.id, status=new_status, resolved_by=resolved_by, message=message,
-                                    continuation_owner="server", resolved_via=resolved_via,
-                                    resolved_turn_id=resolved_turn_id)
+    # Store calls commit synchronously (and fire system_events hooks): keep them off the loop.
+    updated = await asyncio.to_thread(
+        store.resolve_request, row.id, status=new_status, resolved_by=resolved_by, message=message,
+        continuation_owner="server", resolved_via=resolved_via, resolved_turn_id=resolved_turn_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="Request disappeared during resolve")
 
@@ -426,7 +428,8 @@ async def _resolve_mcp_request(store, row, *, outcome: str, message: str, resolv
             }
         else:
             payload = {"status": "denied", "message": "The MCP call was denied."}
-        completed = store.complete_mcp_execution(
+        completed = await asyncio.to_thread(
+            store.complete_mcp_execution,
             row.id,
             result_json=json.dumps(payload, ensure_ascii=False),
             is_error=outcome != "cancel",
@@ -439,9 +442,9 @@ async def _resolve_mcp_request(store, row, *, outcome: str, message: str, resolv
             return _stored_mcp_resolution(row)
         completed = row
     else:
-        claimed = store.claim_mcp_execution(row.id)
+        claimed = await asyncio.to_thread(store.claim_mcp_execution, row.id)
         if claimed is None:
-            current = store.get_request(row.id)
+            current = await asyncio.to_thread(store.get_request, row.id)
             return _stored_mcp_resolution(current or updated)
         try:
             stored_args = _decode_stored_args(claimed)
@@ -470,7 +473,8 @@ async def _resolve_mcp_request(store, row, *, outcome: str, message: str, resolv
             payload = {"status": "failed", "error": str(error)}
             is_error, execution_error = True, str(error)
         # Persistence failures are not tool failures; leave the claim for safe recovery.
-        completed = store.complete_mcp_execution(
+        completed = await asyncio.to_thread(
+            store.complete_mcp_execution,
             row.id, result_json=json.dumps(payload, ensure_ascii=False, default=str),
             is_error=is_error, error=execution_error, claim_token=claimed.execution_claim_token,
         )
@@ -503,25 +507,29 @@ async def resolve_mcp_card(store, row, *, outcome: str, message: str, resolved_b
     # awaiting admission has no outcome yet: record the decision only; the
     # continuation outbox writes the real result (TASK-1220).
     awaiting = bool(result.get("awaiting_admission"))
-    try:
-        cards = ToolCallStore(get_turn_log_store().engine)
-        if awaiting:
-            cards.mark_approval_status(
-                tool_use_id=row.tool_use_id or "",
-                approval_request_id=row.id,
-                approval_status=result["status"],
-            )
-        else:
-            cards.resolve_approval_result(
-                tool_use_id=row.tool_use_id or "",
-                approval_request_id=row.id,
-                approval_status=result["status"],
-                result=result.get("result"),
-                is_error=bool(result.get("result_is_error")),
-            )
-    except Exception:
-        log.debug("Could not reconcile MCP approval tool card %s", row.id, exc_info=True)
-    final = store.get_request(row.id) or row
+
+    def _reconcile_card_and_reread():
+        try:
+            cards = ToolCallStore(get_turn_log_store().engine)
+            if awaiting:
+                cards.mark_approval_status(
+                    tool_use_id=row.tool_use_id or "",
+                    approval_request_id=row.id,
+                    approval_status=result["status"],
+                )
+            else:
+                cards.resolve_approval_result(
+                    tool_use_id=row.tool_use_id or "",
+                    approval_request_id=row.id,
+                    approval_status=result["status"],
+                    result=result.get("result"),
+                    is_error=bool(result.get("result_is_error")),
+                )
+        except Exception:
+            log.debug("Could not reconcile MCP approval tool card %s", row.id, exc_info=True)
+        return store.get_request(row.id) or row
+
+    final = await asyncio.to_thread(_reconcile_card_and_reread)
     await publish_approval_resolved(
         _subscriber(), row.bot_id, row.user_id, row.id, row.turn_id, result["status"],
         tool_use_id=row.tool_use_id,
@@ -567,7 +575,8 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
     bespoke guidance. Idempotent on already-resolved.
     """
     store = _store()
-    row = store.get_request(request_id)
+    # Store calls commit synchronously and fire system_events hooks: run them off the loop.
+    row = await asyncio.to_thread(store.get_request, request_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No approval request id={request_id}")
     # Browser callers bind this scope at the existing trusted identity boundary.
@@ -611,7 +620,8 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         already_resolved = row.status != "pending"
         new_status = {"approve": REQ_APPROVED, "deny": REQ_DENIED,
                       "cancel": REQ_CANCELLED, "respond": REQ_RESPONDED}[outcome]
-        row = store.resolve_request(
+        row = await asyncio.to_thread(
+            store.resolve_request,
             request_id, status=new_status, resolved_by=resolved_by,
             message=message, continuation_owner="none",
         )
@@ -653,7 +663,8 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         )
 
     prompt = continuation_prompt(expected_status, expected_message)
-    row = store.resolve_request(
+    row = await asyncio.to_thread(
+        store.resolve_request,
         request_id, status=new_status, resolved_by=resolved_by, message=message,
         continuation_owner="server" if body.dispatch_continuation else "client",
     )
@@ -664,30 +675,31 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
         # Another resolver won the compare-and-set. Return its actual decision.
         prompt = continuation_prompt(row.status, row.resolution_message)
     try:
-        get_turn_log_store().set_approval_status(
+        await asyncio.to_thread(
+            get_turn_log_store().set_approval_status,
             tool_use_id=request_id, approval_request_id=request_id, approval_status=row.status)
     except Exception:
         log.debug("Could not stamp approval tool card %s", request_id, exc_info=True)
 
     if prompt and row.continuation_owner == "server":
-        row = store.prepare_harness_continuation(request_id)
+        row = await asyncio.to_thread(store.prepare_harness_continuation, request_id)
     elif approved and row.continuation_owner == "client" and row.grant_state != "sent":
         subscriber = _subscriber()
         if subscriber is None:
-            store.set_grant_state(request_id, "failed", "Approval bridge unavailable")
+            await asyncio.to_thread(store.set_grant_state, request_id, "failed", "Approval bridge unavailable")
             raise HTTPException(status_code=503, detail="Approval recorded, but bridge grant unavailable; retry resolution")
-        if store.claim_client_grant(request_id):
+        if await asyncio.to_thread(store.claim_client_grant, request_id):
             try:
                 await subscriber.send_approval_grant(
                     session_key=row.session_key or "main", grant_key=row.grant_key,
                     backend=row.backend, request_id=request_id)
             except Exception as exc:
                 # Redis may have accepted a send whose response was lost. Never blindly re-grant.
-                store.set_grant_state(request_id, "uncertain", str(exc))
+                await asyncio.to_thread(store.set_grant_state, request_id, "uncertain", str(exc))
                 raise HTTPException(status_code=503, detail="Approval grant delivery uncertain; manual reconciliation required") from exc
-            store.set_grant_state(request_id, "sent")
+            await asyncio.to_thread(store.set_grant_state, request_id, "sent")
         else:
-            row = store.get_request(request_id)
+            row = await asyncio.to_thread(store.get_request, request_id)
             if row.grant_state != "sent":
                 raise HTTPException(status_code=503, detail="Approval grant is dispatching or uncertain; do not dispatch continuation")
     await publish_approval_resolved(_subscriber(), bot_id, user_id, request_id, row.turn_id, row.status,

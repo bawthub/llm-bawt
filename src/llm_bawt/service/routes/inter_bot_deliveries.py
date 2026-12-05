@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Literal
 
@@ -195,7 +196,7 @@ def list_deliveries(
 async def retry_delivery(delivery_id: str):
     """Explicitly resend one failed callback through the durable dispatcher."""
     dispatcher = _dispatcher()
-    original = dispatcher.store.get(delivery_id)
+    original = await asyncio.to_thread(dispatcher.store.get, delivery_id)
     if original is None or any(key in original.metadata for key in (
         "prompt_schedule", "ordinary_chat", "maintenance_user_queue",
     )) or original.message_kind == "CONTEXT_MAINTENANCE":
@@ -204,7 +205,7 @@ async def retry_delivery(delivery_id: str):
     if target is None or not accepts_delivery(target):
         raise HTTPException(status_code=409, detail="Target bot cannot accept durable delivery")
     try:
-        retried = retry_failed_delivery(dispatcher.store, delivery_id)
+        retried = await asyncio.to_thread(retry_failed_delivery, dispatcher.store, delivery_id)
     except DeliveryRetryConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (IdentityConflict, InvalidIdentity, AdmissionUnavailable) as exc:
@@ -230,7 +231,6 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     A busy bot takes it as a ``now`` steer; an idle bot starts a turn the gate
     rosters, so a pending restart waits for it.
     """
-    import asyncio
 
     from ..gate_steer_escalation import stamp_send_now
 
@@ -243,12 +243,12 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/cancel", tags=["Inter-Bot Deliveries"])
 async def cancel_delivery(delivery_id: str):
     dispatcher = _dispatcher()
-    before = dispatcher.store.get(delivery_id)
+    before = await asyncio.to_thread(dispatcher.store.get, delivery_id)
     # Prompt receipts belong exclusively to the owner-scoped scheduling API.
     # MCP inter-bot tools call this route too; never pass them to store.cancel.
     if before is None or "prompt_schedule" in (before.metadata or {}):
         raise HTTPException(status_code=404, detail="Delivery not found")
-    record = dispatcher.store.cancel(delivery_id)
+    record = await asyncio.to_thread(dispatcher.store.cancel, delivery_id)
     if record is None or record.status != "CANCELLED":
         raise HTTPException(status_code=409, detail=f"Delivery in state {before.status} cannot be cancelled")
     await dispatcher._emit(record)

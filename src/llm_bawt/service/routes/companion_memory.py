@@ -7,6 +7,7 @@ memory writes.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -76,8 +77,11 @@ def list_moments(bot_id: str = _BOT) -> dict[str, Any]:
 async def patch_moment(moment_id: str, request: Request, bot_id: str = _BOT) -> dict[str, Any]:
     moment_id = _moment_id(moment_id)
     body = await read_body(request, MomentPatch)
-    with _engine().begin() as conn:
-        row = moments.update(conn, bot_id, moment_id, what=body.what, status=body.status)
+    def _update():
+        with _engine().begin() as conn:
+            return moments.update(conn, bot_id, moment_id, what=body.what, status=body.status)
+
+    row = await asyncio.to_thread(_update)
     if row is None:
         raise HTTPException(status_code=404, detail="Moment not found")
     return _json(row)

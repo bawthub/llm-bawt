@@ -588,7 +588,7 @@ async def get_preview(
 
 
 @router.delete("/v1/uploads/{asset_id}", status_code=204)
-async def delete_asset(
+def delete_asset(
     asset_id: str,
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
 ) -> Response:
