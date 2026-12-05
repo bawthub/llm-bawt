@@ -86,3 +86,8 @@ def test_failed_or_unrelated_followup_records_nothing():
     assert qd.record_after_followup(ctx) is False and sink == []
     ctx, sink = _followup(metadata={})
     assert qd.record_after_followup(ctx) is False and sink == []
+
+
+def test_durable_terminal_ok_records_digest():
+    ctx, sink = _followup(status="ok")
+    assert qd.record_after_followup(ctx) is True and sink[0]["id"] == "t1"

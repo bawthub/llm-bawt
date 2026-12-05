@@ -23,6 +23,7 @@ PRIMARY_HARNESS = "codex"
 _MAX_REPLY_CHARS = 4000
 _MAX_USER_CHARS = 2000
 _MAX_DIGESTS = 5
+_SUCCEEDED = ("completed", "ok")
 _RELEASED = ("error", "cancelled", "aborted", "timeout")
 
 
@@ -65,7 +66,9 @@ def record_after_followup(ctx) -> bool:
             return False
         store = ctx.svc._turn_log_store
         row = store.get_turn(ctx.turn_log_id)
-        if getattr(row, "status", None) != "completed":
+        # The durable terminal protocol stores success as "ok"; the legacy
+        # finalizer stores "completed". Both are a finished follow-up.
+        if getattr(row, "status", None) not in _SUCCEEDED:
             return False
         failed = store.get_turn(failed_turn_id)
         digest = build_digest(
