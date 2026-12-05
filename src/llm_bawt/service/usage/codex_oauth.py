@@ -440,7 +440,7 @@ async def proactive_refresh_loop() -> None:
     while True:
         try:
             await asyncio.to_thread(_retry_pending_save)
-            _, bundle = _load()
+            _, bundle = await asyncio.to_thread(_load)
             if bundle and _expires_soon(bundle, buffer_s=_PROACTIVE_BUFFER_S):
                 await asyncio.to_thread(
                     _refresh_serialized, buffer_s=_PROACTIVE_BUFFER_S

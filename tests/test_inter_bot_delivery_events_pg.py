@@ -166,7 +166,7 @@ async def test_periodic_lease_recovery_commit_leaves_loop_responsive(ledger):
     dispatcher._recovery = SimpleNamespace(run_once=after_initial_recovery)
     dispatch_after_commit = []
 
-    def schedule():
+    def schedule(_eligible=None):
         dispatch_after_commit.append(committed.is_set())
         scheduled.set()
         dispatcher._stop_event.set()

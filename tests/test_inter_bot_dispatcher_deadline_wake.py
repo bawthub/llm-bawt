@@ -47,7 +47,10 @@ class _Store:
     def recover_expired(self, *, live_owner=None):
         return []
 
-    def scan(self):
+    def eligible_targets(self):
+        return []
+
+    def scan(self, _eligible=None):
         now = self.clock.now()
         self.scans.append(self.clock.t())
         keep = []

@@ -180,18 +180,18 @@ async def _send_harness_grant(service, store, row, *, claim_token):
     from .routes.approval_policies import _subscriber
     subscriber = _subscriber()
     if subscriber is None:
-        store.set_grant_state(row.id, "failed", "Approval bridge unavailable")
+        await asyncio.to_thread(store.set_grant_state, row.id, "failed", "Approval bridge unavailable")
         raise RuntimeError("Approval bridge unavailable; grant not sent")
-    if not store.claim_client_grant(row.id, continuation_claim_token=claim_token):
+    if not await asyncio.to_thread(store.claim_client_grant, row.id, continuation_claim_token=claim_token):
         raise RuntimeError("Approval grant dispatch uncertain; manual reconciliation required")
     try:
         await subscriber.send_approval_grant(
             session_key=row.session_key or "main", grant_key=row.grant_key,
             backend=row.backend, request_id=row.id)
     except Exception as exc:
-        store.set_grant_state(row.id, "uncertain", str(exc))
+        await asyncio.to_thread(store.set_grant_state, row.id, "uncertain", str(exc))
         raise
-    store.set_grant_state(row.id, "sent")
+    await asyncio.to_thread(store.set_grant_state, row.id, "sent")
     await asyncio.sleep(0.75)
 
 
@@ -264,7 +264,8 @@ async def dispatch_mcp_result_continuation(
 
     async def drive():
         # A committed successful deterministic turn needs only its outbox ack.
-        prior = turn_store.get_turn(identity["inter_bot_turn_id"]) if turn_store is not None else None
+        prior = (await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
+                 if turn_store is not None else None)
         if prior is not None and prior.ended_at is not None:
             if prior.status in ("ok", "completed") and not prior.error_text:
                 return
@@ -365,7 +366,7 @@ async def dispatch_mcp_result_continuation(
                         if isinstance(event, dict) and event.get("error"):
                             raise RuntimeError(str(event["error"]))
         if turn_store is not None:
-            turn = turn_store.get_turn(identity["inter_bot_turn_id"])
+            turn = await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
             if turn is None or turn.ended_at is None:
                 raise RuntimeError("Approval continuation did not finalize")
             if turn.status not in ("ok", "completed") or turn.error_text:
@@ -389,7 +390,7 @@ async def dispatch_mcp_result_continuation(
         )
         # TASK-1357: also offer the result to the running turn. Delivered only
         # once that steer starts (checked on the next pass); else idle as before.
-        request_steer(service, row, prompt)
+        await asyncio.to_thread(request_steer, service, row, prompt)
         delay = _admission_wait_delay(row)
         if delay >= ADMISSION_WAIT_WARN_S:
             log.warning("Approval continuation id=%s still waiting for idle target: %s", row.id, busy)

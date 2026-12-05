@@ -443,7 +443,11 @@ class InterBotDeliveryDispatcher:
                 if self._stop_event.is_set():
                     # stop() may have detached/cancelled workers during recovery.
                     break
-                self._schedule_eligible_targets()
+                # TASK-2819: the eligibility read also fails expired accepted
+                # deliveries (a write); it waits on locks under load, so it
+                # runs in a worker, never on the loop.
+                eligible = await self._off_loop(lambda: list(self.store.eligible_targets()))
+                self._schedule_eligible_targets(eligible)
                 side_pumps = getattr(self, "side_pumps", None)
                 if side_pumps is not None:
                     await side_pumps.run_pass(self._emit)
@@ -472,6 +476,12 @@ class InterBotDeliveryDispatcher:
         await run_in_thread(self.store.recover_expired, live_owner=self.claim_owner)
 
     @staticmethod
+    async def _db(fn, *args, **kwargs):
+        """TASK-2819: every store/registry read or write from the dispatch
+        coroutines runs in a worker; a lock wait must never stall the loop."""
+        return await asyncio.to_thread(fn, *args, **kwargs)
+
+    @staticmethod
     async def _off_loop(fn, *args):
         return await asyncio.to_thread(fn, *args)
 
@@ -491,7 +501,9 @@ class InterBotDeliveryDispatcher:
             return interval
         return next_wait_seconds(due, db_now, time.monotonic() - started, interval)
 
-    def _schedule_eligible_targets(self) -> None:
+    def _schedule_eligible_targets(self, eligible: list[str] | None = None) -> None:
+        """Start a drain task per eligible target. ``eligible`` is read off the
+        loop by run(); the fallback read is for direct (test) callers only."""
         subscriber = getattr(self.service, "_redis_subscriber", None)
         if subscriber is None or not getattr(subscriber, "connected", False):
             # Silent-dead-consumer guard: if the Redis subscriber isn't
@@ -500,7 +512,8 @@ class InterBotDeliveryDispatcher:
             # per gap (throttled) so ops can see it in the same shape as the
             # 2026-08-07 stuck-delivery incident.
             try:
-                eligible = list(self.store.eligible_targets())
+                if eligible is None:
+                    eligible = list(self.store.eligible_targets())
             except Exception:
                 logger.exception(
                     "eligible_targets probe failed while Redis subscriber offline"
@@ -518,7 +531,9 @@ class InterBotDeliveryDispatcher:
         if self._subscriber_gap_logged:
             logger.info("Redis subscriber back online; resuming dispatch sweeps")
             self._subscriber_gap_logged = False
-        for target in self.store.eligible_targets():
+        if eligible is None:
+            eligible = list(self.store.eligible_targets())
+        for target in eligible:
             existing = self._target_tasks.get(target)
             if existing and not existing.done():
                 continue
@@ -539,7 +554,7 @@ class InterBotDeliveryDispatcher:
     async def _drain_target(self, target_bot_id: str) -> bool:
         from ..bots import BotManager
 
-        bot = BotManager(self.service.config).get_bot(target_bot_id)
+        bot = await self._db(BotManager(self.service.config).get_bot, target_bot_id)
         caps = bot_steer_caps(bot)
         if INBOX_NEXT in caps:
             # Existing commit/gate/release wakes reach this async path even
@@ -598,7 +613,7 @@ class InterBotDeliveryDispatcher:
         # settles there; it never falls back to a turn.
         control = DeliveryControlGrant.of(record)
         claim_token = record.claim_token or ""
-        payload = self.store.payload(record.id) or {}
+        payload = await self._db(self.store.payload, record.id) or {}
         message = str((payload.get("messages") or [{}])[-1].get("content") or record.message)
         user_id = resolve_delivery_user(self.service.config, payload.get("user"))
         # TASK-1251: the claimed row names the steer RPC this attempt uses.
@@ -650,22 +665,23 @@ class InterBotDeliveryDispatcher:
                 if delivered:
                     await self._emit(delivered)
             elif control is not None:
-                settled = ControlSteerFailure.settle(
+                settled = await self._db(
+                    ControlSteerFailure.settle,
                     self.store, record, response.detail or "steer_not_persisted",
                 )
                 if settled:
                     await self._emit(settled)
             else:
-                current = self.store.get(record.id) or record
+                current = await self._db(self.store.get, record.id) or record
                 if current.attempt_count >= current.max_attempts:
-                    settled = self.store.fail_claim(
+                    settled = await self._db(self.store.fail_claim,
                         record.id, claim_token,
                         "steered_persistence_failed: accepted by run but not saved; do not resend",
                     )
                 else:
                     # Keep the accepted target and generation: retry persistence,
                     # never replay the accepted message as a new turn.
-                    settled = self.store.requeue(
+                    settled = await self._db(self.store.requeue,
                         record.id, claim_token, response.detail,
                         delay_seconds=min(30.0, float(2 ** max(0, current.attempt_count - 1))),
                     )
@@ -678,24 +694,24 @@ class InterBotDeliveryDispatcher:
             # run ended meanwhile, the usual fallback applies. TASK-2773: a
             # generation this attempt was first to claim goes back unsent, so
             # an auto row checks the turn's card again before steering it.
-            queued = self.store.requeue(
+            queued = await self._db(self.store.requeue,
                 record.id,
                 claim_token,
                 str(refused.detail),
                 delay_seconds=self.TARGET_BUSY_REQUEUE_SECONDS,
                 refund_attempt=True,
-                metadata_merge=unclaim((self.store.get(record.id) or record).metadata),
+                metadata_merge=unclaim((await self._db(self.store.get, record.id) or record).metadata),
             )
             if queued:
                 await self._emit(queued)
         except Exception as exc:
             error = str(getattr(exc, "detail", None) or exc or exc.__class__.__name__)
             if control is not None:
-                settled = ControlSteerFailure.settle(self.store, record, error)
+                settled = await self._db(ControlSteerFailure.settle, self.store, record, error)
                 if settled:
                     await self._emit(settled)
                 return
-            current = self.store.get(record.id) or record
+            current = await self._db(self.store.get, record.id) or record
             accepted = current.transport_accepted_at is not None
             not_ready_count = steer.not_ready_count_for(target_turn_id)
             failure_action = self._steer_failure_action(
@@ -703,7 +719,7 @@ class InterBotDeliveryDispatcher:
                 accepted=accepted,
                 target_open=(
                     not accepted and error in BRIDGE_RUN_NOT_READY
-                    and self._steer_target_open(target_turn_id)
+                    and await self._db(self._steer_target_open, target_turn_id)
                 ),
                 not_ready_count=not_ready_count,
             )
@@ -714,7 +730,7 @@ class InterBotDeliveryDispatcher:
                 # not reach a run, so the next claim steers the same target
                 # under a fresh RPC id; retrying k would only re-read its
                 # cached rejection. Not a delivery attempt.
-                queued = self.store.requeue(
+                queued = await self._db(self.store.requeue,
                     record.id,
                     claim_token,
                     f"steer target not ready: {error} (generation {steer.generation})",
@@ -730,7 +746,7 @@ class InterBotDeliveryDispatcher:
                 # steer whichever run is current (under generation k+1, so the
                 # bridge's cached rejection of k is never replayed) or reserve
                 # one idle fallback turn. The failed probe is not an attempt.
-                queued = self.store.requeue(
+                queued = await self._db(self.store.requeue,
                     record.id,
                     claim_token,
                     error,
@@ -747,7 +763,7 @@ class InterBotDeliveryDispatcher:
                 # delivery attempt budget or prematurely dead-letter the message.
                 # No RPC was published: hand back a generation this attempt
                 # was first to claim (TASK-2773 same-card check on reclaim).
-                queued = self.store.requeue(
+                queued = await self._db(self.store.requeue,
                     record.id,
                     claim_token,
                     error,
@@ -758,7 +774,7 @@ class InterBotDeliveryDispatcher:
                 if queued:
                     await self._emit(queued)
             elif current.attempt_count >= current.max_attempts:
-                failed = self.store.fail_claim(record.id, claim_token, error)
+                failed = await self._db(self.store.fail_claim, record.id, claim_token, error)
                 if failed:
                     await self._emit(failed)
             else:
@@ -766,7 +782,7 @@ class InterBotDeliveryDispatcher:
                 # target turn + steer generation, so the replay reuses the RPC id
                 # the bridge may already have accepted. Replaying repairs message
                 # persistence without issuing a second interrupt or idle turn.
-                queued = self.store.requeue(
+                queued = await self._db(self.store.requeue,
                     record.id,
                     claim_token,
                     error,
@@ -780,9 +796,9 @@ class InterBotDeliveryDispatcher:
 
     async def _dispatch(self, record: DeliveryRecord) -> None:
         claim_token = record.claim_token or ""
-        payload = self.store.payload(record.id)
+        payload = await self._db(self.store.payload, record.id)
         if not payload:
-            failed = self.store.fail_claim(record.id, claim_token, "delivery payload is missing")
+            failed = await self._db(self.store.fail_claim, record.id, claim_token, "delivery payload is missing")
             if failed:
                 await self._emit(failed)
             return
@@ -834,7 +850,7 @@ class InterBotDeliveryDispatcher:
                 pass
             await self._await_turn_finalized(record.turn_id)
             finalize_awaited = True
-            turn = self.service._turn_log_store.get_turn(record.turn_id)
+            turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
             if turn is None or turn.ended_at is None:
                 # TASK-1148: never mask a recorded terminal cause behind the
                 # generic message; say which state the turn row was left in.
@@ -860,7 +876,7 @@ class InterBotDeliveryDispatcher:
             # (SystemGateRefused is a TargetBusy). Nothing reached the
             # transport, so this is no attempt and no acceptance; under a
             # gate the claim then holds the row until release (TASK-1233).
-            queued = self.store.requeue(
+            queued = await self._db(self.store.requeue,
                 record.id, claim_token, str(exc),
                 delay_seconds=self.TARGET_BUSY_REQUEUE_SECONDS,
                 clear_delivery_mode=True, refund_attempt=True,
@@ -871,20 +887,20 @@ class InterBotDeliveryDispatcher:
             error = str(exc) or exc.__class__.__name__
             if not finalize_awaited:
                 await self._await_turn_finalized(record.turn_id)
-            current = self.store.get(record.id) or record
-            turn_status, turn_ended_at = self.store.turn_state(record.id)
-            turn = self.service._turn_log_store.get_turn(record.turn_id)
+            current = await self._db(self.store.get, record.id) or record
+            turn_status, turn_ended_at = await self._db(self.store.turn_state, record.id)
+            turn = await self._db(self.service._turn_log_store.get_turn, record.turn_id)
             turn_error = getattr(turn, "error_text", None) if turn else None
             if turn_status in {"aborted", "cancelled", "cancelling"}:
-                stopped = self.store.cancel_stopped_claim(record.id, claim_token)
+                stopped = await self._db(self.store.cancel_stopped_claim, record.id, claim_token)
                 if stopped:
                     await self._emit(stopped)
                     return
                 if turn_status in {"aborted", "cancelled"}:
                     # TASK-1231B: a turn its bridge host killed while shutting
                     # down gets one restart-retry child, committed with FAILED.
-                    failed, child = fail_claim_with_restart_retry(
-                        self.store, record, claim_token, error,
+                    failed, child = await self._db(
+                        fail_claim_with_restart_retry, self.store, record, claim_token, error,
                     )
                     if failed:
                         await self._emit(failed)
@@ -897,23 +913,26 @@ class InterBotDeliveryDispatcher:
                 "session_policy": current.session_policy, "metadata_json": current.metadata,
                 "payload_json": payload,
             }) and not (turn_ended_at is not None and turn_status in {"ok", "completed"} and not turn_error):
-                with self.store.engine.begin() as conn:
-                    ambiguous = NewSessionRecovery.mark_ambiguous(
-                        conn, delivery_id=record.id, claim_token=claim_token,
-                        reason=f"accepted reset outcome is ambiguous: {error}",
-                    )
+                def mark_ambiguous():
+                    with self.store.engine.begin() as conn:
+                        return NewSessionRecovery.mark_ambiguous(
+                            conn, delivery_id=record.id, claim_token=claim_token,
+                            reason=f"accepted reset outcome is ambiguous: {error}",
+                        )
+
+                ambiguous = await self._db(mark_ambiguous)
                 if ambiguous:
                     await self._emit(ambiguous)
                 return
             if self._is_context_overflow(error):
                 from ..bots import BotManager
 
-                bot = BotManager(self.service.config).get_bot(record.target_bot_id)
+                bot = await self._db(BotManager(self.service.config).get_bot, record.target_bot_id)
                 backend = (
                     (getattr(bot, "agent_backend", None) or getattr(bot, "harness", None))
                     if bot else None
                 )
-                recovered = self.store.recover_context_overflow(
+                recovered = await self._db(self.store.recover_context_overflow,
                     record.id,
                     claim_token,
                     backend=backend,
@@ -927,7 +946,7 @@ class InterBotDeliveryDispatcher:
                     if current.overflow_recovery_count >= 1
                     else "context overflow cannot be replayed safely after output or tool side effects"
                 )
-                failed = self.store.fail_claim(record.id, claim_token, reason)
+                failed = await self._db(self.store.fail_claim, record.id, claim_token, reason)
                 if failed:
                     await self._emit(failed)
                 return
@@ -964,12 +983,12 @@ class InterBotDeliveryDispatcher:
                 or turn_ended_at is not None
                 or not (turn_status in (None, "reserved") or deterministic_agent_run)
             ):
-                failed = self.store.fail_claim(record.id, claim_token, error)
+                failed = await self._db(self.store.fail_claim, record.id, claim_token, error)
                 if failed:
                     await self._emit(failed)
             else:
                 delay = min(60.0, float(2 ** max(0, current.attempt_count - 1)))
-                queued = self.store.requeue(
+                queued = await self._db(self.store.requeue,
                     record.id, claim_token, error, delay_seconds=delay
                 )
                 if queued:
@@ -994,7 +1013,7 @@ class InterBotDeliveryDispatcher:
                 logger.exception("bot-policy reset receipt verification failed: %s", record.id)
                 receipt = None
             if receipt is not None:
-                await self._emit(self.store.get(record.id) or record)
+                await self._emit((await self._db(self.store.get, record.id)) or record)
                 return
             ambiguous = await asyncio.to_thread(
                 NewSessionRecovery.fail_missing_policy_receipt,
@@ -1002,7 +1021,7 @@ class InterBotDeliveryDispatcher:
                 "reset follow-up finished without exact provider binding and persisted receipt",
             )
             if ambiguous is None:
-                current = self.store.get(record.id)
+                current = (await self._db(self.store.get, record.id))
                 if current is None or not current.metadata.get("new_session_receipt"):
                     raise RuntimeError(f"bot-policy reset receipt could not be settled: {record.id}")
                 ambiguous = current
@@ -1024,7 +1043,7 @@ class InterBotDeliveryDispatcher:
                 logger.exception("typed reset receipt verification failed: %s", record.id)
                 receipt = None
             if receipt is not None:
-                await self._emit(self.store.get(record.id) or record)
+                await self._emit((await self._db(self.store.get, record.id)) or record)
                 return
         elif (not isinstance(record.metadata.get("new_session_intent"), dict)
               or record.metadata["new_session_intent"].get("origin") not in {"chat_command", "scheduler"}):
@@ -1037,7 +1056,7 @@ class InterBotDeliveryDispatcher:
         if ambiguous is None:
             # A concurrent receipt may have won the row lock; otherwise a DB
             # outage leaves this state unresolved for the next recovery sweep.
-            current = self.store.get(record.id)
+            current = (await self._db(self.store.get, record.id))
             if current is None or not current.metadata.get("new_session_receipt"):
                 raise RuntimeError(f"typed reset receipt could not be settled: {record.id}")
             ambiguous = current

@@ -149,7 +149,7 @@ async def test_stop_waits_for_lease_recovery_before_unlocking(monkeypatch, held_
     dispatcher.store.recover_expired = recover
     dispatcher.store.release_dispatcher_lock = lambda _conn: unlocks.append(finished.is_set())
     dispatcher._recovery = SimpleNamespace(run_once=run_once, stop=stop_check)
-    dispatcher._schedule_eligible_targets = lambda: schedules.append(True)
+    dispatcher._schedule_eligible_targets = lambda _eligible=None: schedules.append(True)
     dispatcher._task = asyncio.create_task(dispatcher.run())
     stopping = None
     try:
@@ -184,7 +184,7 @@ async def test_talk_outbound_wait_never_blocks_agent_delivery_sweep():
         dispatcher.service, dispatcher.store, talk_replies=SimpleNamespace(drain=blocked_reply),
     )
     sweeps = []
-    dispatcher._schedule_eligible_targets = lambda: sweeps.append(True)
+    dispatcher._schedule_eligible_targets = lambda _eligible=None: sweeps.append(True)
     loop_task = asyncio.create_task(dispatcher.run())
     try:
         await asyncio.wait_for(entered.wait(), timeout=1.0)
