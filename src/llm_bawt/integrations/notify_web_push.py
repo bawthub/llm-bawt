@@ -23,6 +23,9 @@ from llm_bawt.integrations.notify_bell import bell_http, bell_link
 logger = logging.getLogger(__name__)
 
 SEND_PATH = "/internal/web-push/send"
+# BawtHub sends to all devices in parallel with a 10 s per-device limit;
+# wait longer than that so a confirmed delivery isn't reported as unknown.
+SEND_TIMEOUT = httpx.Timeout(5.0, read=15.0)
 
 
 def web_push_body(payload: dict, *, message: str, bot_id: str, urgency: str, url: str | None,
@@ -46,9 +49,9 @@ async def send_web_push(body: dict, http: httpx.AsyncClient | None = None) -> st
     try:
         if http is None:
             async with bell_http() as client:
-                response = await client.post(SEND_PATH, json=body)
+                response = await client.post(SEND_PATH, json=body, timeout=SEND_TIMEOUT)
         else:
-            response = await http.post(SEND_PATH, json=body)
+            response = await http.post(SEND_PATH, json=body, timeout=SEND_TIMEOUT)
     except (httpx.ConnectError, httpx.ConnectTimeout) as error:
         logger.warning("web push unreachable: %s", type(error).__name__)
         return "webpush_error:unreachable"

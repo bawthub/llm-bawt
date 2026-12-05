@@ -262,11 +262,16 @@ class Notifier:
         payload = build_payload(message, title=title, urgency=urgency, bot_id=bot_id, url=url,
                                 sender=sender)
         from llm_bawt.integrations.notify_web_push import web_push_body
-        results = {"web_push": await self.web_push(web_push_body(
-            payload, message=message, bot_id=bot_id, urgency=urgency, url=url, user_id=user_id))}
-        for service in settings.services:
-            results[service] = ha_problem or await send_to_service(
-                self.http, credentials, service, payload)
+        # Both channels go out together: a slow phone never delays Home Assistant.
+        async def ha(service: str) -> str:
+            return ha_problem or await send_to_service(self.http, credentials, service, payload)
+
+        services = list(settings.services)
+        outcomes = await asyncio.gather(
+            self.web_push(web_push_body(payload, message=message, bot_id=bot_id, urgency=urgency,
+                                        url=url, user_id=user_id)),
+            *(ha(service) for service in services))
+        results = {"web_push": outcomes[0], **dict(zip(services, outcomes[1:]))}
         attempted = {k: v for k, v in results.items() if v not in ABSENT}
         if not attempted:
             # No enabled device and no connected HA: nothing went out, so the
