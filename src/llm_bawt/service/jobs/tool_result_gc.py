@@ -35,6 +35,8 @@ Result payload
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import bindparam, text
@@ -48,7 +50,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_RETENTION_DAYS = 14
 
 #: Blob deletes per committed pointer-clear batch.
-BLOB_DELETE_BATCH = 500
+BLOB_DELETE_BATCH = 50
+
+#: Pause between blob batches. An unpaced 80k-blob backlog saturated the disks
+#: Postgres and Grafana share and caused statement/lock timeouts (TASK-2815);
+#: pacing keeps the sweep to a fraction of the disk while it drains a backlog.
+BLOB_BATCH_PAUSE_SECONDS = 2.0
 
 
 def _distinct_keys(conn, *, older_than: bool, retention_days: int) -> set[str]:
@@ -72,6 +79,7 @@ def run_tool_result_gc(
     retention_days: int = DEFAULT_RETENTION_DAYS,
     dry_run: bool = False,
     blob_backend=None,
+    pause: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Execute one tool-result GC sweep. Returns the counts payload.
 
@@ -88,6 +96,8 @@ def run_tool_result_gc(
         Optional pre-built backend; defaults to the shared tool-results backend.
         ``None`` (no object store) skips blob deletion but still prunes legacy
         Postgres rows.
+    pause:
+        Sleep between blob batches (injectable for tests).
     """
     from llm_bawt.utils.db import get_shared_engine
 
@@ -151,6 +161,8 @@ def run_tool_result_gc(
     ).bindparams(bindparam("keys", expanding=True))
     if backend is not None:
         for start in range(0, len(to_delete), BLOB_DELETE_BATCH):
+            if start:
+                pause(BLOB_BATCH_PAUSE_SECONDS)
             deleted: list[str] = []
             for key in to_delete[start : start + BLOB_DELETE_BATCH]:
                 try:

@@ -96,6 +96,21 @@ def test_blob_and_legacy_pruning_count_record_once(gc_db):
     assert state(gc_db, old) == (False, None, "preview stays", False)
 
 
+def test_blob_deletes_pause_between_batches(gc_db):
+    from llm_bawt.service.jobs import tool_result_gc as gc
+
+    count = gc.BLOB_DELETE_BATCH * 2 + 1
+    for i in range(count):
+        add_record(gc_db, blob=f"key-{i:04d}", payload=False)
+    deleted, pauses = [], []
+    result = run_tool_result_gc(
+        None, blob_backend=SimpleNamespace(delete=deleted.append), pause=pauses.append
+    )
+    assert result["blobs_deleted"] == result["records_cleared"] == len(deleted) == count
+    # Three batches: a pause before each batch after the first, none after the last.
+    assert pauses == [gc.BLOB_BATCH_PAUSE_SECONDS] * 2
+
+
 def test_dry_run_preserves_legacy_payload_and_availability(gc_db):
     old = add_record(gc_db)
     result = run_tool_result_gc(None, dry_run=True)
