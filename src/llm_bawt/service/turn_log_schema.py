@@ -125,6 +125,9 @@ class TurnLog(SQLModel, table=True):
     # the UI renders a first-class QuestionMessage off this instead of holding
     # the turn open.  Other terminal reasons: "error", "tool_limit", "aborted".
     end_reason: str | None = Field(default=None, sa_column=Column(String(32), nullable=True))
+    # TASK-2836: structured terminal error code from the bridge ERROR event
+    # (e.g. "usage_exhausted"); NULL when none was reported.
+    error_code: str | None = Field(default=None, sa_column=Column(String(64), nullable=True))
     # tool_use_id of the AskUserQuestion this turn ended on (FK-ish into
     # chat_pending_questions.tool_use_id).  Only set when end_reason="question".
     question_id: str | None = Field(default=None, index=True, max_length=128)
@@ -268,6 +271,9 @@ def bootstrap_turn_log_schema(conn) -> None:
         # TASK-269 turn-lifecycle / continuation columns.
         conn.execute(sa_text(
             "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS end_reason VARCHAR(32)"
+        ))
+        conn.execute(sa_text(
+            "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS error_code VARCHAR(64)"
         ))
         conn.execute(sa_text(
             "ALTER TABLE turn_logs ADD COLUMN IF NOT EXISTS question_id VARCHAR(128)"

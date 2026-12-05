@@ -429,6 +429,23 @@ class TurnLogStore:
             session_id=session_id, claim=admission_claim, record_resumption=record_resumption,
         )
 
+    def set_error_code(self, turn_id: str, error_code: str) -> bool:
+        """Record the bridge's structured terminal error code (TASK-2836).
+
+        Written beside, not through, the terminal writers: protocol rows
+        freeze their terminal, and the code is evidence, not turn state.
+        """
+        if self.engine is None or not error_code:
+            return False
+        with Session(self.engine) as session:
+            row = session.get(TurnLog, turn_id)
+            if row is None:
+                return False
+            row.error_code = str(error_code)[:64]
+            session.add(row)
+            session.commit()
+            return True
+
     def bind_agent_bridge(self, *, turn_id: str, backend: str, session_key: str, request_id: str,
                           steer_caps: str | None = None, follower_lease=None) -> None:
         """Bind before publication, refusing a turn finalized by another owner.

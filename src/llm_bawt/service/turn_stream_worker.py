@@ -534,6 +534,14 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 # Protocol rows reject the generic writer. Carry the actual
                 # failure into the frozen terminal instead of losing it there.
                 ctx.terminal_error_text = error_text
+                # TASK-2836: keep the bridge's structured code as evidence.
+                code = getattr(e, "error_code", None)
+                if isinstance(code, str) and code:
+                    ctx.terminal_error_code = code
+                    try:
+                        self._turn_log_store.set_error_code(turn_log_id, code)
+                    except Exception:
+                        log.warning("error_code record failed for %s", turn_log_id)
                 self._update_turn_log(
                     turn_id=turn_log_id,
                     status="error",

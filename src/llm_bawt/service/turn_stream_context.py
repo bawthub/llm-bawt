@@ -89,6 +89,7 @@ class TurnStreamContext:
     terminal_follower: Any = None
     terminal_history_session_id: str | None = None
     terminal_error_text: str | None = None
+    terminal_error_code: str | None = None  # TASK-2836
     # Preserve worker text/control/tool order through asynchronous Redis writes.
     publish_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     stream_text_offset: int = 0

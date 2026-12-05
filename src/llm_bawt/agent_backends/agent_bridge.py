@@ -140,6 +140,16 @@ class AgentToolCall:
             self.display_name = _friendly_tool_name(self.name, self.arguments)
 
 
+class AgentTurnError(RuntimeError):
+    """A bridge ERROR terminal, carrying its structured code (TASK-2836)."""
+
+    def __init__(self, message: str, *, error_code: str | None = None,
+                 provider: str | None = None) -> None:
+        super().__init__(message)
+        self.error_code = error_code if isinstance(error_code, str) and error_code else None
+        self.provider = provider if isinstance(provider, str) and provider else None
+
+
 @dataclass
 class AgentResult:
     """Full structured result from an agent-bridge run."""
@@ -933,8 +943,11 @@ class AgentBridgeBackend(AgentBackend):
                                 # Do not abort the run subscription immediately.
                                 # Drain through run_done so any already-completed
                                 # tool/file events queued before the error persist.
-                                pending_error = RuntimeError(
-                                    f"{self.name} error: {event.text}"
+                                raw = event.raw if isinstance(event.raw, dict) else {}
+                                pending_error = AgentTurnError(
+                                    f"{self.name} error: {event.text}",
+                                    error_code=raw.get("error_code"),
+                                    provider=raw.get("provider"),
                                 )
                     except TimeoutError:
                         # Never cancel a run this process is handing to its
