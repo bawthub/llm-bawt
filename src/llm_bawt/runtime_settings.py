@@ -148,10 +148,13 @@ class ProfileRuntime:
     bot_type: str | None
     agent_backend: str | None
     endpoint_id: int | None = None
+    #: The quota-fallback route (TASK-2836); the route gate checks it too.
+    secondary_endpoint_id: int | None = None
 
     @classmethod
     def of(cls, row: BotProfile) -> "ProfileRuntime":
-        return cls(row.bot_type, row.agent_backend, row.endpoint_id)
+        return cls(row.bot_type, row.agent_backend, row.endpoint_id,
+                   getattr(row, "secondary_endpoint_id", None))
 
     def backend(self) -> tuple[str | None, str | None]:
         """The runtime alone, ``(bot_type, agent_backend)``."""

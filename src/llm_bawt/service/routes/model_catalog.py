@@ -611,6 +611,13 @@ def delete_endpoint(endpoint_id: int):
         ).scalar()
         if bot:
             raise HTTPException(status_code=409, detail=f"Endpoint is used by bot '{bot}'")
+        # TASK-2836: the column has no FK; a deleted quota-fallback route is
+        # cleared, so it never blocks the bot's next profile save.
+        conn.execute(
+            text("UPDATE bot_profiles SET secondary_endpoint_id = NULL"
+                 " WHERE secondary_endpoint_id = :id"),
+            {"id": endpoint_id},
+        )
         row = conn.execute(
             text("DELETE FROM model_endpoints WHERE id = :id RETURNING id"),
             {"id": endpoint_id},

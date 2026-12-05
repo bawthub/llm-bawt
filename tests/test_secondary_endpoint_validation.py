@@ -89,3 +89,34 @@ def test_patch_harness_change_keeps_an_explicit_secondary():
         _existing("claude-code"),
         BotProfilePatchRequest(harness="codex", endpoint_id=20, secondary_endpoint_id=11))
     assert payload["secondary_endpoint_id"] == 11
+
+
+def test_json_true_is_not_endpoint_one():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        BotProfilePatchRequest.model_validate({"secondary_endpoint_id": True})
+    assert BotProfilePatchRequest.model_validate({"secondary_endpoint_id": 11}).secondary_endpoint_id == 11
+
+
+def test_route_gate_checks_a_changed_secondary_credential():
+    from llm_bawt.runtime_settings import ProfileRuntime
+    from llm_bawt.service import profile_route_gate as gate
+
+    class _Conn:
+        def execute(self, _sql, params):
+            key = {10: "anthropic-oauth", 11: "anthropic-api"}[params["endpoint_id"]]
+            return SimpleNamespace(first=lambda: SimpleNamespace(key=key, auth_mechanism="api-key"))
+
+    g = gate.ProfileRouteGate({"anthropic-oauth": {"connected": True}, "anthropic-api": None})
+    gate_verdicts = {"anthropic-oauth": True, "anthropic-api": False}
+    orig = gate.route_eligibility
+    gate.route_eligibility = lambda key, *_: {"eligible": gate_verdicts[key], "reason": key}
+    try:
+        row = SimpleNamespace(endpoint_id=10, secondary_endpoint_id=11)
+        with pytest.raises(gate.RouteIneligible):
+            g.check(_Conn(), ProfileRuntime("agent", "codex", 10, None), row)
+        # An unchanged secondary is never rechecked, like the primary.
+        g.check(_Conn(), ProfileRuntime("agent", "codex", 10, 11), row)
+    finally:
+        gate.route_eligibility = orig

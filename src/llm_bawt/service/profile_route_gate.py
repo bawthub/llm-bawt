@@ -38,6 +38,9 @@ _ENDPOINT_PATH_SQL = text(
 )
 
 
+_ROUTE_FIELDS = ("endpoint_id", "secondary_endpoint_id")
+
+
 class RouteIneligible(Exception):
     """The save would newly assign a route the bot can't run; nothing was written."""
 
@@ -66,21 +69,29 @@ class ProfileRouteGate:
         A staged endpoint other than the payload's is the row's own (the
         payload didn't set one), which is unchanged and never checked.
         """
-        endpoint_id = payload.get("endpoint_id")
-        if not isinstance(endpoint_id, int):
+        ids = [payload.get(field) for field in _ROUTE_FIELDS]
+        ids = [i for i in ids if isinstance(i, int) and not isinstance(i, bool)]
+        if not ids:
             return cls({})
         with engine.connect() as conn:
-            path = conn.execute(_ENDPOINT_PATH_SQL, {"endpoint_id": endpoint_id}).first()
-        if path is None:
+            keys = [path.key for i in ids
+                    if (path := conn.execute(_ENDPOINT_PATH_SQL, {"endpoint_id": i}).first())]
+        if not keys:
             return cls({})
-        return cls(access_path_connections(config, [path.key]))
+        return cls(access_path_connections(config, keys))
 
     def check(self, conn: Any, previous: ProfileRuntime | None, row: BotProfile) -> None:
-        endpoint_id = row.endpoint_id
-        if endpoint_id is None:
-            return
-        if previous is not None and previous.endpoint_id == endpoint_id:
-            return
+        # The quota-fallback secondary (TASK-2836) is a route the bot runs on
+        # too, so it gets the same credential check as the primary.
+        for field in _ROUTE_FIELDS:
+            endpoint_id = getattr(row, field, None)
+            if endpoint_id is None:
+                continue
+            if previous is not None and getattr(previous, field, None) == endpoint_id:
+                continue
+            self._check_endpoint(conn, endpoint_id)
+
+    def _check_endpoint(self, conn: Any, endpoint_id: int) -> None:
         path = conn.execute(_ENDPOINT_PATH_SQL, {"endpoint_id": endpoint_id}).first()
         if path is None:
             raise RouteIneligible(f"Model endpoint {endpoint_id} no longer exists.")

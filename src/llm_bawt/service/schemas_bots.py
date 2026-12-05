@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 BotKind = Literal["chat", "agent"]
 
@@ -48,7 +48,8 @@ class BotInfo(BaseModel):
     bot_type: BotKind = "chat"
     harness: str | None = None
     endpoint_id: int | None = None
-    secondary_endpoint_id: int | None = None
+    # Strict: JSON true must not coerce to endpoint 1 (TASK-2836).
+    secondary_endpoint_id: StrictInt | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] = Field(default_factory=dict)
     settings: dict[str, Any] = Field(default_factory=dict)
@@ -105,7 +106,8 @@ class BotProfileResponse(BaseModel):
     bot_type: BotKind = "chat"
     harness: str | None = None
     endpoint_id: int | None = None
-    secondary_endpoint_id: int | None = None
+    # Strict: JSON true must not coerce to endpoint 1 (TASK-2836).
+    secondary_endpoint_id: StrictInt | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None
@@ -138,7 +140,8 @@ class BotProfileUpsertRequest(BaseModel):
     bot_type: BotKind | None = None
     harness: str | None = None
     endpoint_id: int | None = None
-    secondary_endpoint_id: int | None = None
+    # Strict: JSON true must not coerce to endpoint 1 (TASK-2836).
+    secondary_endpoint_id: StrictInt | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None
@@ -169,7 +172,8 @@ class BotProfilePatchRequest(BaseModel):
     bot_type: BotKind | None = None
     harness: str | None = None
     endpoint_id: int | None = None
-    secondary_endpoint_id: int | None = None
+    # Strict: JSON true must not coerce to endpoint 1 (TASK-2836).
+    secondary_endpoint_id: StrictInt | None = None
     agent_backend: str | None = None
     agent_backend_config: dict[str, Any] | None = None
     house: str | None = None

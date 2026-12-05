@@ -396,6 +396,14 @@ async def _persist_bot_profile(
         raise HTTPException(status_code=409, detail=f"Bot '{slug}' already exists")
 
     requested_model = payload.get("default_model") if create_only else None
+    if previous is not None and "secondary_endpoint_id" not in payload:
+        # TASK-2836: an omitted secondary is retained by the store, so validate
+        # the value that will actually be saved; a harness-family change drops
+        # it instead, like PATCH, so it can't leave an invalid fallback behind.
+        stored = getattr(previous, "secondary_endpoint_id", None)
+        family_changed = ("harness" in payload and _harness_family(payload.get("harness"))
+                          != _harness_family(getattr(previous, "harness", None)))
+        payload["secondary_endpoint_id"] = None if family_changed else stored
     _validate_profile_payload(payload)
     await _refuse_unrunnable_backend(service, payload, previous)
     if requested_model is not None and payload.get("default_model") != requested_model:
