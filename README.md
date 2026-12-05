@@ -213,4 +213,4 @@ The important design choice is that the thread does not live in the client. Bawt
 
 ## License
 
-Elastic License 2.0 — see [LICENSE](LICENSE).
+PolyForm Noncommercial 1.0.0 (personal, non-commercial use only) — see [LICENSE](LICENSE).
