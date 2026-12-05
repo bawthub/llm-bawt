@@ -34,7 +34,7 @@ _AUTH_CODES = frozenset({"authentication_error", "permission_error", "invalid_ap
 _OVERLOAD_CODES = frozenset({"overloaded_error", "api_error", "server_error"})
 
 _CLAUDE_LIMIT_RE = re.compile(
-    r"^\s*(?:(?:API Error|HTTP):?\s*429:?\s*)?you(?:'|’)ve hit your (?:weekly|session|5-hour|daily|usage) limit\b",
+    r"^\s*(?:(?:API Error|HTTP):?\s*429:?\s*)?you(?:'|’)ve hit your (?:weekly|session|5-hour|daily|usage|(?:opus|sonnet|haiku|fable)(?: [\w.-]+)?) limit\b",
     re.IGNORECASE,
 )
 

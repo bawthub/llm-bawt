@@ -57,3 +57,23 @@ def test_payload_shapes():
     assert not classify_payload({"error": {"type": "overloaded_error"}}, status=529)
     assert not classify_payload(None, status=429)
     assert not classify_payload({"error": "codex app-server unknown is not the supported 0.163.0"})
+
+
+def test_native_model_specific_limit_is_quota():
+    from llm_bawt.usage_exhaustion import classify
+    assert classify(status=429, message="You've hit your Opus limit · resets 7pm", native_claude_result=True)
+    assert not classify(status=429, message="You've hit your Opus limit", native_claude_result=False)
+
+
+def test_statusless_sse_quota_error_is_q():
+    import pytest
+    pytest.importorskip("fastapi")
+    import openai
+    import httpx
+    from claude_code_bridge.proxy.retry import FailureBucket, classify_initial_exception
+    req = httpx.Request("POST", "https://example.invalid")
+    for body in ({"code": "insufficient_quota"}, {"type": "insufficient_quota"}):
+        exc = openai.APIError("quota", req, body=body)
+        assert classify_initial_exception(exc) is FailureBucket.Q_USAGE_EXHAUSTED
+    exc = openai.APIError("blip", req, body=None)
+    assert classify_initial_exception(exc) is FailureBucket.A_TRANSIENT_NETWORK

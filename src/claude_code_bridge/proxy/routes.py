@@ -166,6 +166,20 @@ class _ExhaustedRequests:
 _EXHAUSTED = _ExhaustedRequests()
 
 
+def _exhausted_key(request_id: str | None, fingerprint: str | None) -> str | None:
+    """Memo key: one model call (turn request id plus call fingerprint).
+
+    Without both parts a call cannot be told apart from others on the same
+    turn, so it is never memoised.
+    """
+    if not request_id or not fingerprint:
+        return None
+    return f"{request_id}:{fingerprint}"
+
+
+_REPLAY_MESSAGE = "Usage limit reached (already reported for this request)"
+
+
 def _usage_exhausted_response(message: str) -> JSONResponse:
     """Final quota 429: marked, and the CLI is told not to retry it."""
     if PROXY_MARKER not in message:
@@ -235,7 +249,14 @@ async def _proxy_iter(
             # for the same body is still sampling. Wait for it, keeping this
             # connection alive, then admit normally; never sample twice.
             waited = 0.0
+            memo_key = _exhausted_key(context.request_id, fingerprint)
             while lease is None:
+                # TASK-2836: recheck on every pass, so a resend that waited on
+                # the original attempt gets its committed quota error too.
+                if memo_key is not None and _EXHAUSTED.contains(memo_key):
+                    logger.info("proxy_usage_exhausted_replay request_id=%s", context.request_id)
+                    yield final_error_frame("rate_limit_error", _REPLAY_MESSAGE, usage_exhausted=True)
+                    return
                 # Check before every acquisition: a stop can tombstone the
                 # request while this resend waits, then release the original
                 # lease. Nothing awaits between this check and acquire().
@@ -300,8 +321,9 @@ async def _proxy_iter(
                 event_lines = frame.splitlines()
                 if b"event: error" in event_lines:
                     saw_error = True
-                    if PROXY_MARKER.encode() in frame:
-                        _EXHAUSTED.add(context.request_id)
+                    key = _exhausted_key(context.request_id, fingerprint)
+                    if key is not None and PROXY_MARKER.encode() in frame:
+                        _EXHAUSTED.add(key)
                 if b"event: message_stop" in event_lines:
                     saw_message_stop = True
                 # Stop loops before the guard can release a held tool suffix.
@@ -387,6 +409,9 @@ async def _proxy_iter(
             lease.clear_auth_failure()
         status_code = 429
         OBSERVABILITY.record_error(provider, status_code)
+        key = _exhausted_key(context.request_id, fingerprint)
+        if key is not None:
+            _EXHAUSTED.add(key)
         logger.warning("proxy_usage_exhausted request_id=%s provider=%s", context.request_id, provider)
         context.report_status({"state": "failed", "provider": provider})
         yield final_error_frame("rate_limit_error", str(e), usage_exhausted=True)
@@ -689,12 +714,6 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
         logger.info("proxy_request_rejected_cancelled request_id=%s", context.request_id)
         raise anthropic_error(499, "Request cancelled", error_type="api_error")
 
-    # TASK-2836: the CLI's resend of a request whose quota error already went
-    # out (mid-stream SSE) gets the same final 429 without another upstream call.
-    if bridge_request_id and _EXHAUSTED.contains(context.request_id):
-        logger.info("proxy_usage_exhausted_replay request_id=%s", context.request_id)
-        return _usage_exhausted_response("Usage limit reached (already reported for this request)")
-
     logger.debug(
         "proxy_stream_start request_id=%s provider=%s bot=%s session_hash=%s "
         "upstream_model=%s messages=%d tools=%d",
@@ -721,6 +740,14 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
         budgets.fingerprint(body_for_adapter, provider, upstream_model)
         if bridge_request_id and budgets is not None else None
     )
+
+    # TASK-2836: the CLI's resend of this exact call, after its quota error
+    # already went out, gets the same final 429 without another upstream call.
+    # _proxy_iter rechecks after any in-flight wait.
+    memo_key = _exhausted_key(context.request_id, fingerprint)
+    if memo_key is not None and _EXHAUSTED.contains(memo_key):
+        logger.info("proxy_usage_exhausted_replay request_id=%s", context.request_id)
+        return _usage_exhausted_response(_REPLAY_MESSAGE)
 
     if not stream_requested:
         source = _proxy_iter(

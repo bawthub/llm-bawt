@@ -96,3 +96,41 @@ def test_expired_registry_entry_is_gone():
     reg = routes._ExhaustedRequests(ttl_s=-1)
     reg.add("req-1")
     assert not reg.contains("req-1")
+
+
+def test_quota_memo_is_per_call_and_covers_passthrough():
+    import asyncio
+    from claude_code_bridge.proxy import routes
+    from claude_code_bridge.proxy.errors import UpstreamUsageExhausted
+    from claude_code_bridge.proxy.request_context import ProxyRequestContext
+
+    class _Adapter:
+        calls = 0
+
+        def account_hash(self):
+            return "acct"
+
+        async def call(self, body, model, context):
+            type(self).calls += 1
+            raise UpstreamUsageExhausted("insufficient_quota")
+            yield b""  # pragma: no cover
+
+    class _NoAcquire:
+        def acquire(self, *a, **k):
+            raise AssertionError("a memoised call must not be admitted")
+
+    async def run(fp, budgets=None):
+        ctx = ProxyRequestContext(request_id="turn-1", provider="zai")
+        return b"".join([c async for c in routes._proxy_iter(
+            _Adapter(), {"messages": []}, "m", provider="zai", context=ctx,
+            budgets=budgets, fingerprint=fp)])
+
+    routes._EXHAUSTED._seen.clear()
+    first = asyncio.run(run("fp-a"))
+    assert routes.PROXY_MARKER.encode() in first and _Adapter.calls == 1
+    # The identical call replays the marked error without sampling.
+    replay = asyncio.run(run("fp-a", budgets=_NoAcquire()))
+    assert routes.PROXY_MARKER.encode() in replay and _Adapter.calls == 1
+    # A different call on the same turn is not refused by the memo.
+    assert not routes._EXHAUSTED.contains(routes._exhausted_key("turn-1", "fp-b"))
+    assert routes._exhausted_key("turn-1", None) is None

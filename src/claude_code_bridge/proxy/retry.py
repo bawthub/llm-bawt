@@ -504,7 +504,9 @@ def classify_initial_exception(exc: BaseException) -> FailureBucket:
         return FailureBucket.C_PERMANENT
 
     # Q (TASK-2836): a structured quota code is exhaustion, never a rate limit.
-    if status is not None and status not in (401, 403) and _usage_exhausted(
+    # A status-less openai.APIError from an SSE ``error`` event counts too when
+    # its body carries a structured quota code; ordinary 429s are unaffected.
+    if (status is not None or module == "openai") and status not in (401, 403) and _usage_exhausted(
         getattr(exc, "body", None), status
     ):
         return FailureBucket.Q_USAGE_EXHAUSTED
