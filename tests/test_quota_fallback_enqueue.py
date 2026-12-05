@@ -30,15 +30,27 @@ class _Dispatcher:
         self.woken.append(record.target_bot_id)
 
 
-def _ctx(code="usage_exhausted", status="error", harness="codex"):
+import json  # noqa: E402
+
+_EXIT = {"backend": "codex", "request_id": "r1", "source": "a", "exited": True}
+
+
+def _row(status="error", exit_record=_EXIT, request_id="r1", backend="codex"):
+    rj = json.dumps({"execution_exit": exit_record}) if exit_record is not None else None
+    return SimpleNamespace(status=status, request_json=rj, agent_request_id=request_id,
+                           agent_backend=backend)
+
+
+def _ctx(code="usage_exhausted", status="error", harness="codex", row=None, tools=None):
     disp = _Dispatcher()
-    turns = SimpleNamespace(get_turn=lambda _id: SimpleNamespace(status=status))
+    row = row or _row(status)
+    turns = SimpleNamespace(get_turn=lambda _id: row)
     svc = SimpleNamespace(_inter_bot_dispatcher=disp, _turn_log_store=turns)
     return SimpleNamespace(
         svc=svc, llm_bawt=SimpleNamespace(bot=SimpleNamespace(harness=harness)), bot_id="b1", user_id="u1", turn_log_id="t1", terminal_error_code=code,
         user_prompt="do the thing",
-        tool_call_details_holder=[{"name": "Bash", "arguments": "ls", "result": "ok"},
-                                  {"name": "Edit", "arguments": "x"}],
+        tool_call_details_holder=tools if tools is not None else [
+            {"name": "Bash", "arguments": "ls", "result": "ok"}],
     ), disp
 
 
@@ -57,8 +69,29 @@ def test_enqueues_once_with_idempotency_key(bot):
     assert {c["idempotency_key"] for c in calls} == {"fallback:t1"}
     msg = calls[0]["message"]
     assert "do the thing" in msg and "Bash(ls): completed" in msg
-    assert "Edit(x): outcome unknown" in msg
     assert calls[0]["metadata"][qf.METADATA_KEY] == "t1"
+
+
+@pytest.mark.parametrize("row", [
+    _row(exit_record=None),
+    _row(exit_record={}),
+    _row(exit_record={**_EXIT, "exited": False}),
+    _row(exit_record={**_EXIT, "request_id": "other"}),
+    _row(exit_record={**_EXIT, "backend": "claude-code"}),
+    _row(exit_record={**_EXIT, "source": "guess"}),
+    _row(request_id=None),
+])
+def test_refuses_without_exact_exit_proof(bot, row):
+    ctx, disp = _ctx(row=row)
+    assert qf.enqueue_after_failed_turn(ctx, cancelled=False) is None
+    assert disp.store.calls == []
+
+
+def test_refuses_when_a_tool_lacks_a_result(bot):
+    ctx, disp = _ctx(tools=[{"name": "Bash", "arguments": "ls", "result": "ok"},
+                            {"name": "Edit", "arguments": "x"}])
+    assert qf.enqueue_after_failed_turn(ctx, cancelled=False) is None
+    assert disp.store.calls == []
 
 
 @pytest.mark.parametrize("kw", [

@@ -6,7 +6,10 @@ system follow-up delivery to the same bot, keyed ``fallback:<failed_turn_id>``
 so a replayed finalizer can never submit a second one. The executor runs that
 follow-up on the bot's Claude secondary in an isolated fallback session.
 
-Never enqueued for a cancelled or stopped turn, a turn without the structured
+Never enqueued without positive ``execution_exit`` proof for the turn's exact
+bound request and backend, nor when any started tool call lacks a result
+(its effect is unknown, so a retry could repeat a write). Never enqueued for
+a cancelled or stopped turn, a turn without the structured
 ``usage_exhausted`` code, or a bot without a secondary endpoint.
 """
 from __future__ import annotations
@@ -59,6 +62,30 @@ def build_prompt(*, user_prompt: str, tool_details: Any) -> str:
     return "\n\n".join(parts)
 
 
+def _has_unknown_tool(details: Any) -> bool:
+    """Any started tool call without a recorded result: its effect is unknown."""
+    for item in list(details or []):
+        if not isinstance(item, dict):
+            return True
+        if item.get("result") is None and item.get("output") is None:
+            return True
+    return False
+
+
+def exit_proven(row: Any) -> tuple[bool, str]:
+    """Positive exit for the exact bound request and backend (turn_gates' fenced rule).
+
+    A missing, mismatched or unconfirmed ``execution_exit`` stamp is no proof:
+    the turn then gets the ordinary failure notice, never a follow-up.
+    """
+    from .turn_gates import EXECUTION_EXIT_KEY, execution_exit_drains
+    from .turn_termination import turn_payload
+
+    record = turn_payload(getattr(row, "request_json", None)).get(EXECUTION_EXIT_KEY)
+    return execution_exit_drains(record, request_id=getattr(row, "agent_request_id", None),
+                                 backend=getattr(row, "agent_backend", None))
+
+
 def should_enqueue(*, error_code: str | None, cancelled: bool, status: str | None,
                    secondary_endpoint_id: Any, harness: str | None) -> bool:
     # Claude primaries flip inside the bridge (path B); a usage error that
@@ -90,6 +117,14 @@ def enqueue_after_failed_turn(ctx, *, cancelled: bool) -> Any:
                               # claude-code, so its failure never re-enqueues.
                               harness=getattr(getattr(getattr(ctx, "llm_bawt", None), "bot", None),
                                               "harness", None)):
+            return None
+        proven, why = exit_proven(row)
+        if not proven:
+            log.info("Quota fallback for %s refused: no exit proof (%s)", ctx.turn_log_id, why)
+            return None
+        if _has_unknown_tool(ctx.tool_call_details_holder):
+            log.info("Quota fallback for %s refused: a tool call has no recorded result",
+                     ctx.turn_log_id)
             return None
         dispatcher = getattr(svc, "_inter_bot_dispatcher", None)
         if dispatcher is None or getattr(dispatcher.store, "engine", None) is None:
