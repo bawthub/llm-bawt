@@ -79,7 +79,7 @@ def test_live_lineup_filters_private_and_follows_edits(rig, live_readers, monkey
     prior = json.loads(target.read_bytes())
     assert [(p["slug"], p["icon"], p["color"], p["role"], p["summary"]) for p in prior["presets"]] == [
         ("later-private", "", None, "Assistant", "General-purpose assistant."),
-        ("visible-bot", "🧪", "#123456", "Fixture role", "Fixture reviewer."),
+        ("visible-bot", "🧪", "#123456", "Fixture role", "Reviews fixture changes."),
     ]
     for marker in ("hidden", "Private note", "example_grant", "inactive", "explicit"):
         assert marker not in target.read_text()
