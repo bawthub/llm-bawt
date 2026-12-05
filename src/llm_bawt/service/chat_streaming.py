@@ -524,7 +524,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         if terminal_scope.follower is not None:
             from .turn_terminal_sessions import bind_terminal_session
 
-            session_id = bind_terminal_session(
+            # TASK-2814: resolves and commits the session binding in the DB.
+            session_id = await asyncio.to_thread(
+                bind_terminal_session,
                 terminal_scope.follower, llm_bawt, bot_id=bot_id, user_id=user_id,
                 resolved_session_id=session_id or getattr(request, "session_id", None),
                 is_agent=is_agent_backend,

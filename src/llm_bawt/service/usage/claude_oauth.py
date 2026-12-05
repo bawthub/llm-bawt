@@ -513,7 +513,8 @@ async def proactive_refresh_loop() -> None:
     while True:
         try:
             await asyncio.to_thread(_retry_pending_save)
-            _, bundle = _load()
+            # TASK-2814: _load reads the DB (and can wait on a pool checkout).
+            _, bundle = await asyncio.to_thread(_load)
             if bundle and _expired(bundle.get("expiresAt"), buffer_ms=_PROACTIVE_BUFFER_MS):
                 await asyncio.to_thread(
                     _refresh_serialized, buffer_ms=_PROACTIVE_BUFFER_MS

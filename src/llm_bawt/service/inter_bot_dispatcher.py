@@ -630,7 +630,7 @@ class InterBotDeliveryDispatcher:
                 **({"send_now_delivery_id": record.id} if (record.metadata or {}).get("send_now") else {}),
             )
             if response.ok:
-                self.store.mark_transport_accepted(record.id, claim_token)
+                await asyncio.to_thread(self.store.mark_transport_accepted, record.id, claim_token)
             if response.ok and response.persisted and control is None:
                 # TASK-2480: accepted is not delivered. The row waits STEERING
                 # (claim released) until the command's own ``started``.
@@ -640,7 +640,8 @@ class InterBotDeliveryDispatcher:
                 if parked:
                     await self._emit(parked)
             elif response.ok and response.persisted:
-                delivered = self.store.mark_delivered(
+                delivered = await asyncio.to_thread(
+                    self.store.mark_delivered,
                     record.id,
                     claim_token,
                     response_model=None,
@@ -812,7 +813,8 @@ class InterBotDeliveryDispatcher:
             payload.pop(INSPECTION_QUEUE_FIELD, None)
             request = ChatCompletionRequest.model_validate(payload)
             request._internal_inter_bot_delivery_ids = batch_delivery_ids
-            if not self.store.mark_transport_accepted(record.id, claim_token):
+            # TASK-2814: store writes run off the event loop.
+            if not await asyncio.to_thread(self.store.mark_transport_accepted, record.id, claim_token):
                 return
             started = False
             async for _chunk in self.service.chat_completion_stream(request):
@@ -843,7 +845,8 @@ class InterBotDeliveryDispatcher:
                     or f"streamed durable turn ended with status={turn.status}"
                 )
             content = turn.response_text or ""
-            delivered = self.store.mark_delivered(
+            delivered = await asyncio.to_thread(
+                self.store.mark_delivered,
                 record.id,
                 claim_token,
                 response_model=turn.model,
@@ -942,7 +945,8 @@ class InterBotDeliveryDispatcher:
                 and turn_status in {"ok", "completed"}
                 and not turn_error
             ):
-                delivered = self.store.mark_delivered(
+                delivered = await asyncio.to_thread(
+                    self.store.mark_delivered,
                     record.id,
                     claim_token,
                     response_model=None,
