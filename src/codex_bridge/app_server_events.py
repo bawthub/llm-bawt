@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
-from llm_bawt.usage_exhaustion import USAGE_EXHAUSTED, classify
+from agent_bridge.usage_exhaustion import USAGE_EXHAUSTED, classify
 
 logger = logging.getLogger(__name__)
 

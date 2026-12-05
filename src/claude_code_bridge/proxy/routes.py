@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .adapters import lookup
 from .errors import UpstreamUsageExhausted, anthropic_error, auth_failed_error, final_error_frame
-from llm_bawt.usage_exhaustion import PROXY_MARKER
+from agent_bridge.usage_exhaustion import PROXY_MARKER
 from .retry import (
     BrokerAuthorizationError, CallInFlightError, ReplayRefusedError, RetryAdmissionError,
     RetryBudgetRegistry,

@@ -44,8 +44,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable
 
-from llm_bawt.usage_exhaustion import classify as classify_usage
-from llm_bawt.usage_exhaustion import classify_payload as classify_usage_payload
+from agent_bridge.usage_exhaustion import classify as classify_usage
+from agent_bridge.usage_exhaustion import classify_payload as classify_usage_payload
 
 if TYPE_CHECKING:
     from .stream import TranslatorState

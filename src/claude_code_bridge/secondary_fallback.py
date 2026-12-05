@@ -22,7 +22,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from llm_bawt.usage_exhaustion import PROXY_MARKER, classify
+from agent_bridge.usage_exhaustion import PROXY_MARKER, classify
 
 from ._bridge_helpers import _session_transcript_path
 

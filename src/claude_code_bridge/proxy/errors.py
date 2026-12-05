@@ -15,7 +15,7 @@ from fastapi import HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse
 
-from llm_bawt.usage_exhaustion import PROXY_MARKER, classify_payload
+from agent_bridge.usage_exhaustion import PROXY_MARKER, classify_payload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
