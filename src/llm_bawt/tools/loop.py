@@ -10,6 +10,7 @@ Handles the iterative process of:
 
 import json
 import logging
+import uuid
 from typing import TYPE_CHECKING
 
 from .executor import ToolExecutor
@@ -153,7 +154,10 @@ class ToolLoop:
             logger.info("🔧 Using native tool calling")
 
         has_executed_tools = False  # Track if we've already run tools
-        
+        # Text-format call ids must be unique across turns too: the UI keys tool
+        # rows by them, and a bare react_1 matched an earlier turn's row (TASK-2818).
+        run_token = uuid.uuid4().hex[:12]
+
         for iteration in range(1, self.max_iterations + 1):
             # Only log iteration if we're past the first one (indicates tool use)
             if iteration > 1:
@@ -266,7 +270,7 @@ class ToolLoop:
             # Text formats carry no provider call id; give each call one that
             # is unique within this turn so its BawtHub MCP call can be signed.
             tool_messages, tool_results = self._execute_tools(
-                tool_calls, effective_handler, text_call_prefix=f"react_{iteration}")
+                tool_calls, effective_handler, text_call_prefix=f"react_{run_token}_{iteration}")
             has_executed_tools = True  # Mark that we've executed tools
             
             # Track tool interactions for history/context

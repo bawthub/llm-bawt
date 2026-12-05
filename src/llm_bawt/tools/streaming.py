@@ -5,6 +5,7 @@ Uses format handlers with stop sequences to properly detect tool calls.
 """
 
 import logging
+import uuid
 from typing import TYPE_CHECKING, Iterator, Callable
 
 from .executor import ToolExecutor
@@ -196,6 +197,8 @@ def stream_with_tools(
     )
     current_messages = messages.copy()
     has_executed_tools = False  # Track if we've executed tools
+    # Unique across turns: the UI keys tool rows by this id (TASK-2818).
+    run_token = uuid.uuid4().hex[:12]
 
     for iteration in range(1, max_iterations + 1):
         if iteration > 1:
@@ -279,7 +282,7 @@ def stream_with_tools(
         arguments = tc.arguments if isinstance(tc.arguments, dict) else {"raw": tc.arguments}
         # ReAct text has no provider call id; this one is unique within the
         # turn and is what the BawtHub MCP call is signed with.
-        call_id = getattr(tc, "tool_call_id", None) or f"react_{iteration}"
+        call_id = getattr(tc, "tool_call_id", None) or f"react_{run_token}_{iteration}"
         tool_call = ToolCall(name=tc.name, arguments=tc.arguments, raw_text=tc.raw_text or "",
                              tool_use_id=call_id)
         if emit_tool_events:

@@ -1,6 +1,8 @@
 """Regular bots: BawtHub MCP tools with deferred discovery (TASK-2599, TASK-2807)."""
 from __future__ import annotations
 
+import re
+
 import asyncio
 import json
 from types import SimpleNamespace
@@ -496,7 +498,7 @@ def test_react_tool_loop_signs_mcp_calls_with_a_turn_bound_id(monkeypatch):
         "Final Answer: done"))
     assert "done" in loop.run([Message(role="user", content="hi")], llm)
     assert executed == [("dogs", None, "fixture-bot", "fixture-owner")]
-    assert sent[0][MCP_CALL_CONTEXT_KEY]["tool_use_id"] == "react_1_0"
+    assert re.fullmatch(r"react_[0-9a-f]{12}_1_0", sent[0][MCP_CALL_CONTEXT_KEY]["tool_use_id"])
 
 
 def test_native_tool_loop_forwards_the_provider_call_id(monkeypatch):
@@ -529,7 +531,7 @@ def test_streamed_react_signs_mcp_calls(monkeypatch):
         user_id="fixture-owner", bot_id="fixture-bot", tool_format="react",
         bawthub_mcp=client_mcp, turn_capability=capability))
     assert executed == [("fish", None, "fixture-bot", "fixture-owner")]
-    assert sent[0][MCP_CALL_CONTEXT_KEY]["tool_use_id"] == "react_1"
+    assert re.fullmatch(r"react_[0-9a-f]{12}_1", sent[0][MCP_CALL_CONTEXT_KEY]["tool_use_id"])
     assert "All done." in "".join(chunk for chunk in out if isinstance(chunk, str))
 
 
