@@ -963,8 +963,12 @@ class InterBotDeliveryDispatcher:
             # turn) and for deterministic agent runs, where Redis request-id
             # dedupe reattaches rather than launching a second SDK turn. Local
             # backends are capability-gated out of durable mode.
+            # TASK-2817: an in-process chat turn carries the same request-id
+            # prefix but nothing deduplicates on it, so it is never reattachable.
+            from ..bot_types import is_native_turn
             deterministic_agent_run = (
-                isinstance(payload.get("inter_bot_bridge_request_id"), str)
+                not is_native_turn(current.metadata)
+                and isinstance(payload.get("inter_bot_bridge_request_id"), str)
                 and payload["inter_bot_bridge_request_id"].startswith("req_delivery_")
             )
             if (

@@ -143,8 +143,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # instances. Ordinary turns retain their existing cached resolver.
         from .stream_execution_selection import select_stream_execution
         try:
-            model_alias, model_warnings, prompt_instance, prompt_record = (
-                select_stream_execution(self, request, bot_id, local_mode)
+            # Catalog/registry reads and instance builds stay off the event loop.
+            model_alias, model_warnings, prompt_instance, prompt_record = await asyncio.to_thread(
+                select_stream_execution, self, request, bot_id, local_mode,
             )
         except Exception as e:
             log.api_error(ctx, str(e), 400)

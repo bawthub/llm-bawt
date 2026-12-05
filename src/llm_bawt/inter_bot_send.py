@@ -25,7 +25,7 @@ from .agent_context import (
     preventive_session_policy,
     validate_session_policy,
 )
-from .bot_types import accepts_delivery, durable_agent_backend
+from .bot_types import NATIVE_TURN, accepts_delivery, durable_agent_backend
 from .bots import BotManager
 from .inter_bot_delivery import CANCELLED, submission_result
 from .inter_bot_delivery_user import resolve_delivery_user
@@ -71,7 +71,7 @@ def admission_refusals(target: str) -> tuple[str, str]:
 
 SERVER_OWNED_METADATA_KEYS = (
     "new_session_intent", "batch_id", "batch", "control", "prompt_schedule",
-    "_failure_origin", "_failure_notice", "_content_approval_id",
+    "_failure_origin", "_failure_notice", "_content_approval_id", NATIVE_TURN,
 )
 
 
@@ -440,6 +440,8 @@ class DeliverySender:
         durable_capable = bool(target_bot and durable_agent_backend(target_bot))
         # Chat bots take deliveries as an ordinary chat turn (TASK-2817).
         deliverable = bool(target_bot and accepts_delivery(target_bot))
+        if deliverable and not durable_capable:
+            metadata[NATIVE_TURN] = True
         # A service dispatch: fail typed before admission rather than leaving a
         # FAILED row that also burns the caller's pinned UUID.
         service_dispatch = bool(privileged) or body.user_message_id is not None

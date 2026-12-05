@@ -329,11 +329,17 @@ class InstanceManagerMixin:
                 self._memory_clients[cache_key] = None
             return self._memory_clients[cache_key]
 
-    def _get_llm_bawt(self, model_alias: str, bot_id: str, user_id: str, local_mode: bool = False):
-        """Run the serialized cached lookup from a synchronous worker."""
+    def _get_llm_bawt(self, model_alias: str, bot_id: str, user_id: str, local_mode: bool = False,
+                      *, pinned: bool = False):
+        """Run the serialized cached lookup from a synchronous worker.
+
+        ``pinned`` uses exactly ``model_alias`` and leaves the user's pending
+        switch and session model override untouched (scheduled chat turns).
+        """
         with self._chat_instance_lock:
             try:
-                return self._resolve_chat_instance(model_alias, bot_id, user_id, local_mode)
+                return self._resolve_chat_instance(model_alias, bot_id, user_id, local_mode,
+                                                   pinned=pinned)
             finally:
                 with self._bg_client_lock:
                     self._chat_build_key = None
@@ -368,7 +374,8 @@ class InstanceManagerMixin:
             return model_alias
         return endpoint.ref
 
-    def _resolve_chat_instance(self, model_alias: str, bot_id: str, user_id: str, local_mode: bool):
+    def _resolve_chat_instance(self, model_alias: str, bot_id: str, user_id: str, local_mode: bool,
+                               pinned: bool = False):
         """Get or create an LLMBawt instance with caching.
 
         This method enforces single-model loading through the ModelLifecycleManager.
@@ -384,13 +391,16 @@ class InstanceManagerMixin:
         # Session key for model overrides (per bot+user)
         session_key = (bot_id, user_id)
 
-        # Check for pending model switch (from switch_model tool)
-        pending = self._model_lifecycle.clear_pending_switch(owner=session_key)
-        with self._bg_client_lock:
-            if pending:
-                self._session_model_overrides[session_key] = pending
-            override = self._session_model_overrides.get(session_key)
-            model_alias = override or model_alias
+        # Check for pending model switch (from switch_model tool). A pinned
+        # request neither consumes nor follows the user's switch (TASK-2817).
+        pending = override = None
+        if not pinned:
+            pending = self._model_lifecycle.clear_pending_switch(owner=session_key)
+            with self._bg_client_lock:
+                if pending:
+                    self._session_model_overrides[session_key] = pending
+                override = self._session_model_overrides.get(session_key)
+                model_alias = override or model_alias
         # A bare model key can name several endpoints (one per harness). Pin it
         # to this bot's endpoint before it becomes a cache key or the
         # process-wide primary, which other bots' requests resolve without a

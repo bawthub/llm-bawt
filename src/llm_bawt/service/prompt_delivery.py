@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from ..bot_types import NATIVE_TURN
 from ..inter_bot_delivery import DeliveryRecord
 from ..inter_bot_delivery_ledger import DeliveryTransitionEvents, scheduler_sender_id
 from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
@@ -181,7 +182,7 @@ class PromptDeliveryWorker:
                         # The audience user; a bot-created run's author is the bot.
                         "owner_user_id": snapshot["owner_user_id"],
                         **({"execution": CHAT_EXECUTION} if chat else {}),
-                    }},
+                    }, **({NATIVE_TURN: True} if chat else {})},
                     producer="schedule", connection=session.connection(),
                     # schedule_held above already waited out any live gate; hold
                     # keeps this enqueue from re-asking the same question.

@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
 
+from .bot_types import is_native_turn
 from .inter_bot_delivery_claim import QUEUED
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
@@ -77,21 +78,21 @@ class DeliveryLeaseRecovery:
         return list(released)
 
     @staticmethod
-    def _settle_stopped_turn(conn: Connection, turn_id: str) -> bool:
-        """Settle a stopped delivery's open turn in the caller's transaction."""
+    def _settle_stopped_turn(conn: Connection, turn_id: str, *, audit_key: str = "user_stop") -> bool:
+        """Settle a stopped (or unreplayable) delivery's open turn in the caller's transaction."""
         from sqlmodel import Session, select
 
         from .service.turn_logs import TurnLog
         from .service.turn_termination import settle_open_turn
         from .service.turn_terminal_reservations import interrupt_protocol_reservation
 
-        if interrupt_protocol_reservation(conn, turn_id, audit_key="user_stop",
+        if interrupt_protocol_reservation(conn, turn_id, audit_key=audit_key,
                                           audit={"cause": "delivery_stopped"}):
             return True
         with Session(bind=conn) as session:
             row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
             return bool(row is not None and settle_open_turn(
-                session, row, audit_key="user_stop", now=datetime.now(timezone.utc), audit={
+                session, row, audit_key=audit_key, now=datetime.now(timezone.utc), audit={
                     "bridge_state": "lease_expired", "confirmed": False, "by": "recover_expired",
                 },
             ))
@@ -151,6 +152,7 @@ class DeliveryLeaseRecovery:
                     continue
                 is_turn = row.get("delivery_mode") != "steer"
                 expired = False
+                native_interrupted = False
                 accepted = row.get("transport_accepted_at") is not None
                 if (is_turn and row.get("turn_protocol_state") not in (None, "reserved")
                         and row.get("turn_ended_at") is None):
@@ -227,6 +229,14 @@ class DeliveryLeaseRecovery:
                 ):
                     expired = True
                     assignments = "status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, last_error=:error"
+                elif (is_turn and is_native_turn(row.get("metadata_json"))
+                      and row.get("turn_status") not in (None, "reserved")):
+                    # TASK-2817: an in-process chat turn has no bridge dedupe to
+                    # reattach to. Once it may have run (and fired tools such as
+                    # notify_user) it is settled, never replayed.
+                    native_interrupted = True
+                    assignments = ("status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, "
+                                   "next_retry_at=NULL, last_error='native chat turn interrupted; not replayed'")
                 elif int(row["attempt_count"] or 0) < int(row["max_attempts"] or 0):
                     assignments = "status='QUEUED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, available_at=now(), next_retry_at=now(), last_error='delivery lease expired; retrying same logical message'"
                 else:
@@ -239,6 +249,9 @@ class DeliveryLeaseRecovery:
                 if is_turn and not user_stopped and row.get("turn_ended_at") is not None:
                     updated = _stamp_start_terminal(conn, updated) or updated
                 DeliveryTransitionEvents.stage(conn, updated, reason_code=reason_code if user_stopped else "lease_recovery")
+                if native_interrupted and DeliveryLeaseRecovery._settle_stopped_turn(
+                        conn, row["turn_id"], audit_key="recovery"):
+                    settled_turn_ids.append(row["turn_id"])
                 if user_stopped:
                     # TASK-1232 P4: a user Stop ends the turn too. Settling only
                     # the delivery leaves an open turn blocking later messages.

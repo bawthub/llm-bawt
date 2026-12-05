@@ -1014,6 +1014,7 @@ def test_chat_bot_schedule_runs_in_the_active_chat_without_an_automation_thread(
     assert payload["model"] == CHAT_REF
     assert payload["augment_memory"] is True
     assert record.metadata["prompt_schedule"]["execution"] == "chat"
+    assert record.metadata["native_turn"] is True  # never replayed once started
     assert occurrence(rig, run).session_id is None
     assert session_count(rig) == 1  # only the personal thread; no automation row
     with rig.engine.begin() as conn:
@@ -1052,12 +1053,16 @@ def test_chat_schedule_stream_selection_uses_the_ordinary_instance_with_its_boun
     request = ChatCompletionRequest(**{k: v for k, v in payload.items()
                                        if k not in {"prefer_steer", "inter_bot_delivery_id"}},
                                     inter_bot_delivery_id=record.id)
-    resolved = []
+    resolved, built = [], []
     rig.service._resolve_request_model = lambda model, bot, local: (resolved.append(model) or (model, []))
+    instance_sentinel = object()
+    rig.service._get_llm_bawt = lambda *args, **kwargs: (built.append((args, kwargs)) or instance_sentinel)
     model, warnings, instance, prompt_record = select_stream_execution(
         rig.service, request, BOT, local_mode=False)
-    assert (model, warnings, instance, prompt_record) == (CHAT_REF, [], None, None)
+    assert (model, warnings, instance, prompt_record) == (CHAT_REF, [], instance_sentinel, None)
     assert resolved == [CHAT_REF]
+    # The ordinary cached instance, pinned past the user's model override.
+    assert built == [((CHAT_REF, BOT, OWNER, False), {"pinned": True})]
     # A request that tries to pick a thread is not the immutable outbox.
     with pytest.raises(ValueError):
         select_stream_execution(rig.service, request.model_copy(update={"session_id": "personal"}),

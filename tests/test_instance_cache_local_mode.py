@@ -331,3 +331,20 @@ class TestFailedMemoryInitEviction:
         assert result2 is not broken
         assert result2 is recovered
         assert result2.memory is not None
+
+
+def test_pinned_lookup_neither_follows_nor_consumes_the_users_model_override() -> None:
+    """TASK-2817: a scheduled chat turn runs its bound model; the user's own
+    pending switch and session override stay intact for their next turn."""
+    svc = _make_service()
+    svc._session_model_overrides[("byte", "operator")] = "other-model"
+    bound = _fake_instance(local_mode=False)
+    users = _fake_instance(local_mode=False)
+    svc._llm_bawt_cache[("test-model", "byte", "operator", False)] = bound
+    svc._llm_bawt_cache[("other-model", "byte", "operator", False)] = users
+    svc._model_lifecycle.current_model = None
+
+    assert svc._get_llm_bawt("test-model", "byte", "operator", local_mode=False, pinned=True) is bound
+    svc._model_lifecycle.clear_pending_switch.assert_not_called()
+    assert svc._session_model_overrides[("byte", "operator")] == "other-model"
+    assert svc._get_llm_bawt("test-model", "byte", "operator", local_mode=False) is users

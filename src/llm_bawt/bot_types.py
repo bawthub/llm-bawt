@@ -34,6 +34,22 @@ def accepts_delivery(bot: Any) -> bool:
     return bool(durable_agent_backend(bot)) or is_chat_bot(bot)
 
 
+# Delivery metadata marking a turn the app runs in-process (a chat bot). Such a
+# run has no bridge request-id dedupe to reattach to, so once it may have
+# started it is never replayed (TASK-2817).
+NATIVE_TURN = "native_turn"
+
+
+def is_native_turn(metadata: Any) -> bool:
+    if isinstance(metadata, str):
+        import json
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return False
+    return isinstance(metadata, dict) and metadata.get(NATIVE_TURN) is True
+
+
 def agent_backend_for_model_def(model_def: dict[str, Any] | None) -> str | None:
     """Map a model-catalog definition to the agent backend it belongs to.
 

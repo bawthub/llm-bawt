@@ -773,6 +773,43 @@ def test_restart_recovery_reuses_same_delivery_turn_and_message_ids(delivery_sto
     assert payload["assistant_message_id"] == original_payload["assistant_message_id"]
 
 
+def _native_claim(store, sender, target, message, turn_status):
+    """A chat-bot (in-process) delivery whose app died mid-claim, terminal protocol off."""
+    original, _ = store.enqueue(
+        sender_bot_id=sender, target_bot_id=target, message=message,
+        payload={"messages": [{"role": "user", "content": message}],
+                 "bot_id": target, "stream": False},
+        metadata={"native_turn": True},
+    )
+    claimed = store.claim_next(target, claim_owner="old-owner", steer_capable=False, lease_seconds=60)
+    assert claimed and claimed.id == original.id
+    with store.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status=:s WHERE id=:turn_id"),
+                     {"s": turn_status, "turn_id": original.turn_id})
+    _expire_lease(store, original.id)
+    return original
+
+
+def test_started_native_chat_turn_is_settled_not_replayed_on_lease_recovery(delivery_store):
+    """TASK-2817: nothing dedupes a re-run of an in-process chat turn, so a run
+    that may have fired tools (notify_user) is failed and its turn closed."""
+    store, sender, target = delivery_store
+    original = _native_claim(store, sender, target, "native run, then the app died", "streaming")
+    recovered = [row for row in store.recover_expired() if row.id == original.id]
+    assert recovered and recovered[0].status == "FAILED"
+    assert "not replayed" in recovered[0].last_error
+    turn = TurnLogStore(store.config).get_turn(original.turn_id)
+    assert turn.ended_at is not None and turn.status == "aborted"
+    assert store.claim_next(target, claim_owner="new-owner", steer_capable=False) is None
+
+
+def test_unstarted_native_chat_turn_still_retries_on_lease_recovery(delivery_store):
+    store, sender, target = delivery_store
+    original = _native_claim(store, sender, target, "native, never started", "reserved")
+    recovered = [row for row in store.recover_expired() if row.id == original.id]
+    assert recovered and recovered[0].status == QUEUED
+
+
 def test_restart_recovery_does_not_deliver_ok_row_with_error_text(delivery_store):
     store, sender, target = delivery_store
     original, _ = _enqueue(store, sender, target, "partial failure")

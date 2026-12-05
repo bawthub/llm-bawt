@@ -21,7 +21,12 @@ def select_stream_execution(service, request, bot_id: str, local_mode: bool):
             model, warnings = service._resolve_request_model(request.model, bot_id, local_mode)
             if warnings:
                 raise ValueError("Scheduled chat delivery could not use its bound model")
-            return model, [], None, None
+            # The ordinary cached chat instance (shared conversation history),
+            # pinned so the user's model switch/override neither replaces the
+            # bound endpoint nor gets consumed by this turn.
+            instance = service._get_llm_bawt(
+                model, bot_id, request.user or service.config.DEFAULT_USER, local_mode, pinned=True)
+            return model, [], instance, None
         model, instance = create_prompt_instance(service, request)
         return model, [], instance, prompt_record
     if route_record:
