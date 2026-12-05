@@ -8,9 +8,11 @@ ordinary failure path runs.
 The pre-input checkpoint is the SDK's own transcript file (resume is
 file-addressed), never the init message, which arrives only after input.
 Before each connect the bridge marks the transcript's byte length. After the
-failed attempt's CLI has exited, a user entry appended past that mark means
-the prompt (or a tool result) already reached the session, so the retry sends
-a short continue nudge; otherwise it resends the original prompt.
+failed attempt's CLI has exited, the current main-thread prompt appended past
+that mark means the session already has it, so the retry sends a short
+continue nudge; no appended user row means it resends the original prompt.
+Anything else is ambiguous and does not flip. After the flip no other retry
+rung runs: a further failure is the turn's error.
 """
 
 from __future__ import annotations
@@ -50,16 +52,30 @@ def is_usage_exhausted(exc: BaseException) -> bool:
     ))
 
 
+def egress_domain(proxy_provider: str | None) -> str:
+    """Where a route's requests (and its resumed transcript) are sent.
+
+    Native routes (OAuth or API key) all go to Anthropic; proxied routes go
+    to their provider. A resumed transcript may only cross a flip inside one
+    domain; a cross-domain pair fails closed to the ordinary error.
+    """
+    return proxy_provider or "anthropic"
+
+
 @dataclass(frozen=True)
 class TranscriptMark:
-    session_id: str
+    session_id: str | None  # None: the attempt starts a new session
     size: int  # bytes present before this attempt's input
 
 
 def mark_transcript(session_id: str | None) -> TranscriptMark | None:
-    """Byte length of the session transcript before connect (0 if absent)."""
+    """Byte length of the session transcript before connect.
+
+    A fresh session (no resume id) marks offset 0 of whatever session the
+    attempt creates. None means the mark could not be taken: no flip.
+    """
     if not session_id:
-        return None
+        return TranscriptMark(None, 0)
     path = _session_transcript_path(session_id)
     try:
         size = path.stat().st_size if path is not None else 0
@@ -68,10 +84,31 @@ def mark_transcript(session_id: str | None) -> TranscriptMark | None:
     return TranscriptMark(session_id, size)
 
 
-def user_entry_after(path: Path, offset: int) -> bool | None:
-    """True if a ``type: user`` entry was appended after ``offset``.
+def prompt_text(content: object) -> str:
+    """The text of a user message (a string or a list of content blocks)."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "\n".join(
+            str(b.get("text", "")) for b in content
+            if isinstance(b, dict) and b.get("type") == "text"
+        ).strip()
+    return ""
 
-    None when the file cannot be read (the caller must not flip).
+
+def _is_tool_result(content: object) -> bool:
+    return isinstance(content, list) and bool(content) and all(
+        isinstance(b, dict) and b.get("type") == "tool_result" for b in content
+    )
+
+
+def prompt_persisted_after(path: Path, offset: int, prompt: str) -> bool | None:
+    """Whether the current main-thread prompt was appended after ``offset``.
+
+    True: the prompt is there (later tool results are fine). False: no user
+    row at all was appended. None (ambiguous, so no flip): unreadable file,
+    an unparseable line, or user rows that are not provably this prompt
+    (sidechain rows, tool results without the prompt, other text).
     """
     try:
         with path.open("rb") as fh:
@@ -79,14 +116,26 @@ def user_entry_after(path: Path, offset: int) -> bool | None:
             tail = fh.read()
     except OSError:
         return None
+    other_user_rows = False
     for line in tail.splitlines():
+        if not line.strip():
+            continue
         try:
             entry = json.loads(line)
         except ValueError:
+            return None
+        if not isinstance(entry, dict) or entry.get("type") != "user":
             continue
-        if isinstance(entry, dict) and entry.get("type") == "user":
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else message
+        if (
+            not entry.get("isSidechain")
+            and not _is_tool_result(content)
+            and prompt_text(content) == prompt
+        ):
             return True
-    return False
+        other_user_rows = True
+    return None if other_user_rows else False
 
 
 @dataclass(frozen=True)
@@ -96,21 +145,28 @@ class FlipPlan:
 
 
 def plan_flip(
-    *, mark: TranscriptMark | None, turn_session_id: str | None, cli_exited: bool | None,
+    *, mark: TranscriptMark | None, turn_session_id: str | None,
+    cli_exited: bool | None, prompt: str = "",
 ) -> FlipPlan | None:
     """Decide the secondary attempt's resume target and input, or None."""
     if cli_exited is not True:
         logger.warning("Quota fallback skipped: primary CLI exit not confirmed")
         return None
-    sid = turn_session_id or (mark.session_id if mark else None)
+    if mark is None:
+        logger.warning("Quota fallback skipped: no pre-input transcript mark")
+        return None
+    sid = turn_session_id or mark.session_id
     if not sid:
+        return None
+    if mark.session_id is not None and mark.session_id != sid:
+        logger.warning("Quota fallback skipped: transcript mark is for another session")
         return None
     path = _session_transcript_path(sid)
     if path is None:
         logger.warning("Quota fallback skipped: no transcript for session %s", sid)
         return None
-    offset = mark.size if mark is not None and mark.session_id == sid else 0
-    persisted = user_entry_after(path, offset)
+    persisted = prompt_persisted_after(path, mark.size, prompt)
     if persisted is None:
+        logger.warning("Quota fallback skipped: transcript evidence is ambiguous")
         return None
     return FlipPlan(resume_id=sid, nudge=persisted)

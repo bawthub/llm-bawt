@@ -37,7 +37,9 @@ from .send_errors import (
     retry_exhausted_text,
 )
 from .run_teardown import RunTeardown, cli_process
-from .secondary_fallback import CONTINUE_NUDGE, is_usage_exhausted, mark_transcript, plan_flip
+from .secondary_fallback import (
+    CONTINUE_NUDGE, egress_domain, is_usage_exhausted, mark_transcript, plan_flip, prompt_text,
+)
 from .run_terminal import RunTerminalLatch
 from .send_admission import ClaudeSendAdmissionMixin
 from .send_preflight import SendPreflight
@@ -204,6 +206,8 @@ class ClaudeSendMixin(
                 claude_subscription_auth = (
                     native_route is not None and native_route.claude_subscription
                 )
+                # The access path this attempt actually uses (flips change it).
+                attempt_access_path = req.access_path
                 # Inject MCP tool context so Claude passes the right identifiers.
                 # Body comes from the registry (TASK-490) with a byte-identical
                 # local fallback; separator added here.
@@ -312,15 +316,26 @@ class ClaudeSendMixin(
                         plan = await asyncio.to_thread(
                             plan_flip, mark=attempt_mark, turn_session_id=turn_session_id,
                             cli_exited=getattr(outcome, "exited", None),
+                            prompt=prompt_text(user_content),
                         )
                         if plan is None or (cancel_event is not None and cancel_event.is_set()):
                             raise flip_error
                         route = req.secondary_route or {}
-                        model = route["model"]
-                        proxy_provider = (
-                            self._model_provider_prefix(model)
+                        secondary_provider = (
+                            self._model_provider_prefix(route["model"])
                             if self._proxy_base_url is not None else None
                         )
+                        if egress_domain(secondary_provider) != egress_domain(proxy_provider):
+                            # The resumed transcript would cross providers.
+                            logger.warning(
+                                "Quota fallback skipped for %s: secondary egress %s differs from %s",
+                                request_id, egress_domain(secondary_provider),
+                                egress_domain(proxy_provider),
+                            )
+                            raise flip_error
+                        model = route["model"]
+                        proxy_provider = secondary_provider
+                        attempt_access_path = route.get("access_path")
                         direct_anthropic = proxy_provider is None
                         if not direct_anthropic:
                             self._proxy_request_sessions[request_id] = session_key
@@ -477,10 +492,10 @@ class ClaudeSendMixin(
                     )
 
                     prompt_cache = TurnPromptCache.from_sdk_env(
-                        getattr(options, "env", {}), use_proxy=use_proxy, access_path=req.access_path,
+                        getattr(options, "env", {}), use_proxy=use_proxy, access_path=attempt_access_path,
                         model=model, resumed=bool(resume_id),
                         oauth_gateway_url=(self._oauth_gateway_base_url(native_route)
-                                           if req.access_path == "anthropic-oauth" and native_route else None),
+                                           if attempt_access_path == "anthropic-oauth" and native_route else None),
                     )
                     maintenance = is_compact_command(message)
                     if maintenance:
@@ -1042,6 +1057,11 @@ class ClaudeSendMixin(
                         # Acknowledged OR uncertain steering is progress too:
                         # a fresh original-prompt replay would discard that input.
                         model_side_effects |= active_run is not None and active_run.steering_attempted
+
+                        # 0) TASK-2836: the secondary attempt is the turn's last
+                        #    try; never replay it through the auth/fresh rungs.
+                        if secondary_used and pending_flip is None:
+                            raise
 
                         # 1) Legacy direct path only: the OAuth gateway already
                         #    owns request-level recovery; never replay its turn.
