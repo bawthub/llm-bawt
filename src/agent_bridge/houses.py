@@ -285,8 +285,8 @@ class HouseSlot:
         except Exception:
             logger.warning("harness versions publish failed", exc_info=True)
         # TASK-2845: the MCP servers this bridge's agents load, beside its versions.
-        from . import mcp_inventory
         try:
+            from . import mcp_inventory
             await mcp_inventory.publish(redis, self.house or mcp_inventory.MANSION, self.backend,
                                         LEASE_TTL_S if self.is_house else None)
         except Exception:
