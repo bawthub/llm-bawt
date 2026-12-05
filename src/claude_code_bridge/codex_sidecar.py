@@ -1,0 +1,100 @@
+"""Run the Codex harness inside the shared bridge container (TASK-2811).
+
+The dedicated ``codex-bridge`` service is gone (TASK-2117), but bots may still
+choose the ``codex`` harness for OpenAI models. The mansion
+``claude-code-bridge`` therefore runs ``python -m codex_bridge`` as a child
+process: same image, same mounts, no separate container. Houses run one
+harness each, so a housed bridge (``BAWT_HOUSE`` set) does not start it.
+
+The child is restarted with a capped backoff whenever it exits (for example a
+tenant with no ChatGPT connection, where it exits at startup), and it never
+takes the Claude bridge down with it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import sys
+
+logger = logging.getLogger(__name__)
+
+# The settings the retired codex-bridge service set in Compose; the explicit
+# environment still wins.
+CODEX_DEFAULTS = {
+    "CODEX_HOME": "/home/bridge/.codex",
+    "CODEX_BACKEND_NAME": "codex",
+    "CODEX_BRIDGE_HEALTH_PORT": "8682",
+    "CODEX_BRIDGE_REQUEST_TIMEOUT": "900",
+    "CODEX_BRIDGE_CWD": "/home/bridge/dev",
+    "CODEX_LOCAL_PLUGINS_ENABLED": "1",
+    "CODEX_LOCAL_PLUGINS_SRC": "/home/bridge/dev/agent-skills/codex",
+    "CODEX_DEV_ROOT": "/home/bridge/dev",
+    "CODEX_BAWTHUB_MCP_URL": "http://app:8001/mcp",
+    "CODEX_CRAWL4AI_MCP_URL": "http://crawl4ai:11235/mcp/sse",
+    "CODEX_BIN": "/app/.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex",
+}
+
+MIN_BACKOFF = 5.0
+MAX_BACKOFF = 300.0
+# A child that ran this long counts as healthy, so the backoff resets.
+HEALTHY_RUN = 60.0
+
+
+def enabled(env: dict[str, str] | None = None) -> bool:
+    """Only the mansion bridge hosts the Codex harness; houses are single-harness."""
+    env = os.environ if env is None else env
+    return not (env.get("BAWT_HOUSE") or "").strip()
+
+
+def child_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    merged = dict(os.environ if env is None else env)
+    for key, value in CODEX_DEFAULTS.items():
+        merged.setdefault(key, value)
+    return merged
+
+
+class CodexSidecar:
+    """Supervise one ``codex_bridge`` child process."""
+
+    def __init__(self, argv: list[str] | None = None, env: dict[str, str] | None = None):
+        self.argv = argv or [sys.executable, "-m", "codex_bridge"]
+        self.env = child_env(env)
+        self.proc: asyncio.subprocess.Process | None = None
+        self._stopping = False
+
+    async def run_forever(self) -> None:
+        loop = asyncio.get_running_loop()
+        backoff = MIN_BACKOFF
+        while not self._stopping:
+            started = loop.time()
+            try:
+                self.proc = await asyncio.create_subprocess_exec(*self.argv, env=self.env)
+                logger.info("Codex harness started in this bridge (pid=%s)", self.proc.pid)
+                code = await self.proc.wait()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Codex harness failed to start")
+                code = None
+            if self._stopping:
+                return
+            if loop.time() - started >= HEALTHY_RUN:
+                backoff = MIN_BACKOFF
+            logger.warning("Codex harness exited (code=%s); restarting in %.0f s",
+                           code, backoff)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, MAX_BACKOFF)
+
+    async def stop(self, timeout: float = 10.0) -> None:
+        self._stopping = True
+        proc = self.proc
+        if proc is None or proc.returncode is not None:
+            return
+        proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()

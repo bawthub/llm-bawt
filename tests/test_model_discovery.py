@@ -15,7 +15,7 @@ from llm_bawt.service.model_discovery import (
 from llm_bawt.service.routes import models as model_routes
 from tests.stored_provider_keys import stub_stored_keys
 
-_BRIDGE_URL = "http://codex-bridge:8682/models"
+_BRIDGE_URL = "http://claude-code-bridge:8682/models"
 
 
 def _stored_kimi(monkeypatch, outcome):

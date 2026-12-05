@@ -8,7 +8,7 @@ the ``claude-code`` backend runs on ``claude-code-bridge``.
 
 ``location`` is one of:
 
-* ``{"runtime": "claude-code-bridge"}`` / ``{"runtime": "codex-bridge"}``
+* ``{"runtime": "claude-code-bridge"}`` (the Codex harness runs there too, TASK-2811)
 * ``{"runtime": "house", "house": "h1"}`` (``"pinned": true`` when house_pinned)
 * ``{"runtime": "app"}`` for chat bots
 * a housed bot whose house has no live lease reports its mansion bridge plus
@@ -30,7 +30,7 @@ from .bot_types import normalize_bot_type
 
 log = logging.getLogger(__name__)
 
-BRIDGES = {"claude-code": "claude-code-bridge", "codex": "codex-bridge",
+BRIDGES = {"claude-code": "claude-code-bridge", "codex": "claude-code-bridge",
            "local": "local-model-bridge"}
 
 LeaseReader = Callable[[str], Awaitable[Any]]

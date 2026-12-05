@@ -27,7 +27,7 @@ def test_backend_decides_the_bridge_not_the_model():
     out, calls = resolve([bot("vex"), bot("codex", "codex"),
                           bot("mira", None, bot_type="chat")])
     assert out == {"vex": {"runtime": "claude-code-bridge"},
-                   "codex": {"runtime": "codex-bridge"},
+                   "codex": {"runtime": "claude-code-bridge"},
                    "mira": {"runtime": "app"}}
     assert calls == []  # no house, no Redis read
 
@@ -47,8 +47,8 @@ def test_live_house_lease_runs_in_the_house():
 
 def test_dead_house_falls_back_to_the_mansion_bridge():
     out, _ = resolve([bot("probe", "codex", house="h2")])
-    assert out["probe"] == {"runtime": "codex-bridge", "house": "h2", "house_live": False}
-    assert location_runtimes(out["probe"]) == {"codex-bridge"}
+    assert out["probe"] == {"runtime": "claude-code-bridge", "house": "h2", "house_live": False}
+    assert location_runtimes(out["probe"]) == {"claude-code-bridge"}
 
 
 def test_unreadable_lease_is_unknown_not_mansion():

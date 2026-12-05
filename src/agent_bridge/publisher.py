@@ -27,6 +27,23 @@ from .run_contract import (
 logger = logging.getLogger(__name__)
 
 
+def _redact_url(url: str) -> str:
+    """The URL without its password, for logs."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(url)
+        if parts.password is None:
+            return url
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        user = f"{parts.username}:***@" if parts.username else ":***@"
+        return urlunsplit(parts._replace(netloc=user + host))
+    except ValueError:
+        return "<redis url>"
+
+
 def _bridge_commands_stream(mansion: str) -> str:
     import os
     import re
@@ -98,7 +115,7 @@ class RedisPublisher:
         try:
             self._redis.ping()
             self._connected = True
-            logger.info("Redis publisher connected: %s", redis_url)
+            logger.info("Redis publisher connected: %s", _redact_url(redis_url))
         except redis.ConnectionError as e:
             logger.error("Redis publisher connect failed: %s", e)
 

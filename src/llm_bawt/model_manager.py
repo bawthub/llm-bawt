@@ -888,7 +888,7 @@ def fetch_codex_models() -> Tuple[bool, List[Dict[str, Any]]]:
     stale or misleading model list.
     """
     url = os.getenv(
-        "CODEX_BRIDGE_MODELS_URL", "http://codex-bridge:8682/models"
+        "CODEX_BRIDGE_MODELS_URL", "http://claude-code-bridge:8682/models"
     )
     try:
         import httpx

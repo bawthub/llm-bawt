@@ -1017,7 +1017,7 @@ async def list_available_bots(
         description="Add state.turn.kind (idle/reserved/executing/ambiguous) and the other live fields."
     )] = True,
     location: Annotated[str | None, Field(
-        description="Only bots on claude-code-bridge, codex-bridge, house, hN or app."
+        description="Only bots on claude-code-bridge, house, hN or app."
     )] = None,
     detail: Annotated[Literal["compact", "full"], Field(
         description='"compact" (default): one short row per bot. "full": every route and state field.'

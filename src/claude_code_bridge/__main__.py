@@ -15,6 +15,7 @@ from agent_bridge.health_http import serve_health
 
 from .bootstrap import bootstrap_claude_home
 from .bridge import ClaudeCodeBridge
+from .codex_sidecar import CodexSidecar, enabled as codex_sidecar_enabled
 from .proxy import ProxyServer
 
 
@@ -164,15 +165,21 @@ def main() -> None:
             _health_server(bridge, publisher, health_port)
         )
         bridge_task = asyncio.create_task(bridge.run_forever())
+        codex = CodexSidecar() if codex_sidecar_enabled() else None
+        codex_task = asyncio.create_task(codex.run_forever()) if codex else None
 
         try:
             await _wait_for_shutdown(bridge_task, shutdown_event)
         finally:
             logger.info("Shutting down...")
+            if codex is not None:
+                await codex.stop()
+                codex_task.cancel()
             bridge_task.cancel()
             health_task.cancel()
             await bridge.stop()
-            await asyncio.gather(bridge_task, health_task, return_exceptions=True)
+            await asyncio.gather(bridge_task, health_task, *([codex_task] if codex_task else []),
+                                 return_exceptions=True)
             if proxy_server is not None:
                 await proxy_server.stop()
 
