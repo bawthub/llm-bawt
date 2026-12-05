@@ -17,6 +17,7 @@ doesn't know, so ``reason`` must stand on its own.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -27,6 +28,8 @@ from typing import Any, Iterable
 from ..mcp_server.registry import tools_registration_complete
 from ..ops.approved_admission import ADMISSION_WINDOW_SECONDS
 from .http_errors import client_error_text
+
+logger = logging.getLogger(__name__)
 
 OK, DEGRADED, DOWN = "ok", "degraded", "down"
 _RANK = {OK: 0, DEGRADED: 1, DOWN: 2}
@@ -101,11 +104,27 @@ def _age_seconds(ts: datetime | None, now: datetime) -> float | None:
     return (now - ts).total_seconds()
 
 
-def check_ops_queue(store, now: datetime | None = None) -> dict:
+def _worker_pool(store) -> tuple[int, int] | None:
+    """(busy, limit) when every worker slot is taken and no spawn hold is
+    stuck, else None: a queued job then really is waiting for a slot."""
+    from ..ops.worker_slots import live_worker_slots, process_spawn_held, worker_concurrency
+
+    try:
+        with store.engine.begin() as conn:
+            busy, held = live_worker_slots(conn), process_spawn_held(conn)
+    except Exception:  # noqa: BLE001 - unknown pool: keep the stale report
+        logger.debug("ops.queue: worker slot count unavailable", exc_info=True)
+        return None
+    limit = worker_concurrency()
+    return (busy, limit) if busy >= limit and not held else None
+
+
+def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_pool) -> dict:
     """Jobs the pipeline should have moved but has not.
 
     blocked  = QUEUED with a preflight error (operator must fix prerequisites)
-    stale    = QUEUED, no error, unclaimed past QUEUED_STALE_SECONDS
+    stale    = QUEUED, no error, unclaimed past QUEUED_STALE_SECONDS while a
+               worker slot is free (a full pool is waiting, TASK-2855)
     stranded = active but not reconciled recently (reconciler not running)
     """
     from ..ops.models import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, JOB_RUNNING
@@ -115,11 +134,19 @@ def check_ops_queue(store, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     problems: list[str] = []
     status = OK
+    stale = []
     for job in store.list_jobs(state=JOB_QUEUED, limit=None):
         if job.error_text:
             status = DOWN
             problems.append(f"{job.operation_slug} blocked: {job.error_text}")
         elif (_age_seconds(job.submitted_at, now) or 0) > QUEUED_STALE_SECONDS:
+            stale.append(job)
+    pool = worker_pool(store) if stale else None
+    if pool is not None:
+        busy, limit = pool
+        problems.append(f"{len(stale)} job(s) waiting for a free worker slot, {busy} of {limit} busy")
+    else:
+        for job in stale:
             status = max(status, DEGRADED, key=_RANK.__getitem__)
             problems.append(f"{job.operation_slug} queued but unclaimed")
     for state in (JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING):
