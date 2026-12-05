@@ -497,20 +497,31 @@ class DeliverySender:
                 from .runtime_settings import RuntimeSettingsResolver
                 from .setting_definitions import setting_default
 
-                resolver = RuntimeSettingsResolver(
-                    self.service.config, bot=target_bot
-                )
-                warning_percent = max(1, min(99, int(resolver.resolve(
-                    "agent_context_warning_percent",
-                    fallback=setting_default("agent_context_warning_percent", 75),
-                ))))
-                critical_percent = max(
-                    warning_percent + 1,
-                    min(100, int(resolver.resolve(
-                        "agent_context_critical_percent",
-                        fallback=setting_default("agent_context_critical_percent", 90),
-                    ))),
-                )
+                def thresholds() -> tuple[int, int, str]:
+                    resolver = RuntimeSettingsResolver(
+                        self.service.config, bot=target_bot
+                    )
+                    warning = max(1, min(99, int(resolver.resolve(
+                        "agent_context_warning_percent",
+                        fallback=setting_default("agent_context_warning_percent", 75),
+                    ))))
+                    critical = max(
+                        warning + 1,
+                        min(100, int(resolver.resolve(
+                            "agent_context_critical_percent",
+                            fallback=setting_default("agent_context_critical_percent", 90),
+                        ))),
+                    )
+                    critical_policy = str(resolver.resolve(
+                        "agent_context_critical_policy",
+                        fallback=setting_default(
+                            "agent_context_critical_policy", "reset_retain_history"
+                        ),
+                    ))
+                    return warning, critical, critical_policy
+
+                # TASK-2819: the settings read hits the DB on a cache miss.
+                warning_percent, critical_percent, critical_policy = await asyncio.to_thread(thresholds)
                 ceiling = _target_context_window(self.service.config, target_bot)
                 # A sync DB read; keep it off the serving loop (TASK-2672 soak).
                 health = await asyncio.to_thread(
@@ -525,12 +536,7 @@ class DeliverySender:
                 policy, automatic_reason = preventive_session_policy(
                     requested=policy,
                     health_state=health["state"],
-                    configured_critical_policy=str(resolver.resolve(
-                        "agent_context_critical_policy",
-                        fallback=setting_default(
-                            "agent_context_critical_policy", "reset_retain_history"
-                        ),
-                    )),
+                    configured_critical_policy=critical_policy,
                     backend=backend,
                 )
             if target_bot:
