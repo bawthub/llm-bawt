@@ -99,6 +99,19 @@ def _reached(service: dict) -> set[str]:
     return set(env) | {n for v in env.values() for n in _interpolated(v)}
 
 
+def _secret_sources(path: Path) -> set[str]:
+    """TASK-2842: env names a top-level ``secrets: X: environment:`` mounts
+    into a service that lists the secret (it arrives as /run/secrets/X)."""
+    model = yaml.safe_load(path.read_text()) or {}
+    declared = {k: (v or {}).get("environment") for k, v in (model.get("secrets") or {}).items()}
+    used = {
+        item if isinstance(item, str) else (item or {}).get("source")
+        for service in (model.get("services") or {}).values()
+        for item in service.get("secrets") or []
+    }
+    return {declared[name] for name in used if declared.get(name)}
+
+
 def _template_names(path: Path) -> set[str]:
     return {m.group(1) for line in path.read_text().splitlines() if (m := _ASSIGNMENT.match(line))}
 
@@ -222,6 +235,7 @@ def test_no_service_receives_an_openclaw_name():
 def test_every_template_name_still_reaches_a_container():
     dev_files = _compose_files()
     reached = {n for p in dev_files for s in _services(p).values() for n in _reached(s)}
+    reached |= {n for p in dev_files for n in _secret_sources(p)}
     interpolated = {n for p in dev_files for n in _interpolated(p.read_text())}
     exempt_wholesale = {service for (_file, service) in EXEMPT}
     assert not exempt_wholesale, "a dev service loads all of .env again: exempt its names below"
