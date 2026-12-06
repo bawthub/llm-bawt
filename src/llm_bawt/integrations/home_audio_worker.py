@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 
 import httpx
 
 from .home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
 from .home_audio_store import HomeAudioStore
+
+PLAYBACK_URL_GRACE_SECONDS = 600
+PLAYBACK_URL_MAX_SECONDS = 3600
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +125,10 @@ class HomeAudioWorker:
             if not await asyncio.to_thread(self.store.save, owner, job["id"], "playing", asset_id=asset_id):
                 raise RuntimeError("Playback lease lost before dispatch")
             # Exactly one dispatch attempt, including ambiguous HTTP failures.
-            await client.play(target, asset_id, version=job["id"])
-            await client.wait_finished(target, asset_id, duration, version=job["id"])
+            # TASK-2877: the speaker can't send an API key, so it gets a signed
+            # URL for this one asset that lapses shortly after playback.
+            expires = int(time.time() + min(PLAYBACK_URL_MAX_SECONDS, duration + PLAYBACK_URL_GRACE_SECONDS))
+            url = client.media_url(asset_id, job["id"], expires)
+            await client.play(target, url)
+            await client.wait_finished(target, url, duration)
             await asyncio.to_thread(self.store.save, owner, job["id"], "completed")

@@ -134,7 +134,7 @@ async def test_actual_ha_play_media_contract_and_device_filter():
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         service = client(http)
         assert len(await service.devices()) == 1
-        await service.play("media_player.kitchen_display", "asset123")
+        await service.play("media_player.kitchen_display", service.media_url("asset123"))
         import json
         body = json.loads(calls[-1].content)
         assert calls[-1].url.path == "/api/services/media_player/play_media"
@@ -142,7 +142,7 @@ async def test_actual_ha_play_media_contract_and_device_filter():
                         "media_content_id": "http://10.0.0.101:8642/v1/uploads/asset123",
                         "media_content_type": "audio/wav"}
         with pytest.raises(ValueError, match="allowed"):
-            await service.play("media_player.unrelated_tv", "asset123")
+            await service.play("media_player.unrelated_tv", service.media_url("asset123"))
 
 
 @pytest.mark.anyio
@@ -220,16 +220,17 @@ async def test_observed_playback_completion_and_early_stop(monkeypatch):
         nonlocal now
         now += seconds
     monkeypatch.setattr(asyncio, "sleep", advance)
-    playing = {"state": "playing", "attributes": {"media_content_id": service.media_url("asset")}}
+    url = service.media_url("asset")
+    playing = {"state": "playing", "attributes": {"media_content_id": url}}
     idle = {"state": "idle", "attributes": {}}
     service.state = AsyncMock(side_effect=[playing, playing, idle])
-    await service.wait_finished("media_player.kitchen_display", "asset", 1)
+    await service.wait_finished("media_player.kitchen_display", url, 1)
     service.state = AsyncMock(side_effect=[playing, idle])
     with pytest.raises(RuntimeError, match="early"):
-        await service.wait_finished("media_player.kitchen_display", "asset", 10)
+        await service.wait_finished("media_player.kitchen_display", url, 10)
     service.state = AsyncMock(return_value=idle)
     with pytest.raises(TimeoutError, match="not confirmed"):
-        await service.wait_finished("media_player.kitchen_display", "asset", 1)
+        await service.wait_finished("media_player.kitchen_display", url, 1)
 
 
 @pytest.mark.anyio
@@ -245,10 +246,17 @@ async def test_complete_worker_path_stores_renders_and_plays_once(store, monkeyp
     monkeypatch.setattr(HomeAudioClient, "render", AsyncMock(return_value=wav()))
     play = AsyncMock()
     monkeypatch.setattr(HomeAudioClient, "play", play)
-    monkeypatch.setattr(HomeAudioClient, "wait_finished", AsyncMock())
+    finished = AsyncMock()
+    monkeypatch.setattr(HomeAudioClient, "wait_finished", finished)
+    from llm_bawt.api_auth import playback
+    monkeypatch.setattr(playback, "_root", lambda: b"k" * 32)
     worker = HomeAudioWorker(SimpleNamespace(HA_NATIVE_MCP_URL="http://ha/api/mcp", HA_NATIVE_MCP_TOKEN="test"), store)
     await worker._run_claim("owner", claimed)
-    play.assert_awaited_once_with("media_player.kitchen_display", "asset", version=job["id"])
+    play.assert_awaited_once()
+    target, url = play.await_args.args
+    assert target == "media_player.kitchen_display"
+    assert url.startswith(f"http://10.0.0.101:8642/v1/uploads/asset?v={job['id']}&exp=")
+    assert "&sig=" in url and finished.await_args.args[1] == url  # same URL is watched
     assert store.get(job["id"])["status"] == "completed"
     assert store.get(job["id"])["asset_id"] == "asset"
     fake_media.upload.assert_called_once()

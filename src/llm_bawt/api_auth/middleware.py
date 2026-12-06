@@ -22,7 +22,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from . import keys
+from . import keys, playback
 from .mode import UNRESOLVED, ModeResolver
 
 # This request's denylist, resolved off the loop with its mode (TASK-2672), so
@@ -166,6 +166,9 @@ class ApiAuthMiddleware:
             found = check(headers)
             if found is not None:
                 return found, None
+        # TASK-2877: a speaker fetching one signed, short-lived announcement URL.
+        if playback.admits(scope):
+            return Principal(playback.PRINCIPAL, "playback"), None
         return None, None
 
     async def __call__(self, scope, receive, send):

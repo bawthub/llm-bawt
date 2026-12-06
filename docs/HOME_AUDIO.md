@@ -22,7 +22,12 @@ the reference automation. Entity IDs and device names are deployment configurati
    hold expires). Saved `speech_generate` clips remain immutable, separate assets.
 4. App-owned `HomeAudioWorker` claims PostgreSQL FIFO jobs. A global leased lane
    serializes announcements across bots and overlapping Cast groups.
-5. HA `media_player.play_media` receives `/v1/uploads/<stable-id>?v=<job-id>`.
+5. HA `media_player.play_media` receives
+   `/v1/uploads/<stable-id>?v=<job-id>&exp=<unix>&sig=<hmac>`. Speakers can't
+   send an API key, so with `api_auth_mode=enforce` the middleware admits a
+   GET/HEAD of exactly that asset while the signature is valid (playback length
+   plus 10 minutes, at most 1 hour). Every other `/v1/uploads` request still
+   needs credentials.
    Mutable responses use `Cache-Control: no-store`, never immutable caching/304.
 6. The worker observes the exact media URL playing, then idle/off. Status is not
    completed just because HA accepted the service call.
@@ -106,7 +111,8 @@ There are no added Python dependencies or frontend changes.
 1. Run the isolated home-audio, MCP-catalog and speech-render tests.
 2. After authorized activation, verify `/v1/tts/render` and fresh MCP discovery.
 3. Generate a short WAV silently using a selected available voice; inspect asset
-   MIME, byte length, duration, and unauthenticated LAN URL access.
+   MIME, byte length and duration. Under enforcement the plain upload URL
+   answers 401; only the worker's signed URL plays.
 4. With the operator's selected target/test timing, enqueue one audible test. Verify the
    actual device, exact URL playback state, and terminal job status.
 5. Queue two distinct short messages and check ordering; replay the same key and

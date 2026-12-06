@@ -105,19 +105,25 @@ class HomeAudioClient:
         wav_duration(raw)
         return raw
 
-    def media_url(self, asset_id: str, version: str | None = None) -> str:
+    def media_url(self, asset_id: str, version: str | None = None,
+                  expires: int | None = None) -> str:
+        """The asset's URL; with ``version`` and ``expires`` a signed speaker URL (TASK-2877)."""
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", asset_id):
             raise ValueError("Invalid asset ID")
         if version is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", version):
             raise ValueError("Invalid playback version")
         url = f"{self.settings.media_base_url.rstrip('/')}/v1/uploads/{asset_id}"
+        if version and expires is not None:
+            from llm_bawt.api_auth import playback
+
+            return f"{url}?{playback.query(asset_id, version, expires)}"
         return f"{url}?v={version}" if version else url
 
-    async def play(self, target: str, asset_id: str, *, version: str | None = None):
+    async def play(self, target: str, url: str):
         if target not in self.settings.targets:
             raise ValueError("Target is no longer allowed")
         await self._ha("POST", "services/media_player/play_media", json={
-            "entity_id": target, "media_content_id": self.media_url(asset_id, version),
+            "entity_id": target, "media_content_id": url,
             "media_content_type": "audio/wav",
         })
 
@@ -133,11 +139,10 @@ class HomeAudioClient:
             await asyncio.sleep(1)
         raise TimeoutError("Announcement expired waiting for an idle speaker")
 
-    async def wait_finished(self, target: str, asset_id: str, duration: float, *, version: str | None = None):
+    async def wait_finished(self, target: str, expected_url: str, duration: float):
         loop = asyncio.get_running_loop()
         started = None
         deadline = loop.time() + 20
-        expected_url = self.media_url(asset_id, version)
         while loop.time() < deadline:
             state = await self.state(target)
             status = state["state"]
