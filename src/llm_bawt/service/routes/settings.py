@@ -113,11 +113,9 @@ def is_protected_setting_key(key: str) -> bool:
     """Security-control keys the settings API never writes or deletes (TASK-2369)."""
     from ..bridge_gate import SETTING_PREFIX  # noqa: PLC0415
     from ..crawl4ai_token_export import GENERATION_KEY  # noqa: PLC0415
-    from .service_auth import MUTATION_AUTH_SETTING  # noqa: PLC0415
 
     key = key.strip().lower()
     return key.startswith(SETTING_PREFIX) or key in {
-        MUTATION_AUTH_SETTING,
         GENERATION_KEY,
         "workspace.bridge_url",
         "voice_backend_auth_mode",

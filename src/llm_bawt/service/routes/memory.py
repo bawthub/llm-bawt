@@ -57,8 +57,7 @@ def _scoped_mutation_client(
 
 
 # TASK-2279: mutations need the service credential (BawtHub's server, never a
-# bot) when the history_mutation_service_auth setting is on; a pinned user_id
-# always narrows them to that user's own rows.
+# bot); a pinned user_id always narrows them to that user's own rows.
 _SERVICE_ONLY = [Depends(require_mutation_service_token)]
 
 

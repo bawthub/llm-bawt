@@ -846,20 +846,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "only in the paired frontend/voice/HA maintenance window."
         ),
     ),
-    # TASK-2279: global only; read per request by the history/memory mutation routes.
-    "history_mutation_service_auth": SettingDefinition(
-        key="history_mutation_service_auth",
-        type="bool",
-        default=False,
-        applies_to=(),
-        storage=STORAGE_RUNTIME_SETTING,
-        label="Require the service credential for history/memory changes",
-        help=(
-            "When on, deleting, forgetting, restoring and clearing history or memories "
-            "over HTTP needs BawtHub's service credential. Turn on once every BawtHub "
-            "surface reaches these routes through its server."
-        ),
-    ),
 }
 
 

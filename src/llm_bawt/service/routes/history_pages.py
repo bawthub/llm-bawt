@@ -15,8 +15,7 @@ from .history_approval_notice import hydrate_approver_notices_for_page
 from .history_resumption import hydrate_resumptions_for_page
 
 read_router = APIRouter()
-# TASK-2279: history mutations need the service credential when the
-# history_mutation_service_auth setting is on.
+# TASK-2279: history mutations need the service credential.
 mutation_router = APIRouter(dependencies=[Depends(require_mutation_service_token)])
 log = get_service_logger(__name__)
 

@@ -160,13 +160,11 @@ def test_every_credential_store_key_is_reserved():
 PROTECTED_KEYS = [
     "bridge_gate_enforced:broker",
     "bridge_gate_enforced:git_credential",
-    "history_mutation_service_auth",
     "workspace.bridge_url",
     "voice_backend_auth_mode",
     " VOICE_BACKEND_AUTH_MODE ",
     "crawl4ai.token_generation",
     " Bridge_Gate_Enforced:broker",
-    "HISTORY_MUTATION_SERVICE_AUTH",
 ]
 
 
