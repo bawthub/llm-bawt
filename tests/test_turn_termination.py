@@ -240,6 +240,25 @@ def test_legacy_textless_deferral_keeps_successful_terminal(store, monkeypatch, 
     assert events[-1][f"{reason}_id"] == "deferred-id"
 
 
+@pytest.mark.parametrize("empty_response", [False, True])
+def test_legacy_empty_reply_is_recorded_as_empty_response_not_timeout(store, monkeypatch, empty_response):
+    ctx = finalizer_context(store, monkeypatch, partial="")
+    ctx.empty_response = empty_response
+    events = []
+    TurnStreamFinalizer(ctx, publish_event_direct=events.append,
+                        enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
+    row = store.get_turn("turn")
+    terminal = events[-1]
+    if empty_response:
+        assert (row.status, row.end_reason) == ("error", "empty_response")
+        assert row.error_text == "the model returned an empty reply"
+        assert (terminal["status"], terminal["end_reason"]) == ("error", "empty_response")
+        assert terminal["error_text"] == "the model returned an empty reply"
+    else:
+        assert (row.status, row.end_reason) == ("timeout", "error")
+        assert (terminal["status"], terminal["end_reason"]) == ("timeout", "error")
+
+
 @pytest.mark.parametrize("partial", ["", "partial"])
 def test_finalizer_race_preserves_partial_and_cancelled_outcome(store, monkeypatch, partial):
     ctx = finalizer_context(store, monkeypatch, partial=partial)

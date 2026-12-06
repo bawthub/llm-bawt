@@ -385,3 +385,74 @@ def test_only_the_provider_call_id_reaches_the_executor(rig, call_id, expected):
     rig.client.stream_with_tools.side_effect = lambda messages, **kwargs: iter(next(rounds))
     list(rig.stream.stream(rig.messages, {}))
     assert rig.executor.execute.call_args.args[0].tool_use_id == expected
+
+
+def _reasoning_only_then(client_text):
+    """OpenAI-compatible client whose first reply is reasoning-only (TASK-2872)."""
+    from llm_bawt.clients.openai_client import OpenAIClient
+
+    client = OpenAIClient.__new__(OpenAIClient)
+    client.model = "deepseek-fixture"
+    client.config = SimpleNamespace(SYSTEM_MESSAGE="", TEMPERATURE=0, TOP_P=1)
+    client._model_supports_temperature_top_p = lambda: False
+    client._usage_chunks = lambda stream: stream
+    requests = []
+
+    def chunk(**delta):
+        fields = {"content": None, "tool_calls": None, "reasoning": None, **delta}
+        return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(**fields))])
+
+    def create(payload):
+        requests.append(payload)
+        reasoning = [chunk(reasoning="Thinking about the question."), chunk(content="")]
+        text = client_text(len(requests))
+        return iter(reasoning + ([chunk(content=text)] if text else []))
+    client._chat_create_with_fallback = create
+    return client, requests
+
+
+def test_reasoning_only_reply_is_retried_once_invisibly(rig, monkeypatch):
+    from llm_bawt.clients.openai_client import OpenAIClient
+
+    monkeypatch.setattr(OpenAIClient, "effective_max_tokens", property(lambda _self: 100))
+    client, requests = _reasoning_only_then(lambda ordinal: "" if ordinal == 1 else "Hello")
+    rig.llm.client = client
+    assert list(rig.stream.stream(rig.messages, {})) == ["Hello"]
+    assert len(requests) == 2
+    assert requests[0]["messages"] == requests[1]["messages"]
+    assert not getattr(rig.ctx, "empty_response", False)
+
+
+def test_second_empty_reply_stops_and_flags_empty_response(rig, monkeypatch):
+    from llm_bawt.clients.openai_client import OpenAIClient
+
+    monkeypatch.setattr(OpenAIClient, "effective_max_tokens", property(lambda _self: 100))
+    client, requests = _reasoning_only_then(lambda _ordinal: "")
+    rig.llm.client = client
+    assert list(rig.stream.stream(rig.messages, {})) == []
+    assert len(requests) == 2  # one retry, never more
+    assert rig.ctx.empty_response is True
+
+
+def test_whitespace_only_reply_is_held_back_and_retried(rig):
+    replies = iter([iter(["\n\n", {"tool_calls": []}]), iter(["Answer"])])
+    rig.client.stream_with_tools.side_effect = lambda *_a, **_k: next(replies)
+    assert list(rig.stream.stream(rig.messages, {})) == ["Answer"]
+    assert rig.client.stream_with_tools.call_count == 2
+
+
+def test_no_retry_after_text_or_tool_call_has_streamed(rig):
+    replies = iter([iter([tool_result()]), iter([])])
+    rig.client.stream_with_tools.side_effect = lambda *_a, **_k: next(replies)
+    assert list(rig.stream.stream(rig.messages, {})) == []
+    assert rig.client.stream_with_tools.call_count == 2  # tool round + empty answer, no retry
+    assert rig.ctx.empty_response is True
+
+
+def test_cancelled_turn_is_not_retried(rig):
+    def stream(*_a, **_k):
+        rig.ctx.cancel_event.set()
+        return iter([])
+    rig.client.stream_with_tools.side_effect = stream
+    assert list(rig.stream.stream(rig.messages, {})) == []
+    rig.client.stream_with_tools.assert_called_once()

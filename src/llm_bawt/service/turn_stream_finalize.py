@@ -8,7 +8,7 @@ from typing import Any
 
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
-from .turn_stream_context import TurnStreamContext
+from .turn_stream_context import EMPTY_RESPONSE_ERROR, TurnStreamContext
 from ..working_memory.session_state import bump_after_finalize
 
 log = get_service_logger(__name__)
@@ -139,6 +139,11 @@ class TurnStreamFinalizer:
         if not externally_aborted:
             upstream_error, upstream_error_text = self._turn_has_upstream_error()
         speech_failure_suffix = ""
+        empty_response = bool(
+            getattr(ctx, "empty_response", False)
+            and not externally_aborted and not upstream_error
+            and not ctx.full_response_holder[0]
+        )
 
         # A live answer continues this very turn; only an unanswered question
         # should mark the terminal as a deferred question.
@@ -261,12 +266,15 @@ class TurnStreamFinalizer:
                 )
             else:
                 # Persist any tool details captured before a failed follow-up.
+                # An empty model reply is an error with its own reason, not a
+                # timeout (TASK-2872).
                 svc._update_turn_log(
                     turn_id=ctx.turn_log_id,
-                    status="timeout",
+                    status="error" if empty_response else "timeout",
                     latency_ms=elapsed_ms,
                     tool_calls=ctx.tool_call_details_holder or None,
                     token_usage=self._usage_so_far(),
+                    error_text=EMPTY_RESPONSE_ERROR if empty_response else None,
                 )
         except Exception as fin_err:
             upstream_error, upstream_error_text = True, f"finalize_error: {fin_err}"
@@ -299,6 +307,8 @@ class TurnStreamFinalizer:
             status = "error"
         elif ctx.full_response_holder[0] or ctx.question_id_holder[0] or ctx.approval_id_holder[0]:
             status = "completed"
+        elif empty_response:
+            status = "error"
         else:
             status = "timeout"
 
@@ -318,6 +328,8 @@ class TurnStreamFinalizer:
             # only; consumers that don't switch on it fall through to their
             # default handling (typically "error state" bucket).
             end_reason = "upstream_error"
+        elif empty_response:
+            end_reason = "empty_response"
         elif status == "timeout":
             end_reason = "error"
         else:
@@ -532,6 +544,8 @@ class TurnStreamFinalizer:
                 "approval" if ctx.approval_id_holder[0] else
                 "approval_persist_failed" if ctx.approval_persist_failed_holder[0] else "stop"
             )
+        elif getattr(ctx, "empty_response", False):
+            status, reason, error_text = "error", "empty_response", EMPTY_RESPONSE_ERROR
         else:
             status, reason = "timeout", "error"
 

@@ -19,6 +19,39 @@ TOOL_LOOP_BUDGET_SECONDS = 60.0
 HA_TOOL_LOOP_BUDGET_SECONDS = 20.0
 
 
+def retry_empty_reply(open_stream, *, may_retry, on_empty, turn_id=None):
+    """Yield one model call's items, re-asking once if it produced nothing.
+
+    A call that ends with no visible text and no tool call (some reasoning
+    models occasionally stop after their reasoning) is repeated once while
+    ``may_retry()`` allows it. Whitespace-only text is held back until real
+    output arrives so the retry stays invisible. ``on_empty`` runs when the
+    final attempt is still empty.
+    """
+    for attempt in (1, 2):
+        held: list = []
+        produced = False
+        for item in open_stream():
+            if not produced:
+                if isinstance(item, str):
+                    produced = bool(item.strip())
+                else:
+                    produced = bool(isinstance(item, dict) and item.get("tool_calls"))
+                if not produced:
+                    held.append(item)  # whitespace or an empty tool_calls marker
+                    continue
+                yield from held
+                held = []
+            yield item
+        if produced:
+            return
+        if attempt == 1 and may_retry():
+            log.warning("Empty model reply for turn %s; retrying once", turn_id)
+            continue
+        on_empty()  # held whitespace is dropped: it would read as a blank reply
+        return
+
+
 class NativeToolStream:
     """Per-turn native-tool iteration using the worker's shared context."""
 
@@ -78,6 +111,7 @@ class NativeToolStream:
             budget = HA_TOOL_LOOP_BUDGET_SECONDS if llm_bawt._ha_mode else TOOL_LOOP_BUDGET_SECONDS
             deadline = time.monotonic() + budget
             limit_reason = None
+            turn_streamed = False  # any visible text or tool call so far
 
             for iteration in range(max_iterations + 1):
                 if cancel_event.is_set():
@@ -126,17 +160,24 @@ class NativeToolStream:
                 # is acceptable.
 
                 emitted_text = False
-                for item in llm_bawt.client.stream_with_tools(
-                    current_msgs,
-                    tools_schema=current_tools,
-                    tool_choice=current_tool_choice,
-                    **gen_kwargs,
+                for item in retry_empty_reply(
+                    lambda: llm_bawt.client.stream_with_tools(
+                        current_msgs,
+                        tools_schema=current_tools,
+                        tool_choice=current_tool_choice,
+                        **gen_kwargs,
+                    ),
+                    # Invisible only while nothing of this turn has streamed.
+                    may_retry=lambda: not (turn_streamed or final_pass or cancel_event.is_set()),
+                    on_empty=lambda: setattr(ctx, "empty_response", True),
+                    turn_id=turn_log_id,
                 ):
                     if cancel_event.is_set():
                         return
                     if isinstance(item, str):
                         # Stream immediately — no buffering.
                         emitted_text = emitted_text or bool(item.strip())
+                        turn_streamed = turn_streamed or emitted_text
                         yield item
                     elif isinstance(item, dict) and "tool_calls" in item:
                         tool_calls = item["tool_calls"]
@@ -157,6 +198,7 @@ class NativeToolStream:
                         # TASK-215: trigger_animation interception removed.
                         # All tool calls in this stream are real.
                         real_tool_calls = tool_calls
+                        turn_streamed = True
 
                         # Emit tool calls as OpenAI delta.tool_calls, then execute
                         tool_results = []

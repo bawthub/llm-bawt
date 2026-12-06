@@ -140,6 +140,18 @@ def test_empty_stream_still_commits_explicit_terminal(protocol, stream_case, can
     assert frozen["completion"]["status"] == ("cancelled" if cancelled else "timeout")
 
 
+def test_empty_model_reply_commits_empty_response_error(protocol, stream_case):
+    ctx, finalizer, _, _, _ = stream_case
+    ctx.full_response_holder[0] = ""
+    ctx.empty_response = True
+    finalizer.finalize(prepared_messages=[])
+    frozen = snapshot(protocol, ctx)
+    assert frozen["completion"]["status"] == "error"
+    assert frozen["completion"]["end_reason"] == "empty_response"
+    assert frozen["completion"]["error_text"] == "the model returned an empty reply"
+    assert frozen["response_text"] == ""
+
+
 @pytest.mark.parametrize("reason", ["question", "approval"])
 def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reason):
     ctx, finalizer, project, _, _ = stream_case

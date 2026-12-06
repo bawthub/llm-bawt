@@ -22,6 +22,9 @@ STREAM_IDLE_ITEM = {"event": "stream_idle"}
 # TASK-306 Section A: bounded retry for the confirmed approval-row commit.
 _APPROVAL_PERSIST_MAX_ATTEMPTS = 3
 _APPROVAL_PERSIST_BACKOFF_S = 0.25
+# TASK-2872: shown when a model reply has no text and no tool call (for
+# example reasoning-only output) even after the one silent retry.
+EMPTY_RESPONSE_ERROR = "the model returned an empty reply"
 
 
 @dataclass
@@ -90,6 +93,9 @@ class TurnStreamContext:
     terminal_history_session_id: str | None = None
     terminal_error_text: str | None = None
     terminal_error_code: str | None = None  # TASK-2836
+    # TASK-2872: the model's last reply had no text or tool call, even after
+    # the silent retry; finalize records end_reason "empty_response".
+    empty_response: bool = False
     # Preserve worker text/control/tool order through asynchronous Redis writes.
     publish_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     stream_text_offset: int = 0
