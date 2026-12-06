@@ -67,7 +67,7 @@ def test_pristine_full_store_catalog(full_store_db, tmp_path):
     catalog_tool["write_snapshot"](output_dir / "pristine-full-store.jsonl", lines, metadata)
     # utility_usage is nested in the existing TurnLogStore step, not a new step.
     # TASK-1624 removed the agent_bridge.store step (22 -> 21).
-    assert len(json.loads((output_dir / "pristine-full-store.jsonl.meta.json").read_text())["bootstrap_manifest"]) == 21
+    assert len(json.loads((output_dir / "pristine-full-store.jsonl.meta.json").read_text())["bootstrap_manifest"]) == 19  # TASK-2879: the two probe stores are gone
 
 
 def test_upgrade_synthetic_legacy_converges(full_store_db, tmp_path, monkeypatch):
