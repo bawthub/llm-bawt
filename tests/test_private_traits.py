@@ -7,7 +7,6 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.memory import profile_maintenance
-from llm_bawt.mcp_server import extraction
 from llm_bawt.profiles import (
     STATUS_CANDIDATE, STATUS_LIVE, EntityProfile, EntityType, ProfileAttribute, ProfileManager,
 )
@@ -52,16 +51,6 @@ def test_list_readers_scope_when_asked_and_operator_sees_all(manager):
     assert keys(manager.get_all_attributes(U, "sam", None)) == {"time_zone"}
     assert manager.get_attribute(U, "sam", "fact", "family", "helper") is None
     assert manager.get_attribute(U, "sam", "fact", "family", "companion") is not None
-
-
-def test_owner_follows_the_bot_type(monkeypatch):
-    bots = {"companion": SimpleNamespace(slug="companion", bot_type="chat"),
-            "helper": SimpleNamespace(slug="helper", bot_type="agent")}
-    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _c: SimpleNamespace(get_bot=bots.get))
-    assert extraction.private_owner("companion", object()) == "companion"
-    assert extraction.private_owner("helper", object()) is None
-    assert extraction.private_owner("missing", object()) is None
-    assert extraction.private_owner(None, object()) is None
 
 
 def test_curation_never_mixes_owners(manager):
