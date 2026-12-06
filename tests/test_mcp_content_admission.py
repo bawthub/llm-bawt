@@ -15,12 +15,9 @@ from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt import task_turn_context as codec
 from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.bot_access import service as service_codec
-from llm_bawt.bot_access.service import ServicePrincipal
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn, _writes
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.catalog import CatalogFastMCP, label_external_result
-from llm_bawt.mcp_server.bot_access_identity import _service_capability
-from llm_bawt.mcp_server.bot_access import invocation_context
 from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability, set_current_task_turn_capability,
 )
@@ -74,10 +71,7 @@ def content_turn(values):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", [
-    "memory_store", "memory_update", "memory_delete", "memory_clear",
-    "memory_update_meaning", "memory_delete_by_source_messages",
-    "memory_consolidate", "memory_regenerate_embeddings", "memory_supersede",
-    "working_memory_create", "working_memory_update", "facts_extract",
+    "working_memory_create", "working_memory_update",
 ])
 async def test_actual_registered_mutators_hold_with_no_calls(setup, name):
     store, values, capability = setup
@@ -284,31 +278,3 @@ def test_result_metadata_covers_typed_view_without_breaking_schema_or_images():
         "applies_to": ["content", "structuredContent"],
     }
     assert json.loads(labelled.content[0].text)["data"] == json.dumps(data)
-
-
-@pytest.mark.asyncio
-async def test_app_service_extraction_is_not_bot_admission_or_an_agent_bypass(setup):
-    store, values, capability = setup
-    mcp = server(store)
-    calls = []
-
-    async def facts_extract(bot_id: str, store: bool = True) -> dict:
-        calls.append(bot_id)
-        return {"stored": True}
-
-    mcp.add_tool(facts_extract)
-    args = {"bot_id": "reader"}
-    store.expose(content_turn(values))
-    token = _service_capability.set(ServicePrincipal("reader", "owner").mint("facts_extract", args))
-    try:
-        # Exact, signed app-owned storage invocation: background extraction
-        # stays unaffected even if that bot has an exposed active turn.
-        with invocation_context("facts_extract", args):
-            await mcp.content_provenance.check("facts_extract", args, preflight=True)
-            await mcp._tool_manager.call_tool("facts_extract", args, None)
-        # Adding a valid agent turn is not a human/service-write exemption.
-        with identity(capability), invocation_context("facts_extract", args), pytest.raises(Exception, match="untrusted_seen=true"):
-            await mcp._tool_manager.call_tool("facts_extract", args, None)
-    finally:
-        _service_capability.reset(token)
-    assert calls == ["reader"]

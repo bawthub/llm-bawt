@@ -280,7 +280,7 @@ async def schedule_wakeup(
         "name": name, "description": f"task_id={task}" if task else "",
         "task_id": task, "task_owner_bot_id": await task_owner(task) if task else None,
         "prompt": f"{header}\n\n{message.strip()}", "bot_id": target, "target_mode": "specific",
-        "timing": timing, "clear_context": True, "augment_memory": False, "extract_memory": False,
+        "timing": timing, "clear_context": True, "augment_memory": False,
         # A late wake-up beats none: missed runs fire on recovery for up to
         # the API's maximum grace (7 days), not the 1h UI default.
         "missed_policy": "run_latest", "misfire_grace_seconds": _MISFIRE_GRACE_S,

@@ -9,13 +9,6 @@ from ..utils.history import HistoryManager
 class PromptHistoryManager(HistoryManager):
     """Strict automation pool: no global summaries or continuous fallback."""
 
-    extract_memory = True
-
-    def add_message(self, role, content, **kwargs):
-        if role in {"user", "assistant"} and not self.extract_memory:
-            kwargs["extract_memory"] = False
-        return super().add_message(role, content, **kwargs)
-
     def load_history(self, since_minutes=None, session_id=None, *, window=None):
         # ``window`` bounds only the continuous read, which automation never does.
         self.messages = []
@@ -77,7 +70,7 @@ def prompt_delivery_record(service, request):
         elif not request.session_id or not request.model:
             raise ValueError("Scheduled delivery requires its explicit thread and bound model")
         if any(getattr(request, key, None) != payload.get(key) for key in (
-                "session_id", "model", "user", "bot_id", "augment_memory", "extract_memory")):
+                "session_id", "model", "user", "bot_id", "augment_memory")):
             raise ValueError("Scheduled delivery does not match its immutable request")
         if [message.model_dump(include={"role", "content"}) for message in request.messages] != payload.get("messages"):
             raise ValueError("Scheduled delivery prompt does not match its immutable request")

@@ -95,7 +95,6 @@ Starts from `self._prompt_builder.copy()`, then conditionally adds:
 |---------|----:|------|-------|
 | `tools` | 4 | **chat bots only**, plus `tool_format != "none"` AND `bot.uses_tools` | Native agent harnesses own their tool schemas/protocol and receive no app-generated tool prompt. Chat bots use the model-specific ReAct/native prompt from `get_tools_prompt(tool_format=...)`. Memory, history and profile come only from BawtHub MCP through `tool_search`; there are no local wrappers. |
 | `client_context` | 5 | `self._client_system_context` set | `## Client Context\n{...}` — e.g. HA device list passed by the caller. |
-| `cold_start_memory` | 3 | `self.memory and not _ha_mode` AND `history ≤ 3 msgs` | Injects top memories only when history is thin; steady-state bots use the memory tool on-demand instead. |
 | `tts_output` | 50 | `_tts_mode` **and NOT agent backend** | `chat.tts_output_instructions` from prompt registry. Agent bots get a user-message prefix instead (see §6) — injecting both double-doses the constraint. |
 | `agent_global_prompt` | 6 | **agent backend** AND `agent_global_prompt_enabled` setting true | `agents.global_prompt`, bot-scoped resolve → global fallback. Empty body injects nothing even when flag on. Rides the cacheable prefix. |
 
@@ -270,7 +269,6 @@ Fields in `bot_profiles` (see `bots.py`, `runtime_settings.py`). "Prompt impact"
 Request-level flags (`service/schemas.py`) that shape the prompt:
 `augment_memory` (skip memory sections when false), `include_summaries`,
 `tts_mode`, `inject_user_prefix`, `client_system_context`, `ha_mode`.
-`extract_memory` is post-processing only.
 
 Generation params (`temperature`, `top_p`, `max_output_tokens`) and context
 budgets (`max_context_tokens`, summarization tunables, memory tunables) affect

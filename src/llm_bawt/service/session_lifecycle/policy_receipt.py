@@ -169,9 +169,9 @@ class BotPolicyReceipt:
                 conn.execute(text("""
                     INSERT INTO messages (bot_id, id, role, content, timestamp,
                                           session_id, author_entity_type,
-                                          author_entity_id, processed)
+                                          author_entity_id)
                     VALUES (:bot, :id, 'assistant', :content, :timestamp,
-                            :session, 'bot', :author, true)
+                            :session, 'bot', :author)
                 """), {"bot": storage_bot, "id": message_id,
                         "content": confirmation,
                         "timestamp": float(user["timestamp"]) - 0.0001,
@@ -327,7 +327,7 @@ class BotPolicyReceipt:
                 confirmation = reset_confirmation(successor["session_metadata"])
                 conn.execute(text("""
                     UPDATE messages SET content=:content, author_entity_type='bot',
-                        author_entity_id=:bot, processed=true
+                        author_entity_id=:bot
                     WHERE bot_id=:storage_bot AND id=:assistant
                 """), {"content": confirmation, "bot": intent.bot_id,
                         "storage_bot": storage_bot, "assistant": assistant_id})

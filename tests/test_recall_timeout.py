@@ -193,12 +193,12 @@ async def test_failed_retry_after_rejection_never_degrades_to_raw_quotes(second)
 async def test_partial_coverage_kept_and_no_protected_rows_reach_fallback():
     good = Source(EvidenceBatch(Source().rows, withheld=1))
     bad = Source(error=RecallError("timeout"))
-    bad.source = "memories"
+    bad.source = "task_details"
     packet = await RecallService([good, bad], TimeoutModel()).recall(
-        RecallRequest(query="relay", sources=("messages", "memories")), SCOPE)
+        RecallRequest(query="relay", sources=("messages", "task_details")), SCOPE)
     assert packet["status"] == "partial" and len(packet["findings"]) == 1
     assert packet["coverage"]["messages"]["status"] == "partial"
-    assert packet["coverage"]["memories"]["status"] == "unavailable"
+    assert packet["coverage"]["task_details"]["status"] == "unavailable"
     denied = Source([replace(Source().rows[0], source_bot="excluded")])
     packet = await RecallService([good, denied], TimeoutModel()).recall(request(), SCOPE)
     assert packet["status"] == "error" and packet["error_code"] == "unauthorized"
@@ -209,7 +209,7 @@ async def test_partial_coverage_kept_and_no_protected_rows_reach_fallback():
 @pytest.mark.parametrize("budget", [400, 1000, 1600])
 async def test_24_retrieved_records_are_bounded_not_all_dumped(budget):
     sources = []
-    for kind in ("messages", "memories", "tasks", "tool_evidence"):
+    for kind in ("messages", "tasks", "tool_evidence", "tool_args"):
         source = Source([Evidence(kind, f"{kind}{i}", SCOPE.bot_id, SCOPE.user_id, f"relay background {i}")
                          for i in range(6)])
         source.source = kind

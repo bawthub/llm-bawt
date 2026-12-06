@@ -34,10 +34,7 @@ class JobStatus(str, Enum):
 class JobType(str, Enum):
     """Types of scheduled jobs."""
     PROFILE_MAINTENANCE = "profile_maintenance"
-    MEMORY_CONSOLIDATION = "memory_consolidation"
-    MEMORY_DECAY = "memory_decay"
     HISTORY_SUMMARIZATION = "history_summarization"
-    MEMORY_EXTRACTION = "memory_extraction"
     MEDIA_GC = "media_gc"
     TOOL_RESULT_GC = "tool_result_gc"
     HARNESS_VERSION_CHECK = "harness_version_check"
@@ -51,9 +48,6 @@ class JobType(str, Enum):
 # Wildcard jobs that skip bots tagged inactive (TASK-1440, TASK-2333).
 _INACTIVE_EXCLUDED_JOBS = frozenset({
     JobType.HISTORY_SUMMARIZATION,
-    JobType.MEMORY_EXTRACTION,
-    JobType.MEMORY_CONSOLIDATION,
-    JobType.MEMORY_DECAY,
 })
 
 
@@ -293,12 +287,7 @@ class JobScheduler:
         needing a restart or per-bot job rows.
         """
         # Expand wildcard jobs into per-bot runs
-        if job.bot_id == WILDCARD_BOT_ID and job.job_type in (
-            JobType.HISTORY_SUMMARIZATION,
-            JobType.MEMORY_EXTRACTION,
-            JobType.MEMORY_CONSOLIDATION,
-            JobType.MEMORY_DECAY,
-        ):
+        if job.bot_id == WILDCARD_BOT_ID and job.job_type == JobType.HISTORY_SUMMARIZATION:
             from llm_bawt.bots import BotManager
 
             def list_bot_slugs() -> list[str]:
@@ -308,7 +297,7 @@ class JobScheduler:
 
             all_bots = await asyncio.to_thread(list_bot_slugs)
             if job.job_type in _INACTIVE_EXCLUDED_JOBS and all_bots:
-                # Memory/history maintenance skips bots tagged inactive.
+                # History maintenance skips bots tagged inactive.
                 # Private bots keep theirs. An unreadable snapshot answers
                 # "inactive" for every bot, so nothing runs.
                 tags = await asyncio.to_thread(BotTags(self.engine).snapshot)
@@ -569,45 +558,6 @@ class JobScheduler:
                 return None
             return float(latest_ts)
 
-    def _max_memory_updated_at(self, bot_id: str) -> datetime | None:
-        """Return latest memory update time for a bot."""
-        table_bot = self._sanitize_identifier(bot_id)
-        if not table_bot:
-            return None
-        sql = text(
-            "SELECT MAX(updated_at) AS latest_updated_at FROM memories "
-            "WHERE bot_id = :bot_id"
-        )
-        with self.engine.connect() as conn:
-            row = conn.execute(sql, {"bot_id": table_bot}).fetchone()
-            if not row:
-                return None
-            latest = row[0]
-            if isinstance(latest, datetime):
-                return latest
-            return None
-
-    def _count_unprocessed_messages(self, bot_id: str) -> int:
-        """Return count of unprocessed messages for a bot."""
-        table_bot = self._sanitize_identifier(bot_id)
-        if not table_bot:
-            return 0
-        sql = text(
-            """
-            SELECT COUNT(*) AS cnt
-            FROM messages
-            WHERE bot_id = :bot_id
-              AND COALESCE(processed, FALSE) = FALSE
-              AND role IN ('user', 'assistant')
-            """
-        )
-        try:
-            with self.engine.connect() as conn:
-                row = conn.execute(sql, {"bot_id": table_bot}).fetchone()
-                return int(row[0]) if row else 0
-        except Exception:
-            return 0
-
     def _profile_needs_rebuild(self, entity_id: str, entity_type: str) -> tuple[bool, str | None]:
         """Check if profile attributes were modified after the last summary build."""
         safe_entity_id = (entity_id or "").strip().lower()
@@ -795,25 +745,6 @@ class JobScheduler:
                 entity_type = config.get("entity_type", "user")
                 return self._profile_needs_rebuild(entity_id, entity_type)
 
-            if job.job_type == JobType.MEMORY_CONSOLIDATION:
-                latest_memory_update = self._max_memory_updated_at(job.bot_id)
-                if self._has_datetime_activity_since(latest_memory_update, last_run_at):
-                    return True, None
-                return False, "No memory changes since last run"
-
-            if job.job_type == JobType.MEMORY_DECAY:
-                latest_memory_update = self._max_memory_updated_at(job.bot_id)
-                if latest_memory_update is None:
-                    return False, "No memories available for decay"
-                return True, None
-
-            if job.job_type == JobType.MEMORY_EXTRACTION:
-                # Check if there are unprocessed messages
-                count = self._count_unprocessed_messages(job.bot_id)
-                if count > 0:
-                    return True, f"{count} unprocessed message(s)"
-                return False, "No unprocessed messages"
-
             if job.job_type == JobType.MEDIA_GC:
                 # Always-on: GC sweep is cheap when there are no orphans
                 # and the worst case is a 24h pile-up at most. Activity
@@ -854,9 +785,7 @@ class JobScheduler:
         """Keep task routing and each maintenance operation's fixed flags."""
         from llm_bawt.service.tasks import (
             create_history_summarization_task,
-            create_maintenance_task,
             create_media_assets_gc_task,
-            create_memory_extraction_task,
             create_profile_maintenance_task,
             create_harness_version_check_task,
             create_playground_expiry_task,
@@ -872,37 +801,12 @@ class JobScheduler:
                 entity_type=config["entity_type"],
                 bot_id=job.bot_id,
             )
-        elif job.job_type == JobType.MEMORY_CONSOLIDATION:
-            entity_id = config["entity_id"]
-            return create_maintenance_task(
-                bot_id=job.bot_id,
-                user_id=entity_id,
-                run_consolidation=True,
-                run_recurrence_detection=False,
-                run_decay_pruning=False,
-            )
-        elif job.job_type == JobType.MEMORY_DECAY:
-            entity_id = config["entity_id"]
-            return create_maintenance_task(
-                bot_id=job.bot_id,
-                user_id=entity_id,
-                run_consolidation=False,
-                run_recurrence_detection=False,
-                run_decay_pruning=True,
-            )
         elif job.job_type == JobType.HISTORY_SUMMARIZATION:
             return create_history_summarization_task(
                 bot_id=job.bot_id,
                 user_id=config["user_id"],
                 use_heuristic_fallback=config["use_heuristic_fallback"],
                 max_tokens_per_chunk=config["max_tokens_per_chunk"],
-                model=config["model"],
-            )
-        elif job.job_type == JobType.MEMORY_EXTRACTION:
-            return create_memory_extraction_task(
-                bot_id=job.bot_id,
-                user_id=config["user_id"],
-                batch_size=config["batch_size"],
                 model=config["model"],
             )
         elif job.job_type == JobType.MEDIA_GC:
@@ -1049,22 +953,6 @@ def init_default_jobs(engine, config) -> None:
                     "user_id": "system",
                     "use_heuristic_fallback": True,
                     "max_tokens_per_chunk": 4000,
-                }
-            ),
-        ))
-
-        # Ensure a single wildcard memory extraction job exists.
-        _ensure_wildcard_job(session, JobType.MEMORY_EXTRACTION, lambda: ScheduledJob(
-            job_type=JobType.MEMORY_EXTRACTION,
-            bot_id=WILDCARD_BOT_ID,
-            enabled=config.SCHEDULER_ENABLED,
-            interval_minutes=int(
-                getattr(config, "MEMORY_EXTRACTION_INTERVAL_MINUTES", 30),
-            ),
-            config_json=json.dumps(
-                {
-                    "user_id": config.DEFAULT_USER or "user",
-                    "batch_size": 50,
                 }
             ),
         ))

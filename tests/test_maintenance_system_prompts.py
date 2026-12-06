@@ -10,9 +10,6 @@ from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 
 SYSTEM_KEYS = {
     "history.summarization.system": "summarizes conversations concisely",
-    "memory.extraction.fact.system": "Extract facts from conversations",
-    "memory.extraction.summary.system": "from conversation summaries",
-    "memory.extraction.update.system": "(ADD, UPDATE, DELETE, NONE)",
 }
 SRC = Path(__file__).resolve().parents[1] / "src" / "llm_bawt" / "memory"
 
@@ -27,7 +24,6 @@ def test_system_keys_registered_with_unchanged_defaults(key, fragment):
 @pytest.mark.parametrize("path, needle", [
     ("summarization.py", '"system": "You are'),
     ("summarization.py", 'content=SUMMARY_SYSTEM_PROMPT'),
-    ("extraction/service.py", 'content="You are'),
 ])
 def test_call_sites_have_no_inline_system_instruction(path, needle):
     assert needle not in (SRC / path).read_text()
@@ -46,13 +42,3 @@ def test_summarize_with_client_resolves_system_at_call_time(monkeypatch):
     summarize_session_with_client(session, client, config=None)
     system = client.query.call_args.kwargs["messages"][0]
     assert system.role == "system" and system.content == "<history.summarization.system>"
-
-
-def test_extraction_system_prompt_uses_registry(monkeypatch):
-    from llm_bawt.memory.extraction import prompts
-
-    resolver = MagicMock()
-    resolver.render.return_value = "OVERRIDE"
-    monkeypatch.setattr(prompts, "get_prompt_resolver", lambda: resolver)
-    assert prompts.get_extraction_system_prompt("memory.extraction.fact.system") == "OVERRIDE"
-    resolver.render.assert_called_once_with(key="memory.extraction.fact.system", variables={})

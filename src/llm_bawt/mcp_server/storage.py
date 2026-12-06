@@ -15,20 +15,17 @@ import logging
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.memory.ownership import MemoryAuthority
-from llm_bawt.memory.embeddings import generate_embedding
 from llm_bawt.memory.message_store import _NativeSelectedOwnerConstraint, NativeSelectedOwnerDenied
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.memory.short_term_message_reads import history_owner_clause
 from llm_bawt.message_authorship import (
     AuthorReference,
     normalize_author,
-    normalize_persisted_author,
     require_system_author,
 )
 from llm_bawt.utils.config import Config
@@ -42,39 +39,6 @@ if TYPE_CHECKING:
     from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class Memory:
-    """A stored memory/fact."""
-    id: str
-    content: str
-    tags: list[str] = field(default_factory=lambda: ["misc"])
-    importance: float = 0.5
-    source_message_ids: list[str] = field(default_factory=list)
-    access_count: int = 0
-    created_at: datetime | None = None
-    last_accessed: datetime | None = None
-    relevance: float | None = None  # Set during search results
-    intent: str | None = None
-    stakes: str | None = None
-    emotional_charge: float | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "content": self.content,
-            "tags": self.tags,
-            "importance": self.importance,
-            "source_message_ids": self.source_message_ids,
-            "access_count": self.access_count,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "last_accessed": self.last_accessed.isoformat() if self.last_accessed else None,
-            "relevance": self.relevance,
-            "intent": self.intent,
-            "stakes": self.stakes,
-            "emotional_charge": self.emotional_charge,
-        }
 
 
 @dataclass
@@ -207,193 +171,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 provision_schema=provision_schema,
             )
             return self._short_term_managers[bot_id]
-
-    # =========================================================================
-    # Memory Operations
-    # =========================================================================
-
-    async def store_memory(
-        self,
-        content: str,
-        bot_id: str = "default",
-        tags: list[str] | None = None,
-        importance: float = 0.5,
-        source_message_ids: list[str] | None = None,
-        *, authority: MemoryAuthority | None = None,
-    ) -> Memory:
-        """Store a new memory with auto-generated embedding."""
-        memory_id = str(uuid.uuid4())
-        tags = tags or ["misc"]
-        
-        backend = self._get_backend(bot_id, provision_schema=True)
-        
-        # Generate embedding
-        embedding = generate_embedding(content, self.config.MEMORY_EMBEDDING_MODEL, verbose=self.config.VERBOSE)
-        
-        # Store via backend (handles dedup, indexing, etc.)
-        outcome = backend.add_memory(
-            memory_id=memory_id,
-            content=content,
-            tags=tags,
-            importance=importance,
-            source_message_ids=source_message_ids or [],
-            embedding=embedding,
-            authority=authority,
-        )
-        # Only hand out an ID a row actually holds: a duplicate resolves to
-        # the existing row, and a skipped or failed write is an error.
-        if not getattr(outcome, "persisted", False):
-            detail = getattr(outcome, "error", None) or getattr(outcome, "status", "no outcome")
-            raise RuntimeError(f"Memory was not stored ({detail})")
-
-        stored = await self.get_memory(outcome.memory_id, bot_id, authority=authority)
-        if stored is None:
-            raise RuntimeError("Stored memory is no longer available to the caller")
-        return stored
-
-    async def store_extracted_memory(
-        self, content: str, bot_id: str, *, authority: MemoryAuthority,
-        tags: list[str] | None = None, importance: float = 0.5,
-        source_message_ids: list[str] | None = None,
-    ) -> Memory:
-        """Use sourced-only extraction eligibility, not general manual-memory CRUD."""
-        from llm_bawt.memory.extraction.storage import ExtractionMemoryStore
-
-        if authority.user_id is None:
-            raise ValueError("extracted memories require a user-bound authority")
-        backend = self._get_backend(bot_id)
-        writer = ExtractionMemoryStore(backend, bot_id, authority.user_id)
-        memory_id = writer.add_memory(
-            content=content, tags=tags, importance=importance,
-            source_message_ids=source_message_ids,
-        )
-        stored = await self.get_memory(memory_id, bot_id, authority=authority)
-        if stored is None:
-            raise RuntimeError("extracted memory survivor is no longer readable")
-        return stored
-
-    async def search_memories(
-        self,
-        query: str,
-        bot_id: str = "default",
-        n_results: int = 10,
-        min_relevance: float = 0.0,
-        tags: list[str] | None = None,
-        *, authority: MemoryAuthority | None = None,
-    ) -> list[Memory]:
-        """Search memories using semantic similarity."""
-        backend = self._get_backend(bot_id)
-        
-        # Generate query embedding
-        query_embedding = generate_embedding(query, self.config.MEMORY_EMBEDDING_MODEL, verbose=self.config.VERBOSE)
-        
-        if query_embedding:
-            results = backend.search_memories_by_embedding(
-                embedding=query_embedding,
-                n_results=n_results,
-                # Relevance is similarity, filtered below; it is not an
-                # importance floor, so the backend gets none.
-                min_importance=0.0,
-                tags=tags,
-                authority=authority,
-            )
-        else:
-            # Fallback to text search
-            results = backend.search_memories_by_text(
-                query=query,
-                n_results=n_results,
-                min_importance=0.0,
-                tags=tags,
-                authority=authority,
-            )
-        
-        memories = []
-        for r in results:
-            # Filter by min_relevance (similarity score)
-            relevance = r.get("similarity") or r.get("relevance", 0.0)
-            if relevance < min_relevance:
-                continue
-            
-            memories.append(Memory(
-                id=r["id"],
-                content=r["content"],
-                tags=r.get("tags", ["misc"]),
-                importance=r.get("importance", 0.5),
-                source_message_ids=r.get("source_message_ids", []),
-                access_count=r.get("access_count", 0),
-                created_at=r.get("created_at"),
-                last_accessed=r.get("last_accessed"),
-                relevance=relevance,
-                intent=r.get("intent"),
-                stakes=r.get("stakes"),
-                emotional_charge=r.get("emotional_charge"),
-            ))
-        
-        return memories
-
-    async def get_memory(self, memory_id: str, bot_id: str = "default", *,
-                         authority: MemoryAuthority | None = None) -> Memory | None:
-        """Return the durable row through the same scoped backend as writes."""
-        backend = self._get_backend(bot_id)
-        result = backend.get_memory_by_id(memory_id, authority=authority)
-        if result is None:
-            return None
-        return Memory(
-            id=result["id"], content=result["content"],
-            tags=result.get("tags") or ["misc"], importance=result["importance"],
-            source_message_ids=result.get("source_message_ids") or [],
-            access_count=result.get("access_count") or 0,
-            created_at=result.get("created_at"), last_accessed=result.get("last_accessed"),
-            intent=result.get("intent"), stakes=result.get("stakes"),
-            emotional_charge=result.get("emotional_charge"),
-        )
-
-    async def update_memory(
-        self,
-        memory_id: str,
-        bot_id: str = "default",
-        content: str | None = None,
-        tags: list[str] | None = None,
-        importance: float | None = None,
-        source_message_ids: list[str] | None = None,
-        *, authority: MemoryAuthority | None = None,
-    ) -> Memory | None:
-        """Update an existing memory."""
-        backend = self._get_backend(bot_id, provision_schema=True)
-        stored = backend.update_memory(
-            memory_id,
-            content=content,
-            tags=tags,
-            importance=importance,
-            source_message_ids=source_message_ids,
-            authority=authority,
-        )
-        if stored is None:
-            return None
-        return Memory(
-            id=stored["id"],
-            content=stored["content"],
-            tags=stored["tags"] or ["misc"],
-            importance=stored["importance"],
-            source_message_ids=stored["source_message_ids"] or [],
-            access_count=stored["access_count"],
-            created_at=stored["created_at"],
-            last_accessed=stored["last_accessed"],
-            intent=stored["intent"],
-            stakes=stored["stakes"],
-            emotional_charge=stored["emotional_charge"],
-        )
-
-    async def delete_memory(
-        self,
-        memory_id: str,
-        bot_id: str = "default",
-        user_id: str | None = None,
-        *, authority: MemoryAuthority | None = None,
-    ) -> bool:
-        """Delete a memory; with ``user_id``, only one that user owns."""
-        backend = self._get_backend(bot_id, provision_schema=True)
-        return backend.delete_memory(memory_id, user_id=user_id, authority=authority)
 
     # =========================================================================
     # Message Operations
@@ -554,39 +331,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         except Exception as e:
             logger.error(f"Failed to get recent messages: {e}")
             return []
-
-    async def get_unprocessed_messages(
-        self,
-        bot_id: str = "default",
-        limit: int = 100,
-        *,
-        user_id: str | None = None,
-    ) -> list[Message]:
-        """Get one proven owner's unprocessed messages; unscoped calls return none."""
-        backend = self._get_backend(bot_id)
-        results = backend.get_unprocessed_messages(limit=limit, user_id=user_id)
-        
-        return [
-            Message(
-                id=r["id"],
-                role=r["role"],
-                content=r["content"],
-                timestamp=r["timestamp"],
-                session_id=r.get("session_id"),
-                author=normalize_persisted_author(
-                    r.get("author_entity_type"), r.get("author_entity_id")),
-            )
-            for r in results
-        ]
-
-    async def mark_messages_processed(
-        self,
-        message_ids: list[str],
-        bot_id: str = "default",
-    ) -> None:
-        """Mark messages as processed for memory extraction."""
-        backend = self._get_backend(bot_id, provision_schema=True)
-        backend.mark_messages_processed(message_ids)
 
     # =========================================================================
     # History / Short-term Message Operations (DB-backed, exposed via MCP tools)
@@ -833,7 +577,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             return []
 
     async def clear_messages(self, bot_id: str = "default", user_id: str | None = None) -> int:
-        """Delete one user's conversation rows, never their semantic memories."""
+        """Delete one user's conversation rows."""
         if not isinstance(user_id, str) or not user_id.strip():
             raise ValueError("History mutation requires user_id")
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
@@ -852,11 +596,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         except Exception as e:
             logger.error("Failed to clear messages: %s", e)
             raise
-
-    async def clear_memories(self, bot_id: str = "default", *,
-                             authority: MemoryAuthority | None = None) -> bool:
-        """Delete mutable memories in this caller's scope."""
-        return bool(self._get_backend(bot_id, provision_schema=True).clear(authority=authority))
 
     async def remove_last_message_if_partial(
         self, bot_id: str = "default", role: str = "assistant", user_id: str | None = None,

@@ -92,10 +92,10 @@ def test_summary_flags_can_advance_without_breaking_terminal_retry(rows):
     project_terminal_history(frozen, rows)
     with rows.engine.begin() as connection:
         connection.execute(update(rows.table).values(
-            processed=True, summary_metadata={"summary": "new maintenance metadata"},
+            summarized=True, summary_metadata={"summary": "new maintenance metadata"},
         ))
     project_terminal_history(frozen, rows)
-    assert all(item["processed"] for item in all_rows(rows))
+    assert all(item["summarized"] for item in all_rows(rows))
     assert all(item["summary_metadata"] == {"summary": "new maintenance metadata"} for item in all_rows(rows))
 
 

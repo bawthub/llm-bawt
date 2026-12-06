@@ -12,12 +12,8 @@ import uuid
 
 class TaskType(Enum):
     """Types of tasks the background service can handle."""
-    MEMORY_CONSOLIDATION = "memory_consolidation"
-    MEANING_UPDATE = "meaning_update"
-    MEMORY_MAINTENANCE = "memory_maintenance"
     PROFILE_MAINTENANCE = "profile_maintenance"
     HISTORY_SUMMARIZATION = "history_summarization"
-    MEMORY_EXTRACTION = "memory_extraction"
     MEDIA_ASSETS_GC = "media_assets_gc"
     TOOL_RESULT_GC = "tool_result_gc"
     HARNESS_VERSION_CHECK = "harness_version_check"
@@ -101,64 +97,6 @@ class TaskResult:
 
 
 # Task factory functions for common operations
-def create_meaning_update_task(
-    memory_id: str,
-    intent: str | None = None,
-    stakes: str | None = None,
-    emotional_charge: float | None = None,
-    recurrence_keywords: list[str] | None = None,
-    updated_tags: list[str] | None = None,
-    reason: str = "",
-    bot_id: str = "",
-) -> Task:
-    """Create a task to update meaning metadata on an existing memory."""
-    return Task(
-        task_type=TaskType.MEANING_UPDATE,
-        payload={
-            "memory_id": memory_id,
-            "intent": intent,
-            "stakes": stakes,
-            "emotional_charge": emotional_charge,
-            "recurrence_keywords": recurrence_keywords,
-            "updated_tags": updated_tags,
-            "reason": reason,
-        },
-        bot_id=bot_id,
-    )
-
-
-def create_maintenance_task(
-    bot_id: str = "",
-    user_id: str = "system",
-    run_consolidation: bool = True,
-    run_recurrence_detection: bool = True,
-    run_decay_pruning: bool = False,
-    run_orphan_cleanup: bool = False,
-    dry_run: bool = False,
-) -> Task:
-    """Create a unified memory maintenance task.
-    
-    This task orchestrates multiple maintenance operations:
-    - consolidation: merge similar memories
-    - recurrence_detection: identify and tag recurring themes
-    - decay_pruning: archive low-importance old memories
-    - orphan_cleanup: legacy compatibility flag; no work is performed
-    """
-    return Task(
-        task_type=TaskType.MEMORY_MAINTENANCE,
-        payload={
-            "run_consolidation": run_consolidation,
-            "run_recurrence_detection": run_recurrence_detection,
-            "run_decay_pruning": run_decay_pruning,
-            "run_orphan_cleanup": run_orphan_cleanup,
-            "dry_run": dry_run,
-        },
-        bot_id=bot_id,
-        user_id=user_id,
-        priority=-1,  # Lower priority - background job
-    )
-
-
 def create_profile_maintenance_task(
     entity_id: str,
     bot_id: str,
@@ -271,29 +209,6 @@ def create_harness_version_check_task(
         user_id=user_id,
         priority=priority,
         payload=dict(config or {}),
-    )
-
-
-def create_memory_extraction_task(
-    bot_id: str = "",
-    user_id: str = "system",
-    batch_size: int = 50,
-    model: str | None = None,
-    priority: int = -1,
-) -> Task:
-    """Create a memory extraction task.
-
-    Processes unprocessed messages into semantic memories via LLM extraction.
-    """
-    return Task(
-        task_type=TaskType.MEMORY_EXTRACTION,
-        bot_id=bot_id,
-        user_id=user_id,
-        priority=priority,
-        payload={
-            "batch_size": batch_size,
-            "model": model,
-        },
     )
 
 

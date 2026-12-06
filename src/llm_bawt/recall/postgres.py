@@ -14,7 +14,6 @@ from llm_bawt.retrieval.find import like_pattern
 from sqlalchemy import text
 
 from llm_bawt.bot_tags import SNAPSHOT_SQL, TagPolicyUnavailable, TagSnapshot
-from llm_bawt.memory.ownership import MemoryAuthority
 
 from .budgets import DATABASE_WORKER, compact_json
 from .db_errors import db_sqlstate, is_transient_db_error
@@ -45,8 +44,8 @@ MESSAGE_AUTHORITY = """
 # role=user row authored by another bot, inside the caller's own partition and
 # session (both already pinned above), whose author is in the CURRENT allowed
 # search policy. Excluded/protected bots are never in :delivery_authors, so
-# their deliveries stay unreachable by construction. Memories and tool evidence
-# keep the strict MESSAGE_AUTHORITY.
+# their deliveries stay unreachable by construction. Tool evidence keeps the
+# strict MESSAGE_AUTHORITY.
 HISTORY_AUTHORITY = MESSAGE_AUTHORITY.rstrip().removesuffix(")") + """
       OR (m.role = 'user' AND m.author_entity_type = 'bot'
           AND m.author_entity_id = ANY(CAST(:delivery_authors AS text[]))))
@@ -55,7 +54,7 @@ HISTORY_AUTHORITY = MESSAGE_AUTHORITY.rstrip().removesuffix(")") + """
 
 # Message recall searches a positive public partition map, not an exclusion
 # filter. Each message still needs the trusted user/session and canonical author.
-# The caller's own history uses the same rule; memories/tools stay caller-only.
+# The caller's own history uses the same rule; tools stay caller-only.
 PUBLIC_HISTORY_AUTHORITY = """
     m.bot_id = p.partition AND s.bot_id = p.source_bot AND s.user_id = :user
     AND s.status IN ('active', 'archived')
@@ -123,7 +122,6 @@ def partition_id(bot_id: str) -> str:
 
 
 _MESSAGE_WINDOW = sql_window("m.content")
-_MEMORY_WINDOW = sql_window("mem.content")
 
 
 class RecallDatabase:
@@ -490,38 +488,6 @@ class MessageSource(PostgresSource):
                 "candidate_limit": 96, **UNBOUNDED_WINDOW,
                 "exact_any": "|".join(regex_literal(token) for token in exact),
                 **{f"exact_{i}": like_pattern(token) for i, token in enumerate(exact)}}
-
-
-class MemorySource(PostgresSource):
-    source = "memories"
-    # Explicit ownership supplements the existing source-only recall contract:
-    # every source must resolve to an allowed message; manual facts stay omitted.
-    # The predicate is a bind-only template; extra_params supplies trusted scope.
-    # Current schema physically deletes consolidated originals; no imaginary
-    # superseded column exists to filter. Read only the live memories parent.
-    statement = f"""
-        SELECT mem.id, {_MEMORY_WINDOW[0]}, mem.created_at AS at
-        FROM memories mem
-        {_MEMORY_WINDOW[1]}
-        WHERE mem.bot_id = :partition
-          AND {MemoryAuthority().scope('').read_predicate}
-          AND jsonb_typeof(mem.source_message_ids) = 'array'
-          AND jsonb_array_length(mem.source_message_ids) BETWEEN 1 AND 64
-          AND NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements_text(mem.source_message_ids) src(id)
-            WHERE NOT EXISTS (
-                SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id
-                WHERE m.id = src.id AND {MESSAGE_AUTHORITY}
-            )
-          )
-          AND to_tsvector('english', mem.content) @@ to_tsquery('english', :query)
-        ORDER BY ts_rank(to_tsvector('english', mem.content), to_tsquery('english', :query)) DESC,
-                 mem.created_at DESC, mem.id
-        LIMIT :limit
-    """
-
-    def extra_params(self, scope: RecallScope, query: str) -> dict:
-        return MemoryAuthority(user_id=scope.user_id).scope(scope.bot_id).params
 
 
 class ToolEvidenceSource(PostgresSource):

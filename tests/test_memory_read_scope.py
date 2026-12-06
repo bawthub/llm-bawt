@@ -1,4 +1,4 @@
-"""TASK-2279 part 3: memory list/stats and profile reads narrow to a pinned owner.
+"""TASK-2279 part 3: history stats and profile reads narrow to a pinned owner.
 
 The user-bound client carries TASK-2275's ownership authority (embedded) or
 service principal (MCP), so the routes only have to choose the right client.
@@ -24,31 +24,12 @@ def clients(monkeypatch):
         "alice": Mock(name="alice"),
         "bob": Mock(name="bob"),
     }
-    by_owner[None].list_memories.return_value = [{"id": "a1"}, {"id": "b1"}]
-    by_owner["alice"].list_memories.return_value = [{"id": "a1"}]
-    by_owner["bob"].list_memories.return_value = [{"id": "b1"}]
     for owner, client in by_owner.items():
-        client.stats.return_value = {"messages": {"owner": owner}, "memories": {}}
+        client.stats.return_value = {"messages": {"owner": owner}}
     svc = Mock()
     svc.get_memory_client.side_effect = lambda bot_id, user_id=None: by_owner[user_id]
     monkeypatch.setattr(routes, "get_service", lambda: svc)
     return svc, by_owner
-
-
-def test_list_with_owner_uses_only_that_users_client(clients):
-    svc, by_owner = clients
-    resp = routes.list_memories(limit=5, user_id="alice", bot_id="b")
-    svc.get_memory_client.assert_called_once_with("b", "alice")
-    assert [r.id for r in resp.results] == ["a1"]
-    by_owner["bob"].list_memories.assert_not_called()
-    by_owner[None].list_memories.assert_not_called()
-
-
-def test_list_without_owner_is_unchanged(clients):
-    svc, _ = clients
-    resp = routes.list_memories(limit=5, user_id=None, bot_id="b")
-    svc.get_memory_client.assert_called_once_with("b")
-    assert [r.id for r in resp.results] == ["a1", "b1"]
 
 
 def test_stats_with_and_without_owner(clients):
@@ -60,7 +41,7 @@ def test_stats_with_and_without_owner(clients):
 
 
 @pytest.mark.parametrize("call", [
-    lambda: routes.list_memories(limit=5, user_id="  ", bot_id="b"),
+    lambda: routes.get_memory_stats(user_id="  ", bot_id="b"),
     lambda: routes.get_memory_stats(user_id="", bot_id="b"),
 ])
 def test_blank_owner_is_refused_not_widened(clients, call):

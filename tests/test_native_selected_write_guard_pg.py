@@ -22,7 +22,7 @@ from llm_bawt import task_turn_context
 from llm_bawt.bot_access import service as service_codec
 from llm_bawt.memory.message_store import NativeSelectedOwnerDenied, _NativeSelectedOwnerConstraint
 from llm_bawt.message_authorship import AuthorReference
-from tests.test_message_native_upsert import FALSY_METADATA, INVALID_METADATA, capture_sql, one_upsert, row
+from tests.test_message_native_upsert import FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, one_upsert, row
 from tests.test_message_native_upsert_pg import http_runtime, proof_for, real_storage
 from tests.test_native_selected_owner_pg import _body, _record, native_runtime, rig
 
@@ -365,14 +365,14 @@ def test_constrained_real_pg_retry_immutability_and_zero_source_conflict(real_st
                     "attachments": [], "reasoning": "", "author_entity_type": None, "author_entity_id": None}
     missing = str(uuid.uuid4())
     with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx, pytest.raises(NativeSelectedOwnerDenied):
-        write(content="must not update conflict", session_id=missing, _native_selected_owner=constraint(rig, missing), extract_memory=False)
+        write(content="must not update conflict", session_id=missing, _native_selected_owner=constraint(rig, missing))
     owner_dml(sql)
     assert tx == ["rollback"] and row(store) == final
     _record(record_property, "zero_source_existing_conflict", sql)
 
 
-@pytest.mark.parametrize("metadata", FALSY_METADATA + INVALID_METADATA + [{"nested": {"keep": True}, "extract_memory": True}])
-def test_constrained_pg_exclusion_metadata_and_rollback(real_storage, rig, metadata):
+@pytest.mark.parametrize("metadata", FALSY_METADATA + INVALID_METADATA + OBJECT_METADATA)
+def test_constrained_pg_retry_preserves_stored_summary_metadata(real_storage, rig, metadata):
     store = real_storage.get_backend(rig.bot)._message_rows
     values = dict(message_id="stable", role="assistant", content="first", timestamp=10,
                   session_id=rig.session_id, _native_selected_owner=constraint(rig))
@@ -380,23 +380,11 @@ def test_constrained_pg_exclusion_metadata_and_rollback(real_storage, rig, metad
     with rig.engine.begin() as conn:
         conn.execute(update(store.table).where(store.table.c.id == "stable").values(summary_metadata=metadata))
     first = row(store)
-    invalid = bool(metadata) and not isinstance(metadata, dict)
     with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx:
-        if invalid:
-            with pytest.raises(TypeError, match="mapping"):
-                store.upsert(**{**values, "content": "rollback", "timestamp": 20, "attachments": [], "reasoning": "changed", "extract_memory": False})
-        else:
-            store.upsert(**{**values, "content": "excluded", "extract_memory": False})
+        store.upsert(**{**values, "content": "retry", "timestamp": 20})
     owner_dml(sql)
-    assert tx == (["rollback"] if invalid else ["commit"])
-    if invalid:
-        assert row(store) == first
-    else:
-        actual = row(store)
-        assert actual["processed"] is True
-        assert actual["summary_metadata"] == {**(metadata or {}), "extract_memory": False}
-        store.upsert(**values)
-        assert row(store)["summary_metadata"] == actual["summary_metadata"]
+    assert tx == ["commit"]
+    assert row(store) == {**first, "content": "retry", "timestamp": 20}
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
@@ -411,7 +399,7 @@ def test_constrained_pg_commit_failure_or_cancellation_preserves_prior_row(real_
     event.listen(Session, "before_commit", fail)
     try:
         with capture_sql(rig.engine) as sql, transactions(rig.engine) as tx, pytest.raises(failure, match="precommit failure"):
-            store.upsert(**{**values, "content": "must rollback", "timestamp": 20, "extract_memory": False})
+            store.upsert(**{**values, "content": "must rollback", "timestamp": 20})
         owner_dml(sql)
         assert tx == ["rollback"]
     finally:

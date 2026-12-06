@@ -189,7 +189,7 @@ def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: An
             "session_id": getattr(row, "history_session_id", None) or None,
             "messages": [{"role": "user", "content": prompt}],
             "prefer_steer": False, "reply_mode": "async", "stream": True,
-            "extract_memory": False, "augment_memory": True,
+            "augment_memory": True,
         },
     )
     try:

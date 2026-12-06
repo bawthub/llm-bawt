@@ -49,10 +49,8 @@ server in `log`/`off`, or run them inside the app with its key.
 
 | Group | Examples |
 |---|---|
-| `memory_*` | `memory_store`, `memory_search`, `memory_search_all`, `memory_consolidate` |
 | `messages_*` | `messages_get`, `messages_add`, `messages_search_all`, `messages_ignore_recent` |
 | `context_*` | `context_get_recent` |
-| `facts_*` | `facts_extract` |
 | `system_*` | `system_stats`, `system_run_maintenance` |
 | `bots_*` | `bots_list_available`, `bots_send_message`, `bots_delivery_get`, `bots_deliveries_list`, `bots_delivery_cancel` |
 | `agent_context_*` | `agent_context_health`, `agent_context_compact`, `agent_context_reset` |

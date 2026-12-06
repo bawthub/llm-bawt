@@ -16,7 +16,6 @@ from llm_bawt.service.routes import history, history_pages, memory, service_auth
 MUTATIONS = [
     ("DELETE", "/v1/history?bot_id=b"),
     ("DELETE", "/v1/history/abcdef12?bot_id=b"),
-    ("DELETE", "/v1/memory/abcdef12?bot_id=b"),
     ("POST", "/v1/memory/forget?bot_id=b"),
     ("POST", "/v1/memory/restore?bot_id=b"),
 ]
@@ -39,7 +38,6 @@ def app(monkeypatch):
     monkeypatch.setattr(service_auth, "service_token_source", lambda: _Source())
     client = Mock()
     client.ignore_message_by_id.return_value = True
-    client.delete_memory.return_value = True
     client.restore_ignored_messages.return_value = 0
     client.clear_messages.return_value = 0
     client.clear_memories.return_value = True
@@ -70,8 +68,6 @@ def test_pinned_user_scopes_every_by_id_mutation(app):
     ok = {"Authorization": "Bearer good"}
     assert http.delete("/v1/history/abcdef12?bot_id=b&user_id=alice", headers=ok).status_code == 200
     client.ignore_message_by_id.assert_called_with("abcdef12", user_id="alice")
-    assert http.delete("/v1/memory/abcdef12?bot_id=b&user_id=alice", headers=ok).status_code == 200
-    client.delete_memory.assert_called_with("abcdef12", user_id="alice")
     assert http.post("/v1/memory/forget?bot_id=b", json={"message_id": "abcdef12", "user_id": "alice"},
                      headers=ok).status_code == 200
     assert http.post("/v1/memory/restore?bot_id=b&user_id=alice", headers=ok).status_code == 200

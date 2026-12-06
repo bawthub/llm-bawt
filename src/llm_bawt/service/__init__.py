@@ -2,7 +2,6 @@
 llm-bawt Background Service
 
 A separate async service for handling background tasks like:
-- Memory extraction (with dedicated small model)
 - Context compaction/summarization
 - Embedding generation
 - OpenAI-compatible API server

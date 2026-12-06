@@ -16,7 +16,7 @@ def _setup():
                            connect_args={"check_same_thread": False})
     SQLModel.metadata.create_all(engine, tables=[ScheduledJob.__table__, JobRun.__table__])
     now = datetime.now(timezone.utc)
-    maint = ScheduledJob(job_type=JobType.MEMORY_EXTRACTION, bot_id="b", next_run_at=now + timedelta(hours=1))
+    maint = ScheduledJob(job_type=JobType.MEDIA_GC, bot_id="b", next_run_at=now + timedelta(hours=1))
     prompt = ScheduledJob(job_type=JobType.SEND_PROMPT, bot_id="b")
     with Session(engine) as s:
         s.add(maint)

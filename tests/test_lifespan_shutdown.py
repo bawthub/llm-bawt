@@ -111,15 +111,12 @@ async def test_a_dispatcher_unlock_failure_still_closes_redis_and_the_service(mo
 @pytest.mark.asyncio
 async def test_a_full_teardown_with_stop_events_raises_in_no_phase(monkeypatch):
     """Event.set stop phases return None; none may fail the teardown (TASK-2145)."""
-    import threading
-
     monkeypatch.setattr(
         "llm_bawt.agent_backends.agent_bridge.set_agent_subscriber", lambda _s: None
     )
     events: list[str] = []
     service, scheduler, redis, home_audio = _wiring(events)
     service._ollama_reachability_stop = asyncio.Event()
-    service._embedding_repair_stop = threading.Event()
     service._terminal_recovery_stop = asyncio.Event()
     phases = api.shutdown_phases(
         service, scheduler=scheduler, redis_subscriber=redis, home_audio_worker=home_audio,
@@ -127,7 +124,6 @@ async def test_a_full_teardown_with_stop_events_raises_in_no_phase(monkeypatch):
     assert "ollama reachability stop" in [name for name, _ in phases]
     assert await run_shutdown_phases(phases) == []
     assert service._ollama_reachability_stop.is_set()
-    assert service._embedding_repair_stop.is_set()
     assert service._terminal_recovery_stop.is_set()
     names = [name for name, _ in phases]
     assert names.index("terminal recovery stop") < names.index("background tasks") < names.index("redis subscriber")

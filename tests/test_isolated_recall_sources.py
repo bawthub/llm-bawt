@@ -8,7 +8,7 @@ import pytest
 from llm_bawt.recall.contracts import RecallError, RecallScope
 from llm_bawt.recall.http import BoundedHTTP
 from llm_bawt.recall.postgres import (
-    MESSAGE_AUTHORITY, MemorySource, MessageSource, RecallDatabase, ToolEvidenceSource, regex_literal,
+    MESSAGE_AUTHORITY, MessageSource, RecallDatabase, ToolEvidenceSource, regex_literal,
 )
 from llm_bawt.recall.task_source import TaskSource
 
@@ -196,14 +196,6 @@ def test_exact_any_is_one_literal_regex():
     assert regex_literal("a_b%c\\d") == r"a\_b\%c\\d"
 
 
-def test_memory_requires_every_source_to_resolve_in_non_deleted_caller_session():
-    statement = MemorySource.statement
-    assert "jsonb_array_length(mem.source_message_ids) BETWEEN 1 AND 64" in statement
-    assert statement.count("NOT EXISTS") == 2
-    assert MESSAGE_AUTHORITY in statement
-    assert "UPDATE" not in statement.upper() and "INSERT" not in statement.upper()
-
-
 def test_tool_evidence_never_selects_or_searches_result_or_argument_bodies():
     statement = ToolEvidenceSource.statement
     assert "result_text" not in statement and "arguments" not in statement
@@ -234,7 +226,7 @@ async def test_policy_loading_fails_closed_and_never_reads_bot_content(monkeypat
     assert scope.excluded_bot_ids == frozenset({"excluded"})
     assert scope.allowed_bot_ids == frozenset({"reviewer"})
     assert len(queries) == 1 and "bot_profiles" in queries[0]
-    assert "memories" not in queries[0] and "messages" not in queries[0]
+    assert "messages" not in queries[0]
     # A private caller recalls searchable bots plus itself (TASK-2654);
     # unknown stays refused.
     context.bot_id = "excluded"

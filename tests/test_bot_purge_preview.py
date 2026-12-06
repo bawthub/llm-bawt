@@ -34,7 +34,7 @@ def db():
             conn.exec_driver_sql(f'CREATE TABLE "{table}" ({", ".join(c + " TEXT" for c in sorted(cols))})')
         for slug in ('source', 'other'):
             conn.execute(text("INSERT INTO bot_profiles(slug,updated_at,system_prompt) VALUES (:slug,'v1','private-prompt')"), {'slug': slug})
-        for table in ('messages', 'memories', 'forgotten_messages', 'sessions', 'turn_logs',
+        for table in ('messages', 'forgotten_messages', 'sessions', 'turn_logs',
                       'tool_call_records', 'working_memory_items', 'turn_changed_files', 'tool_approval_requests',
                       'session_resumption_receipts'):
             conn.exec_driver_sql(f"INSERT INTO {table}(bot_id) VALUES ('source'),('other')")
@@ -114,7 +114,7 @@ def test_registered_and_profileless_raw_alias_evidence_is_not_target_owned(db, t
         conn.execute(text(f'INSERT INTO {table} ({",".join(values)}) VALUES ({",".join(":"+k for k in values)})'), values)
     result = snapshot(db)
     assert result['storage_ownership']['status'] == 'ambiguous'
-    for key in ('messages', 'memories', 'forgotten_messages'):
+    for key in ('messages', 'forgotten_messages'):
         row = entries(result)[key]
         assert row['disposition'] == 'unknown' and row['count'] is None
         assert row['observed_storage_count'] == 1

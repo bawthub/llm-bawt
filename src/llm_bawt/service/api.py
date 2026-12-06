@@ -179,7 +179,7 @@ async def lifespan(app):
         log.warning("Failed to initialise media_assets table: %s", e)
 
     # TASK-216: warm the sentence-transformer used by the animation
-    # classifier (and the memory subsystem) in the background so the first
+    # classifier in the background so the first
     # voice response after a restart doesn't pay a ~6s lazy-load. Fire it
     # off-thread — the model load is CPU-bound and ~6s, and we don't want
     # to block the event loop or delay the rest of startup.
@@ -444,15 +444,6 @@ async def lifespan(app):
         log.info("Scheduler started (maintenance interval=%ss; prompt sweep=5s)",
                  config.SCHEDULER_CHECK_INTERVAL_SECONDS)
 
-    # TASK-1843: report-only by default. Enabled repair is bounded, fenced and
-    # runs DB/HTTP off-loop; the stop event also fences in-flight thread writes.
-    from .embedding_repair_job import run_embedding_repair_loop
-    service._embedding_repair_stop = _threading.Event()
-    service._embedding_repair_task = asyncio.create_task(
-        run_embedding_repair_loop(config, model_engine, service._embedding_repair_stop),
-        name="memory-embedding-repair",
-    )
-
     # TASK-1220: register every MCP tool now, before approvals can execute.
     # A lazy import at approval time loads the live bind-mounted tree into a
     # process holding older modules. A failure degrades (approved generic calls
@@ -564,7 +555,6 @@ async def lifespan(app):
 
 BACKGROUND_TASK_ATTRIBUTES = (
     "_terminal_recovery_task",
-    "_embedding_repair_task",
     "_system_event_outbox_task",
     "_tool_persist_task",
     "_mcp_continuation_task",
@@ -622,8 +612,6 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
     phases: list = [("home audio worker", home_audio_worker.stop)]
     if hasattr(service, "_ollama_reachability_stop"):
         phases.append(("ollama reachability stop", service._ollama_reachability_stop.set))
-    if hasattr(service, "_embedding_repair_stop"):
-        phases.append(("embedding repair stop", service._embedding_repair_stop.set))
     if hasattr(service, "_terminal_recovery_stop"):
         phases.append(("terminal recovery stop", service._terminal_recovery_stop.set))
     if scheduler:

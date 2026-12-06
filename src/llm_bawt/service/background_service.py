@@ -47,7 +47,7 @@ _mcp_thread: threading.Thread | None = None
 def _ensure_mcp_server(config: Config) -> None:
     """Ensure the llm-bawt MCP server is running and configure the service to use it.
 
-    This makes memory retrieval happen via MCP tool calls (e.g. tools/memory_search),
+    This makes history retrieval happen via MCP tool calls (e.g. tools/messages_get),
     which can be logged distinctly from embedded DB access.
     """
     global _mcp_thread
@@ -116,8 +116,8 @@ class BackgroundService(
         # when different bot contexts need the same underlying model
         self._client_cache: dict[str, Any] = {}
 
-        # Bounded pool for background jobs (memory extraction, history
-        # summarization, profile/consolidation maintenance, media GC). Kept
+        # Bounded pool for background jobs (history summarization, profile
+        # maintenance, media GC). Kept
         # SEPARATE from the default executor so a burst of per-bot background
         # fan-out can never starve the workers that interactive agent-bridge
         # relays need — that contention stalled continuation turns by minutes
@@ -326,7 +326,6 @@ class BackgroundService(
             database_host=memory_info.postgres_host,
             database_error=memory_info.postgres_error,
             messages_count=memory_info.messages_count,
-            memories_count=memory_info.memories_count,
             pgvector_available=memory_info.pgvector_available,
             embeddings_available=memory_info.embeddings_available,
             mcp_mode=mcp_info.mode,

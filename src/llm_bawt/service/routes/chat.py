@@ -1012,7 +1012,6 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     Supports all standard OpenAI parameters plus llm_bawt extensions:
     - `bot_id`: Bot personality to use (default: the configured DEFAULT_BOT)
     - `augment_memory`: Whether to include memory context (default: true)
-    - `extract_memory`: Whether to extract memories from response (default: true)
     - `include_summaries`: Whether to inject conversation summary records into context (default: true)
     - `tts_mode`: Whether to append TTS output formatting instructions to the system prompt (default: false)
 

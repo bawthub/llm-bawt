@@ -32,9 +32,6 @@ def owners(private_app_pg):
                 VALUES (:id, :bot, :role, :content, :ts, :sid, 'bot', :bot)"""),
                 {"id": str(uuid.uuid4()), "bot": bot, "role": role, "content": label,
                  "ts": timestamp, "sid": session})
-        conn.execute(text(f"INSERT INTO {backend._memories_table_name} (id, bot_id, content, created_at) "
-                          "VALUES (:id, :bot, 'semantic_sentinel', CURRENT_TIMESTAMP)"),
-                     {"id": str(uuid.uuid4()), "bot": bot})
     storage = MemoryStorage.__new__(MemoryStorage)
     storage.get_short_term_manager = lambda *a, **kw: manager
     storage._get_backend = lambda *a, **kw: backend
@@ -51,14 +48,9 @@ def contents(manager):
         return set(conn.execute(text(f"SELECT content FROM {manager._backend._messages_table_name}")).scalars())
 
 
-def assert_semantic_memory_retained(manager):
-    with manager._backend.engine.connect() as conn:
-        assert conn.execute(text(f"SELECT content FROM {manager._backend._memories_table_name}")).scalars().all() == ["semantic_sentinel"]
-
-
 @pytest.mark.parametrize("via_storage", [False, True])
 @pytest.mark.asyncio
-async def test_clear_preserves_other_user_and_semantic_memories(owners, via_storage):
+async def test_clear_preserves_other_user(owners, via_storage):
     bot, manager, storage = owners
     if via_storage:
         assert await storage.clear_messages(bot_id=bot, user_id="user_a") == 4
@@ -67,7 +59,6 @@ async def test_clear_preserves_other_user_and_semantic_memories(owners, via_stor
         manager.user_id = "user_a"
         assert manager.clear() is True
     assert contents(manager) == {"b_answer", "b_summary", "legacy"}
-    assert_semantic_memory_retained(manager)
 
 
 @pytest.mark.parametrize("via_storage", [False, True])
@@ -83,7 +74,6 @@ async def test_partial_selects_latest_within_owner_before_role(owners, via_stora
     assert await remove() is True
     assert await remove() is False  # Latest owned row is now USER, not older summary/foreign assistant.
     assert contents(manager) == {"a_user", "a_summary", "b_answer", "b_summary", "legacy"}
-    assert_semantic_memory_retained(manager)
 
 
 @pytest.mark.asyncio
@@ -100,7 +90,6 @@ async def test_missing_owner_fails_closed_before_mutation(owners, missing):
         with pytest.raises(ValueError, match="requires user_id"):
             await mutate
     assert contents(manager) == before
-    assert_semantic_memory_retained(manager)
 
 
 @pytest.mark.asyncio
@@ -119,4 +108,3 @@ async def test_explicit_internal_operator_clear_all_is_still_bot_wide(owners):
     bot, manager, storage = owners
     assert await storage.clear_all_messages(bot_id=bot) == 7
     assert contents(manager) == set()
-    assert_semantic_memory_retained(manager)

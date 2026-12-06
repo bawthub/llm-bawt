@@ -24,7 +24,7 @@ from llm_bawt.message_authorship import AuthorReference, require_system_author
 # existing ``from llm_bawt.mcp_server.client import ...`` callers are unchanged.
 from .client_admin import MemoryClientAdminMixin
 from .client_crossbot import MemoryClientCrossBotMixin
-from .client_results import MemoryResult, MessageResult
+from .client_results import MessageResult
 from .client_runtime import _run_async
 from .client_short_term import _MCPShortTermManager
 from .client_transport import MemoryClientTransportMixin
@@ -36,7 +36,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "MemoryClient",
-    "MemoryResult",
     "MessageResult",
     "_MCPShortTermManager",
     "_run_async",
@@ -71,7 +70,7 @@ class MemoryClient(
         Args:
             config: Application config.
             bot_id: Bot namespace for memory isolation (required).
-            user_id: User ID for profile attribute extraction (optional; required for extract_facts).
+            user_id: Owning user for history reads and writes (optional).
             server_url: If provided, use server mode; otherwise use embedded mode.
         """
         if not bot_id:
@@ -150,157 +149,6 @@ class MemoryClient(
             return _MCPShortTermManager(self)
         return self._get_storage().get_short_term_manager(self.bot_id)
     
-    # -------------------------------------------------------------------------
-    # Memory Operations
-    # -------------------------------------------------------------------------
-    
-    def store_memory(
-        self,
-        content: str,
-        tags: list[str] | None = None,
-        importance: float = 0.5,
-        source_message_ids: list[str] | None = None,
-    ) -> MemoryResult:
-        """Store a new memory.
-        
-        Args:
-            content: The memory content.
-            tags: Optional list of tags.
-            importance: Importance score (0.0-1.0).
-            source_message_ids: IDs of messages this memory was extracted from.
-            
-        Returns:
-            MemoryResult with the stored memory.
-        """
-        self._ensure_initialized()
-        
-        if self.server_url:
-            result = self._call_server("memory_store", {
-                "content": content,
-                "bot_id": self.bot_id,
-                "tags": tags or ["misc"],
-                "importance": importance,
-                "source_message_ids": source_message_ids or [],
-            })
-            return MemoryResult.from_dict(result)
-        
-        # Embedded mode - call storage directly
-        storage = self._get_storage()
-        result = _run_async(
-            storage.store_memory(
-                content=content,
-                bot_id=self.bot_id,
-                tags=tags or ["misc"],
-                importance=importance,
-                source_message_ids=source_message_ids or [],
-                authority=self._memory_authority,
-            )
-        )
-        return MemoryResult.from_dict(result.to_dict())
-    
-    def search(
-        self,
-        query: str,
-        n_results: int | None = None,
-        min_relevance: float | None = None,
-    ) -> list[MemoryResult]:
-        """Search memories by semantic similarity.
-        
-        Args:
-            query: Search query text.
-            n_results: Maximum results to return.
-            min_relevance: Minimum relevance threshold.
-            
-        Returns:
-            List of MemoryResult sorted by relevance.
-        """
-        self._ensure_initialized()
-        
-        n_results = n_results or self.config.MEMORY_N_RESULTS
-        if min_relevance is None:
-            # An explicit 0.0 disables filtering; only an omitted threshold
-            # takes the configured default.
-            min_relevance = self.config.MEMORY_MIN_RELEVANCE
-        
-        if self.server_url:
-            results = self._call_server("memory_search", {
-                "query": query,
-                "bot_id": self.bot_id,
-                "n_results": n_results,
-                "min_relevance": min_relevance,
-            })
-            return [MemoryResult.from_dict(r) for r in results]
-        
-        # Embedded mode
-        storage = self._get_storage()
-        results = _run_async(
-            storage.search_memories(
-                query=query,
-                bot_id=self.bot_id,
-                n_results=n_results,
-                min_relevance=min_relevance,
-                authority=self._memory_authority,
-            )
-        )
-        return [MemoryResult.from_dict(r.to_dict()) for r in results]
-    
-    def get_recent_context(
-        self,
-        n_messages: int = 10,
-        n_memories: int = 5,
-        query: str | None = None,
-    ) -> dict[str, Any]:
-        """Get recent conversation context including messages and memories.
-        
-        Args:
-            n_messages: Number of recent messages.
-            n_memories: Number of relevant memories.
-            query: Optional query for memory relevance.
-            
-        Returns:
-            Dict with 'messages' and 'memories' keys.
-        """
-        self._ensure_initialized()
-        
-        if self.server_url:
-            return self._call_server("context_get_recent", {
-                "bot_id": self.bot_id,
-                "n_messages": n_messages,
-                "n_memories": n_memories,
-                "query": query,
-            })
-        
-        # Embedded mode - compose from messages + memories
-        storage = self._get_storage()
-        
-        # Get recent messages
-        messages = _run_async(
-            storage.get_recent_messages(
-                bot_id=self.bot_id,
-                max_messages=n_messages,
-                authority=self._memory_authority,
-            )
-        )
-        
-        # Get relevant memories
-        memories: list = []
-        if n_memories > 0:
-            search_query = query or (messages[-1].content if messages else "")
-            if search_query:
-                memories = _run_async(
-                    storage.search_memories(
-                        query=search_query,
-                        bot_id=self.bot_id,
-                        n_results=n_memories,
-                        authority=self._memory_authority,
-                    )
-                )
-        
-        return {
-            "messages": [m.to_dict() for m in messages],
-            "memories": [m.to_dict() for m in memories],
-        }
-
     # Admin / UX operations live in client_admin.MemoryClientAdminMixin.
 
     # -------------------------------------------------------------------------
@@ -479,15 +327,6 @@ class MemoryClient(
             return int(_run_async(storage.clear_all_messages(bot_id=self.bot_id)))
         return int(_run_async(storage.clear_messages(bot_id=self.bot_id, user_id=user_id)))
 
-    def clear_memories(self) -> bool:
-        """Delete all distilled memories for this bot."""
-        self._ensure_initialized()
-        if self.server_url:
-            return bool(self._call_server("memory_clear", {"bot_id": self.bot_id}))
-        storage = self._get_storage()
-        return bool(_run_async(storage.clear_memories(
-            bot_id=self.bot_id, authority=self._memory_authority)))
-
     def remove_last_message_if_partial(self, role: str, *, user_id: str | None = None) -> bool:
         user_id = self._history_user(user_id)
         if user_id is None:
@@ -531,83 +370,6 @@ class MemoryClient(
             )
         )
     
-    def update_memory(
-        self,
-        memory_id: str,
-        content: str | None = None,
-        importance: float | None = None,
-        tags: list[str] | None = None,
-        source_message_ids: list[str] | None = None,
-    ) -> MemoryResult | None:
-        """Update an existing memory.
-        
-        Args:
-            memory_id: ID of memory to update.
-            content: New content (if updating).
-            importance: New importance score.
-            tags: New tags list.
-            source_message_ids: Human-message sources for the new fact; None preserves existing sources.
-
-        Returns:
-            Updated MemoryResult or None if not found.
-        """
-        self._ensure_initialized()
-        
-        if self.server_url:
-            result = self._call_server("memory_update", {
-                "memory_id": memory_id,
-                "bot_id": self.bot_id,
-                "content": content,
-                "importance": importance,
-                "tags": tags,
-                "source_message_ids": source_message_ids,
-            })
-            return MemoryResult.from_dict(result) if result else None
-
-        # Embedded mode
-        storage = self._get_storage()
-        result = _run_async(
-            storage.update_memory(
-                memory_id=memory_id,
-                bot_id=self.bot_id,
-                content=content,
-                importance=importance,
-                tags=tags,
-                source_message_ids=source_message_ids,
-                authority=self._memory_authority,
-            )
-        )
-        return MemoryResult.from_dict(result.to_dict()) if result else None
-    
-    def delete_memory(self, memory_id: str, *, user_id: str | None = None) -> bool:
-        """Delete a memory by ID.
-        
-        Args:
-            memory_id: ID of memory to delete.
-            
-        Returns:
-            True if deleted, False if not found.
-        """
-        user_id = self._history_user(user_id)
-        self._ensure_initialized()
-        
-        if self.server_url:
-            args = {"memory_id": memory_id, "bot_id": self.bot_id}
-            if user_id is not None:
-                args["user_id"] = user_id
-            return self._call_server("memory_delete", args)
-        
-        # Embedded mode
-        storage = self._get_storage()
-        return _run_async(
-            storage.delete_memory(
-                memory_id=memory_id,
-                bot_id=self.bot_id,
-                user_id=user_id,
-                authority=MemoryAuthority(user_id=user_id, operator=user_id is None),
-            )
-        )
-
     # -------------------------------------------------------------------------
     # Message Operations
     # -------------------------------------------------------------------------
@@ -759,150 +521,7 @@ class MemoryClient(
             for r in results
         ]
 
-    # -------------------------------------------------------------------------
-    # Extraction Operations
-    # -------------------------------------------------------------------------
-    
-    def extract_facts(
-        self,
-        messages: list[dict],
-        store: bool = True,
-        use_llm: bool = True,
-    ) -> list[MemoryResult]:
-        """Extract facts from conversation messages.
-        
-        Args:
-            messages: Message dicts with role/content and unique IDs on human turns.
-            store: Whether to persist extracted facts as memories.
-            use_llm: Whether to use LLM extraction (vs heuristics).
-
-        Returns:
-            List of extracted MemoryResult objects.
-        """
-        from llm_bawt.memory.extraction.service import MemoryExtractionService
-
-        MemoryExtractionService.require_source_ids(messages)
-        self._ensure_initialized()
-
-        if self.server_url:
-            if not self.user_id:
-                raise ValueError("user_id is required for extract_facts")
-            results = self._call_server("facts_extract", {
-                "messages": messages,
-                "bot_id": self.bot_id,
-                "user_id": self.user_id,
-                "store": store,
-                "use_llm": use_llm,
-            })
-            return [MemoryResult.from_dict(r) for r in results]
-        
-        # Embedded mode - call extraction directly
-        from llm_bawt.mcp_server.extraction import extract_facts_from_messages
-        
-        if not self.user_id:
-            raise ValueError("user_id is required for extract_facts")
-        facts = _run_async(
-            extract_facts_from_messages(
-                messages=messages,
-                config=self.config,
-                use_llm=use_llm,
-                user_id=self.user_id,
-                bot_id=self.bot_id,
-            )
-        )
-        
-        if not facts:
-            return []
-        
-        # Store facts if requested
-        if store:
-            stored = []
-            storage = self._get_storage()
-            for fact in facts:
-                memory = _run_async(storage.store_extracted_memory(
-                    content=fact["content"], bot_id=self.bot_id,
-                    tags=fact.get("tags", ["misc"]),
-                    importance=fact.get("importance", 0.5),
-                    source_message_ids=fact.get("source_message_ids", []),
-                    authority=self._memory_authority,
-                ))
-                stored.append(MemoryResult.from_dict(memory.to_dict()))
-            return stored
-        
-        return [MemoryResult.from_dict(f) for f in facts]
-    
-    # Cross-bot discovery/search lives in client_crossbot.MemoryClientCrossBotMixin.
-
-    # -------------------------------------------------------------------------
-    # Additional Memory Operations
-    # -------------------------------------------------------------------------
-    
-    def add_memory(
-        self,
-        content: str,
-        tags: list[str] | None = None,
-        importance: float = 0.5,
-        source_message_ids: list[str] | None = None,
-    ) -> str:
-        """Add a memory and return its ID.
-        
-        Convenience wrapper around store_memory that returns just the ID.
-        """
-        result = self.store_memory(
-            content=content,
-            tags=tags,
-            importance=importance,
-            source_message_ids=source_message_ids,
-        )
-        return result.id
-    
-    def list_recent(self, n: int = 50) -> list[dict]:
-        """List recent memories.
-        
-        Args:
-            n: Maximum number of memories to return.
-            
-        Returns:
-            List of memory dicts ordered by recency.
-        """
-        self._ensure_initialized()
-        
-        if self.server_url:
-            return self._call_server("memory_list_recent", {"bot_id": self.bot_id, "n": n})
-        
-        # Embedded mode
-        storage = self._get_storage()
-        backend = storage.get_backend(self.bot_id)
-        if hasattr(backend, 'list_recent'):
-            return backend.list_recent(n=n, authority=self._memory_authority)
-        return []
-    
-    def supersede_memory(self, old_memory_id: str, new_memory_id: str) -> bool:
-        """Mark a memory as superseded by another.
-        
-        Used for memory evolution - when a fact is updated, the old version
-        is superseded rather than deleted to preserve history.
-        
-        Args:
-            old_memory_id: ID of the memory being replaced.
-            new_memory_id: ID of the new memory (or "DELETED" for soft delete).
-            
-        Returns:
-            True if successful.
-        """
-        self._ensure_initialized()
-        
-        if self.server_url:
-            return self._call_server("memory_supersede", {
-                "bot_id": self.bot_id,
-                "old_memory_id": old_memory_id,
-                "new_memory_id": new_memory_id,
-            })
-        
-        # No backend currently implements supersede. Do not provision schema
-        # or create an unscoped mutation dispatch for a future implementation.
-        return False
-
+    # Cross-bot search lives in client_crossbot.MemoryClientCrossBotMixin.
     # Server-mode transport (_call_server / _log_response_debug) lives in
     # client_transport.MemoryClientTransportMixin.
 
@@ -918,7 +537,7 @@ def get_memory_client(
     Args:
         config: Application config.
         bot_id: Bot namespace (required).
-        user_id: User ID for profile attribute extraction (optional).
+        user_id: Owning user for history reads and writes (optional).
         server_url: Optional MCP server URL for server mode.
         
     Returns:

@@ -279,7 +279,7 @@ class CancelNoticePump:
                 "bot_id": sender, "user": user, "session_id": None,
                 "messages": [{"role": "user", "content": message}],
                 "prefer_steer": True, "reply_mode": "async",
-                "extract_memory": False, "augment_memory": False, "stream": True,
+                "augment_memory": False, "stream": True,
             },
         )
         return record
