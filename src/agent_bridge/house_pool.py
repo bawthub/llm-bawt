@@ -208,11 +208,11 @@ def render_compose(config: object, base_compose: Path) -> dict:
                 # TASK-2184: the preview's Repos page reads the dev tree from
                 # /repos (read-only below) and shows host paths from here.
                 "REPOS_HOST_ROOT": "${HOME}/dev",
-                # TASK-2386: the preview's DB URL is injected at creation from
-                # the root-only secrets volume (scripts/compose-secrets), never
-                # read from the frontend env file. Null takes it from Compose's
-                # environment and, unset, removes the env-file value.
-                "DATABASE_URL": None,
+                # TASK-2842: the preview's DB URL is a raw file bound from the
+                # root-only secrets volume, never an env value. Empty overrides
+                # any frontend env-file value; the server loads the file.
+                "DATABASE_URL": "",
+                "DATABASE_URL_FILE": "/run/secrets/DATABASE_URL",
             },
             # Claude state comes from the mansion parent. Add Codex state in
             # the identical locations, regardless of the selected start command.
@@ -222,6 +222,7 @@ def render_compose(config: object, base_compose: Path) -> dict:
                 "${HOME}/.codex/config.toml:/home/bridge/.codex/config.toml",
                 "${HOME}/.codex/sessions:/home/bridge/.codex/sessions",
                 "house-service-token:/run/bawthub-service-token:ro",
+                "${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/DATABASE_URL:/run/secrets/DATABASE_URL:ro",
                 # Same dev tree as the mansion frontend, read-only so the
                 # Repos viewer can't modify it. The host-identical path that
                 # linked worktrees need is already inherited from the mansion.
