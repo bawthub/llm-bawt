@@ -42,7 +42,7 @@ SECRET_NAMES = frozenset({"LLM_BAWT_SECRET_KEY", "LLM_BAWT_POSTGRES_PASSWORD", "
 # TASK-2842: secrets a container reads only as /run/secrets/NAME (a raw file
 # bound from this volume), never as a renderer --env-file input.
 FILE_ONLY_NAMES = frozenset({"ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_API_KEY", "LLM_BAWT_REDDIT_CLIENT_SECRET",
-                             "LLM_BAWT_TALK_PROVISIONER_TOKEN"})
+                             "LLM_BAWT_TALK_PROVISIONER_TOKEN", "HF_TOKEN"})
 # "published": the value already in this volume as NAME.env (TASK-2842: lets a
 # host whose .env no longer holds it still get the raw NAME file).
 SOURCE_KINDS = frozenset({"project_env", "key_file", "published"})

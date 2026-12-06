@@ -472,9 +472,11 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
         # Destinations are the product's own Compose file's container paths.
         data_mounts=["/app/.logs", "/app/models", "/root/.config/llm-bawt", "/root/.cache/huggingface",
                      "/root/.cache/llm-bawt/models", "/run/bawthub-service-token", "/run/llm-bawt-api-key",
-                     "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_REDIS_URL"],
+                     "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_REDIS_URL",
+                     "/run/secrets/HF_TOKEN"],
         # The service's own Compose environment names (never values).
         env_names=["BAWTHUB_SERVICE_TOKEN_FILE", "FLASHINFER_CUDA_ARCH_LIST", "HF_HUB_DISABLE_PROGRESS_BARS", "HF_HUB_DISABLE_XET", "HF_TOKEN",
+                   "HF_TOKEN_FILE",
                    "LLAMA_CPP_N_GPU_LAYERS", "LLM_BAWT_API_KEY_FILE", "LLM_BAWT_API_URL", "LLM_BAWT_DEFAULT_MODEL_ALIAS",
                    "LLM_BAWT_DEFAULT_USER", "LLM_BAWT_LLAMA_CPP_FLASH_ATTN", "LLM_BAWT_LLAMA_CPP_N_BATCH",
                    "LLM_BAWT_LLAMA_CPP_N_CTX", "LLM_BAWT_LLAMA_CPP_N_GPU_LAYERS", "LLM_BAWT_LOG_DIR",

@@ -610,8 +610,8 @@ services:
       - TOKENIZERS_PARALLELISM
       - TRANSFORMERS_NO_ADVISORY_WARNINGS
       - TRANSFORMERS_VERBOSITY
-      # Model downloads (PENDING_RETIREMENT).
-      - HF_TOKEN
+      # Model downloads (PENDING_RETIREMENT); TASK-2842: delivered as a file.
+      - HF_TOKEN_FILE=/run/secrets/HF_TOKEN
       # TASK-2380: this bridge's API key (its own read-only directory volume).
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
       # TASK-1485: the voice client authenticates to BawtHub's internal voice
@@ -640,6 +640,12 @@ services:
       - type: bind
         source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
         target: /run/secrets/LLM_BAWT_REDIS_URL
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/HF_TOKEN
+        target: /run/secrets/HF_TOKEN
         read_only: true
         bind:
           create_host_path: false
