@@ -31,7 +31,8 @@ def test_no_service_copies_the_redis_secret_under_another_name():
         services = (yaml.safe_load(path.read_text()) or {}).get("services") or {}
         for name, service in services.items():
             for key, value in _environment(service or {}):
-                if key != SECRET and value and SECRET in value:
+                # TASK-2842: NAME_FILE holds the path of the secret file, not the value.
+                if key not in (SECRET, SECRET + "_FILE") and value and SECRET in value:
                     offenders.append(f"{path.name}:{name}:{key}")
     assert offenders == []
 

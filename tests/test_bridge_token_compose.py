@@ -44,8 +44,10 @@ def _env(service: dict) -> dict[str, str]:
     return {name: value for name, _, value in (item.partition("=") for item in env)}
 
 
-def _split(volume: str) -> list[str]:
+def _split(volume: str | dict) -> list[str]:
     """Split a short-syntax volume on ':' outside ``${...}`` substitutions."""
+    if isinstance(volume, dict):  # long syntax (TASK-2842 secret-file binds)
+        return [volume["source"], volume["target"], *(["ro"] if volume.get("read_only") else [])]
     parts, current, depth = [], "", 0
     for char in volume:
         depth += {"{": 1, "}": -1}.get(char, 0)

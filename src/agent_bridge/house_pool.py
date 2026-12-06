@@ -222,7 +222,7 @@ def render_compose(config: object, base_compose: Path) -> dict:
                 "${HOME}/.codex/config.toml:/home/bridge/.codex/config.toml",
                 "${HOME}/.codex/sessions:/home/bridge/.codex/sessions",
                 "house-service-token:/run/bawthub-service-token:ro",
-                "${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/DATABASE_URL:/run/secrets/DATABASE_URL:ro",
+                "${LLM_BAWT_SECRETS_DIR:?set by the installer}/DATABASE_URL:/run/secrets/DATABASE_URL:ro",
                 # Same dev tree as the mansion frontend, read-only so the
                 # Repos viewer can't modify it. The host-identical path that
                 # linked worktrees need is already inherited from the mansion.

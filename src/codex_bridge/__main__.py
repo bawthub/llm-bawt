@@ -138,7 +138,7 @@ def _redact(s: str | None, *, keep: int = 6) -> str:
 
 def main() -> None:
     # TASK-2842: secrets arrive as NAME_FILE mounts.
-    from llm_bawt import secret_files
+    import llm_bawt.secret_files as secret_files
 
     secret_files.load()
     from llm_bawt.api_auth.outbound import install as _install_api_key  # TASK-2380

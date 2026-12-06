@@ -84,6 +84,7 @@ def test_compose_runs_guard_without_runtime_source_mounts():
     dockerfile = (ROOT / "Dockerfile.app-cpu").read_text()
     assert service["entrypoint"] == ["python", "-I", "/usr/local/libexec/ops-reconciler-entrypoint.py"]
     assert PIN in service["environment"]
-    assert all(not volume.split(":")[1].startswith("/app") for volume in service["volumes"])
+    assert all(not (volume["target"] if isinstance(volume, dict) else volume.split(":")[1]).startswith("/app")
+               for volume in service["volumes"])
     assert ".:/srv/llm-bawt-repo:ro" in service["volumes"]
     assert "COPY docker/ops-reconciler-entrypoint.py /usr/local/libexec/ops-reconciler-entrypoint.py" in dockerfile

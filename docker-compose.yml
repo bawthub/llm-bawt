@@ -213,43 +213,43 @@ services:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/POSTGRES_PASSWORD
         target: /run/secrets/POSTGRES_PASSWORD
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
         target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY
         target: /run/secrets/LLM_BAWT_SECRET_KEY
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
         target: /run/secrets/LLM_BAWT_REDIS_URL
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/ANTHROPIC_API_KEY
         target: /run/secrets/ANTHROPIC_API_KEY
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDDIT_CLIENT_SECRET
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDDIT_CLIENT_SECRET
         target: /run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_TALK_PROVISIONER_TOKEN
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_TALK_PROVISIONER_TOKEN
         target: /run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN
         read_only: true
         bind:
@@ -446,19 +446,19 @@ services:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LOCAL_ANTHROPIC_API_KEY
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LOCAL_ANTHROPIC_API_KEY
         target: /run/secrets/LOCAL_ANTHROPIC_API_KEY
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
         target: /run/secrets/LLM_BAWT_REDIS_URL
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/ANTHROPIC_API_KEY
         target: /run/secrets/ANTHROPIC_API_KEY
         read_only: true
         bind:
@@ -626,19 +626,19 @@ services:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/POSTGRES_PASSWORD
         target: /run/secrets/POSTGRES_PASSWORD
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
         target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
         target: /run/secrets/LLM_BAWT_REDIS_URL
         read_only: true
         bind:

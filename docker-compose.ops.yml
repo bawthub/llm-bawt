@@ -75,19 +75,19 @@ services:
       - ops-receipts:/var/lib/llm-bawt-ops
       # TASK-2842: raw secret files from the root-only compose-secrets volume.
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/POSTGRES_PASSWORD
         target: /run/secrets/POSTGRES_PASSWORD
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
         target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        source: ${LLM_BAWT_SECRETS_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
         target: /run/secrets/LLM_BAWT_REDIS_URL
         read_only: true
         bind:
