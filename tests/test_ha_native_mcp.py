@@ -244,36 +244,15 @@ class TestHAToolConversion:
 class TestToolListIntegration:
     """Test that HA native tools integrate into the tool list correctly."""
 
-    def test_ha_native_tools_replace_home_tool(self):
-        ha_tools = [
-            Tool(name="HassTurnOn", description="Turn on", parameters=[]),
-            Tool(name="HassTurnOff", description="Turn off", parameters=[]),
-        ]
-        tools = get_tools_list(
-            include_home_tools=True,  # would normally include HOME_TOOL
-            ha_native_tools=ha_tools,  # but native takes priority
-        )
-        tool_names = [t.name for t in tools]
-        assert "HassTurnOn" in tool_names
-        assert "HassTurnOff" in tool_names
-        assert "home" not in tool_names  # legacy should NOT be present
-
-    def test_legacy_home_when_no_native(self):
-        tools = get_tools_list(include_home_tools=True, ha_native_tools=None)
-        tool_names = [t.name for t in tools]
-        assert "home" in tool_names
-
-    def test_no_home_tools_at_all(self):
-        tools = get_tools_list(include_home_tools=False, ha_native_tools=None)
-        tool_names = [t.name for t in tools]
+    def test_no_ha_tools_without_native(self):
+        tool_names = [t.name for t in get_tools_list(ha_native_tools=None)]
         assert "home" not in tool_names
 
-    def test_ha_native_tools_without_include_home_flag(self):
-        """Native tools should be added even if include_home_tools=False."""
+    def test_ha_native_tools_are_added(self):
         ha_tools = [
             Tool(name="HassTurnOn", description="Turn on", parameters=[]),
         ]
-        tools = get_tools_list(include_home_tools=False, ha_native_tools=ha_tools)
+        tools = get_tools_list(ha_native_tools=ha_tools)
         tool_names = [t.name for t in tools]
         assert "HassTurnOn" in tool_names
         assert "home" not in tool_names

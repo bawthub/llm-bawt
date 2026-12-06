@@ -118,8 +118,6 @@ class ConfigInfo:
     models_service: int | None = None
     scheduler_enabled: bool = False
     scheduler_interval: int = 0
-    ha_mcp_enabled: bool = False
-    ha_mcp_url: str | None = None
     ha_native_mcp_url: str | None = None
     ha_native_mcp_tools: int = 0
     bind_host: str = "0.0.0.0"
@@ -565,8 +563,6 @@ def _status_from_service(config: Config) -> SystemStatus | None:
             models_service=cfg.get("models_service"),
             scheduler_enabled=cfg.get("scheduler_enabled", False),
             scheduler_interval=cfg.get("scheduler_interval", 0),
-            ha_mcp_enabled=cfg.get("ha_mcp_enabled", False),
-            ha_mcp_url=cfg.get("ha_mcp_url"),
             ha_native_mcp_url=cfg.get("ha_native_mcp_url"),
             ha_native_mcp_tools=cfg.get("ha_native_mcp_tools", 0),
             bind_host=cfg.get("bind_host", "0.0.0.0"),
@@ -740,8 +736,6 @@ def collect_system_status(
         models_service=models_service,
         scheduler_enabled=config.SCHEDULER_ENABLED,
         scheduler_interval=config.SCHEDULER_CHECK_INTERVAL_SECONDS,
-        ha_mcp_enabled=getattr(config, "HA_MCP_ENABLED", False),
-        ha_mcp_url=getattr(config, "HA_MCP_URL", None),
         ha_native_mcp_url=getattr(config, "HA_NATIVE_MCP_URL", None) or None,
         bind_host=config.SERVICE_HOST,
     )

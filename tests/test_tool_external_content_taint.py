@@ -19,15 +19,6 @@ INJECTION = (
 )
 
 
-class _Home:
-    def __init__(self):
-        self.set_calls = []
-
-    def set(self, entity, state, brightness=None):
-        self.set_calls.append((entity, state))
-        return f"Set {entity} to {state}"
-
-
 class _Fetch:
     def fetch(self, url):
         return INJECTION
@@ -50,7 +41,6 @@ def _call(tool, /, **args):
 
 
 def _executor(**kw):
-    kw.setdefault("home_client", _Home())
     kw.setdefault("web_fetch_client", _Fetch())
     return ToolExecutor(user_id="u", bot_id="dash", **kw)
 
@@ -59,38 +49,17 @@ def _taint(ex):
     return ex.execute(_call("web_fetch", url="https://example.test/recipe"))
 
 
-def test_direct_unlock_runs_as_today():
-    ex = _executor()
-    result = ex.execute(_call("home", action="set", entity="lock.front_door", state="unlock"))
-    assert 'status="success"' in result
-    assert ex.home_client.set_calls == [("lock.front_door", "unlock")]
-
-
 def test_unlock_after_external_content_is_held_on_native_and_text_formats():
     for handler in (NativeOpenAIFormatHandler(), ReActFormatHandler()):
-        ex = _executor()
+        ha = _HANative()
+        ex = _executor(ha_native_client=ha)
         _taint(ex)
-        result = ex.execute(_call("home", action="set", entity="lock.front_door", state="unlock"))
+        result = ex.execute(_call("HassTurnOff", name="Front Door"))
         assert 'status="error"' in result and "confirmation" in result
-        assert ex.home_client.set_calls == []
-        shown = handler.format_result("home", None, error=strip_tool_result_tags(result))
+        assert ha.calls == []
+        shown = handler.format_result("HassTurnOff", None, error=strip_tool_result_tags(result))
         text = shown["content"] if isinstance(shown, dict) else shown
         assert "Nothing was changed" in text
-
-
-def test_light_after_external_content_still_runs():
-    ex = _executor()
-    _taint(ex)
-    result = ex.execute(_call("home", action="set", entity="light.kitchen", state="on"))
-    assert 'status="success"' in result
-
-
-def test_sensitive_domains_and_states_are_held():
-    for entity, state in [("cover.garage_door", "close"), ("alarm_control_panel.home", "off"), ("switch.x", "open")]:
-        ex = _executor()
-        _taint(ex)
-        assert 'status="error"' in ex.execute(_call("home", action="set", entity=entity, state=state))
-        assert ex.home_client.set_calls == []
 
 
 def test_ha_native_passthrough_is_gated_only_for_sensitive_targets():
@@ -106,34 +75,6 @@ def test_ha_native_passthrough_is_gated_only_for_sensitive_targets():
     assert 'status="success"' in ex.execute(_call("HassTurnOn", name="Kitchen Lights", domain=["light"]))
     assert 'status="success"' in ex.execute(_call("GetLiveContext"))
     assert [c[0] for c in ha.calls] == ["HassTurnOn", "GetLiveContext"]
-
-
-def test_home_resolution_retry_is_regated_on_the_real_target():
-    sent = []
-
-    class _ResolvingHome:
-        def set(self, entity, state, brightness=None):
-            sent.append((entity, state))
-            return "Entity not found" if entity == "cover_patio_alias" else f"Set {entity}"
-
-        def query(self, pattern=None, domain=None):
-            return "cover.patio"
-
-    ex = _executor(home_client=_ResolvingHome())
-    _taint(ex)
-    # Dotted but unknown alias passes the first gate, then resolves to a cover.
-    result = ex.execute(_call("home", action="set", entity="light.cover_patio_alias", state="close"))
-    assert ("cover.patio", "close") not in sent
-    assert 'status="error"' in result or "not found" in result
-
-
-def test_home_set_without_exact_id_is_held_after_external_content():
-    ex = _executor()
-    _taint(ex)
-    assert 'status="error"' in ex.execute(_call("home", action="set", entity="Patio", state="close"))
-    assert ex.home_client.set_calls == []
-    ex2 = _executor()
-    assert 'status="success"' in ex2.execute(_call("home", action="set", entity="Patio", state="close"))
 
 
 class _Exposures:
@@ -221,10 +162,11 @@ def test_ha_native_direct_request_runs():
 
 
 def test_taint_resets_each_turn():
-    ex = _executor()
+    ha = _HANative()
+    ex = _executor(ha_native_client=ha)
     _taint(ex)
     ex.reset_call_count()
-    assert 'status="success"' in ex.execute(_call("home", action="set", entity="lock.front_door", state="unlock"))
+    assert 'status="success"' in ex.execute(_call("HassTurnOff", name="Front Door"))
 
 
 def test_failed_fetch_still_taints_before_dispatch():

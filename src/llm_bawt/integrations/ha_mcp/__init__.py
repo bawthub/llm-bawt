@@ -1,5 +1,5 @@
 """Home Assistant MCP integration."""
 
-from .client import HomeAssistantMCPClient, HomeAssistantNativeClient, HAToolDefinition
+from .client import HomeAssistantNativeClient, HAToolDefinition
 
-__all__ = ["HomeAssistantMCPClient", "HomeAssistantNativeClient", "HAToolDefinition"]
+__all__ = ["HomeAssistantNativeClient", "HAToolDefinition"]

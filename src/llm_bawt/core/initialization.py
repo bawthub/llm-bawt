@@ -14,7 +14,7 @@ from ..clients import LLMClient
 from ..runtime_settings import RuntimeSettingsResolver
 from ..config_resolver import ConfigResolver
 from ..mcp_server.client import MemoryClient
-from ..integrations.ha_mcp.client import HomeAssistantMCPClient, HomeAssistantNativeClient
+from ..integrations.ha_mcp.client import HomeAssistantNativeClient
 from ..integrations.newsapi.client import NewsAPIClient
 from ..search import get_search_client, SearchClient
 from ..utils.config import Config
@@ -76,7 +76,6 @@ class OrchestratorInitializationMixin:
         # Bots without memory read only the person's name (TASK-2643).
         self.profile_name_reader: ProfileManager | None = None
         self.search_client: SearchClient | None = None
-        self.home_client: HomeAssistantMCPClient | None = None
         self.ha_native_client: HomeAssistantNativeClient | None = None
         self.news_client: NewsAPIClient | None = None
         self.web_fetch_client: "WebFetchClient | None" = None
@@ -257,17 +256,6 @@ class OrchestratorInitializationMixin:
                     logger.warning("HA native MCP connected but no tools discovered")
         except Exception as e:
             logger.warning(f"Failed to initialize HA native MCP: {e}")
-
-        # Fallback to legacy custom MCP server
-        if not getattr(config, "HA_MCP_ENABLED", False):
-            return
-        try:
-            client = HomeAssistantMCPClient(config)
-            if client.available:
-                self.home_client = client
-                logger.debug("Legacy Home Assistant MCP client initialized")
-        except Exception as e:
-            logger.warning(f"Failed to initialize legacy HA MCP client: {e}")
 
     def _init_bawthub_mcp(self, config: Config) -> None:
         """BawtHub MCP tools for every regular (non-agent) tool-using bot.

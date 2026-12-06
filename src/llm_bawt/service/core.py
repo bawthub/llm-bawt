@@ -849,7 +849,6 @@ class ServiceLLMBawt(BaseLLMBawt):
                 messages=messages,
                 client=self.client,
                 search_client=self.search_client,
-                home_client=self.home_client,
                 ha_native_client=self.ha_native_client,
                 news_client=self.news_client,
                 web_fetch_client=self.web_fetch_client,

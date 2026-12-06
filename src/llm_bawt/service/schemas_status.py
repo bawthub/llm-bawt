@@ -93,8 +93,6 @@ class ConfigInfoSchema(BaseModel):
     models_service: int | None = None
     scheduler_enabled: bool = False
     scheduler_interval: int = 0
-    ha_mcp_enabled: bool = False
-    ha_mcp_url: str | None = None
     ha_native_mcp_url: str | None = None
     ha_native_mcp_tools: int = 0
     bind_host: str = "0.0.0.0"

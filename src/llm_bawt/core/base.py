@@ -77,7 +77,7 @@ def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
     return bool(has_mcp_discovery(bot) or any(
         getattr(bot, name, None) for name in (
             "memory", "search_client", "news_client", "web_fetch_client",
-            "home_client", "ha_native_client", "model_lifecycle",
+            "ha_native_client", "model_lifecycle",
         )
     ))
 
@@ -262,7 +262,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 has_tool_backend = has_mcp_discovery(self) or any(
                     c is not None
                     for c in (
-                        self.home_client,
                         self.ha_native_client,
                         getattr(self, "search_client", None),
                         getattr(self, "news_client", None),
@@ -284,7 +283,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                         messages=context_messages,
                         client=self.client,
                         search_client=self.search_client,
-                        home_client=self.home_client,
                         ha_native_client=self.ha_native_client,
                         news_client=self.news_client,
                         web_fetch_client=self.web_fetch_client,
@@ -665,7 +663,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         include_search = self.search_client is not None
         include_news = self.news_client is not None
         include_web_fetch = self.web_fetch_client is not None
-        include_home = self.home_client is not None
         include_models = self.model_lifecycle is not None
 
         # Convert HA native tools if available
@@ -678,7 +675,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             include_search_tools=include_search,
             include_news_tools=include_news,
             include_web_fetch_tools=include_web_fetch,
-            include_home_tools=include_home,
             include_model_tools=include_models,
             ha_native_tools=ha_native_tools,
         )

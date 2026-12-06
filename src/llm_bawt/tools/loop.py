@@ -21,7 +21,7 @@ from .parser import ToolCall, format_tool_result, tool_result_is_error
 if TYPE_CHECKING:
     from ..models.message import Message
     from ..clients import LLMClient
-    from ..integrations.ha_mcp.client import HomeAssistantMCPClient, HomeAssistantNativeClient
+    from ..integrations.ha_mcp.client import HomeAssistantNativeClient
     from ..integrations.newsapi.client import NewsAPIClient
     from ..integrations.web_fetch.client import WebFetchClient
     from ..search.base import SearchClient
@@ -41,7 +41,6 @@ class ToolLoop:
     def __init__(
         self,
         search_client: "SearchClient | None" = None,
-        home_client: "HomeAssistantMCPClient | None" = None,
         ha_native_client: "HomeAssistantNativeClient | None" = None,
         news_client: "NewsAPIClient | None" = None,
         web_fetch_client: "WebFetchClient | None" = None,
@@ -64,7 +63,6 @@ class ToolLoop:
         """
         Args:
             search_client: Client for web search operations.
-            home_client: Home Assistant MCP client.
             ha_native_client: Home Assistant native MCP client.
             news_client: NewsAPI client.
             web_fetch_client: Web fetch client for reading web pages.
@@ -86,7 +84,6 @@ class ToolLoop:
         self._trigger_message_id = trigger_message_id
         self.executor = ToolExecutor(
             search_client=search_client,
-            home_client=home_client,
             ha_native_client=ha_native_client,
             news_client=news_client,
             web_fetch_client=web_fetch_client,
@@ -521,7 +518,6 @@ def query_with_tools(
     messages: list["Message"],
     client: "LLMClient",
     search_client: "SearchClient | None" = None,
-    home_client: "HomeAssistantMCPClient | None" = None,
     ha_native_client: "HomeAssistantNativeClient | None" = None,
     news_client: "NewsAPIClient | None" = None,
     web_fetch_client: "WebFetchClient | None" = None,
@@ -548,7 +544,6 @@ def query_with_tools(
         messages: Conversation messages.
         client: LLM client instance.
         search_client: Search client for web search tools.
-        home_client: Home Assistant MCP client for smart-home tools.
         ha_native_client: Home Assistant native MCP client.
         news_client: NewsAPI client for news tools.
         web_fetch_client: Web fetch client for reading web pages.
@@ -574,7 +569,6 @@ def query_with_tools(
         raise ValueError("user_id is required for query_with_tools")
     loop = ToolLoop(
         search_client=search_client,
-        home_client=home_client,
         ha_native_client=ha_native_client,
         news_client=news_client,
         web_fetch_client=web_fetch_client,

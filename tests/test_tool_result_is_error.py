@@ -98,7 +98,7 @@ def test_native_stream_flags_failed_tool_end(monkeypatch):
     llm = SimpleNamespace(
         client=client, bot=SimpleNamespace(uses_tools=True), tool_format="native",
         _get_tool_definitions=Mock(return_value=[]), _ha_mode=False, memory=None,
-        profile_manager=None, search_client=None, home_client=None, ha_native_client=None,
+        profile_manager=None, search_client=None, ha_native_client=None,
         model_lifecycle=None, config=object(), user_id="u", bot_id="b",
     )
     ctx = SimpleNamespace(

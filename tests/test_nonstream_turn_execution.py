@@ -311,7 +311,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     monkeypatch.setattr("llm_bawt.service.dependencies.get_tool_approval_policy_store",
                         lambda _config: policy)
     replies = iter([
-        'Action: home\nAction Input: {"action": "set", "entity": "light.kitchen", "state": "on"}',
+        'Action: HassTurnOn\nAction Input: {"name": "Kitchen", "domain": ["light"]}',
         'Action: memory_store\nAction Input: {"content": "clean fact"}',
         'Action: web_fetch\nAction Input: {"url": "https://example.test"}',
         "Final Answer: Done.",
@@ -341,13 +341,14 @@ def test_native_nonstream_tools_use_service_turn_identity(
     llm.bot_id, llm.user_id = "caid", "operator"
     llm.tool_format, llm.adapter, llm.history_manager, llm._ha_mode = "react", None, None, False
     llm.bawthub_mcp, llm.remote_mcp = bawthub_mcp, None
-    llm.home_client = SimpleNamespace(set=Mock(return_value="light on"))
+    llm.ha_native_client = SimpleNamespace(is_ha_tool=lambda name: name.startswith("Hass"),
+                                           call_tool=Mock(return_value="light on"))
     llm.web_fetch_client = SimpleNamespace(fetch=Mock(
         side_effect=RuntimeError("fetch failed") if fetch_fails else None,
         return_value="outside text",
     ))
-    llm.search_client = llm.news_client = llm.ha_native_client = llm.model_lifecycle = None
-    llm._get_tool_definitions = Mock(return_value=[{"name": "home"}])
+    llm.search_client = llm.news_client = llm.model_lifecycle = None
+    llm._get_tool_definitions = Mock(return_value=[{"name": "HassTurnOn"}])
     # No Message.db_id: service-owned identity must survive prompt preparation.
     llm.prepare_messages_for_query.return_value = [Message(role="user", content="do the task")]
     observed = {}
@@ -399,7 +400,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
             assert json.loads(prepared.kwargs["context_prefix"])["source"] == "fleet-delivery"
         else:
             assert prepared.kwargs.get("context_prefix") is None
-        llm.home_client.set.assert_called_once_with(entity="light.kitchen", state="on", brightness=None)
+        llm.ha_native_client.call_tool.assert_called_once_with("HassTurnOn", {"name": "Kitchen", "domain": ["light"]})
         llm.web_fetch_client.fetch.assert_called_once_with("https://example.test")
         # The second ReAct round's only call; a text format gets a turn-bound id.
         assert [call[:3] for call in mcp_calls] == [("turn-capability", "memory_store", {"content": "clean fact"})]

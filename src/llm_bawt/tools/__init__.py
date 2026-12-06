@@ -9,13 +9,11 @@ MCP servers.
 from .definitions import (
     # Tool instances
     SEARCH_TOOL,
-    HOME_TOOL,
     MODEL_TOOL,
     TIME_TOOL,
     # Tool categories
     CORE_TOOLS,
     SEARCH_TOOLS,
-    HOME_TOOLS,
     MODEL_TOOLS,
     ALL_TOOLS,
     # Legacy mapping
@@ -37,13 +35,11 @@ from .streaming import stream_with_tools
 __all__ = [
     # Tool instances
     "SEARCH_TOOL",
-    "HOME_TOOL",
     "MODEL_TOOL",
     "TIME_TOOL",
     # Tool categories
     "CORE_TOOLS",
     "SEARCH_TOOLS",
-    "HOME_TOOLS",
     "MODEL_TOOLS",
     "ALL_TOOLS",
     # Legacy mapping

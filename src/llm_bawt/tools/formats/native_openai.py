@@ -72,19 +72,6 @@ class NativeOpenAIFormatHandler(ToolFormatHandler):
                 "- For device state queries, use GetLiveContext.\n"
                 "- Execute tool calls immediately — do not describe what you plan to do.\n"
             )
-        elif "home" in tool_names:
-            home_guidance = (
-                "Home tool guidance:\n"
-                "- For natural names like 'sunroom lights', call home(action='query', pattern='sunroom', domain='light') first.\n"
-                "- Use exact entity IDs returned by query in subsequent home(action='get'/'set') calls.\n"
-                "- Covers/blinds use state='close' or state='open' (NOT 'off'/'on') with action='set'.\n"
-                "- Lights and switches use state='on', 'off', or 'toggle'.\n"
-                "- Locks use state='lock' or state='unlock'.\n"
-                "- If a set/get call reports not found, run query and retry with the suggested exact ID.\n"
-                "- If asked for current home status, call home(action='status') before answering.\n"
-                "- If asked for 'raw output', return the exact tool output verbatim; do not invent or normalize JSON fields.\n"
-                "- Execute tool calls immediately when the user confirms — do not describe what you're about to do without calling the tool.\n"
-            )
         return (
             "## Tools\n\n"
             "You have access to tools. Use them when needed to answer the user.\n"

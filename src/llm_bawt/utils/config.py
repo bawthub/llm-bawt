@@ -152,14 +152,6 @@ class Config(RuntimeTunables, BaseSettings):
         default=None,
         description="Optional llm-bawt MCP server base URL (Set via LLM_BAWT_MCP_SERVER_URL)",
     )
-    HA_MCP_ENABLED: bool = Field(
-        default=False,
-        description="Enable Home Assistant MCP integration (Set via LLM_BAWT_HA_MCP_ENABLED)",
-    )
-    HA_MCP_URL: str = Field(
-        default="http://localhost:3000",
-        description="Home Assistant MCP base URL (Set via LLM_BAWT_HA_MCP_URL)",
-    )
     HA_MCP_TIMEOUT: int = Field(
         default=10,
         description="Timeout in seconds for Home Assistant MCP calls (Set via LLM_BAWT_HA_MCP_TIMEOUT)",

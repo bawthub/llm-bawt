@@ -16,7 +16,7 @@ from ..adapters import ModelAdapter, DefaultAdapter
 if TYPE_CHECKING:
     from ..models.message import Message
     from ..search.base import SearchClient
-    from ..integrations.ha_mcp.client import HomeAssistantMCPClient, HomeAssistantNativeClient
+    from ..integrations.ha_mcp.client import HomeAssistantNativeClient
     from ..core.model_lifecycle import ModelLifecycleManager
     from ..utils.config import Config
 
@@ -102,7 +102,6 @@ def stream_with_tools(
     messages: list["Message"],
     stream_fn: Callable[[list["Message"], list[str] | None], Iterator[str]],
     search_client: "SearchClient | None" = None,
-    home_client: "HomeAssistantMCPClient | None" = None,
     ha_native_client: "HomeAssistantNativeClient | None" = None,
     model_lifecycle: "ModelLifecycleManager | None" = None,
     config: "Config | None" = None,
@@ -183,7 +182,6 @@ def stream_with_tools(
 
     executor = ToolExecutor(
         search_client=search_client,
-        home_client=home_client,
         ha_native_client=ha_native_client,
         model_lifecycle=model_lifecycle,
         config=config,

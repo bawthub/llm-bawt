@@ -322,7 +322,7 @@ def test_mcp_tool_search_replaces_local_memory_history_and_profile_tools(client)
     from llm_bawt.core.base import BaseLLMBawt
 
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
-                          home_client=None, model_lifecycle=None, ha_native_client=None,
+                          model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
     names = {t.name for t in BaseLLMBawt._get_tool_definitions(bot)}
     assert "tool_search" in names and not names & {"memory", "history", "profile", "self"}
@@ -335,7 +335,7 @@ def test_tool_search_lists_the_bots_tool_names_once_the_catalog_is_warm(client):
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
 
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
-                          home_client=None, model_lifecycle=None, ha_native_client=None,
+                          model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
 
     def description():
@@ -362,7 +362,7 @@ def test_warm_catalog_failure_leaves_tool_search_without_names(client, monkeypat
 
     monkeypatch.setattr(mcp_client, "run_bounded", Mock(side_effect=OSError("refused")))
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
-                          home_client=None, model_lifecycle=None, ha_native_client=None,
+                          model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
     warm_mcp_catalog(bot, "turn-token")
     tool = next(t for t in BaseLLMBawt._get_tool_definitions(bot) if t.name == "tool_search")
@@ -408,7 +408,7 @@ def test_every_tool_path_prompt_offers_discovery(client):
     from llm_bawt.core.prompt_sections import PromptSectionsMixin
 
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
-                          home_client=None, model_lifecycle=None, ha_native_client=None,
+                          model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client,
                           bot=SimpleNamespace(uses_tools=True))
     bot._get_tool_definitions = lambda: BaseLLMBawt._get_tool_definitions(bot)
@@ -582,7 +582,7 @@ def test_mcp_only_bot_runs_the_tool_loop_streamed_or_not():
 
     def bot(**overrides):
         fields = dict(bot=SimpleNamespace(uses_tools=True), tool_format="native", memory=None,
-                      home_client=None, ha_native_client=None, bawthub_mcp=object(), remote_mcp=None)
+                      ha_native_client=None, bawthub_mcp=object(), remote_mcp=None)
         return SimpleNamespace(**{**fields, **overrides})
 
     assert uses_tool_loop(bot(), is_agent_backend=False)

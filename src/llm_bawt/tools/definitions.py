@@ -140,59 +140,6 @@ NEWS_TOOL = Tool(
     ]
 )
 
-# Home Assistant tool
-HOME_TOOL = Tool(
-    name="home",
-    description=(
-        "Control Home Assistant devices and scenes. "
-        "Use action='status', 'status_raw', 'query', 'get', 'set', or 'scene'. "
-        "For status/raw requests, return exact tool output; do not synthesize missing JSON fields."
-    ),
-    parameters=[
-        ToolParameter(
-            name="action",
-            type="string",
-            description="'status', 'status_raw', 'query', 'get', 'set', or 'scene'",
-        ),
-        ToolParameter(
-            name="pattern",
-            type="string",
-            description="Entity search term for action='query', like 'bedroom' or 'garage'",
-            required=False,
-        ),
-        ToolParameter(
-            name="domain",
-            type="string",
-            description="Optional entity domain for action='query': light, switch, sensor, automation",
-            required=False,
-        ),
-        ToolParameter(
-            name="entity",
-            type="string",
-            description="Entity name/ID for action='get' and action='set'",
-            required=False,
-        ),
-        ToolParameter(
-            name="state",
-            type="string",
-            description="Required for action='set'. Lights/switches: on, off, toggle. Covers/blinds: open, close, stop. Locks: lock, unlock.",
-            required=False,
-        ),
-        ToolParameter(
-            name="brightness",
-            type="integer",
-            description="Optional brightness 0-100 for action='set' (lights only)",
-            required=False,
-        ),
-        ToolParameter(
-            name="scene_name",
-            type="string",
-            description="Scene name for action='scene', like 'chill' or 'theater'",
-            required=False,
-        ),
-    ],
-)
-
 # Model tool - combines list_models, get_current_model, switch_model
 MODEL_TOOL = Tool(
     name="model",
@@ -245,11 +192,10 @@ CORE_TOOLS = [TIME_TOOL]
 SEARCH_TOOLS = [SEARCH_TOOL]
 NEWS_TOOLS = [NEWS_TOOL]
 WEB_FETCH_TOOLS = [WEB_FETCH_TOOL]
-HOME_TOOLS = [HOME_TOOL]
 MODEL_TOOLS = [MODEL_TOOL]
 
 # All tools combined
-ALL_TOOLS = CORE_TOOLS + SEARCH_TOOLS + NEWS_TOOLS + WEB_FETCH_TOOLS + HOME_TOOLS + MODEL_TOOLS
+ALL_TOOLS = CORE_TOOLS + SEARCH_TOOLS + NEWS_TOOLS + WEB_FETCH_TOOLS + MODEL_TOOLS
 
 
 # =============================================================================
@@ -399,7 +345,6 @@ def get_tools_list(
     include_search_tools: bool = False,
     include_news_tools: bool = False,
     include_web_fetch_tools: bool = False,
-    include_home_tools: bool = False,
     include_model_tools: bool = False,
     ha_native_tools: list[Tool] | None = None,
 ) -> list[Tool]:
@@ -407,7 +352,7 @@ def get_tools_list(
 
     Args:
         ha_native_tools: Pre-converted HA native MCP tool definitions.
-            When provided, these replace HOME_TOOLS entirely.
+            Included when provided.
     """
     if tools is not None:
         return tools
@@ -420,11 +365,7 @@ def get_tools_list(
     if include_web_fetch_tools:
         resolved.extend(WEB_FETCH_TOOLS)
     if ha_native_tools:
-        # Native HA tools replace the legacy home tool
         resolved.extend(ha_native_tools)
-    elif include_home_tools:
-        # Fallback to legacy home tool
-        resolved.extend(HOME_TOOLS)
     if include_model_tools:
         resolved.extend(MODEL_TOOLS)
     return resolved
@@ -435,7 +376,6 @@ def get_tools_prompt(
     include_search_tools: bool = False,
     include_news_tools: bool = False,
     include_web_fetch_tools: bool = False,
-    include_home_tools: bool = False,
     include_model_tools: bool = False,
     tool_format: ToolFormat | str = ToolFormat.REACT,
     ha_native_tools: list[Tool] | None = None,
@@ -447,7 +387,6 @@ def get_tools_prompt(
         include_search_tools: Whether to include web search tools (default False).
         include_news_tools: Whether to include NewsAPI tools (default False).
         include_web_fetch_tools: Whether to include web fetch tools (default False).
-        include_home_tools: Whether to include Home Assistant tools (default False).
         include_model_tools: Whether to include model management tools (default False).
         tool_format: Tool format to use for prompt instructions.
         ha_native_tools: Pre-converted HA native MCP tool definitions.
@@ -460,7 +399,6 @@ def get_tools_prompt(
         include_search_tools=include_search_tools,
         include_news_tools=include_news_tools,
         include_web_fetch_tools=include_web_fetch_tools,
-        include_home_tools=include_home_tools,
         include_model_tools=include_model_tools,
         ha_native_tools=ha_native_tools,
     )

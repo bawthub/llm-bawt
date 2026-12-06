@@ -231,24 +231,6 @@ def test_react_list_models_keeps_list_action():
         assert (name, args.get("action")) == ("model", "list")
 
 
-def test_home_set_never_auto_picks_among_multiple_matches():
-    calls = []
-
-    class Home:
-        def set(self, entity, state, brightness=None):
-            calls.append(entity)
-            return "Error: multiple matches for light.kitchen"
-
-        def query(self, pattern, domain=None):
-            return "light.kitchen_1\nlight.kitchen_2"
-
-    ex = _executor(home_client=Home())
-    out = ex.execute(ToolCall(name="home", arguments={"action": "set", "entity": "light.kitchen",
-                                                      "state": "off"}, raw_text=""))
-    assert calls == ["light.kitchen"]
-    assert "nothing was changed" in out
-
-
 # --- tool loop returns every result (item 13) ------------------------------
 
 def test_over_budget_batch_answers_every_tool_call_id():
