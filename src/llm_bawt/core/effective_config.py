@@ -44,7 +44,6 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
             "memory_min_relevance",
             getattr(owner.config, "MEMORY_MIN_RELEVANCE", None),
         ),
-        ("agent_global_prompt_enabled", False),
         ("conversation_gap_hours", 6.0),
     ]
     settings = []

@@ -386,31 +386,29 @@ class PromptSectionsMixin:
 
     def _sec_agent_global_prompt(self, builder: PromptBuilder, prompt: str) -> None:
         """Agent global prompt (agent backends only — manifest applies_to gates
-        out chat bots). Opt-in per bot via the `agent_global_prompt_enabled`
-        runtime setting. Rides the cacheable prefix; bot-scoped resolve falls
+        out chat bots). Rides the cacheable prefix; bot-scoped resolve falls
         back to the global default; an empty body injects nothing."""
-        if bool(self._resolve_setting("agent_global_prompt_enabled", False)):
-            resolved = self.config_resolver.resolve_body(
-                "agents.global_prompt", scope_type="bot", scope_id=self.bot_id
+        resolved = self.config_resolver.resolve_body(
+            "agents.global_prompt", scope_type="bot", scope_id=self.bot_id
+        )
+        agent_global_body = resolved.body if resolved else None
+        # TASK-2127: install-only notes ride right after the shared prompt.
+        notes = self.config_resolver.resolve_body(
+            "agents.install_notes", scope_type="bot", scope_id=self.bot_id
+        )
+        if notes and notes.body and notes.body.strip():
+            agent_global_body = "\n\n".join(
+                part for part in (agent_global_body, notes.body.strip()) if part)
+        if agent_global_body:
+            builder.add_section(
+                "agent_global_prompt",
+                agent_global_body,
+                position=SectionPosition.GLOBAL_INSTRUCTIONS,
+                metadata={
+                    "source": f"registry:{(resolved or notes).source}",
+                    "gate": "agent_backend",
+                },
             )
-            agent_global_body = resolved.body if resolved else None
-            # TASK-2127: install-only notes ride right after the shared prompt.
-            notes = self.config_resolver.resolve_body(
-                "agents.install_notes", scope_type="bot", scope_id=self.bot_id
-            )
-            if notes and notes.body and notes.body.strip():
-                agent_global_body = "\n\n".join(
-                    part for part in (agent_global_body, notes.body.strip()) if part)
-            if agent_global_body:
-                builder.add_section(
-                    "agent_global_prompt",
-                    agent_global_body,
-                    position=SectionPosition.GLOBAL_INSTRUCTIONS,
-                    metadata={
-                        "source": f"registry:{resolved.source}",
-                        "gate": "agent_backend & agent_global_prompt_enabled",
-                    },
-                )
 
     def _sec_tag_context(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-1249 bot-tag section (agent backends only): this bot's role-tag

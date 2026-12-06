@@ -579,13 +579,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={
             "notes": (
                 "Shared system-prompt block for AGENT backends (Claude Code, "
-                "Codex). Injected ONLY when the per-bot runtime setting "
-                "`agent_global_prompt_enabled` is true. Added to the cacheable "
+                "Codex), added to the cacheable "
                 "system-prompt prefix (agent-only; chat bots never see it). "
                 "Default body steers planning away from harness plan mode and "
                 "toward the BawtHub task system for observability. Supports "
                 "per-bot overrides via scope_type=bot; leave body empty to "
-                "inject nothing even when the flag is on."
+                "inject nothing."
             ),
         },
     ),
