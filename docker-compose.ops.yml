@@ -73,11 +73,10 @@ services:
       - ops-secrets:/run/llm-bawt-ops-secrets:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - ops-receipts:/var/lib/llm-bawt-ops
-    # TASK-2842: top-level secrets are declared in docker-compose.yml.
-    secrets:
-      - POSTGRES_PASSWORD
-      - LLM_BAWT_POSTGRES_PASSWORD
-      - LLM_BAWT_REDIS_URL
+      # TASK-2842: raw secret files from the root-only compose-secrets volume.
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD:/run/secrets/POSTGRES_PASSWORD:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD:/run/secrets/LLM_BAWT_POSTGRES_PASSWORD:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
     restart: unless-stopped
 
 volumes:

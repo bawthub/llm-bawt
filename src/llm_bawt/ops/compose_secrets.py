@@ -36,6 +36,10 @@ RECOVERY_VOLUME = "llm-bawt-env-recovery"
 # inside the helper, where no sibling module is importable).
 SECRET_NAMES = frozenset({"LLM_BAWT_SECRET_KEY", "LLM_BAWT_POSTGRES_PASSWORD", "POSTGRES_PASSWORD", "DATABASE_URL",
                           "LLM_BAWT_REDIS_PASSWORD", "LLM_BAWT_REDIS_URL"})
+# TASK-2842: secrets a container reads only as /run/secrets/NAME (a raw file
+# bound from this volume), never as a renderer --env-file input.
+FILE_ONLY_NAMES = frozenset({"ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_API_KEY", "LLM_BAWT_REDDIT_CLIENT_SECRET",
+                             "LLM_BAWT_TALK_PROVISIONER_TOKEN"})
 SOURCE_KINDS = frozenset({"project_env", "key_file"})
 MODES = frozenset({"write", "purge_recovery"})
 IN_PROJECT_ENV = "/in/project.env"
@@ -85,7 +89,7 @@ def validate_spec(spec: dict) -> dict:
         raise ValueError("compose_project is invalid")
     sources = spec["sources"]
     if (not isinstance(sources, dict) or not sources
-            or not all(n in SECRET_NAMES and k in SOURCE_KINDS for n, k in sources.items())):
+            or not all(n in SECRET_NAMES | FILE_ONLY_NAMES and k in SOURCE_KINDS for n, k in sources.items())):
         raise ValueError("sources must map compose secret names to project_env or key_file")
     kinds = list(sources.values())
     if kinds.count("key_file") > 1 or ("key_file" in kinds) != ("key_file" in spec):
@@ -110,7 +114,7 @@ def parse_env(text: str) -> dict[str, str | None]:
         name, value = match.group(1), match.group(2).strip()
         if len(value) >= 3 and value[0] == value[-1] == "'" and "'" not in value[1:-1]:
             values[name] = value[1:-1]  # Compose reads single quotes literally
-        elif _PLAIN.fullmatch(value):
+        elif _PLAIN.fullmatch(value) or value == "":
             values[name] = value
         else:
             values[name] = None
@@ -146,9 +150,12 @@ def collect(sources: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str =
             if env is None:
                 with open(project_env, encoding="utf-8") as handle:
                     env = parse_env(handle.read())
-            if name not in env or env[name] == "":
+            blank = name not in env or env[name] == ""
+            if blank and name not in FILE_ONLY_NAMES:
                 raise SecretsError("source_missing", [name])
-            values[name] = env[name]
+            # TASK-2842: an optional key still gets its (empty) file, so a
+            # bind of it never makes the daemon create a directory there.
+            values[name] = "" if blank else env[name]
     bad = [n for n, v in values.items() if v is None]
     if bad:
         raise SecretsError("source_unsupported", bad)
@@ -172,9 +179,17 @@ def helper_write(spec: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str
             _write_atomic(target, "secret.key", handle.read())
     written = []
     for name, value in sorted(values.items()):
-        _write_atomic(out_dir, f"{name}.env", f"{name}='{value}'\n".encode())
-        with open(os.path.join(out_dir, f"{name}.env"), encoding="utf-8") as handle:
-            if parse_env(handle.read()) != {name: value}:
+        if name in SECRET_NAMES:
+            _write_atomic(out_dir, f"{name}.env", f"{name}='{value}'\n".encode())
+            with open(os.path.join(out_dir, f"{name}.env"), encoding="utf-8") as handle:
+                if parse_env(handle.read()) != {name: value}:
+                    raise SecretsError("readback_mismatch", [name])
+        # TASK-2842: the raw value services bind read-only at /run/secrets/NAME.
+        # 0444 so non-root container users can read it; the volume directory
+        # itself stays root-only on the host.
+        _write_atomic(out_dir, name, value.encode(), 0o444)
+        with open(os.path.join(out_dir, name), encoding="utf-8") as handle:
+            if handle.read() != value:
                 raise SecretsError("readback_mismatch", [name])
         written.append({"name": name, "length": len(value)})
     return {"written": written, "recovery": folder}

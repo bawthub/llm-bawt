@@ -27,6 +27,7 @@ import pytest
 import yaml
 
 from llm_bawt.env_import import SPECS
+from llm_bawt.ops.compose_secrets import FILE_ONLY_NAMES, SECRET_NAMES
 from tests.host_only import host_only
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,19 +98,6 @@ def _reached(service: dict) -> set[str]:
     """Names a service's environment passes or interpolates."""
     env = _environment(service)
     return set(env) | {n for v in env.values() for n in _interpolated(v)}
-
-
-def _secret_sources(path: Path) -> set[str]:
-    """TASK-2842: env names a top-level ``secrets: X: environment:`` mounts
-    into a service that lists the secret (it arrives as /run/secrets/X)."""
-    model = yaml.safe_load(path.read_text()) or {}
-    declared = {k: (v or {}).get("environment") for k, v in (model.get("secrets") or {}).items()}
-    used = {
-        item if isinstance(item, str) else (item or {}).get("source")
-        for service in (model.get("services") or {}).values()
-        for item in service.get("secrets") or []
-    }
-    return {declared[name] for name in used if declared.get(name)}
 
 
 def _template_names(path: Path) -> set[str]:
@@ -235,8 +223,10 @@ def test_no_service_receives_an_openclaw_name():
 def test_every_template_name_still_reaches_a_container():
     dev_files = _compose_files()
     reached = {n for p in dev_files for s in _services(p).values() for n in _reached(s)}
-    reached |= {n for p in dev_files for n in _secret_sources(p)}
     interpolated = {n for p in dev_files for n in _interpolated(p.read_text())}
+    # TASK-2842: compose_secrets_write reads these from .env into raw secret
+    # files that services bind; no container receives them as env.
+    reached |= SECRET_NAMES | FILE_ONLY_NAMES
     exempt_wholesale = {service for (_file, service) in EXEMPT}
     assert not exempt_wholesale, "a dev service loads all of .env again: exempt its names below"
     template = ROOT / ".env.docker"

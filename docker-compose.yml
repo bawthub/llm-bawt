@@ -26,15 +26,6 @@ x-agent-bridge-image: &agent-bridge-image
 
 services:
   app:
-    # TASK-2842: mounted at /run/secrets/NAME; the env holds only NAME_FILE.
-    secrets:
-      - POSTGRES_PASSWORD
-      - LLM_BAWT_POSTGRES_PASSWORD
-      - LLM_BAWT_SECRET_KEY
-      - LLM_BAWT_REDIS_URL
-      - ANTHROPIC_API_KEY
-      - LLM_BAWT_REDDIT_CLIENT_SECRET
-      - LLM_BAWT_TALK_PROVISIONER_TOKEN
     build:
       context: .
       dockerfile: Dockerfile.app-cpu
@@ -161,8 +152,7 @@ services:
       - LLM_BAWT_POSTGRES_DATABASE
       # TASK-2379: libpq sslmode (unset = libpq default "prefer").
       - PGSSLMODE=${PGSSLMODE:-prefer}
-      # Root key (TASK-2386): injected at creation from the root-only secrets
-      # volume (ops compose_secrets or scripts/compose-secrets); never in .env.
+      # Root key (TASK-2386): a raw file in the root-only secrets volume; never in .env.
       - LLM_BAWT_SECRET_KEY_FILE=/run/secrets/LLM_BAWT_SECRET_KEY
       # Config (utils/config.py, env_prefix LLM_BAWT_) and runtime settings.
       - LLM_BAWT_DEFAULT_USER
@@ -220,6 +210,15 @@ services:
       - "${MCP_PORT:-8001}:8001"
       - "${SERVICE_PORT:-8642}:8642"
     volumes:
+      # TASK-2842: raw secret files from the root-only compose-secrets volume;
+      # the env holds only NAME_FILE.
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD:/run/secrets/POSTGRES_PASSWORD:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD:/run/secrets/LLM_BAWT_POSTGRES_PASSWORD:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY:/run/secrets/LLM_BAWT_SECRET_KEY:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY:/run/secrets/ANTHROPIC_API_KEY:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDDIT_CLIENT_SECRET:/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_TALK_PROVISIONER_TOKEN:/run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN:ro
       # Mount host config directory to avoid duplication. The /v1/usage
       # endpoint's dedicated Claude login bundle lives under this (RW) mount at
       # claude-usage/.credentials.json — the app refreshes it in place.
@@ -319,11 +318,6 @@ services:
       retries: 3
 
   claude-code-bridge:
-    # TASK-2842: mounted at /run/secrets/NAME; the env holds only NAME_FILE.
-    secrets:
-      - LOCAL_ANTHROPIC_API_KEY
-      - LLM_BAWT_REDIS_URL
-      - ANTHROPIC_API_KEY
     <<: *agent-bridge-image
     container_name: llm-bawt-claude-code-bridge
     command: ["python", "-m", "claude_code_bridge"]
@@ -414,6 +408,11 @@ services:
       - "${LAN_HOST_NAME:-lan-host}:${LAN_HOST_IP:-host-gateway}"
       - "${LAN_HOST_FQDN:-lan-host.lan}:${LAN_HOST_IP:-host-gateway}"
     volumes:
+      # TASK-2842: raw secret files from the root-only compose-secrets volume;
+      # the env holds only NAME_FILE.
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LOCAL_ANTHROPIC_API_KEY:/run/secrets/LOCAL_ANTHROPIC_API_KEY:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY:/run/secrets/ANTHROPIC_API_KEY:ro
       - ./.logs:/app/.logs
       - ${HOME}/dev:/home/bridge/dev
       # TASK-1275: an additive identical-path view for portable Git worktrees.
@@ -458,11 +457,6 @@ services:
       start_period: 15s
 
   local-model-bridge:
-    # TASK-2842: mounted at /run/secrets/NAME; the env holds only NAME_FILE.
-    secrets:
-      - POSTGRES_PASSWORD
-      - LLM_BAWT_POSTGRES_PASSWORD
-      - LLM_BAWT_REDIS_URL
     # TASK-276: local GPU inference (gguf via llama-cpp + vLLM) runs here,
     # OUT of the main app process. A CUDA abort() in local inference calls
     # abort() on the whole process — isolating it here means it can only kill
@@ -579,6 +573,11 @@ services:
       - "${LAN_HOST_NAME:-lan-host}:${LAN_HOST_IP:-host-gateway}"
       - "${LAN_HOST_FQDN:-lan-host.lan}:${LAN_HOST_IP:-host-gateway}"
     volumes:
+      # TASK-2842: raw secret files from the root-only compose-secrets volume;
+      # the env holds only NAME_FILE.
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD:/run/secrets/POSTGRES_PASSWORD:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD:/run/secrets/LLM_BAWT_POSTGRES_PASSWORD:ro
+      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
       # Mirror the app service's model-related volumes so the bridge resolves
       # and downloads the same GGUF/HF artifacts.
       - ${HOME}/.config/llm-bawt:/root/.config/llm-bawt
@@ -705,27 +704,6 @@ services:
         chmod +x /tmp/entrypoint.sh
         exec /tmp/entrypoint.sh
     restart: unless-stopped
-
-# TASK-2842: secret values come from the same .env / compose-secrets inputs as
-# before, but reach containers as files, never as environment values.
-# Every name must be defined (an empty value mounts no file); unset fails.
-secrets:
-  POSTGRES_PASSWORD:
-    environment: POSTGRES_PASSWORD
-  LLM_BAWT_POSTGRES_PASSWORD:
-    environment: LLM_BAWT_POSTGRES_PASSWORD
-  LLM_BAWT_SECRET_KEY:
-    environment: LLM_BAWT_SECRET_KEY
-  LLM_BAWT_REDIS_URL:
-    environment: LLM_BAWT_REDIS_URL
-  ANTHROPIC_API_KEY:
-    environment: ANTHROPIC_API_KEY
-  LOCAL_ANTHROPIC_API_KEY:
-    environment: LOCAL_ANTHROPIC_API_KEY
-  LLM_BAWT_REDDIT_CLIENT_SECRET:
-    environment: LLM_BAWT_REDDIT_CLIENT_SECRET
-  LLM_BAWT_TALK_PROVISIONER_TOKEN:
-    environment: LLM_BAWT_TALK_PROVISIONER_TOKEN
 
 volumes:
   skill-sources:

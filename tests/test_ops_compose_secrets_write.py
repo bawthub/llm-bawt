@@ -103,7 +103,13 @@ def test_write_keeps_recovery_first_then_publishes_0400_files(tmp_path):
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o400
         assert parse_env(open(path).read()) == {entry["name"]: collect(WRITE["sources"], project_env=paths[
             "project_env"], key_file=paths["key_file"])[entry["name"]]}
-    assert sorted(os.listdir(paths["out_dir"])) == sorted(e["name"] + ".env" for e in result["written"])
+        # TASK-2842: the raw file services bind at /run/secrets/NAME.
+        raw = os.path.join(paths["out_dir"], entry["name"])
+        assert stat.S_IMODE(os.stat(raw).st_mode) == 0o444
+        assert open(raw).read() == collect(WRITE["sources"], project_env=paths["project_env"],
+                                           key_file=paths["key_file"])[entry["name"]]
+    assert sorted(os.listdir(paths["out_dir"])) == sorted(
+        n for e in result["written"] for n in (e["name"], e["name"] + ".env"))
     assert PW not in json.dumps(result) and KEY not in json.dumps(result)
 
 
@@ -203,3 +209,14 @@ def test_run_worker_refuses_args_and_a_mutable_image():
         run_worker(_Api("{}"), {**_snapshot(), "resolved_args": {"x": 1}}, "job1", {})
     with pytest.raises(ValueError):
         run_worker(_Api("{}"), {"spec": WRITE, "execution": {"worker_image": "worker:latest"}}, "job1", {})
+
+
+def test_file_only_names_publish_raw_files_even_when_empty(tmp_path):
+    """TASK-2842: optional keys get a (possibly empty) raw file and no .env file."""
+    paths = _files(tmp_path, "ANTHROPIC_API_KEY=sk-example\n")
+    spec = {**WRITE, "sources": {"ANTHROPIC_API_KEY": "project_env", "LOCAL_ANTHROPIC_API_KEY": "project_env"}}
+    spec.pop("key_file", None)
+    helper_write(spec, **paths, stamp="1")
+    assert sorted(os.listdir(paths["out_dir"])) == ["ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_API_KEY"]
+    assert open(os.path.join(paths["out_dir"], "ANTHROPIC_API_KEY")).read() == "sk-example"
+    assert open(os.path.join(paths["out_dir"], "LOCAL_ANTHROPIC_API_KEY")).read() == ""
