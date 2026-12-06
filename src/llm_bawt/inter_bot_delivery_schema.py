@@ -24,6 +24,15 @@ _SWEEP_INDEXES = {
           AND session_policy IN ('reset_retain_history', 'reset_without_history')
           AND metadata_json->'new_session_receipt' IS NULL
     """,
+    # NewSessionReceipt.reconcile_typed (session_lifecycle/receipt.py); the
+    # predicate repeats its WHERE clauses so the planner can use it.
+    "ix_inter_bot_delivery_typed_receipt_pending": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_typed_receipt_pending
+        ON inter_bot_deliveries (updated_at)
+        WHERE status='DELIVERED' AND session_policy='continue'
+          AND metadata_json->'new_session_receipt' IS NULL
+          AND metadata_json->'new_session_intent'->>'origin' IN ('chat_command', 'scheduler')
+    """,
     # Recent rows by status (the task-chain dropped-delivery check).
     "ix_inter_bot_delivery_status_updated": """
         CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_status_updated
