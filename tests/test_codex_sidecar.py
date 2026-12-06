@@ -91,9 +91,12 @@ def test_stop_kills_the_childs_own_children(tmp_path):
         except ProcessLookupError:
             return
         # A killed but unreaped (zombie) process still answers kill(0).
-        with open(f"/proc/{grandchild}/stat") as stat:
-            if stat.read().split(") ")[1].startswith("Z"):
-                return
+        try:
+            with open(f"/proc/{grandchild}/stat") as stat:
+                if stat.read().split(") ")[1].startswith("Z"):
+                    return
+        except FileNotFoundError:
+            return  # reaped between kill(0) and the read
         import time
         time.sleep(0.02)
     raise AssertionError("grandchild survived the sidecar's stop")

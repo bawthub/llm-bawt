@@ -122,11 +122,16 @@ class CodexSidecar:
         proc = self.proc
         if proc is None or proc.returncode is not None:
             return
-        proc.terminate()
         try:
+            proc.terminate()
             await asyncio.wait_for(proc.wait(), timeout)
+        except ProcessLookupError:
+            pass  # exited before the signal landed
         except asyncio.TimeoutError:
-            proc.kill()
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
             await proc.wait()
         _kill_group(proc.pid)
 
