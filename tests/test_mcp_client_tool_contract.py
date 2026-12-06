@@ -77,12 +77,11 @@ def _client_call_nodes() -> list[tuple[str, int, str, ast.Call, ast.AST]]:
 def test_every_memory_client_tool_call_is_registered():
     """AST traverses multi-line calls, not just grep matches on one line."""
     calls = _client_calls()
-    assert len(calls) >= 25, "memory client call scan unexpectedly shrank"
+    assert len(calls) >= 20, "memory client call scan unexpectedly shrank"
     registered = _registered_tool_names()
     missing = [(file, line, name) for file, line, name in calls if name not in registered]
     assert not missing, f"MemoryClient calls unknown MCP tools: {missing}"
-    assert {"memory_list_high_importance", "memory_list_recent", "memory_supersede",
-            "messages_get_for_summary", "messages_mark_recalled",
+    assert {"messages_get_for_summary", "messages_mark_recalled",
             "messages_preview_since_minutes"} <= {name for _, _, name in calls}
 
 

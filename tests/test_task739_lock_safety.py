@@ -173,9 +173,11 @@ def test_existing_partitions_execute_catalog_reads_only() -> None:
             statements.append(str(statement))
             return Result()
 
+    from llm_bawt.memory.postgresql import PARENT_TABLES
+
     ensure_bot_partitions(Connection(), "snark")
 
-    assert len(statements) == 3
+    assert len(statements) == len(PARENT_TABLES)
     assert all("to_regclass" in statement for statement in statements)
     assert not any("CREATE" in statement or "ALTER" in statement for statement in statements)
 

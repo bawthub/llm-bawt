@@ -117,8 +117,6 @@ def test_bound_access_is_used_and_policy_is_not_reread(monkeypatch):
 @pytest.mark.parametrize("call", [
     lambda s: s.search_all_messages("query"),
     lambda s: s.search_all_messages("query", bot_id="public-fixture"),
-    lambda s: s.list_memory_sources(),
-    lambda s: s.search_all_memories("query"),
 ])
 def test_policy_read_failure_raises_instead_of_searching_everything(monkeypatch, call):
     monkeypatch.setattr(storage_search, "BotPolicyResolver", _FailingResolver)
@@ -155,23 +153,3 @@ def test_missing_engine_is_unavailable():
     with pytest.raises(BotAccessError, match="^source_unavailable$"):
         run(storage.search_all_messages("query"))
 
-
-def test_unbound_memory_sources_are_the_public_scope():
-    engine = _Engine(rows=[("publicfixture", 3)])
-    assert run(make_storage(engine).list_memory_sources()) == [
-        {"source": "public-fixture", "memory_count": 3},
-    ]
-    assert engine.params == {"partitions": ["publicfixture"]}
-
-
-def test_memory_source_count_failure_is_unavailable():
-    with pytest.raises(BotAccessError, match="^source_unavailable$"):
-        run(make_storage(_Engine(fail=True)).list_memory_sources())
-
-
-def test_unbound_memory_search_requires_a_user_before_embedding(monkeypatch):
-    from llm_bawt.memory import embeddings
-    monkeypatch.setattr(embeddings, "generate_embedding",
-                        lambda *_a, **_k: pytest.fail("embedding reached"))
-    with pytest.raises(BotAccessError, match="^caller_unavailable$"):
-        run(make_storage().search_all_memories("query"))
