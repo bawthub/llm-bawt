@@ -60,25 +60,6 @@ def test_prompt_validation_flags_missing_required_placeholders() -> None:
     assert "messages" in result["missing_required"]
 
 
-def test_prompt_resolver_renders_memory_maintenance_prompt() -> None:
-    resolver = PromptResolver()
-    rendered = resolver.render(
-        key="memory.maintenance.intent_content_only",
-        variables={"fact": "User prefers compact summaries"},
-    )
-    assert "User prefers compact summaries" in rendered
-    assert "intent phrase" in rendered
-
-
-def test_memory_intent_system_prompt_is_registry_owned() -> None:
-    resolver = PromptResolver()
-    definition = resolver.definition_for("memory.maintenance.intent_system")
-    assert definition is not None
-    assert "short intent phrase" in resolver.render(
-        key="memory.maintenance.intent_system", variables={},
-    )
-
-
 def test_scoped_commit_prompt_is_catalog_owned_and_renders_runtime_scope() -> None:
     resolver = PromptResolver()
     definition = resolver.definition_for("chat.scoped_commit")

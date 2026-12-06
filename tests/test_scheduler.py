@@ -28,12 +28,12 @@ class TestScheduledJobModel:
     
     def test_scheduled_job_custom_interval(self):
         job = ScheduledJob(
-            job_type=JobType.MEMORY_CONSOLIDATION,
+            job_type=JobType.MEDIA_GC,
             bot_id="nova",
             interval_minutes=120,
         )
         assert job.interval_minutes == 120
-        assert job.job_type == JobType.MEMORY_CONSOLIDATION
+        assert job.job_type == JobType.MEDIA_GC
     
     def test_scheduled_job_can_be_disabled(self):
         job = ScheduledJob(
@@ -72,8 +72,6 @@ class TestJobTypes:
     
     def test_job_types_available(self):
         assert JobType.PROFILE_MAINTENANCE.value == "profile_maintenance"
-        assert JobType.MEMORY_CONSOLIDATION.value == "memory_consolidation"
-        assert JobType.MEMORY_DECAY.value == "memory_decay"
         assert JobType.HISTORY_SUMMARIZATION.value == "history_summarization"
 
 
@@ -94,19 +92,6 @@ class TestTaskFactories:
         assert task.bot_id == "nova"
         assert task.user_id == "user"  # entity_id becomes user_id
     
-    def test_create_maintenance_task_with_user_id(self):
-        from llm_bawt.service.tasks import create_maintenance_task, TaskType
-        
-        task = create_maintenance_task(
-            bot_id="nova",
-            user_id="system",
-            run_consolidation=True,
-        )
-        assert task.task_type == TaskType.MEMORY_MAINTENANCE
-        assert task.bot_id == "nova"
-        assert task.user_id == "system"
-        assert task.payload["run_consolidation"] is True
-
     def test_create_history_summarization_task(self):
         from llm_bawt.service.tasks import create_history_summarization_task, TaskType
 

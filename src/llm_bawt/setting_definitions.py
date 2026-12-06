@@ -238,21 +238,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "See docs/WORKING_MEMORY.md."
         ),
     ),
-    "memory_system_enabled": SettingDefinition(
-        key="memory_system_enabled",
-        type="bool",
-        default=True,
-        applies_to=BOT_TYPES_ALL,
-        storage=STORAGE_RUNTIME_SETTING,
-        label="Long-term memory system",
-        help=(
-            "TASK-2653: bot row > global row > on. False stops automatic "
-            "extraction, hides and refuses the memory_* tools, skips memory "
-            "injection into prompts and refuses the memories source in "
-            "context_recall. A bot row keeps one bot on while the global value "
-            "is off. Stored memories are kept; true restores it."
-        ),
-    ),
     # TASK-1309: global only. llm_bawt.skills reads them with
     # resolve_global_runtime_setting, which ignores bot rows.
     "skills_skill_token_cap": SettingDefinition(
@@ -486,19 +471,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "report only. This does not enable new protocol admissions."
         ),
     ),
-    "memory_embedding_repair_mode": SettingDefinition(
-        key="memory_embedding_repair_mode",
-        type="str",
-        default="report",
-        applies_to=(),  # GLOBAL-ONLY; never inherit a bot override.
-        storage=STORAGE_RUNTIME_SETTING,
-        label="Missing memory embedding repair",
-        help=(
-            "report counts missing content and meaning vectors without writing; "
-            "repair runs bounded private-safe backfill every 15 minutes. "
-            "Unknown values fail closed to report."
-        ),
-    ),
     "delivery_cancel_notice_mode": SettingDefinition(
         key="delivery_cancel_notice_mode",
         type="str",
@@ -559,8 +531,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         legacy_keys=("include_summaries",),
     ),
     # --- background-job models (TASK-522): global-only, data-driven ----------
-    # System-wide model selection for the 3 LLM-using background jobs
-    # (summarization, extraction, profile maintenance). Resolved at GLOBAL scope
+    # System-wide model selection for the LLM-using background jobs
+    # (summarization, profile maintenance). Resolved at GLOBAL scope
     # only — no per-bot override — via resolve_job_model(). Cascade at every call
     # site is JOB-SPECIFIC FIRST, then the shared maintenance_model fallback:
     #     <job>_model -> maintenance_model
@@ -580,7 +552,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         label="Default job model (all jobs)",
         help="Default model for every background job. Each job (summarization, "
-             "extraction, profile maintenance) inherits this unless it has its "
+             "profile maintenance) inherits this unless it has its "
              "own model set below. This is the last resort, so it always has a "
              "value — an all-unset instance runs on it.",
         legacy_keys=("MAINTENANCE_MODEL",),
@@ -588,16 +560,16 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     ),
     # summarization_model RETIRED (TASK-610): absorbed into summarization_job.model
     # (global Tier-1 dict). All consumers rerouted; had 0 DB rows. The generic
-    # resolve_job_model() helper stays for extraction/maintenance/profile models.
+    # resolve_job_model() helper stays for the remaining job models.
     "extraction_model": SettingDefinition(
         key="extraction_model",
         type="str",
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
-        label="Memory extraction model",
-        help="Model the memory-extraction job runs. Unset = inherit the default "
-             "job model (maintenance_model).",
+        label="Summarization model",
+        help="Model the history-summarization and profile jobs run. Unset = "
+             "inherit the default job model (maintenance_model).",
         legacy_keys=("EXTRACTION_MODEL",),
         ui_widget="model",
     ),
@@ -621,8 +593,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
         label="Companion memory",
-        help="Talk like a companion and recall relevant memories on every turn, "
-             "not only at the start of a conversation.",
+        help="Talk like a companion and recall significant moments and digests "
+             "of past conversations on every turn.",
     ),
     # TASK-893: feed the user's approved guidance into this bot's prompt.
     # Dormant by default; enabling is a separate activation decision.
@@ -674,7 +646,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         label="Background job reasoning effort",
         help="Reasoning effort sent with background job calls (summaries, "
-             "memory extraction) on models that accept one, e.g. none, low, "
+             "profiles) on models that accept one, e.g. none, low, "
              "medium, high. Unset = the provider's default. Other models "
              "ignore it.",
     ),
@@ -882,7 +854,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         label="Require the service credential for history/memory changes",
         help=(
-            "When on, deleting, forgetting, restoring and clearing history or memories "
+            "When on, deleting, forgetting, restoring and clearing history "
             "over HTTP needs BawtHub's service credential. Turn on once every BawtHub "
             "surface reaches these routes through its server."
         ),

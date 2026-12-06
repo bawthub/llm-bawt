@@ -20,9 +20,6 @@ and the API surface is in
 |---|---|---:|---|
 | `profile_maintenance` | `*` | `60m` | Rebuilds user/entity profile summaries |
 | `history_summarization` | `*` | `30m` | Summarizes eligible message history |
-| `memory_extraction` | `*` | `30m` | Extracts memories from unprocessed messages |
-| `memory_consolidation` | per-bot | manual | Supported by the scheduler code, not auto-seeded |
-| `memory_decay` | per-bot | manual | Supported by the scheduler code, not auto-seeded |
 | `media_gc` | `system` | `1440m` | Daily media garbage collection; first run is anchored to `04:00 UTC` |
 
 ## Activity gating
@@ -31,8 +28,6 @@ The scheduler skips work when there is nothing new to process. Current
 examples:
 
 - `history_summarization` skips unless there are unsummarized sessions or new messages.
-- `memory_extraction` skips unless there are unprocessed messages.
-- `memory_consolidation` and `memory_decay` skip unless memories changed.
 - `profile_maintenance` skips unless profile attributes changed.
 - `media_gc` always runs when due.
 
@@ -59,7 +54,6 @@ Defined in [src/llm_bawt/utils/config.py](../src/llm_bawt/utils/config.py):
 - `SCHEDULER_CHECK_INTERVAL_SECONDS`
 - `PROFILE_MAINTENANCE_INTERVAL_MINUTES`
 - `HISTORY_SUMMARIZATION_INTERVAL_MINUTES`
-- `MEMORY_EXTRACTION_INTERVAL_MINUTES`
 - `MEDIA_GC_INTERVAL_MINUTES`
 - `MEDIA_GC_GRACE_DAYS`
 

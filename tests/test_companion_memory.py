@@ -1,8 +1,6 @@
-"""TASK-2725: companion memory steps 1-2 (companion.base, per-turn recall, tone kept)."""
+"""TASK-2725: companion memory (companion.base, tone kept)."""
 
 from types import SimpleNamespace
-
-import pytest
 
 from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
@@ -31,19 +29,9 @@ class _Bot(PromptSectionsMixin):
         self._ha_mode = False
         self.history_manager = SimpleNamespace(messages=[None] * history)
         self._settings = {"companion_memory": companion}
-        self.retrieved = []
 
     def _resolve_setting(self, key, default=None):
         return self._settings.get(key, default)
-
-    def _retrieve_cold_start_memories(self, prompt):
-        self.retrieved.append(prompt)
-        return "## What You Remember About the user\n• fixture memory"
-
-
-@pytest.fixture(autouse=True)
-def _memory_on(monkeypatch):
-    monkeypatch.setattr("llm_bawt.memory_switch.memory_system_enabled", lambda *_: True)
 
 
 def _sections(bot, method):
@@ -68,48 +56,6 @@ def test_companion_base_only_when_setting_on_and_bot_scoped():
     assert _sections(_Bot(companion=False), "_sec_companion_base") == {}
     assert _sections(_Bot(companion=True, requires_memory=False), "_sec_companion_base") == {}
     assert _sections(_Bot(companion=True, body="  "), "_sec_companion_base") == {}
-
-
-def test_companion_recalls_on_every_turn_ordinary_bot_only_at_cold_start():
-    companion = _Bot(companion=True, history=40)
-    section = _sections(companion, "_sec_cold_start_memory")["cold_start_memory"]
-    assert section.metadata["gate"] == "companion_memory"
-    assert companion.retrieved == ["how was the trip"]
-
-    ordinary = _Bot(companion=False, history=40)
-    assert _sections(ordinary, "_sec_cold_start_memory") == {}
-    assert ordinary.retrieved == []
-
-    cold = _sections(_Bot(companion=False, history=2), "_sec_cold_start_memory")
-    assert cold["cold_start_memory"].metadata["gate"] == "cold_start(history<=3)"
-
-
-def test_cold_start_carries_intent_and_skips_message_rows(monkeypatch):
-    from llm_bawt.core.base import BaseLLMBawt
-
-    rows = [
-        SimpleNamespace(content="Their dog Max had surgery", relevance=0.8, tags=["event"],
-                        importance=0.8, intent="seeking support", stakes="important"),
-        SimpleNamespace(content="", relevance=0.5, tags=[], importance=0.5, intent=None, stakes=None),
-    ]
-    captured = {}
-
-    def build(memories, user_name=None):
-        captured["memories"] = memories
-        return "ctx"
-
-    monkeypatch.setattr("llm_bawt.memory.context_builder.build_memory_context_string", build)
-    bot = SimpleNamespace(
-        memory=SimpleNamespace(search=lambda *a, **k: rows),
-        _resolve_setting=lambda key, default=None: default,
-        config=SimpleNamespace(MEMORY_MIN_RELEVANCE=0.01),
-        profile_manager=None,
-    )
-    assert BaseLLMBawt._retrieve_cold_start_memories(bot, "dog") == "ctx"
-    assert captured["memories"] == [{
-        "content": "Their dog Max had surgery", "relevance": 0.8, "tags": ["event"],
-        "importance": 0.8, "intent": "seeking support", "stakes": "important",
-    }]
 
 
 def test_summary_tone_kept_in_prompt():

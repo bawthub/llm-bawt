@@ -392,7 +392,6 @@ async def test_catalog_token_budgets():
     ("steps_set", ("ENTIRE", "deleting", "[]")),
     ("tasks_delete", ("Permanently", "CANCELLED")),
     ("projects_delete", ("Permanently", "unassigned")),
-    ("memory_clear", ("ALL", "Destructive")),
     ("messages_clear", ("ALL", "Destructive")),
     ("messages_restore_ignored", ("ALL",)),
     ("messages_remove_last_partial", ("does NOT verify partial",)),
@@ -416,7 +415,6 @@ def test_call_critical_warnings_stay_inline(name, words):
     ("tasks_list", ("tasks_board(q=)",)),
     ("tasks_search_semantic", ("tasks_board(q=)",)),
     ("messages_search_all", ("context_recall", "messages_find")),
-    ("memory_search_all", ("memory_search_source",)),
     ("tasks_board", ("Start here for active work",)),
 ])
 def test_bulky_lookups_name_the_cheaper_tool(name, cheaper):

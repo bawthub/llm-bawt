@@ -88,26 +88,24 @@ def test_multi_word_search_ranks_partial_matches_instead_of_returning_nothing(cl
 
 def test_mixed_intent_query_reaches_every_tool_family_in_the_shipped_catalog():
     # The real server's descriptions for the memory/history/profile family:
-    # every description links memory-history.md, so "memory" and "history"
-    # match all of them and flat ranking let near-identical memory tools fill
-    # the default five, hiding profile and history (messages) discovery.
+    # "memory" and "history" match most of them; ranking must still surface
+    # profile, recall and history (messages) discovery in the default five.
     import llm_bawt.mcp_server.server  # noqa: F401  registers tools
     from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition, rank_tools
     from llm_bawt.mcp_server.registry import mcp
 
     family = {
-        "memory_search", "memory_store", "memory_update", "memory_delete",
-        "memory_list_recent", "memory_search_all", "memory_list_sources",
-        "memory_search_source", "messages_find", "messages_context",
-        "messages_get_by_id", "context_recall", "profile",
+        "companion_memory_search", "companion_remember", "messages_find",
+        "messages_context", "messages_get_by_id", "messages_search_all",
+        "context_recall", "profile",
     }
     catalog = [McpToolDefinition(t.name, t.description or "")
                for t in asyncio.run(mcp.list_tools()) if t.name in family]
     assert {t.name for t in catalog} == family
     found = [t.name for t in rank_tools(catalog, "memory store search facts recall history profile", 5)]
-    assert {"context_recall", "profile", "memory_store"} <= set(found)
+    assert {"context_recall", "profile"} <= set(found)
     assert any(name.startswith("messages_") for name in found)
-    assert any(name.startswith("memory_search") for name in found)
+    assert any(name.startswith("companion_") for name in found)
     # A single-intent query still keeps to its family.
     assert [t.name for t in rank_tools(catalog, "find past messages", 5)][0] == "messages_find"
 

@@ -10,7 +10,7 @@ Authority is re-applied on every read:
 - entries whose source bot (or delivering bot) is no longer searchable are
   dropped and counted in ``withheld_now``;
 - tasks pass the same shared-task authority as recall, else they are withheld;
-- a message, memory or tool receipt that no longer passes its source's
+- a message or tool receipt that no longer passes its source's
   authority query is listed as ``available: false`` with no content; so is a
   tool_args call, which is shown only as its re-projected command or file-path facts.
 """
@@ -42,21 +42,6 @@ _MESSAGE_SNIPPETS = f"""
     JOIN messages m ON m.id = p.id AND m.bot_id = p.partition
     JOIN sessions s ON s.id = m.session_id
     WHERE {PUBLIC_HISTORY_AUTHORITY}
-"""
-_MEMORY_SNIPPETS = f"""
-    SELECT mem.id, substr(mem.content, w.start + 1, :chars) AS snippet,
-           char_length(mem.content) > w.start + :chars AS more
-    FROM unnest(CAST(:ids AS text[]), CAST(:starts AS int[])) AS w(id, start)
-    JOIN memories mem ON mem.id = w.id AND mem.bot_id = :partition
-    WHERE jsonb_typeof(mem.source_message_ids) = 'array'
-      AND jsonb_array_length(mem.source_message_ids) BETWEEN 1 AND 64
-      AND NOT EXISTS (
-        SELECT 1 FROM jsonb_array_elements_text(mem.source_message_ids) src(id)
-        WHERE NOT EXISTS (
-            SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id
-            WHERE m.id = src.id AND {MESSAGE_AUTHORITY}
-        )
-      )
 """
 _TOOL_SNIPPETS = f"""
     SELECT t.id::text AS id,
@@ -215,8 +200,6 @@ class EvidenceDrilldown:
             statement, params = _MESSAGE_SNIPPETS, {
                 **base, "bots": bots, "parts": [partition_id(bot) if bot else "" for bot in bots],
                 "delivery_authors": delivery_authors(scope)}
-        elif source == "memories":
-            statement, params = _MEMORY_SNIPPETS, base
         elif source == "tool_evidence":
             statement, params = _TOOL_SNIPPETS, base
         elif source == "tool_args":

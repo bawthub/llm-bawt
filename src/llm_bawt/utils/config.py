@@ -109,7 +109,7 @@ class RuntimeTunables(BaseModel):
     """Per-bot runtime tunables — introspectable for help text and field metadata.
 
     These are the settings that can be overridden per-bot via DB or YAML.
-    Runtime settings keys are just the lowercase field name (e.g. MEMORY_N_RESULTS -> memory_n_results).
+    Runtime settings keys are just the lowercase field name (e.g. TEMPERATURE -> temperature).
     """
 
     # --- Context & History --- #
@@ -123,11 +123,6 @@ class RuntimeTunables(BaseModel):
     # COMPACT_CONTEXT -> compact_context. MEMORY_PROTECTED_RECENT_TURNS ->
     # summarization_job.protected_recent_turns.
     HISTORY_RELOAD_TTL_SECONDS: float = Field(default=2.0, description="How long service history cache stays fresh before reloading from DB (0 = every request)")
-
-    # --- Memory Retrieval --- #
-    MEMORY_N_RESULTS: int = Field(default=10, description="Semantic-memory results to retrieve on cold start")
-    MEMORY_MIN_RELEVANCE: float = Field(default=0.01, description="Minimum cosine-similarity score for a memory hit to be included (0.0-1.0)")
-    MEMORY_DEDUP_SIMILARITY: float = Field(default=0.85, description="Similarity threshold for deduplicating near-identical memory hits (0.0-1.0)")
 
     # --- Generation --- #
     TEMPERATURE: float = Field(default=0.8, description="Sampling temperature (0.0 = deterministic, higher = more creative)")
@@ -183,25 +178,10 @@ class Config(RuntimeTunables, BaseSettings):
     POSTGRES_PASSWORD: str = Field(default="", description="PostgreSQL password (Set via LLM_BAWT_POSTGRES_PASSWORD)")
     POSTGRES_DATABASE: str = Field(default="llm_bawt", description="PostgreSQL database name (Set via LLM_BAWT_POSTGRES_DATABASE)")
     
-    # --- Memory Extraction Settings --- #
-    MEMORY_EXTRACTION_ENABLED: bool = Field(default=True, description="Enable LLM-based memory extraction from conversations")
-    MEMORY_EXTRACTION_MIN_IMPORTANCE: float = Field(default=0.5, description="Minimum importance score for extracted memories to be stored (0.5 = moderately important)")
-    MEMORY_EXTRACTION_INTERVAL_MINUTES: int = Field(default=30, description="How often to run automatic memory extraction from unprocessed messages")
-    MEMORY_PROFILE_ATTRIBUTE_ENABLED: bool = Field(default=True, description="Create profile attributes from extracted memories")
-    MEMORY_PROFILE_ATTRIBUTE_MIN_IMPORTANCE: float = Field(default=0.7, description="Minimum importance for extracted profile attributes")
-    MEMORY_EMBEDDING_DIM: int = Field(default=384, description="Dimension of embedding vectors for semantic search (384 for all-MiniLM-L6-v2)")
+    # --- Embeddings --- #
+    MEMORY_EMBEDDING_DIM: int = Field(default=384, description="Dimension of local embedding vectors (384 for all-MiniLM-L6-v2)")
     MEMORY_EMBEDDING_MODEL: str = Field(default="all-MiniLM-L6-v2", description="Sentence-transformers model for local embeddings")
     # EXTRACTION_MODEL retired -> global runtime setting 'extraction_model' (TASK-522)
-
-    # --- Memory Decay Settings --- #
-    MEMORY_DECAY_ENABLED: bool = Field(default=True, description="Enable temporal decay for memory relevance scoring")
-    MEMORY_DECAY_HALF_LIFE_DAYS: float = Field(default=90.0, description="Half-life in days for memory decay (90 = memory at 50% weight after 90 days)")
-    MEMORY_ACCESS_BOOST_FACTOR: float = Field(default=0.15, description="How much to boost frequently accessed memories (0.15 = +15% per log(access_count))")
-    MEMORY_RECENCY_WEIGHT: float = Field(default=0.3, description="Weight given to recency vs base importance (0.3 = 30% recency, 70% base)")
-    MEMORY_DIVERSITY_ENABLED: bool = Field(default=True, description="Enable diversity sampling to avoid echo chambers in retrieval")
-    
-    # --- Memory Consolidation Settings --- #
-    MEMORY_CONSOLIDATION_THRESHOLD: float = Field(default=0.75, description="Cosine similarity threshold for clustering similar memories (0.0-1.0)")
 
     # --- Scheduler Settings --- #
     SCHEDULER_ENABLED: bool = Field(default=True, description="Enable background job scheduler")

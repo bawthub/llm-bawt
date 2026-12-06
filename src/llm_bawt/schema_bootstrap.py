@@ -17,7 +17,7 @@ from sqlalchemy.engine import Engine
 # The memory backend provisions per-bot partitions; bootstrapping needs a bot
 # id, so a synthetic one is used and its (empty) partitions removed afterwards.
 SCRATCH_BOT_ID = "schema_full_fixture"
-PARTITIONED_PARENTS = ("messages", "memories", "forgotten_messages")
+PARTITIONED_PARENTS = ("messages", "forgotten_messages")
 
 
 def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:

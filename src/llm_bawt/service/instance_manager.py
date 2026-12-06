@@ -514,13 +514,6 @@ class InstanceManagerMixin:
 
         return llm_bawt
 
-    def get_client(self, model_alias: str):
-        """Get a botless extraction client, never a bot's cached chat client."""
-        client, resolved_alias = self._get_background_client(model_override=model_alias, job="mcp_extraction")
-        if client is None or resolved_alias is None:
-            raise ValueError(f"Model '{model_alias}' has no botless background client")
-        return client
-
     def _maintenance_reasoning_effort(self) -> str | None:
         """Global ``maintenance_reasoning_effort``, read per call (TASK-1729)."""
         from ..runtime_setting_resolution import resolve_global_runtime_setting

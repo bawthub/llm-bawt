@@ -139,14 +139,14 @@ async def test_failing_or_hanging_sink_never_changes_or_delays_the_packet(monkey
 async def test_a_full_four_source_recall_records_all_33_rows():
     hits = [message(i) for i in range(6)]
     follow = [message(10 + 2 * i + j, follows=f"m{i}") for i in range(6) for j in range(2)]
-    memories = [Evidence("memories", f"mem{i}", OWNER, USER, f"relay memory {i}") for i in range(6)]
+    memories = [Evidence("task_details", f"mem{i}", OWNER, USER, f"relay memory {i}") for i in range(6)]
     tools = [Evidence("tool_evidence", str(i), OWNER, USER, '{"tool_name":"relay"}') for i in range(6)]
     tasks = [Evidence("tasks", f"TASK-{i + 1}", OWNER, USER, f"TASK-{i + 1}: relay") for i in range(3)]
     sink = Sink()
-    service = RecallService([named("messages", hits + follow, 18), named("memories", memories),
+    service = RecallService([named("messages", hits + follow, 18), named("task_details", memories),
                              named("tool_evidence", tools), named("tasks", tasks)], Model(), ledger=sink)
     packet = await run(service, RecallRequest(
-        query="relay background", sources=("messages", "memories", "tool_evidence", "tasks")))
+        query="relay background", sources=("messages", "task_details", "tool_evidence", "tasks")))
     [(_, _, coverage, entries, omitted)] = sink.writes
     assert sum(item["records"] for item in coverage.values()) == len(entries) == 33
     assert omitted == 0
@@ -228,7 +228,7 @@ def drill(entries, *, database=None, owners=None, omitted=0):
 def test_visibility_follows_the_current_policy_for_source_and_delivering_bot():
     scope = RecallScope(OWNER, USER, "s1", frozenset({"protected"}), frozenset({OWNER, "peer", "protected"}))
     assert visible(entry("messages", "a", "peer"), scope)
-    assert visible(entry("memories", "b"), scope)
+    assert visible(entry("task_details", "b"), scope)
     assert not visible(entry("messages", "c", "protected"), scope)
     assert not visible(entry("messages", "d", "peer", speaker="bot:protected"), scope)
     assert not visible(entry("messages", "e", "gone-bot"), scope)
@@ -297,11 +297,11 @@ async def test_summary_gives_cited_speakers_and_counts_under_current_policy():
     entries = [entry("messages", "m1", "peer", speaker="assistant", cited=True),
                entry("messages", "m2", "other", speaker="user", cited=True),
                entry("messages", "m3", "peer", speaker="bot:other"),
-               entry("memories", "mem1")]
+               entry("tool_evidence", "mem1")]
     summary = await drill(entries, database=Database(allowed=POLICY - {"other"}), omitted=2).summary(
         "h" * 20, OWNER, USER)
     assert summary["sources"] == {"messages": {"recorded": 3, "withheld_now": 2},
-                                  "memories": {"recorded": 1, "withheld_now": 0}}
+                                  "tool_evidence": {"recorded": 1, "withheld_now": 0}}
     assert [(item["id"], item["speaker"]) for item in summary["cited"]] == [("m1", "assistant")]
     assert summary["omitted"] == 2
     assert "start_char" not in summary["cited"][0] and "window_kind" not in summary["cited"][0]
@@ -340,6 +340,6 @@ async def test_task_details_reauthorize_as_their_task_in_summary_and_page():
 
 def test_sources_never_run_an_unbounded_page():
     from llm_bawt.recall.drilldown import MAX_PAGE
-    page = asyncio.run(drill([entry("memories", f"x{i}") for i in range(80)]).page(
-        "h" * 20, OWNER, USER, "memories", 0, 500))
+    page = asyncio.run(drill([entry("tool_evidence", f"x{i}") for i in range(80)]).page(
+        "h" * 20, OWNER, USER, "tool_evidence", 0, 500))
     assert page["limit"] == MAX_PAGE and len(page["entries"]) == MAX_PAGE

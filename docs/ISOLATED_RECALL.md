@@ -2,7 +2,7 @@
 
 `context_recall` researches history outside the calling agent's transcript and
 returns a compact **extractive evidence packet**, not a narrative answer or raw
-search results. It is read-only: no memory writes/access counters, session
+search results. It is read-only: no writes, session
 creation, recalled-message marking, task mutation, tool execution, or automatic
 conversation injection. This is not TASK-1151's all-tool output cleanup.
 
@@ -11,13 +11,13 @@ conversation injection. This is not TASK-1151's all-tool output cleanup.
 The tool accepts one typed `request` object:
 
 ```json
-{"request":{"query":"Why did we change the relay background?","sources":["messages","memories"],"output_tokens":1000}}
+{"request":{"query":"Why did we change the relay background?","sources":["messages","tasks"],"output_tokens":1000}}
 ```
 
 - `query`: nonblank, at most 1,000 characters and 256 o200k_base tokens.
-- `sources`: one or more distinct values: `messages`, `memories`, `tasks`,
-  `task_details`, `tool_evidence`, `tool_args`. Defaults to `messages`,
-  `memories` and `tasks` (TASK-1557: a quarter of real misses were answers
+- `sources`: one or more distinct values: `messages`, `tasks`,
+  `task_details`, `tool_evidence`, `tool_args`. Defaults to `messages`
+  and `tasks` (TASK-1557: a quarter of real misses were answers
   that lived only in a task). `task_details` (reviews and step outputs),
   `tool_evidence` (receipt metadata) and `tool_args` (attempted git clones)
   are opt-in depth.
@@ -85,7 +85,7 @@ A single compact JSON text block (no duplicate structured-output copy):
   unavailable/empty search is `insufficient_evidence`, never `no_match`; all
   sources unavailable is `error`. Policy, authority and source-contract failures
   remain fatal and return **no quotes**.
-- `scope`: explicitly notes that memories are caller scoped, history spans only
+- `scope`: explicitly notes that history spans only
   live searchable public partitions for the trusted user, tasks are searched by
   key fields (reviews and steps only with `task_details`), tool evidence is
   metadata, and `tool_args` yields attempted-clone facts, never command text.
@@ -140,8 +140,8 @@ message for that user, a canonical assistant authored by its partition bot,
 or a `role=user` delivery authored by a currently searchable bot. Excluded and
 private bots can neither contribute their own partition nor author a delivery.
 Deleted sessions, forgotten messages, summaries, unknown legacy authors,
-other users and imported other-bot assistant rows are omitted. Memories and
-tool evidence keep the stricter caller-user/own-bot rule.
+other users and imported other-bot assistant rows are omitted. Tool
+evidence keeps the stricter caller-user/own-bot rule.
 
 The messages_find parser supplies literal identity terms (TASK-N, SHA prefixes,
 paths and snake_case); recall discards dotted prose abbreviations, bare clock
@@ -196,15 +196,6 @@ Every evidence item carries server-owned `at` (UTC) and `speaker` (`user`,
 follow-on. Admitted evidence reaches the utility model **oldest-first**, and the
 fixed instruction tells it to quote the latest statement when later evidence
 corrects or updates earlier evidence on the same point.
-
-### Memories
-
-Memories have no `user_id` column. A memory must have 1–64 source-message IDs,
-and **every** ID must resolve to an authorized message under the same rules.
-Unattributed/manual, missing/forgotten-source and mixed-user facts are excluded.
-Queries read live memory rows without search helpers that increment access
-counters. Consolidation deletes originals; the current schema has no superseded
-column to invent. Relevance windows use the same bounded SQL projection.
 
 ### Shared tasks
 

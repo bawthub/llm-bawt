@@ -867,8 +867,7 @@ def clear_history(
 def _clear_user_history(service, bot_id: str, user_id: str) -> HistoryClearResponse:
     """Clear one user's threads (messages and rolling summaries) of a bot.
 
-    Distilled memories are bot-wide and stay, as with the user-bound
-    ``messages_clear`` contract (TASK-2279).
+    Matches the user-bound ``messages_clear`` contract (TASK-2279).
     """
     owner = user_id.strip()
     if not owner:
@@ -891,26 +890,19 @@ def _clear_user_history(service, bot_id: str, user_id: str) -> HistoryClearRespo
 
 
 def _clear_history_direct(client, bot_id: str) -> bool:
-    """Clear messages and distilled memories without loading a model.
+    """Clear messages without loading a model.
 
-    Returns True only when both MemoryClient operations satisfy their
-    contracts. A zero message count is still a successful idempotent clear.
+    A zero message count is still a successful idempotent clear.
     """
     if client is None:
         return False
     try:
         deleted_messages = client.clear_messages()
-        messages_cleared = type(deleted_messages) is int and deleted_messages >= 0
-        memories_cleared = client.clear_memories()
-        if messages_cleared and memories_cleared is True:
+        if type(deleted_messages) is int and deleted_messages >= 0:
             log.info("History cleared through cached client for bot '%s'", bot_id)
             return True
-        log.warning(
-            "Cached history clear incomplete for '%s': messages=%r memories=%r",
-            bot_id,
-            deleted_messages,
-            memories_cleared,
-        )
+        log.warning("Cached history clear incomplete for '%s': messages=%r",
+                    bot_id, deleted_messages)
         return False
     except Exception as e:
         log.warning("Cached history clear failed for '%s': %s", bot_id, e)

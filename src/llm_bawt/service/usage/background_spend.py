@@ -1,7 +1,7 @@
 """Background (maintenance) call spend into the balance ledger (TASK-1733).
 
 Chat turns are ledgered from their turn logs. Background clients (summaries,
-memory extraction, profile maintenance, utility/recall completions) write no
+profile maintenance, utility/recall completions) write no
 turn log, so without this their spend never reached ``api_balance_ledger`` and a
 prepaid balance estimate ignored nearly all xAI cost.
 

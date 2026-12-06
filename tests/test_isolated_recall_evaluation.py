@@ -21,7 +21,7 @@ from llm_bawt.recall.service import RecallService
 _CASES = json.loads(
     (Path(__file__).parent / "fixtures" / "isolated_recall_cases.json").read_text()
 )["cases"]
-_SOURCE = {"task": "tasks", "message": "messages", "memory": "memories", "tool": "tool_evidence"}
+_SOURCE = {"task": "tasks", "message": "messages", "tool": "tool_evidence"}
 _NOISE = "BULK_HISTORY_NOT_FOR_PARENT: unrelated build output and archived diagnostics.\n"
 
 

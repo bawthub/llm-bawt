@@ -53,7 +53,7 @@ def api(monkeypatch):
     with Session(engine) as session:
         session.add(ScheduledJob(id="reset", job_type=JobType.IDLE_CONTEXT_RESET, bot_id="*",
                                  enabled=False, interval_minutes=5))
-        session.add(ScheduledJob(id="legacy", job_type=JobType.MEMORY_DECAY, bot_id="fixture",
+        session.add(ScheduledJob(id="legacy", job_type=JobType.MEDIA_GC, bot_id="fixture",
                                  config_json='{"legacy_key":42}'))
         session.add(ScheduledJob(id="prompt", job_type=JobType.SEND_PROMPT, bot_id="fixture"))
         session.commit()
@@ -74,9 +74,9 @@ def test_listing_effective_defaults_and_unmigrated_compatibility(api):
     assert reset["parameters"] == {"resident_tokens_gt": 100000, "idle_minutes_gt": 15, "protected_bot_ids": [],
                                    "continuity": "configured", **STALE_DEFAULTS}
     assert reset["parameter_schema"]["properties"]["idle_minutes_gt"]["minimum"] == 1
-    assert rows["legacy"]["parameter_schema"]["properties"]["entity_id"]["default"] == "system"
+    assert "grace_days" in rows["legacy"]["parameter_schema"]["properties"]
     assert rows["legacy"]["parameters"] is None
-    assert rows["legacy"]["configuration_error"]  # TASK-1198 now registers decay; unknown stored key needs repair.
+    assert rows["legacy"]["configuration_error"]  # Unknown stored key needs repair.
 
 
 def test_patch_persists_and_resumes_without_immediate_execution(api):

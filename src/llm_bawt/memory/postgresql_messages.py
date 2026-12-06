@@ -10,7 +10,7 @@ import logging
 import time
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..message_authorship import AuthorReference
@@ -33,7 +33,6 @@ class PostgreSQLMessageMixin:
         attachments: list[dict] | None = None,
         reasoning: str | None = None,
         author: AuthorReference | None = None,
-        extract_memory: bool = True,
         *,
         _native_selected_owner: _NativeSelectedOwnerConstraint | None = None,
     ) -> None:
@@ -51,76 +50,9 @@ class PostgreSQLMessageMixin:
             attachments=attachments,
             reasoning=reasoning,
             author=author,
-            extract_memory=extract_memory,
             **({"_native_selected_owner": _native_selected_owner}
                if _native_selected_owner is not None else {}),
         )
-
-    def _unprocessed_owned(self):
-        from .postgresql import sessions_table
-
-        return (select(self.messages_table)
-                .join(sessions_table, sessions_table.c.id == self.messages_table.c.session_id)
-                .where(self.messages_table.c.processed.is_(False),
-                       sessions_table.c.bot_id == self.bot_id,
-                       sessions_table.c.status.in_(("active", "archived")),
-                       sessions_table.c.user_id.is_not(None),
-                       sessions_table.c.user_id.not_in(("", "system"))))
-
-    def get_unprocessed_message_users(self, limit: int = 10) -> list[str]:
-        """Discover proven owners, oldest pending batch first; never infer one."""
-        from .postgresql import sessions_table
-
-        stmt = (self._unprocessed_owned().with_only_columns(sessions_table.c.user_id)
-                .group_by(sessions_table.c.user_id)
-                .order_by(func.min(self.messages_table.c.timestamp), sessions_table.c.user_id)
-                .limit(limit))
-        with Session(self.engine) as session:
-            return list(session.execute(stmt).scalars())
-
-    def get_unprocessed_messages(self, limit: int = 100, *, user_id: str | None = None) -> list[dict]:
-        """Select one proven owner's messages before ordering or limiting."""
-        if not user_id or user_id == "system":
-            return []
-        from .postgresql import sessions_table
-
-        with Session(self.engine) as session:
-            stmt = (self._unprocessed_owned()
-                    .where(sessions_table.c.user_id == user_id)
-                    .order_by(self.messages_table.c.timestamp.asc(), self.messages_table.c.id)
-                    .limit(limit))
-            rows = session.execute(stmt).fetchall()
-            
-            return [
-                {
-                    "id": row.id,
-                    "role": row.role,
-                    "content": row.content,
-                    "timestamp": row.timestamp,
-                    "session_id": row.session_id,
-                    "author_entity_type": row.author_entity_type,
-                    "author_entity_id": row.author_entity_id,
-                }
-                for row in rows
-            ]
-
-    def mark_messages_processed(self, message_ids: list[str]) -> None:
-        """Mark messages as processed for memory extraction."""
-        if not message_ids:
-            return
-        
-        with Session(self.engine) as session:
-            try:
-                stmt = (
-                    update(self.messages_table)
-                    .where(self.messages_table.c.id.in_(message_ids))
-                    .values(processed=True)
-                )
-                session.execute(stmt)
-                session.commit()
-            except Exception as e:
-                session.rollback()
-                logger.error(f"Failed to mark messages processed: {e}")
 
     def get_messages_by_ids(self, message_ids: list[str]) -> list[dict]:
         """Retrieve messages by their IDs (for context retrieval)."""
@@ -274,7 +206,6 @@ class PostgreSQLMessageMixin:
     ) -> list[dict]:
         """Search raw messages using PostgreSQL full-text search.
 
-        This is a fallback when no distilled memories exist yet.
         Uses OR logic so any matching word, identifier or quoted phrase
         returns results (:class:`llm_bawt.retrieval.FtsQuery`).
 
@@ -413,10 +344,9 @@ class PostgreSQLMessageMixin:
         count: int | None = None,
         minutes: int | None = None,
     ) -> dict[str, Any]:
-        """Forget the caller's messages and the memories sourced from them.
+        """Forget the caller's messages.
 
-        One transaction selects one stable ID set, moves exactly those rows,
-        and deletes only memories whose sources include a moved ID.
+        One transaction selects one stable ID set and moves exactly those rows.
         """
         from .message_store import MESSAGE_STATE_COLUMNS
 
@@ -429,7 +359,7 @@ class PostgreSQLMessageMixin:
         with self.engine.begin() as conn:
             ids = [r.id for r in conn.execute(text(f"{selected} FOR UPDATE"), params)]
             if not ids:
-                return {"message_ids": [], "messages_ignored": 0, "memories_deleted": 0}
+                return {"message_ids": [], "messages_ignored": 0}
             moved = conn.execute(text(f"""
                 WITH moved AS (
                     DELETE FROM {self._messages_table_name}
@@ -442,17 +372,8 @@ class PostgreSQLMessageMixin:
                 RETURNING id
             """), {"ids": ids}).fetchall()
             moved_ids = sorted(r.id for r in moved)
-            memories = conn.execute(text(f"""
-                DELETE FROM {self._memories_table_name}
-                WHERE source_message_ids::jsonb ?| CAST(:ids AS text[])
-                RETURNING id
-            """), {"ids": moved_ids}).fetchall() if moved_ids else []
-        logger.debug("Forgot %d messages and %d memories", len(moved_ids), len(memories))
-        return {
-            "message_ids": moved_ids,
-            "messages_ignored": len(moved_ids),
-            "memories_deleted": len(memories),
-        }
+        logger.debug("Forgot %d messages", len(moved_ids))
+        return {"message_ids": moved_ids, "messages_ignored": len(moved_ids)}
 
     def _forget_where(self, where_sql: str, params: dict[str, Any]) -> int:
         """Move matching canonical messages, with all durable state, to forgotten storage.
@@ -507,7 +428,7 @@ class PostgreSQLMessageMixin:
                 # Find the message (support prefix matching)
                 if len(message_id) < 36:
                     select_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, processed, created_at,
+                        SELECT id, role, content, timestamp, session_id, created_at,
                            author_entity_type, author_entity_id, summary_metadata
                         FROM {self._messages_table_name}
                         WHERE id LIKE :id_pattern
@@ -516,7 +437,7 @@ class PostgreSQLMessageMixin:
                     row = conn.execute(select_sql, {"id_pattern": f"{message_id}%"}).fetchone()
                 else:
                     select_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, processed, created_at,
+                        SELECT id, role, content, timestamp, session_id, created_at,
                            author_entity_type, author_entity_id, summary_metadata
                         FROM {self._messages_table_name}
                         WHERE id = :id
@@ -533,7 +454,6 @@ class PostgreSQLMessageMixin:
                         "content": r.content,
                         "timestamp": r.timestamp,
                         "session_id": r.session_id,
-                        "processed": r.processed,
                         "created_at": str(r.created_at) if r.created_at else None,
                         "author_entity_type": r.author_entity_type,
                         "author_entity_id": r.author_entity_id,
@@ -551,7 +471,7 @@ class PostgreSQLMessageMixin:
 
                 if before > 0:
                     before_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, processed, created_at,
+                        SELECT id, role, content, timestamp, session_id, created_at,
                            author_entity_type, author_entity_id, summary_metadata
                         FROM {self._messages_table_name}
                         WHERE (timestamp < :ts OR (timestamp = :ts AND id < :tid))
@@ -564,7 +484,7 @@ class PostgreSQLMessageMixin:
 
                 if after > 0:
                     after_sql = text(f"""
-                        SELECT id, role, content, timestamp, session_id, processed, created_at,
+                        SELECT id, role, content, timestamp, session_id, created_at,
                            author_entity_type, author_entity_id, summary_metadata
                         FROM {self._messages_table_name}
                         WHERE (timestamp > :ts OR (timestamp = :ts AND id > :tid))
@@ -718,3 +638,38 @@ class PostgreSQLMessageMixin:
                 for row in rows
             ]
 
+
+    def stats(self, *, authority=None) -> dict:
+        """Caller-scoped message counts for this bot's partition."""
+        from .ownership import NO_MEMORY_AUTHORITY
+
+        ownership = (authority or NO_MEMORY_AUTHORITY).scope(self.bot_id)
+        with self.engine.connect() as conn:
+            try:
+                msg_row = conn.execute(text(f"""
+                    SELECT
+                        COUNT(*) as total,
+                        MIN(created_at) as oldest,
+                        MAX(created_at) as newest
+                    FROM {self._messages_table_name}
+                    WHERE {ownership.message_read_predicate}
+                """), ownership.params).first()
+                forgotten_count = 0
+                try:
+                    forgotten_count = conn.execute(text(f"""
+                        SELECT COUNT(*) FROM {self._forgotten_table_name}
+                        WHERE {ownership.message_read_predicate}
+                    """), ownership.params).scalar() or 0
+                except Exception:
+                    pass  # Table may not exist yet
+                return {
+                    "messages": {
+                        "total_count": msg_row.total if msg_row else 0,
+                        "forgotten_count": forgotten_count,
+                        "oldest_timestamp": msg_row.oldest.isoformat() if msg_row and msg_row.oldest else None,
+                        "newest_timestamp": msg_row.newest.isoformat() if msg_row and msg_row.newest else None,
+                    },
+                }
+            except Exception as e:
+                logger.error(f"Failed to get stats: {e}")
+                return {"error": str(e)}

@@ -31,15 +31,9 @@ def test_service_client_signed_http_roundtrip_and_private_other_denial(monkeypat
     async def history_rows(**kwargs):
         return await messages_get(kwargs["bot_id"])
 
-    async def memory_rows(**kwargs):
-        assert kwargs["bot_id"] == current_bot_access().caller.bot_id == "private_fixture"
-        return [SimpleNamespace(to_dict=lambda: {"id": "m", "content": "synthetic private memory",
-                                               "relevance": 1.0, "importance": 0.5, "tags": []})]
-
     monkeypatch.setattr(tools, "_get_storage", lambda: SimpleNamespace(
-        get_messages=history_rows, search_memories=memory_rows))
+        get_messages=history_rows))
     server.add_tool(tools.get_messages, name="messages_get")
-    server.add_tool(tools.search_memories, name="memory_search")
     server.mark_tools_registered()
     app = server.streamable_http_app(stateless_http=True, json_response=True)
     with TestClient(BotAccessMiddleware(app), base_url="http://localhost:8000") as http:
@@ -62,8 +56,7 @@ def test_service_client_signed_http_roundtrip_and_private_other_denial(monkeypat
         assert len(seen) == 1
         # Chat-type callers have no bridge capability: context assembly uses the
         # construction-bound service client, including protected self.
-        config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="fixture", MEMORY_N_RESULTS=5,
-                                 MEMORY_MIN_RELEVANCE=0.0)
+        config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="fixture")
         own.config = config
         history = HistoryManager(SimpleNamespace(), config,
                                  db_backend=own.get_short_term_manager(), bot_id="private_fixture",

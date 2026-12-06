@@ -156,10 +156,10 @@ def test_background_task_failure_result_hides_driver_text():
     from llm_bawt.service.tasks import Task, TaskStatus, TaskType
 
     class Processor(BackgroundTasksMixin):
-        def _process_memory_extraction(self, _task):
+        def _process_profile_maintenance(self, _task):
             raise _driver_error()
 
-    task = Task(task_type=TaskType.MEMORY_EXTRACTION, payload={}, bot_id="example", user_id="u")
+    task = Task(task_type=TaskType.PROFILE_MAINTENANCE, payload={}, bot_id="example", user_id="u")
     result = Processor()._run_task(task)
 
     assert result.status == TaskStatus.FAILED
@@ -252,25 +252,6 @@ def test_status_memory_error_hides_driver_text(monkeypatch):
     _assert_clean(info.postgres_error)
 
 
-def test_memory_maintenance_errors_hide_driver_text(monkeypatch):
-    from llm_bawt.memory.maintenance import MemoryMaintenance
-
-    def fail(self, _dry_run):
-        raise _driver_error()
-
-    for name in ("_run_consolidation", "_run_recurrence_detection", "_run_decay_pruning", "_run_orphan_cleanup"):
-        monkeypatch.setattr(MemoryMaintenance, name, fail)
-    result = MemoryMaintenance(backend=None).run(
-        run_consolidation=True, run_recurrence_detection=True,
-        run_decay_pruning=True, run_orphan_cleanup=True,
-    )
-
-    assert len(result.errors) == 4
-    for error in result.errors:
-        assert REF_TEXT.search(error)
-        _assert_clean(error)
-
-
 def test_profile_maintenance_error_hides_driver_text():
     from llm_bawt.memory.profile_maintenance import ProfileCurationService
 
@@ -314,7 +295,7 @@ def test_summarize_thread_load_failure_hides_driver_text():
 
 @pytest.mark.real_process(reason="starts a fresh interpreter to import the base-install modules without FastAPI")
 def test_sanitizer_imports_without_the_web_stack():
-    """core.status and the memory jobs are used by the base install (no FastAPI)."""
+    """core.status and the profile jobs are used by the base install (no FastAPI)."""
     import subprocess
     import sys
 
@@ -325,7 +306,7 @@ def test_sanitizer_imports_without_the_web_stack():
         "        if name.split('.')[0] in ('fastapi', 'starlette'):\n"
         "            raise ModuleNotFoundError(name)\n"
         "sys.meta_path.insert(0, Block())\n"
-        "import llm_bawt.utils.error_text, llm_bawt.core.status, llm_bawt.memory.maintenance\n"
+        "import llm_bawt.utils.error_text, llm_bawt.core.status\n"
         "import llm_bawt.memory.profile_maintenance\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path.cwd(), check=False)

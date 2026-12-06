@@ -713,7 +713,7 @@ class ServiceLogger:
         """
         Log a summary of messages being sent to the LLM (verbose only).
         
-        Shows a compact summary: message counts by type, memory content, and the user prompt.
+        Shows a compact summary: message counts by type and the user prompt.
         With --verbose, also dumps the full message contents.
         """
         if not _verbose:
@@ -721,7 +721,6 @@ class ServiceLogger:
         
         # Count messages by role
         role_counts = {"system": 0, "user": 0, "assistant": 0}
-        memory_content = ""
         
         for msg in messages:
             # Handle both Message objects and dicts
@@ -734,10 +733,6 @@ class ServiceLogger:
             
             role_counts[role] = role_counts.get(role, 0) + 1
             
-            # Check for memory context (second system message typically)
-            if role == "system" and "What You Remember" in content:
-                memory_content = content
-            
         # Calculate history turns (user+assistant pairs, excluding current prompt)
         history_turns = min(role_counts["user"] - 1, role_counts["assistant"])
         
@@ -746,10 +741,6 @@ class ServiceLogger:
         
         if history_turns > 0:
             parts.append(f"{history_turns} turns")
-        
-        memory_facts = memory_content.count("• ") if memory_content else 0
-        if memory_facts > 0:
-            parts.append(f"[memory]{memory_facts} memories[/memory]")
         
         parts.append(f"[muted]{len(messages)} msgs[/muted]")
         

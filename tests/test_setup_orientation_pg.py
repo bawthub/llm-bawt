@@ -114,7 +114,6 @@ def test_two_setup_submissions_commit_only_one_first_chat(private_app_pg):
     assert deliveries.payload(row.id)["prefer_steer"] is False
     # Not local mode: the welcome turn must read the profile name (TASK-2643).
     assert deliveries.payload(row.id)["augment_memory"] is True
-    assert deliveries.payload(row.id)["extract_memory"] is False
 
     claimed = deliveries.claim_next(target, claim_owner="fixture", steer_capable=False)
     assert claimed is not None and claimed.id == row.id
@@ -157,7 +156,7 @@ def _check_onboarding_prompt(config, settings, delivery, setup_author):
     def render(sid, prompt="Help me choose", *, mid=None, author=None):
         def persist(role, body, **kwargs):
             backend.add_message(kwargs["message_id"] or str(uuid4()), role, body, 1,
-                                session_id=sid, author=kwargs["author"], extract_memory=False)
+                                session_id=sid, author=kwargs["author"])
 
         bawt.history_manager = SimpleNamespace(add_message=persist)
         return bawt.prepare_messages_for_query(
