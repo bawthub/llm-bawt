@@ -20,7 +20,10 @@ volumes. Its output and every error carry names and lengths, never a value.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -43,6 +46,10 @@ FILE_ONLY_NAMES = frozenset({"ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_API_KEY", "LL
 # "published": the value already in this volume as NAME.env (TASK-2842: lets a
 # host whose .env no longer holds it still get the raw NAME file).
 SOURCE_KINDS = frozenset({"project_env", "key_file", "published"})
+# TASK-2890: the master key; a write that publishes it carries one stored
+# ciphertext (or null: no records yet) bound at approval as master_key_check.
+MASTER_KEY = "LLM_BAWT_SECRET_KEY"
+_TOKEN = re.compile(r"[A-Za-z0-9_=-]{1,8192}")
 MODES = frozenset({"write", "purge_recovery"})
 IN_PROJECT_ENV = "/in/project.env"
 IN_KEY_FILE = "/in/secret.key"
@@ -175,9 +182,30 @@ def collect(sources: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str =
     return values
 
 
+def key_opens(key: str, token: str) -> bool:
+    """True when the Fernet ``key`` signed ``token`` (a stored ``enc:v1:`` body).
+
+    Standard library only: Fernet's HMAC-SHA256 over the token, keyed by the
+    first half of the key, proves the key would decrypt it."""
+    try:
+        raw_key = base64.urlsafe_b64decode(key.encode("ascii"))
+        raw = base64.urlsafe_b64decode(token.encode("ascii"))
+    except (ValueError, binascii.Error):
+        return False
+    if len(raw_key) != 32 or len(raw) < 1 + 8 + 16 + 16 + 32 or raw[0] != 0x80:
+        return False
+    return hmac.compare_digest(hmac.new(raw_key[:16], raw[:-32], hashlib.sha256).digest(), raw[-32:])
+
+
 def helper_write(spec: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str = IN_KEY_FILE,
-                 out_dir: str = OUT_DIR, recovery_dir: str = RECOVERY_DIR, stamp: str | None = None) -> dict:
+                 out_dir: str = OUT_DIR, recovery_dir: str = RECOVERY_DIR, stamp: str | None = None,
+                 master_key_check: str | None = None) -> dict:
     values = collect(spec["sources"], project_env=project_env, key_file=key_file, out_dir=out_dir)
+    # TASK-2890: never publish a master key that can't open the stored records
+    # (on Dec 6 a key file regenerated on Dec 2 replaced the working key).
+    if (MASTER_KEY in values and master_key_check is not None
+            and not key_opens(values[MASTER_KEY], master_key_check)):
+        raise SecretsError("master_key_mismatch", [MASTER_KEY])
     # Recovery first: nothing is published until the originals are kept.
     stamp = stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     folder = f"{spec['compose_project']}-{stamp}"
@@ -222,10 +250,23 @@ def helper_purge(*, recovery_dir: str = RECOVERY_DIR) -> dict:
     return {"purged": removed}
 
 
+def needs_master_key_check(spec: dict) -> bool:
+    return spec.get("mode") == "write" and MASTER_KEY in (spec.get("sources") or {})
+
+
+def valid_master_key_check(value) -> bool:
+    """None (no stored records) or one Fernet token body."""
+    return value is None or (isinstance(value, str) and bool(_TOKEN.fullmatch(value)))
+
+
 def main() -> int:
     spec = validate_spec(json.loads(sys.argv[1]))
+    check = json.loads(sys.argv[2]) if len(sys.argv) > 2 else None
+    if not valid_master_key_check(check) or (len(sys.argv) <= 2 and needs_master_key_check(spec)):
+        print(json.dumps({"error": "master_key_check_missing", "names": [MASTER_KEY]}), flush=True)
+        return 1
     try:
-        result = helper_write(spec) if spec["mode"] == "write" else helper_purge()
+        result = helper_write(spec, master_key_check=check) if spec["mode"] == "write" else helper_purge()
     except SecretsError as exc:
         print(json.dumps({"error": exc.code, "names": exc.names}), flush=True)
         return 1
@@ -250,7 +291,11 @@ def project_dir(api, project: str) -> str:
     return found
 
 
-def helper_body(spec: dict, image: str, job_id: str, directory: str | None) -> dict:
+def helper_body(spec: dict, image: str, job_id: str, directory: str | None, *,
+                master_key_check: str | None = None) -> dict:
+    cmd = [json.dumps(spec, sort_keys=True)]
+    if needs_master_key_check(spec):
+        cmd.append(json.dumps(master_key_check))
     mounts = [{"Type": "volume", "Source": RECOVERY_VOLUME, "Target": RECOVERY_DIR, "ReadOnly": False}]
     if spec["mode"] == "write":
         mounts.append({"Type": "volume", "Source": SECRETS_VOLUME, "Target": OUT_DIR, "ReadOnly": False})
@@ -263,7 +308,7 @@ def helper_body(spec: dict, image: str, job_id: str, directory: str | None) -> d
             mounts.append({"Type": "bind", "Source": spec["key_file"], "Target": IN_KEY_FILE, "ReadOnly": True})
     return {
         "Image": image, "Entrypoint": ["python3", "-I", "/ops/compose_secrets.py"],
-        "Cmd": [json.dumps(spec, sort_keys=True)], "Env": [], "WorkingDir": "/",
+        "Cmd": cmd, "Env": [], "WorkingDir": "/",
         "AttachStdout": True, "AttachStderr": True, "Tty": False, "NetworkDisabled": True,
         "Labels": {"llm-bawt.ops.job": job_id, HELPER_LABEL: "1",
                    "com.docker.compose.project": "llm-bawt-ops-worker",
@@ -289,13 +334,16 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
     image = snapshot["execution"]["worker_image"]
     if not re.fullmatch(r"sha256:[0-9a-f]{64}|[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}", image):
         raise ValueError("compose secrets helper requires the immutable worker image")
+    check = snapshot.get("master_key_check")
+    if needs_master_key_check(spec) and ("master_key_check" not in snapshot or not valid_master_key_check(check)):
+        raise SecretsError("master_key_check_missing", [MASTER_KEY])
     directory = None
     if spec["mode"] == "write" and "project_env" in spec["sources"].values():
         directory = project_dir(api, spec["compose_project"])
         receipt["compose_secrets_project_dir"] = directory
     name = "llm-bawt-ops-secrets-" + hashlib.sha256(job_id.encode()).hexdigest()[:24]
     created = api.request("POST", "/containers/create?" + urlencode({"name": name}),
-                          body=helper_body(spec, image, job_id, directory))["Id"]
+                          body=helper_body(spec, image, job_id, directory, master_key_check=check))["Id"]
     cid = quote(created, safe="")
     try:
         stream = api.attach_stream(created)

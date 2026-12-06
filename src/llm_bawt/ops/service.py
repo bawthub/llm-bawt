@@ -18,7 +18,7 @@ from .tagged_config_reconcile import ACTION as TAGGED_CONFIG_ACTION, valid_tagge
 from .plan_reconcile import ACTION as PLAN_ACTION, valid_plan_snapshot
 from .container_remove import ACTION as REMOVE_ACTION, valid_remove_binding  # TASK-1439 T2c
 from .runtime_source import valid_runtime_binding
-from . import host_key, sequence
+from . import compose_secrets, host_key, sequence
 from .executor import (ConfigCheckError, DockerExecutor, Executor, ExecutorError, QuiesceFenceUnsupported,
                        validate_spec)
 from .execution_mode import snapshot_execution_mode
@@ -451,6 +451,15 @@ class OpsService:
                 raise OpsDispatchError("plan_invalid", (
                     "the service plan does not validate: targets must share one Compose project, distinct "
                     "containers, depend only on earlier targets, and the records target must be the app"))
+        elif spec["action"] == compose_secrets.ACTION and compose_secrets.needs_master_key_check(spec):
+            # TASK-2890: bind one stored ciphertext; the sealed helper refuses
+            # to publish a master key that doesn't open it.
+            from ..service.providers.crypto import sample_record
+            try:
+                snapshot["master_key_check"] = sample_record(self.store.engine)
+            except Exception as exc:  # noqa: BLE001 - can't tell which key opens the store
+                raise OpsDispatchError("target_unavailable",
+                                       f"could not read a stored record to check the master key: {exc}") from exc
         elif spec["action"] == host_key.ACTION:
             # TASK-2430: pin the host record and the bot key fingerprint now;
             # dispatch re-resolves the record and the worker rechecks the key.
@@ -587,6 +596,13 @@ class OpsService:
                 host_access.check_pin(self.store.engine, detached.get("host_key"))
             elif "host_key" in detached:
                 raise ValueError("host_key binding on another operation")
+            if (detached["spec"].get("action") == compose_secrets.ACTION
+                    and compose_secrets.needs_master_key_check(detached["spec"])):
+                if ("master_key_check" not in detached
+                        or not compose_secrets.valid_master_key_check(detached["master_key_check"])):
+                    raise ValueError("snapshot master key check missing")
+            elif "master_key_check" in detached:
+                raise ValueError("master_key_check binding on another operation")
             if not valid_remove_binding(detached):
                 raise ValueError("snapshot removal binding mismatch")
             if not valid_runtime_binding(detached):

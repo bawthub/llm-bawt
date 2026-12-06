@@ -177,8 +177,68 @@ class _Api:
         return _Stream(_frame(1, self.out) + _frame(2, "stderr is never echoed"))
 
 
-def _snapshot(spec=WRITE):
-    return {"spec": spec, "execution": {"worker_image": IMAGE, "timeout_seconds": 60}}
+def _snapshot(spec=WRITE, check=None):
+    return {"spec": spec, "execution": {"worker_image": IMAGE, "timeout_seconds": 60}, "master_key_check": check}
+
+
+# ── TASK-2890: never publish a master key that can't open stored records ──
+def _token(key: str) -> str:
+    from cryptography.fernet import Fernet
+    return Fernet(key.encode()).encrypt(b"synthetic credential").decode()
+
+
+def test_key_opens_only_with_the_key_that_encrypted():
+    from cryptography.fernet import Fernet
+    token = _token(KEY)
+    assert compose_secrets.key_opens(KEY, token)
+    assert not compose_secrets.key_opens(Fernet.generate_key().decode(), token)
+    assert not compose_secrets.key_opens(KEY, token[:-4] + "AAAA")
+    assert not compose_secrets.key_opens("not-a-key", token) and not compose_secrets.key_opens(KEY, "%%")
+
+
+def test_write_refuses_a_master_key_that_cannot_open_the_store(tmp_path):
+    from cryptography.fernet import Fernet
+    paths = _files(tmp_path)
+    with pytest.raises(SecretsError) as caught:
+        helper_write(WRITE, **paths, master_key_check=_token(Fernet.generate_key().decode()))
+    assert caught.value.code == "master_key_mismatch" and caught.value.names == ["LLM_BAWT_SECRET_KEY"]
+    assert os.listdir(paths["out_dir"]) == [] and os.listdir(paths["recovery_dir"]) == []
+    assert "LLM_BAWT_SECRET_KEY" in {w["name"] for w in
+                                     helper_write(WRITE, **paths, master_key_check=_token(KEY))["written"]}
+
+
+def test_helper_gets_the_check_only_when_it_publishes_the_master_key():
+    assert json.loads(helper_body(WRITE, IMAGE, "j", "/srv/llm-bawt", master_key_check="tok")["Cmd"][1]) == "tok"
+    assert json.loads(helper_body(WRITE, IMAGE, "j", "/srv/llm-bawt")["Cmd"][1]) is None
+    no_key = {**WRITE, "sources": {"POSTGRES_PASSWORD": "project_env"}}
+    no_key.pop("key_file")
+    assert len(helper_body(no_key, IMAGE, "j", "/srv/llm-bawt")["Cmd"]) == 1
+
+
+def test_run_worker_refuses_a_master_key_write_without_a_bound_check():
+    snapshot = _snapshot()
+    del snapshot["master_key_check"]
+    with pytest.raises(SecretsError, match="master_key_check_missing"):
+        run_worker(_Api("{}"), snapshot, "job1", {})
+    with pytest.raises(SecretsError, match="master_key_check_missing"):
+        run_worker(_Api("{}"), _snapshot(check="bad token!"), "job1", {})
+
+
+def test_sample_record_returns_one_ciphertext(tmp_path):
+    from sqlalchemy import create_engine, text
+
+    from llm_bawt.service.providers.crypto import sample_record
+    engine = create_engine(f"sqlite:///{tmp_path / 'db.sqlite'}")
+    assert sample_record(engine) is None
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE runtime_settings (key TEXT, value_json TEXT)"))
+        conn.execute(text("INSERT INTO runtime_settings VALUES ('a', 'true')"))
+    assert sample_record(engine) is None
+    token = _token(KEY)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO runtime_settings VALUES ('b', :v)"),
+                     {"v": json.dumps({"access_token": "enc:v1:" + token})})
+    assert sample_record(engine) == token and compose_secrets.key_opens(KEY, sample_record(engine))
 
 
 def test_run_worker_records_names_and_lengths_and_removes_the_helper():
@@ -237,3 +297,30 @@ def test_published_source_derives_the_raw_file_from_the_volume(tmp_path):
     assert exc.value.code == "source_missing"
     with pytest.raises(ValueError):
         validate_spec({**spec, "sources": {"ANTHROPIC_API_KEY": "published"}})
+
+
+def test_approval_binds_one_stored_ciphertext_and_dispatch_requires_it():
+    from sqlalchemy import text
+
+    from llm_bawt.ops.service import OpsDispatchError
+    from tests.test_ops_image_deploy import _rehash, _service
+
+    service, store, _executor = _service()
+    row = {"slug": "test.compose-secrets", "title": "Fill the secrets volume", "description": "Synthetic.",
+           "enabled": True, "executor_kind": "docker", "target_host": "", "working_directory": None,
+           "command_script": json.dumps(WRITE),
+           "args_schema_json": {"type": "object", "properties": {}, "additionalProperties": False},
+           "args_defaults_json": {}, "timeout_seconds": 300, "start_delay_seconds": 0,
+           "max_output_bytes": 65536, "max_concurrent": 1, "risk_level": "high"}
+    store.create_operation(row)
+    assert service.prepare_invocation(row["slug"], {})["master_key_check"] is None  # no records yet
+    token = _token(KEY)
+    with store.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS runtime_settings (key TEXT, value_json TEXT)"))
+        conn.execute(text("INSERT INTO runtime_settings VALUES ('p', :v)"), {"v": json.dumps("enc:v1:" + token)})
+    approved = service.prepare_invocation(row["slug"], {})
+    assert approved["master_key_check"] == token
+    assert service._verify_snapshot(approved, row["slug"], {}) == approved
+    del approved["master_key_check"]
+    with pytest.raises(OpsDispatchError, match="master key check missing"):
+        service._verify_snapshot(_rehash(approved), row["slug"], {})

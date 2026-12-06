@@ -106,9 +106,30 @@ def _db(monkeypatch, *, configured: bool, engine=None, error: Exception | None =
     monkeypatch.setattr(db, "get_shared_engine", shared)
 
 
+def _no_db_env(monkeypatch):
+    import os
+
+    for name in list(os.environ):
+        if name == "DATABASE_URL" or name.startswith(("LLM_BAWT_POSTGRES_", "POSTGRES_")):
+            monkeypatch.delenv(name)
+
+
 def test_default_guard_lets_a_fresh_install_without_a_database_generate(isolated, monkeypatch):
+    _no_db_env(monkeypatch)
     _db(monkeypatch, configured=False)
     Fernet(crypto._load_or_create_key())
+
+
+@pytest.mark.parametrize("name,value", [("LLM_BAWT_POSTGRES_HOST", "db.example.internal"),
+                                        ("POSTGRES_USER", "app"), ("DATABASE_URL", "postgresql://db/app")])
+def test_default_guard_refuses_a_named_database_without_its_password(isolated, monkeypatch, name, value):
+    """TASK-2890: started without its secrets, the app must not mint a new root."""
+    _no_db_env(monkeypatch)
+    monkeypatch.setenv(name, value)
+    _db(monkeypatch, configured=False)
+    with pytest.raises(crypto.MissingRootKeyError):
+        crypto._load_or_create_key()
+    assert not (isolated / ".config" / "llm-bawt" / "secret.key").exists()
 
 
 def test_default_guard_refuses_when_the_configured_database_is_down(isolated, monkeypatch):

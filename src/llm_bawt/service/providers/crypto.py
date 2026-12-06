@@ -77,6 +77,29 @@ def records_in(engine) -> bool:
     return row is not None
 
 
+def sample_record(engine) -> str | None:
+    """One stored Fernet token (the body after ``enc:v1:``), or None when no
+    record is encrypted yet. Ciphertext only: it proves which key opens the
+    store without carrying any key or plaintext (TASK-2890)."""
+    import re
+
+    from sqlalchemy import inspect, text
+
+    with engine.connect() as conn:
+        if not inspect(conn).has_table("runtime_settings"):
+            return None
+        rows = conn.execute(text(
+            "SELECT value_json FROM runtime_settings WHERE value_json LIKE :p ORDER BY key LIMIT 5"),
+            {"p": '%"enc:v1:%'}).fetchall()
+    for (value,) in rows:
+        found = re.search(r'"enc:v1:([A-Za-z0-9_=-]+)"', str(value))
+        if found:
+            return found.group(1)
+    if rows:
+        raise RuntimeError("encrypted records exist but none could be sampled")
+    return None
+
+
 def encrypted_records_exist() -> bool:
     """The default generation guard, used by every entry point (app, importer,
     CLI) unless one registers its own (Codex review).
@@ -89,6 +112,11 @@ def encrypted_records_exist() -> bool:
 
     config = Config()
     if not has_database_credentials(config):
+        # TASK-2890: a database with its address set but no password is a
+        # deployment started without its secrets (on Dec 2 a plain `docker
+        # compose up` minted a new root this way), not a fresh install.
+        if _database_named(config):
+            raise RuntimeError("database configured without its password")
         return False
     from ...utils.db import get_shared_engine
 
@@ -96,6 +124,14 @@ def encrypted_records_exist() -> bool:
     if engine is None:
         raise RuntimeError("database configured but no engine")
     return records_in(engine)
+
+
+def _database_named(config) -> bool:
+    """Any database setting at all: a non-default host, or a Postgres/URL env var."""
+    if (config.POSTGRES_HOST or "localhost") != "localhost":
+        return True
+    return any(value.strip() for name, value in os.environ.items()
+               if name == "DATABASE_URL" or name.startswith(("LLM_BAWT_POSTGRES_", "POSTGRES_")))
 
 
 def _generation_refused() -> bool:
