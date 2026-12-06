@@ -119,14 +119,15 @@ def test_agent_work_env_copies_fail_templates_pass(tmp_path):
                      (".agent-work/scratch/TASK-1/bot/repo/.env", "env_backup")]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
 def test_agent_work_unreadable_dirs_are_skipped(tmp_path):
     locked = tmp_path / ".agent-work/locked"
     locked.mkdir(parents=True)
     (locked / ".env").write_text("A=1\n")
     locked.chmod(0)
     try:
-        assert scan_root(tmp_path) == []
+        # A privileged runner (the gate's root) still reads it; never skip (the gate refuses skips).
+        readable = os.access(locked, os.R_OK | os.X_OK)
+        assert [f.code for f in scan_root(tmp_path)] == (["env_backup"] if readable else [])
     finally:
         locked.chmod(0o755)
 
