@@ -212,13 +212,48 @@ services:
     volumes:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD:/run/secrets/POSTGRES_PASSWORD:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD:/run/secrets/LLM_BAWT_POSTGRES_PASSWORD:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY:/run/secrets/LLM_BAWT_SECRET_KEY:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY:/run/secrets/ANTHROPIC_API_KEY:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDDIT_CLIENT_SECRET:/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_TALK_PROVISIONER_TOKEN:/run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN:ro
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD
+        target: /run/secrets/POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
+        target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY
+        target: /run/secrets/LLM_BAWT_SECRET_KEY
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        target: /run/secrets/LLM_BAWT_REDIS_URL
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY
+        target: /run/secrets/ANTHROPIC_API_KEY
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDDIT_CLIENT_SECRET
+        target: /run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_TALK_PROVISIONER_TOKEN
+        target: /run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN
+        read_only: true
+        bind:
+          create_host_path: false
       # Mount host config directory to avoid duplication. The /v1/usage
       # endpoint's dedicated Claude login bundle lives under this (RW) mount at
       # claude-usage/.credentials.json — the app refreshes it in place.
@@ -410,9 +445,24 @@ services:
     volumes:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LOCAL_ANTHROPIC_API_KEY:/run/secrets/LOCAL_ANTHROPIC_API_KEY:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY:/run/secrets/ANTHROPIC_API_KEY:ro
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LOCAL_ANTHROPIC_API_KEY
+        target: /run/secrets/LOCAL_ANTHROPIC_API_KEY
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        target: /run/secrets/LLM_BAWT_REDIS_URL
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/ANTHROPIC_API_KEY
+        target: /run/secrets/ANTHROPIC_API_KEY
+        read_only: true
+        bind:
+          create_host_path: false
       - ./.logs:/app/.logs
       - ${HOME}/dev:/home/bridge/dev
       # TASK-1275: an additive identical-path view for portable Git worktrees.
@@ -575,9 +625,24 @@ services:
     volumes:
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD:/run/secrets/POSTGRES_PASSWORD:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD:/run/secrets/LLM_BAWT_POSTGRES_PASSWORD:ro
-      - ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL:/run/secrets/LLM_BAWT_REDIS_URL:ro
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/POSTGRES_PASSWORD
+        target: /run/secrets/POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_POSTGRES_PASSWORD
+        target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LLM_BAWT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_REDIS_URL
+        target: /run/secrets/LLM_BAWT_REDIS_URL
+        read_only: true
+        bind:
+          create_host_path: false
       # Mirror the app service's model-related volumes so the bridge resolves
       # and downloads the same GGUF/HF artifacts.
       - ${HOME}/.config/llm-bawt:/root/.config/llm-bawt

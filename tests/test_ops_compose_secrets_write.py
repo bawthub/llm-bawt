@@ -220,3 +220,20 @@ def test_file_only_names_publish_raw_files_even_when_empty(tmp_path):
     assert sorted(os.listdir(paths["out_dir"])) == ["ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_API_KEY"]
     assert open(os.path.join(paths["out_dir"], "ANTHROPIC_API_KEY")).read() == "sk-example"
     assert open(os.path.join(paths["out_dir"], "LOCAL_ANTHROPIC_API_KEY")).read() == ""
+
+
+def test_published_source_derives_the_raw_file_from_the_volume(tmp_path):
+    """TASK-2842: a host whose .env no longer holds a value gets the raw file
+    from the NAME.env already in the volume; a missing one is refused."""
+    paths = _files(tmp_path, "")
+    with open(os.path.join(paths["out_dir"], "LLM_BAWT_REDIS_URL.env"), "w") as handle:
+        handle.write("LLM_BAWT_REDIS_URL='redis://example:6379/0'\n")
+    spec = {**WRITE, "sources": {"LLM_BAWT_REDIS_URL": "published"}}
+    spec.pop("key_file", None)
+    helper_write(spec, **paths, stamp="1")
+    assert open(os.path.join(paths["out_dir"], "LLM_BAWT_REDIS_URL")).read() == "redis://example:6379/0"
+    with pytest.raises(SecretsError) as exc:
+        helper_write({**spec, "sources": {"POSTGRES_PASSWORD": "published"}}, **paths, stamp="2")
+    assert exc.value.code == "source_missing"
+    with pytest.raises(ValueError):
+        validate_spec({**spec, "sources": {"ANTHROPIC_API_KEY": "published"}})

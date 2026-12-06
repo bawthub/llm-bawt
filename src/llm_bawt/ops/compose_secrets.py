@@ -40,7 +40,9 @@ SECRET_NAMES = frozenset({"LLM_BAWT_SECRET_KEY", "LLM_BAWT_POSTGRES_PASSWORD", "
 # bound from this volume), never as a renderer --env-file input.
 FILE_ONLY_NAMES = frozenset({"ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_API_KEY", "LLM_BAWT_REDDIT_CLIENT_SECRET",
                              "LLM_BAWT_TALK_PROVISIONER_TOKEN"})
-SOURCE_KINDS = frozenset({"project_env", "key_file"})
+# "published": the value already in this volume as NAME.env (TASK-2842: lets a
+# host whose .env no longer holds it still get the raw NAME file).
+SOURCE_KINDS = frozenset({"project_env", "key_file", "published"})
 MODES = frozenset({"write", "purge_recovery"})
 IN_PROJECT_ENV = "/in/project.env"
 IN_KEY_FILE = "/in/secret.key"
@@ -89,8 +91,9 @@ def validate_spec(spec: dict) -> dict:
         raise ValueError("compose_project is invalid")
     sources = spec["sources"]
     if (not isinstance(sources, dict) or not sources
-            or not all(n in SECRET_NAMES | FILE_ONLY_NAMES and k in SOURCE_KINDS for n, k in sources.items())):
-        raise ValueError("sources must map compose secret names to project_env or key_file")
+            or not all(n in SECRET_NAMES | FILE_ONLY_NAMES and k in SOURCE_KINDS for n, k in sources.items())
+            or any(k == "published" and n not in SECRET_NAMES for n, k in sources.items())):
+        raise ValueError("sources must map compose secret names to project_env, key_file or published")
     kinds = list(sources.values())
     if kinds.count("key_file") > 1 or ("key_file" in kinds) != ("key_file" in spec):
         raise ValueError("key_file is required by, and only by, exactly one key_file source")
@@ -138,11 +141,21 @@ def _write_atomic(directory: str, name: str, data: bytes, mode: int = 0o400) -> 
         os.close(dfd)
 
 
-def collect(sources: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str = IN_KEY_FILE) -> dict[str, str]:
+def collect(sources: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str = IN_KEY_FILE,
+            out_dir: str = OUT_DIR) -> dict[str, str]:
     env = None
     values = {}
     for name, kind in sorted(sources.items()):
-        if kind == "key_file":
+        if kind == "published":
+            try:
+                with open(os.path.join(out_dir, f"{name}.env"), encoding="utf-8") as handle:
+                    published = parse_env(handle.read())
+            except FileNotFoundError:
+                raise SecretsError("source_missing", [name]) from None
+            if set(published) != {name} or not published[name]:
+                raise SecretsError("source_missing", [name])
+            values[name] = published[name]
+        elif kind == "key_file":
             with open(key_file, encoding="ascii") as handle:
                 value = handle.read().strip()
             values[name] = value if _PLAIN.fullmatch(value) else None
@@ -164,7 +177,7 @@ def collect(sources: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str =
 
 def helper_write(spec: dict, *, project_env: str = IN_PROJECT_ENV, key_file: str = IN_KEY_FILE,
                  out_dir: str = OUT_DIR, recovery_dir: str = RECOVERY_DIR, stamp: str | None = None) -> dict:
-    values = collect(spec["sources"], project_env=project_env, key_file=key_file)
+    values = collect(spec["sources"], project_env=project_env, key_file=key_file, out_dir=out_dir)
     # Recovery first: nothing is published until the originals are kept.
     stamp = stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     folder = f"{spec['compose_project']}-{stamp}"
