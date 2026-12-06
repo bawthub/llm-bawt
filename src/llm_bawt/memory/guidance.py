@@ -110,6 +110,13 @@ _LATEST = text("""
     WHERE key = :key AND scope_type = 'global' AND scope_id = '*'
     ORDER BY version DESC, id DESC LIMIT 1
 """)
+# One exact version row; guidance_view reads a proposal's base with it.
+_BY_ROW = text("""
+    SELECT id, key, version, body FROM prompt_template_versions
+    WHERE id = :id AND scope_type = 'global' AND scope_id = '*'
+""")
+
+
 def current_version(conn, user_id: str) -> dict[str, Any] | None:
     """The exact current version row: {row_id, version, body, sha256} or None."""
     r = conn.execute(_LATEST, {"key": guidance_key(user_id)}).mappings().first()
