@@ -311,6 +311,18 @@ def test_requires_https_origin_and_known_return_path(store):
         oauth.start(SERVER, ORIGIN, "https://evil.example/")
 
 
+@pytest.mark.parametrize("origin", ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"])
+def test_loopback_http_origin_uses_an_http_callback(store, origin):
+    flow = oauth_for(store, FakeRemote()).start(SERVER, origin, SETTINGS)
+    redirect = parse_qs(urlsplit(flow["authorization_url"]).query)["redirect_uri"][0]
+    assert redirect.startswith(f"{origin}/")
+
+
+def test_lan_http_origin_still_needs_https(store):
+    with pytest.raises(IntegrationError, match="https_required"):
+        oauth_for(store, FakeRemote()).start(SERVER, "http://10.0.0.5:3000", SETTINGS)
+
+
 def test_callback_needs_matching_browser_and_is_single_use(store):
     oauth = oauth_for(store, FakeRemote())
     flow = oauth.start(SERVER, ORIGIN, SETTINGS)

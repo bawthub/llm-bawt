@@ -14,7 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from llm_bawt.integrations.connections import IntegrationError
-from llm_bawt.integrations.mcp_servers.oauth import RETURN_PATHS, callback_path
+from llm_bawt.integrations.mcp_servers.oauth import RETURN_PATHS, callback_path, is_loopback_origin
 from llm_bawt.integrations.mcp_servers.service import McpServers
 from llm_bawt.integrations.mcp_servers.store import McpServerError, validate_slug
 from ..dependencies import get_service
@@ -25,7 +25,11 @@ _SERVICE = [Depends(require_service_token)]
 SETTINGS_PATH = next(iter(RETURN_PATHS))
 _NO_STORE = {"Cache-Control": "no-store"}
 COOKIE = "__Secure-bawthub-mcp-login"
+# A laptop install served at http://localhost can't rely on a Secure cookie
+# (Safari refuses them over http), so loopback http uses an unprefixed one.
+LOOPBACK_COOKIE = "bawthub-mcp-login"
 _COOKIE_FLAGS = {"secure": True, "httponly": True, "samesite": "lax"}
+_LOOPBACK_FLAGS = {"secure": False, "httponly": True, "samesite": "lax"}
 
 
 def cookie_path(slug: str) -> str:
@@ -135,7 +139,11 @@ async def connect(slug: str, request: Request, user_id: str | None = _USER):
                         _str(body, "return_to", SETTINGS_PATH), user_id or None)
     browser = result.pop("browser")
     response = JSONResponse(result, headers=_NO_STORE)
-    response.set_cookie(COOKIE, browser, max_age=600, path=cookie_path(server.slug), **_COOKIE_FLAGS)
+    origin = request.headers.get("origin", "")
+    if origin.startswith("http://") and is_loopback_origin(origin):
+        response.set_cookie(LOOPBACK_COOKIE, browser, max_age=600, path=cookie_path(server.slug), **_LOOPBACK_FLAGS)
+    else:
+        response.set_cookie(COOKIE, browser, max_age=600, path=cookie_path(server.slug), **_COOKIE_FLAGS)
     return response
 
 
@@ -144,7 +152,7 @@ async def callback(slug: str, request: Request, state: str = "", code: str = "",
     service = servers()
     try:
         server = await run_in_threadpool(service.get, slug)
-        return_to = await run_in_threadpool(service.oauth.finish, server, state, request.cookies.get(COOKIE, ""),
+        return_to = await run_in_threadpool(service.oauth.finish, server, state, request.cookies.get(COOKIE) or request.cookies.get(LOOPBACK_COOKIE, ""),
                                             code, error, iss)
         location = f"{return_to}?{urlencode({'mcp_server': slug, 'mcp_result': 'connected'})}"
     except (IntegrationError, McpServerError) as exc:
@@ -153,6 +161,7 @@ async def callback(slug: str, request: Request, state: str = "", code: str = "",
                                 headers={**_NO_STORE, "Referrer-Policy": "no-referrer"})
     try:
         response.delete_cookie(COOKIE, path=cookie_path(slug), **_COOKIE_FLAGS)
+        response.delete_cookie(LOOPBACK_COOKIE, path=cookie_path(slug), **_LOOPBACK_FLAGS)
     except McpServerError:
         pass  # a malformed slug never had a cookie
     return response

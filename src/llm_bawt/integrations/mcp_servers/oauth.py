@@ -52,6 +52,17 @@ def store_id(slug: str) -> str:
     return f"mcp:{slug}"
 
 
+def is_loopback_origin(origin: str) -> bool:
+    """True for an http(s) origin on localhost or a loopback address."""
+    host = (urlsplit(origin or "").hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def callback_path(slug: str) -> str:
     return f"{CALLBACK_PREFIX}/{slug}/callback"
 
@@ -300,9 +311,12 @@ class McpOAuth:
         if return_to not in RETURN_PATHS:
             raise IntegrationError("invalid_return_path")
         parts = urlsplit(origin or "")
-        if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/"):
+        # HTTPS, or plain http on this machine's loopback (a laptop install at
+        # http://localhost:3000; RFC 8252 section 8.3): the code never leaves the host.
+        if (not parts.hostname or parts.path not in ("", "/")
+                or not (parts.scheme == "https" or (parts.scheme == "http" and is_loopback_origin(origin)))):
             raise IntegrationError("https_required")
-        redirect_uri = f"https://{parts.netloc}{callback_path(server.slug)}"
+        redirect_uri = f"{parts.scheme}://{parts.netloc}{callback_path(server.slug)}"
         sid = store_id(server.slug)
         with self._http(server) as http:
             meta = discover(http, server.url)
