@@ -21,6 +21,7 @@ from llm_bawt.memory_switch import current_turn_memory_enabled, is_memory_tool, 
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
 from .catalog_contracts import TOOL_SUMMARIES, tool_description
 from .bot_access import ToolBotAccess, invocation_context
+from .bot_access_identity import service_request
 from .content_provenance import ToolContentProvenance
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
@@ -29,6 +30,12 @@ MEMORY_DISABLED_ERROR = (
     "The memory system is disabled (memory_system_enabled=false). "
     "Use context_recall or messages_find for history."
 )
+
+# TASK-2873: app-internal tools. Bots never see or call them: messages_add
+# writes a history row, which a bot used as fake memory. The app's own writes
+# arrive over the signed service transport and still go through.
+SERVICE_ONLY_TOOLS = frozenset({"messages_add"})
+SERVICE_ONLY_ERROR = "Unknown tool"
 
 # JSON Schema locations that hold schemas (not arbitrary user data/defaults).
 _SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas")
@@ -137,6 +144,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
     async def call_tool(self, name, arguments, context=None):
         public = dict(arguments or {})
         public.pop(MCP_CALL_CONTEXT_KEY, None)
+        if name in SERVICE_ONLY_TOOLS and not service_request():
+            raise ToolError(f"{SERVICE_ONLY_ERROR}: {name}")
         if is_memory_tool(name) and not current_turn_memory_enabled():
             raise ToolError(MEMORY_DISABLED_ERROR)
         with invocation_context(name, public):
@@ -162,6 +171,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         tools = await super().list_tools()
         if not current_turn_memory_enabled():
             tools = [tool for tool in tools if not is_memory_tool(tool.name)]
+        if not service_request():
+            tools = [tool for tool in tools if tool.name not in SERVICE_ONLY_TOOLS]
         return [
             tool.model_copy(update={
                 # Unmigrated/new tools remain callable and discoverable. Tests

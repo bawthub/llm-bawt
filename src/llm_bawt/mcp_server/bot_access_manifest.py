@@ -22,6 +22,7 @@ SELF_NAMESPACE_TOOLS = frozenset({
     "working_memory_list", "working_memory_create", "working_memory_update", "context_recall",
     "self_house",  # TASK-2118: signed caller only, no bot argument
     "companion_memory_search",  # TASK-2808: signed caller only, gated by companion_memory
+    "companion_remember",  # TASK-2873: signed caller only, gated by companion_memory
 })
 # These are explicitly outside this history boundary (not inferred by a prefix).
 NON_HISTORY_TOOLS = frozenset({

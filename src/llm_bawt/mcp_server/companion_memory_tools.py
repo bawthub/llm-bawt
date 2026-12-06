@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from sqlalchemy import text
@@ -197,4 +197,88 @@ async def companion_memory_search(query: str = "",
                                        kind, since_day, limit)
     except Exception:
         logger.exception("companion_memory_search failed")
+        return _error("unavailable", "companion memory unavailable")
+
+
+# --------------------------------------------------------------------------- remember (TASK-2873)
+
+REMEMBER_KINDS = moments.KINDS
+
+
+def _remember(bot_id: str, what: str, kind: str, when: date | None, feeling: float,
+              tender: bool, follow_up: date | None) -> str:
+    if not companion_memory_on(bot_id):
+        return _error("companion_memory_off", "companion memory is off for this bot")
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    engine = get_shared_engine(Config())
+    if engine is None:
+        return _error("unavailable", "companion memory store unavailable")
+    moment = moments.Moment(
+        what=what, kind=kind, significance=moments.TOLD_SIGNIFICANCE,
+        valence=feeling, arousal=0.5, sensitivity="tender" if tender else "normal",
+        when_happened=when, follow_up_after=follow_up)
+    with engine.begin() as conn:
+        if not _table_exists(conn, moments.TABLE):
+            moments.ensure_schema(conn)
+        moment_id, created = moments.remember(
+            conn, bot_id, moment, told_at=datetime.now(UTC).replace(tzinfo=None))
+    return _dump({"saved": created, "already_kept": not created, "id": moment_id, "what": what})
+
+
+def _optional_day(value: str | None, field: str) -> tuple[date | None, str | None]:
+    if not value:
+        return None, None
+    try:
+        return date.fromisoformat(value.strip()[:10]), None
+    except ValueError:
+        return None, _error("invalid_request", f"{field} must be YYYY-MM-DD")
+
+
+@mcp.tool(name="companion_remember")
+async def companion_remember(what: str,
+                             kind: Literal["life_event", "loss", "milestone", "struggle", "joy",
+                                           "disclosure", "open_thread"] = "disclosure",
+                             when: str | None = None,
+                             feeling: float = 0.0,
+                             tender: bool = False,
+                             follow_up_after: str | None = None) -> str:
+    """Keep something this user told you, right now, in your companion memory.
+
+    Use it when they ask you to remember something or share something worth
+    keeping. It shows in their Memories panel, where they can edit or remove it.
+
+    Args:
+        what: one plain sentence about them, e.g. "Their sister moved to Lisbon in May".
+        kind: life_event | loss | milestone | struggle | joy | disclosure | open_thread.
+        when: optional YYYY-MM-DD it happened.
+        feeling: -1 (painful) to 1 (happy); 0 if neutral.
+        tender: true for something sensitive to bring up gently.
+        follow_up_after: optional YYYY-MM-DD to check in after.
+    """
+    try:
+        context = current_task_turn_context()
+    except TaskTurnContextError:
+        return _error("unauthorized", "a trusted turn capability is required")
+    text_ = " ".join((what or "").split())[:500]
+    if not text_:
+        return _error("invalid_request", "what is required")
+    if kind not in REMEMBER_KINDS:
+        return _error("invalid_request", f"kind must be one of {', '.join(REMEMBER_KINDS)}")
+    when_day, err = _optional_day(when, "when")
+    if err:
+        return err
+    follow_day, err = _optional_day(follow_up_after, "follow_up_after")
+    if err:
+        return err
+    try:
+        feeling_ = max(-1.0, min(1.0, float(feeling or 0.0)))
+    except (TypeError, ValueError):
+        feeling_ = 0.0
+    try:
+        return await asyncio.to_thread(_remember, context.bot_id, text_, kind, when_day,
+                                       feeling_, bool(tender), follow_day)
+    except Exception:
+        logger.exception("companion_remember failed")
         return _error("unavailable", "companion memory unavailable")

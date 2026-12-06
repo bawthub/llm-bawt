@@ -117,6 +117,7 @@ def ensure_schema(conn) -> None:
             status VARCHAR(8) NOT NULL DEFAULT 'active',
             source_summary_id VARCHAR(36),
             source_message_ids JSONB,
+            origin VARCHAR(8) NOT NULL DEFAULT 'summary',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (bot_id, id)
@@ -124,6 +125,11 @@ def ensure_schema(conn) -> None:
     """))
     conn.execute(text(
         f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_bot_status ON {TABLE}(bot_id, status, significance)"))
+    # TASK-2873: "told" = saved on purpose by the bot's remember tool; older
+    # tables gain the column here.
+    if conn.dialect.name == "postgresql":
+        conn.execute(text(
+            f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS origin VARCHAR(8) NOT NULL DEFAULT 'summary'"))
 
 
 def load(conn, bot_id: str) -> list[dict[str, Any]]:
@@ -155,6 +161,32 @@ def store(conn, bot_id: str, moments: list[Moment], *, told_at: datetime,
                "mids": json.dumps(source_message_ids)})
         written += 1
     return written
+
+
+TOLD_SIGNIFICANCE = 7  # told on purpose: kept, but below a loss or milestone
+
+
+def remember(conn, bot_id: str, moment: Moment, *, told_at: datetime) -> tuple[str, bool]:
+    """Save a moment the bot was told to keep (TASK-2873). Returns (id, created).
+
+    A moment with the same wording already held (any status) is returned as is,
+    so a repeated "remember this" never doubles a row or revives a muted one.
+    """
+    key = _key(moment.what)
+    for row in conn.execute(text(f"SELECT id, what FROM {TABLE} WHERE bot_id=:b"),
+                            {"b": bot_id}).all():
+        if _key(row[1]) == key:
+            return row[0], False
+    moment_id = str(uuid.uuid4())
+    conn.execute(text(f"""
+        INSERT INTO {TABLE} (bot_id, id, what, kind, when_happened, told_at, significance,
+            valence, arousal, sensitivity, follow_up_after, origin)
+        VALUES (:b, :id, :what, :kind, :when, :told, :sig, :val, :aro, :sens, :fup, 'told')
+    """), {"b": bot_id, "id": moment_id, "what": moment.what, "kind": moment.kind,
+           "when": moment.when_happened, "told": told_at, "sig": moment.significance,
+           "val": moment.valence, "aro": moment.arousal, "sens": moment.sensitivity,
+           "fup": moment.follow_up_after})
+    return moment_id, True
 
 
 # --------------------------------------------------------------------------- manage (step 7)

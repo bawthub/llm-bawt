@@ -9,7 +9,7 @@ import tiktoken
 from mcp.server.mcpserver import MCPServer as FastMCP
 
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
-from llm_bawt.mcp_server.catalog import CatalogFastMCP, compact_schema
+from llm_bawt.mcp_server.catalog import SERVICE_ONLY_TOOLS, CatalogFastMCP, compact_schema
 from llm_bawt.mcp_server.catalog_contracts import OPTIONAL_TOOLS, TOOL_SUMMARIES, tool_reference
 from llm_bawt.mcp_server.server import mcp
 
@@ -23,9 +23,11 @@ def anyio_backend():
 async def test_catalog_covers_every_registered_tool_without_changing_validation():
     original = await FastMCP.list_tools(mcp)
     compact = await mcp.list_tools()
-    assert [tool.name for tool in original] == [tool.name for tool in compact]
+    # TASK-2873: service-only tools are hidden from a request without the service header.
+    visible = [tool for tool in original if tool.name not in SERVICE_ONLY_TOOLS]
+    assert [tool.name for tool in visible] == [tool.name for tool in compact]
     assert set(TOOL_SUMMARIES) == {tool.name for tool in original} | OPTIONAL_TOOLS
-    for before, after in zip(original, compact, strict=True):
+    for before, after in zip(visible, compact, strict=True):
         assert after.input_schema == compact_schema(before.input_schema)
         # Everything outside the two presentation fields stays identical.
         excluded = {"description", "input_schema"}
@@ -516,6 +518,26 @@ async def test_blocked_definition_reaches_task_write_tools():
 
 
 @pytest.mark.anyio
+async def test_messages_add_is_service_only(monkeypatch):
+    """TASK-2873: bots neither see nor call messages_add; the app's service path does."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from llm_bawt.mcp_server import bot_access_identity as identity
+    from llm_bawt.mcp_server import catalog as catalog_module
+
+    assert "messages_add" in SERVICE_ONLY_TOOLS
+    assert "messages_add" not in {tool.name for tool in await mcp.list_tools()}
+    with pytest.raises(ToolError, match="Unknown tool"):
+        await mcp.call_tool("messages_add", {"role": "assistant", "content": "x"})
+    token = identity._service_capability.set("signed-service-proof")
+    try:
+        assert catalog_module.service_request()
+        assert "messages_add" in {tool.name for tool in await mcp.list_tools()}
+    finally:
+        identity._service_capability.reset(token)
+
+
+@pytest.mark.anyio
 async def test_unknown_tools_remain_discoverable_and_callables_unchanged():
     server = CatalogFastMCP("test-catalog")
 
@@ -608,7 +630,7 @@ async def test_mcp_protocol_advertises_compact_catalog(monkeypatch):
     async with Client(mcp, mode="legacy") as session:
         result = await session.list_tools()
     engine_factory.assert_called_once()
-    assert {tool.name for tool in result.tools} | OPTIONAL_TOOLS == set(TOOL_SUMMARIES)
+    assert {tool.name for tool in result.tools} | OPTIONAL_TOOLS | SERVICE_ONLY_TOOLS == set(TOOL_SUMMARIES)
     task = next(t for t in result.tools if t.name == "tasks_create")
     assert "Details: bawthub-mcp/" in task.description
     assert "title" in task.input_schema["properties"]

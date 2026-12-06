@@ -50,6 +50,14 @@ def trusted_caller(name: str, arguments: dict) -> TrustedCaller | None:
         raise BotAccessError("caller_unavailable") from None
 
 
+def service_request() -> bool:
+    """Whether this HTTP request carries the app's service capability header.
+
+    Presence only; the tool call itself still opens and verifies it.
+    """
+    return _service_capability.get() is not None
+
+
 def identity_only_turn() -> bool:
     """Whether this request's turn capability is a regular chat bot's identity-only one.
 

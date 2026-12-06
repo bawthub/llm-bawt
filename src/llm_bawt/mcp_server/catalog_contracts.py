@@ -160,6 +160,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "ui_navigate": "Move the user's app view to an in-app path beside your chat; phones get a link instead. outcome says if they moved.",
     "attachment_get": "See an uploaded image: ma_ id, upload URL/path, or TASK-N for its card images.",
     "companion_memory_search": "Search your companion memory of this user: significant moments and weekly/monthly digests. Empty query lists top moments. Read-only.",
+    "companion_remember": "Keep something the user told you in companion memory now (asked to remember, or worth keeping). One sentence about them; shows in their Memories panel.",
     "pdf_convert": "PDF in media (ma_ id or upload URL) to Markdown + figure images, stored in media; returns URLs. Cached per PDF.",
     "generate_image":"Generate or edit an image; provider: grok (default)|openai. reference_asset_id reuses an image. Returns inline image and asset_id/URLs for iteration.",
     "web_search": "Search current web sources; provider: brave|reddit|tavily|duckduckgo, or omit for configured fan-out. max_results is per provider. Use crawl4ai for page content.",
