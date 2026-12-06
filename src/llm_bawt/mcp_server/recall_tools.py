@@ -9,11 +9,10 @@ from pydantic import ValidationError
 
 from llm_bawt.recall.budgets import compact_json
 from llm_bawt.recall.completion import UtilitySynthesizer
-from llm_bawt.memory_switch import memory_system_enabled
 from llm_bawt.recall.contracts import MAX_SECONDS, RecallError, RecallRequest
 from llm_bawt.recall.ledger import PostgresLedger
 from llm_bawt.recall.postgres import (
-    MessageSource, MemorySource, RecallDatabase, ToolArgSource, ToolEvidenceSource,
+    MessageSource, RecallDatabase, ToolArgSource, ToolEvidenceSource,
 )
 from llm_bawt.recall.service import RecallService, failure
 from llm_bawt.recall.task_source import TaskDetailSource, TaskSource
@@ -35,7 +34,7 @@ def _runtime() -> tuple[RecallDatabase, RecallService]:
     if ":" in host:
         host = f"[{host}]"
     service = RecallService(
-        [MessageSource(database), MemorySource(database), ToolEvidenceSource(database),
+        [MessageSource(database), ToolEvidenceSource(database),
          ToolArgSource(database), TaskSource(), TaskDetailSource()],
         UtilitySynthesizer(f"http://{host}:{config.SERVICE_PORT}"),
         # UI drill-down references only (TASK-1519); never read back by bots.
@@ -63,8 +62,6 @@ async def context_recall(
         context = current_task_turn_context()
         deadline = time.monotonic() + MAX_SECONDS
         async with asyncio.timeout(MAX_SECONDS):
-            if "memories" in request.sources and not memory_system_enabled(bot_id=context.bot_id):
-                raise RecallError("source_unavailable")
             database, service = _runtime()
             scope = await database.scope(context)
             result = await service.recall(request, scope, deadline=deadline)

@@ -42,7 +42,6 @@ class PromptSchedule(SQLModel, table=True):
     timing_json: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
     clear_context: bool = True
     augment_memory: bool = True
-    extract_memory: bool = True
     dedicated_session_id: str | None = None
     missed_policy: str = "run_latest"
     misfire_grace_seconds: int = 3600

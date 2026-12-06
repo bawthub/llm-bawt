@@ -1,7 +1,7 @@
 """Migration utilities for llm-bawt memory schema changes.
 
 Run from command line:
-    python -m llm_bawt.memory.migrations backfill_meaning --bot helper
+    python -m llm_bawt.memory.migrations backfill_sessions --bot helper
     python -m llm_bawt.memory.migrations all --bot helper
 
 Or import and use programmatically:
@@ -13,8 +13,8 @@ individual migrations live in cohesive per-domain modules and are re-exported
 here so every existing ``from llm_bawt.memory.migrations import <fn>`` import
 keeps working:
 
-    migrations_memory     — memory/history schema (tags, meaning embeddings,
-                            recalled_history column, sessions backfill)
+    migrations_memory     — history schema (recalled_history column,
+                            sessions backfill)
     migrations_media      — media_assets table + messages.attachments column
 """
 
@@ -24,8 +24,6 @@ import logging
 # Re-export every public migration so the historical import surface
 # (`from llm_bawt.memory.migrations import X`) is preserved unchanged.
 from .migrations_memory import (
-    backfill_empty_tags,
-    backfill_meaning_embeddings,
     add_recalled_history_column,
     backfill_sessions,
 )
@@ -38,8 +36,6 @@ from .migrations_media import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "backfill_empty_tags",
-    "backfill_meaning_embeddings",
     "add_recalled_history_column",
     "backfill_sessions",
     "add_media_assets_table",
@@ -53,12 +49,6 @@ __all__ = [
 def run_all_migrations(backend, dry_run: bool = False) -> dict:
     """Run all pending migrations."""
     results = {}
-
-    logger.debug("Running tag backfill...")
-    results["tags"] = backfill_empty_tags(backend, dry_run=dry_run)
-
-    logger.debug("Running meaning embedding generation...")
-    results["meaning_embeddings"] = backfill_meaning_embeddings(backend, dry_run=dry_run)
 
     logger.debug("Running recalled_history column migration...")
     results["recalled_history"] = add_recalled_history_column(backend, dry_run=dry_run)
@@ -85,8 +75,6 @@ def main():
     parser.add_argument(
         "command",
         choices=[
-            "backfill_tags",
-            "backfill_meaning",
             "backfill_sessions",
             "media_assets_up",
             "media_assets_down",
@@ -105,11 +93,7 @@ def main():
     config = Config()
     backend = PostgreSQLMemoryBackend(config=config, bot_id=args.bot)
 
-    if args.command == "backfill_tags":
-        result = backfill_empty_tags(backend, dry_run=args.dry_run)
-    elif args.command == "backfill_meaning":
-        result = backfill_meaning_embeddings(backend, dry_run=args.dry_run)
-    elif args.command == "backfill_sessions":
+    if args.command == "backfill_sessions":
         result = backfill_sessions(backend, dry_run=args.dry_run)
     elif args.command == "media_assets_up":
         result = add_media_assets_table(backend, dry_run=args.dry_run)

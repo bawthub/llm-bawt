@@ -99,7 +99,7 @@ def schedule_view(job, schedule, last_run=None):
                 timing=schedule.timing_json, last_run=last_run,
                 **{key: getattr(schedule, key) for key in (
                     "owner_user_id", "creator_bot_id", "name", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
-                    "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "extract_memory", "missed_policy",
+                    "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "missed_policy",
                     "misfire_grace_seconds", "lifecycle", "revision", "created_at", "updated_at")})
 
 
@@ -307,7 +307,7 @@ class PromptManagement:
                             bot_id=job.bot_id, name=schedule.name, prompt=schedule.prompt,
                             target_mode=schedule.target_mode, candidate_bot_ids=schedule.candidate_bot_ids,
                             model=schedule.requested_model, clear_context=schedule.clear_context,
-                            augment_memory=schedule.augment_memory, extract_memory=schedule.extract_memory,
+                            augment_memory=schedule.augment_memory,
                             timing=schedule.timing_json, revision=schedule.revision, scheduled_for=now.isoformat(),
                             start_deadline=deadline.isoformat(), coalesced_from=None)
             occurrence = PromptOccurrence(run_id=run.id, job_id=identifier, occurrence_key=occurrence_key,

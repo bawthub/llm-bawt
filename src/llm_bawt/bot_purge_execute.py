@@ -63,7 +63,7 @@ class PurgeUnavailable(PurgeRefused):
     code = "unavailable"
 
 
-PARTITION_PARENTS = ("messages", "memories", "forgotten_messages")
+PARTITION_PARENTS = ("messages", "forgotten_messages")
 
 
 def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
@@ -115,12 +115,11 @@ def evict_partition_caches(slug: str) -> None:
     """Drop cached partition Table objects so a later write re-resolves them."""
     storage = re.sub(r"[^a-z0-9_]", "", slug) or "default"
     try:
-        from .memory.postgresql import _memory_table_cache
         from .memory.message_store import _forgotten_table_cache, _message_table_cache
     except ImportError:  # pragma: no cover - memory backend not importable
         return
-    keys = {f"messages_p_{storage}", f"memories_p_{storage}", f"forgotten_messages_p_{storage}"}
-    for cache in (_memory_table_cache, _message_table_cache, _forgotten_table_cache):
+    keys = {f"messages_p_{storage}", f"forgotten_messages_p_{storage}"}
+    for cache in (_message_table_cache, _forgotten_table_cache):
         for key in list(cache):
             if key in keys:
                 cache.pop(key, None)
@@ -151,7 +150,7 @@ def _check_protected(conn, slug: str, preview: dict) -> bool:
 
 # Executed unconditionally by delete_scoped_rows; other deleted tables are optional.
 _REQUIRED_DELETED_TABLES = frozenset({
-    "messages", "memories", "forgotten_messages", "runtime_settings", "entity_profile_attributes",
+    "messages", "forgotten_messages", "runtime_settings", "entity_profile_attributes",
     "entity_profiles", "prompt_template_versions", "prompt_templates", "tool_call_records", "turn_logs",
 })
 

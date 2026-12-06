@@ -9,11 +9,13 @@ from llm_bawt.service.job_parameters import JobParameterRegistry as Registry
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 
 
+# The shared summarization defaults after an operator changes the gap.
+SHIFTED = {"session_gap_seconds": 60, "min_messages_per_session": 2,
+           "protected_recent_turns": 3, "trigger_tokens": 12000, "model": None}
+
+
 def config(**overrides):
     return SimpleNamespace(
-        MEMORY_EXTRACTION_MIN_IMPORTANCE=.8,
-        MEMORY_PROFILE_ATTRIBUTE_ENABLED=False,
-        MEMORY_EXTRACTION_ENABLED=False,
         resolve_summarization_job=lambda: {
             "model": "inherited-summary-model", "session_gap_seconds": 7200,
             "min_messages_per_session": 4, "protected_recent_turns": 6,
@@ -36,25 +38,23 @@ def test_all_maintenance_types_have_editable_flat_schemas():
                 assert field["items"]["type"] == "string"
 
 
-@pytest.mark.parametrize("job", ["history_summarization", "memory_extraction"])
-def test_shared_defaults_and_saved_overrides_keep_their_precedence(job):
+def test_shared_defaults_and_saved_overrides_keep_their_precedence():
+    job = "history_summarization"
     inherited = Registry.resolve(job, None, config=config())
-    assert inherited.min_importance == .8 and inherited.profile_enabled is False
-    explicit = Registry.resolve(job, '{"min_importance":0,"profile_enabled":true}', config=config())
-    assert explicit.min_importance == 0 and explicit.profile_enabled is True
+    assert inherited.session_gap_seconds == 7200
+    explicit = Registry.resolve(job, '{"session_gap_seconds":60}', config=config())
+    assert explicit.session_gap_seconds == 60
     assert explicit.model == ""  # Inherited model keeps its legacy fallback policy.
-    saved = Registry.merge(job, '{"min_importance":0.6}', {"user_id": "owner"}, config=config())
-    assert json.loads(saved) == {"min_importance": .6, "user_id": "owner"}
-    changed = config()
-    changed.MEMORY_PROFILE_ATTRIBUTE_ENABLED = True
-    assert Registry.resolve(job, saved, config=changed).profile_enabled is True
+    saved = Registry.merge(job, '{"trigger_tokens":500}', {"user_id": "owner"}, config=config())
+    assert json.loads(saved) == {"trigger_tokens": 500, "user_id": "owner"}
+
+
+def test_retired_extraction_controls_are_rejected():
+    with pytest.raises(ValidationError):
+        Registry.resolve("history_summarization", '{"min_importance":0.5}', config=config())
 
 
 @pytest.mark.parametrize(("job", "values"), [
-    ("memory_extraction", {"batch_size": 0}),
-    ("memory_extraction", {"min_importance": 1.1}),
-    ("memory_extraction", {"profile_enabled": "true"}),
-    ("memory_extraction", {"batch_size": True}),
     ("history_summarization", {"trigger_tokens": -1}),
     ("media_gc", {"grace_days": -1}),
     ("tool_result_gc", {"dry_run": "false"}),
@@ -69,13 +69,8 @@ def test_invalid_parameters_are_rejected(job, values):
 @pytest.mark.parametrize(("job_type", "stored", "expected"), [
     (JobType.PROFILE_MAINTENANCE, {"entity_id": "owner", "model": "chosen", "dry_run": True},
      {"entity_id": "owner", "model": "chosen", "dry_run": True}),
-    (JobType.MEMORY_CONSOLIDATION, {"entity_id": "owner", "dry_run": True},
-     {"run_consolidation": True, "run_decay_pruning": False, "dry_run": True}),
-    (JobType.MEMORY_DECAY, {}, {"run_consolidation": False, "run_decay_pruning": True}),
     (JobType.MEDIA_GC, {"grace_days": 0}, {"grace_days": 0, "dry_run": False}),
     (JobType.TOOL_RESULT_GC, {"retention_days": 21}, {"retention_days": 21}),
-    (JobType.MEMORY_EXTRACTION, {"batch_size": 15, "profile_enabled": True},
-     {"batch_size": 15, "min_importance": .8, "profile_enabled": True, "extraction_enabled": False}),
     (JobType.HISTORY_SUMMARIZATION, {"trigger_tokens": 0, "max_tokens_per_chunk": 0},
      {"trigger_tokens": 0, "max_tokens_per_chunk": 0, "session_gap_seconds": 7200}),
     (JobType.HARNESS_VERSION_CHECK, {"packages": ["example"], "agent_bot_id": None},
@@ -97,15 +92,15 @@ def test_scheduled_task_consumes_the_effective_policy(job_type, stored, expected
 
 def test_snapshot_policy_is_used_even_after_shared_configuration_changes():
     shared = config()
-    job = ScheduledJob(job_type=JobType.MEMORY_EXTRACTION, bot_id="fixture")
+    job = ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id="fixture")
     snapshot = Registry.resolve(job.job_type, None, config=shared).model_dump(mode="json")
-    shared.MEMORY_EXTRACTION_MIN_IMPORTANCE = .1
+    shared.resolve_summarization_job = lambda: SHIFTED
     policy_job = job.model_copy(update={"config_json": json.dumps(snapshot)})
     task = JobScheduler(None, SimpleNamespace(config=shared))._create_task_for_job(policy_job)
-    assert task.payload["min_importance"] == .8
+    assert task.payload["session_gap_seconds"] == 7200
 
 
 def test_legacy_null_model_and_harness_optional_values_keep_inheritance():
-    assert Registry.resolve("memory_extraction", '{"model":null}').model == ""
+    assert Registry.resolve("history_summarization", '{"model":null}').model == ""
     harness = Registry.resolve("harness_version_check", '{"packages":null,"constraints_path":null}')
     assert harness.packages == () and harness.constraints_path == ""

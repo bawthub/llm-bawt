@@ -173,8 +173,7 @@ class PromptDeliveryWorker:
                         "messages": [{"role": "user", "content": snapshot["prompt"]}],
                         "user": snapshot["owner_user_id"], "bot_id": snapshot["bot_id"],
                         "model": model, "session_id": session_id, "prefer_steer": False,
-                        "augment_memory": snapshot["augment_memory"],
-                        "extract_memory": snapshot["extract_memory"], "stream": True,
+                        "augment_memory": snapshot["augment_memory"], "stream": True,
                     },
                     metadata={"prompt_schedule": {
                         "schedule_id": job_id, "occurrence_id": run_id,
@@ -218,7 +217,7 @@ class PromptDeliveryWorker:
                 "bot_id": creator, "user": snapshot["owner_user_id"], "session_id": None,
                 "messages": [{"role": "user", "content": message}],
                 "prefer_steer": False, "reply_mode": "async",
-                "extract_memory": False, "augment_memory": False, "stream": True,
+                "augment_memory": False, "stream": True,
             },
             connection=session.connection(),
         )
@@ -271,7 +270,7 @@ class PromptDeliveryWorker:
                             "bot_id": target, "user": snapshot["owner_user_id"], "session_id": None,
                             "messages": [{"role": "user", "content": message}],
                             "prefer_steer": False, "reply_mode": "async",
-                            "extract_memory": False, "augment_memory": False, "stream": True,
+                            "augment_memory": False, "stream": True,
                         },
                     )
                     self._notices.append(record)

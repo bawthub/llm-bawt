@@ -34,7 +34,7 @@ def create(store, **kwargs):
 
 def test_schema_creation_idempotent_and_maintenance_untouched(engine):
     with Session(engine) as session:
-        session.add(ScheduledJob(id="maintenance", job_type=JobType.MEMORY_DECAY, bot_id="test"))
+        session.add(ScheduledJob(id="maintenance", job_type=JobType.MEDIA_GC, bot_id="test"))
         session.commit()
     create_scheduler_tables(engine)
     assert PromptScheduleStore(engine).reserve_due(NOW) == []
@@ -47,7 +47,7 @@ def test_legacy_inactive_due_pointers_are_backfilled_without_touching_maintenanc
     active = create(store)
     paused = create(store, enabled=False)
     with Session(engine) as session:
-        session.add(ScheduledJob(id="maintenance-due", job_type=JobType.MEMORY_DECAY,
+        session.add(ScheduledJob(id="maintenance-due", job_type=JobType.MEDIA_GC,
                                  bot_id="test", next_run_at=NOW))
         job = session.get(ScheduledJob, paused)
         job.next_run_at = NOW  # Legacy paused row from before the upgrade.

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from sqlalchemy import (Boolean, Column, DateTime, Float, JSON, MetaData, String,
+from sqlalchemy import (Column, DateTime, Float, JSON, MetaData, String,
                         Table, create_engine, event, select, update)
 from sqlalchemy.dialects import postgresql
 
@@ -298,7 +298,7 @@ def store():
                   Column("content", String), Column("timestamp", Float),
                   Column("session_id", String), Column("attachments", JSON),
                   Column("reasoning", String), Column("author_entity_type", String),
-                  Column("author_entity_id", String), Column("processed", Boolean, default=False),
+                  Column("author_entity_id", String),
                   Column("summary_metadata", JSON), Column("created_at", DateTime))
     sessions = Table("sessions", metadata, Column("id", String, primary_key=True),
                      Column("bot_id", String), Column("user_id", String))
@@ -355,8 +355,7 @@ def test_exact_bot_and_only_applicable_private_user_predicate(store, private, ow
     assert "FOR UPDATE" not in sql and "FOR KEY SHARE" not in sql
 
 
-@pytest.mark.parametrize("extract_memory", [True, False])
-def test_missing_source_denies_before_commit_even_on_conflict_or_bad_metadata(store, extract_memory):
+def test_missing_source_denies_before_commit_even_on_conflict_or_bad_metadata(store):
     write(store)
     with store.rows.engine.begin() as conn:
         conn.execute(update(store.rows.table).values(summary_metadata=["malformed"]))
@@ -365,7 +364,7 @@ def test_missing_source_denies_before_commit_even_on_conflict_or_bad_metadata(st
     store.sql.clear()
     store.commits.clear()
     with pytest.raises(NativeSelectedOwnerDenied):
-        write(store, session_id=OTHER_SID, content="must not update", extract_memory=extract_memory,
+        write(store, session_id=OTHER_SID, content="must not update",
               _native_selected_owner=_NativeSelectedOwnerConstraint(OTHER_SID, BOT, USER, True))
     assert not store.commits and len(store.sql) == 1
     assert dict(stored(store)) == original
@@ -388,34 +387,10 @@ def test_conflict_retry_keeps_stored_identity_and_optional_fields(store):
     assert (after["author_entity_type"], after["author_entity_id"]) == ("bot", BOT)
 
 
-def test_assistant_retry_and_json_null_returning_are_not_missing_source(store):
-    write(store, role="assistant")  # default SQL/JSON null metadata is still one row
+def test_assistant_retry_with_null_metadata_is_not_missing_source(store):
+    write(store, role="assistant")  # null summary metadata is still one row
     write(store, role="user", timestamp=30.0)
     assert stored(store)["timestamp"] == 30.0
-
-
-@pytest.mark.parametrize("metadata", [None, False, 0, "", [], {}, {"keep": True}])
-def test_extraction_false_normalizes_falsy_and_merges_objects(store, metadata):
-    write(store)
-    with store.rows.engine.begin() as conn:
-        conn.execute(update(store.rows.table).values(summary_metadata=metadata))
-    write(store, extract_memory=False)
-    row = stored(store)
-    assert row["processed"] is True
-    assert row["summary_metadata"] == {**(metadata or {}), "extract_memory": False}
-
-
-@pytest.mark.parametrize("metadata", [True, 1, "bad", [1]])
-def test_truthy_nonmapping_metadata_rolls_back_all_conflict_changes(store, metadata):
-    write(store)
-    with store.rows.engine.begin() as conn:
-        conn.execute(update(store.rows.table).values(summary_metadata=metadata))
-    before = dict(stored(store))
-    store.commits.clear()
-    with pytest.raises(TypeError, match="stored summary metadata must be a mapping"):
-        write(store, content="must roll back", attachments=[], extract_memory=False)
-    assert not store.commits
-    assert dict(stored(store)) == before
 
 
 def test_blank_and_malformed_constraint_never_skip_fresh_auth(store):

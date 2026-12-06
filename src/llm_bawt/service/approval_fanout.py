@@ -366,7 +366,7 @@ class ApprovalFanoutPump:
             "bot_id": approver, "user": row.user_id, "session_id": None,
             "messages": [{"role": "user", "content": message}],
             "prefer_steer": True, "reply_mode": "async",
-            "extract_memory": False, "augment_memory": False, "stream": True,
+            "augment_memory": False, "stream": True,
         }
         if resolved:
             payload[STEER_ONLY_KEY] = True

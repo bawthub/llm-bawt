@@ -27,7 +27,7 @@ def rows():
                   Column("content", String), Column("timestamp", Float),
                   Column("session_id", String), Column("attachments", JSON),
                   Column("reasoning", String), Column("author_entity_type", String),
-                  Column("author_entity_id", String), Column("processed", Boolean, default=False),
+                  Column("author_entity_id", String), Column("summarized", Boolean, default=False),
                   Column("summary_metadata", JSON), Column("created_at", DateTime))
     table.metadata.create_all(engine)
     yield MessageRowStore(engine, table, table.name)

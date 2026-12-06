@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class MessageAuthor(BaseModel):
@@ -176,40 +176,10 @@ class HistoryClearResponse(BaseModel):
     message: str
     deleted_count: int = 0
 
-class MemoryItem(BaseModel):
-    """A memory item."""
-    id: str | None = None
-    content: str
-    importance: float = 0.5
-    relevance: float | None = None
-    tags: list[str] = []
-    created_at: float | str | None = None
-    last_accessed: float | str | None = None
-    access_count: int = 0
-    source_message_ids: list[str] = []
-
-class MemorySearchRequest(BaseModel):
-    """Request for memory search."""
-    query: str
-    # No text mode: it was advertised but never searched (always empty).
-    method: Literal["embedding", "high-importance", "all"] = "all"
-    limit: int = 10
-    min_importance: float = 0.0
-    bot_id: str | None = None
-
-class MemorySearchResponse(BaseModel):
-    """Response for memory search."""
-    bot_id: str
-    method: str
-    query: str
-    results: list[MemoryItem]
-    total_count: int
-
 class MemoryStatsResponse(BaseModel):
-    """Memory statistics."""
+    """Message statistics."""
     bot_id: str
     messages: dict
-    memories: dict
 
 class MemoryForgetRequest(BaseModel):
     """Request to forget messages."""
@@ -223,7 +193,6 @@ class MemoryForgetResponse(BaseModel):
     """Response for forget operation."""
     success: bool
     messages_ignored: int
-    memories_deleted: int
     message: str
 
 class MemoryRestoreResponse(BaseModel):
@@ -231,18 +200,6 @@ class MemoryRestoreResponse(BaseModel):
     success: bool
     messages_restored: int
     message: str
-
-class MemoryDeleteResponse(BaseModel):
-    """Response for deleting a specific memory."""
-    success: bool
-    memory_id: str
-    message: str
-
-class MemoryUpdateRequest(BaseModel):
-    """Request payload for updating a memory."""
-    content: str | None = None
-    importance: float | None = Field(default=None, ge=0.0, le=1.0)
-    tags: list[str] | None = None
 
 class MessagePreview(BaseModel):
     """Preview of a message for confirmation."""
@@ -256,30 +213,6 @@ class MessagesPreviewResponse(BaseModel):
     bot_id: str
     messages: list[MessagePreview]
     total_count: int
-
-class RegenerateEmbeddingsResponse(BaseModel):
-    """Response for regenerate embeddings operation."""
-    success: bool
-    updated: int
-    failed: int
-    embedding_dim: int | None = None
-    message: str
-
-class ConsolidateRequest(BaseModel):
-    """Request for memory consolidation."""
-    dry_run: bool = False
-    similarity_threshold: float | None = None
-
-class ConsolidateResponse(BaseModel):
-    """Response for consolidation operation."""
-    success: bool
-    dry_run: bool
-    clusters_found: int
-    clusters_merged: int
-    memories_consolidated: int
-    new_memories_created: int
-    errors: list[str] = []
-    message: str
 
 class SummarizableSession(BaseModel):
     """A session eligible for summarization."""

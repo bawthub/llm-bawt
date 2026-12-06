@@ -32,7 +32,6 @@ class MemoryInfoSchema(BaseModel):
     postgres_host: str | None = None
     postgres_error: str | None = None
     messages_count: int = 0
-    memories_count: int = 0
     pgvector_available: bool = False
     embeddings_available: bool = False
 

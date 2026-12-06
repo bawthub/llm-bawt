@@ -94,19 +94,11 @@ def test_message_snippets_are_live_windows_under_current_authority(engine):
     assert rows[1] == {**rows[1], "available": False} and "snippet" not in rows[1]
 
 
-def test_memory_and_tool_snippets_keep_their_source_authority(engine):
+def test_tool_snippets_keep_their_source_authority(engine):
     rig = Rig(engine)
-    owned = rig.add("relay memory source", at=rig.now - 60)
-    stranger = rig.add_session(str(uuid.uuid4()), user="someone-else")
-    foreign = rig.add("someone else's turn", at=rig.now - 50, session=stranger)
-    good_memory, bad_memory = f"mem-{uuid.uuid4().hex}", f"mem-{uuid.uuid4().hex}"
+    owned = rig.add("relay tool source", at=rig.now - 60)
     turn = f"turn-{uuid.uuid4().hex}"
     with engine.begin() as conn:
-        for memory_id, sources in ((good_memory, [owned]), (bad_memory, [owned, foreign])):
-            conn.execute(text("""INSERT INTO memories (id, bot_id, content, source_message_ids)
-                VALUES (:id, :bot, :content, CAST(:sources AS jsonb))"""),
-                         {"id": memory_id, "bot": rig.bot, "content": f"Memory {memory_id}",
-                          "sources": json.dumps(sources)})
         conn.execute(text("""INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status,
                                  user_prompt, response_text, trigger_message_id)
             VALUES (:id, now(), '/test', false, :bot, :user, 'ok', '', '', :message)"""),
@@ -116,9 +108,6 @@ def test_memory_and_tool_snippets_keep_their_source_authority(engine):
             VALUES (:turn, :bot, :user, 'ops_run', 1, now(), 'approved', 'SECRET RESULT') RETURNING id"""),
                                {"turn": turn, "bot": rig.bot, "user": USER}).scalar_one()
     scope = RecallScope(rig.bot, USER, rig.session, frozenset(), frozenset({rig.bot}))
-    memories = resolve(rig, "memories", [entry("memories", good_memory), entry("memories", bad_memory)], scope)
-    assert memories[0]["snippet"] == f"Memory {good_memory}"
-    assert memories[1]["available"] is False
     [tool] = resolve(rig, "tool_evidence", [entry("tool_evidence", str(tool_id))], scope)
     assert tool["snippet"] == "ops_run · approved"
     other = RecallScope(rig.bot, "someone-else", rig.session, frozenset(), frozenset({rig.bot}))

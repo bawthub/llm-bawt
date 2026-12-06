@@ -118,8 +118,8 @@ async def test_create_uses_signed_owner_and_callback_defaults(rig):
     assert (method, path, user) == ("POST", "/v1/prompt-schedules", "owner")
     assert body["bot_id"] == "byte" and body["target_mode"] == "specific"
     assert body["timing"] == {"kind": "once", "once_at": "2026-10-29T15:30:00+00:00", "timezone": "UTC"}
-    assert (body["clear_context"], body["augment_memory"], body["extract_memory"],
-            body["missed_policy"]) == (True, False, False, "run_latest")
+    assert (body["clear_context"], body["augment_memory"],
+            body["missed_policy"]) == (True, False, "run_latest")
     # A wake-up missed by hours (outage, restart) still fires: the API max, not the 1h default.
     assert body["misfire_grace_seconds"] == 604800
     assert body["name"].startswith("wakeup:byte:") and body["name"].endswith(":TASK-1713")

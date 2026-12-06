@@ -7,7 +7,7 @@ import time
 
 from fastapi import HTTPException
 
-from ..memory.extraction.prompts import get_profile_consolidation_prompt
+from ..memory.profile_prompts import get_profile_consolidation_prompt
 from ..models.message import Message
 from ..profiles import EntityType
 from ..runtime_settings import resolve_job_model

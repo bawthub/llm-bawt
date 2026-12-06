@@ -89,9 +89,6 @@ class ToolBotAccess:
         if name in BOT_TARGET_TOOLS or name == "sessions_list":
             target = access.require_target(values["bot_id"])
             values["bot_id"] = target
-        elif name == "memory_search_source":
-            target = access.require_target(values["source"])
-            values["source"] = target
         elif name == "profile" and values.get("entity_type") != "user":
             target = access.require_target(values["entity_id"])
             values["entity_id"] = target
@@ -108,8 +105,7 @@ class ToolBotAccess:
                 if values.get(key):
                     values[key] = access.require_target(values[key])
         elif name in AGGREGATE_TOOLS:
-            access.aggregate_scope(values.get("bot_id") or None,
-                                   require_user=name == "memory_search_all")
+            access.aggregate_scope(values.get("bot_id") or None)
         service_filter = False
         if name in SERVICE_SELF_TOOLS and access.caller is not None and access.caller.user_id is None:
             service_filter = is_service_self(access, target)

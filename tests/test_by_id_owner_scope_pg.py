@@ -1,4 +1,4 @@
-"""TASK-2279: by-ID forget, restore and memory delete honor a pinned owner.
+"""TASK-2279: by-ID forget and restore honor a pinned owner.
 
 Without ``user_id`` these stay the operator's bot-wide operations.
 """
@@ -12,8 +12,6 @@ import pytest
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 from tests.test_forget_owner_scope_pg import (  # noqa: F401  (fixtures)
     _canonical,
-    _memories,
-    _memory,
     _msg,
     _session,
     backend,
@@ -54,20 +52,3 @@ def test_restore_is_owner_scoped(backend, pair):  # noqa: F811
     assert backend.restore_ignored_messages() == 1
     assert pair["bob"][0] in _canonical(backend)
 
-
-def test_memory_delete_needs_every_source_owned(backend, pair):  # noqa: F811
-    own = _memory(backend, [pair["alice"][0]])
-    mixed = _memory(backend, [pair["alice"][1], pair["bob"][0]])
-    bobs = _memory(backend, [pair["bob"][1]])
-    sourceless = _memory(backend, [])
-
-    for mem in (mixed, bobs, sourceless):
-        assert backend.delete_memory(mem, user_id="alice") is False
-    assert backend.delete_memory(own[:8], user_id="alice") is True
-    assert _memories(backend) == {mixed, bobs, sourceless}
-
-    # A forgotten source still counts as the owner's.
-    assert backend.ignore_message_by_id(pair["bob"][1]) is True
-    assert backend.delete_memory(bobs, user_id="bob") is True
-    # Operator path is unchanged.
-    assert backend.delete_memory(sourceless) is True

@@ -30,8 +30,8 @@ from llm_bawt.service.schemas import ChatMessage
 from llm_bawt.task_turn_context import mint_for_agent_turn as real_mint
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.test_message_native_upsert import (
-    FALSY_METADATA, INVALID_METADATA, capture_sql, check_metadata_contract,
-    check_new_exclusion, check_retry_contract, check_sql_null_metadata, one_upsert, row,
+    FALSY_METADATA, INVALID_METADATA, OBJECT_METADATA, capture_sql, check_metadata_contract,
+    check_retry_contract, one_upsert, row,
 )
 from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
 
@@ -64,19 +64,9 @@ def test_partition_retry_contract(real_storage, rig, stored_role):
     check_retry_contract(real_storage.get_backend(rig.bot)._message_rows, stored_role, rig.session_id)
 
 
-@pytest.mark.parametrize("metadata", FALSY_METADATA + INVALID_METADATA + [
-    {"nested": {"keep": True}, "extract_memory": True, "other": None},
-])
-def test_partition_exclusion_metadata_contract(real_storage, rig, metadata):
+@pytest.mark.parametrize("metadata", FALSY_METADATA + INVALID_METADATA + OBJECT_METADATA)
+def test_partition_retry_preserves_stored_summary_metadata(real_storage, rig, metadata):
     check_metadata_contract(real_storage.get_backend(rig.bot)._message_rows, metadata)
-
-
-def test_partition_new_exclusion_contract(real_storage, rig):
-    check_new_exclusion(real_storage.get_backend(rig.bot)._message_rows)
-
-
-def test_partition_sql_null_metadata_contract(real_storage, rig):
-    check_sql_null_metadata(real_storage.get_backend(rig.bot)._message_rows)
 
 
 def test_partition_concurrent_same_id_is_one_row_with_first_user_timestamp(real_storage, rig):
@@ -157,8 +147,7 @@ def test_precommit_error_or_cancellation_rolls_back_native_dml(real_storage, rig
     event.listen(Session, "before_commit", fail)
     try:
         with capture_sql(rig.engine) as sql, pytest.raises(failure, match="precommit failure"):
-            store.upsert(message_id="stable", role="assistant", content="must rollback", timestamp=20,
-                         extract_memory=False)
+            store.upsert(message_id="stable", role="assistant", content="must rollback", timestamp=20)
         one_upsert(sql)
     finally:
         event.remove(Session, "before_commit", fail)
