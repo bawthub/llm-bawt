@@ -31,18 +31,16 @@ from .container_remove import ACTION as REMOVE_ACTION, validate_remove_schema  #
 from .executor import validate_spec
 from .release_spec import is_release_spec
 from .freeze_spec import is_freeze_spec
-from .execution_mode import (DEFAULT_EXECUTION_MODE, EXECUTION_ISOLATED, legacy_execution_mode,
-                             snapshot_execution_mode, validate_execution_mode)
+from .execution_mode import (DEFAULT_EXECUTION_MODE, legacy_execution_mode,
+                             validate_execution_mode)
 from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
                      OpsOperationRevision)
 from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
 from .sequence import initial_ledger, interrupted, read_ledger
-from .worker_slots import UNRETIRED_GATE_SLOT
-from .gate_history import gate_plan_key, migrate_gate_history
 from .validation import canonical_json, validate_catalog
-from .worker_slots import process_spawn_held, process_spawn_hold_available, worker_slot_free
+from .worker_slots import worker_slot_free
 from .wake_on_lan import ACTION as WAKE_ACTION, validate_budget as validate_wake_budget
 from .host_key import ACTION as HOST_KEY_ACTION, validate_budget as validate_host_key_budget
 from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
@@ -93,14 +91,8 @@ _JOB_QUIESCE_COLUMNS = (
     ("quiesce_fence_json", "TEXT"), ("quiesce_json", "TEXT"),
     ("receipt_callback_json", "TEXT"), ("receipt_callback_delivery_id", "VARCHAR(128)"),
 )
-_JOB_WORKER_SLOT_COLUMNS = (  # TASK-1169 process admission and self-config drain ledger.
+_JOB_WORKER_SLOT_COLUMNS = (  # TASK-1169 process admission.
     ("worker_slot_at", "TIMESTAMP WITH TIME ZONE"),
-    ("process_spawn_hold_at", "TIMESTAMP WITH TIME ZONE"),
-    ("process_spawn_hold_deadline_at", "TIMESTAMP WITH TIME ZONE"),
-    ("process_spawn_hold_target_json", "TEXT"),
-    ("process_spawn_hold_quarantine_at", "TIMESTAMP WITH TIME ZONE"),
-    ("process_spawn_hold_release_json", "TEXT"),
-    ("gate_retired_at", "TIMESTAMP WITH TIME ZONE"),  # TASK-1865 positive gate retirement.
 )
 _OP_QUIESCE_COLUMNS = (
     ("quiesce_enabled", "BOOLEAN NOT NULL DEFAULT false"),
@@ -114,15 +106,12 @@ def slot_holders(conn, operation_slug, *, exclude_job_id=None):
 
     A claimed job holds a slot, and so does a quiescing job once its gate is
     open (TASK-1233 C5): its hold is already in effect. Run under the
-    operation-row lock, like every slot claim. A reserved gate keeps its
-    slot in any state until positively retired (TASK-1865); a terminal row
-    alone never proves its runner stopped. Each row is listed once.
+    operation-row lock, like every slot claim. Each row is listed once.
     """
     rows = conn.execute(text(
         "SELECT id, invocation_snapshot_json FROM ops_jobs WHERE operation_slug=:slug"
         " AND (state IN (:dispatching, :accepted, :running)"
-        "      OR (state=:quiescing AND quiesce_gate_id IS NOT NULL)"
-        f"      OR {UNRETIRED_GATE_SLOT})"
+        "      OR (state=:quiescing AND quiesce_gate_id IS NOT NULL))"
     ), {"slug": operation_slug, "dispatching": JOB_DISPATCHING, "accepted": JOB_ACCEPTED,
         "running": JOB_RUNNING, "quiescing": JOB_QUIESCING}).all()
     return [row[1] for row in rows if row[0] != exclude_job_id]
@@ -287,7 +276,6 @@ class OpsStore:
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN{clause} {name} {kind}"))
         OpsStore._migrate_execution_mode(conn, clause)
-        migrate_gate_history(conn)
 
     @staticmethod
     def _migrate_execution_mode(conn, clause):
@@ -585,7 +573,7 @@ class OpsStore:
         payload = request_payload_json or canonical_json({"operation": operation.slug, "args": json.loads(args_json)})
         row = OpsJob(id=uuid.uuid4().hex, operation_slug=operation.slug,
             operation_version=operation.version, operation_script_hash=operation.script_hash,
-            args_json=args_json, gate_plan_key=gate_plan_key(args_json), display_args_json=display_args_json,
+            args_json=args_json, display_args_json=display_args_json,
             invocation_snapshot_json=invocation_snapshot_json, request_payload_json=payload,
             idempotency_key=idempotency_key, caller_actor=caller_actor, caller_bot_id=caller_bot_id,
             caller_user_id=caller_user_id, caller_turn_id=caller_turn_id, caller_session_key=caller_session_key,
@@ -677,47 +665,8 @@ class OpsStore:
         with Session(self.engine) as session:
             return session.exec(select(func.count()).select_from(OpsJob).where(*self._job_filters(operation_slug, state))).one()
 
-    def process_spawns_held(self) -> bool:
-        """Plain authoritative read for a launcher holding its shared flock.
-
-        Deliberately no worker-slot advisory lock; failures propagate so the
-        spawn boundary defers rather than treating an unavailable DB as open.
-        """
-        self._require()
-        with self.engine.connect() as conn:
-            return process_spawn_held(conn)
-
-    def prepare_process_spawn_hold(self, job_id, *, target_identity, deadline_at):
-        from .spawn_hold_recovery import prepare_hold
-        return prepare_hold(self, job_id, target_identity=target_identity, deadline_at=deadline_at)
-
-    def classify_process_spawn_hold(self, job_id):
-        from .spawn_hold_recovery import classify_hold
-        return classify_hold(self, job_id)
-
-    def release_process_spawn_hold(self, job_id, *, receipt_root, acquire_deadline, verifier):
-        from .spawn_hold_recovery import release_hold
-        return release_hold(self, job_id, receipt_root=receipt_root,
-                            acquire_deadline=acquire_deadline, verifier=verifier)
-
-    def claim_gate_job(self, job_id, *, turn_token):
-        """Dormant gate-only authorization/CAS; no executor or production caller.
-
-        Caller identity comes from the existing signed turn capability, never
-        a supplied bot/tag. See gate_claim for first-attempt-only semantics.
-        """
-        from .gate_claim import claim_gate_job
-        return claim_gate_job(self, job_id, turn_token=turn_token)
-
-    def claim_job(self, job_id, *, max_concurrent=None, hold_process_spawns=False,
-                  process_child_count: int | None = None):
+    def claim_job(self, job_id, *, max_concurrent=None):
         """QUEUED -> DISPATCHING atomically, reserving its execution slots.
-
-        ``hold_process_spawns`` is an internal, dormant self-config seam: an
-        isolated Docker claim can take the durable spawn hold only with no
-        process slots and a fresh zero child count. The future action must
-        hold the exclusive receipt-volume flock through this claim; no current
-        dispatcher enables it. This is not a substitute for spawn-side fencing.
 
         Never for a quiesce snapshot (TASK-1233 C5): only the quiesce driver
         may dispatch one, after its drain, through its own fenced CAS.
@@ -726,8 +675,6 @@ class OpsStore:
         job = self.get_job(job_id)
         if job is None or is_quiesce_snapshot(job.invocation_snapshot_json):
             return False
-        if job.invocation_snapshot_json and "gate_claim_schema" in json.loads(job.invocation_snapshot_json):
-            return False  # No generic claim bypass of the dormant gate boundary.
         with Session(self.engine) as session:
             snapshot = json.loads(job.invocation_snapshot_json) if job.invocation_snapshot_json else {}
             conn = session.connection()
@@ -743,36 +690,12 @@ class OpsStore:
             if slot_cap_reached(slot_holders(conn, job.operation_slug), max_concurrent):
                 return False
             values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"llm-bawt-ops-{job_id}", error_text=None)
-            if hold_process_spawns:
-                kind = (snapshot.get("execution") or {}).get("executor_kind")
-                if (kind != EXECUTOR_DOCKER
-                        or snapshot_execution_mode(snapshot, kind) != EXECUTION_ISOLATED
-                        or not process_spawn_hold_available(conn, child_count=process_child_count)):
-                    return False
             worker_slot = worker_slot_free(conn, snapshot, job_id=job_id) if snapshot else None
             if worker_slot is False:
                 return False  # Waiting on a slot only: no error_text, so the S1e deadline never runs.
             if worker_slot:
                 values["worker_slot_at"] = values["dispatched_at"]
             conditions = [OpsJob.id == job_id, OpsJob.state == JOB_QUEUED]
-            if hold_process_spawns:
-                # Take every potentially blocking lock before observing expiry:
-                # operation -> worker slots -> job. PostgreSQL transaction time
-                # is frozen before those waits; even an UPDATE's wall-clock
-                # predicate could be evaluated before its target row lock.
-                if session.exec(select(OpsJob.id).where(OpsJob.id == job_id).with_for_update()).first() is None:
-                    return False
-                now = func.clock_timestamp() if conn.dialect.name == "postgresql" else func.current_timestamp()
-                # A prepared policy's absolute budget cannot be renewed/bypassed
-                # by a stale queued reader. Legacy dormant ledger tests remain
-                # unchanged; any future enabled hold action must prepare first.
-                conditions.append(or_(OpsJob.process_spawn_hold_deadline_at.is_(None),
-                                      OpsJob.process_spawn_hold_deadline_at > now))
-                stamp = session.exec(select(now)).one() if conn.dialect.name == "postgresql" else _utcnow()
-                values["dispatched_at"] = values["process_spawn_hold_at"] = stamp
-            else:
-                # A prepared hold action must not run through ordinary dispatch.
-                conditions.append(OpsJob.process_spawn_hold_target_json.is_(None))
             result = session.execute(update(OpsJob).where(*conditions)
                 .values(**values).execution_options(synchronize_session=False))
             if result.rowcount == 1:

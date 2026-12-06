@@ -33,16 +33,13 @@ from sqlalchemy import (
     Column,
     DateTime,
     Integer,
-    Index,
     String,
     Text,
     UniqueConstraint,
-    text,
 )
 from sqlmodel import Field, SQLModel
 
 from .image_deploy import parse_deployment
-from .gate_history import GATE_HISTORY_INDEX, GATE_HISTORY_PREDICATE
 
 
 # ---------------------------------------------------------------------------
@@ -346,9 +343,6 @@ class OpsJob(SQLModel, table=True):
     __tablename__ = "ops_jobs"
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_ops_jobs_idempotency_key"),
-        Index(GATE_HISTORY_INDEX, "gate_plan_key",
-              postgresql_where=text(GATE_HISTORY_PREDICATE),
-              sqlite_where=text(GATE_HISTORY_PREDICATE)),
     )
 
     id: str = Field(sa_column=Column(String(64), primary_key=True))
@@ -368,9 +362,6 @@ class OpsJob(SQLModel, table=True):
     # Validated caller args (post-JSON-Schema check) + a redacted variant for
     # UI / logs (fields marked ``x-sensitive`` in the schema are masked here).
     args_json: str = Field(default="{}", sa_column=Column(Text, nullable=False))
-    # TASK-1865: derived strict GatePlan identity, never supplied by the caller.
-    # NULL for nongates. The partial index contains only prior-attempt blockers.
-    gate_plan_key: str | None = Field(default=None, sa_column=Column(String(128), nullable=True))
     display_args_json: str = Field(
         default="{}", sa_column=Column(Text, nullable=False)
     )
@@ -492,28 +483,6 @@ class OpsJob(SQLModel, table=True):
     worker_slot_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-    # TASK-1865: durable positive retirement of a slot-reserved gate's containers.
-    gate_retired_at: datetime | None = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
-    # The isolated self-reconcile claim blocks new process slots while open.
-    # Prepared recovery-policy holds also block after terminalization until an
-    # explicit identity-matched verified release. Legacy dormant holds unchanged.
-    process_spawn_hold_at: datetime | None = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
-    process_spawn_hold_deadline_at: datetime | None = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
-    process_spawn_hold_target_json: str | None = Field(
-        default=None, sa_column=Column(Text, nullable=True)
-    )
-    process_spawn_hold_quarantine_at: datetime | None = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
-    process_spawn_hold_release_json: str | None = Field(
-        default=None, sa_column=Column(Text, nullable=True)
-    )
 
     def to_api(self, *, include_output: bool = False) -> dict[str, Any]:
         import json
@@ -553,23 +522,6 @@ class OpsJob(SQLModel, table=True):
             ),
         }
         row["quiesce"] = _quiesce_api(self)
-        if self.process_spawn_hold_target_json is not None:
-            def decoded(raw):
-                try:
-                    return json.loads(raw) if raw is not None else None
-                except (ValueError, TypeError):
-                    return {"unreadable": True}
-            row["process_spawn_hold"] = {
-                "target_identity": decoded(self.process_spawn_hold_target_json),
-                "held_at": _iso_utc(self.process_spawn_hold_at),
-                "deadline_at": _iso_utc(self.process_spawn_hold_deadline_at),
-                "quarantine_at": _iso_utc(self.process_spawn_hold_quarantine_at),
-                "quarantined": (self.process_spawn_hold_at is not None
-                                and self.process_spawn_hold_release_json is None
-                                and (self.state in JOB_TERMINAL_STATES
-                                     or self.process_spawn_hold_quarantine_at is not None)),
-                "release": decoded(self.process_spawn_hold_release_json),
-            }
         # TASK-997: structured deploy/rollback record (None for ordinary ops),
         # so the UI never has to parse raw output for release state.
         row["deployment"] = parse_deployment(self.output_tail)

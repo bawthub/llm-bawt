@@ -58,8 +58,6 @@ APPROVAL_REQUIRED = ("this operation runs only through an approval card: ask an 
 APPROVAL_ONLY_ACTIONS = frozenset({APP_CONFIG_ACTION, PLAN_ACTION, DEV_CONFIG_ACTION, sequence.ACTION})
 
 
-from .gate_driver import GATE_ACTION, is_gate_snapshot  # noqa: E402
-
 
 def _spec_action(operation) -> str | None:
     try:
@@ -179,8 +177,6 @@ class OpsService:
         # Only the reconciler process drives quiesce jobs (TASK-1233); every
         # other OpsService just reports them.
         self.quiesce_driver = quiesce_driver
-        # Batch gates are driven only by the reconciler (TASK-1865).
-        self.gate_driver = None
         self.releases = release_store or ReleaseStore(None, engine=store.engine)
         self._release_verifier = release_verifier or GitHubReleaseVerifier()
         self.admission_only = admission_only
@@ -193,7 +189,7 @@ class OpsService:
             self._executors = {}
             return
         self.preparer = None
-        default = executor or DockerExecutor(spawn_hold_reader=store.process_spawns_held)
+        default = executor or DockerExecutor()
         self._executors = {default.kind(): default}
 
     def register_executor(self, executor):
@@ -387,11 +383,6 @@ class OpsService:
             raise OpsDispatchError("operation_not_found", f"unknown operation slug: {operation_slug!r}")
         if not op.enabled or op.soft_deleted_at is not None:
             raise OpsDispatchError("operation_disabled", f"operation {operation_slug!r} is disabled")
-        if _spec_action(op) == GATE_ACTION:
-            # TASK-1998: a gate has no container target to check or pin; it is
-            # admitted from a signed agent turn, never from an approval snapshot.
-            raise OpsDispatchError("gate_admission_required",
-                "batch gates are admitted only from a signed agent turn (ops_run)")
         try:
             merged = validate_args({} if args is None else args, op.args_schema_json, op.args_defaults_json)
             spec = validate_spec(op.command_script)
@@ -689,9 +680,6 @@ class OpsService:
                 release = self.releases.get_by_parent_job(existing.id)
                 result["release_id"] = release.id if release else None
             return result
-        if _spec_action(self.store.get_operation_by_slug(operation_slug)) == GATE_ACTION:
-            raise OpsDispatchError("gate_admission_required",
-                "batch gates are admitted only from a signed agent turn (ops_run)")
         if snapshot is None and _spec_action(self.store.get_operation_by_slug(operation_slug)) in APPROVAL_ONLY_ACTIONS:
             # Refused before prepare_invocation, which would start the sealed
             # source check for a caller that can never run it.
@@ -957,11 +945,6 @@ class OpsService:
             self.store.mark_terminal(job.id, state=JOB_LOST, error_text="legacy job has no immutable execution snapshot; not replayed")
             return
         snapshot = json.loads(job.invocation_snapshot_json)
-        if "gate_claim_schema" in snapshot:
-            # Never the generic executor path; only the reconciler's driver claims.
-            if self.gate_driver is not None:
-                self.gate_driver.dispatch(job)
-            return
         if (snapshot.get("spec") or {}).get("action") in APPROVAL_ONLY_ACTIONS and not job.approval_request_id:
             # Defense in depth (TASK-1474 C-c): only an approved request creates one.
             self.store.mark_terminal(job.id, state=JOB_FAILED,
@@ -1145,9 +1128,6 @@ class OpsService:
                 self._drive_quiesce(job)
             elif not job.invocation_snapshot_json:
                 self.store.mark_terminal(job.id, state=JOB_LOST, error_text="legacy active job has no immutable snapshot; side effects unknown")
-            elif is_gate_snapshot(job.invocation_snapshot_json):
-                if self.gate_driver is not None:
-                    self.gate_driver.reconcile(job)
             else:
                 snapshot = self._pinned_snapshot(job, json.loads(job.invocation_snapshot_json))
                 executor = self._resolve_executor(snapshot["execution"]["executor_kind"])
@@ -1237,9 +1217,4 @@ class OpsService:
         if self.quiesce_driver is not None:
             self.quiesce_driver.release_terminal()
         self._settle_house_holds()
-        if self.gate_driver is not None:
-            try:
-                self.gate_driver.retire_pending()
-            except Exception:  # noqa: BLE001 - retirement is retried next cycle
-                logger.exception("gate retirement pass failed; slots stay held")
         return len(jobs)

@@ -350,11 +350,6 @@ def validate_spec(command_script: str) -> dict:
         return validate_release_spec(spec)
     if is_freeze_spec(spec):
         return validate_freeze_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == "batch_gate":
-        # TASK-1865: fixed workload; everything else comes from the trusted plan.
-        if spec != {"action": "batch_gate"}:
-            raise ValueError("batch_gate spec carries no other fields")
-        return spec
     allowed = {"action", "container_name", "container_name_from_arg", "compose_project",
                "compose_service", "compose_service_from_arg", "stop_grace_seconds", "runtime_source",
                "import_preflight", *RESTART_HEALTH_KEYS}
@@ -397,7 +392,7 @@ def _stored_pull_auth() -> dict | None:
 class DockerExecutor(Executor):
     def __init__(self, *, client_factory=None, worker_image: str | None = None,
                  receipt_volume: str | None = None, receipt_root: str | None = None,
-                 pull_auth=None, render_api_factory=None, spawn_hold_reader=None):
+                 pull_auth=None, render_api_factory=None):
         self._client_factory = client_factory
         self._client = None
         self._own = None  # The ops service's own container identity (S4c).
@@ -416,7 +411,7 @@ class DockerExecutor(Executor):
         self._launchers = {
             EXECUTION_ISOLATED: ContainerLauncher(
                 client=lambda: self.client, get_worker=lambda name: self._get_worker(name)),
-            EXECUTION_PROCESS: ProcessLauncher(client=lambda: self.client, spawn_hold_reader=spawn_hold_reader),
+            EXECUTION_PROCESS: ProcessLauncher(client=lambda: self.client),
         }
 
     def supported_execution_modes(self):

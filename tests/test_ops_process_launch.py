@@ -245,8 +245,7 @@ def run(request_path, sha):
 def rig(tmp_path):
     client = _Client(_export(_ops(**{"worker.py": FAKE_WORKER})))
     launcher = ProcessLauncher(client=lambda: client, python=sys.executable, python_image_id=PY_IMAGE,
-                               own_image=lambda: (PY_IMAGE, []), kill_grace=0, boot_id=lambda: "boot-1",
-                               spawn_hold_reader=lambda: False)
+                               own_image=lambda: (PY_IMAGE, []), kill_grace=0, boot_id=lambda: "boot-1")
     root = tmp_path / "receipts"
     root.mkdir()
     base = {"worker_image": IMAGE_ID, "receipt_volume": "v", "receipt_root": str(root)}
@@ -453,8 +452,7 @@ def test_a_lost_process_job_carries_the_launcher_diagnostics(rig):
 def _fresh(rig):
     launcher, settings, root, client = rig
     return ProcessLauncher(client=lambda: client, python=sys.executable, python_image_id=PY_IMAGE,
-                           own_image=lambda: (PY_IMAGE, []), kill_grace=0, boot_id=lambda: "boot-2",
-                           spawn_hold_reader=lambda: False), settings, root
+                           own_image=lambda: (PY_IMAGE, []), kill_grace=0, boot_id=lambda: "boot-2"), settings, root
 
 
 def test_a_held_worker_lock_is_alive(rig):

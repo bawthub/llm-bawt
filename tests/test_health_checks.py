@@ -122,7 +122,7 @@ def test_queue_stale_with_a_free_slot_or_stuck_hold_stays_degraded():
     assert row["status"] == DEGRADED and row["reason"] == "a queued but unclaimed"
 
 
-def test_worker_pool_full_only_when_busy_and_unheld(monkeypatch):
+def test_worker_pool_full_only_when_busy(monkeypatch):
     from contextlib import contextmanager
 
     from llm_bawt.ops import worker_slots
@@ -134,9 +134,8 @@ def test_worker_pool_full_only_when_busy_and_unheld(monkeypatch):
 
     store = SimpleNamespace(engine=SimpleNamespace(begin=begin))
     monkeypatch.setattr(worker_slots, "worker_concurrency", lambda: 4)
-    for busy, held, expected in ((4, False, (4, 4)), (3, False, None), (4, True, None)):
+    for busy, expected in ((4, (4, 4)), (3, None)):
         monkeypatch.setattr(worker_slots, "live_worker_slots", lambda _c, b=busy: b)
-        monkeypatch.setattr(worker_slots, "process_spawn_held", lambda _c, h=held: h)
         assert _worker_pool(store) == expected
 
 

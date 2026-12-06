@@ -33,11 +33,10 @@ EXPORT_DIR_ENV = "LLM_BAWT_OPS_SECRETS_EXPORT_DIR"
 READ_DIR_ENV = "LLM_BAWT_OPS_SECRETS_DIR"
 
 CONTROL_TOKEN = "control-token"
-GATE_PROVENANCE_KEY = "gate-provenance-key"
 GHCR_PULL = "ghcr-pull.json"
 GITHUB_RELEASE = "github-release"
 GITHUB_RELEASE_DISPATCH = "github-release-dispatch"
-FILES = (CONTROL_TOKEN, GATE_PROVENANCE_KEY, GHCR_PULL, GITHUB_RELEASE, GITHUB_RELEASE_DISPATCH)
+FILES = (CONTROL_TOKEN, GHCR_PULL, GITHUB_RELEASE, GITHUB_RELEASE_DISPATCH)
 
 #: Stored provider credentials the reconciler uses; a write to one re-exports.
 CREDENTIAL_PROVIDERS = frozenset({"ghcr-pull", "github-release", "github-release-dispatch"})
@@ -154,12 +153,10 @@ def _pull_auth() -> str | None:
 
 
 def _sources():
-    from . import gate_trust
     from .control_protocol import TOKEN_LABEL
 
     return {
         CONTROL_TOKEN: lambda: _derived(TOKEN_LABEL),
-        GATE_PROVENANCE_KEY: lambda: _derived(gate_trust._KEY_LABEL),
         GHCR_PULL: _pull_auth,
         GITHUB_RELEASE: lambda: _credential("github-release"),
         GITHUB_RELEASE_DISPATCH: lambda: _credential("github-release-dispatch"),

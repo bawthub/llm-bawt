@@ -19,13 +19,12 @@ pytest.importorskip("alembic")
 
 from llm_bawt.ops import host_access, quiesce_exit, release_store
 from llm_bawt.ops import store as ops_store
-from llm_bawt.ops.gate_plan import GatePlan
 from llm_bawt.ops.models import OpsJob, OpsOperation
 from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0008_test_run_pin"
+HEAD = "0009_drop_gate_custody_columns"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -122,21 +121,19 @@ def test_alembic_path_matches_runtime_schema(make_db):
 def _legacy_seed(engine) -> None:
     """Build the pre-TASK-1169/1484 shape and seed rows that the transitions touch."""
     runtime_bootstrap(engine)
-    gate_args = json.dumps(GatePlan("llm-bawt", "a" * 40).to_dict())
     with Session(engine) as session:
         for slug, kind in (("legacy-docker", ops_store.EXECUTOR_DOCKER),
                            ("legacy-release", ops_store.EXECUTOR_RELEASE)):
             session.add(OpsOperation(id=slug, slug=slug, title=slug, executor_kind=kind, version=3,
                                      script="true"))
         session.commit()
-        for job_id, args in (("job-gate", gate_args), ("job-plain", json.dumps({"x": 1}))):
+        for job_id, args in (("job-plain", json.dumps({"x": 1})),):
             session.add(OpsJob(id=job_id, operation_slug="legacy-docker", operation_version=3,
                                operation_script_hash="h", args_json=args, display_args_json=args,
                                idempotency_key=f"seed-{job_id}"))
         session.commit()
     with engine.begin() as conn:
         # Roll the shape back to before the columns existed, keeping the rows.
-        conn.execute(text("ALTER TABLE ops_jobs DROP COLUMN gate_plan_key"))
         conn.execute(text("ALTER TABLE ops_operations DROP COLUMN execution_mode"))
         conn.execute(text("DELETE FROM ops_operation_revisions"))
 
@@ -144,14 +141,13 @@ def _legacy_seed(engine) -> None:
 def _invariants(engine) -> dict:
     with engine.connect() as conn:
         modes = dict(conn.execute(text("SELECT slug, execution_mode FROM ops_operations ORDER BY slug")).all())
-        keys = dict(conn.execute(text("SELECT id, gate_plan_key FROM ops_jobs ORDER BY id")).all())
         revs = conn.execute(text(
             "SELECT o.slug, count(r.id) FROM ops_operations o LEFT JOIN ops_operation_revisions r "
             "ON r.operation_id = o.id AND r.version = o.version GROUP BY o.slug ORDER BY o.slug")).all()
         default = conn.execute(text(
             "SELECT column_default FROM information_schema.columns "
             "WHERE table_name='ops_operations' AND column_name='execution_mode'")).scalar()
-    return {"modes": modes, "keys": keys, "revisions": [tuple(r) for r in revs], "default": default}
+    return {"modes": modes, "revisions": [tuple(r) for r in revs], "default": default}
 
 
 def test_legacy_data_transitions_match_runtime_path(make_db):
@@ -173,7 +169,6 @@ def test_legacy_data_transitions_match_runtime_path(make_db):
 
     assert got == expected
     assert got["modes"]["legacy-docker"] != got["modes"]["legacy-release"]
-    assert got["keys"]["job-gate"] is not None and got["keys"]["job-plain"] is None
     assert all(count == 1 for _, count in got["revisions"])
 
 

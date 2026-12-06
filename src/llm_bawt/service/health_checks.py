@@ -105,18 +105,18 @@ def _age_seconds(ts: datetime | None, now: datetime) -> float | None:
 
 
 def _worker_pool(store) -> tuple[int, int] | None:
-    """(busy, limit) when every worker slot is taken and no spawn hold is
-    stuck, else None: a queued job then really is waiting for a slot."""
-    from ..ops.worker_slots import live_worker_slots, process_spawn_held, worker_concurrency
+    """(busy, limit) when every worker slot is taken, else None: a queued job
+    then really is waiting for a slot."""
+    from ..ops.worker_slots import live_worker_slots, worker_concurrency
 
     try:
         with store.engine.begin() as conn:
-            busy, held = live_worker_slots(conn), process_spawn_held(conn)
+            busy = live_worker_slots(conn)
     except Exception:  # noqa: BLE001 - unknown pool: keep the stale report
         logger.debug("ops.queue: worker slot count unavailable", exc_info=True)
         return None
     limit = worker_concurrency()
-    return (busy, limit) if busy >= limit and not held else None
+    return (busy, limit) if busy >= limit else None
 
 
 def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_pool) -> dict:

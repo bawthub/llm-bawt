@@ -11,9 +11,9 @@ import pytest
 import yaml
 from cryptography.fernet import Fernet
 
-from llm_bawt.ops import control_protocol, executor, gate_trust, github_workflow, release, secret_exports
+from llm_bawt.ops import control_protocol, executor, github_workflow, release, secret_exports
 from llm_bawt.ops.secret_exports import (
-    CONTROL_TOKEN, FILES, GATE_PROVENANCE_KEY, GHCR_PULL, GITHUB_RELEASE, GITHUB_RELEASE_DISPATCH, Unreadable,
+    CONTROL_TOKEN, FILES, GHCR_PULL, GITHUB_RELEASE, GITHUB_RELEASE_DISPATCH, Unreadable,
     export_all, read, read_pull_auth,
 )
 from llm_bawt.service.providers import crypto
@@ -34,7 +34,6 @@ def app_key(monkeypatch, tmp_path):
 def _sources(**over):
     base = {
         CONTROL_TOKEN: lambda: secret_exports._derived(control_protocol.TOKEN_LABEL),
-        GATE_PROVENANCE_KEY: lambda: secret_exports._derived(gate_trust._KEY_LABEL),
         GHCR_PULL: lambda: json.dumps(PULL, sort_keys=True),
         GITHUB_RELEASE: lambda: "r" * 11,
         GITHUB_RELEASE_DISPATCH: lambda: "d" * 12,
@@ -46,7 +45,6 @@ def _sources(**over):
 def test_reconciler_reads_what_the_app_derives(app_key, tmp_path, monkeypatch):
     out = tmp_path / "ops-secrets"
     expected_token = control_protocol.control_token()
-    expected_key = crypto.derive_key(gate_trust._KEY_LABEL)
     assert export_all(out, _sources()) == dict.fromkeys(FILES, "written")
     for name in FILES:
         assert stat.S_IMODE(os.stat(out / name).st_mode) == 0o600
@@ -57,7 +55,6 @@ def test_reconciler_reads_what_the_app_derives(app_key, tmp_path, monkeypatch):
     crypto.refuse_generation_when(lambda: True)
     monkeypatch.setenv(secret_exports.READ_DIR_ENV, str(out))
     assert control_protocol.control_token() == expected_token
-    assert gate_trust._provenance_key() == expected_key
     assert executor._stored_pull_auth() == PULL
     assert release._stored_release_token() == "r" * 11
     assert github_workflow._stored_dispatch_token() == "d" * 12
@@ -144,8 +141,6 @@ def test_missing_exports_fail_closed(tmp_path, monkeypatch):
     monkeypatch.setenv(secret_exports.READ_DIR_ENV, str(tmp_path))
     with pytest.raises(RuntimeError, match="not exported"):
         control_protocol.control_token()
-    with pytest.raises(gate_trust.GateTrustError, match="gate_provenance_key_unavailable"):
-        gate_trust._mac({"a": 1})
     assert executor._stored_pull_auth() is None
     assert release._stored_release_token() == ""
     assert github_workflow._stored_dispatch_token() == ""

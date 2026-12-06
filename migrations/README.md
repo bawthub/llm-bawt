@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0008_test_run_pin`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0009_drop_gate_custody_columns`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -15,6 +15,8 @@ nullable archive/trash timestamp additions; it has no data transitions.
 `0006_utility_usage` owns `utility_usage` and its creation-time index. It preserves
 all rows, defaults and sequence state; a complete runtime-bootstrapped table needs
 no DDL. Runtime ownership is checked on the existing turn-log bootstrap connection.
+`0009_drop_gate_custody_columns` drops the retired gate-custody and spawn-hold
+`ops_jobs` columns and the gate-attempt index (TASK-2879).
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 
