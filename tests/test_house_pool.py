@@ -208,7 +208,8 @@ def _mib(size: str) -> int:
 
 def test_tenant_scratch_is_capped_tmpfs_under_the_house_limit(config):
     base = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
-    shared = {v.split(":")[1] for v in base["services"]["claude-code-bridge"]["volumes"]}
+    shared = {v["target"] if isinstance(v, dict) else v.split(":")[1]
+              for v in base["services"]["claude-code-bridge"]["volumes"]}
     for service in render_compose(config, ROOT / "docker-compose.yml")["services"].values():
         mounts = {entry.split(":", 1)[0]: dict(
             (opt.split("=", 1) + [True])[:2] for opt in entry.split(":", 1)[1].split(","))
