@@ -95,8 +95,10 @@ def test_stop_kills_the_childs_own_children(tmp_path):
             with open(f"/proc/{grandchild}/stat") as stat:
                 if stat.read().split(") ")[1].startswith("Z"):
                     return
-        except FileNotFoundError:
-            return  # reaped between kill(0) and the read
+        except (FileNotFoundError, ProcessLookupError):
+            # Reaped between kill(0) and the read: open() gives ENOENT, and a
+            # read of an already-open /proc file of a gone task gives ESRCH.
+            return
         import time
         time.sleep(0.02)
     raise AssertionError("grandchild survived the sidecar's stop")
