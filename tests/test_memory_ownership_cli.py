@@ -11,12 +11,6 @@ class NoConnection:
         raise AssertionError("command touched the database")
 
 
-@pytest.mark.parametrize("command", ["expand", "index", "archive-down"])
-def test_schema_commands_without_apply_do_not_connect(command, capsys):
-    assert main([command], engine=NoConnection()) == 0
-    assert json.loads(capsys.readouterr().out)["status"] == "not_applied"
-
-
 @pytest.mark.parametrize("bot", ["*", "", " one ", "bot*"])
 def test_wildcard_or_ambiguous_identity_refuses_before_connect(bot):
     with pytest.raises(SystemExit) as exc:

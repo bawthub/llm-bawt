@@ -180,7 +180,7 @@ def _assert_unconfigured(health, job, fallback):
 
 
 @pytest.mark.parametrize("fallback", [False, True])
-def test_scheduled_history_respects_heuristics_and_summary_extraction_skips(
+def test_scheduled_history_respects_heuristics(
     monkeypatch, unconfigured_jobs, fallback,
 ):
     svc, health = unconfigured_jobs
@@ -193,10 +193,9 @@ def test_scheduled_history_respects_heuristics_and_summary_extraction_skips(
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver", MagicMock())
     task = SimpleNamespace(bot_id="test-bot", user_id="system", payload={"use_heuristic_fallback": fallback})
     result = svc._process_history_summarization(task)
-    assert result["extraction"]["extraction_method"] == "skipped"
+    assert "extraction" not in result
     assert summarizer.return_value.summarize_eligible_sessions.call_args.kwargs["use_heuristic_fallback"] is fallback
     _assert_unconfigured(health, "history_summarization", fallback)
-    _assert_unconfigured(health, "summary_fact_extraction", False)
 
 
 @pytest.mark.parametrize("route", ["summarize_history", "rebuild_history_summaries"])

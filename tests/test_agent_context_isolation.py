@@ -19,7 +19,7 @@ def test_context_rejects_bad_target_before_store_constructor(monkeypatch):
     constructor.assert_not_called()
 
 
-def test_context_teardown_drops_all_three_test_owned_children(monkeypatch):
+def test_context_teardown_drops_every_test_owned_child(monkeypatch):
     engine = MagicMock()
     conn = engine.begin.return_value.__enter__.return_value
     store = SimpleNamespace(engine=engine)
@@ -34,7 +34,7 @@ def test_context_teardown_drops_all_three_test_owned_children(monkeypatch):
         next(fixture)
     sql = [str(call.args[0]) for call in conn.execute.call_args_list]
     drops = [statement for statement in sql if statement.startswith("DROP TABLE")]
-    assert len(drops) == 3
+    assert len(drops) == len(postgresql.PARENT_TABLES)
     assert all(any(statement.startswith(f"DROP TABLE IF EXISTS {parent}_p_testcontext")
                    for statement in drops) for parent in postgresql.PARENT_TABLES)
     assert sql.index("DELETE FROM turn_logs WHERE bot_id=:bot") < sql.index(drops[0])
