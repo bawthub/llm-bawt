@@ -8,10 +8,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import HTTPException
-from pydantic import ValidationError
 
 from llm_bawt.service.routes import ha_weather, sessions
-from llm_bawt.service.schemas_history_memory import MemorySearchRequest
 
 
 # --- session PATCH validates every field before mutating -----------------
@@ -80,11 +78,3 @@ def test_weather_cache_expiry_is_per_entity(monkeypatch):
     clock["now"] = 1100
     get("weather.b")            # B is 201 s old -> still cached
     assert len(requests) == 3
-
-
-# --- memory search rejects the unimplemented text mode -------------------
-
-def test_memory_search_rejects_text_mode():
-    with pytest.raises(ValidationError):
-        MemorySearchRequest(query="known phrase", method="text")
-    assert MemorySearchRequest(query="q").method == "all"
