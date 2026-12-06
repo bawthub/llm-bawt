@@ -30,10 +30,16 @@ def test_missing_empty_or_directory_leaves_name_unset(tmp_path):
     assert not {"ANTHROPIC_API_KEY", "LLM_BAWT_REDIS_URL", "LOCAL_ANTHROPIC_API_KEY"} & env.keys()
 
 
-def test_every_compose_secret_has_a_reader():
-    """Each top-level Compose secret is one the reader knows."""
-    import yaml
+def test_every_bound_secret_file_has_a_reader_and_a_writer():
+    """Each /run/secrets/NAME a service binds is one the reader loads and
+    compose_secrets_write publishes."""
+    import re
     from pathlib import Path
 
-    compose = yaml.safe_load(Path(__file__).resolve().parents[1].joinpath("docker-compose.yml").read_text())
-    assert set(compose["secrets"]) <= set(secret_files.NAMES)
+    from llm_bawt.ops.compose_secrets import FILE_ONLY_NAMES, SECRET_NAMES
+
+    root = Path(__file__).resolve().parents[1]
+    text = "".join((root / f).read_text() for f in ("docker-compose.yml", "docker-compose.ops.yml"))
+    bound = set(re.findall(r"\$\{LLM_BAWT_SECRET_FILES_DIR:\?[^}]*\}/(\w+):/run/secrets/\1:ro", text))
+    assert bound and bound <= set(secret_files.NAMES)
+    assert bound <= SECRET_NAMES | FILE_ONLY_NAMES
