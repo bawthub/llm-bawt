@@ -46,6 +46,7 @@ from .task_step_types import (
     normalize_step_inputs,
     validate_step_inputs,
 )
+from .task_assignment_warning import busy_assignment_warning
 from .task_api import (
     API_PREFIX as _API_PREFIX,
     NotJsonResponse,
@@ -724,6 +725,8 @@ async def update_task(
                 # combined call looks like the release was ignored.
                 result["updated"] = sorted([*result["updated"], "release"])
                 result["release"] = {"name": tagged["release"], "components": tagged["components"]}
+            if agent_bot_id and (warning := await busy_assignment_warning(_api_get, agent_bot_id, updated)):
+                result["assignmentWarning"] = warning
             if associate_current_turn:
                 try:
                     task_ref = str(updated.get("shortId") or task_id)
@@ -1107,8 +1110,10 @@ async def create_task(
 
     try:
         created = await _api_post("/tasks", json=body, headers=_headers(bot_id))
+        warning = (await busy_assignment_warning(_api_get, agent_bot_id, created)
+                   if agent_bot_id and isinstance(created, dict) else None)
         if not associate_current_turn or not isinstance(created, dict):
-            return created
+            return {**created, "assignmentWarning": warning} if warning else created
         task_ref = str(created.get("shortId") or created.get("id") or "").strip()
         if not task_ref:
             return {
@@ -1116,6 +1121,7 @@ async def create_task(
                 "currentTurnAssociation": {
                     "error": "Task was created but its response had no task identifier",
                 },
+                **({"assignmentWarning": warning} if warning else {}),
             }
         try:
             association = await associate_current_task(task_ref)
@@ -1127,6 +1133,9 @@ async def create_task(
                 if isinstance(error, httpx.HTTPStatusError)
                 else {"error": str(error) or type(error).__name__}
             )
-        return _turn_images({"task": created, "currentTurnAssociation": association}, turn_attached, turn_error)
+        result = {"task": created, "currentTurnAssociation": association}
+        if warning:
+            result["assignmentWarning"] = warning
+        return _turn_images(result, turn_attached, turn_error)
     except httpx.HTTPStatusError as e:
         return _http_error(e)
