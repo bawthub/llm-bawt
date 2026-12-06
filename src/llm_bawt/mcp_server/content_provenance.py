@@ -103,7 +103,7 @@ class ToolContentProvenance:
                 )
 
     def register(self, name, fn):
-        # facts_extract/profile depend on their action; bind defaults at the
+        # profile depends on its action; bind defaults at the
         # callable boundary rather than guessing omitted argument values.
         if external_source(name) is None and write_kind(name, {}) is None and name != "profile":
             return fn

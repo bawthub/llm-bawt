@@ -90,7 +90,6 @@ class ChatCompletionRequest(BaseModel):
         "deleted threads answer 410.",
     )
     augment_memory: bool = Field(default=True, description="Whether to augment with memory context")
-    extract_memory: bool = Field(default=True, description="Whether to extract memories from response")
     include_summaries: bool = Field(default=True, description="Whether to inject conversation summary records into context")
     tts_mode: bool = Field(default=False, description="Whether to append TTS output formatting instructions to the system prompt")
     voice_input: bool = Field(default=False, description="Speech-originated input: prefer durable next-tool-boundary steering of a busy compatible agent. Independent of TTS output formatting; typed chat must leave this false.")
@@ -461,7 +460,6 @@ class ServiceStatusResponse(BaseModel):
     database_host: str | None = None
     database_error: str | None = None
     messages_count: int = 0
-    memories_count: int = 0
     pgvector_available: bool = False
     embeddings_available: bool = False
     # llm-bawt MCP server
@@ -922,20 +920,12 @@ from .schemas_history_memory import (  # noqa: E402,F401
     HistorySearchAllMessage,
     HistorySearchAllResponse,
     HistoryClearResponse,
-    MemoryItem,
-    MemorySearchRequest,
-    MemorySearchResponse,
     MemoryStatsResponse,
     MemoryForgetRequest,
     MemoryForgetResponse,
     MemoryRestoreResponse,
-    MemoryDeleteResponse,
-    MemoryUpdateRequest,
     MessagePreview,
     MessagesPreviewResponse,
-    RegenerateEmbeddingsResponse,
-    ConsolidateRequest,
-    ConsolidateResponse,
     SummarizableSession,
     SummarizePreviewResponse,
     SummarizeResponse,

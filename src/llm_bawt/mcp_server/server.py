@@ -1,15 +1,13 @@
 """FastMCP server exposing the BawtHub MCP toolset (formerly 'llm-bawt-memory').
 
-This server exposes grouped tools for memory, messages, conversation
-context, fact extraction, inter-bot messaging, system maintenance, and
-the agent task system (tasks/steps/projects/activity).
+This server exposes grouped tools for messages, conversation context,
+inter-bot messaging, system stats, and the agent task system
+(tasks/steps/projects/activity).
 
 Tools are namespaced by prefix:
-    memory_*    — bot memory CRUD + search + maintenance
     messages_*  — conversation history CRUD + search + ignore/restore
-    context_*   — combined recent message + memory context
-    facts_*     — LLM-based fact extraction
-    system_*    — service-wide stats and maintenance
+    context_*   — recent conversation context
+    system_*    — service-wide stats
     bots_*      — inter-bot messaging
     tasks_*, steps_*, projects_*, activity_*  — agent task system
 
@@ -106,140 +104,13 @@ def _parse_timestamp(value: str | float | int | None) -> float | None:
 
 
 # ---------------------------------------------------------------------------
-# Memory Tools
+# History Tools
 # ---------------------------------------------------------------------------
 
 
 def _memory_caller_authority(bot_id: str, user_id: str | None = None) -> MemoryAuthority:
     user = history_caller_user(bot_id, user_id, operator=True)
     return MemoryAuthority(user_id=user, operator=user is None)
-
-
-@mcp.tool(name="memory_store")
-async def store_memory(
-    content: str,
-    tags: list[str] | None = None,
-    importance: float = 0.5,
-    bot_id: str = "default",
-    source_message_ids: list[str] | None = None,
-) -> dict:
-    """Store a new memory/fact in the knowledge base.
-
-    Args:
-        content: The memory content to store.
-        tags: Categorization tags (identity, preference, etc.).
-        importance: Importance score 0.0-1.0.
-        bot_id: Bot namespace for isolation.
-        source_message_ids: Message IDs this memory was derived from.
-
-    Returns:
-        Stored memory dict with generated id.
-    """
-    logger.debug("MCP tool invoked: tools/store_memory bot_id=%s", bot_id)
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    memory = await storage.store_memory(
-        content=content,
-        bot_id=bot_id,
-        tags=tags,
-        importance=importance,
-        source_message_ids=source_message_ids,
-        authority=authority,
-    )
-    return memory.to_dict()
-
-
-@mcp.tool(name="memory_search")
-async def search_memories(
-    query: str,
-    bot_id: str = "default",
-    n_results: int = 10,
-    min_relevance: float = 0.0,
-    tags: list[str] | None = None,
-) -> list[dict]:
-    """Search memories using semantic similarity.
-
-    Args:
-        query: Natural language search query.
-        bot_id: Bot namespace for isolation.
-        n_results: Maximum results to return.
-        min_relevance: Minimum similarity threshold 0-1.
-        tags: Optional tag filter.
-
-    Returns:
-        List of memory dicts with relevance scores.
-    """
-    logger.debug("MCP tool invoked: tools/search_memories bot_id=%s", bot_id)
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    memories = await storage.search_memories(
-        query=query,
-        bot_id=bot_id,
-        n_results=n_results,
-        min_relevance=min_relevance,
-        tags=tags,
-        authority=authority,
-    )
-    return [m.to_dict() for m in memories]
-
-
-@mcp.tool(name="memory_list_sources")
-async def list_memory_sources() -> list[dict]:
-    """List available memory sources (bot namespaces that have stored memories).
-
-    Use this to discover which bots have memories you can search with
-    ``search_memory_source``.
-
-    Returns:
-        List of dicts with 'source' (bot_id) and 'memory_count'.
-    """
-    logger.debug("MCP tool invoked: tools/list_memory_sources")
-    storage = _get_storage()
-    return await storage.list_memory_sources()
-
-
-@mcp.tool(name="memory_search_source")
-async def search_memory_source(
-    source: str,
-    query: str,
-    n_results: int = 10,
-    min_relevance: float = 0.0,
-    tags: list[str] | None = None,
-) -> list[dict]:
-    """Search another bot's memories by source (read-only cross-bot search).
-
-    This lets any bot look into a specific bot's memory store without
-    modifying it.  Use ``list_memory_sources`` first to discover available
-    sources.
-
-    Args:
-        source: The bot_id whose memories to search (e.g. "helper").
-        query: Natural language search query.
-        n_results: Maximum results to return.
-        min_relevance: Minimum similarity threshold 0-1.
-        tags: Optional tag filter.
-
-    Returns:
-        List of memory dicts with relevance scores.  Each dict also
-        includes a 'source' key indicating which bot the memory belongs to.
-    """
-    logger.debug("MCP tool invoked: tools/search_memory_source source=%s", source)
-    authority = _memory_caller_authority(source)
-    storage = _get_storage()
-    memories = await storage.search_memories(
-        query=query,
-        bot_id=source,
-        n_results=n_results,
-        min_relevance=min_relevance,
-        tags=tags,
-        authority=authority,
-    )
-    results = []
-    for m in memories:
-        d = m.to_dict()
-        d["source"] = source
-        results.append(d)
-    return results
 
 
 @mcp.tool(name="messages_search_all")
@@ -290,61 +161,19 @@ async def search_all_messages(
     ))
 
 
-@mcp.tool(name="memory_search_all")
-async def search_all_memories(
-    query: str,
-    n_results: int = 10,
-    min_relevance: float = 0.0,
-    since: float | None = None,
-    until: float | None = None,
-    bot_id: str | None = None,
-) -> list[dict]:
-    """Semantic search across ALL bots' memory stores at once.
-
-    Use this when you need to find remembered facts without knowing which
-    bot stored the memory.
-
-    Args:
-        query: Natural language search query.
-        n_results: Maximum total results across all bots.
-        min_relevance: Minimum similarity threshold 0-1.
-        since: Only include memories created at or after this Unix timestamp.
-        until: Only include memories created at or before this Unix timestamp.
-        bot_id: Restrict search to a single bot's memory store (e.g. "helper").
-                Omit to search all bots.
-
-    Returns:
-        List of memory dicts with 'source' (bot_id) and relevance scores.
-    """
-    logger.debug("MCP tool invoked: tools/search_all_memories")
-    storage = _get_storage()
-    return await storage.search_all_memories(
-        query=query,
-        n_results=n_results,
-        min_relevance=min_relevance,
-        since=since,
-        until=until,
-        bot_id=bot_id,
-    )
-
-
 @mcp.tool(name="context_get_recent")
 async def get_recent_context(
     bot_id: str = "default",
     n_messages: int = 10,
-    n_memories: int = 5,
-    query: str | None = None,
 ) -> dict:
-    """Get recent conversation context (messages + relevant memories).
+    """Get recent conversation context.
 
     Args:
         bot_id: Bot namespace.
-        user_id: User for profile context.
-        max_messages: Maximum messages to return.
-        max_age_seconds: Time window.
+        n_messages: Maximum messages to return (last hour).
 
     Returns:
-        Dict with keys: messages, memories.
+        Dict with key: messages.
     """
     logger.debug("MCP tool invoked: tools/get_recent_context bot_id=%s", bot_id)
     authority = _memory_caller_authority(bot_id)
@@ -355,23 +184,7 @@ async def get_recent_context(
         max_age_seconds=3600,
         authority=authority,
     )
-
-    memories: list[dict] = []
-    if n_memories > 0:
-        search_query = query
-        if not search_query and messages:
-            search_query = messages[-1].content
-        if search_query:
-            mems = await storage.search_memories(
-                query=search_query,
-                bot_id=bot_id,
-                n_results=n_memories,
-                min_relevance=0.0,
-                authority=authority,
-            )
-            memories = [m.to_dict() for m in mems]
-
-    return {"messages": [m.to_dict() for m in messages], "memories": memories}
+    return {"messages": [m.to_dict() for m in messages]}
 
 
 @mcp.tool(name="messages_add")
@@ -433,168 +246,13 @@ async def add_message(
     return message.to_dict()
 
 
-@mcp.tool(name="facts_extract")
-async def extract_facts(
-    messages: list[dict],
-    bot_id: str,  # Required - must be passed explicitly
-    user_id: str,  # Required - must be passed explicitly
-    store: bool = True,
-    use_llm: bool = True,
-) -> list[dict]:
-    """Extract facts from messages. Human turns need role/content/unique id;
-    missing or duplicate IDs raise ValueError. bot_id and user_id are required.
-    store=True persists; use_llm=False uses heuristics.
-    """
-    if not bot_id:
-        raise ValueError("bot_id is required for extract_facts")
-    if not user_id:
-        raise ValueError("user_id is required for extract_facts")
-    from llm_bawt.memory.extraction.service import MemoryExtractionService
-    from llm_bawt.mcp_server.extraction import extract_facts_from_messages
-
-    MemoryExtractionService.require_source_ids(messages)
-    authority = _memory_caller_authority(bot_id, user_id)
-    facts = await extract_facts_from_messages(
-        messages=messages,
-        use_llm=use_llm,
-        user_id=user_id,
-        bot_id=bot_id,
-    )
-    
-    if not facts:
-        return []
-    
-    logger.debug(f"Extracted {len(facts)} facts from {len(messages)} messages")
-    
-    # Store facts as memories if requested
-    if store:
-        storage = _get_storage()
-        stored_facts = []
-        for fact in facts:
-            memory = await storage.store_extracted_memory(
-                content=fact["content"],
-                bot_id=bot_id,
-                tags=fact.get("tags", ["misc"]),
-                importance=fact.get("importance", 0.5),
-                source_message_ids=fact.get("source_message_ids", []),
-                authority=authority,
-            )
-            stored_facts.append(memory.to_dict())
-        return stored_facts
-    
-    return facts
-
-
-@mcp.tool(name="memory_update")
-async def update_memory(
-    memory_id: str,
-    bot_id: str = "default",
-    content: str | None = None,
-    tags: list[str] | None = None,
-    importance: float | None = None,
-    source_message_ids: list[str] | None = None,
-) -> dict | None:
-    """Patch a memory; omitted fields remain unchanged. Unknown memory_id returns None.
-
-    Args:
-        source_message_ids: Replacement human-message IDs; None retains prior sources.
-    """
-    logger.debug("MCP tool invoked: tools/update_memory bot_id=%s memory_id=%s", bot_id, memory_id)
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    memory = await storage.update_memory(
-        memory_id=memory_id,
-        bot_id=bot_id,
-        content=content,
-        tags=tags,
-        importance=importance,
-        source_message_ids=source_message_ids,
-        authority=authority,
-    )
-    return memory.to_dict() if memory else None
-
-
-@mcp.tool(name="memory_delete")
-async def delete_memory(
-    memory_id: str,
-    bot_id: str = "default",
-    user_id: str | None = None,
-) -> bool:
-    """Delete a memory.
-
-    Args:
-        memory_id: ID of memory to delete.
-        bot_id: Bot namespace.
-
-    Returns:
-        True if deleted successfully.
-    """
-    logger.debug("MCP tool invoked: tools/delete_memory bot_id=%s memory_id=%s", bot_id, memory_id)
-    storage = _get_storage()
-    user_id = history_caller_user(bot_id, user_id, operator=True)
-    result = await storage.delete_memory(
-        memory_id=memory_id,
-        bot_id=bot_id,
-        user_id=user_id,
-    )
-    return result
-
-
-@mcp.tool(name="memory_clear")
-async def clear_memories(bot_id: str = "default") -> bool:
-    """Delete all distilled memories for a bot."""
-    logger.debug("MCP tool invoked: tools/clear_memories bot_id=%s", bot_id)
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    return await storage.clear_memories(bot_id=bot_id, authority=authority)
-
-
-@mcp.tool(name="memory_supersede")
-async def supersede_memory(
-    old_memory_id: str,
-    new_memory_id: str,
-    bot_id: str = "default",
-) -> bool:
-    """Superseding is not implemented by the current memory backend."""
-    _memory_caller_authority(bot_id)
-    return False
-
-
-@mcp.tool(name="memory_list_recent")
-async def list_recent(
-    bot_id: str = "default",
-    n: int = 50,
-) -> list[dict]:
-    """List recent memories (backend-native shape)."""
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    return await storage.list_recent_memories(bot_id=bot_id, n=n, authority=authority)
-
-
 @mcp.tool(name="system_stats")
 async def stats(bot_id: str = "default") -> dict:
-    """Get memory/message stats."""
+    """Get message stats."""
     logger.debug("MCP tool invoked: tools/stats bot_id=%s", bot_id)
     authority = _memory_caller_authority(bot_id)
     storage = _get_storage()
     return await storage.stats(bot_id=bot_id, authority=authority)
-
-
-@mcp.tool(name="memory_list_high_importance")
-async def list_memories(
-    bot_id: str = "default",
-    limit: int = 20,
-    min_importance: float = 0.0,
-) -> list[dict]:
-    """List memories ordered by importance."""
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    return await storage.get_high_importance_memories(
-        bot_id=bot_id,
-        n_results=limit,
-        min_importance=min_importance,
-        authority=authority,
-    )
 
 
 def _forget_owner(bot_id: str) -> str:
@@ -653,7 +311,7 @@ async def forget_messages(
     bot_id: str = "default", count: int | None = None, minutes: int | None = None,
     session_id: str | None = None,
 ) -> dict:
-    """Ignore your newest messages and delete memories sourced from exactly those."""
+    """Ignore your newest messages (soft delete; restorable)."""
     owner = _forget_owner(bot_id)
     storage = _get_storage()
     return await storage.forget_owned_messages(
@@ -719,86 +377,6 @@ async def mark_messages_recalled(bot_id: str = "default", message_ids: list[str]
     """Mark messages as recalled from summary expansion."""
     storage = _get_storage()
     return await storage.mark_messages_recalled(bot_id=bot_id, message_ids=message_ids)
-
-
-@mcp.tool(name="memory_delete_by_source_messages")
-async def delete_memories_by_source_message_ids(bot_id: str = "default", message_ids: list[str] | None = None) -> int:
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    return await storage.delete_memories_by_source_message_ids(
-        bot_id=bot_id, message_ids=message_ids, authority=authority)
-
-
-@mcp.tool(name="memory_regenerate_embeddings")
-async def regenerate_embeddings(bot_id: str = "default", batch_size: int = 50) -> dict:
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    return await storage.regenerate_embeddings(bot_id=bot_id, batch_size=batch_size,
-                                             authority=authority)
-
-
-@mcp.tool(name="memory_consolidate")
-async def consolidate_memories(
-    bot_id: str = "default",
-    dry_run: bool = True,
-    similarity_threshold: float | None = None,
-) -> dict:
-    authority = _memory_caller_authority(bot_id)
-    storage = _get_storage()
-    return await storage.consolidate_memories(
-        bot_id=bot_id,
-        dry_run=dry_run,
-        similarity_threshold=similarity_threshold,
-        authority=authority,
-    )
-
-
-@mcp.tool(name="memory_update_meaning")
-async def update_memory_meaning(
-    bot_id: str = "default",
-    memory_id: str = "",
-    intent: str | None = None,
-    stakes: str | None = None,
-    emotional_charge: float | None = None,
-    recurrence_keywords: list[str] | None = None,
-    updated_tags: list[str] | None = None,
-) -> bool:
-    authority = _memory_caller_authority(bot_id)
-    logger.debug("MCP tool invoked: tools/update_memory_meaning bot_id=%s memory_id=%s", bot_id, memory_id)
-    storage = _get_storage()
-    return await storage.update_memory_meaning(
-        bot_id=bot_id,
-        memory_id=memory_id,
-        intent=intent,
-        stakes=stakes,
-        emotional_charge=emotional_charge,
-        recurrence_keywords=recurrence_keywords,
-        updated_tags=updated_tags,
-        authority=authority,
-    )
-
-
-@mcp.tool(name="system_run_maintenance")
-async def run_maintenance(
-    bot_id: str = "default",
-    run_consolidation: bool = True,
-    run_recurrence_detection: bool = True,
-    run_decay_pruning: bool = False,
-    run_orphan_cleanup: bool = False,
-    dry_run: bool = False,
-) -> dict:
-    authority = _memory_caller_authority(bot_id)
-    logger.debug("MCP tool invoked: tools/run_maintenance bot_id=%s", bot_id)
-    storage = _get_storage()
-    return await storage.run_maintenance(
-        bot_id=bot_id,
-        run_consolidation=run_consolidation,
-        run_recurrence_detection=run_recurrence_detection,
-        run_decay_pruning=run_decay_pruning,
-        run_orphan_cleanup=run_orphan_cleanup,
-        dry_run=dry_run,
-        authority=authority,
-    )
 
 
 @mcp.tool(name="messages_get")

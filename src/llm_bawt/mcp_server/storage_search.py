@@ -14,7 +14,6 @@ from typing import Any
 
 from llm_bawt.bot_access import BotAccess, BotAccessError, BotPolicyResolver
 from llm_bawt.bot_access.context import current_bot_access
-from llm_bawt.bot_access.provenance import MemoryProvenance, ScopedMessageAuthority
 from llm_bawt.message_authorship import AuthorReference
 
 # Preserve the original logging namespace for existing filters and diagnostics.
@@ -67,36 +66,6 @@ class StorageSearchMixin:
         except Exception:
             raise BotAccessError("source_unavailable") from None
         return await BotPolicyResolver(engine).resolve(None)
-
-    async def list_memory_sources(self) -> list[dict[str, Any]]:
-        """List the memory sources in scope with their memory counts.
-
-        One GROUP BY over the partitioned ``memories`` parent (TASK-571) for
-        the bots in scope. Bots with no memories appear with
-        ``memory_count`` 0.
-        """
-        from sqlalchemy import text
-
-        from llm_bawt.memory.postgresql import MEMORIES_PARENT
-
-        scope = (await self._aggregate_access()).aggregate_scope()
-        if not scope.partitions:
-            return []
-
-        try:
-            with self._require_engine().connect() as conn:
-                rows = conn.execute(text(
-                    f"SELECT bot_id, COUNT(*) FROM {MEMORIES_PARENT} "
-                    "WHERE bot_id = ANY(CAST(:partitions AS text[])) GROUP BY bot_id"
-                ), {"partitions": [p.partition for p in scope.partitions]}).fetchall()
-        except Exception as e:
-            logger.error("Failed to list memory sources: %s", e)
-            raise BotAccessError("source_unavailable") from None
-        counts = {partition: int(n) for partition, n in rows}
-        return [
-            {"source": p.bot_id, "memory_count": counts.get(p.partition, 0)}
-            for p in scope.partitions
-        ]
 
     async def search_all_messages(
         self,
@@ -236,101 +205,3 @@ class StorageSearchMixin:
             {**row, "author": _with_row_status(presentation[(ref.entity_type, ref.entity_id)], ref)}
             for row, ref in zip(rows, references, strict=True)
         ]
-
-    async def search_all_memories(
-        self,
-        query: str,
-        n_results: int = 10,
-        min_relevance: float = 0.0,
-        since: float | None = None,
-        until: float | None = None,
-        bot_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Semantic search across ALL bots' memory stores.
-
-        Generates one embedding, runs the existing per-bot search (with
-        temporal decay, access boost, diversity sampling), then merges and
-        ranks across all sources.
-
-        * ``since`` / ``until`` — Unix seconds.  Bound ``created_at`` in the
-          backend query, before its limit, and again on the merged rows.
-          Either can be omitted.
-        * ``bot_id`` — restrict to a single bot's memory store.
-        """
-        from llm_bawt.memory.embeddings import generate_embedding
-
-        scope = (await self._aggregate_access()).aggregate_scope(
-            bot_id or None, require_user=True,
-        )
-        try:
-            query_embedding = generate_embedding(
-                query, self.config.MEMORY_EMBEDDING_MODEL, verbose=self.config.VERBOSE,
-            )
-        except Exception:
-            raise BotAccessError("source_unavailable") from None
-        if not query_embedding:
-            raise BotAccessError("source_unavailable")
-
-        all_results: list[dict[str, Any]] = []
-        for partition in scope.partitions:
-            bot_id = partition.bot_id
-            try:
-                backend = self._get_backend(bot_id)
-                results = backend.search_memories_by_embedding(
-                    embedding=query_embedding,
-                    n_results=n_results,
-                    min_importance=0.0,
-                    eligibility=MemoryProvenance(
-                        ScopedMessageAuthority.for_partition(scope, bot_id)
-                    ),
-                    # TASK-2238: bound the window before the backend's limit.
-                    **({"created_since": since} if since is not None else {}),
-                    **({"created_until": until} if until is not None else {}),
-                )
-                for r in results:
-                    relevance = r.get("similarity") or r.get("relevance", 0.0)
-                    if relevance < min_relevance:
-                        continue
-                    r["source"] = bot_id
-                    r["relevance"] = relevance
-                    all_results.append(r)
-            except BotAccessError:
-                raise
-            except Exception as e:
-                logger.error("search_all_memories failed on %s: %s", bot_id, e)
-                raise BotAccessError("source_unavailable") from None
-
-        # Time-range post-filter on created_at (ISO string or Unix float).
-        if since is not None or until is not None:
-            def _to_epoch(val: Any) -> float | None:
-                if val is None:
-                    return None
-                if isinstance(val, (int, float)):
-                    return float(val)
-                try:
-                    from datetime import datetime, timezone
-                    return datetime.fromisoformat(str(val)).replace(
-                        tzinfo=timezone.utc,
-                    ).timestamp()
-                except Exception:
-                    return None
-
-            filtered: list[dict[str, Any]] = []
-            for r in all_results:
-                ts = _to_epoch(r.get("created_at"))
-                if ts is None:
-                    filtered.append(r)  # keep if no timestamp
-                    continue
-                if since is not None and ts < since:
-                    continue
-                if until is not None and ts > until:
-                    continue
-                filtered.append(r)
-            all_results = filtered
-
-        # Sort by effective_score (from the backend's scoring) then relevance
-        all_results.sort(
-            key=lambda r: r.get("effective_score", r.get("relevance", 0.0)),
-            reverse=True,
-        )
-        return all_results[:n_results]

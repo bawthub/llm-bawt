@@ -19,7 +19,7 @@ _GLOBAL = {
     "ops_gate_environment:llm-bawt:abc": {"schema": 1, "evidence_json": "{}"},
     "nav_favorites": ["/tasks"],
     "home_audio": {"targets": []},
-    "memory_n_results": 7,          # RuntimeTunables field
+    "top_p": 0.7,                   # RuntimeTunables field
     "max_output_tokens": 4096,      # typed per-bot registry key
     "history_scope": "inline+summaries",
 }
@@ -62,7 +62,7 @@ def test_effective_settings_drop_connection_records_and_global_app_config(servic
     result = settings._effective_bot_settings(service, "probe")
 
     _assert_safe(result)
-    assert result["memory_n_results"] == 7
+    assert result["top_p"] == 0.7
     assert result["history_scope"] == "inline+summaries"
     assert result["max_output_tokens"] == 2048
     assert result["custom_bot_key"] == "kept"
@@ -82,7 +82,7 @@ def test_get_profile_route_returns_filtered_settings(service, monkeypatch):
     settings.get_bot_profile("probe")
 
     _assert_safe(captured["settings"])
-    assert captured["settings"]["memory_n_results"] == 7
+    assert captured["settings"]["top_p"] == 0.7
 
 
 def test_profile_write_response_returns_filtered_settings(service, monkeypatch):

@@ -563,8 +563,7 @@ class RecallService:
             "coverage": coverage,
             # Static and short: it is paid in every packet's output budget.
             "scope": ("Searchable bots' history and the caller's own, for the trusted user; "
-                      + ("caller memories; " if "memories" in request.sources else "")
-                      + "shared tasks; tool metadata and clone facts, never commands."),
+                      "shared tasks; tool metadata and clone facts, never commands."),
             "bounded": True,
             "truncated": clipped or answers.shortened > 0 or answers.omitted > 0,
             "handle": None,

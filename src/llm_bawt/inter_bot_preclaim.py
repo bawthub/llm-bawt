@@ -187,7 +187,6 @@ def load_claim_head(conn, target: str, config):
                      and payload.get("bot_id") == occurrence.snapshot_json["bot_id"]
                      and payload.get("messages") == [{"role": "user", "content": occurrence.snapshot_json["prompt"]}]
                      and payload.get("augment_memory") == occurrence.snapshot_json["augment_memory"]
-                     and payload.get("extract_memory") == occurrence.snapshot_json["extract_memory"]
                      and payload.get("prefer_steer") is False
                      and head.get("session_policy", "continue") == "continue")
         now = datetime.now(timezone.utc)

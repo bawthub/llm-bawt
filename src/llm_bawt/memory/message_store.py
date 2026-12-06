@@ -1,7 +1,7 @@
 """Canonical PostgreSQL message table definitions and row persistence.
 
 Extracted from :mod:`llm_bawt.memory.postgresql` for TASK-717.  The wider
-memory backend still owns sessions, memories, summarization, and search; this
+memory backend still owns sessions, summarization, and search; this
 module owns only the two message tables and the permanent-row upsert contract.
 """
 
@@ -25,11 +25,8 @@ from sqlalchemy import (
     Text,
     and_,
     case,
-    cast,
     column,
-    func,
     literal,
-    or_,
     select,
     text,
 )
@@ -56,7 +53,6 @@ MESSAGE_STATE_COLUMNS: tuple[str, ...] = (
     "content",
     "timestamp",
     "session_id",
-    "processed",
     "summarized",
     "summary_metadata",
     "recalled_history",
@@ -110,7 +106,6 @@ def ensure_message_parent_tables(conn) -> None:
             content TEXT NOT NULL,
             timestamp DOUBLE PRECISION NOT NULL,
             session_id VARCHAR(36),
-            processed BOOLEAN DEFAULT FALSE,
             summarized BOOLEAN DEFAULT FALSE,
             summary_metadata JSONB,
             recalled_history BOOLEAN DEFAULT FALSE,
@@ -132,7 +127,6 @@ def ensure_message_parent_tables(conn) -> None:
             content TEXT NOT NULL,
             timestamp DOUBLE PRECISION NOT NULL,
             session_id VARCHAR(36),
-            processed BOOLEAN DEFAULT FALSE,
             summarized BOOLEAN DEFAULT FALSE,
             summary_metadata JSONB,
             recalled_history BOOLEAN DEFAULT FALSE,
@@ -175,7 +169,6 @@ def message_parent_indexes() -> list[str]:
     return [
         f"CREATE INDEX IF NOT EXISTS idx_{MESSAGES_PARENT}_timestamp ON {MESSAGES_PARENT}(timestamp)",
         f"CREATE INDEX IF NOT EXISTS idx_{MESSAGES_PARENT}_session_ts ON {MESSAGES_PARENT}(session_id, timestamp DESC)",
-        f"CREATE INDEX IF NOT EXISTS idx_{MESSAGES_PARENT}_processed ON {MESSAGES_PARENT}(processed)",
         f"CREATE INDEX IF NOT EXISTS {MESSAGES_PARENT}_content_trgm_idx ON {MESSAGES_PARENT} USING gin (content gin_trgm_ops)",
         # FTS uses the stored content_tsv index (memory.message_tsv).
     ]
@@ -198,7 +191,6 @@ def get_message_table(
         Column("content", Text, nullable=False),
         Column("timestamp", Float, nullable=False),
         Column("session_id", String(36), nullable=True),
-        Column("processed", Boolean, default=False),
         Column("summarized", Boolean, default=False),
         Column("recalled_history", Boolean, default=False),
         Column("summary_metadata", JSON, nullable=True),
@@ -238,7 +230,6 @@ def get_forgotten_message_table(
         Column("content", Text, nullable=False),
         Column("timestamp", Float, nullable=False),
         Column("session_id", String(36), nullable=True),
-        Column("processed", Boolean, default=False),
         Column("summarized", Boolean, default=False),
         Column("recalled_history", Boolean, default=False),
         Column("summary_metadata", JSON, nullable=True),
@@ -349,7 +340,7 @@ class MessageRowStore:
             author_entity_id=author.entity_id if author else None,
         )
         statement = insert(self.table).values(
-            **frozen, processed=False, created_at=datetime.now(timezone.utc),
+            **frozen, created_at=datetime.now(timezone.utc),
         ).on_conflict_do_nothing(index_elements=conflict)
         from contextlib import nullcontext
 
@@ -372,7 +363,6 @@ class MessageRowStore:
         attachments: list[dict] | None = None,
         reasoning: str | None = None,
         author: AuthorReference | None = None,
-        extract_memory: bool = True,
         _native_selected_owner: _NativeSelectedOwnerConstraint | None = None,
     ) -> None:
         """Insert or refresh mutable fields atomically, without a separate SELECT.
@@ -422,16 +412,12 @@ class MessageRowStore:
             values["reasoning"] = reasoning
         if author is not None:
             values.update(author_entity_type=author.entity_type, author_entity_id=author.entity_id)
-        if not extract_memory:
-            values.update(processed=True, summary_metadata=self._exclusion_metadata(dialect))
         incoming = dict(
             id=message_id, role=role, content=content, timestamp=timestamp,
             session_id=session_id, attachments=attachments if attachments is not None else [],
             reasoning=reasoning,
             author_entity_type=(author.entity_type if author else None),
             author_entity_id=(author.entity_id if author else None),
-            processed=not extract_memory,
-            **({"summary_metadata": {"extract_memory": False}} if not extract_memory else {}),
             created_at=datetime.now(timezone.utc),
         )
         statement = insert(self.table)
@@ -458,21 +444,13 @@ class MessageRowStore:
         with Session(self.engine) as session:
             try:
                 if _native_selected_owner is not None:
-                    # RETURNING belongs to this ONE DML statement. Check row
-                    # absence BEFORE metadata: JSON null is not a missing row.
+                    # RETURNING belongs to this ONE DML statement: no row
+                    # means the owner predicate refused the write.
                     row = session.execute(
-                        statement.returning(self.table.c.summary_metadata)
+                        statement.returning(self.table.c.id)
                     ).first()
                     if row is None:
                         raise NativeSelectedOwnerDenied()
-                    if not extract_memory and not isinstance(row[0], dict):
-                        raise TypeError("stored summary metadata must be a mapping")
-                elif not extract_memory:
-                    metadata = session.execute(
-                        statement.returning(self.table.c.summary_metadata)
-                    ).scalar_one()
-                    if not isinstance(metadata, dict):
-                        raise TypeError("stored summary metadata must be a mapping")
                 else:
                     session.execute(statement)
                 session.commit()
@@ -481,42 +459,3 @@ class MessageRowStore:
                 session.rollback()
                 logger.exception("Failed to add message %s", message_id)
                 raise
-
-    def _exclusion_metadata(self, dialect: str):
-        """Shallow-merge exclusion, preserving the old `metadata or {}` contract.
-
-        Truthy non-objects are returned unchanged for validation/rollback above;
-        never silently repair malformed stored metadata into an eligible object.
-        """
-        metadata = self.table.c.summary_metadata
-        flag = {"extract_memory": False}
-        if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import JSONB
-
-            stored = cast(metadata, JSONB)
-            object_ = func.jsonb_typeof(stored) == "object"
-            falsy = or_(
-                metadata.is_(None),
-                func.jsonb_typeof(stored) == "null",
-                stored.in_([literal(v, type_=JSONB) for v in (False, 0, "", [])]),
-            )
-            return case(
-                (object_, stored.op("||")(literal(flag, type_=JSONB))),
-                (falsy, literal(flag, type_=JSONB)),
-                else_=stored,
-            )
-        kind = func.json_type(metadata)
-        value = func.json_extract(metadata, "$")
-        falsy = or_(
-            metadata.is_(None),
-            kind.in_(["null", "false"]),
-            and_(kind.in_(["integer", "real"]), value == 0),
-            and_(kind == "text", value == ""),
-            and_(kind == "array", func.json_array_length(metadata) == 0),
-        )
-        encoded_flag = literal(flag, type_=JSON)
-        return case(
-            (kind == "object", func.json_patch(metadata, encoded_flag)),
-            (falsy, encoded_flag),
-            else_=metadata,
-        )

@@ -142,10 +142,9 @@ async def test_each_named_bot_needs_its_own_words():
 
 @pytest.mark.asyncio
 async def test_scope_label_matches_the_caller_and_sources():
-    """TASK-2654: no "Public" label for private callers; memories only when searched."""
+    """TASK-2654: no "Public" label for private callers."""
     result = await RecallService([Source()], Model()).recall(request(), SCOPE)
     assert "Public" not in result["scope"] and "the caller's own" in result["scope"]
-    assert "memories" not in result["scope"]
 
 
 @pytest.mark.asyncio
@@ -203,7 +202,7 @@ async def test_source_budgets_fail_closed(rows):
 @pytest.mark.asyncio
 async def test_input_and_output_budgets_apply_to_complete_packets():
     sources = []
-    for kind in ("messages", "memories", "tasks", "tool_evidence"):
+    for kind in ("messages", "tasks", "tool_evidence"):
         source = Source([Evidence(kind, str(i), "reviewer", "operator", "Evidence " * 250) for i in range(6)])
         source.source = kind
         sources.append(source)
@@ -219,7 +218,7 @@ async def test_input_and_output_budgets_apply_to_complete_packets():
 @pytest.mark.parametrize("kwargs", [
     {"query": " "}, {"query": "x" * 1001}, {"output_tokens": 399}, {"output_tokens": 1601},
     {"bot_id": "peer"}, {"sources": []}, {"sources": ["messages", "messages"]},
-    {"task_ids": ["../private"]}, {"task_ids": ["TASK-42"], "sources": ["messages", "memories"]},
+    {"task_ids": ["../private"]}, {"task_ids": ["TASK-42"], "sources": ["messages", "tool_evidence"]},
     {"output_tokens": True}, {"sources": ["tool_bodies"]},
 ])
 def test_request_validation(kwargs):
@@ -269,7 +268,7 @@ async def test_followup_refreshes_and_carries_intent_not_source_text():
     assert second["findings"][0]["quote"] == "Deployment has not happened."
     assert source.calls[-1][0] == "relay background\ndeployed?"
     assert "cool glass" not in repr(store._entries)
-    mismatched = await service.recall(RecallRequest(query="again", sources=("memories",), handle=first["handle"]), SCOPE)
+    mismatched = await service.recall(RecallRequest(query="again", sources=("tool_evidence",), handle=first["handle"]), SCOPE)
     assert mismatched["error_code"] == "handle_scope_mismatch"
 
 
@@ -316,26 +315,26 @@ async def test_worker_keeps_slot_until_cancelled_call_actually_finishes():
 @pytest.mark.asyncio
 async def test_partial_source_failure_preserves_healthy_grounded_evidence(caplog):
     failing = Source(error=RecallError("source_unavailable"))
-    failing.source = "memories"
-    result = await RecallService([Source(), failing], Model()).recall(RecallRequest(query="relay", sources=("messages", "memories")), SCOPE)
+    failing.source = "tool_evidence"
+    result = await RecallService([Source(), failing], Model()).recall(RecallRequest(query="relay", sources=("messages", "tool_evidence")), SCOPE)
     assert result["status"] == "ok" and result["findings"][0]["id"] == "m1"
     assert result["coverage"]["messages"]["status"] == "ok"
-    assert result["coverage"]["memories"]["status"] == "unavailable"
+    assert result["coverage"]["tool_evidence"]["status"] == "unavailable"
     assert "incomplete" in result["uncertainty"]
-    assert "source=memories" in caplog.text and "RecallError" in caplog.text
+    assert "source=tool_evidence" in caplog.text and "RecallError" in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_failed_source_and_empty_healthy_source_never_claim_no_match():
     failing = Source(error=RuntimeError("PRIVATE DB EXCEPTION"))
-    failing.source = "memories"
-    result = await RecallService([Source([]), failing], Model()).recall(RecallRequest(query="relay", sources=("messages", "memories")), SCOPE)
+    failing.source = "tool_evidence"
+    result = await RecallService([Source([]), failing], Model()).recall(RecallRequest(query="relay", sources=("messages", "tool_evidence")), SCOPE)
     assert result["status"] == "insufficient_evidence" and not result["findings"]
-    assert result["coverage"]["memories"]["status"] == "unavailable"
+    assert result["coverage"]["tool_evidence"]["status"] == "unavailable"
     assert "PRIVATE DB EXCEPTION" not in compact_json(result)
     all_failed = await RecallService([failing], Model()).recall(
-        RecallRequest(query="relay", sources=("memories",)), SCOPE)
-    assert all_failed["status"] == "error" and all_failed["coverage"]["memories"]["status"] == "unavailable"
+        RecallRequest(query="relay", sources=("tool_evidence",)), SCOPE)
+    assert all_failed["status"] == "error" and all_failed["coverage"]["tool_evidence"]["status"] == "unavailable"
 
 
 REVOKED_ANSWER = "Approved. " + (("A" * 205 + ". ") * 11) + "That approval was revoked at the end."
@@ -424,7 +423,7 @@ def _lone_quote_packet(quote: str):
     answers = AnswerSet(False, 0)
     answers.add(GroundedAnswer([{"source": "messages", "id": "m1", "quote": quote, "start_char": 120,
                                  "provenance": {"source_bot": "reviewer", "session_id": "s-1"}}]))
-    coverage = {source: {"status": "ok", "records": 4} for source in ("messages", "memories", "tasks")}
+    coverage = {source: {"status": "ok", "records": 4} for source in ("messages", "tool_evidence", "tasks")}
     packet = {"status": "ok", "findings": answers.findings(), "uncertainty": answers.uncertainty(),
               "coverage": coverage, "truncated": False, "handle": "h", "metrics": {"parent_tokens": 0}}
     return packet, answers
@@ -511,7 +510,6 @@ async def test_minimum_output_budget_keeps_a_found_answer_with_every_source_repo
                      Evidence("messages", later, "reviewer", "operator", prose, start_char=2048,
                               at="2026-10-20T14:09:52Z", speaker="bot:peer", follows=hit, source_bot="peer",
                               session_id="6e3c3af4-a2d5-57a2-b73f-bbcb2d0be7c0")],
-        "memories": [Evidence("memories", "mem-1", "reviewer", "operator", prose)],
         "tasks": [Evidence("tasks", "TASK-1210", "reviewer", "operator", prose, source_bot="peer")],
         "task_details": [Evidence("task_details", "TASK-1210#review:cmvqp5r2x00nh0ms39hkj5aan", "reviewer",
                                   "operator", prose, source_bot="peer", review_ref="cmvqp5r2x00nh0ms39hkj5aan")],
@@ -553,8 +551,8 @@ def test_fit_reports_insufficient_only_when_no_single_quote_fits():
 @pytest.mark.parametrize("code", ["unauthorized", "policy_unavailable", "task_provenance_incomplete"])
 async def test_authority_and_provenance_denials_remain_fatal_with_healthy_source(code):
     denied = Source(error=RecallError(code))
-    denied.source = "memories"
-    result = await RecallService([Source(), denied], Model()).recall(RecallRequest(query="relay", sources=("messages", "memories")), SCOPE)
+    denied.source = "tool_evidence"
+    result = await RecallService([Source(), denied], Model()).recall(RecallRequest(query="relay", sources=("messages", "tool_evidence")), SCOPE)
     assert result["error_code"] == code and result["findings"] == []
 
 
@@ -688,11 +686,11 @@ async def test_follow_ons_never_displace_hits_and_evidence_is_oldest_first():
         follow_on("correction", "stale", "2026-10-21T10:33:52Z", "No summaries"),
         follow_on("fixed", "stale", "2026-10-21T10:34:05Z", "Messages only"),
     ])
-    memories = Source([Evidence("memories", "fact", "reviewer", "operator", "older fact", at="2026-09-01T00:00:00Z")])
-    memories.source = "memories"
+    memories = Source([Evidence("tool_evidence", "fact", "reviewer", "operator", "older fact", at="2026-09-01T00:00:00Z")])
+    memories.source = "tool_evidence"
     model = Model()
     result = await RecallService([messages, memories], model).recall(
-        RecallRequest(query="relay background", sources=("messages", "memories")), SCOPE)
+        RecallRequest(query="relay background", sources=("messages", "tool_evidence")), SCOPE)
     assert result["status"] == "ok"
     assert [row.id for row in model.calls[0][1]] == ["fact", "stale", "correction", "fixed"]
     assert result["coverage"]["messages"]["records"] == 3
@@ -705,11 +703,11 @@ async def test_follow_ons_fill_only_the_remaining_global_budget():
         *[Evidence("messages", f"h{i}", "reviewer", "operator", big) for i in range(6)],
         *[follow_on(f"f{i}", f"h{i}", None, big) for i in range(6)],
     ])
-    memories = Source([Evidence("memories", f"m{i}", "reviewer", "operator", big) for i in range(6)])
-    memories.source = "memories"
+    memories = Source([Evidence("tool_evidence", f"m{i}", "reviewer", "operator", big) for i in range(6)])
+    memories.source = "tool_evidence"
     model = Model()
     result = await RecallService([messages, memories], model).recall(
-        RecallRequest(query="relay background", sources=("messages", "memories")), SCOPE)
+        RecallRequest(query="relay background", sources=("messages", "tool_evidence")), SCOPE)
     assert model.calls, result
     chosen = {row.id for row in model.calls[0][1]}
     # Direct hits from every source are admitted before any follow-on.
@@ -733,8 +731,8 @@ async def test_follow_ons_cannot_push_out_a_later_direct_hit():
     for i in range(6):
         rows += [Evidence("messages", f"h{i}", "reviewer", "operator", big),
                  follow_on(f"f{i}a", f"h{i}", None, big), follow_on(f"f{i}b", f"h{i}", None, big)]
-    memories = Source([Evidence("memories", "m0", "reviewer", "operator", big)])
-    memories.source = "memories"
+    memories = Source([Evidence("tool_evidence", "m0", "reviewer", "operator", big)])
+    memories.source = "tool_evidence"
     question = "relay background"
 
     # Counterfactual: single-pass in emitted order loses later hits.
@@ -748,7 +746,7 @@ async def test_follow_ons_cannot_push_out_a_later_direct_hit():
 
     model = Model()
     result = await RecallService([ThreadSource(rows), memories], model).recall(
-        RecallRequest(query=question, sources=("messages", "memories")), SCOPE)
+        RecallRequest(query=question, sources=("messages", "tool_evidence")), SCOPE)
     assert model.calls, result
     chosen = [row.id for row in model.calls[0][1]]
     assert {f"h{i}" for i in range(6)} | {"m0"} <= set(chosen)

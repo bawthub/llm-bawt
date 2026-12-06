@@ -139,7 +139,7 @@ def _assert_notice(ctx, source, notice, *, error_code):
     assert payload["session_id"] is None
     assert payload["user"] == ctx.origin.user_id != "worker-owner"
     assert payload["bot_id"] == ctx.sender and payload["prefer_steer"] is False
-    assert payload["extract_memory"] is False and payload["augment_memory"] is False
+    assert payload["augment_memory"] is False
     assert stored["metadata_json"]["failed_delivery_id"] == source.id
     assert stored["metadata_json"]["error_code"] == error_code
     assert stored["metadata_json"]["initiating_turn_id"] == ctx.origin.turn_id

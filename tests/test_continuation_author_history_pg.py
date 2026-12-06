@@ -8,7 +8,6 @@ and reads back as system (TOOL), while ordinary turns stay user.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -18,7 +17,7 @@ from sqlalchemy import text
 from llm_bawt.mcp_server.client import MemoryClient
 from llm_bawt.mcp_server.storage import MemoryStorage
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, partition_name
-from llm_bawt.memory.speaker_attribution import TOOL, USER, extraction_input, speaker_of
+from llm_bawt.memory.speaker_attribution import TOOL, USER, speaker_of
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.inter_bot_claims import continuation_author
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
@@ -83,15 +82,10 @@ def test_continuations_persist_and_read_back_as_system(history):
     assert tuple(_stored(history, human_id)) == ("user", USER_ID)
     assert tuple(_stored(history, forged_id)) == ("user", USER_ID)
 
-    # Selection follows session ownership, not speaker attribution: system
-    # continuations remain readable in this owner's batch but not another's.
-    assert asyncio.run(history.storage.get_unprocessed_messages(history.bot)) == []
-    assert asyncio.run(history.storage.get_unprocessed_messages(history.bot, user_id="other-owner")) == []
-    rows = asyncio.run(history.storage.get_unprocessed_messages(history.bot, user_id=USER_ID))
-    by_id = {m.id: m for m in rows}
-    assert by_id[mcp_id].author == AuthorReference("system", "approval-continuation:mcp")
-    assert by_id[harness_id].author == AuthorReference("system", "approval-continuation:harness")
-    kinds = {mid: speaker_of(by_id[mid]).kind for mid in (mcp_id, harness_id, human_id)}
+    # Read-side classification honors the stored authorship, not the role.
+    kinds = {}
+    for mid in (mcp_id, harness_id, human_id):
+        author_type, author_id = _stored(history, mid)
+        kinds[mid] = speaker_of({"role": "user", "content": "x", "author_entity_type": author_type,
+                                 "author_entity_id": author_id}).kind
     assert kinds == {mcp_id: TOOL, harness_id: TOOL, human_id: USER}
-    kept = {m.id for m in extraction_input([by_id[i] for i in (mcp_id, harness_id, human_id)])}
-    assert kept == {human_id}

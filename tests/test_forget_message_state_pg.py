@@ -54,12 +54,11 @@ def _add(backend, content, *, ts, anchor=None):
         attachments=[{"asset_id": f"a-{content}", "kind": "image", "name": "card.png"}],
         reasoning=f"thinking about {content}",
         author=AuthorReference("bot", backend.bot_id),
-        extract_memory=False,
     )
     with backend.engine.begin() as conn:
         conn.execute(text(f"""
             UPDATE {backend._messages_table_name}
-            SET processed = TRUE, summarized = TRUE, recalled_history = TRUE,
+            SET summarized = TRUE, recalled_history = TRUE,
                 summary_metadata = CAST(:meta AS jsonb),
                 interrupt_source_message_id = :anchor, interrupt_content_offset = 7
             WHERE id = :id
@@ -124,7 +123,7 @@ def test_restore_keeps_forgotten_copy_when_id_is_already_canonical(backend):
     before = _state(backend, backend._messages_table_name, mid)
     assert backend.ignore_message_by_id(mid) is True
     # The same id reappears in history before restore.
-    backend.add_message(mid, "assistant", "rewritten", time.time(), extract_memory=False)
+    backend.add_message(mid, "assistant", "rewritten", time.time())
 
     assert backend.restore_ignored_messages() == 0
     assert _state(backend, backend._forgotten_table_name, mid) == before

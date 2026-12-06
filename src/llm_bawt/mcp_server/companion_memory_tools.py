@@ -6,8 +6,7 @@ significant moments and its weekly/monthly digests.
 
 There is no bot argument: identity comes only from the signed turn capability.
 The tool answers only when that bot's ``companion_memory`` setting is on (and
-the bot keeps memory at all); the old ``memory_system_enabled`` switch, which
-hides the ``memory_*`` tools, does not apply. Muted moments never come back and
+the bot keeps memory at all). Muted moments never come back and
 forgotten ones are deleted rows. It is read-only: searching does not count as
 bringing a moment up and never touches the user's profile.
 """

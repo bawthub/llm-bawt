@@ -124,7 +124,7 @@ def request_steer(service, row, prompt: str) -> None:
                 "bot_id": row.bot_id, "user": row.user_id, "session_id": None,
                 "messages": [{"role": "user", "content": prompt}],
                 "prefer_steer": True, STEER_ONLY_KEY: True, "reply_mode": "async",
-                "extract_memory": False, "augment_memory": False, "stream": True,
+                "augment_memory": False, "stream": True,
             },
         )
     except Exception:

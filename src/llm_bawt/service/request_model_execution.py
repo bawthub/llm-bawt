@@ -57,7 +57,6 @@ def build_bound_instance(service, request, model: str, instance_type=BoundAgentL
         bot_id=request.bot_id, user_id=request.user,
         local_mode=not request.augment_memory,
     )
-    instance.history_manager.extract_memory = request.extract_memory
     return model, instance
 
 
@@ -88,7 +87,7 @@ def routed_delivery_record(service, request):
             or (isinstance(binding, dict) and request.session_id != binding.get("session_id"))
             or not request.messages or request.messages[-1].content != record.message
             or payload.get("messages") != [{"role": "user", "content": record.message}]
-            or request.augment_memory is not True or request.extract_memory is not True
+            or request.augment_memory is not True
             or payload.get("prefer_steer") is not False):
         raise ValueError("Routed delivery differs from its bound request")
     return record

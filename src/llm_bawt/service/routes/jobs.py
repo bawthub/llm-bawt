@@ -18,9 +18,7 @@ router = APIRouter()
 
 def _parameter_config(job_type):
     """Only these defaults inherit shared runtime configuration."""
-    return get_service().config if job_type in (
-        JobType.HISTORY_SUMMARIZATION, JobType.MEMORY_EXTRACTION,
-    ) else None
+    return get_service().config if job_type == JobType.HISTORY_SUMMARIZATION else None
 
 
 def _mark_jobs_changed() -> None:

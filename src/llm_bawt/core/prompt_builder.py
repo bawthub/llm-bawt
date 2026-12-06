@@ -31,7 +31,7 @@ class PromptSection:
             0: user_context (About the User)
             1: bot_traits (Bot's developed personality)
             2: base_prompt (Bot's system_prompt from bot_profiles DB)
-            3: memory_context (Retrieved memories - non-tool bots)
+            3: memory_context (companion memory)
             4: tools (Tool calling instructions - tool bots)
         metadata: Optional extra data (e.g., source, confidence)
     """
@@ -72,7 +72,7 @@ For what's active now, start with compact `tasks_board`; open a specific task wi
 `tasks_get_context` only when its details matter. For a past conversation, decision, \
 or "why", use `context_recall` first: it researches authorized history in an \
 isolated utility-model context and returns bounded cited quotes, not transcripts. \
-Default sources are messages, memories and tasks (task key fields); add \
+Default sources are messages and tasks (task key fields); add \
 `task_details` for task reviews and step outputs. Check coverage and citations: `no_match` requires \
 complete successful coverage; `insufficient_evidence` or an unavailable source is \
 not proof that nothing happened. Historical attribution is not current ownership.
@@ -84,12 +84,7 @@ recall is insufficient — use compact `messages_find`, with `bot`, `speaker`, \
 only bots you may read. Expand a card with `messages_context` or a known ID with \
 `messages_get_by_id`. Use bounded `messages_get` or `messages_search_all` only for \
 exact text, IDs, full thread context or troubleshooting, not reflexively; these \
-return bulky history. Never infer access to protected bots from a search result.
-
-CROSS-BOT MEMORY:
-For extracted facts rather than conversation evidence, use `memory_search_all`; \
-`memory_list_sources` and `memory_search_source` narrow an allowed source. \
-Memory summaries alone are not a substitute for the original conversation. \
+return bulky history. Never infer access to protected bots from a search result. \
 Weave cited findings naturally into your answer without announcing the lookup.\
 """
 

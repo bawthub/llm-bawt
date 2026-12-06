@@ -90,10 +90,10 @@ class ChatNonStreamMixin:
         Handle an OpenAI-compatible chat completion request.
 
         This is the main entry point for the API. It:
-        1. Uses llm_bawt's internal history + memory for context
-        2. Augments with bot system prompt and memory context (if enabled)
+        1. Uses llm_bawt's internal history for context
+        2. Augments with bot system prompt and companion memory context (if enabled)
         3. Runs blocking LLM calls in a thread pool
-        4. Stores messages and extracts memories for future use
+        4. Stores messages
         """
         # Claim validation reads the DB and may call the MCP server
         # synchronously: keep it off the event loop (TASK-2802).

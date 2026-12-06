@@ -38,7 +38,7 @@ _JOB_PREDICATE = "job_id IN (SELECT id FROM scheduled_jobs WHERE bot_id=:slug)"
 DELETED = (
     *(InventorySpec(t, t, ("bot_id",), "bot_id=:storage", "deleted",
                     "Storage-key selection, conditional on observed raw-identity attribution.")
-      for t in ("messages", "memories", "forgotten_messages")),
+      for t in ("messages", "forgotten_messages")),
     owned("sessions"), scoped("runtime_settings"),
     *(InventorySpec(t, t, ("entity_type", "entity_id"),
                     "CAST(entity_type AS TEXT) IN ('BOT','bot') AND entity_id=:slug", "deleted",

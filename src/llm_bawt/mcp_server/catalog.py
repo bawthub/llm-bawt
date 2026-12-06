@@ -17,7 +17,6 @@ from mcp.types import CallToolResult, TextContent, Tool
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from llm_bawt.memory_switch import current_turn_memory_enabled, is_memory_tool, memory_system_enabled
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
 from .catalog_contracts import TOOL_SUMMARIES, tool_description
 from .bot_access import ToolBotAccess, invocation_context
@@ -27,10 +26,6 @@ from .content_provenance import ToolContentProvenance
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
 
-MEMORY_DISABLED_ERROR = (
-    "The memory system is disabled (memory_system_enabled=false). "
-    "Use context_recall or messages_find for history."
-)
 APP_INTERNAL_ERROR = "Unknown tool: {name}"
 
 
@@ -157,8 +152,6 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         public.pop(MCP_CALL_CONTEXT_KEY, None)
         if name in SERVICE_ONLY_TOOLS and not service_request():
             raise ToolError(f"{SERVICE_ONLY_ERROR}: {name}")
-        if is_memory_tool(name) and not current_turn_memory_enabled():
-            raise ToolError(MEMORY_DISABLED_ERROR)
         if name in APP_INTERNAL_TOOLS and not _app_service_call(name, public):
             raise ToolError(APP_INTERNAL_ERROR.format(name=name))
         with invocation_context(name, public):
@@ -170,14 +163,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
             return label_external_result(result, external_source(name))
 
     async def call_approved_tool(self, name, arguments, **kwargs):
-        # Approved replays run outside the original turn: resolve the switch
-        # for the server-owned caller recorded on the approval (TASK-2653).
-        caller = kwargs.get("caller_context")
         if name in APP_INTERNAL_TOOLS:  # never a bot's to request (TASK-2874)
             raise ToolError(APP_INTERNAL_ERROR.format(name=name))
-        if is_memory_tool(name) and not memory_system_enabled(
-                bot_id=getattr(caller, "bot_id", None) or None):
-            raise ToolError(MEMORY_DISABLED_ERROR)
         with invocation_context(name, arguments):
             result = compact_call_result(await super().call_approved_tool(name, arguments, **kwargs))
             return label_external_result(result, external_source(name))
@@ -185,8 +172,6 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
     async def list_tools(self) -> list[Tool]:
         tools = [tool for tool in await super().list_tools()
                  if tool.name not in APP_INTERNAL_TOOLS]
-        if not current_turn_memory_enabled():
-            tools = [tool for tool in tools if not is_memory_tool(tool.name)]
         if not service_request():
             tools = [tool for tool in tools if tool.name not in SERVICE_ONLY_TOOLS]
         return [

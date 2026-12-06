@@ -10,16 +10,29 @@ import pytest
 from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS, PromptDefinition
 from llm_bawt.prompt_registry import PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion
 from llm_bawt.service.routes import prompts as routes
 from llm_bawt.service.schemas import PromptTemplateUpsertRequest
 
-OLD_FACT = "memory.extraction.fact"
-SOURCED_FACT = "memory.extraction.fact.sourced"
+# Synthetic pair: no shipped prompt is retired right now, but the guard stays.
+OLD_FACT = "fixture.retired.prompt"
+SOURCED_FACT = "fixture.replacement.prompt"
+_FIXTURES = {
+    OLD_FACT: PromptDefinition(key=OLD_FACT, title="Retired fixture", category="fixture",
+                               loader=lambda: "Old fixture body", replaced_by=SOURCED_FACT),
+    SOURCED_FACT: PromptDefinition(key=SOURCED_FACT, title="Replacement fixture", category="fixture",
+                                   loader=lambda: "Replacement fixture body"),
+}
 SRC = Path(__file__).resolve().parents[1] / "src" / "llm_bawt"
 # Files allowed to name a retired key: where it is defined and loaded.
 _DEFINITION_FILES = {"prompt_definitions.py", "prompt_default_loaders.py"}
+
+
+@pytest.fixture(autouse=True)
+def retired_pair(monkeypatch):
+    for key, definition in _FIXTURES.items():
+        monkeypatch.setitem(DEFAULT_PROMPT_DEFINITIONS, key, definition)
 
 
 def _seeded_store() -> PromptTemplateStore:
@@ -83,21 +96,6 @@ def test_no_runtime_code_renders_a_retired_key() -> None:
     assert offenders == []
 
 
-def test_fact_extraction_resolves_the_sourced_key(monkeypatch) -> None:
-    from llm_bawt.memory.extraction import prompts as extraction_prompts
-
-    seen: list[str] = []
-
-    class _Resolver:
-        def render(self, *, key, variables):
-            seen.append(key)
-            return ""
-
-    monkeypatch.setattr(extraction_prompts, "get_prompt_resolver", lambda: _Resolver())
-    extraction_prompts.get_fact_extraction_prompt("User: hi")
-    assert seen == [SOURCED_FACT]
-
-
 def test_retired_key_is_still_seeded_and_readable_with_its_history(store) -> None:
     body, versions = _snapshot(store, OLD_FACT)
     assert body == DEFAULT_PROMPT_DEFINITIONS[OLD_FACT].default_body()
@@ -131,7 +129,7 @@ def test_reads_report_the_retirement_and_replacement(store) -> None:
 def test_edits_to_a_retired_key_are_refused_and_change_nothing(store, scope_type, scope_id) -> None:
     before = _snapshot(store, OLD_FACT)
     request = PromptTemplateUpsertRequest(
-        body="Tuned {conversation}", scope_type=scope_type, scope_id=scope_id
+        body="Tuned", scope_type=scope_type, scope_id=scope_id
     )
     with pytest.raises(HTTPException) as caught:
         routes.upsert_prompt(OLD_FACT, request)
@@ -152,7 +150,7 @@ def test_reset_of_a_retired_key_is_refused_and_keeps_its_row(store) -> None:
 
 
 def test_the_replacement_key_stays_editable(store) -> None:
-    body = "Sourced, tuned.\n{conversation}"
+    body = "Sourced, tuned."
     saved = routes.upsert_prompt(SOURCED_FACT, PromptTemplateUpsertRequest(body=body))
     assert saved.body == body and saved.deprecated is False
     assert _snapshot(store, SOURCED_FACT) == (body, [1, 2])

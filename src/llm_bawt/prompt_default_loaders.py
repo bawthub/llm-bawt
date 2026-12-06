@@ -13,30 +13,6 @@ def load_history_summarization_batch() -> str:
     return BATCH_SUMMARIZATION_PROMPT
 
 
-def load_memory_extraction_fact() -> str:
-    from .memory.extraction.prompts import FACT_EXTRACTION_PROMPT_TEMPLATE
-
-    return FACT_EXTRACTION_PROMPT_TEMPLATE
-
-
-def load_memory_extraction_fact_sourced() -> str:
-    from .memory.extraction.sourced_prompt import SOURCED_FACT_EXTRACTION_PROMPT
-
-    return SOURCED_FACT_EXTRACTION_PROMPT
-
-
-def load_memory_extraction_update() -> str:
-    from .memory.extraction.prompts import MEMORY_UPDATE_PROMPT_TEMPLATE
-
-    return MEMORY_UPDATE_PROMPT_TEMPLATE
-
-
-def load_memory_extraction_summary() -> str:
-    from .memory.extraction.prompts import SUMMARY_EXTRACTION_PROMPT_TEMPLATE
-
-    return SUMMARY_EXTRACTION_PROMPT_TEMPLATE
-
-
 def load_history_summarization_system() -> str:
     from .memory.summarization import SUMMARY_SYSTEM_PROMPT
 
@@ -51,52 +27,16 @@ def load_history_summarization_revision_system() -> str:
     return "You are a precise summarizer. Avoid generic phrasing and preserve concrete facts."
 
 
-def load_memory_extraction_fact_system() -> str:
-    from .memory.extraction.prompts import FACT_EXTRACTION_SYSTEM_PROMPT
-
-    return FACT_EXTRACTION_SYSTEM_PROMPT
-
-
-def load_memory_extraction_summary_system() -> str:
-    from .memory.extraction.prompts import SUMMARY_EXTRACTION_SYSTEM_PROMPT
-
-    return SUMMARY_EXTRACTION_SYSTEM_PROMPT
-
-
-def load_memory_extraction_update_system() -> str:
-    from .memory.extraction.prompts import MEMORY_UPDATE_SYSTEM_PROMPT
-
-    return MEMORY_UPDATE_SYSTEM_PROMPT
-
-
 def load_profile_consolidation() -> str:
-    from .memory.extraction.prompts import PROFILE_CONSOLIDATION_PROMPT
+    from .memory.profile_prompts import PROFILE_CONSOLIDATION_PROMPT
 
     return PROFILE_CONSOLIDATION_PROMPT
 
 
 def load_profile_curation() -> str:
-    from .memory.extraction.prompts import PROFILE_CURATION_PROMPT
+    from .memory.profile_prompts import PROFILE_CURATION_PROMPT
 
     return PROFILE_CURATION_PROMPT
-
-
-def load_memory_maintenance_intent_with_context() -> str:
-    from .memory.maintenance import INTENT_PROMPT_WITH_CONTEXT
-
-    return INTENT_PROMPT_WITH_CONTEXT
-
-
-def load_memory_maintenance_intent_content_only() -> str:
-    from .memory.maintenance import INTENT_PROMPT_CONTENT_ONLY
-
-    return INTENT_PROMPT_CONTENT_ONLY
-
-
-def load_memory_maintenance_intent_system() -> str:
-    from .memory.maintenance import INTENT_SYSTEM_PROMPT
-
-    return INTENT_SYSTEM_PROMPT
 
 
 def load_agents_task_spec() -> str:

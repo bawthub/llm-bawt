@@ -1,4 +1,4 @@
-"""MCP history/memory mutations bind to the caller even when user_id is omitted (TASK-2279)."""
+"""MCP history mutations bind to the caller even when user_id is omitted (TASK-2279)."""
 from types import SimpleNamespace
 import pytest
 from llm_bawt.mcp_server import server as tools
@@ -10,7 +10,6 @@ pytestmark = pytest.mark.usefixtures("signer")
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,handler,extra", [
-    ("memory_delete", tools.delete_memory, {"memory_id": "other-users-memory"}),
     ("messages_ignore_by_id", tools.ignore_message_by_id, {"message_id": "other-users-message"}),
     ("messages_restore_ignored", tools.restore_ignored_messages, {}),
 ])
@@ -20,7 +19,7 @@ async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_st
     async def record(**kwargs):
         calls.append(kwargs)
         return 1
-    storage = SimpleNamespace(delete_memory=record, ignore_message_by_id=record, restore_ignored_messages=record)
+    storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record)
     monkeypatch.setattr(tools, "_get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver(),
                             content_store_provider=lambda: content_store)
@@ -33,7 +32,6 @@ async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_st
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,handler,extra", [
-    ("memory_delete", tools.delete_memory, {"memory_id": "m"}),
     ("messages_ignore_by_id", tools.ignore_message_by_id, {"message_id": "m"}),
     ("messages_restore_ignored", tools.restore_ignored_messages, {}),
 ])
@@ -42,7 +40,7 @@ async def test_other_user_is_refused(monkeypatch, name, handler, extra):
     async def record(**kwargs):
         calls.append(kwargs)
         return 1
-    storage = SimpleNamespace(delete_memory=record, ignore_message_by_id=record, restore_ignored_messages=record)
+    storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record)
     monkeypatch.setattr(tools, "_get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver())
     catalog.add_tool(handler, name=name)

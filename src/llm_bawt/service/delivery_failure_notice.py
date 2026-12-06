@@ -157,7 +157,7 @@ class FailureNoticePump:
                     "session_id": None,
                     "messages": [{"role": "user", "content": message}],
                     "prefer_steer": False, "reply_mode": "async", "stream": True,
-                    "extract_memory": False, "augment_memory": False,
+                    "augment_memory": False,
                 },
                 on_gate="hold", connection=conn,
             )

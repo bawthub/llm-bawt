@@ -19,10 +19,8 @@ REMEDIES = {
     "legacy_evidence_requires_attestation": "Use explicit human-owner attestation only after operator verification.",
     "unproven_evidence_requires_attestation": "Verify uncertain provenance; attest one human owner only if justified.",
     "no_human_evidence_requires_attestation": "Supply explicit human-owner attestation only after operator verification.",
-    "unproven_row_provenance_requires_attestation": "Inspect provenance through approved operator tools; attest only if justified.",
     "attestation_requires_human_profile": "Select a registered non-service human owner.",
     "other_human_owner": "Do not attest over another human; preserve ambiguous rows or resolve the evidence.",
-    "other_explicit_owner": "Do not overwrite another explicit owner; preserve existing ownership.",
 }
 
 
@@ -36,35 +34,17 @@ def parser() -> argparse.ArgumentParser:
     mode = activate.add_mutually_exclusive_group()
     mode.add_argument("--attest-user", help="explicit human owner; never inferred from a default")
     mode.add_argument("--mark-only", action="store_true",
-                      help="activate without stamping any row, including uncertain legacy provenance")
+                      help="activate without recording an owner, including uncertain legacy provenance")
     activate.add_argument("--apply", action="store_true")
-    for name, help_text in (
-        ("expand", "nullable schema only; never stamps rows or activates bots"),
-        ("index", "concurrent child indexes outside the activation transaction"),
-        ("archive-down", "after code rollback: archive ownership before removing schema"),
-    ):
-        command = commands.add_parser(name, help=help_text)
-        command.add_argument("--apply", action="store_true")
     return result
 
 
 def run(engine, args) -> dict:
-    if args.command in {"expand", "index", "archive-down"} and not args.apply:
-        return {"status": "not_applied", "operation": args.command, "dry_run": True}
-    if args.command == "index":
-        migration.build_owner_index(engine)
-        return {"status": "indexed"}
     with engine.begin() as conn:
         # Fail visibly instead of waiting indefinitely on an unplanned writer.
         conn.execute(text("SET LOCAL lock_timeout = '5s'"))
         if args.command == "status":
             return {"status": "ok", **migration.status(conn)}
-        if args.command == "expand":
-            migration.ensure_schema(conn)
-            return {"status": "expanded"}
-        if args.command == "archive-down":
-            archive = migration.downgrade(conn)
-            return {"status": "archived_down" if archive else "already_down", "archive_id": archive}
         result = migration.activate(conn, args.bot, actor_id=args.actor,
                                     attest_user=args.attest_user, mark_only=args.mark_only,
                                     dry_run=not args.apply)

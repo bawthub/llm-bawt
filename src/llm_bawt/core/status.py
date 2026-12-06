@@ -41,7 +41,6 @@ class MemoryInfo:
     postgres_host: str | None = None
     postgres_error: str | None = None
     messages_count: int = 0
-    memories_count: int = 0
     pgvector_available: bool = False
     embeddings_available: bool = False
 
@@ -282,7 +281,6 @@ def _collect_memory_info(config: Config, default_bot_slug: str | None) -> Memory
         db_stats = backend.stats(authority=OPERATOR_MEMORY_AUTHORITY)
         info.postgres_connected = True
         info.postgres_host = config.POSTGRES_HOST
-        info.memories_count = db_stats.get("memories", {}).get("total_count", 0)
         info.messages_count = db_stats.get("messages", {}).get("total_count", 0)
     except Exception as e:
         # Served by /status and /v1/status; driver text names the DB host/user.
@@ -612,7 +610,6 @@ def _status_from_service(config: Config) -> SystemStatus | None:
             postgres_host=mem.get("postgres_host"),
             postgres_error=mem.get("postgres_error"),
             messages_count=mem.get("messages_count", 0),
-            memories_count=mem.get("memories_count", 0),
             pgvector_available=mem.get("pgvector_available", False),
             embeddings_available=mem.get("embeddings_available", False),
         )

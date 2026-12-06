@@ -1,6 +1,6 @@
 """Background (maintenance) client factories, one per serving protocol (TASK-1726).
 
-Summaries, memory extraction, profile maintenance and utility/recall completions
+Summaries, profile maintenance and utility/recall completions
 run on the app's own clients, isolated from bot conversations. Which client
 serves a catalog endpoint is decided here by a registry of
 :class:`BackgroundClientFactory` subclasses, keyed on the endpoint's resolved

@@ -113,7 +113,7 @@ def test_trigger_fills_on_insert_and_on_content_update(public):
                                  "FROM messages WHERE bot_id = :bot"), {"bot": bot}).scalar_one()
         conn.execute(text("UPDATE messages SET content = 'rewritten entirely' WHERE bot_id = :bot"),
                      {"bot": bot})
-        conn.execute(text("UPDATE messages SET processed = true WHERE bot_id = :bot"), {"bot": bot})
+        conn.execute(text("UPDATE messages SET summarized = true WHERE bot_id = :bot"), {"bot": bot})
         assert conn.execute(text(f"{STALE_ROWS} AND bot_id = :bot"), {"bot": bot}).scalar_one() == 0
         assert conn.execute(text("SELECT content_tsv @@ to_tsquery('english', 'rewritten') "
                                  "FROM messages WHERE bot_id = :bot"), {"bot": bot}).scalar_one()

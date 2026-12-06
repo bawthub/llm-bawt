@@ -39,11 +39,6 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
         ("max_output_tokens", setting_default("max_output_tokens", 4096)),
         ("history_tokens", setting_default("history_tokens", 12000)),
         ("summary_count", setting_default("summary_count", 5)),
-        ("memory_n_results", 3),
-        (
-            "memory_min_relevance",
-            getattr(owner.config, "MEMORY_MIN_RELEVANCE", None),
-        ),
         ("conversation_gap_hours", 6.0),
     ]
     settings = []
