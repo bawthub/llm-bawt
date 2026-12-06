@@ -120,7 +120,6 @@ def is_protected_setting_key(key: str) -> bool:
         MUTATION_AUTH_SETTING,
         GENERATION_KEY,
         "workspace.bridge_url",
-        "google_home_probe",
         "voice_backend_auth_mode",
     }
 

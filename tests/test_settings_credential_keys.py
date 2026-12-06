@@ -162,7 +162,6 @@ PROTECTED_KEYS = [
     "bridge_gate_enforced:git_credential",
     "history_mutation_service_auth",
     "workspace.bridge_url",
-    "google_home_probe",
     "voice_backend_auth_mode",
     " VOICE_BACKEND_AUTH_MODE ",
     "crawl4ai.token_generation",

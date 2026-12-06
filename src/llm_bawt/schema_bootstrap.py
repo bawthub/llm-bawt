@@ -23,8 +23,6 @@ PARTITIONED_PARENTS = ("messages", "memories", "forgotten_messages")
 def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.approval_policy_store import ToolApprovalPolicyStore
     from llm_bawt.content_provenance import ContentProvenanceStore
-    from llm_bawt.integrations.google_home_oauth import ProbeOAuthStore, ProbeSettings
-    from llm_bawt.integrations.google_home_probe_store import ProbeCaptureStore
     from llm_bawt.integrations.home_audio_store import HomeAudioStore
     from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
     from llm_bawt.media.assets import MediaAssetStore
@@ -62,8 +60,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("media.assets:MediaAssetStore", lambda: MediaAssetStore(config)),
         ("media.gpu_handoff_store:GpuHandoffStore", lambda: GpuHandoffStore(engine)),
         ("integrations.home_audio_store:HomeAudioStore", lambda: HomeAudioStore(engine)),
-        ("integrations.google_home_probe_store:ProbeCaptureStore", lambda: ProbeCaptureStore(engine)),
-        ("integrations.google_home_oauth:ProbeOAuthStore", lambda: ProbeOAuthStore(engine, ProbeSettings())),
         ("ops.store:OpsStore", lambda: OpsStore(config, engine=engine)),
         ("ops.release_store:ReleaseStore", lambda: ReleaseStore(config, engine=engine)),
     ]

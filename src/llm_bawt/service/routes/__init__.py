@@ -13,7 +13,6 @@ from .config import router as config_router
 from .event_stream import router as event_stream_router
 from .system_events import router as system_events_router
 from .health import router as health_router
-from .google_home_probe import router as google_home_probe_router
 from .history import router as history_router
 from .jobs import router as jobs_router
 from .voice_state import router as voice_state_router
@@ -72,7 +71,6 @@ from .guidance import router as guidance_router
 
 all_routers = [
     health_router,
-    google_home_probe_router,
     ha_weather_router,
     nextcloud_router,
     models_router,
