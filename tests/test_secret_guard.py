@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -92,6 +93,42 @@ def test_env_backups_fail_without_reading_them(tmp_path):
     (tmp_path / "docker-compose.yml").write_text("services: {}\n")
     assert sorted(f.code for f in scan_root(tmp_path)) == ["env_backup", "secret_literal"]
     assert main([str(tmp_path)]) == 1
+
+
+@pytest.mark.parametrize("name", [".env.bak-task1", ".env.before-2879", ".env.orig", ".env.old", ".env~", ".env.copy"])
+def test_root_env_copies_are_backups(tmp_path, name):
+    (tmp_path / name).write_text("NOTHING=1\n")
+    for template in (".env", ".env.example", ".env.docker"):
+        (tmp_path / template).write_text("OK=1\n")
+    assert [(Path(f.path).name, f.code) for f in scan_root(tmp_path)] == [(name, "env_backup")]
+
+
+def test_agent_work_env_copies_fail_templates_pass(tmp_path):
+    logs = tmp_path / ".agent-work/logs/TASK-1/bot"
+    scratch = tmp_path / ".agent-work/scratch/TASK-1/bot/repo"
+    for d in (logs, scratch, tmp_path / ".agent-work/scratch/node_modules/x", tmp_path / ".agent-work/x/.git"):
+        d.mkdir(parents=True)
+    (logs / ".env.before-1").write_text("A=1\n")
+    (scratch / ".env").write_text("A=1\n")
+    (scratch / ".env.example").write_text("A=1\n")
+    (scratch / ".env.docker").write_text("A=1\n")
+    (tmp_path / ".agent-work/scratch/node_modules/x/.env").write_text("A=1\n")
+    (tmp_path / ".agent-work/x/.git/.env").write_text("A=1\n")
+    found = sorted((Path(f.path).relative_to(tmp_path).as_posix(), f.code) for f in scan_root(tmp_path))
+    assert found == [(".agent-work/logs/TASK-1/bot/.env.before-1", "env_backup"),
+                     (".agent-work/scratch/TASK-1/bot/repo/.env", "env_backup")]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_agent_work_unreadable_dirs_are_skipped(tmp_path):
+    locked = tmp_path / ".agent-work/locked"
+    locked.mkdir(parents=True)
+    (locked / ".env").write_text("A=1\n")
+    locked.chmod(0)
+    try:
+        assert scan_root(tmp_path) == []
+    finally:
+        locked.chmod(0o755)
 
 
 def test_cli_runs_stdlib_only_and_prints_names_only(tmp_path):

@@ -15,7 +15,10 @@ empty values, pure Compose interpolation (``${NAME}``, ``$NAME``, with an
 empty or interpolated default) and documented placeholders (``<...>``,
 ``changeme``, ``your-...``, ``xxx...``, a bare ``password``).
 
-* ``env_backup``: a ``.env.bak*`` file exists at all. Never copy an env file.
+* ``env_backup``: an env copy exists at all: any ``.env*`` at the root that
+  is not a template (``.env.bak*``, ``.env.before*``, ``.env.orig``, ``.env~``),
+  or a ``.env`` or env copy anywhere under ``<root>/.agent-work``. Never copy
+  an env file.
 
 Output is ``path:line NAME code``: never a value. Stdlib only, so the ops
 worker and a bare host ``python3 -I`` can run it::
@@ -25,6 +28,7 @@ worker and a bare host ``python3 -I`` can run it::
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -201,16 +205,38 @@ def scan_compose_text(text: str, path: str = "<compose>") -> list[Finding]:
     return findings
 
 
+#: Repository env templates (and the live ``.env``). Any other ``.env*`` name
+#: (``.env.bak*``, ``.env.before-*``, ``.env.orig``, ``.env~``...) is a copy.
+ENV_TEMPLATES = frozenset({".env", ".env.example", ".env.docker", ".env.sample", ".env.template"})
+_SKIP_DIRS = frozenset({"node_modules", ".git"})
+
+
+def _scan_agent_work(base: Path) -> list[Finding]:
+    """``.agent-work`` holds logs and scratch: a ``.env`` or any env copy there
+    is a leak. Template files inside scratch repo copies are fine. Unreadable
+    directories (root-owned job output) are skipped quietly."""
+    findings: list[Finding] = []
+    for dirpath, dirnames, filenames in os.walk(base, onerror=lambda _err: None):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        for name in sorted(filenames):
+            if name == ".env" or (name.startswith(".env") and name not in ENV_TEMPLATES):
+                findings.append(Finding(str(Path(dirpath) / name), 0, "-", "env_backup"))
+    return findings
+
+
 def scan_root(root: Path) -> list[Finding]:
-    """The compose files, env templates and ``.env`` directly under ``root``."""
+    """Compose files, env templates and ``.env`` directly under ``root``; any
+    other ``.env*`` there, and any env file under ``root/.agent-work``."""
     findings: list[Finding] = []
     for path in sorted(root.glob("docker-compose*.y*ml")) + sorted(root.glob("compose*.y*ml")):
         findings += scan_compose_text(path.read_text(encoding="utf-8", errors="replace"), str(path))
     for path in sorted(p for p in root.glob(".env*") if p.is_file()):
-        if path.name.startswith(".env.bak"):
+        if path.name not in ENV_TEMPLATES:
             findings.append(Finding(str(path), 0, "-", "env_backup"))
             continue
         findings += scan_env_text(path.read_text(encoding="utf-8", errors="replace"), str(path))
+    if (root / ".agent-work").is_dir():
+        findings += _scan_agent_work(root / ".agent-work")
     return findings
 
 
