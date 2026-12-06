@@ -600,7 +600,7 @@ def test_worker_dockerfile_ships_the_probe_module_and_both_labels():
 # ── TASK-1811: the app requires the probe ───────────────────────────────────
 
 FRONTEND_SLUGS = ("bawthub.deploy-prod-image", "bawthub.rollback-prod-image",
-                  "bawthub.reconcile-prod-config", "bawthub.reconcile-prod-routing")
+                  "bawthub.reconcile-prod-config")
 
 
 @pytest.mark.parametrize("slug", FRONTEND_SLUGS + tuple(POCKET))
@@ -622,7 +622,7 @@ def _store_with(tmp_path, slug):
 
 
 def test_store_refuses_a_patch_that_drops_the_probe(tmp_path):
-    slug = "bawthub.reconcile-prod-routing"
+    slug = "bawthub.reconcile-prod-config"
     store = _store_with(tmp_path, slug)
     spec = json.loads(SEED[slug]["command_script"])
     spec.pop("health_probe")

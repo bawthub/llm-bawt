@@ -6,7 +6,7 @@
 # worker imports for the fixed deploy_image/rollback_image actions.
 ARG OPS_PYTHON_BASE
 FROM ${OPS_PYTHON_BASE}
-COPY src/llm_bawt/ops/worker.py src/llm_bawt/ops/image_deploy.py src/llm_bawt/ops/routing_reconcile.py \
+COPY src/llm_bawt/ops/worker.py src/llm_bawt/ops/image_deploy.py \
      src/llm_bawt/ops/compose_render.py src/llm_bawt/ops/compose_config.py src/llm_bawt/ops/config_reconcile.py \
      src/llm_bawt/ops/app_config_reconcile.py src/llm_bawt/ops/sealed_container.py \
      src/llm_bawt/ops/source_state.py src/llm_bawt/ops/service_identity.py \
@@ -30,7 +30,6 @@ LABEL llm-bawt.ops.operation-sequence="1"
 LABEL llm-bawt.ops.runtime-source="1"
 # TASK-1800: classified restart targets, published tested SHAs, pinned dirty capture.
 LABEL llm-bawt.ops.runtime-source-v2="1"
-LABEL llm-bawt.ops.routing-reconcile="1"
 # TASK-1518: this worker renders the target's Compose service, reconciles its
 # configuration and refuses a deploy over configuration drift.
 LABEL llm-bawt.ops.config-reconcile="1"

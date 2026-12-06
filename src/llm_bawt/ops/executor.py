@@ -45,8 +45,6 @@ from .freeze_spec import is_freeze_spec, validate_freeze_spec
 from .restart_health import (HEALTH_KEYS as RESTART_HEALTH_KEYS, WORKER_CAPABILITY_LABEL as RESTART_HEALTH_LABEL,
                              has_health as has_restart_health, validate_health as validate_restart_health)
 from .service_identity import SPEC_PATTERNS as COMPOSE_SPEC_PATTERNS
-from .routing_reconcile import (ACTION as ROUTING_ACTION, WORKER_CAPABILITY_LABEL,
-                                routing_binding, validate_routing_spec)
 from .source_state import SourceChecker
 from .runtime_source import (WORKER_CAPABILITY_LABEL as RUNTIME_SOURCE_LABEL, bind_runtime_source,
                              EXTENDED_CAPABILITY_LABEL as RUNTIME_SOURCE_V2_LABEL,
@@ -191,10 +189,6 @@ class Executor(ABC):
         """The bot public key line a host_key job would install; read-only."""
         raise ExecutorError(f"{self.kind()} executor cannot read bot keys")
 
-    def routing_approval(self, spec: dict) -> dict:
-        """Public routing delta plus a private-config fingerprint; read-only."""
-        raise ExecutorError(f"{self.kind()} executor cannot reconcile frontend routing")
-
     def config_approval(self, spec: dict) -> dict:
         """Public config-reconcile binding (names, hashes, A1 values); read-only."""
         raise ExecutorError(f"{self.kind()} executor cannot reconcile Compose configuration")
@@ -328,8 +322,6 @@ def validate_spec(command_script: str) -> dict:
         return test_run.validate_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == compose_secrets.ACTION:
         return compose_secrets.validate_spec(spec)
-    if isinstance(spec, dict) and spec.get("action") == ROUTING_ACTION:
-        return validate_routing_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == CONFIG_ACTION:
         return validate_config_spec(spec)
     if isinstance(spec, dict) and spec.get("action") == APP_CONFIG_ACTION:
@@ -498,12 +490,6 @@ class DockerExecutor(Executor):
         except Exception as exc:
             raise ExecutorError(unverifiable) from exc
 
-    def _check_routing_worker(self, settings):
-        self._require_worker_label(
-            settings, WORKER_CAPABILITY_LABEL,
-            missing="configured immutable ops worker lacks routing-reconcile v1; deploy the tested worker first",
-            unverifiable="cannot verify routing worker capability")
-
     def check_quiesce_fence(self, settings):
         # The worker runs from its image, not the bind-mounted source: an image
         # built before the fence would start a quiesced job after its hold.
@@ -524,20 +510,6 @@ class DockerExecutor(Executor):
                 missing=(f"configured immutable ops worker lacks {label}; "
                          "rebuild the worker image and repin LLM_BAWT_OPS_WORKER_IMAGE first"),
                 unverifiable="cannot verify the capabilities of the ops worker")
-
-    def routing_approval(self, spec):
-        self._check_prerequisites(self.execution_settings(spec))
-        self._check_routing_worker(self.execution_settings(spec))
-        self._check_spec_capabilities(self.execution_settings(spec), spec)
-        try:
-            target = self.client.containers.get(spec["container_name"])
-            target.reload()
-            image = self.client.images.get(target.attrs["Image"])
-            return routing_binding(spec, target.attrs, image.attrs)
-        except (ValueError, KeyError) as exc:
-            raise ExecutorError(f"routing target cannot be bound: {exc}") from exc
-        except Exception as exc:
-            raise ExecutorError("cannot inspect routing target") from exc
 
     def _check_config_worker(self, settings, action=CONFIG_ACTION, extra=()):
         """The worker image carries the renderer, the reconciler and the deploy
@@ -915,13 +887,11 @@ class DockerExecutor(Executor):
                 host_key.validate_target(snapshot.get("host_key"))
             except ValueError as exc:
                 raise ExecutorError(str(exc)) from exc
-        if action == ROUTING_ACTION:
-            self._check_routing_worker(snapshot["execution"])
         if action == REMOVE_ACTION:
             self._check_remove_worker(snapshot["execution"])
         if action in CONFIG_CHECKED_ACTIONS:
             self._check_config_worker(snapshot["execution"], action)
-        # TASK-1801: every action, rollback and routing included.
+        # TASK-1801: every action, rollback included.
         self._check_spec_capabilities(snapshot["execution"], snapshot["spec"])
         if action == sequence.ACTION:
             sequence.validate_binding(snapshot)

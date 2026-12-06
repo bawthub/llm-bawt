@@ -343,7 +343,7 @@ def test_executor_config_check_refuses_drift_by_name_at_the_given_ref():
 
 def test_legacy_worker_without_the_capability_fails_before_render_or_dispatch():
     api = ConfigDocker(compose=DRIFTED)
-    executor, _pulls = _executor(api, worker_labels={"llm-bawt.ops.routing-reconcile": "1"})
+    executor, _pulls = _executor(api, worker_labels={"llm-bawt.ops.wake-on-lan": "1"})
     calls = (lambda: executor.config_approval(SPEC), lambda: executor.config_check(DEPLOY_SPEC),
              lambda: executor.preflight({"spec": SPEC, "execution": executor.execution_settings()}))
     for call in calls:

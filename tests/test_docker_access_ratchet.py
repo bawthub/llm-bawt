@@ -76,7 +76,6 @@ OPS_ADAPTER = {
     "llm_bawt/ops/image_deploy.py": ({"engine api"}, "worker-side pinned image deploy/rollback"),
     "llm_bawt/ops/app_config_reconcile.py": ({"engine api"}, "worker-side container lookup for app-config apply"),
     "llm_bawt/ops/config_reconcile.py": ({"engine api"}, "worker-side exec for config apply"),
-    "llm_bawt/ops/routing_reconcile.py": ({"engine api"}, "worker-side exec for routing apply"),
     "llm_bawt/ops/plan_reconcile.py": ({"engine api"}, "worker-side plan volumes and container inspect"),
     "llm_bawt/ops/container_remove.py": ({"engine api"}, "worker-side inspect/delete of one stopped orphan"),
     "llm_bawt/ops/gate_runner.py": ({"engine api"}, "fixed-workload socketless gate launcher (reconciler child)"),

@@ -15,7 +15,6 @@ import pytest
 
 from llm_bawt.ops.config_reconcile import check_compose_identity
 from llm_bawt.ops.image_deploy import DeployFailed, StepError, Swap
-from llm_bawt.ops.routing_reconcile import routing_binding
 from tests.ops_install_rows import SEEDS
 from tests.test_ops_image_deploy import JOB_ID, NAME, NEW_ID, OLD_ID, SPEC, FakeDocker, _deployer
 
@@ -104,7 +103,6 @@ def test_target_lock_busy_from_another_process_fails_known_with_no_calls(tmp_pat
 # ── one Compose identity check for every consumer ─────────────────────────
 
 CONFIG_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-prod-config")["command_script"])
-ROUTING_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-prod-routing")["command_script"])
 
 
 @pytest.mark.parametrize("label, value", [
@@ -126,12 +124,10 @@ def test_every_consumer_refuses_a_target_with_the_wrong_compose_identity(tmp_pat
     assert caught.value.outcome_known and not api.side_effect_started
     with pytest.raises(ValueError, match="config target Compose identity mismatch"):
         check_compose_identity(CONFIG_SPEC, container)
-    with pytest.raises(ValueError, match="routing target Compose identity mismatch"):
-        routing_binding(ROUTING_SPEC, container, api.images[OLD_ID])
 
 
 def test_every_consumer_accepts_the_matching_compose_identity():
     api = FakeDocker()
     container = api.by_name(NAME)
-    assert SPEC["compose_project"] == CONFIG_SPEC["compose_project"] == ROUTING_SPEC["compose_project"]
+    assert SPEC["compose_project"] == CONFIG_SPEC["compose_project"]
     check_compose_identity(CONFIG_SPEC, container)  # no raise

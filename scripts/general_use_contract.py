@@ -16,7 +16,7 @@ import sys
 
 PRIVATE_RULES = ("operator_identities", "personal_domains", "container_names", "bot_slugs")
 ROOTS = ("src/", "docs/", "skills/", "tenant-skills/", "prompts/", "seeds/")
-EXTRA_FILES = {"tests/test_ops_routing_reconcile.py"}
+EXTRA_FILES: set[str] = set()
 # Test fixtures may use bot names, LAN addresses and paths as ordinary sample
 # data, but never the operator's identity or personal domains.
 TEST_ROOTS = ("tests/",)

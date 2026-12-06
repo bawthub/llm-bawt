@@ -31,7 +31,6 @@ from .house_guard import (HouseOccupancyUnverifiable, hold_id, house_targets, oc
 from .self_target import SelfTargetError
 from .image_deploy import DEPLOY_ACTION, IMAGE_ACTIONS
 from .release_spec import is_release_spec
-from .routing_reconcile import ACTION as ROUTING_ACTION, valid_routing_binding
 from .release_store import ReleaseStore
 from .release import (BINDING_CI_PUBLISH, GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,
                       bind_image_invocation, binding_matches_args)
@@ -412,13 +411,6 @@ class OpsService:
                 snapshot["sequence"] = bind(self, snapshot, display_args)
             except (ValueError, ExecutorError) as exc:
                 raise OpsDispatchError("sequence_invalid", str(exc)) from exc
-        elif spec["action"] == ROUTING_ACTION:
-            if merged:
-                raise OpsDispatchError("args_invalid", "routing reconciliation accepts no arguments")
-            try:
-                snapshot["routing"] = executor.routing_approval(spec)
-            except (ValueError, ExecutorError) as exc:
-                raise OpsDispatchError("target_unavailable", str(exc)) from exc
         elif spec["action"] in (CONFIG_ACTION, APP_CONFIG_ACTION, TAGGED_CONFIG_ACTION, DEV_CONFIG_ACTION):
             # TASK-1518: the approver sees drift NAMES, mounts and closed-enum
             # values; the worker re-renders and compares under the target lock.
@@ -590,8 +582,6 @@ class OpsService:
                         raise ValueError("sequence display arguments do not match redacted child arguments")
             elif "sequence" in detached:
                 raise ValueError("sequence binding on a non-sequence operation")
-            if not valid_routing_binding(detached):
-                raise ValueError("snapshot routing binding mismatch")
             if detached["spec"].get("action") == host_key.ACTION:
                 from . import host_access
                 host_access.check_pin(self.store.engine, detached.get("host_key"))

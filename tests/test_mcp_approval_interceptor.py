@@ -288,29 +288,6 @@ def test_handoff_only_operation_files_no_card(capability, action):
     assert store.rows == [] and order == [] and executed == []
 
 
-def test_routing_approval_displays_exact_target_image_and_delta(capability):
-    from tests.test_ops_routing_reconcile import RoutingDocker, snapshot
-
-    order, executed = [], []
-    store = FakeStore(_policy(PolicyAction.REQUIRE_APPROVAL), order)
-    mcp = _server(store, order, executed)
-    approved = snapshot(RoutingDocker())
-    approved["operation"] = {"slug": "bawthub.reconcile-prod-routing", "risk_level": "high"}
-    mcp._test_ops.prepare_invocation = lambda operation, args: approved
-    clean = {"operation": "bawthub.reconcile-prod-routing", "args": {}}
-    stamp = mint_mcp_call_context(
-        capability=capability, tool_name="ops_run", tool_input=clean,
-        tool_use_id="toolu_routing", agent_request_id="req_routing",
-        session_key="snark:operator", backend="claude-code",
-    )
-    result = _call(mcp, capability, {**clean, MCP_CALL_CONTEXT_KEY: stamp})
-    assert result.structured_content["status"] == "approval_required" and not executed
-    prompt = store.rows[0][0].prompt
-    for key in ("container_id", "image_ref", "config_hash", "before_rule", "after_rule"):
-        assert approved["routing"][key] in prompt
-    assert "No build, pull, environment, mount or permission changes" in prompt
-
-
 def test_config_approval_displays_names_mounts_and_enum_values_only(capability):
     from tests.test_ops_config_reconcile import DRIFTED, SECRET, ConfigDocker, snapshot
 

@@ -30,7 +30,6 @@ from .health_state import (
     ServiceTarget,
 )
 from .plan_reconcile import WORKER_CAPABILITY_LABEL as PLAN_LABEL
-from .routing_reconcile import WORKER_CAPABILITY_LABEL as ROUTING_LABEL
 from .restart_health import WORKER_CAPABILITY_LABEL as RESTART_HEALTH_LABEL
 from .service_identity import PROJECT_LABEL, SERVICE_LABEL, ComposeServiceRef
 from .worker import QUIESCE_FENCE_LABEL
@@ -51,7 +50,7 @@ ISOLATED_CAPABILITIES = (
     ("config", CONFIG_LABEL), ("containerRemove", REMOVE_LABEL),
     ("devConfig", DEV_CONFIG_LABEL), ("plan", PLAN_LABEL),
     ("processProfile", PROCESS_PROFILE_LABEL), ("quiesceFence", QUIESCE_FENCE_LABEL),
-    ("restartHealth", RESTART_HEALTH_LABEL), ("routing", ROUTING_LABEL),
+    ("restartHealth", RESTART_HEALTH_LABEL),
     ("sourceGuard", SOURCE_GUARD_LABEL),
 )
 CONTAINER_STATES = frozenset({"created", "running", "paused", "restarting", "removing", "exited", "dead"})

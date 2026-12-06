@@ -97,14 +97,13 @@ class ContractTests(unittest.TestCase):
     def test_scope_and_untracked_inputs(self):
         for path in ("src/app.py", "docs/run.md", "tenant-skills/tool/SKILL.md",
                      "skills/tool.md", "prompts/system.txt", "seeds/default.txt",
-                     "docker-compose.local.yml", "deploy/compose.yaml",
-                     "tests/test_ops_routing_reconcile.py"):
+                     "docker-compose.local.yml", "deploy/compose.yaml"):
             self.tracked(path, "10.1.2.3\n")
         self.tracked("tests/unrelated.py", "10.1.2.3\n")
         (self.repo / "src/untracked.py").write_text("10.1.2.3\n")
         hits, _, scanned = guard.scan(self.repo, policy())
-        self.assertEqual(scanned, 10)  # tests/unrelated.py is read for identity rules only
-        self.assertEqual(sum(hits.values()), 9)
+        self.assertEqual(scanned, 9)  # tests/unrelated.py is read for identity rules only
+        self.assertEqual(sum(hits.values()), 8)
 
     def test_tests_scan_only_identity_and_domain_rules(self):
         self.tracked("tests/test_x.py",
@@ -114,10 +113,6 @@ class ContractTests(unittest.TestCase):
             bot_slugs=["vexbot"]))
         self.assertEqual({hit.rule for hit in hits},
                          {"operator_identities", "personal_domains"})
-        self.tracked("tests/test_ops_routing_reconcile.py", "vexbot 10.1.2.3\n")
-        hits, _, _ = guard.scan(self.repo, policy(bot_slugs=["vexbot"]))
-        self.assertEqual({hit.rule for hit in hits if hit.path.endswith("reconcile.py")},
-                         {"bot_slugs", "rfc1918"})
 
     def test_operator_roster_skips_only_roster_rules_in_that_file(self):
         line = "alice vexbot personal.invalid 10.1.2.3 /home/someone"

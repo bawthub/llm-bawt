@@ -44,7 +44,7 @@ from .worker_launch import (ABANDONED, Liveness, RecoveryRefused, WorkerLauncher
 
 #: The files ``docker/Dockerfile.ops-worker`` copies to ``/ops/`` (pinned by a test).
 WORKER_FILES = frozenset({
-    "worker.py", "image_deploy.py", "routing_reconcile.py", "compose_render.py", "compose_config.py",
+    "worker.py", "image_deploy.py", "compose_render.py", "compose_config.py",
     "config_reconcile.py", "app_config_reconcile.py", "sealed_container.py", "source_state.py",
     "service_identity.py", "tagged_config_reconcile.py", "plan_reconcile.py", "probe_contract.py",
     "container_remove.py", "dev_config_reconcile.py", "restart_health.py", "health_probe.py", "runtime_source.py",

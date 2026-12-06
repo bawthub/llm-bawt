@@ -22,7 +22,7 @@ from llm_bawt.media.gpu_handoff_store import (
 )
 from llm_bawt.ops import JOB_QUEUED, OpsDispatchError, OpsService, OpsStore
 from llm_bawt.ops.executor import (
-    CONFIG_CHECKED_ACTIONS, ROUTING_ACTION, SUPPORTED_ACTIONS, DispatchResult, Executor, ExecutorError,
+    CONFIG_CHECKED_ACTIONS, SUPPORTED_ACTIONS, DispatchResult, Executor, ExecutorError,
     ReconcileResult,
 )
 from llm_bawt.ops.gpu_guard import (
@@ -55,7 +55,7 @@ class Inspector:
 
 # ── The guard predicate ─────────────────────────────────────────────────────
 
-EVERY_ACTION = sorted(SUPPORTED_ACTIONS | IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS | {ROUTING_ACTION})
+EVERY_ACTION = sorted(SUPPORTED_ACTIONS | IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS)
 #: Actions whose own spec names the target. A service plan is gated by its bound
 #: targets instead (see the plan tests below).
 LITERAL_ACTIONS = [action for action in EVERY_ACTION if action != PLAN_ACTION]
@@ -73,7 +73,7 @@ def test_a_new_action_is_gated_until_classified():
     spec = {"action": "some_future_action", "compose_project": "bawthub", "compose_service": "stt"}
     assert gpu_voice_target(spec, {}, Inspector()) == "stt"
     assert UNGATED_ACTIONS >= {"stop", "pull"}
-    assert not UNGATED_ACTIONS & (IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS | {ROUTING_ACTION, "start", "restart"})
+    assert not UNGATED_ACTIONS & (IMAGE_ACTIONS | CONFIG_CHECKED_ACTIONS | {"start", "restart"})
 
 
 def test_host_key_names_no_container_and_is_ungated():

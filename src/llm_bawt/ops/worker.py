@@ -38,7 +38,6 @@ if __package__:
     from . import host_key
     from . import compose_secrets
     from . import import_preflight
-    from .routing_reconcile import ACTION as ROUTING_ACTION, RoutingReconciler
     from .tagged_config_reconcile import ACTION as TAGGED_CONFIG_ACTION, TaggedConfigReconciler
 else:  # pragma: no cover - standalone worker image
     # `python3 -I` drops the script directory from sys.path; re-add ONLY this
@@ -58,7 +57,6 @@ else:  # pragma: no cover - standalone worker image
     import host_key
     import compose_secrets
     import import_preflight
-    from routing_reconcile import ACTION as ROUTING_ACTION, RoutingReconciler
     from tagged_config_reconcile import ACTION as TAGGED_CONFIG_ACTION, TaggedConfigReconciler
 
 
@@ -300,7 +298,7 @@ def action_handler(action):
     return {
         CONFIG_ACTION: ConfigReconciler, APP_CONFIG_ACTION: AppConfigReconciler,
         TAGGED_CONFIG_ACTION: TaggedConfigReconciler, DEV_CONFIG_ACTION: DevConfigReconciler,
-        PLAN_ACTION: PlanReconciler, ROUTING_ACTION: RoutingReconciler,
+        PLAN_ACTION: PlanReconciler,
         REMOVE_ACTION: ContainerRemover,
     }.get(action) or (ImageDeployer if action in IMAGE_ACTIONS else None)
 

@@ -19,17 +19,6 @@ def approval_text(snapshot: dict) -> str:
             f"{prefix}\nBawtHub {spec['github_repository']}@{source['expected_sha']}\n"
             "Production deployment requires a separate approval."
         )
-    if snapshot.get("routing"):
-        routing, spec = snapshot["routing"], snapshot["spec"]
-        prompt = (
-            f"{prefix}\nTarget: {spec['container_name']} ({routing['container_id']})\n"
-            f"Unchanged image: {routing['image_ref']}\n"
-            f"Configuration fingerprint: {routing['config_hash']}\n"
-            f"Before: {routing['before_rule']}\nAfter: {routing['after_rule']}\n"
-            "No build, pull, environment, mount or permission changes. "
-            "Verifies the hostname-routed health report; restores the previous container "
-            "if verification fails. Changed target/configuration cancels execution."
-        )
     if snapshot.get("host_key"):
         from . import host_key
 

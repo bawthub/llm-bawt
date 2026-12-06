@@ -336,15 +336,6 @@ The immediate rollout targets the app restart. Bridge/auxiliary source restart
 rows are not implicitly guarded: they need their own explicit mount/path
 classification. Image-only tenants need no runtime-source binding.
 
-## Same-image routing repair (TASK-1179; activated on echo 2026-10-19)
-
-See [OPS_ROUTING_REPAIR.md](OPS_ROUTING_REPAIR.md) for the disabled-by-default
-`bawthub.reconcile-prod-routing` action, approval binding, routed verification,
-and worker/bootstrap activation gates. Echo has the tested worker and enabled,
-approval-gated operation. **Disabled 2026-11-03 (TASK-1173):** Traefik now reads a file provider, so label repair no longer applies; route changes are reviewed edits to `bawthub/deploy/traefik/dynamic/routes.yml`. Historical: approved job `389fd3f7eb2742a8944f82158b51154b`
-completed the repair and both hostname-routed health endpoints returned HTTP 200.
-A catalog row alone does not upgrade an immutable worker on other installations.
-
 ## Compose configuration drift guard and reconcile (TASK-1518; not activated)
 
 See [OPS_CONFIG_RECONCILE.md](OPS_CONFIG_RECONCILE.md). `deploy_image` specs
