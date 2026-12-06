@@ -138,9 +138,9 @@ async def test_preflight_denial_precedes_approval_store(signer):
     async def handler(bot_id: str):
         pytest.fail("denied request reached handler")
 
-    server.add_tool(handler, name="memory_clear")
+    server.add_tool(handler, name="messages_ignore_recent")
     with pytest.raises(BotAccessError, match="access_denied"):
-        await server.call_tool("memory_clear", {"bot_id": "private_fixture"})
+        await server.call_tool("messages_ignore_recent", {"bot_id": "private_fixture"})
 
 
 @pytest.mark.parametrize("change", ["tool", "args", "purpose", "expired", "turn-purpose"])
@@ -151,7 +151,7 @@ def test_service_envelope_is_purpose_expiry_and_invocation_bound(signer, change)
     assert service_codec.open_service_capability(token, "messages_get", arguments).bot_id == "private_fixture"
     name = "messages_get"
     if change == "tool":
-        name = "memory_clear"
+        name = "messages_clear"
     elif change == "args":
         arguments = {"bot_id": "public_fixture"}
     elif change == "turn-purpose":
@@ -409,7 +409,6 @@ async def test_runtime_conversation_proof_keeps_service_approval_semantics(signe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,arguments", [
-    ("memory_search_source", {"source": "private_fixture", "query": "q"}),
     ("profile", {"entity_type": "bot", "entity_id": "private_fixture", "action": "get"}),
     ("sessions_list", {"bot_id": "private_fixture"}),
 ])

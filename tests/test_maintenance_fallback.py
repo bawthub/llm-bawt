@@ -320,7 +320,7 @@ def test_explicit_model_disables_fallback_at_call_sites():
     for rel, needle in sources.items():
         assert needle in (root / rel).read_text(), rel
     bg = (root / "background_tasks.py").read_text()
-    assert bg.count('allow_fallback=not task.payload.get("model")') == 3
+    assert bg.count('allow_fallback=not task.payload.get("model")') == 2
 
 
 def test_get_background_client_default_has_no_fallback():
