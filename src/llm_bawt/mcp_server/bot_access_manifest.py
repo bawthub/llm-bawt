@@ -1,22 +1,19 @@
 """Explicit protected-data tool classifications; catalog tests enforce coverage."""
 
 BOT_TARGET_TOOLS = frozenset({
-    "memory_store", "memory_search", "memory_update", "memory_delete", "memory_clear",
-    "memory_supersede", "memory_list_recent", "memory_list_high_importance",
-    "memory_delete_by_source_messages", "memory_regenerate_embeddings", "memory_consolidate",
-    "memory_update_meaning", "messages_add", "messages_get", "messages_get_by_id",
+    "messages_add", "messages_get", "messages_get_by_id",
     "messages_get_for_summary", "messages_preview_recent", "messages_preview_since_minutes",
     "messages_preview_ignored", "messages_ignore_recent", "messages_ignore_since_minutes",
     "messages_ignore_by_id", "messages_forget", "messages_restore_ignored", "messages_mark_recalled",
-    "messages_clear", "messages_remove_last_partial", "facts_extract", "context_get_recent",
-    "system_stats", "system_run_maintenance", "sessions_get", "sessions_close",
+    "messages_clear", "messages_remove_last_partial", "context_get_recent",
+    "system_stats", "sessions_get", "sessions_close",
     "sessions_get_active", "sessions_get_or_create_active", "sessions_rotate",
     "self_tail", "self_system_prompt", "self_model", "agent_context_health",
 })
 AGGREGATE_TOOLS = frozenset({
-    "memory_list_sources", "memory_search_all", "messages_search_all", "sessions_list",
+    "messages_search_all", "sessions_list",
 })
-SPECIAL_TOOLS = frozenset({"memory_search_source", "profile"})
+SPECIAL_TOOLS = frozenset({"profile"})
 # Existing self-namespace capabilities/backend/protected gates remain authoritative.
 SELF_NAMESPACE_TOOLS = frozenset({
     "working_memory_list", "working_memory_create", "working_memory_update", "context_recall",

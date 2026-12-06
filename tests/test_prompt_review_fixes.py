@@ -8,17 +8,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import (Boolean, Column, DateTime, Float, JSON, MetaData, String,
+from sqlalchemy import (Column, DateTime, JSON, MetaData, String,
                         Table, create_engine, event, insert, select, text)
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.inter_bot_delivery import DeliveryRecord, InterBotDeliveryStore
-from llm_bawt.memory.message_store import MessageRowStore
-from llm_bawt.memory.postgresql_messages import PostgreSQLMessageMixin
-from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
-from llm_bawt.memory.summary_extraction_policy import summary_allows_extraction
 from llm_bawt.prompt_purge import PromptPurgeGuard
-from llm_bawt.service.prompt_execution import PromptHistoryManager, create_prompt_instance
 from llm_bawt.service.routes import inter_bot_deliveries as routes
 
 
@@ -126,133 +121,6 @@ def test_mcp_cancel_cannot_bypass_generic_route(delivery_api, monkeypatch):
     store.cancel.assert_not_called()
 
 
-@pytest.fixture
-def history_backend(engine):
-    from llm_bawt.memory.postgresql import sessions_table
-
-    sessions_table.create(engine)
-    with engine.begin() as conn:
-        conn.execute(insert(sessions_table), [
-            {"id": session_id, "bot_id": "test", "user_id": "owner", "status": "active"}
-            for session_id in ("personal", "automation")
-        ])
-    table = Table("messages_test", MetaData(),
-                  Column("id", String, primary_key=True), Column("role", String),
-                  Column("content", String), Column("timestamp", Float),
-                  Column("session_id", String), Column("attachments", JSON),
-                  Column("reasoning", String), Column("author_entity_type", String),
-                  Column("author_entity_id", String), Column("processed", Boolean, default=False),
-                  Column("summary_metadata", JSON), Column("created_at", DateTime))
-    table.metadata.create_all(engine)
-    backend = PostgreSQLMessageMixin()
-    backend.bot_id = "test"
-    backend.engine, backend.messages_table, backend._messages_table_name = engine, table, table.name
-    backend._message_rows = MessageRowStore(engine, table, table.name)
-    manager = PostgreSQLShortTermManager.__new__(PostgreSQLShortTermManager)
-    manager._backend = backend
-    manager._session_id_cache = "personal"
-    history = PromptHistoryManager.__new__(PromptHistoryManager)
-    history.messages, history._db_backend = [], manager
-    return history, backend
-
-
-@pytest.mark.parametrize("extract", [False, True])
-def test_prompt_request_persists_atomic_extraction_policy_for_both_roles(history_backend, extract, monkeypatch):
-    from llm_bawt.service import prompt_execution
-    from llm_bawt.service import prompt_capabilities
-    history, backend = history_backend
-    monkeypatch.setattr(prompt_capabilities, "resolve_prompt_target", lambda *a: "bound-model")
-    monkeypatch.setattr(prompt_execution, "PromptLLMBawt", lambda **kw: SimpleNamespace(history_manager=history))
-    service = SimpleNamespace(config=SimpleNamespace(model_copy=lambda **kw: object()))
-    request = SimpleNamespace(bot_id="test", model="bound-model", user="owner",
-                              augment_memory=False, extract_memory=extract)
-    create_prompt_instance(service, request)
-    statements = []
-    event.listen(backend.engine, "before_cursor_execute",
-                 lambda conn, cursor, sql, *args: statements.append(sql))
-    for role in ("user", "assistant"):
-        history.add_message(role, f"{role} private fact", message_id=role, session_id="automation")
-    # INSERT itself carries exclusion; no later UPDATE window for the selector.
-    assert not any(sql.lstrip().upper().startswith("UPDATE") for sql in statements)
-    with backend.engine.connect() as conn:
-        rows = conn.execute(select(backend.messages_table)).mappings().all()
-    assert all(row["processed"] is (not extract) for row in rows)
-    assert all(row["session_id"] == "automation" for row in rows)
-    assert len(backend.get_unprocessed_messages(user_id="owner")) == (2 if extract else 0)
-    assert history._db_backend._session_id_cache == "personal"
-    # Stable-id updates cannot revive an excluded row even with default consent.
-    backend.add_message("user", "user", "edited", 2)
-    assert len(backend.get_unprocessed_messages(user_id="owner")) == (2 if extract else 0)
-
-
-def test_excluded_message_insert_failure_leaves_no_extractable_row(history_backend):
-    history, backend = history_backend
-    history.extract_memory = False
-    def fail_insert(conn, cursor, sql, *args):
-        if sql.lstrip().upper().startswith("INSERT"):
-            raise RuntimeError("injected insert failure")
-    event.listen(backend.engine, "before_cursor_execute", fail_insert)
-    with pytest.raises(RuntimeError, match="injected insert failure"):
-        history.add_message("user", "Secret", message_id="failed", session_id="automation")
-    event.remove(backend.engine, "before_cursor_execute", fail_insert)
-    assert backend.get_unprocessed_messages(user_id="owner") == []
-    with backend.engine.connect() as conn:
-        assert conn.execute(select(backend.messages_table)).first() is None
-
-
-def test_extraction_policy_is_request_local(history_backend):
-    history, backend = history_backend
-    history.extract_memory = False
-    history.add_message("user", "Excluded", message_id="private", session_id="automation")
-    other = PromptHistoryManager.__new__(PromptHistoryManager)
-    other.messages, other._db_backend = [], history._db_backend
-    other.add_message("user", "Allowed", message_id="ordinary", session_id="personal")
-    assert [row["id"] for row in backend.get_unprocessed_messages(user_id="owner")] == ["ordinary"]
-    assert backend.get_unprocessed_messages() == []
-    assert backend.get_unprocessed_messages(user_id="other-owner") == []
-
-
-@pytest.mark.parametrize("excluded_role", ["user", "assistant"])
-def test_summary_derived_extraction_skips_any_excluded_source(history_backend, excluded_role):
-    history, backend = history_backend
-    history.extract_memory = True
-    history.add_message("user", "User secret", message_id="user", session_id="automation")
-    history.add_message("assistant", "Assistant repeats secret", message_id="assistant", session_id="automation")
-    backend._message_rows.upsert(message_id="summary", role="summary", content="User secret",
-                                timestamp=3, session_id="automation")
-    with backend.engine.begin() as conn:
-        conn.execute(backend.messages_table.update().where(backend.messages_table.c.id == "summary")
-                     .values(summary_metadata={"message_ids": ["user", "assistant"]}))
-    assert summary_allows_extraction(backend, "summary")
-    history.extract_memory = False
-    history.add_message(excluded_role, "Private updated content", message_id=excluded_role, session_id="automation")
-    assert not summary_allows_extraction(backend, "summary")
-    assert not summary_allows_extraction(backend, "missing-summary")
-
-
-def test_summary_extraction_entrypoint_does_not_send_opted_out_user_content(history_backend, monkeypatch):
-    from llm_bawt.service.background_tasks import BackgroundTasksMixin
-    from llm_bawt.memory.extraction.service import MemoryExtractionService
-    history, backend = history_backend
-    history.extract_memory = False
-    history.add_message("user", "Never extract my secret", message_id="user", session_id="automation")
-    with backend.engine.begin() as conn:
-        conn.execute(insert(backend.messages_table).values(id="summary", role="summary",
-                     content="Never extract my secret", summary_metadata={"message_ids": ["user"]}))
-    monkeypatch.setattr("llm_bawt.memory.postgresql.PostgreSQLMemoryBackend", lambda *a, **kw: backend)
-    extract = Mock(side_effect=AssertionError("Excluded content reached extraction"))
-    monkeypatch.setattr(MemoryExtractionService, "extract_from_summary", extract)
-    service = BackgroundTasksMixin()
-    service.config = SimpleNamespace()
-    service._get_background_client = lambda **_kw: (object(), "mock")
-    service.get_memory_client = lambda *a: object()
-    result = service._extract_from_summaries([
-        {"created": True, "summary_id": "summary", "summary_text": "Never extract my secret"}
-    ], "test", "owner")
-    assert result["summaries_processed"] == 0
-    extract.assert_not_called()
-
-
 def schedule_tables(engine):
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.service.prompt_schedule_store import PromptScheduleStore
@@ -344,7 +212,7 @@ def purge_runtime(engine, monkeypatch):
     schedule_tables(engine)
     with engine.begin() as conn:
         for table, columns in {
-            "messages": "bot_id TEXT", "memories": "bot_id TEXT",
+            "messages": "bot_id TEXT",
             "forgotten_messages": "bot_id TEXT",
             "bot_profiles": "slug TEXT, include_in_global_search BOOLEAN DEFAULT 1",
             "bot_profile_tags": "bot_slug TEXT, tag_slug TEXT",

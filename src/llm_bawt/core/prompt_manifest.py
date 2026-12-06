@@ -76,7 +76,6 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     # TASK-2725 step 6: modules read this turn's moments, so they walk after
     # them; GLOBAL_INSTRUCTIONS places them after companion_base.
     SectionSpec("companion_modules", PER_TURN, "_sec_companion_modules", applies_to=("chat",)),
-    SectionSpec("cold_start_memory", PER_TURN, "_sec_cold_start_memory"),
     SectionSpec("tts_output", PER_TURN, "_sec_tts_output", applies_to=("chat",)),
     # TASK-2722: companion time-gap note + opener. Chat-only; it appears only on
     # the first turn after a gap, at the tail so the cached prefix is untouched.

@@ -340,7 +340,7 @@ class NewSessionLifecycle:
                 "bot_id": intent.bot_id, "user": intent.user_id,
                 "messages": [{"role": "user", "content": "/new"}],
                 "prefer_steer": False, "stream": False,
-                "extract_memory": False, "augment_memory": True,
+                "augment_memory": True,
             }
             record, _ = self.store.enqueue(
                 sender_bot_id=intent.author.entity_id,
@@ -487,7 +487,7 @@ class NewSessionLifecycle:
                     "messages": [{"role": "user", "content": "/new"}],
                     "inter_bot_reset_only": True,
                     "prefer_steer": False, "stream": False,
-                    "extract_memory": False, "augment_memory": True,
+                    "augment_memory": True,
                 }, connection=conn,
             )
             return record, None

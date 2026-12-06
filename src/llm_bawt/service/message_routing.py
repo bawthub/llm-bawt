@@ -409,7 +409,7 @@ class MessageRouter:
                 "bot_id": slug, "user": owner,
                 "messages": [{"role": "user", "content": message.strip()}],
                 "model": model_ref, "prefer_steer": False, "stream": True,
-                "augment_memory": True, "extract_memory": True,
+                "augment_memory": True,
             }
             if binding:
                 payload["session_id"] = binding["session_id"]

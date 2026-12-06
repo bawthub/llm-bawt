@@ -87,15 +87,12 @@ def test_emote_removal_preserves_ordinary_text(raw, expected):
 
 def test_purge_evicts_actual_partition_caches(monkeypatch):
     from llm_bawt.bot_purge_execute import evict_partition_caches
-    from llm_bawt.memory import message_store, postgresql
-    memory = {"memories_p_fixtureagent": object(), "memories_p_other": object()}
+    from llm_bawt.memory import message_store
     messages = {"messages_p_fixtureagent": object(), "messages_p_other": object()}
     forgotten = {"forgotten_messages_p_fixtureagent": object()}
-    monkeypatch.setattr(postgresql, "_memory_table_cache", memory)
     monkeypatch.setattr(message_store, "_message_table_cache", messages)
     monkeypatch.setattr(message_store, "_forgotten_table_cache", forgotten)
     evict_partition_caches("fixture-agent")
-    assert set(memory) == {"memories_p_other"}
     assert set(messages) == {"messages_p_other"}
     assert forgotten == {}
 

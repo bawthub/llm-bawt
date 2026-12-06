@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0009_drop_gate_custody_columns`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0010_drop_old_memory`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -17,6 +17,9 @@ all rows, defaults and sequence state; a complete runtime-bootstrapped table nee
 no DDL. Runtime ownership is checked on the existing turn-log bootstrap connection.
 `0009_drop_gate_custody_columns` drops the retired gate-custody and spawn-hold
 `ops_jobs` columns and the gate-attempt index (TASK-2879).
+`0010_drop_old_memory` removes the retired long-term memory system's tables, jobs,
+settings, prompts and extraction-only columns (TASK-2875); unstamped databases get
+the same cleanup from `memory/old_memory_cleanup` at app startup.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 

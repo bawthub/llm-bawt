@@ -944,7 +944,7 @@ class HistoryManager:
             return f"{months} months ago"
     
     def add_message(self, role, content, message_id=None, attachments=None,
-                    reasoning=None, session_id=None, author=None, extract_memory=True):
+                    reasoning=None, session_id=None, author=None):
         """Append a message to history and save.
 
         If ``message_id`` is provided, it is used as the persistent ID so
@@ -982,8 +982,6 @@ class HistoryManager:
             _extra = {"session_id": session_id} if session_id else {}
             if author is not None:
                 _extra["author"] = author
-            if not extract_memory:
-                _extra["extract_memory"] = False
             persisted_id = self._db_backend.add_message(
                 role, content, message.timestamp,
                 message_id=provided_id,

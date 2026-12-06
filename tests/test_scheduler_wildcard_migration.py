@@ -1,7 +1,7 @@
 """TASK-2258: legacy per-bot maintenance jobs with run history must not stop startup.
 
-The per-bot HISTORY_SUMMARIZATION and MEMORY_EXTRACTION jobs became one
-wildcard job each. Their runs reference the job row without ON DELETE CASCADE,
+Per-bot HISTORY_SUMMARIZATION jobs became one
+wildcard job. Their runs reference the job row without ON DELETE CASCADE,
 so migrating has to move the runs onto the wildcard before the legacy rows go.
 The PostgreSQL acceptance reuses :func:`run_migration_scenario`.
 """
@@ -25,7 +25,7 @@ from llm_bawt.service.scheduler import (
 )
 from llm_bawt.utils.config import Config
 
-MIGRATED = (JobType.HISTORY_SUMMARIZATION, JobType.MEMORY_EXTRACTION)
+MIGRATED = (JobType.HISTORY_SUMMARIZATION,)
 
 
 class _Defaults:
@@ -106,7 +106,7 @@ def test_existing_wildcard_leaves_jobs_and_runs_alone(sqlite_engine, monkeypatch
     monkeypatch.setattr(scheduler, "RuntimeSettingsResolver", _Defaults)
     create_scheduler_tables(sqlite_engine)
     with Session(sqlite_engine) as session:
-        wildcard = ScheduledJob(job_type=JobType.MEMORY_EXTRACTION, bot_id="*", interval_minutes=15)
+        wildcard = ScheduledJob(job_type=JobType.HISTORY_SUMMARIZATION, bot_id="*", interval_minutes=15)
         session.add(wildcard)
         session.flush()
         session.add(JobRun(job_id=wildcard.id, bot_id="alpha", status=JobStatus.SUCCESS))
@@ -116,7 +116,7 @@ def test_existing_wildcard_leaves_jobs_and_runs_alone(sqlite_engine, monkeypatch
     init_default_jobs(sqlite_engine, Config())
 
     with Session(sqlite_engine) as session:
-        jobs = _jobs(session, JobType.MEMORY_EXTRACTION)
+        jobs = _jobs(session, JobType.HISTORY_SUMMARIZATION)
         assert [(j.id, j.interval_minutes) for j in jobs] == [(wildcard_id, 15)]
         assert session.exec(select(JobRun)).one().job_id == wildcard_id
 

@@ -21,8 +21,8 @@ def turn(bot="reader", user="owner", name="turn-1"):
 
 
 def admit(store, source):
-    return store.admit(source, tool_name="memory_store", write_kind="memory",
-                       invocation_hash="a" * 64, action="store")
+    return store.admit(source, tool_name="profile", write_kind="trait",
+                       invocation_hash="a" * 64, action="set")
 
 
 def test_envelope_cannot_promote_fetched_text_to_user_role():
@@ -32,21 +32,15 @@ def test_envelope_cannot_promote_fetched_text_to_user_role():
     assert set(value) == {"untrusted_content", "source", "data"}
 
 
-@pytest.mark.parametrize("name", [
-    "working_memory_create", "working_memory_update", "memory_store",
-    "memory_update", "memory_delete", "memory_delete_by_source_messages",
-    "memory_update_meaning", "memory_consolidate", "memory_clear",
-])
+@pytest.mark.parametrize("name", ["working_memory_create", "working_memory_update"])
 def test_prompt_persistent_mcp_writes_are_classified(name):
-    assert write_kind(name, {}) in {"memory", "working_memory"}
+    assert write_kind(name, {}) == "working_memory"
 
 
-def test_extraction_only_classifies_bot_initiated_storing_tool():
-    assert write_kind("facts_extract", {}) == "memory"
-    assert write_kind("facts_extract", {"store": False}) is None
-    # Shared storage/background extraction are not dispatch names or gated APIs.
-    assert write_kind("store_extracted_memory", {}) is None
+def test_reads_and_retired_tools_are_not_writes():
+    assert write_kind("profile", {"action": "set"}) == "trait"
     assert write_kind("working_memory_list", {}) is None
+    assert write_kind("memory_store", {}) is None
 
 
 def test_source_names_are_dispatcher_scoped():
@@ -55,7 +49,7 @@ def test_source_names_are_dispatcher_scoped():
     assert external_source("mcp__crawl4ai__md")
     assert external_source("mcp__bawthub__media_queue") == "bawthub:media_queue"
     assert external_source("mcp__unrelated__web_search") is None
-    assert external_source("memory_search") is None
+    assert external_source("messages_find") is None
 
 
 def test_exposure_is_sticky_and_receipts_contain_no_proposed_text(store):
@@ -114,7 +108,7 @@ def test_fleet_ancestry_is_retained_without_holding_checkpoints(store):
     assert store.seen(receiver) and store.seen(next_receiver)
     assert not checkpoint(store, receiver).held
     assert not checkpoint(store, next_receiver).held
-    assert admit(store, next_receiver).held  # Long-term memory policy unchanged.
+    assert admit(store, next_receiver).held  # Trait policy unchanged.
     assert store.admit(next_receiver, tool_name="profile", write_kind="trait",
                        invocation_hash="c" * 64).held
     store.expose(receiver)

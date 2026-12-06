@@ -1,10 +1,10 @@
-"""Who actually spoke a stored message, for the maintenance pipeline.
+"""Who actually spoke a stored message, for summarization.
 
 Inter-bot deliveries are persisted with provider ``role="user"`` (the SDK needs
 a user turn), but their durable authorship (``author_entity_type='bot'``,
-written from the delivery record) says a bot wrote them. Fact extraction and
-summarization must honor that authorship, never the role alone, and never
-content that merely claims to come from a bot.
+written from the delivery record) says a bot wrote them. Summarization must
+honor that authorship, never the role alone, and never content that merely
+claims to come from a bot.
 
 Rows with NULL authorship keep their role-based meaning: the audited backfill
 already resolved every legacy row it could prove, so NULL on a user row is the
@@ -74,12 +74,3 @@ def summary_label(speaker: Speaker) -> str:
     if speaker.kind == BOT:
         return f"Bot '{speaker.bot_id}'"
     return speaker.kind
-
-
-def human_user_turns_present(messages: list[Any]) -> bool:
-    return any(speaker_of(m).is_human_user for m in messages)
-
-
-def extraction_input(messages: list[Any]) -> list[Any]:
-    """Exclude inter-bot speech and internal tool results from user facts."""
-    return [m for m in messages if speaker_of(m).kind not in (BOT, TOOL)]

@@ -15,7 +15,7 @@ from llm_bawt.service.schemas import MemoryForgetRequest
 def service(monkeypatch):
     svc = Mock()
     owner_client = Mock()
-    owner_client.forget_recent_messages.return_value = {"messages_ignored": 2, "memories_deleted": 1}
+    owner_client.forget_recent_messages.return_value = {"messages_ignored": 2}
     owner_client.preview_messages_since_minutes.return_value = []
     svc.get_memory_client.return_value = owner_client
     monkeypatch.setattr(routes, "get_service", lambda: svc)
@@ -38,7 +38,7 @@ def test_count_forget_uses_the_owner_bound_client_and_thread(service):
     svc.get_memory_client.assert_called_once_with("b", "alice")
     owner_client.forget_recent_messages.assert_called_once_with(3, session_id="t1")
     shared.forget_recent_messages.assert_not_called()
-    assert (resp.messages_ignored, resp.memories_deleted) == (2, 1)
+    assert resp.messages_ignored == 2
 
 
 def test_preview_requires_owner(service):

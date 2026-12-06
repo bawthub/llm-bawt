@@ -21,7 +21,7 @@ from llm_bawt.mcp_server.bot_access_identity import _service_capability
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from llm_bawt.mcp_server.client import MemoryClient, _MCPShortTermManager
 from llm_bawt.mcp_server.storage import MemoryStorage
-from llm_bawt.memory.speaker_attribution import TOOL, USER, extraction_input, speaker_of
+from llm_bawt.memory.speaker_attribution import TOOL, USER, speaker_of
 from llm_bawt.message_authorship import (
     SYSTEM_AUTHORS,
     AuthorReference,
@@ -97,7 +97,6 @@ def test_speaker_of_system_row_is_tool_even_without_envelope():
     assert speaker_of({"role": "user", "content": "x",
                        "author": AuthorReference.system(MCP_ID)}).kind == TOOL
     assert speaker_of(human).kind == USER
-    assert extraction_input([row, human]) == [human]
 
 
 def test_presentation_of_system_author_is_fixed_and_lookup_free():
@@ -117,10 +116,6 @@ class _Backend:
 
     def add_message(self, **kwargs):
         self.writes.append(kwargs)
-
-    def get_unprocessed_messages(self, limit=100, *, user_id=None):
-        self.read_scope = (limit, user_id)
-        return self.rows
 
 
 def _storage(backend):
@@ -150,14 +145,6 @@ def test_storage_refuses_untrusted_or_mixed_authors(kwargs):
         asyncio.run(_storage(backend).add_message(
             role="assistant", content="x", bot_id=BOT, session_id="s1", **kwargs))
     assert backend.writes == []
-
-
-def test_unprocessed_reader_hydrates_system_rows():
-    backend = _Backend([{"id": "m1", "role": "user", "content": "x", "timestamp": 1.0,
-                         "author_entity_type": "system", "author_entity_id": MCP_ID}])
-    [message] = asyncio.run(_storage(backend).get_unprocessed_messages(bot_id=BOT, user_id=USER_ID))
-    assert backend.read_scope == (100, USER_ID)
-    assert message.author == AuthorReference("system", MCP_ID)
 
 
 # ---------------------------------------------------------------- MCP fence

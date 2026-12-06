@@ -1067,8 +1067,7 @@ class RuntimeSettingsResolver:
 def resolve_job_model(config: Config, key: str) -> str | None:
     """Resolve a background-job model alias from the GLOBAL runtime setting.
 
-    Background-job models (history summarization, memory extraction, profile
-    maintenance) are system-wide, not per-bot (TASK-522), so this resolves at
+    Background-job models (history summarization, profile maintenance) are system-wide, not per-bot (TASK-522), so this resolves at
     **global scope only** — a fresh ``RuntimeSettingsResolver`` with no bot, so
     a stray bot-scoped row can never shadow the global value. Falls back to the
     key's declared ``SETTING_DEFINITIONS`` default when no global row exists.

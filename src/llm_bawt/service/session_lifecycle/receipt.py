@@ -368,7 +368,7 @@ class NewSessionReceipt:
                 # completion authority; atomically replace it with app text.
                 reply = conn.execute(text("""
                     UPDATE messages SET content=:content, author_entity_type='bot',
-                        author_entity_id=:bot, processed=true
+                        author_entity_id=:bot
                     WHERE bot_id=:storage_bot AND id=:assistant AND role='assistant'
                       AND session_id=:session RETURNING id
                 """), {"content": confirmation, "bot": intent.bot_id,
@@ -453,9 +453,9 @@ class NewSessionReceipt:
             conn.execute(text("""
                 INSERT INTO messages (bot_id, id, role, content, timestamp,
                                       session_id, author_entity_type,
-                                      author_entity_id, processed)
+                                      author_entity_id)
                 VALUES (:bot, :id, 'assistant', :content, :timestamp,
-                        :session, 'bot', :author, true)
+                        :session, 'bot', :author)
             """), {"bot": storage_bot, "id": message_id,
                     "content": confirmation,
                     "timestamp": float(timestamp) - 0.0001,

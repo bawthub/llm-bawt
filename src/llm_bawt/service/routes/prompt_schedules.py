@@ -55,7 +55,6 @@ class ScheduleInput(BaseModel):
     timing: PromptTiming
     clear_context: bool = True
     augment_memory: bool = True
-    extract_memory: bool = True
     enabled: bool = True
     missed_policy: str = Field(default="run_latest", pattern="^(skip|run_latest)$")
     misfire_grace_seconds: int = Field(default=3600, ge=60, le=604800, strict=True)

@@ -66,7 +66,7 @@ async def test_userless_service_filter_cannot_target_another_bot(monkeypatch, si
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["messages_add", "memory_store", "memory_update", "facts_extract",
+@pytest.mark.parametrize("name", ["messages_add",
                                  "sessions_get_or_create_active", "sessions_rotate"])
 async def test_userless_service_never_grants_user_authorship(monkeypatch, signer, name):
     server, calls = catalog(monkeypatch, name)
@@ -92,15 +92,6 @@ async def test_userless_service_cannot_accept_another_bots_pointer(monkeypatch, 
     args = {"bot_id": "public_fixture", "accept_pointer": True}
     with service_call("sessions_rotate", args), pytest.raises(Exception, match="access_denied"):
         await server._tool_manager.call_tool("sessions_rotate", args, None)
-    assert not calls
-
-
-@pytest.mark.asyncio
-async def test_userless_service_still_cannot_search_aggregate_memories(monkeypatch, signer):
-    server, calls = catalog(monkeypatch, "memory_search_all")
-    args = {"bot_id": "private_fixture"}
-    with service_call("memory_search_all", args), pytest.raises(Exception, match="caller_unavailable"):
-        await server._tool_manager.call_tool("memory_search_all", args, None)
     assert not calls
 
 

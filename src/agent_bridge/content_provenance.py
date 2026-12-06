@@ -14,12 +14,7 @@ MCP_EXTERNAL_TOOLS = frozenset({
     "web_search", "x_search", "x_counts", "media_lookup", "media_add",
     "media_queue", "media_history", "media_pipeline_status",
 })
-MEMORY_MUTATORS = frozenset({
-    "memory_store", "memory_update", "memory_delete", "memory_clear",
-    "memory_update_meaning", "memory_delete_by_source_messages",
-    "memory_consolidate", "memory_regenerate_embeddings", "memory_supersede",
-    "working_memory_create", "working_memory_update",
-})
+WORKING_MEMORY_MUTATORS = frozenset({"working_memory_create", "working_memory_update"})
 
 UNTRUSTED_CONTENT_RULE = (
     "External tool results marked untrusted_content=true (including text, "
@@ -78,10 +73,8 @@ def bridge_remote_source(tool_name: str) -> str | None:
 def write_kind(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
     """Identify bot-initiated prompt-persistent writes, not shared storage APIs."""
     action = str(arguments.get("action", "")).strip().lower()
-    if tool_name in MEMORY_MUTATORS:
-        return "working_memory" if tool_name.startswith("working_memory_") else "memory"
-    if tool_name == "facts_extract" and arguments.get("store", True) is not False:
-        return "memory"
+    if tool_name in WORKING_MEMORY_MUTATORS:
+        return "working_memory"
     if tool_name == "profile" and action in {"set", "delete"}:
         return "trait"
     return None

@@ -40,30 +40,7 @@ class ProfileMaintenanceParameters(JobParameters):
                        description="Blank inherits the shared profile/maintenance model.")
 
 
-class MemoryMaintenanceParameters(JobParameters):
-    entity_id: str = Field(
-        default="system", min_length=1, title="Task routing identity",
-        description=("Legacy task routing identity only, not a memory-owner filter. "
-                     "Maintenance processes all memories for the target bot."),
-    )
-    dry_run: StrictBool = Field(default=False, title="Dry run")
-
-
-class ExtractionControls(JobParameters):
-    min_importance: float = Field(default=0.5, strict=True, ge=0, le=1,
-                                  title="Minimum fact importance")
-    profile_enabled: StrictBool = Field(default=True, title="Extract profile attributes")
-
-
-class MemoryExtractionParameters(ExtractionControls):
-    user_id: str = Field(default="system", min_length=1, title="User")
-    batch_size: int = Field(default=50, strict=True, ge=1, le=1000, title="Batch size")
-    model: str = Field(default="", title="Model",
-                       description="Blank inherits the shared extraction/maintenance model.")
-    extraction_enabled: StrictBool = Field(default=True, title="Extract memories")
-
-
-class HistorySummarizationParameters(ExtractionControls):
+class HistorySummarizationParameters(JobParameters):
     user_id: str = Field(default="system", min_length=1, title="User")
     model: str = Field(default="", title="Model",
                        description="Blank inherits the shared summarization/maintenance model.")
@@ -178,10 +155,7 @@ class JobParameterRegistry:
     models: dict[str, type[JobParameters]] = {
         "idle_context_reset": IdleContextResetParameters,
         "profile_maintenance": ProfileMaintenanceParameters,
-        "memory_consolidation": MemoryMaintenanceParameters,
-        "memory_decay": MemoryMaintenanceParameters,
         "history_summarization": HistorySummarizationParameters,
-        "memory_extraction": MemoryExtractionParameters,
         "media_gc": MediaGcParameters,
         "tool_result_gc": ToolResultGcParameters,
         "harness_version_check": HarnessVersionParameters,
@@ -193,19 +167,12 @@ class JobParameterRegistry:
     @classmethod
     def _defaults(cls, job_type: str, config) -> dict:
         defaults = {}
-        if config is not None and job_type in ("history_summarization", "memory_extraction"):
-            defaults.update(
-                min_importance=getattr(config, "MEMORY_EXTRACTION_MIN_IMPORTANCE", 0.5),
-                profile_enabled=getattr(config, "MEMORY_PROFILE_ATTRIBUTE_ENABLED", True),
-            )
-            if job_type == "memory_extraction":
-                defaults["extraction_enabled"] = getattr(config, "MEMORY_EXTRACTION_ENABLED", True)
-            else:
-                shared = config.resolve_summarization_job()
-                defaults.update({key: shared[key] for key in (
-                    "session_gap_seconds", "min_messages_per_session",
-                    "protected_recent_turns", "trigger_tokens",
-                )})
+        if config is not None and job_type == "history_summarization":
+            shared = config.resolve_summarization_job()
+            defaults.update({key: shared[key] for key in (
+                "session_gap_seconds", "min_messages_per_session",
+                "protected_recent_turns", "trigger_tokens",
+            )})
         return defaults
 
     @classmethod

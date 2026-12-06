@@ -24,7 +24,7 @@ def _run(result) -> JobRun:
     engine = create_engine("sqlite://", poolclass=StaticPool,
                            connect_args={"check_same_thread": False})
     SQLModel.metadata.create_all(engine, tables=[ScheduledJob.__table__, JobRun.__table__])
-    job = ScheduledJob(job_type=JobType.MEMORY_EXTRACTION, bot_id="test")
+    job = ScheduledJob(job_type=JobType.MEDIA_GC, bot_id="test")
     with Session(engine) as session:
         session.add(job)
         session.commit()
@@ -40,7 +40,7 @@ def _run(result) -> JobRun:
 @pytest.mark.parametrize(("result", "expected"), [
     ({"skipped": True, "reason": "No human-authored messages in window"}, JobStatus.SKIPPED),
     ({"skipped": True, "error": "boom"}, JobStatus.FAILED),
-    ({"facts_stored": 2}, JobStatus.SUCCESS),
+    ({"deleted": 2}, JobStatus.SUCCESS),
 ])
 def test_task_result_shape_persists_job_run_status(result, expected):
     run = _run(result)

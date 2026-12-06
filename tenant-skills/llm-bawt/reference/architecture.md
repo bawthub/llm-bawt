@@ -73,7 +73,7 @@ Direct calls need a caller key (TASK-2380): prefer MCP tools and keyed helpers (
 
 Every `/v1/chat/completions` request: 1 Pre-process → 2 Context build (system prompt from bot config + profile) → 3 Memory retrieval (pgvector, if `augment_memory`) → 4 History filter (token budget) → 5 Message assembly → 6 Execute (LLM client + tool loop, or agent bridge) → 7 Post-process (memory extraction, history persist, turn log).
 
-Request extensions beyond OpenAI spec: `bot_id`, `augment_memory`, `extract_memory`, `include_summaries` (dead legacy — see below), `tts_mode`, `user` (memory/history scoping), `session_id`.
+Request extensions beyond OpenAI spec: `bot_id`, `augment_memory`, `include_summaries` (dead legacy — see below), `tts_mode`, `user` (memory/history scoping), `session_id`.
 
 ## Agent backend routing
 

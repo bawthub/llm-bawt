@@ -68,10 +68,8 @@ class _BlockingProbe:
         return result
 
 
-def test_every_task_type_except_consolidation_has_a_handler():
-    # MEMORY_CONSOLIDATION has never had a handler (it is run through
-    # MEMORY_MAINTENANCE); everything else must be routed.
-    assert set(TaskType) - set(BackgroundTasksMixin.TASK_HANDLERS) == {TaskType.MEMORY_CONSOLIDATION}
+def test_every_task_type_has_a_handler():
+    assert set(TaskType) == set(BackgroundTasksMixin.TASK_HANDLERS)
 
 
 @pytest.mark.parametrize("task_type", HANDLED, ids=lambda t: t.value)
@@ -138,8 +136,9 @@ def test_handler_exception_becomes_a_failed_result():
 
 def test_unhandled_task_type_still_fails_cleanly():
     service = _service()
+    service.TASK_HANDLERS = {}
     try:
-        result = asyncio.run(service.process_task(_task(TaskType.MEMORY_CONSOLIDATION)))
+        result = asyncio.run(service.process_task(_task(TaskType.TOOL_RESULT_GC)))
     finally:
         service._bg_executor.shutdown(wait=True)
     assert result.status is TaskStatus.FAILED

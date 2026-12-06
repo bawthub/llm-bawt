@@ -20,7 +20,6 @@ from llm_bawt.mcp_server import client as client_module
 from llm_bawt.mcp_server import client_transport
 from llm_bawt.mcp_server.client import (
     MemoryClient,
-    MemoryResult,
     MessageResult,
     _MCPShortTermManager,
     _run_async,
@@ -48,13 +47,12 @@ def test_facade_exposes_each_mixin_method_without_shadowing():
             seen.add(name)
             assert name not in vars(MemoryClient), f"{name} shadowed on the facade"
             assert getattr(MemoryClient, name) is method
-    assert {"stats", "run_maintenance", "search_all_messages", "_call_server"} <= seen
+    assert {"stats", "search_all_messages", "_call_server"} <= seen
 
 
 def test_public_imports_stay_on_client_module():
-    for name in ("MemoryResult", "MessageResult", "_MCPShortTermManager", "_run_async", "get_memory_client"):
+    for name in ("MessageResult", "_MCPShortTermManager", "_run_async", "get_memory_client"):
         assert hasattr(client_module, name)
-    assert MemoryResult.from_dict({"id": "m", "content": "fact"}).tags == []
     assert MessageResult.from_dict({"id": "x", "role": "user"}).bot_id == ""
     assert isinstance(get_memory_client(SimpleNamespace(), bot_id="b"), MemoryClient)
 
@@ -94,14 +92,10 @@ def test_moved_admin_and_crossbot_methods_keep_server_wire_params(monkeypatch):
     client, calls = _server_client(monkeypatch, [{"id": "m1", "content": "c"}])
 
     assert client.preview_recent_messages(3) == [{"id": "m1", "content": "c"}]
-    [hit] = client.search_memory_source("other", "q", n_results=2, tags=["t"])
-    assert isinstance(hit, MemoryResult) and hit.id == "m1"
     client.search_all_messages("q", n_results=4, role_filter="user")
 
     assert [params for params, _ in calls] == [
         {"name": "messages_preview_recent", "arguments": {"bot_id": "public_fixture", "count": 3}},
-        {"name": "memory_search_source", "arguments": {
-            "source": "other", "query": "q", "n_results": 2, "min_relevance": 0.0, "tags": ["t"]}},
         {"name": "messages_search_all", "arguments": {"query": "q", "n_results": 4, "role_filter": "user"}},
     ]
     assert all(kwargs == {"timeout": 30} for _, kwargs in calls)

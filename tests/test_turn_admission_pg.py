@@ -177,7 +177,7 @@ def test_ordinary_agent_starts_enqueue_atomically_and_claim_fifo(pg_turns):
             messages=[ChatMessage(role="user", content=message)],
             user_message_id=message_id or str(uuid.uuid4()),
             assistant_message_id=assistant_id or str(uuid.uuid4()),
-            augment_memory=False, extract_memory=False,
+            augment_memory=False,
         )
         result = queue.decide(
             request=request, bot_id=bot, user_id="operator", user_prompt=message,
@@ -199,7 +199,7 @@ def test_ordinary_agent_starts_enqueue_atomically_and_claim_fifo(pg_turns):
         assert payload["messages"] == [{"role": "user", "content": "second"}]
         assert payload["prefer_steer"] is False
         assert payload["assistant_message_id"] == second_assistant
-        assert payload["augment_memory"] is False and payload["extract_memory"] is False
+        assert payload["augment_memory"] is False
         _, duplicate = send("second", message_id=second_req.user_message_id,
                             assistant_id=second_assistant)
         assert duplicate.delivery_id == second.delivery_id

@@ -31,8 +31,8 @@ logger = logging.getLogger(__name__)
 
 LEDGER_TABLE = "recall_evidence_ledgers"
 LEDGER_TTL = timedelta(days=30)
-# One recall reads at most 33 rows today (18 messages, 6 memories, 6 tool
-# receipts, 3 tasks); the ceiling only bounds a future source.
+# One recall reads at most 27 rows today (18 messages, 6 tool receipts,
+# 3 tasks); the ceiling only bounds a future source.
 MAX_LEDGER_ENTRIES = 256
 LEDGER_WRITE_SECONDS = 2.0
 PURGE_BATCH = 200

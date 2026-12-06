@@ -29,7 +29,7 @@ class PromptScheduleStore:
                timing: PromptTiming, now: datetime, enabled: bool = True,
                requested_model: str | None = None, clear_context: bool = True,
                description: str = "", augment_memory: bool = True,
-               extract_memory: bool = True, missed_policy: str = "run_latest",
+               missed_policy: str = "run_latest",
                misfire_grace_seconds: int = 3600) -> str:
         """Persistence primitive; caller owns catalog/auth checks before calling."""
         now = utc(now)
@@ -53,7 +53,7 @@ class PromptScheduleStore:
                 job_id=job.id, owner_user_id=owner.strip(), name=name.strip(),
                 description=description, prompt=prompt, timing_json=timing.model_dump(mode="json"),
                 requested_model=requested_model, clear_context=clear_context,
-                augment_memory=augment_memory, extract_memory=extract_memory,
+                augment_memory=augment_memory,
                 missed_policy=missed_policy, misfire_grace_seconds=misfire_grace_seconds,
                 lifecycle="active" if enabled else "paused", created_at=now, updated_at=now,
             )
@@ -111,7 +111,7 @@ class PromptScheduleStore:
                     "target_mode": schedule.target_mode, "candidate_bot_ids": schedule.candidate_bot_ids,
                     "name": schedule.name, "prompt": schedule.prompt,
                     "model": schedule.requested_model, "clear_context": schedule.clear_context,
-                    "augment_memory": schedule.augment_memory, "extract_memory": schedule.extract_memory,
+                    "augment_memory": schedule.augment_memory,
                     "timing": schedule.timing_json, "revision": schedule.revision,
                     "scheduled_for": slot.isoformat(),
                     "start_deadline": min(slot + timedelta(seconds=schedule.misfire_grace_seconds),
