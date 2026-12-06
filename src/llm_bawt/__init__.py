@@ -5,6 +5,13 @@
 
 from typing import TYPE_CHECKING
 
+from . import secret_files as _secret_files
+
+# TASK-2842: Compose mounts secrets as files and sets only NAME_FILE. Expose
+# them as NAME before any setting or reader looks at the environment
+# (standard library only, so this stays light for the bridges).
+_secret_files.load()
+
 if TYPE_CHECKING:
     from .clients.openai_client import OpenAIClient as OpenAIClient
 

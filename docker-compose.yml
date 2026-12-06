@@ -26,6 +26,15 @@ x-agent-bridge-image: &agent-bridge-image
 
 services:
   app:
+    # TASK-2842: mounted at /run/secrets/NAME; the env holds only NAME_FILE.
+    secrets:
+      - POSTGRES_PASSWORD
+      - LLM_BAWT_POSTGRES_PASSWORD
+      - LLM_BAWT_SECRET_KEY
+      - LLM_BAWT_REDIS_URL
+      - ANTHROPIC_API_KEY
+      - LLM_BAWT_REDDIT_CLIENT_SECRET
+      - LLM_BAWT_TALK_PROVISIONER_TOKEN
     build:
       context: .
       dockerfile: Dockerfile.app-cpu
@@ -143,18 +152,18 @@ services:
       - POSTGRES_HOST
       - POSTGRES_PORT
       - POSTGRES_USER
-      - POSTGRES_PASSWORD
+      - POSTGRES_PASSWORD_FILE=/run/secrets/POSTGRES_PASSWORD
       - POSTGRES_DATABASE
       - LLM_BAWT_POSTGRES_HOST
       - LLM_BAWT_POSTGRES_PORT
       - LLM_BAWT_POSTGRES_USER
-      - LLM_BAWT_POSTGRES_PASSWORD
+      - LLM_BAWT_POSTGRES_PASSWORD_FILE=/run/secrets/LLM_BAWT_POSTGRES_PASSWORD
       - LLM_BAWT_POSTGRES_DATABASE
       # TASK-2379: libpq sslmode (unset = libpq default "prefer").
       - PGSSLMODE=${PGSSLMODE:-prefer}
       # Root key (TASK-2386): injected at creation from the root-only secrets
       # volume (ops compose_secrets or scripts/compose-secrets); never in .env.
-      - LLM_BAWT_SECRET_KEY
+      - LLM_BAWT_SECRET_KEY_FILE=/run/secrets/LLM_BAWT_SECRET_KEY
       # Config (utils/config.py, env_prefix LLM_BAWT_) and runtime settings.
       - LLM_BAWT_DEFAULT_USER
       - LLM_BAWT_DEFAULT_BOT
@@ -173,7 +182,7 @@ services:
       - LLM_BAWT_LOG_DIR
       - LLM_BAWT_LOG_PREFIX
       - LLM_BAWT_DEBUG_TURN_LOG
-      - LLM_BAWT_REDIS_URL
+      - LLM_BAWT_REDIS_URL_FILE=/run/secrets/LLM_BAWT_REDIS_URL
       - LLM_BAWT_MCP_SERVER_URL
       - LLM_BAWT_MCP_ALLOWED_HOSTS
       - LLM_BAWT_HOST_GUARD
@@ -204,9 +213,9 @@ services:
       # Remaining legacy credentials are tracked in PENDING_RETIREMENT
       # (tests/test_env_secret_guard.py). Migrated OpenAI/xAI, HA and Claude
       # subscription readers are store-only and no longer receive env credentials.
-      - ANTHROPIC_API_KEY
-      - LLM_BAWT_REDDIT_CLIENT_SECRET
-      - LLM_BAWT_TALK_PROVISIONER_TOKEN
+      - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
+      - LLM_BAWT_REDDIT_CLIENT_SECRET_FILE=/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET
+      - LLM_BAWT_TALK_PROVISIONER_TOKEN_FILE=/run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN
     ports:
       - "${MCP_PORT:-8001}:8001"
       - "${SERVICE_PORT:-8642}:8642"
@@ -310,6 +319,11 @@ services:
       retries: 3
 
   claude-code-bridge:
+    # TASK-2842: mounted at /run/secrets/NAME; the env holds only NAME_FILE.
+    secrets:
+      - LOCAL_ANTHROPIC_API_KEY
+      - LLM_BAWT_REDIS_URL
+      - ANTHROPIC_API_KEY
     <<: *agent-bridge-image
     container_name: llm-bawt-claude-code-bridge
     command: ["python", "-m", "claude_code_bridge"]
@@ -366,7 +380,7 @@ services:
       # Messages passthrough. Powers bots whose model_id is namespaced
       # "local/<ollama-model>" (e.g. local/qwen3.8:27b). Key is optional.
       - LOCAL_ANTHROPIC_BASE_URL=${LOCAL_ANTHROPIC_BASE_URL:-http://localhost:11434}
-      - LOCAL_ANTHROPIC_API_KEY=${LOCAL_ANTHROPIC_API_KEY:-}
+      - LOCAL_ANTHROPIC_API_KEY_FILE=/run/secrets/LOCAL_ANTHROPIC_API_KEY
       - ENABLE_TOOL_SEARCH=true
       - LLM_BAWT_CLAUDE_BACKGROUND_TASKS=${LLM_BAWT_CLAUDE_BACKGROUND_TASKS:-0}
       # TASK-2683: Claude Code / Codex usage telemetry and error reporting are
@@ -391,9 +405,9 @@ services:
       # -- From .env (TASK-1476) --
       - CLAUDE_CODE_CWD
       - CLAUDE_CODE_PERMISSION_MODE
-      - LLM_BAWT_REDIS_URL
+      - LLM_BAWT_REDIS_URL_FILE=/run/secrets/LLM_BAWT_REDIS_URL
       # Credentials still read from env (PENDING_RETIREMENT).
-      - ANTHROPIC_API_KEY
+      - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
     extra_hosts:
       - "host.docker.internal:host-gateway"
       # The LAN host's names and address are deployment data (.env); see .env.docker.
@@ -444,6 +458,11 @@ services:
       start_period: 15s
 
   local-model-bridge:
+    # TASK-2842: mounted at /run/secrets/NAME; the env holds only NAME_FILE.
+    secrets:
+      - POSTGRES_PASSWORD
+      - LLM_BAWT_POSTGRES_PASSWORD
+      - LLM_BAWT_REDIS_URL
     # TASK-276: local GPU inference (gguf via llama-cpp + vLLM) runs here,
     # OUT of the main app process. A CUDA abort() in local inference calls
     # abort() on the whole process — isolating it here means it can only kill
@@ -521,12 +540,12 @@ services:
       - POSTGRES_HOST
       - POSTGRES_PORT
       - POSTGRES_USER
-      - POSTGRES_PASSWORD
+      - POSTGRES_PASSWORD_FILE=/run/secrets/POSTGRES_PASSWORD
       - POSTGRES_DATABASE
       - LLM_BAWT_POSTGRES_HOST
       - LLM_BAWT_POSTGRES_PORT
       - LLM_BAWT_POSTGRES_USER
-      - LLM_BAWT_POSTGRES_PASSWORD
+      - LLM_BAWT_POSTGRES_PASSWORD_FILE=/run/secrets/LLM_BAWT_POSTGRES_PASSWORD
       - LLM_BAWT_POSTGRES_DATABASE
       # TASK-2379: libpq sslmode (unset = libpq default "prefer").
       - PGSSLMODE=${PGSSLMODE:-prefer}
@@ -539,7 +558,7 @@ services:
       - LLM_BAWT_LLAMA_CPP_FLASH_ATTN
       - LLM_BAWT_LOG_DIR
       - LLM_BAWT_LOG_PREFIX
-      - LLM_BAWT_REDIS_URL
+      - LLM_BAWT_REDIS_URL_FILE=/run/secrets/LLM_BAWT_REDIS_URL
       # HF_HOME is deliberately not passed through (as for the app, TASK-1476):
       # the host value names the HOST cache, and the default
       # /root/.cache/huggingface is already that mount (TASK-1844).
@@ -686,6 +705,27 @@ services:
         chmod +x /tmp/entrypoint.sh
         exec /tmp/entrypoint.sh
     restart: unless-stopped
+
+# TASK-2842: secret values come from the same .env / compose-secrets inputs as
+# before, but reach containers as files, never as environment values.
+# Every name must be defined (an empty value mounts no file); unset fails.
+secrets:
+  POSTGRES_PASSWORD:
+    environment: POSTGRES_PASSWORD
+  LLM_BAWT_POSTGRES_PASSWORD:
+    environment: LLM_BAWT_POSTGRES_PASSWORD
+  LLM_BAWT_SECRET_KEY:
+    environment: LLM_BAWT_SECRET_KEY
+  LLM_BAWT_REDIS_URL:
+    environment: LLM_BAWT_REDIS_URL
+  ANTHROPIC_API_KEY:
+    environment: ANTHROPIC_API_KEY
+  LOCAL_ANTHROPIC_API_KEY:
+    environment: LOCAL_ANTHROPIC_API_KEY
+  LLM_BAWT_REDDIT_CLIENT_SECRET:
+    environment: LLM_BAWT_REDDIT_CLIENT_SECRET
+  LLM_BAWT_TALK_PROVISIONER_TOKEN:
+    environment: LLM_BAWT_TALK_PROVISIONER_TOKEN
 
 volumes:
   skill-sources:

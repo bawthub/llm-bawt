@@ -41,6 +41,10 @@ async def _wait_for_shutdown(bridge_task: asyncio.Task, shutdown_event: asyncio.
 
 
 def main() -> None:
+    # TASK-2842: secrets arrive as NAME_FILE mounts.
+    from llm_bawt import secret_files
+
+    secret_files.load()
     from llm_bawt.api_auth.outbound import install as _install_api_key  # TASK-2380
 
     _install_api_key()
