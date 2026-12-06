@@ -425,7 +425,9 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
                      "/run/llm-bawt-api-keys/bridge-local-model", "/run/llm-bawt-api-keys/bawthub-web",
                      "/run/llm-bawt-api-keys/bawthub-voice",
                      # Read-only pin list the weekly harness check reads (TASK-1975); never executed.
-                     "/app/docker/agent-bridge-constraints.txt"],
+                     "/app/docker/agent-bridge-constraints.txt",
+                     # TASK-2842: Compose secret files (the env holds only NAME_FILE).
+                     "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_SECRET_KEY", "/run/secrets/LLM_BAWT_REDIS_URL", "/run/secrets/ANTHROPIC_API_KEY", "/run/secrets/LLM_BAWT_REDDIT_CLIENT_SECRET", "/run/secrets/LLM_BAWT_TALK_PROVISIONER_TOKEN"],
         # Every environment name the container carries beyond the product's
         # own runtime variables is app data, opaque to the approver: the
         # install's operator lists its names here (never values). Empty fails
@@ -469,7 +471,8 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
         source_repository="bawthub/llm-bawt", source_branch="master", source_mounts=["/app/src"],
         # Destinations are the product's own Compose file's container paths.
         data_mounts=["/app/.logs", "/app/models", "/root/.config/llm-bawt", "/root/.cache/huggingface",
-                     "/root/.cache/llm-bawt/models", "/run/bawthub-service-token", "/run/llm-bawt-api-key"],
+                     "/root/.cache/llm-bawt/models", "/run/bawthub-service-token", "/run/llm-bawt-api-key",
+                     "/run/secrets/POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_POSTGRES_PASSWORD", "/run/secrets/LLM_BAWT_REDIS_URL"],
         # The service's own Compose environment names (never values).
         env_names=["BAWTHUB_SERVICE_TOKEN_FILE", "FLASHINFER_CUDA_ARCH_LIST", "HF_HUB_DISABLE_PROGRESS_BARS", "HF_HUB_DISABLE_XET", "HF_TOKEN",
                    "LLAMA_CPP_N_GPU_LAYERS", "LLM_BAWT_API_KEY_FILE", "LLM_BAWT_API_URL", "LLM_BAWT_DEFAULT_MODEL_ALIAS",
@@ -483,7 +486,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
                    "LOCAL_MODEL_VIDEO_PORT", "PGSSLMODE", "POSTGRES_DATABASE", "POSTGRES_HOST", "POSTGRES_PASSWORD",
                    "POSTGRES_PORT", "POSTGRES_USER", "PYTORCH_CUDA_ALLOC_CONF",
                    "TOKENIZERS_PARALLELISM", "TRANSFORMERS_NO_ADVISORY_WARNINGS", "TRANSFORMERS_VERBOSITY",
-                   "VLLM_USE_FLASHINFER_SAMPLER"],
+                   "VLLM_USE_FLASHINFER_SAMPLER", "POSTGRES_PASSWORD_FILE", "LLM_BAWT_POSTGRES_PASSWORD_FILE", "LLM_BAWT_REDIS_URL_FILE"],
     ),
     "args_schema_json": _schema({}),
     "args_defaults_json": _defaults(),
@@ -614,7 +617,9 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
           "/home/bridge/.config/bawthub-git", "/home/bridge/.ssh", "/etc/ssh/ssh_config", "/opt/agent-skills/bin",
           "/run/llm-bawt-bridge-tokens", "/run/llm-bawt-api-key",
           # TASK-2707: the app's skill-source store, read-only.
-          "/var/lib/bawthub/skill-sources"],
+          "/var/lib/bawthub/skill-sources",
+          # TASK-2842: Compose secret files.
+          "/run/secrets/ANTHROPIC_API_KEY", "/run/secrets/LLM_BAWT_REDIS_URL", "/run/secrets/LOCAL_ANTHROPIC_API_KEY"],
          ["ANTHROPIC_API_KEY", "BAWT_WT_DEV_ROOT", "BRIDGE_BROKER_TOKEN_FILE", "BRIDGE_GIT_CREDENTIAL_TOKEN_FILE",
           "BRIDGE_VAULT_TOKEN_FILE", "CLAUDE_CODE_BAWTHUB_MCP_URL", "CLAUDE_CODE_BRIDGE_LOG_LEVEL", "CLAUDE_CODE_CRAWL4AI_MCP_URL",
           "CLAUDE_CODE_CWD", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_PERMISSION_MODE",
@@ -622,7 +627,8 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
           "CRAWL4AI_API_TOKEN_FILE", "ENABLE_TOOL_SEARCH", "LLM_BAWT_API_KEY_FILE", "LLM_BAWT_API_URL", "LLM_BAWT_REDIS_URL",
           "LLM_BAWT_CLAUDE_BACKGROUND_TASKS", "LLM_BAWT_HARNESS_TELEMETRY",
           "LLM_BAWT_SERVICE_HOST", "LLM_BAWT_XAI_API_KEY", "LOCAL_ANTHROPIC_API_KEY", "LOCAL_ANTHROPIC_BASE_URL",
-          "OPENAI_API_KEY", "REDIS_URL", "SKILL_SOURCES_CURRENT", "XAI_API_KEY"]),
+          "OPENAI_API_KEY", "REDIS_URL", "SKILL_SOURCES_CURRENT", "XAI_API_KEY",
+          "ANTHROPIC_API_KEY_FILE", "LLM_BAWT_REDIS_URL_FILE", "LOCAL_ANTHROPIC_API_KEY_FILE"]),
     )
 )]
 
