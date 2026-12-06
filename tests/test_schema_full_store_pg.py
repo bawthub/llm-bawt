@@ -52,7 +52,8 @@ def test_pristine_full_store_catalog(full_store_db, tmp_path):
     # + TASK-2480's delivery_events (InterBotDeliveryStore bootstraps it).
     # + TASK-2725's companion_digests and companion_moments (memory backend bootstraps them).
     # - TASK-2879's retired google_home_probe_captures, _links and _tokens.
-    assert len(relations) == 69, sorted(relations)
+    # - TASK-2875's retired memories parent table.
+    assert len(relations) == 68, sorted(relations)
     assert "memory_ownership_activations" in {key.split(".")[-1] for key in relations}
     assert {"system_events", "system_gates", "gate_members", "gate_escalations", "bot_tag_catalog", "bot_profile_tags",
             "api_balance_ledger", "api_balances", "llm_response_records", "worker_lifecycle_records", "utility_usage",
