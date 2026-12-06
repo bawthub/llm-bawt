@@ -60,7 +60,7 @@ server in `log`/`off`, or run them inside the app with its key.
 | `steps_*` | `steps_add`, `steps_update`, `steps_delete` |
 | `projects_*` | `projects_list`, `projects_get`, `projects_create`, `projects_update`, `projects_delete`, `projects_get_context` |
 | `activity_*` | `activity_get` |
-| `self_*` | `self_tail`, `self_fwd`, `self_system_prompt`, `self_model` |
+| `self_*` | `self_tail`, `self_system_prompt`, `self_model` |
 | `profile` | unified user/bot profile tool |
 
 ## Notes on inter-bot tools

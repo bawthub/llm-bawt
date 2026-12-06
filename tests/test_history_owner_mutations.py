@@ -8,6 +8,7 @@ import pytest
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 from llm_bawt.mcp_server import server as tools
 from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
+from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 from llm_bawt.mcp_server.client import MemoryClient, _MCPShortTermManager
 from tests.test_bot_access_mcp import Resolver, identity, signer, turn  # noqa: F401
@@ -83,6 +84,11 @@ async def invoke(server, kind, name, args, user="user_a"):
 @pytest.mark.parametrize("user", ["user_a", "user_b"])
 async def test_real_handlers_default_to_trusted_user(history_catalog, name, bot, kind, user):
     server, calls = history_catalog
+    if kind == "approved" and name in APP_INTERNAL_TOOLS:
+        with pytest.raises(Exception, match="Unknown tool"):  # TASK-2874: app-only
+            await invoke(server, kind, name, {"bot_id": bot}, user)
+        assert not calls
+        return
     await invoke(server, kind, name, {"bot_id": bot}, user)
     assert len(calls) == 1
     assert calls[0][1]["user_id"] == user
@@ -96,7 +102,8 @@ async def test_real_handlers_default_to_trusted_user(history_catalog, name, bot,
 @pytest.mark.parametrize("spoof", ["user_b", ""])
 async def test_supplied_user_cannot_replace_trusted_owner(history_catalog, name, bot, kind, spoof):
     server, calls = history_catalog
-    with pytest.raises(Exception, match="access_denied"):
+    refusal = "Unknown tool" if kind == "approved" and name in APP_INTERNAL_TOOLS else "access_denied"
+    with pytest.raises(Exception, match=refusal):
         await invoke(server, kind, name, {"bot_id": bot, "user_id": spoof})
     assert not calls
 
@@ -211,3 +218,21 @@ def test_history_manager_passes_its_owner_to_a_shared_backend(tmp_path):
     backend.remove_last_message_if_partial.assert_called_once_with("assistant", user_id="user_a")
     manager.clear_history()
     backend.clear.assert_called_once_with(user_id="user_a")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(set(HANDLERS) & APP_INTERNAL_TOOLS))
+async def test_app_internal_tools_are_hidden_from_bots_but_serve_the_app(history_catalog, name):
+    """TASK-2874: bots neither list nor call them; the app's service principal still can."""
+    server, calls = history_catalog
+    assert name not in {tool.name for tool in await server.list_tools()}
+    assert "messages_get" in {tool.name for tool in await server.list_tools()}
+    args = {"bot_id": "public_fixture"}
+    with identity(turn(user="user_a")), pytest.raises(Exception, match="Unknown tool"):
+        await server.call_tool(name, args)
+    with pytest.raises(Exception, match="Unknown tool"):
+        await server.call_tool(name, args)
+    assert not calls
+    with service_call(name, args, user="user_a"):
+        await server.call_tool(name, args)
+    assert len(calls) == 1 and calls[0][1]["user_id"] == "user_a"

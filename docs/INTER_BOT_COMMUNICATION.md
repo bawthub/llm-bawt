@@ -357,7 +357,7 @@ turns. It follows the same durable steer-or-safe-fallback contract.
 
 ```bash
 # Unit/regression and pure transport tests
-uv run pytest -q tests/test_inter_bot_transport.py tests/test_claude_context_usage.py tests/test_thread_agent_keys.py tests/test_bot_send_timeout.py tests/test_self_fwd.py
+uv run pytest -q tests/test_inter_bot_transport.py tests/test_claude_context_usage.py tests/test_thread_agent_keys.py tests/test_bot_send_timeout.py
 
 # Real PostgreSQL ordering/race/restart/context contract
 uv run pytest -q -m integration tests/test_inter_bot_delivery.py tests/test_agent_context.py

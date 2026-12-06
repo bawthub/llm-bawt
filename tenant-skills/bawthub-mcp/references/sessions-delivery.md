@@ -5,7 +5,7 @@
 A durable conversation thread and a provider/SDK session are different objects.
 `sessions_get`/`sessions_list` inspect durable threads; list since accepts ISO
  time or Unix seconds. `sessions_get_active(bot_id, user_id)` reads the active
-thread without creating one. `sessions_get_or_create_active` may create one.
+thread without creating one.
 `sessions_close` archives without deleting messages. `sessions_rotate` archives
 the user's active thread and creates a successor: never use it to silently
 prepare background work.
@@ -135,11 +135,6 @@ the Schedules page) owned by your signed user.
 `self_tail(bot_id=<self>, count=...)` loads recent raw bubbles without summaries
 or writes. Absorb the returned context; do not paste the transcript back unless
 asked. A short acknowledgment of context/topics is enough.
-
-`self_fwd` forwards YOUR raw tail to another allowed bot. sender_bot_id must be
-explicit and cannot be "default"; target_bot_id is the recipient. note adds
-cover text, count bounds the excerpt. Async by default; wait_for_reply blocks.
-Do not forward private context just because a target is listed.
 
 `self_system_prompt(bot_id=<self>, action="view")` reads the durable persona,
 not the assembled harness system message. action="edit" and new_prompt fully

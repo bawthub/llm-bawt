@@ -92,7 +92,7 @@ MemoryClient supplies its constructor-bound bot for every session invocation.
 The explicit inventory is `mcp_server/bot_access_manifest.py`; a registration
 test requires every tool to have a classification. Per-bot memory, message,
 profile, context and session tools authorize before executing their handler.
-`self_fwd` authorizes its source. Session IDs are checked against the explicit
+Session IDs are checked against the explicit
 bot; session get/close also bind ownership in SQL. Private-bot session operations
 pin the trusted user except for the allowlisted service-self filters above.
 For the exact durable conversation in an existing verified turn capability,

@@ -926,67 +926,6 @@ async def remove_task_dependency(
         return {"error": str(e)}
 
 
-@mcp.tool(name="tasks_promote")
-async def promote_task(
-    task_id: str,
-    bot_id: str | None = None,
-) -> dict:
-    """Promote a task into its own project.
-
-    Creates a new project named after the task title (truncated to 100
-    chars) using the task description as the project context, then
-    re-parents the task into the new project. Useful when a task grows
-    into a long-running effort with subtasks.
-
-    Args:
-        task_id: Task ID (cuid) or shortId.
-        bot_id: Your bot ID for activity attribution.
-
-    Returns:
-        The newly created project object, or error dict.
-    """
-    logger.debug("MCP tool invoked: tools/promote_task id=%s", task_id)
-    try:
-        return await _api_post(
-            f"/tasks/{task_id}/promote",
-            json={},
-            headers=_headers(bot_id),
-        )
-    except httpx.HTTPStatusError as e:
-        return _http_error(e)
-
-
-@mcp.tool(name="tasks_regenerate")
-async def regenerate_task(
-    task_id: str,
-    bot_id: str | None = None,
-) -> dict:
-    """Server-side LLM regeneration of a task's title and steps.
-
-    The server calls Anthropic with the task description (and any attached
-    images) to generate a fresh title and a 3-8 step plan, then replaces
-    the existing steps. RARELY USEFUL FOR AGENTS — you are already an LLM
-    and can write better steps yourself via tasks_update + steps_add. This
-    tool exists for parity with the human UI's "regenerate" button.
-
-    Args:
-        task_id: Task ID (cuid) or shortId.
-        bot_id: Your bot ID for activity attribution.
-
-    Returns:
-        Updated task object with regenerated title + steps, or error dict.
-    """
-    logger.debug("MCP tool invoked: tools/regenerate_task id=%s", task_id)
-    try:
-        return await _api_post(
-            f"/tasks/{task_id}/regenerate",
-            json={},
-            headers=_headers(bot_id),
-        )
-    except httpx.HTTPStatusError as e:
-        return _http_error(e)
-
-
 @mcp.tool(name="tasks_create")
 @_task_status_docs
 async def create_task(

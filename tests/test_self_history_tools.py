@@ -21,7 +21,6 @@ pytestmark = pytest.mark.usefixtures("signer")
 def history_catalog():
     catalog = CatalogFastMCP("self-history-owners", bot_policy_resolver=Resolver())
     catalog.add_tool(self_tools.self_tail, name="self_tail")
-    catalog.add_tool(self_tools.self_fwd, name="self_fwd")
     catalog.mark_tools_registered()
     return catalog
 
@@ -43,7 +42,7 @@ async def _invoke(catalog, name, args, *, user="user_a", kind="turn"):
 def test_self_tool_catalog_matches_supported_tools():
     tools = asyncio.run(server.mcp.list_tools())
     assert {tool.name for tool in tools if tool.name.startswith("self_")} == {
-        "self_tail", "self_fwd", "self_system_prompt", "self_model", "self_house",
+        "self_tail", "self_system_prompt", "self_model", "self_house",
     }
 
 
@@ -120,7 +119,7 @@ def _args(name, count=2):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["self_tail", "self_fwd"])
+@pytest.mark.parametrize("name", ["self_tail"])
 @pytest.mark.parametrize("kind", ["turn", "approved", "service"])
 @pytest.mark.parametrize("user,prefix,other", [("user_a", "A", "B"), ("user_b", "B", "A")])
 async def test_self_history_isolates_interleaved_users(history_catalog, interleaved_history, name, kind, user, prefix, other):
@@ -150,7 +149,7 @@ async def test_self_history_isolates_interleaved_users(history_catalog, interlea
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["self_tail", "self_fwd"])
+@pytest.mark.parametrize("name", ["self_tail"])
 @pytest.mark.parametrize("kind", ["unsigned", "direct", "userless_service"])
 async def test_self_history_requires_user_before_read_or_forward(history_catalog, interleaved_history, name, kind):
     read, send = interleaved_history
@@ -163,14 +162,4 @@ async def test_self_history_requires_user_before_read_or_forward(history_catalog
         else:
             await history_catalog._tool_manager.call_tool(name, args, None)
     read.assert_not_awaited()
-    send.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_forward_does_not_fall_back_to_other_users_history(history_catalog, interleaved_history):
-    read, send = interleaved_history
-    result = await _invoke(history_catalog, "self_fwd", _args("self_fwd"), user="empty_user")
-    read.assert_awaited_once_with(bot_id="public_fixture", raw=True, user_id="empty_user")
-    assert result["success"] is False
-    assert result["forwarded"] == result["total_available"] == 0
     send.assert_not_awaited()

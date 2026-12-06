@@ -92,9 +92,6 @@ class ToolBotAccess:
         elif name == "memory_search_source":
             target = access.require_target(values["source"])
             values["source"] = target
-        elif name == "self_fwd":
-            target = access.require_target(values["sender_bot_id"])
-            values["sender_bot_id"] = target
         elif name == "profile" and values.get("entity_type") != "user":
             target = access.require_target(values["entity_id"])
             values["entity_id"] = target

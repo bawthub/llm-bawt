@@ -42,8 +42,6 @@ relevance or recent. Similarity/importance thresholds are 0–1; bound results.
 `messages_get(session_id=...)` scopes a durable thread. summaries_only selects
 summary records. exclude_summarized prevents repeating raw text already covered
 by summaries. Without session_id the existing summary-aware history path applies.
-`messages_get_for_summary` expands one stored summary; `messages_mark_recalled`
-marks expansion metadata (a write).
 
 ## Memory writes
 
@@ -74,10 +72,6 @@ Preview before bulk changes:
   storage; messages_ignore_by_id targets one message.
 - messages_preview_ignored reads ignored history;
   messages_restore_ignored restores ALL ignored messages for the bot.
-- messages_remove_last_partial deletes the latest message if its role matches.
-  Despite its name, the MCP storage path does NOT check whether it is partial.
-  Do not use it as an automatic safe cleanup; verify the exact message first.
-- messages_clear deletes ALL messages. It is not archive, reset or ignore.
 
 ## Working memory (TASK-1281)
 

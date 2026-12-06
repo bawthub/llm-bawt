@@ -239,9 +239,6 @@ Writes use the trusted turn identity; private or inactive bots are refused.
   agent_bot_id assigns the project bot. Use bot_id for attribution.
 - `tasks_add_dependency(task_id, depends_on_id)` makes the first wait for the
   second; cycles/self-links fail. `tasks_remove_dependency` removes that edge.
-- `tasks_promote` creates a project from a task and moves the task into it.
 - `activity_get` reads task/project changes, bounded at 100 entries.
 - `tasks_delete` permanently removes task + steps; prefer CANCELLED.
   `projects_delete` removes the project but leaves tasks unassigned.
-- `tasks_regenerate` uses server-side inference and replaces title/checklist.
-  Prefer writing the plan yourself via tasks_update + steps_set.

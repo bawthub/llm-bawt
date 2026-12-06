@@ -410,7 +410,6 @@ async def test_runtime_conversation_proof_keeps_service_approval_semantics(signe
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,arguments", [
     ("memory_search_source", {"source": "private_fixture", "query": "q"}),
-    ("self_fwd", {"sender_bot_id": "private_fixture", "target_bot_id": "public_fixture"}),
     ("profile", {"entity_type": "bot", "entity_id": "private_fixture", "action": "get"}),
     ("sessions_list", {"bot_id": "private_fixture"}),
 ])

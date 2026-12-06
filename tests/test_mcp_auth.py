@@ -136,20 +136,6 @@ def test_client_transport_sends_app_key(monkeypatch):
     assert "app_key_header()" in open(client_transport.__file__).read()
 
 
-def test_self_fwd_refuses_spoofed_sender_before_reading(monkeypatch):
-    from llm_bawt.mcp_server import inter_bot_sender, self_tools
-    from llm_bawt.mcp_server.inter_bot_sender import _SignedCaller
-
-    monkeypatch.setattr(inter_bot_sender, "_signed_caller", lambda: _SignedCaller("caid"))
-
-    async def tail(*a, **k):
-        raise AssertionError("tail read before sender check")
-    monkeypatch.setattr(self_tools, "_tail_bubbles", tail)
-    fn = getattr(self_tools.self_fwd, "fn", self_tools.self_fwd)
-    result = asyncio.run(fn(sender_bot_id="vex", target_bot_id="loopy"))
-    assert result["success"] is False and "does not match" in result["error"]
-
-
 def test_standalone_attaches_store_and_failure_stays_closed(monkeypatch):
     from llm_bawt.api_auth import wiring
 

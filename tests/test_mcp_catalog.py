@@ -9,6 +9,7 @@ import tiktoken
 from mcp.server.mcpserver import MCPServer as FastMCP
 
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
+from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
 from llm_bawt.mcp_server.catalog import SERVICE_ONLY_TOOLS, CatalogFastMCP, compact_schema
 from llm_bawt.mcp_server.catalog_contracts import OPTIONAL_TOOLS, TOOL_SUMMARIES, tool_reference
 from llm_bawt.mcp_server.server import mcp
@@ -21,12 +22,15 @@ def anyio_backend():
 
 @pytest.mark.anyio
 async def test_catalog_covers_every_registered_tool_without_changing_validation():
-    original = await FastMCP.list_tools(mcp)
+    registered = await FastMCP.list_tools(mcp)
+    assert set(TOOL_SUMMARIES) == {tool.name for tool in registered} | OPTIONAL_TOOLS
+    # TASK-2874: app-internal tools stay registered for the app but are never listed.
+    assert APP_INTERNAL_TOOLS <= {tool.name for tool in registered}
+    original = [tool for tool in registered if tool.name not in APP_INTERNAL_TOOLS]
     compact = await mcp.list_tools()
-    # TASK-2873: service-only tools are hidden from a request without the service header.
-    visible = [tool for tool in original if tool.name not in SERVICE_ONLY_TOOLS]
+    hidden = SERVICE_ONLY_TOOLS | APP_INTERNAL_TOOLS
+    visible = [tool for tool in original if tool.name not in hidden]
     assert [tool.name for tool in visible] == [tool.name for tool in compact]
-    assert set(TOOL_SUMMARIES) == {tool.name for tool in original} | OPTIONAL_TOOLS
     for before, after in zip(visible, compact, strict=True):
         assert after.input_schema == compact_schema(before.input_schema)
         # Everything outside the two presentation fields stays identical.
@@ -34,7 +38,7 @@ async def test_catalog_covers_every_registered_tool_without_changing_validation(
         assert before.model_dump(exclude=excluded) == after.model_dump(exclude=excluded)
         assert after.description.endswith(f"Details: {tool_reference(after.name)}.")
     # Reading discovery must not mutate FastMCP's actual validator schemas.
-    assert original == await FastMCP.list_tools(mcp)
+    assert registered == await FastMCP.list_tools(mcp)
     # TASK-1222 intentionally wraps both entry points. Preserve the approval
     # superclass, and prove delegation below rather than requiring method identity.
     assert CatalogFastMCP.__bases__ == (ApprovalAwareFastMCP,)
@@ -630,7 +634,9 @@ async def test_mcp_protocol_advertises_compact_catalog(monkeypatch):
     async with Client(mcp, mode="legacy") as session:
         result = await session.list_tools()
     engine_factory.assert_called_once()
-    assert {tool.name for tool in result.tools} | OPTIONAL_TOOLS | SERVICE_ONLY_TOOLS == set(TOOL_SUMMARIES)
+    listed = {tool.name for tool in result.tools}
+    assert not listed & APP_INTERNAL_TOOLS
+    assert listed | OPTIONAL_TOOLS | SERVICE_ONLY_TOOLS | APP_INTERNAL_TOOLS == set(TOOL_SUMMARIES)
     task = next(t for t in result.tools if t.name == "tasks_create")
     assert "Details: bawthub-mcp/" in task.description
     assert "title" in task.input_schema["properties"]

@@ -619,7 +619,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         When ``raw=True`` the summary-aware path is bypassed and the messages
         table is queried directly: every real bubble is returned regardless of
         its ``summarized`` flag, and ``role='summary'`` husks are excluded.
-        Callers like self_tail / self_fwd want the actual transcript the user
+        Callers like self_tail want the actual transcript the user
         sees in the app, not a summary of a summary.
 
         TASK-284: when ``session_id`` is given, the read is scoped to that one
@@ -727,7 +727,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         Bypasses the summary-aware manager entirely. Returns every row whose
         role is NOT ``summary`` (so session summaries are excluded)
         and — by default — ignores the ``summarized`` flag (so bubbles already
-        rolled into a summary are still returned; self_tail/self_fwd want the
+        rolled into a summary are still returned; self_tail want the
         literal transcript). Ordered oldest-first; ``limit`` keeps the most
         recent N.
 

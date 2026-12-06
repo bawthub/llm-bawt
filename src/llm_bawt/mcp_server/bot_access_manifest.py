@@ -16,7 +16,7 @@ BOT_TARGET_TOOLS = frozenset({
 AGGREGATE_TOOLS = frozenset({
     "memory_list_sources", "memory_search_all", "messages_search_all", "sessions_list",
 })
-SPECIAL_TOOLS = frozenset({"memory_search_source", "self_fwd", "profile"})
+SPECIAL_TOOLS = frozenset({"memory_search_source", "profile"})
 # Existing self-namespace capabilities/backend/protected gates remain authoritative.
 SELF_NAMESPACE_TOOLS = frozenset({
     "working_memory_list", "working_memory_create", "working_memory_update", "context_recall",
@@ -29,7 +29,7 @@ NON_HISTORY_TOOLS = frozenset({
     "tasks_list", "tasks_board", "tasks_search_semantic", "tasks_get", "tasks_reviews_list",
     "tasks_reviews_add", "tasks_reviews_resolve_finding", "tasks_associate_current",
     "tasks_update", "tasks_delete",
-    "tasks_add_dependency", "tasks_remove_dependency", "tasks_promote", "tasks_regenerate",
+    "tasks_add_dependency", "tasks_remove_dependency",
     "tasks_create", "tasks_get_context", "steps_update", "steps_delete", "steps_add", "steps_set",
     "steps_reorder",
     "projects_list", "projects_get", "projects_create", "projects_update", "projects_get_context",
@@ -51,7 +51,7 @@ PARTICIPANT_TOOLS = frozenset({"bots_delivery_get", "bots_deliveries_list"})
 # The user's 2026-10-23 ruling: do not add private-target delivery/reset mutation
 # locks. Discovery filtering for availability/router candidates is a follow-up.
 UNSCOPED_MUTATION_TOOLS = frozenset({
-    "bots_send_message", "bots_route_message", "agent_context_reset", "agent_context_compact",
+    "bots_send_message", "agent_context_reset", "agent_context_compact",
     "bots_delivery_cancel", "bots_profile_patch", "bots_grant_set",
 })
 # bots_profile_patch (TASK-1521) resolves the policy itself and refuses private
@@ -60,6 +60,14 @@ UNSCOPED_MUTATION_TOOLS = frozenset({
 # TASK-1323: resolves BotAccess per call and narrows its own scope. Outside
 # the guard on purpose: an excluded bot filter must not answer access_denied.
 SCOPED_RETRIEVAL_TOOLS = frozenset({"messages_find", "messages_context", "tool_calls"})
+# TASK-2874: the app's own MemoryClient calls these over MCP with its signed
+# service principal (summary expansion, recall marking, partial cleanup,
+# session creation, owner clear/forget). Bots never see or call them; the
+# catalog hides them from listings and refuses non-service callers.
+APP_INTERNAL_TOOLS = frozenset({
+    "messages_get_for_summary", "messages_mark_recalled", "messages_remove_last_partial",
+    "sessions_get_or_create_active", "messages_clear", "messages_forget",
+})
 GUARDED_TOOLS = BOT_TARGET_TOOLS | AGGREGATE_TOOLS | SPECIAL_TOOLS | PARTICIPANT_TOOLS
 CLASSIFIED_TOOLS = (GUARDED_TOOLS | SELF_NAMESPACE_TOOLS | NON_HISTORY_TOOLS
                     | UNSCOPED_MUTATION_TOOLS | SCOPED_RETRIEVAL_TOOLS)

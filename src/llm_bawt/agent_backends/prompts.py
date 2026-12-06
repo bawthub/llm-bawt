@@ -30,7 +30,7 @@ Available MCP Tools (canonical names)
 -------------------------------------
 Tasks: tasks_list, tasks_board, tasks_search_semantic, tasks_get, tasks_get_context,
        tasks_create, tasks_update, tasks_delete, tasks_add_dependency,
-       tasks_remove_dependency, tasks_promote, tasks_regenerate
+       tasks_remove_dependency
 Steps: steps_add, steps_update, steps_delete
 Projects: projects_list, projects_get, projects_get_context,
           projects_create, projects_update, projects_delete
@@ -133,8 +133,6 @@ directly. The tools handle auth, base URL, and JSON shape.
 - **DO NOT** mark `IN_PROGRESS` in spec mode — that signals execution has
   begun.
 - **DO NOT** implement feature code. Reading code for research is fine.
-- **DO NOT** use `tasks_regenerate` to rewrite the task — you are already
-  an LLM; write the steps yourself.
 - If you cannot produce a spec (blocked, scope unclear, missing context),
   call `tasks_update(task_id=<id>, status="FAILED", response="<what's blocking>")`
   with a clear note about what the human needs to clarify.
@@ -268,8 +266,8 @@ All state changes go through **MCP tool calls**.
      reverse-engineer your intent.
    - If a new task should wait for another to finish first, link them:
      `tasks_add_dependency(task_id=<new-task-id>, depends_on_id=<prereq-task-id>)`.
-   - If a task has outgrown a single ticket, promote it to its own
-     project: `tasks_promote(task_id=<id>)`.
+   - If a task has outgrown a single ticket, create a project for it
+     (`projects_create`) and move it there with `tasks_update(project_id=...)`.
 
 4. **Update existing tasks where needed.**
    - Re-prioritize / revise: `tasks_update(task_id=..., priority=..., description=..., title=...)`.
@@ -283,7 +281,6 @@ All state changes go through **MCP tool calls**.
 - `tasks_create(title=..., description=..., priority=..., project_id=..., steps=[...])`.
 - `tasks_update(task_id=..., priority=..., description=..., status=..., title=...)`.
 - `tasks_add_dependency` / `tasks_remove_dependency`.
-- `tasks_promote(task_id=...)` — split a sprawling task into its own project.
 - `projects_get(project_id=...)` / `projects_get_context(project_id=...)`.
 - `projects_update(project_id=..., context_prompt=...)` if the project
   conventions need updating.
@@ -435,9 +432,6 @@ These wrap the HTTP API. They handle auth, base URL, and JSON shape.
 - `tasks_add_dependency(task_id=, depends_on_id=)` — declare task waits
   for another
 - `tasks_remove_dependency(task_id=, depends_on_id=)`
-- `tasks_promote(task_id=)` — spin a sprawling task into its own project
-- `tasks_regenerate(task_id=)` — server-side LLM rewrite of title +
-  steps. Rarely useful for agents (you can write better steps directly).
 
 ### Steps
 

@@ -158,7 +158,7 @@ async def test_all_session_tools_require_explicit_bot_namespace():
     ensure_tools_registered()
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     names = {"sessions_get", "sessions_close", "sessions_list", "sessions_get_active",
-             "sessions_get_or_create_active", "sessions_rotate"}
+             "sessions_rotate"}
     for name in names:
         assert "bot_id" in tools[name].input_schema["required"], name
         assert "required bot_id" in tools[name].description, name
