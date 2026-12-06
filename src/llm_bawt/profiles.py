@@ -1025,14 +1025,10 @@ class ProfileManager:
     # Convenience methods
     # =========================================================================
     
-    def get_user_profile_summary(self, user_id: str, *, curated: bool = False,
+    def get_user_profile_summary(self, user_id: str, *,
                                  viewer_bot_id: str | None = None) -> str:
-        """Profile text for a user's prompt section.
-
-        ``curated`` renders the live (curated) attributes directly; otherwise the
-        legacy stored summary wins when present (TASK-1720 render mode).
-        """
-        return self.get_profile_summary(EntityType.USER, user_id, use_summary=not curated,
+        """Profile text for a user's prompt section, from the live curated attributes."""
+        return self.get_profile_summary(EntityType.USER, user_id, use_summary=False,
                                         viewer_bot_id=viewer_bot_id)
     
     def get_user_name_summary(self, user_id: str) -> str:

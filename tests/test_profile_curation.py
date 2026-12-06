@@ -53,7 +53,7 @@ def test_curated_render_shows_live_rows_only(pm):
     pm.set_attribute(U, "alex", "preference", "replies", "Short answers", source="explicit")
     pm.add_candidate(U, "alex", "fact", "age", "45-year-old", 0.9, "extracted", "m1")
 
-    text = pm.get_user_profile_summary("alex", curated=True)
+    text = pm.get_user_profile_summary("alex")
     assert "Short answers" in text
     assert "Legacy summary" not in text
     assert "45-year-old" not in text
@@ -139,7 +139,7 @@ def test_run_applies_one_candidate_diff_with_sources(pm):
     assert pm.get_attribute(U, "alex", "fact", "city").source_message_id == "m1"
     assert pm.get_attribute(U, "alex", "fact", "dog").value == "Has a dog"
     assert not pm.attributes_with_status(U, "alex", (STATUS_CANDIDATE,))
-    assert "45" not in pm.get_user_profile_summary("alex", curated=True)
+    assert "45" not in pm.get_user_profile_summary("alex")
 
 
 def test_run_makes_no_model_call_without_candidates(pm):

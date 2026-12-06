@@ -31,9 +31,9 @@ def manager():
 
 
 def test_prompt_summary_shows_private_traits_only_to_their_bot(manager):
-    own = manager.get_user_profile_summary("sam", curated=True, viewer_bot_id="companion")
-    agent = manager.get_user_profile_summary("sam", curated=True, viewer_bot_id="helper")
-    shared = manager.get_user_profile_summary("sam", curated=True)
+    own = manager.get_user_profile_summary("sam", viewer_bot_id="companion")
+    agent = manager.get_user_profile_summary("sam", viewer_bot_id="helper")
+    shared = manager.get_user_profile_summary("sam")
     assert "two sisters" in own and "Eastern" in own
     assert "two sisters" not in agent and "Eastern" in agent
     assert "two sisters" not in shared
