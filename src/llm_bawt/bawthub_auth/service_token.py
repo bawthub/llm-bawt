@@ -40,7 +40,7 @@ import httpx
 
 from llm_bawt.service.providers import crypto
 
-from .voice_credential import derive_voice_credential, read_voice_auth_mode
+from .voice_credential import derive_voice_credential
 
 logger = logging.getLogger(__name__)
 
@@ -258,9 +258,7 @@ def trusted_voice_origins(environ: Mapping[str, str] | None = None) -> frozenset
 class VoiceBackendAuth(httpx.Auth):
     """httpx auth for direct calls to BawtHub's voice backend (TASK-2235).
 
-    The global live DB mode gates the legacy-to-derived wire migration.
-    Loading new code never opts an existing installation into the new mode.
-    Callers take their destination from editable runtime settings, so only an
+    Sends the derived v1 credential, never the service seed. Callers take their destination from editable runtime settings, so only an
     origin declared in :data:`VOICE_ORIGINS_ENV` receives a credential.
     """
 
@@ -275,10 +273,7 @@ class VoiceBackendAuth(httpx.Auth):
         if origin is not None and origin in trusted_voice_origins(self._environ):
             token = self._source.read()
             if token:
-                mode = read_voice_auth_mode()
-                request.headers[VOICE_PROXY_TOKEN_HEADER] = (
-                    derive_voice_credential(token) if mode == "derived-v1" else token
-                )
+                request.headers[VOICE_PROXY_TOKEN_HEADER] = derive_voice_credential(token)
         elif request.url.host not in self._withheld and len(self._withheld) < 16:
             self._withheld.add(request.url.host)
             logger.warning("Voice backend %s is not in %s; sending no proxy token",

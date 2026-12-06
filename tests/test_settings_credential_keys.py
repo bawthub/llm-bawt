@@ -161,8 +161,6 @@ PROTECTED_KEYS = [
     "bridge_gate_enforced:broker",
     "bridge_gate_enforced:git_credential",
     "workspace.bridge_url",
-    "voice_backend_auth_mode",
-    " VOICE_BACKEND_AUTH_MODE ",
     "crawl4ai.token_generation",
     " Bridge_Gate_Enforced:broker",
 ]

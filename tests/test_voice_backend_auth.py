@@ -1,8 +1,4 @@
-"""Direct voice clients support the gated legacy and derived protocols.
-
-Every consumer uses the same auth helper; a live DB setting coordinates the
-paired backend/HA migration without tying activation to an unrelated restart.
-"""
+"""Direct voice clients send the derived v1 credential through one auth helper."""
 
 import asyncio
 from types import SimpleNamespace
@@ -22,14 +18,11 @@ SETTINGS = HomeAudioSettings(tts_url="http://voice.example/api", media_base_url=
                              targets=("media_player.test",))
 
 
-@pytest.fixture(params=["legacy", "derived-v1"])
-def token(monkeypatch, request):
+@pytest.fixture
+def token(monkeypatch):
     monkeypatch.setattr(service_token_source(), "read", lambda: TOKEN)
     monkeypatch.setenv(VOICE_ORIGINS_ENV, "http://voice.example")
-    monkeypatch.setattr(
-        "llm_bawt.bawthub_auth.service_token.read_voice_auth_mode", lambda: request.param,
-    )
-    return TOKEN if request.param == "legacy" else derive_voice_credential(TOKEN)
+    return derive_voice_credential(TOKEN)
 
 
 @pytest.fixture
@@ -209,8 +202,7 @@ def test_unknown_destination_strips_a_preexisting_voice_header(token):
 def test_seed_rotation_is_seen_by_the_same_auth_instance(token, monkeypatch):
     monkeypatch.setattr(service_token_source(), "read", lambda: "r" * 64)
     sent = _send(httpx.Request("GET", "http://voice.example/v1/voices"))
-    expected = "r" * 64 if token == TOKEN else derive_voice_credential("r" * 64)
-    assert sent.headers[VOICE_PROXY_TOKEN_HEADER] == expected
+    assert sent.headers[VOICE_PROXY_TOKEN_HEADER] == derive_voice_credential("r" * 64)
 
 
 def test_bawthub_shared_hmac_vector():

@@ -4,7 +4,6 @@
 # cases only where the surrounding file contains hermetic tests as well.
 PG_ACCEPTANCE_SUITES = (
     "test_turn_duration_stats_pg.py::",
-    "test_voice_credential_mode_pg.py::",
     "test_session_search_pg.py::",
     "test_session_listing_stats_pg.py::",
     "test_summary_expansion_pg.py::",

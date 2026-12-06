@@ -118,7 +118,6 @@ def is_protected_setting_key(key: str) -> bool:
     return key.startswith(SETTING_PREFIX) or key in {
         GENERATION_KEY,
         "workspace.bridge_url",
-        "voice_backend_auth_mode",
     }
 
 
