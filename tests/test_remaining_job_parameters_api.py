@@ -12,6 +12,11 @@ from llm_bawt.service.routes import jobs as routes
 from llm_bawt.service.scheduler import JobRun, JobType, ScheduledJob, init_default_jobs
 
 
+# The shared summarization defaults after an operator changes the gap.
+SHIFTED = {"session_gap_seconds": 60, "min_messages_per_session": 2,
+           "protected_recent_turns": 3, "trigger_tokens": 12000, "model": None}
+
+
 @pytest.fixture
 def api(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -19,8 +24,7 @@ def api(monkeypatch):
     JobRun.__table__.create(engine)
     shared = SimpleNamespace(
         DEFAULT_USER="owner", SCHEDULER_ENABLED=False, PROFILE_MAINTENANCE_INTERVAL_MINUTES=31,
-        MEMORY_EXTRACTION_MIN_IMPORTANCE=.9, MEMORY_PROFILE_ATTRIBUTE_ENABLED=False,
-        MEMORY_EXTRACTION_ENABLED=True, resolve_summarization_job=lambda: {
+        resolve_summarization_job=lambda: {
             "session_gap_seconds": 3600, "min_messages_per_session": 2,
             "protected_recent_turns": 3, "trigger_tokens": 12000, "model": None,
         },
@@ -59,15 +63,15 @@ def test_every_existing_job_reads_back_and_empty_reads_never_write(api):
 
 def test_patch_does_not_pin_other_inherited_defaults_or_reschedule(api):
     client, engine, shared = api
-    response = client.patch("/v1/jobs/memory_extraction", json={"parameters": {"batch_size": 9}})
+    response = client.patch("/v1/jobs/history_summarization", json={"parameters": {"trigger_tokens": 9}})
     assert response.status_code == 200, response.text
-    shared.MEMORY_EXTRACTION_MIN_IMPORTANCE = .2
+    shared.resolve_summarization_job = lambda: SHIFTED
     rows = {row["id"]: row for row in client.get("/v1/jobs").json()["jobs"]}
-    assert rows["memory_extraction"]["parameters"]["min_importance"] == .2
-    assert rows["memory_extraction"]["parameters"]["batch_size"] == 9
+    assert rows["history_summarization"]["parameters"]["session_gap_seconds"] == 60
+    assert rows["history_summarization"]["parameters"]["trigger_tokens"] == 9
     with Session(engine) as session:
-        row = session.get(ScheduledJob, "memory_extraction")
-        assert json.loads(row.config_json) == {"batch_size": 9}
+        row = session.get(ScheduledJob, "history_summarization")
+        assert json.loads(row.config_json) == {"trigger_tokens": 9}
         assert row.next_run_at is None and row.interval_minutes == 47 and not row.enabled
 
 
@@ -79,16 +83,16 @@ def test_startup_does_not_overwrite_config_cadence_or_enablement(api, monkeypatc
         resolve=lambda key, fallback: fallback,
     ))
     with Session(engine) as session:
-        row = session.get(ScheduledJob, "memory_extraction")
-        row.config_json = '{"batch_size":11,"min_importance":0}'
+        row = session.get(ScheduledJob, "history_summarization")
+        row.config_json = '{"trigger_tokens":11,"session_gap_seconds":0}'
         row.interval_minutes = 91
         session.add(row)
         session.commit()
     init_default_jobs(engine, shared)
     init_default_jobs(engine, shared)
     with Session(engine) as session:
-        row = session.get(ScheduledJob, "memory_extraction")
-        assert row.config_json == '{"batch_size":11,"min_importance":0}'
+        row = session.get(ScheduledJob, "history_summarization")
+        assert row.config_json == '{"trigger_tokens":11,"session_gap_seconds":0}'
         assert row.interval_minutes == 91 and row.next_run_at is None and not row.enabled
 
 
@@ -126,8 +130,8 @@ def test_execution_uses_claimed_defaults_for_both_probe_and_worker_off_loop(api)
 
     def probe(job):
         assert threading.get_ident() != main_thread
-        assert json.loads(job.config_json)["min_importance"] == .9
-        shared.MEMORY_EXTRACTION_MIN_IMPORTANCE = .1
+        assert json.loads(job.config_json)["session_gap_seconds"] == 3600
+        shared.resolve_summarization_job = lambda: SHIFTED
         return True, None
 
     def checked_build(job, parameters):
@@ -137,9 +141,9 @@ def test_execution_uses_claimed_defaults_for_both_probe_and_worker_off_loop(api)
     scheduler._has_new_activity_for_job = probe
     scheduler._build_task_for_job = checked_build
     with Session(engine) as session:
-        job = session.get(ScheduledJob, "memory_extraction")
+        job = session.get(ScheduledJob, "history_summarization")
         session.expunge(job)
     asyncio.run(scheduler._execute_single_job(job))
-    assert observed[0]["min_importance"] == .9
+    assert observed[0]["session_gap_seconds"] == 3600
     with Session(engine) as session:
-        assert session.get(ScheduledJob, "memory_extraction").config_json is None
+        assert session.get(ScheduledJob, "history_summarization").config_json is None

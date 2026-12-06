@@ -699,7 +699,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         reasoning: str | None = None,
         session_id: str | None = None,
         author: AuthorReference | None = None,
-        extract_memory: bool = True,
     ) -> str:
         """Add a message to the current session.
 
@@ -732,7 +731,6 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             attachments=attachments,
             reasoning=reasoning,
             author=author,
-            **({"extract_memory": False} if not extract_memory else {}),
         )
 
         # TASK-2064: chat turns write here, not through the MCP storage path,

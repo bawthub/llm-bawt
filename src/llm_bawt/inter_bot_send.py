@@ -591,7 +591,6 @@ class DeliverySender:
             "user": delivery_user,
             "max_tokens": body.max_tokens,
             "temperature": body.temperature,
-            "extract_memory": False,
             "augment_memory": True if body.augment_memory is None else body.augment_memory,
             "stream": False,
             "inter_bot_timeout_seconds": body.timeout_seconds,

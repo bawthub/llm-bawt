@@ -27,22 +27,6 @@ def _no_images(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(task_tools, "resolve_image_refs", no_refs)
 
 
-# Item 2: an explicit zero relevance threshold is not replaced by the default.
-@pytest.mark.parametrize(("given", "sent"), [(0.0, 0.0), (None, 0.4)])
-def test_memory_search_keeps_explicit_zero_threshold(given: float | None, sent: float) -> None:
-    from llm_bawt.mcp_server.client import MemoryClient
-
-    config = SimpleNamespace(MEMORY_N_RESULTS=5, MEMORY_MIN_RELEVANCE=0.4)
-    client = MemoryClient(config, bot_id="b", server_url="http://mcp.invalid")  # type: ignore[arg-type]
-    calls: list[dict[str, Any]] = []
-    client._ensure_initialized = lambda: None  # type: ignore[method-assign]
-    client._call_server = lambda tool, args: calls.append(args) or []  # type: ignore[method-assign,assignment,func-returns-value]
-
-    client.search("q", min_relevance=given)
-
-    assert calls[0]["min_relevance"] == sent
-
-
 # Item 1: server-mode history search goes through the server, never a local DB.
 def test_server_mode_message_search_uses_server(monkeypatch: pytest.MonkeyPatch) -> None:
     import llm_bawt.memory.postgresql as pg
@@ -64,29 +48,6 @@ def test_server_mode_message_search_uses_server(monkeypatch: pytest.MonkeyPatch)
         "query": "hi", "n_results": 3, "role_filter": "user", "since": 1.0, "until": 2.0, "bot_id": "b"})]
     assert [(r.id, r.role, r.content, r.bot_id, r.session_id, r.created_at) for r in results] == [
         ("m1", "user", "hi", "b", "s", "12.5")]
-
-
-# Item 3: an extracted name candidate never changes the live display name.
-def test_extracted_name_candidate_leaves_display_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    from llm_bawt.mcp_server import extraction
-
-    class Manager:
-        display_names: list[str] = []
-
-        def add_candidate(self, **_kwargs: Any) -> Any:
-            return SimpleNamespace(created_at=1, updated_at=1)
-
-        def set_display_name(self, *_args: Any) -> None:
-            self.display_names.append(_args[-1])
-
-    manager = Manager()
-    monkeypatch.setattr("llm_bawt.mcp_server.server._get_profile_manager", lambda: manager)
-    fact = {"content": "User's name is Alex", "importance": 0.9, "tags": [],
-            "profile_attribute": {"category": "fact", "key": "name"}}
-    config = SimpleNamespace(MEMORY_PROFILE_ATTRIBUTE_ENABLED=True)
-
-    assert extraction.extract_profile_attributes_from_fact(fact, "operator", config) is True  # type: ignore[arg-type]
-    assert manager.display_names == []
 
 
 # Item 4: the default "auto" pipeline lookup reads combined history.
@@ -144,27 +105,6 @@ def test_tail_cap_counts_separators(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert len(transcript) <= 20
     assert (count, truncated) == (2, True)
-
-
-# Item 8: relevance (similarity) is not forwarded as an importance floor.
-def test_relevance_threshold_is_not_an_importance_floor(monkeypatch: pytest.MonkeyPatch) -> None:
-    from llm_bawt.mcp_server import storage as storage_mod
-
-    seen: dict[str, Any] = {}
-
-    class Backend:
-        def search_memories_by_embedding(self, **kwargs: Any) -> list[dict[str, Any]]:
-            seen.update(kwargs)
-            return []
-
-    store = storage_mod.MemoryStorage.__new__(storage_mod.MemoryStorage)
-    store.config = SimpleNamespace(MEMORY_EMBEDDING_MODEL="m", VERBOSE=False)
-    store._get_backend = lambda _bot: Backend()  # type: ignore[method-assign]
-    monkeypatch.setattr(storage_mod, "generate_embedding", lambda *_a, **_k: [0.1])
-
-    asyncio.run(store.search_memories("q", bot_id="b", min_relevance=0.8))
-
-    assert seen["min_importance"] == 0.0
 
 
 # Item 10: a committed task write keeps its receipt when association transport fails.

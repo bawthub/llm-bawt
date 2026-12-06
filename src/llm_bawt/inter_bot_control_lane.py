@@ -162,7 +162,6 @@ def enqueue_control(
             "user": user,
             "prefer_steer": True,
             "steer_only": True,
-            "extract_memory": False,
             "stream": False,
         },
         author=AuthorReference.bot(SYSTEM_BOT_ID),

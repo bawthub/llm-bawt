@@ -1,4 +1,4 @@
-"""Owner-scoped message mutations; semantic memories have a separate lifetime."""
+"""Owner-scoped message mutations."""
 from __future__ import annotations
 
 from sqlalchemy import text
@@ -25,7 +25,7 @@ class ShortTermMessageMutationsMixin:
             return result.rowcount
 
     def clear(self, *, user_id: str | None = None) -> bool:
-        """Clear conversation rows, never the backend's distilled memories."""
+        """Clear conversation rows."""
         return self.clear_messages(user_id=user_id) >= 0
 
     def remove_last_message_if_partial(self, role: str, *, user_id: str | None = None) -> bool:

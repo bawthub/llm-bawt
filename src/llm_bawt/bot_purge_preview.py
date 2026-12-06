@@ -110,7 +110,7 @@ def collect_preview(conn, slug: str, *, delete_profile: bool = False) -> dict:
                          reason=f"Cannot count current schema requirements: {', '.join(missing)}. Absence is not a measured zero.")
         else:
             n = count(spec.table, spec.predicate)
-            if spec.key in {"messages", "memories", "forgotten_messages"} and ownership["status"] != "observed_unique":
+            if spec.key in {"messages", "forgotten_messages"} and ownership["status"] != "observed_unique":
                 entry.update(disposition="unknown", coverage="ambiguous_ownership",
                              observed_storage_count=n,
                              reason="Storage-key rows cannot be attributed exclusively to this raw slug; no target-owned deletion count claimed.")

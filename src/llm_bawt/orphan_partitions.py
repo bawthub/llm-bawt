@@ -188,8 +188,7 @@ class OrphanPartitionPlanner:
         unattached = conn.execute(text("""
             SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname=current_schema() AND c.relkind IN ('r','p')
-              AND (c.relname LIKE 'messages_p_%' OR c.relname LIKE 'memories_p_%'
-                   OR c.relname LIKE 'forgotten_messages_p_%')
+              AND (c.relname LIKE 'messages_p_%' OR c.relname LIKE 'forgotten_messages_p_%')
               AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid)
             LIMIT 1
         """)).first()

@@ -208,7 +208,7 @@ class ToolExecutor:
         self._call_count += 1
 
         # An exact advertised BawtHub MCP name dispatches as itself, before
-        # legacy aliases (e.g. memory_search -> memory) can rewrite it.
+        # legacy aliases (e.g. get_model -> get_current_model) can rewrite it.
         mcp = self.bawthub_mcp
         remote = self.remote_mcp
         remote_exact = remote is not None and remote.allows(tool_call.name)

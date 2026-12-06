@@ -166,31 +166,6 @@ class PromptSectionsMixin:
                 metadata={"source": "client_runtime", "gate": "client_system_context"},
             )
 
-    def _sec_cold_start_memory(self, builder: PromptBuilder, prompt: str) -> None:
-        """Cold-start memory priming: inject top memories when history is thin.
-
-        Skip for HA-mode — device commands don't need semantic memories.
-        """
-        from llm_bawt.memory_switch import memory_system_enabled
-        if self.memory and not self._ha_mode and memory_system_enabled(self.config, self.bot_id):
-            history_count = len(self.history_manager.messages)
-            # TASK-2725: a companion recalls on every turn, not only when
-            # history is thin; ordinary bots keep cold-start-only priming.
-            if history_count <= 3:
-                gate = "cold_start(history<=3)"
-            elif self._companion_memory_on():
-                gate = "companion_memory"
-            else:
-                return
-            cold_start_context = self._retrieve_cold_start_memories(prompt)
-            if cold_start_context:
-                builder.add_section(
-                    "cold_start_memory",
-                    cold_start_context,
-                    position=SectionPosition.MEMORY_CONTEXT,
-                    metadata={"source": "memory_search", "gate": gate},
-                )
-
     def _companion_memory_on(self) -> bool:
         return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory", False) is True
 

@@ -37,8 +37,8 @@ _OPEN_SESSIONS_SQL = text(
     "SELECT id FROM sessions WHERE bot_id = :bot AND status = 'active' ORDER BY started_at")
 _INSERT_SQL = text("""
     INSERT INTO messages (bot_id, id, role, content, timestamp, session_id,
-                          processed, author_entity_type, author_entity_id)
-    VALUES (:bot, :id, 'system', :content, :ts, :session, TRUE, 'system', :author)
+                          author_entity_type, author_entity_id)
+    VALUES (:bot, :id, 'system', :content, :ts, :session, 'system', :author)
 """)
 
 

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from llm_bawt.clients.base import LLMClient
-from llm_bawt.memory.extraction.prompts import get_profile_curation_prompt
+from llm_bawt.memory.profile_prompts import get_profile_curation_prompt
 from llm_bawt.models.message import Message
 from llm_bawt.profiles import (
     STATUS_CANDIDATE, STATUS_LIVE, STATUS_RETIRED, AttributeCategory, CurationConflict, EntityType,

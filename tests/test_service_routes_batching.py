@@ -89,14 +89,14 @@ def jobs_api(monkeypatch):
     start = datetime(2026, 11, 1, tzinfo=UTC)
     with Session(engine) as session:
         for bot in ("a", "b", "c"):
-            job = ScheduledJob(job_type=JobType.MEMORY_CONSOLIDATION, bot_id=bot, interval_minutes=60)
+            job = ScheduledJob(job_type=JobType.MEDIA_GC, bot_id=bot, interval_minutes=60)
             session.add(job)
             session.flush()
             for minutes, status in ((0, JobStatus.FAILED), (10, JobStatus.SUCCESS), (5, JobStatus.FAILED)):
                 session.add(JobRun(job_id=job.id, job_type=job.job_type, bot_id=bot, status=status,
                                    started_at=start + timedelta(minutes=minutes),
                                    duration_ms=minutes))
-        session.add(ScheduledJob(job_type=JobType.MEMORY_CONSOLIDATION, bot_id="never", interval_minutes=60))
+        session.add(ScheduledJob(job_type=JobType.MEDIA_GC, bot_id="never", interval_minutes=60))
         session.commit()
     monkeypatch.setattr(jobs, "_get_scheduler_engine", lambda: engine)
     app = FastAPI()

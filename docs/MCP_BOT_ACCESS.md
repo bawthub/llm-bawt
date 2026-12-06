@@ -54,7 +54,7 @@ return `access_denied`. The resolver does not provision partitions.
 `aggregate_scope(bot_id=None, require_user=False)` returns positive partitions:
 `searchable_bots` (not private, not `no_global_search`; private implies
 `no_global_search`) as GlobalScope UNION the caller's own CallerScope when the
-caller is outside that set. An explicit bot filter only narrows this set. A memory aggregate requires a trusted user.
+caller is outside that set. An explicit bot filter only narrows this set.
 `PartitionScope` retains canonical bot slug separately from its SQL partition.
 
 Trusted identity comes from verified task-turn capability, server-owned approved
@@ -78,10 +78,9 @@ retains operator read/close filters only for its own bot. The shared
 `sessions_close`, `sessions_list`, and `sessions_get_active`;
 `SERVICE_SELF_STORAGE_OPS` lists the corresponding storage operations. This
 exception does not authorize another bot, bypass session bot ownership, accept
-another bot's pointer, or satisfy the trusted-user requirement of aggregate
-memory. An explicit user is a filter here, never an authorship claim. All
-non-allowlisted operations keep their existing user pins (including message,
-memory, fact and session-creation writes); user-bound service callers stay pinned.
+or accept another bot's pointer. An explicit user is a filter here, never an authorship claim. All
+non-allowlisted operations keep their existing user pins (including message
+and session-creation writes); user-bound service callers stay pinned.
 
 All six `sessions_*` MCP tools require an explicit `bot_id`; the nonexistent
 `default` namespace is no longer advertised as an optional scope. The app's
@@ -90,7 +89,7 @@ MemoryClient supplies its constructor-bound bot for every session invocation.
 ## Scope and SQL
 
 The explicit inventory is `mcp_server/bot_access_manifest.py`; a registration
-test requires every tool to have a classification. Per-bot memory, message,
+test requires every tool to have a classification. Per-bot message,
 profile, context and session tools authorize before executing their handler.
 Session IDs are checked against the explicit
 bot; session get/close also bind ownership in SQL. Private-bot session operations
@@ -147,19 +146,6 @@ Session and source discovery lists use positive SQL
 filters before LIMIT/counts. Receipt get/list constrain BOTH sender and target
 before materializing rows, without routing guarded reads through operator REST.
 
-Aggregate memory uses `MemoryProvenance(ScopedMessageAuthority.for_partition(
-scope, bot_id))`. Every source ID must resolve in the same canonical partition,
-with canonical session bot/user/status and the applicable effective-author rule.
-Nonarrays, empty arrays, nonstring elements, missing sources and arrays longer
-than 64 fail eligibility. Searchable memory uses GlobalScope; a private self uses
-strict MESSAGE_AUTHORITY, not the broader self history authority. Both semantic
-query branches apply eligibility before candidate LIMIT and access-count writes.
-Tag filters are bound arrays in text and embedding searches, never interpolated
-SQL: a tag cannot override the provenance predicate or other WHERE filters.
-A backend failure raises `source_unavailable`; it cannot return empty or partial
-aggregate success. Ranking/decay and existing date/relevance postfilters remain
-unchanged. See TASK-1323's normative retrieval specification for author rules.
-
 `EffectiveAuthorRule` is the shared SQL classifier. The legacy display resolver
 is not a retrieval-authority fallback. The new bounded worker retains its slot
 until the underlying thread finishes even if the awaiting request is cancelled.
@@ -179,5 +165,5 @@ production data backfill, schema migration, restart, or deployment is included.
 
 Tests use synthetic `private`-tagged fixture profiles and an isolated private
 PostgreSQL schema. The HTTP proof exercises the actual ASGI MCP transport, bound
-service client, history/context assembler and native memory tool executor; it
+service client, history/context assembler and native tool executor; it
 does not invoke a vendor model or a production private bot.

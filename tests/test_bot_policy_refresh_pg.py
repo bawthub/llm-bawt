@@ -214,8 +214,7 @@ def test_standalone_embedded_client_real_resolver_owns_initialization_and_teardo
     monkeypatch.setattr(db, "get_shared_engine", lambda *_a, **_k: world.engine)
     monkeypatch.setattr(storage_module, "get_shared_engine", lambda *_a, **_k: world.engine)
     storage = storage_module.MemoryStorage(SimpleNamespace())
-    storage.list_memory_sources = AsyncMock(return_value=[])
-    storage.search_memories = AsyncMock(return_value=[])
+    storage.search_all_messages = AsyncMock(return_value=[])
     monkeypatch.setattr(storage_module, "get_storage", lambda: storage)
     # No FastAPI/FastMCP lifespan and NO resolver/snapshot mocking or external
     # cache installation: construction itself owns the real background worker.
@@ -232,12 +231,11 @@ def test_standalone_embedded_client_real_resolver_owns_initialization_and_teardo
     event.listen(world.engine, "before_cursor_execute", query)
     try:
         assert snapshot.diagnostics()["state"] == "ready"
-        assert first.list_memory_sources() == []
-        assert first.search_memory_source("fixture_peer", "fixture query") == []
+        assert first.search_all_messages("fixture query") == []
         first.close()
         first.close()  # idempotent; second client still owns the shared worker
         assert snapshot.diagnostics()["state"] == "ready"
-        assert second.list_memory_sources() == []
+        assert second.search_all_messages("fixture query") == []
         assert request_reads == []
     finally:
         first.close()
@@ -245,7 +243,7 @@ def test_standalone_embedded_client_real_resolver_owns_initialization_and_teardo
         event.remove(world.engine, "before_cursor_execute", query)
     assert snapshot.diagnostics()["state"] == "snapshot_stopped"
     with MemoryClient(SimpleNamespace(), bot_id="fixture_owner", user_id="fixture_user") as restarted:
-        assert restarted.list_memory_sources() == []
+        assert restarted.search_all_messages("fixture query") == []
     assert snapshot.diagnostics()["state"] == "snapshot_stopped"
 
 

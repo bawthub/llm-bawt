@@ -2,11 +2,10 @@
 
 This backend uses PostgreSQL with the pgvector extension for semantic similarity search.
 
-Storage layout (TASK-571): three LIST-partitioned parent tables, one
+Storage layout (TASK-571): two LIST-partitioned parent tables, one
 partition per bot:
 
   - ``messages``            PARTITION BY LIST (bot_id) — permanent message storage
-  - ``memories``            PARTITION BY LIST (bot_id) — distilled, importance-weighted
   - ``forgotten_messages``  PARTITION BY LIST (bot_id) — soft-deleted messages
 
 Each bot's partition is named ``<parent>_p_<sanitized_bot_id>`` (e.g.
@@ -20,20 +19,15 @@ list instead of UNION-ALL-ing shards.
 Each partition carries ``ALTER COLUMN bot_id SET DEFAULT '<bot>'`` so the
 existing INSERT statements (which don't mention bot_id) keep working
 unchanged; the partition bound guarantees correctness.
-
-The separation allows:
-  - Messages: Complete conversation history, never deleted
-  - Memories: Curated facts extracted from conversations with importance scores
 """
 
 import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Column, DateTime, Float, Integer, JSON, MetaData, String, Table, Text, text
+from sqlalchemy import Column, DateTime, JSON, MetaData, String, Table, text
 
 from .base import MemoryBackend
-from .postgresql_memories import PostgreSQLSemanticMemoryMixin
 from .postgresql_messages import PostgreSQLMessageMixin
 from .session_unique_index import ensure_fresh_sessions_index
 from .message_store import (
@@ -62,106 +56,36 @@ def _utcnow() -> datetime:
 
 # Parent table names. Message parents are owned by message_store and re-exported
 # here for compatibility with existing migrations/routes.
-MEMORIES_PARENT = "memories"
-PARENT_TABLES = (MESSAGES_PARENT, MEMORIES_PARENT, FORGOTTEN_PARENT)
+PARENT_TABLES = (MESSAGES_PARENT, FORGOTTEN_PARENT)
 
 
 def partition_name(base: str, bot_id: str) -> str:
     """Single authority for a bot's partition name: ``<base>_p_<sanitized>``.
 
-    ``base`` is one of the parent table names (``messages`` / ``memories`` /
+    ``base`` is one of the parent table names (``messages`` /
     ``forgotten_messages``); ``bot_id`` may be raw — it is sanitized here.
     """
     return f"{base}_p_{_sanitize_table_name(bot_id)}"
 
 
-# Set to True when hnsw-on-partitioned-parent turned out to be unsupported by
-# the installed pgvector build; ensure_bot_partitions then creates the vector
-# indexes per-partition instead (functionally identical — a partitioned index
-# is just a template that materializes per-partition anyway).
-_hnsw_parent_unsupported = False
-
-
 def ensure_parent_tables(conn, embedding_dim: int = 384) -> None:
-    """Create the three LIST-partitioned parent tables + parent indexes.
+    """Create the LIST-partitioned message parent tables + parent indexes.
 
-    Idempotent (CREATE ... IF NOT EXISTS throughout). Runs against a live
-    DB safely: new names, no collision with any legacy ``<bot>_*`` shard
-    tables. Indexes created on the parent are templates — every partition
-    (existing and future) gets its own physical index automatically.
-
-    The composite PRIMARY KEY (bot_id, id) is required on partitioned
-    tables (the partition key must be part of the PK). Within a partition
-    ``id`` remains effectively unique (UUIDs), so partition-direct
-    ``WHERE id = :id`` queries are unaffected.
+    Idempotent (CREATE ... IF NOT EXISTS throughout). Indexes created on the
+    parent are templates: every partition gets its own physical index.
     """
-    global _hnsw_parent_unsupported
-
     ensure_message_parent_tables(conn)
-
-    memories_sql = text(f"""
-        CREATE TABLE IF NOT EXISTS {MEMORIES_PARENT} (
-            bot_id VARCHAR(64) NOT NULL,
-            id VARCHAR(36) NOT NULL,
-            content TEXT NOT NULL,
-            tags JSONB NOT NULL DEFAULT '["misc"]'::jsonb,
-            importance REAL NOT NULL DEFAULT 0.5,
-            source_message_ids JSONB,
-            owner_user_id TEXT,
-            access_count INTEGER DEFAULT 0,
-            last_accessed TIMESTAMP,
-            intent TEXT,
-            stakes TEXT,
-            emotional_charge REAL,
-            recurrence_keywords JSONB,
-            meaning_updated_at TIMESTAMP,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            embedding vector({embedding_dim}),
-            meaning_embedding vector({embedding_dim}),
-            PRIMARY KEY (bot_id, id)
-        ) PARTITION BY LIST (bot_id)
-    """)
-
-    conn.execute(memories_sql)
     from .ownership_migration import ensure_schema as ensure_ownership_schema
     ensure_ownership_schema(conn)
 
-    # Parent-level btree/gin indexes — template to every partition.
-    parent_indexes = [
-        *message_parent_indexes(),
-        f"CREATE INDEX IF NOT EXISTS idx_{MEMORIES_PARENT}_importance ON {MEMORIES_PARENT}(importance)",
-        f"CREATE INDEX IF NOT EXISTS idx_{MEMORIES_PARENT}_accessed ON {MEMORIES_PARENT}(last_accessed)",
-        f"CREATE INDEX IF NOT EXISTS idx_{MEMORIES_PARENT}_tags_gin ON {MEMORIES_PARENT} USING gin (tags)",
-    ]
     # Each index runs under a SAVEPOINT (begin_nested) so a single failure
-    # doesn't abort the enclosing transaction — load-bearing for the hnsw
-    # fallback below, and for the migration script's rolled-back dry-run.
-    for idx_sql in parent_indexes:
+    # doesn't abort the enclosing transaction.
+    for idx_sql in message_parent_indexes():
         try:
             with conn.begin_nested():
                 conn.execute(text(idx_sql))
         except Exception as e:
             logger.debug(f"Parent index creation (may already exist): {e}")
-
-    # HNSW vector indexes on the parent. If the installed pgvector build
-    # rejects hnsw on a partitioned table, fall back to per-partition
-    # creation inside ensure_bot_partitions (same physical result).
-    for col in ("embedding", "meaning_embedding"):
-        hnsw_sql = f"""
-            CREATE INDEX IF NOT EXISTS idx_{MEMORIES_PARENT}_{col}
-            ON {MEMORIES_PARENT}
-            USING hnsw ({col} vector_cosine_ops)
-        """
-        try:
-            with conn.begin_nested():
-                conn.execute(text(hnsw_sql))
-        except Exception as e:
-            _hnsw_parent_unsupported = True
-            logger.warning(
-                f"hnsw index on partitioned parent unsupported ({e}); "
-                "falling back to per-partition vector indexes"
-            )
 
 
 def ensure_bot_partitions(conn, bot_id: str) -> None:
@@ -218,21 +142,6 @@ def ensure_bot_partitions(conn, bot_id: str) -> None:
                 raise
             logger.debug(f"Partition {part} creation race (already exists): {e}")
 
-    # Per-partition vector indexes when the parent-level hnsw template was
-    # rejected by the installed pgvector build.
-    if _hnsw_parent_unsupported:
-        mem_part = f"{MEMORIES_PARENT}_p_{sanitized}"
-        for col in ("embedding", "meaning_embedding"):
-            try:
-                with conn.begin_nested():
-                    conn.execute(text(f"""
-                        CREATE INDEX IF NOT EXISTS idx_{mem_part}_{col}
-                        ON {mem_part}
-                        USING hnsw ({col} vector_cosine_ops)
-                    """))
-            except Exception as e:
-                logger.debug(f"Per-partition hnsw creation: {e}")
-
 
 # Memory backends share the process-wide engine (TASK-202): see
 # llm_bawt.utils.db.get_shared_engine. All bots talk to the same Postgres
@@ -241,10 +150,6 @@ def ensure_bot_partitions(conn, bot_id: str) -> None:
 
 # Shared metadata for table definitions
 metadata = MetaData()
-
-# Cache for non-message table objects. Message table caches live in
-# message_store alongside their definitions.
-_memory_table_cache: dict[str, Table] = {}
 
 # Shared sessions table (not per-bot — sessions are first-class entities,
 # scoped by bot_id column rather than a separate table per bot).
@@ -294,52 +199,10 @@ def get_forgotten_table_pg(bot_id: str) -> Table:
     )
 
 
-def get_memory_table_pg(bot_id: str) -> Table:
-    """Get or create a memory Table for a specific bot (PostgreSQL version).
-
-    Points at the bot's PARTITION of the ``memories`` parent (TASK-571).
-    """
-    table_name = partition_name(MEMORIES_PARENT, bot_id)
-    
-    if table_name in _memory_table_cache:
-        return _memory_table_cache[table_name]
-    
-    table = Table(
-        table_name,
-        metadata,
-        Column("id", String(36), primary_key=True),  # UUID
-        Column("content", Text, nullable=False),
-        Column("tags", JSON, nullable=False, default=["misc"]),
-        Column("importance", Float, nullable=False, default=0.5),
-        Column("source_message_ids", JSON, nullable=True),  # Array of message UUIDs
-        Column("owner_user_id", Text, nullable=True),
-        Column("access_count", Integer, default=0),  # For reinforcement
-        Column("last_accessed", DateTime, nullable=True),
-        Column("intent", Text, nullable=True),
-            Column("stakes", Text, nullable=True),
-            Column("emotional_charge", Float, nullable=True),
-            Column("recurrence_keywords", JSON, nullable=True),
-            Column("meaning_updated_at", DateTime, nullable=True),
-        Column("created_at", DateTime, default=_utcnow),
-        Column("updated_at", DateTime, default=_utcnow, onupdate=_utcnow),
-        # embedding column added via raw SQL for pgvector
-        extend_existing=True
-    )
-    
-    _memory_table_cache[table_name] = table
-    return table
-
-
 class PostgreSQLMemoryBackend(
-    PostgreSQLMessageMixin, PostgreSQLSemanticMemoryMixin, MemoryBackend
+    PostgreSQLMessageMixin, MemoryBackend
 ):
-    """PostgreSQL-based memory backend with pgvector for semantic search.
-    
-    This is the new memory backend designed for:
-    - Permanent message storage (all messages preserved)
-    - Distilled memories with importance weighting
-    - Semantic similarity search via pgvector
-    - Source linking back to original messages
+    """PostgreSQL message-history backend (permanent, partitioned per bot).
     
     Configuration (via environment variables or .env):
         LLM_BAWT_POSTGRES_HOST: Database host (default: localhost)
@@ -377,16 +240,14 @@ class PostgreSQLMemoryBackend(
         self.bot_id_sanitized = _sanitize_table_name(bot_id)
         # Partition-direct access (TASK-571): all bot-scoped SQL targets the
         # bot's partition, so every interpolated query below (and in
-        # maintenance/consolidation/summarization, which ride these attrs)
+        # summarization, which rides these attrs)
         # keeps its exact shape — only the name changed.
         self._messages_table_name = partition_name(MESSAGES_PARENT, bot_id)
-        self._memories_table_name = partition_name(MEMORIES_PARENT, bot_id)
         self._forgotten_table_name = partition_name(FORGOTTEN_PARENT, bot_id)
         self.embedding_dim = embedding_dim
         
         # Get table definitions
         self.messages_table = get_message_table_pg(bot_id)
-        self.memories_table = get_memory_table_pg(bot_id)
         self.forgotten_table = get_forgotten_table_pg(bot_id)
         
         # Use the process-wide shared engine (TASK-202). Every Store +
