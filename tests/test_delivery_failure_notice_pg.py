@@ -302,7 +302,8 @@ def test_non_delegated_sources_are_not_notified(notices, excluded):
     source, _ = _send(notices, **extra)
     assert notices.deliveries.mark_failed(source.id, "failure")
     assert notices.pump.run_pass().notified == []
-    assert DECISION not in _row(notices, source.id)["metadata_json"]
+    # TASK-2886: never eligible, so it leaves the undecided set unnotified.
+    assert _row(notices, source.id)["metadata_json"][DECISION] == {"outcome": "settled"}
 
 
 @pytest.mark.parametrize("kind", [NOTICE_KIND, "DELIVERY_CANCELLED"])
@@ -313,7 +314,7 @@ def test_failed_notice_kinds_never_create_notice_loops(notices, kind):
     result = notices.pump.run_pass()
 
     assert (result.notified, result.skipped, result.errors) == ([], 0, 0)
-    assert DECISION not in _row(notices, source.id)["metadata_json"]
+    assert _row(notices, source.id)["metadata_json"][DECISION] == {"outcome": "settled"}
     assert _notices_for(notices, source.id) == []
 
 
@@ -482,7 +483,9 @@ def test_open_or_successful_owning_turn_never_produces_a_failure_notice(notices,
     if terminal:
         _end(notices, claim.turn_id, status=terminal, error="")
     assert notices.pump.run_pass().notified == []
-    assert DECISION not in _row(notices, source.id)["metadata_json"]
+    metadata = _row(notices, source.id)["metadata_json"]
+    # TASK-2886: an open turn stays undecided; a successful one is settled.
+    assert metadata.get(DECISION) == ({"outcome": "settled"} if terminal else None)
 
 
 def test_manual_retry_preserves_origin_but_not_the_parent_decision(notices):
@@ -547,3 +550,71 @@ def test_failure_notice_is_queued_under_a_deny_gate_and_claims_only_after_releas
     claimed = _claim(notices, notice)
     assert claimed.status == "DISPATCHING" and claimed.attempt_count == 1
     assert len(_notices_for(notices, source.id)) == 1
+
+
+def _decision(ctx, delivery_id):
+    return _row(ctx, delivery_id)["metadata_json"].get(DECISION)
+
+
+def _set(ctx, delivery_id, assignments):
+    with ctx.store.engine.begin() as conn:
+        conn.execute(text(f"UPDATE inter_bot_deliveries SET {assignments} WHERE id=:id"), {"id": delivery_id})
+
+
+def test_settled_deliveries_leave_the_undecided_set_only_once_final(notices):
+    """TASK-2886: the pass stamps final non-failures so its index stays small."""
+    cancelled, _ = _send(notices)
+    assert notices.deliveries.cancel(cancelled.id).status == "CANCELLED"
+    source, _ = _send(notices)
+    claim = _claim(notices, source, steer=True)
+    _delivered(notices, claim)
+    with notices.store.engine.begin() as conn:
+        conn.execute(text("UPDATE turn_logs SET status='streaming' WHERE id=:id"), {"id": claim.turn_id})
+    steer, _ = _send(notices, caller=_origin(notices, notices.bot()))
+    accepted = _claim(notices, steer, steer=True)
+    assert accepted.delivery_mode == "steer"
+    _delivered(notices, accepted)
+    _end(notices, claim.turn_id, status="completed", error="")
+    reset, _ = _send(notices)
+    reset_claim = _claim(notices, reset)
+    _delivered(notices, reset_claim)
+    _end(notices, reset_claim.turn_id, status="completed", error="")
+    _set(notices, reset.id, "session_policy='reset_retain_history'")
+
+    assert notices.pump.run_pass().notified == []
+
+    assert _decision(notices, cancelled.id) == {"outcome": "settled"}
+    assert _decision(notices, source.id) == {"outcome": "settled"}
+    # A steer may still be reopened by a late not-run proof; a reset may still
+    # fail for a missing receipt. Neither is final yet.
+    assert _decision(notices, steer.id) is None
+    assert _decision(notices, reset.id) is None
+    _set(notices, steer.id, "updated_at=now() - interval '2 days'")
+    _set(notices, reset.id, "metadata_json=metadata_json || '{\"new_session_receipt\": {}}'::jsonb")
+
+    assert notices.pump.run_pass().notified == []
+
+    assert _decision(notices, steer.id) == {"outcome": "settled"}
+    assert _decision(notices, reset.id) == {"outcome": "settled"}
+
+
+@pytest.mark.parametrize("side", ["sender", "target"])
+def test_private_bots_settled_rows_are_never_stamped(notices, side):
+    source, _ = _send(notices)
+    claim = _claim(notices, source)
+    _delivered(notices, claim)
+    _end(notices, claim.turn_id, status="completed", error="")
+    with notices.store.engine.begin() as conn:
+        make_private(conn, getattr(notices, side), PRIVATE_MODES[0])
+
+    assert notices.pump.run_pass().notified == []
+
+    assert _decision(notices, source.id) is None
+
+
+def test_sweep_indexes_exist(notices):
+    with notices.store.engine.connect() as conn:
+        names = set(conn.execute(text(
+            "SELECT indexname FROM pg_indexes WHERE tablename='inter_bot_deliveries'")).scalars())
+    assert {"ix_inter_bot_delivery_failure_pending", "ix_inter_bot_delivery_reset_receipt_pending",
+            "ix_inter_bot_delivery_status_updated", "ix_inter_bot_delivery_sender_created"} <= names

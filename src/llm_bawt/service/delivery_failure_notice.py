@@ -28,6 +28,7 @@ from ..bot_types import normalize_bot_type
 from ..inter_bot_failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin, failure_code
 from ..memory.postgresql import _sanitize_table_name
 from ..utils.db import is_postgresql
+from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .delivery_cancel_notice import PassResult
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,60 @@ _TARGET_ALLOWED, _TARGET_PARAMS = sql_allowed(
     "d.target_bot_id", {BehaviorTag.PRIVATE}, prefix="failure_target")
 _ALLOWED = f"{_SENDER_ALLOWED} AND {_TARGET_ALLOWED}"
 _PARAMS = {**_SENDER_PARAMS, **_TARGET_PARAMS}
+# TASK-2886: an origin row with no decision is either still undecided or has
+# settled without failing. Settled rows used to stay in that set forever (tens
+# of thousands), so every pass scanned the whole table. They are stamped
+# ``settled`` instead, which leaves a small set the partial index serves.
+_UNDECIDED = f"metadata_json ? '{ORIGIN}' AND NOT (metadata_json ? '{DECISION}')"
+_D_UNDECIDED = f"d.metadata_json ? '{ORIGIN}' AND NOT (d.metadata_json ? '{DECISION}')"
+# Terminal and never a failed delegation. Rows _PENDING excludes on fixed
+# fields never qualify; CANCELLED rows get the cancel notice instead; a steer
+# or batched delivery is only notified when FAILED; a turn delivery is
+# notified only when its own turn ended in error or timeout. The turn is read
+# per row (OFFSET 0 keeps the lateral unflattened): the planner misjudges the
+# jsonb predicate's size and would otherwise hash all of turn_logs.
+# A delivered reset command can still become FAILED until its reset receipt
+# is written (session_lifecycle/recovery.py), so it settles only after that.
+# A delivered steer can be reopened by a late not-run proof or conflict
+# (inter_bot_delivery_steer_fence.py), so it settles only a day later.
+# Like a notice decision, a private or unprofiled bot's row is never stamped.
+_FINAL_DELIVERED = """(d.metadata_json ? 'new_session_receipt' OR (
+    COALESCE(d.session_policy, 'continue')='continue'
+    AND NOT (d.metadata_json ? 'new_session_intent')))"""
+_SETTLED_IDS = f"""
+    SELECT d.id FROM inter_bot_deliveries d
+    LEFT JOIN LATERAL (SELECT t.status, t.ended_at FROM turn_logs t
+                       WHERE t.id=d.turn_id OFFSET 0) t ON true
+    WHERE {_D_UNDECIDED} AND (
+        d.author_entity_type IS DISTINCT FROM 'bot' OR d.sender_bot_id = d.target_bot_id
+        OR d.message_kind IN ('{NOTICE_KIND}', 'DELIVERY_CANCELLED')
+        OR d.metadata_json ? 'prompt_schedule'
+        OR d.status='CANCELLED'
+        OR (d.status='DELIVERED' AND {_FINAL_DELIVERED} AND (
+            (d.delivery_mode IS DISTINCT FROM 'turn' AND d.updated_at < now() - interval '1 day')
+            OR (d.delivery_mode='turn'
+                AND t.ended_at IS NOT NULL AND t.status NOT IN ('error','timeout')))))
+      AND {_ALLOWED}
+    ORDER BY d.updated_at, d.ordinal LIMIT :limit
+    FOR UPDATE OF d SKIP LOCKED
+"""
+_SETTLE_BATCH = 500
+_RELATIONS = {
+    "ix_inter_bot_delivery_failure_pending": f"""
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_failure_pending
+        ON inter_bot_deliveries (updated_at, ordinal) WHERE {_UNDECIDED}
+    """,
+}
+_schema_guard = SchemaBootstrapGuard()
+
+
+def ensure_failure_notice_schema(engine) -> None:
+    """Create the undecided-origin index once per engine (PostgreSQL only)."""
+    if is_postgresql(engine):
+        _schema_guard.run(engine, "inter-bot-delivery-failure-notice",
+                          lambda conn: ensure_relations(conn, _RELATIONS))
+
+
 # Never select the request message, payload or response/tool body.
 _SELECT = """
     SELECT d.id, d.sender_bot_id, d.target_bot_id, d.author_entity_type,
@@ -83,6 +138,7 @@ class FailureNoticePump:
         if not is_postgresql(self.store.engine):
             return result
         waiting = [key for key, (_, until) in self._backoff.items() if until > self._clock()]
+        self._settle()
         with self.store.engine.connect() as conn:
             candidates = conn.execute(sa_text(f"""
                 SELECT d.id, d.sender_bot_id, d.target_bot_id FROM inter_bot_deliveries d
@@ -105,6 +161,22 @@ class FailureNoticePump:
                 result.notified.append(notice)
             result.skipped += int(skipped)
         return result
+
+    def _settle(self) -> int:
+        """Stamp a bounded batch of settled origin rows so they leave the set.
+
+        Rows are selected and locked in one statement (SKIP LOCKED leaves a row
+        a notice decision holds to that decision). Only final states settle:
+        CANCELLED, a turn whose ended_at is set, and the DELIVERED exceptions
+        noted at _SETTLED_IDS.
+        """
+        with self.store.engine.begin() as conn:
+            return conn.execute(sa_text(f"""
+                UPDATE inter_bot_deliveries d
+                SET metadata_json=d.metadata_json || jsonb_build_object(
+                    '{DECISION}', jsonb_build_object('outcome', 'settled'))
+                WHERE d.id IN ({_SETTLED_IDS}) AND {_D_UNDECIDED}
+            """), {**_PARAMS, "limit": _SETTLE_BATCH}).rowcount
 
     def _decide(self, candidate):
         from .turn_admission import lock_target

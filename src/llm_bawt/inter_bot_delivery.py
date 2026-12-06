@@ -33,6 +33,7 @@ from .service.dispatcher_leadership import (
 )
 from .service.approval_fanout import ensure_fanout_schema
 from .service.delivery_cancel_notice import ensure_cancel_notice_schema
+from .service.delivery_failure_notice import ensure_failure_notice_schema
 from .service.turn_gates import ensure_gate_schema
 from .delivery.events import kinds_for, record_event
 from .delivery.state import EventKind
@@ -155,6 +156,7 @@ class InterBotDeliveryStore:
         ensure_gate_schema(self.engine)
         ensure_cancel_notice_schema(self.engine)  # TASK-1327 sender notices
         ensure_fanout_schema(self.engine)  # TASK-1661 approver notices
+        ensure_failure_notice_schema(self.engine)  # TASK-2886 undecided-origin index
 
     def acquire_dispatcher_lock(
         self, lock_name: str = "inter-bot-dispatcher"

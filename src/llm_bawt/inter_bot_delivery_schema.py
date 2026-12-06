@@ -10,6 +10,31 @@ from sqlalchemy import text as sa_text
 
 from .inter_bot_batch import ensure_batch_schema
 from .inter_bot_control_lane import ensure_control_lane_schema
+from .utils.schema import ensure_relations
+
+# TASK-2886: the leader sweeps and the per-send fan-out check read this table
+# about once a second. Without these each read was a full scan that kept
+# evicting PostgreSQL's buffer cache.
+_SWEEP_INDEXES = {
+    # BotPolicyReceipt.reconcile; the predicate matches its WHERE clause.
+    "ix_inter_bot_delivery_reset_receipt_pending": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_reset_receipt_pending
+        ON inter_bot_deliveries (updated_at)
+        WHERE status='DELIVERED' AND delivery_mode='turn'
+          AND session_policy IN ('reset_retain_history', 'reset_without_history')
+          AND metadata_json->'new_session_receipt' IS NULL
+    """,
+    # Recent rows by status (the task-chain dropped-delivery check).
+    "ix_inter_bot_delivery_status_updated": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_status_updated
+        ON inter_bot_deliveries (status, updated_at)
+    """,
+    # A sender's recent rows (the fan-out batch limit on every bot send).
+    "ix_inter_bot_delivery_sender_created": """
+        CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_sender_created
+        ON inter_bot_deliveries (sender_bot_id, created_at)
+    """,
+}
 
 
 def bootstrap_delivery_schema(conn) -> None:
@@ -214,3 +239,4 @@ def bootstrap_delivery_schema(conn) -> None:
     ensure_delivery_events_schema(conn)
     ensure_control_lane_schema(conn)  # TASK-1431 control lane
     ensure_batch_schema(conn)  # TASK-1252 idle inbox batches
+    ensure_relations(conn, _SWEEP_INDEXES)
