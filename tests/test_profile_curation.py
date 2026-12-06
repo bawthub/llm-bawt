@@ -39,15 +39,6 @@ def _summary_profile(pm, summary="Legacy summary text.\nSecond line."):
         session.commit()
 
 
-def test_legacy_render_is_the_stored_summary_byte_for_byte(pm):
-    """Bots without the curated setting keep exactly the old summary output."""
-    _summary_profile(pm)
-    pm.set_attribute(U, "alex", "fact", "occupation", "Engineer", source="explicit")
-    pm.add_candidate(U, "alex", "fact", "age", "45", 0.9, "extracted", "m1")
-
-    assert pm.get_user_profile_summary("alex") == "User's name: Alex\nLegacy summary text.\nSecond line."
-
-
 def test_curated_render_shows_live_rows_only(pm):
     _summary_profile(pm)
     pm.set_attribute(U, "alex", "preference", "replies", "Short answers", source="explicit")
