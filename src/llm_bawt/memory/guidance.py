@@ -1,4 +1,4 @@
-"""Versioned, evidence-backed user guidance (TASK-893 slice 3). Dormant.
+"""Versioned, evidence-backed user guidance (TASK-893 slice 3).
 
 The active guidance for a user is one prompt registry row
 (``guidance.preferences.<user_id>``); its body versions are the registry's
@@ -110,12 +110,6 @@ _LATEST = text("""
     WHERE key = :key AND scope_type = 'global' AND scope_id = '*'
     ORDER BY version DESC, id DESC LIMIT 1
 """)
-_BY_ROW = text("""
-    SELECT id, key, version, body FROM prompt_template_versions
-    WHERE id = :id AND scope_type = 'global' AND scope_id = '*'
-""")
-
-
 def current_version(conn, user_id: str) -> dict[str, Any] | None:
     """The exact current version row: {row_id, version, body, sha256} or None."""
     r = conn.execute(_LATEST, {"key": guidance_key(user_id)}).mappings().first()
@@ -248,18 +242,13 @@ class BaseMoved(Exception):
 
 def propose(engine, *, user_id: str, new_doc: Mapping[str, Any], reason: str,
             proposed_by: str, excluded_bot_ids: Sequence[str],
-            expected_base_row_id: Any = _ANY_BASE,
-            _rollback_row: int | None = None) -> int:
+            expected_base_row_id: Any = _ANY_BASE) -> int:
     """Validate and record a pending proposal against the current exact version.
 
     ``expected_base_row_id`` is the version row a draft was written against
     (None = no version yet). When given, the proposal is refused with
     :class:`BaseMoved` unless the current version is exactly that row, checked
     in the inserting transaction, so a draft is never recorded on a newer base.
-
-    ``_rollback_row`` is set only by :func:`rollback_to`: the body is an exact
-    earlier version the user already approved, so the forward-only preference
-    rule and evidence re-resolution do not apply; the mandate rule still does.
     """
     user_id = _user(user_id)
     if not reason or not reason.strip():
@@ -267,14 +256,12 @@ def propose(engine, *, user_id: str, new_doc: Mapping[str, Any], reason: str,
     with engine.begin() as conn:
         return propose_in(conn, user_id=user_id, new_doc=new_doc, reason=reason,
                           proposed_by=proposed_by, excluded_bot_ids=excluded_bot_ids,
-                          expected_base_row_id=expected_base_row_id,
-                          _rollback_row=_rollback_row)
+                          expected_base_row_id=expected_base_row_id)
 
 
 def propose_in(conn, *, user_id: str, new_doc: Mapping[str, Any], reason: str,
                proposed_by: str, excluded_bot_ids: Sequence[str],
-               expected_base_row_id: Any = _ANY_BASE,
-               _rollback_row: int | None = None) -> int:
+               expected_base_row_id: Any = _ANY_BASE) -> int:
     """:func:`propose` inside the caller's transaction (the caller commits)."""
     user_id = _user(user_id)
     if not reason or not reason.strip():
@@ -287,21 +274,16 @@ def propose_in(conn, *, user_id: str, new_doc: Mapping[str, Any], reason: str,
     base = validate_doc(_load(cur and cur["body"]))
     if new["mandate"] != base["mandate"]:
         raise ValueError("the mandate is the user's; a proposal cannot change it")
-    if _rollback_row is not None:
-        if canonical(new) == canonical(base):
-            raise ValueError("rollback target equals the current guidance")
-        evidence = [{"rollback_of_version_row_id": _rollback_row}]
-    else:
-        changed = _changed_prefs(base, new)
-        if not changed:
-            raise ValueError("proposal changes no preference")
-        refs = []
-        for p in changed:
-            if p["status"] == "active" and not p["evidence"]:
-                raise ValueError(f"preference {p['id']} cites no evidence")
-            refs.extend(p["evidence"])
-        evidence = resolve_evidence(conn, user_id=user_id, refs=refs,
-                                    excluded_bot_ids=excluded_bot_ids)
+    changed = _changed_prefs(base, new)
+    if not changed:
+        raise ValueError("proposal changes no preference")
+    refs = []
+    for p in changed:
+        if p["status"] == "active" and not p["evidence"]:
+            raise ValueError(f"preference {p['id']} cites no evidence")
+        refs.extend(p["evidence"])
+    evidence = resolve_evidence(conn, user_id=user_id, refs=refs,
+                                excluded_bot_ids=excluded_bot_ids)
     body = canonical(new)
     diff = "".join(difflib.unified_diff(
         canonical(base).splitlines(True), body.splitlines(True), "base", "proposed"))
@@ -379,18 +361,6 @@ def decide(engine, *, proposal_id: int, decided_by: str, approve: bool) -> dict[
         return {"status": "stale"}
 
 
-def rollback_to(engine, *, user_id: str, version_row_id: int, proposed_by: str,
-                reason: str, excluded_bot_ids: Sequence[str]) -> int:
-    """Propose an older exact version's body as the next version (append-only)."""
-    with engine.connect() as conn:
-        r = conn.execute(_BY_ROW, {"id": version_row_id}).mappings().first()
-    if r is None or r["key"] != guidance_key(user_id):
-        raise LookupError("no such version of this user's guidance")
-    return propose(engine, user_id=user_id, new_doc=json.loads(r["body"]), reason=reason,
-                   proposed_by=proposed_by, excluded_bot_ids=excluded_bot_ids,
-                   _rollback_row=version_row_id)
-
-
 # -- run receipts ---------------------------------------------------------------
 
 def begin_run(engine, *, bot_id: str, user_id: str,
@@ -453,19 +423,3 @@ def finish_run(conn, *, handle: Mapping[str, Any], status: str,
         "ats": after and after[0], "aid": after and after[1], "n": consumed}).first()
     if done is None:
         raise ValueError("run receipt is missing or already finished")
-
-
-def resolve_run(engine, receipt_id: int) -> dict[str, Any]:
-    """Exactly the guidance body a past run used, verified by its sha256."""
-    with engine.connect() as conn:
-        r = conn.execute(text(f"SELECT * FROM {RECEIPTS} WHERE id = :id"),
-                         {"id": receipt_id}).mappings().first()
-        if r is None:
-            raise LookupError("no such run receipt")
-        body = None
-        if r["guidance_version_row_id"] is not None:
-            v = conn.execute(_BY_ROW, {"id": r["guidance_version_row_id"]}).mappings().first()
-            if v is None or v["key"] != r["guidance_key"] or _sha(v["body"]) != r["body_sha256"]:
-                raise ValueError("pinned guidance version is missing or altered")
-            body = v["body"]
-    return {**dict(r), "body": body}

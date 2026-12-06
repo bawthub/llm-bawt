@@ -15,7 +15,7 @@ behind the cursor are outside observed coverage. Recovery is
 :func:`reset_cursor` and a rescan; classification is idempotent, so a rescan
 only reprocesses and recounts.
 
-Dormant: no bot tool, MCP route or scheduler calls this module.
+Used by the scheduled guidance run (``guidance_run.run_pair``).
 """
 from __future__ import annotations
 

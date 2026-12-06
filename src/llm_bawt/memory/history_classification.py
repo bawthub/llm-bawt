@@ -13,8 +13,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
-from sqlalchemy import bindparam, text
-
 from llm_bawt.utils.bot_partition import sanitize_table_name
 
 HUMAN, BOT, AUTOMATION, UNKNOWN = "HUMAN", "BOT", "AUTOMATION", "UNKNOWN"
@@ -107,26 +105,6 @@ def classify(row: Mapping[str, Any]) -> Classification:
     return out(UNKNOWN, UNKNOWN, LOW, "legacy row without authorship or origin")
 
 
-# Excluded bots are filtered on the messages scan itself, so no content or
-# delivery row of theirs is read or joined.
-_QUERY = text("""
-    SELECT m.id, m.bot_id, m.content, m.timestamp,
-           m.author_entity_type, m.author_entity_id,
-           d.id AS delivery_id, d.sender_bot_id, d.target_bot_id,
-           d.metadata_json AS delivery_metadata
-    FROM messages m
-    LEFT JOIN inter_bot_deliveries d
-      ON d.user_message_id = m.id AND d.target_bot_id IN :targets
-    WHERE m.role = 'user'
-      AND m.bot_id IN :parts
-      AND m.bot_id NOT IN :excluded
-      AND m.timestamp >= :since AND m.timestamp < :until
-    ORDER BY m.timestamp
-    LIMIT :limit
-""").bindparams(bindparam("parts", expanding=True), bindparam("targets", expanding=True),
-              bindparam("excluded", expanding=True))
-
-
 def _partitions(bot_ids: Sequence[str], excluded_bot_ids: Sequence[str]) -> dict[str, str]:
     """Map storage partition -> canonical slug for the authorized, unprotected bots.
 
@@ -149,39 +127,6 @@ def _partitions(bot_ids: Sequence[str], excluded_bot_ids: Sequence[str]) -> dict
     if not out:
         raise ValueError("bot_ids must name at least one authorized bot")
     return out
-
-
-def fetch_rows(conn: Any, *, bot_ids: Sequence[str], excluded_bot_ids: Sequence[str],
-               since: float, until: float, limit: int = 5000) -> list[Mapping[str, Any]]:
-    """Operator-only scan of the caller's authorized bots (canonical slugs).
-
-    Not an authorized-history reader: rows are not scoped to a session owner.
-    Protected bots and their partitions are removed before the query, so their
-    rows are never read. A delivery only counts as a row's origin when its
-    canonical target maps to that row's partition.
-    """
-    parts = _partitions(bot_ids, excluded_bot_ids)
-    excluded_parts = sorted({sanitize_table_name(b.lower()) for b in excluded_bot_ids})
-    rows = conn.execute(_QUERY, {
-        "parts": sorted(parts), "targets": sorted(parts.values()),
-        "excluded": excluded_parts,
-        "since": since, "until": until, "limit": limit,
-    }).mappings()
-    # messages is keyed (bot_id, id): the same ID may exist in two partitions.
-    out: dict[tuple[str, str], dict[str, Any]] = {}
-    for r in rows:
-        row = dict(r)
-        canonical = parts[row["bot_id"]]
-        matched = bool(row.get("delivery_id")) and row.get("target_bot_id") == canonical
-        if not matched:
-            for k in ("delivery_id", "sender_bot_id", "target_bot_id", "delivery_metadata"):
-                row[k] = None
-        row["bot_id"] = canonical
-        key = (canonical, row["id"])
-        prev = out.get(key)
-        if prev is None or (matched and not prev.get("delivery_id")):
-            out[key] = row
-    return list(out.values())
 
 
 def report(rows: Iterable[Mapping[str, Any]], samples: int = 3) -> dict[str, Any]:

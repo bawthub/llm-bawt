@@ -1,4 +1,4 @@
-"""One guidance run for one bot/user pair (TASK-893 slice 4). Dormant.
+"""One guidance run for one bot/user pair (TASK-893 slice 4).
 
 Reads the pair's history forward through the read cursor, collects the user's
 own words as evidence, asks a drafter for a revised guidance document and
@@ -291,34 +291,3 @@ def draft_with_utility(base: Mapping[str, Any], evidence: Sequence[Mapping[str, 
     if not isinstance(out, dict) or not isinstance(out.get("preferences"), list):
         raise ValueError("drafter must return {preferences: [...], reason}")
     return _shape(out)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    import argparse
-
-    ap = argparse.ArgumentParser(
-        description="Operator-only guidance dry run; commits run in the app via "
-                    "POST /v1/guidance/runs.")
-    ap.add_argument("--bot", required=True)
-    ap.add_argument("--user", required=True)
-    ap.add_argument("--protect", action="append", default=[], help="extra protected bot")
-    ap.add_argument("--max-evidence", type=int, default=200)
-    a = ap.parse_args(argv)
-    from ..utils.config import Config
-    from ..utils.db import get_shared_engine
-
-    engine = get_shared_engine(Config(), application_name="llm-bawt-guidance-run")
-    if engine is None:
-        raise SystemExit("no database configured")
-    with engine.begin() as conn:
-        from .history_read_cursor import ensure_schema
-        ensure_schema(conn)
-        guidance.ensure_schema(conn)
-    out = run_pair(engine, bot_id=a.bot, user_id=a.user, extra_protected=a.protect,
-                   max_evidence=a.max_evidence, dry_run=True)
-    print(json.dumps(out, default=str, indent=1))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

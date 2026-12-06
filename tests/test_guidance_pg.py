@@ -243,50 +243,15 @@ def test_failure_after_staging_rolls_back(rig, monkeypatch):
         assert real(c, rig.user) is None
 
 
-def test_rollback_is_a_new_version_with_the_old_body(rig):
-    ev1, ev2 = rig.msg(), rig.msg("terse please", ts=2.0)
-    rig.approve(rig.propose(rig.doc(rig.pref("p1", [ev1]))))
+def _resolve_run(rig, receipt_id):
+    """The receipt row plus the exact guidance body its pinned version row holds."""
     with rig.engine.connect() as c:
-        v1 = g.current_version(c, rig.user)
-    rig.approve(rig.propose(rig.doc(rig.pref("p1", [ev1]), rig.pref("p2", [ev2], "terse"))))
-    with rig.engine.connect() as c:
-        v2 = g.current_version(c, rig.user)
-
-    def roll(row):
-        return rig.approve(g.rollback_to(rig.engine, user_id=rig.user, version_row_id=row,
-                                         proposed_by="al", reason="undo",
-                                         excluded_bot_ids=rig.excluded))
-
-    # Undo an added preference: exact v1 body as a fresh version 3.
-    out = roll(v1["row_id"])
-    with rig.engine.connect() as c:
-        cur = g.current_version(c, rig.user)
-    assert out["version"] == 3 and cur["body"] == v1["body"] and cur["row_id"] != v1["row_id"]
-    with pytest.raises(ValueError):  # rolling back to what is already current
-        g.rollback_to(rig.engine, user_id=rig.user, version_row_id=v1["row_id"],
-                      proposed_by="al", reason="undo", excluded_bot_ids=rig.excluded)
-    roll(v2["row_id"])  # and forward again
-    # Supersede p2, then restore the pre-supersession state.
-    rig.approve(rig.propose(rig.doc(
-        rig.pref("p1", [ev1]),
-        rig.pref("p2", [ev2], "terse", status="superseded", superseded_by="p1x"),
-        rig.pref("p1x", [ev1], "short again", supersedes="p2"))))
-    with rig.engine.connect() as c:
-        v3 = g.current_version(c, rig.user)
-    rig.approve(rig.propose(rig.doc(
-        rig.pref("p1", [ev1], "shorter"),
-        rig.pref("p2", [ev2], "terse", status="superseded", superseded_by="p1x"),
-        rig.pref("p1x", [ev1], "short again", supersedes="p2"))))
-    out = roll(v3["row_id"])
-    with rig.engine.connect() as c:
-        cur = g.current_version(c, rig.user)
-    assert out["version"] == 7 and cur["body"] == v3["body"] and cur["row_id"] != v3["row_id"]
-    out = roll(v2["row_id"])  # back before the supersession
-    with rig.engine.connect() as c:
-        cur = g.current_version(c, rig.user)
-        n = c.execute(text("SELECT count(*) FROM prompt_template_versions WHERE key=:k"),
-                      {"k": g.guidance_key(rig.user)}).scalar_one()
-    assert out["version"] == 8 and cur["body"] == v2["body"] and n == 8
+        r = c.execute(text(f"SELECT * FROM {g.RECEIPTS} WHERE id = :id"), {"id": receipt_id}).mappings().one()
+        body = None
+        if r["guidance_version_row_id"] is not None:
+            body = c.execute(text("SELECT body FROM prompt_template_versions WHERE id = :id"),
+                             {"id": r["guidance_version_row_id"]}).scalar_one()
+    return {**dict(r), "body": body}
 
 
 def test_run_receipts_pin_exact_versions_across_runs(rig):
@@ -303,7 +268,7 @@ def test_run_receipts_pin_exact_versions_across_runs(rig):
     hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.user, excluded_bot_ids=rig.excluded,
                 until=100.0, dry_run=False, run=run_b)
     rig.approve(rig.propose(rig.doc(rig.pref("p1", [ev], "v3"))))
-    ra, rb = g.resolve_run(rig.engine, run_a["receipt_id"]), g.resolve_run(rig.engine, run_b["receipt_id"])
+    ra, rb = _resolve_run(rig, run_a["receipt_id"]), _resolve_run(rig, run_b["receipt_id"])
     assert (ra["status"], ra["guidance_version"], rb["guidance_version"]) == ("committed", 1, 2)
     assert json.loads(ra["body"])["preferences"][0]["statement"] == "v1"
     assert json.loads(rb["body"])["preferences"][0]["statement"] == "v2"
@@ -327,7 +292,7 @@ def test_cursor_conflict_marks_receipt_failed(rig):
     finally:
         hrc._CAS = real_cas
     assert out["status"] == "conflict"
-    assert g.resolve_run(rig.engine, run["receipt_id"])["status"] == "failed"
+    assert _resolve_run(rig, run["receipt_id"])["status"] == "failed"
     with pytest.raises(ValueError):  # handle for another pair
         hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.other,
                     excluded_bot_ids=rig.excluded, run=run)

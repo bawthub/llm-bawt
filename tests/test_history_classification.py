@@ -1,5 +1,5 @@
 from llm_bawt.memory.history_classification import (
-    AUTOMATION, BOT, HIGH, HUMAN, LOW, MEDIUM, UNKNOWN, _QUERY, classify, fetch_rows, report)
+    AUTOMATION, BOT, HIGH, HUMAN, LOW, MEDIUM, UNKNOWN, _partitions, classify, report)
 
 import pytest
 
@@ -60,18 +60,14 @@ def test_deliveries_wakeups_and_continuations():
     assert classify(row(author=("system", "approval-continuation:mcp"))).cls == AUTOMATION
 
 
-def test_excluded_bots_filtered_on_message_scan():
-    sql = str(_QUERY)
-    where = sql.split("WHERE", 1)[1]
-    assert "m.bot_id NOT IN" in where
-    assert "m.bot_id IN (__[POSTCOMPILE_parts])" in where
+def test_partitions_refuse_unauthorized_or_protected_sets():
     with pytest.raises(ValueError):
-        fetch_rows(None, bot_ids=["a"], excluded_bot_ids=[], since=0, until=1)
+        _partitions(["a"], [])
     # An authorized set that is only protected bots reads nothing.
     with pytest.raises(ValueError):
-        fetch_rows(None, bot_ids=["Prot"], excluded_bot_ids=["prot"], since=0, until=1)
+        _partitions(["Prot"], ["prot"])
     with pytest.raises(ValueError):
-        fetch_rows(None, bot_ids=[], excluded_bot_ids=["prot"], since=0, until=1)
+        _partitions([], ["prot"])
 
 
 def test_report_counts_and_coverage():
@@ -80,46 +76,8 @@ def test_report_counts_and_coverage():
     assert sum(b["count"] for b in out["classes"].values()) == 2
 
 
-def _db():
-    from sqlalchemy import create_engine, text
-    eng = create_engine("sqlite://")
-    with eng.begin() as c:
-        c.execute(text("CREATE TABLE messages (id TEXT, bot_id TEXT, role TEXT, content TEXT,"
-                       " timestamp REAL, author_entity_type TEXT, author_entity_id TEXT)"))
-        c.execute(text("CREATE TABLE inter_bot_deliveries (id TEXT, user_message_id TEXT,"
-                       " sender_bot_id TEXT, target_bot_id TEXT, metadata_json TEXT)"))
-        rows = [("s1", "reviewbot", "user", "do the thing", 1.0, "user", "alice"),
-                ("p1", "prot", "user", "secret", 1.0, "user", "alice"),
-                ("s1", "otherbot", "user", "same id, other bot", 1.5, "bot", "caller")]
-        for r in rows:
-            c.execute(text("INSERT INTO messages VALUES (:a,:b,:c,:d,:e,:f,:g)"),
-                      dict(zip("abcdefg", r)))
-        c.execute(text("INSERT INTO inter_bot_deliveries VALUES ('d1','s1','review-bot',"
-                       "'review-bot','{\"_request_identity_producer\":\"schedule\"}')"))
-    return eng
-
-
-def test_actual_query_maps_canonical_slug_to_storage_partition():
-    import json
-    eng = _db()
-    with eng.connect() as c:
-        rows = fetch_rows(c, bot_ids=["review-bot", "prot"], excluded_bot_ids=["prot"],
-                          since=0, until=2)
-    assert [r["id"] for r in rows] == ["s1"]  # protected partition never read
-    with eng.connect() as c:
-        both = fetch_rows(c, bot_ids=["review-bot", "other-bot"], excluded_bot_ids=["prot"],
-                          since=0, until=2)
-    # Same message ID in two partitions stays two rows; the delivery only binds to its bot.
-    assert sorted((r["bot_id"], r["delivery_id"]) for r in both) == [
-        ("other-bot", None), ("review-bot", "d1")]
-    r = dict(rows[0], delivery_metadata=json.loads(rows[0]["delivery_metadata"]))
-    assert r["bot_id"] == "review-bot" and r["delivery_id"] == "d1"
-    assert classify(r).cls == AUTOMATION
-
-
 def test_ambiguous_aliases_refused():
     with pytest.raises(ValueError):
-        fetch_rows(None, bot_ids=["review-bot", "reviewbot"], excluded_bot_ids=["prot"],
-                   since=0, until=1)
+        _partitions(["review-bot", "reviewbot"], ["prot"])
     with pytest.raises(ValueError):  # authorized alias of a protected partition
-        fetch_rows(None, bot_ids=["pr-ot"], excluded_bot_ids=["prot"], since=0, until=1)
+        _partitions(["pr-ot"], ["prot"])

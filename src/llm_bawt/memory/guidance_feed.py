@@ -1,6 +1,6 @@
 """Render a user's approved guidance into a prompt section (TASK-893 slice 6).
 
-Dormant: the caller renders nothing unless the bot-resolvable setting
+Opt-in per bot: the caller renders nothing unless the bot-resolvable setting
 ``guidance_prompt_feed`` is true. Only the registry's current approved version
 is read, never pending proposals. The section holds the mandate verbatim, then
 the statements of active preferences in document order; evidence, ids and
