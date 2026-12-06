@@ -66,8 +66,6 @@ PROTECTED = {
     ("PUT", "/v1/integrations/{integration_id}/credentials"),
     ("PUT", "/v1/integrations/{integration_id}/client"),
     ("DELETE", "/v1/integrations/{integration_id}"),
-    ("POST", "/v1/integrations/google-tasks/changed"),
-    ("POST", "/v1/integrations/google-tasks/sync"),
     ("POST", "/v1/integrations/mcp-servers"),
     ("PATCH", "/v1/integrations/mcp-servers/{slug}"),
     ("DELETE", "/v1/integrations/mcp-servers/{slug}"),

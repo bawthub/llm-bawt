@@ -23,37 +23,6 @@ def manager(integration_id: str) -> IntegrationConnections:
     return IntegrationConnections(get_service().config)
 
 
-async def _publish_google_tasks(integration_id: str) -> None:
-    if integration_id == "google-tasks":
-        from .. import state_events
-        await state_events.publish_state_changed(get_service(), [state_events.GOOGLE_TASKS])
-
-
-@router.post("/google-tasks/sync", dependencies=_SERVICE)
-async def google_tasks_sync_now():
-    """Sync now: one run over every enabled source (shares the scheduled run lease)."""
-    from llm_bawt.integrations.google_tasks_sync import run_once
-    try:
-        return await run_once(get_service())
-    except IntegrationError as exc:
-        raise HTTPException(400, str(exc)) from exc
-
-
-@router.post("/google-tasks/changed", dependencies=_SERVICE)
-async def google_tasks_changed():
-    """BawtHub committed a source config or import change: refresh open panels."""
-    await _publish_google_tasks("google-tasks")
-    return {"ok": True}
-
-
-@router.get("/google-tasks/lists")
-async def google_tasks_lists():
-    """The connected account's task lists, for the BawtHub panel (read only)."""
-    from llm_bawt.integrations.google_tasks_sync import GoogleTasksSync
-    sync = GoogleTasksSync(IntegrationConnections(get_service().config))
-    return {"lists": await call(sync.task_lists)}
-
-
 class ClientConfig(BaseModel):
     client_id: str = Field(min_length=1, max_length=512)
     client_secret: str | None = Field(default=None, max_length=2048)
@@ -67,30 +36,18 @@ class WorkspaceConfig(BaseModel):
     copy_from: str | None = Field(default=None, max_length=64)
 
 
-@router.get("/{integration_id}/notes")
-async def list_keep_notes(integration_id: str):
-    return await call(manager(integration_id).list_keep_notes, integration_id)
-
-
-@router.get("/{integration_id}/notes/{note_id}")
-async def read_keep_list(integration_id: str, note_id: str):
-    return await call(manager(integration_id).read_keep_list, integration_id, f"notes/{note_id}")
-
-
 @router.put("/{integration_id}/workspace", dependencies=_SERVICE)
 async def configure_workspace(integration_id: str, body: WorkspaceConfig):
     if (body.service_account_json is None) == (body.copy_from is None):
         raise HTTPException(422, "Provide a service-account key or a source integration, not both")
     result = await call(manager(integration_id).configure_workspace, integration_id,
                         body.service_account_json, body.subject, body.copy_from)
-    await _publish_google_tasks(integration_id)
     return result
 
 
 @router.post("/{integration_id}/workspace/verify", dependencies=_SERVICE)
 async def verify_workspace(integration_id: str):
     result = await call(manager(integration_id).verify_workspace, integration_id)
-    await _publish_google_tasks(integration_id)
     return result
 
 
@@ -175,7 +132,6 @@ async def callback(integration_id: str, request: Request, state: str = "", code:
         return_to = await run_in_threadpool(service.finish, integration_id, state,
                                            request.cookies.get(COOKIE, ""), code, error)
         location = f"{return_to}?integration_result=connected"
-        await _publish_google_tasks(integration_id)
     except IntegrationError as exc:
         location = f"/tools/settings/integrations?integration_error={exc}"
     response = RedirectResponse(location, status_code=303,
@@ -188,13 +144,11 @@ async def callback(integration_id: str, request: Request, state: str = "", code:
 async def disconnect(integration_id: str):
     if integration_id in CREDENTIAL_INTEGRATIONS:
         return {"disconnected": await call(credential_manager(integration_id).disconnect, integration_id)}
-    disconnected = await call(manager(integration_id).disconnect, integration_id)
-    await _publish_google_tasks(integration_id)
-    return {"disconnected": disconnected}
+    return {"disconnected": await call(manager(integration_id).disconnect, integration_id)}
 
 
 # ── Keep notes management (TASK-908) ─────────────────────────────────────────
-# Full Keep v1 surface under /keep/* so the importer's /notes routes stay stable.
+# Full Keep v1 surface under /keep/*.
 
 class KeepItem(BaseModel):
     text: str = Field(max_length=1000)

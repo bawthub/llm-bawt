@@ -9,11 +9,10 @@ import base64
 import hashlib
 import json
 import logging
-import re
 import secrets
 import threading
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -25,15 +24,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from llm_bawt.integrations.keep_workspace import (
-    KEEP_URL, TOKEN_URL, WorkspaceAuthError, delegated_token, validate_service_account,
+    TOKEN_URL, WorkspaceAuthError, delegated_token, validate_service_account,
 )
 from llm_bawt.runtime_settings import RuntimeSetting
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
 
 KEEP_SCOPE = "https://www.googleapis.com/auth/keep"
-TASKS_SCOPE = "https://www.googleapis.com/auth/tasks.readonly"
-TASKS_LISTS_URL = "https://tasks.googleapis.com/tasks/v1/users/@me/lists"
 IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 
 
@@ -64,44 +61,17 @@ REGISTRY = {
         "admin_scopes": [KEEP_SCOPE, *IDENTITY_SCOPES],
         "setup_url": "https://developers.google.com/workspace/keep/api/guides",
     },
-    "google-tasks": {
-        "id": "google-tasks", "label": "Google Tasks", "auth_method": "oauth_web",
-        # Browser sign-in is the general path; a Workspace domain can instead
-        # delegate a service account it already trusts (for example Keep's).
-        "auth_methods": ["oauth_web", "service_account_delegation"],
-        "supported_account_types": ["google", "google_workspace"],
-        "description": "Import tasks from selected Google Tasks lists (including ones Google Assistant creates) as BawtHub tasks.",
-        "scopes": [TASKS_SCOPE],
-        "capabilities": {"read_tasks": True, "write_tasks": False},
-        "limitations": "Read-only. Google Tasks has no push notifications, so BawtHub checks enabled lists every 10 minutes or on Sync now.",
-        "requirements": "Enable the Google Tasks API in the OAuth client's Cloud project, then approve read-only Tasks access with the account whose lists you want to import.",
-        "admin_scopes": [TASKS_SCOPE, *IDENTITY_SCOPES],
-        "setup_url": "https://developers.google.com/workspace/tasks/overview",
-    },
 }
 # Per-integration browser OAuth contract: the scope a grant must include, the
 # read that proves it works, and the prefix for bounded probe error codes.
 OAUTH = {
     "google-keep": {"required_scope": KEEP_SCOPE, "probe_url": "https://keep.googleapis.com/v1/notes",
                     "probe_params": {"pageSize": 1}, "error_prefix": "keep", "read_only": False},
-    "google-tasks": {"required_scope": TASKS_SCOPE, "probe_url": TASKS_LISTS_URL,
-                     "probe_params": {"maxResults": 1}, "error_prefix": "tasks", "read_only": True,
-                     # tasks.readonly is user-consentable, so forcing consent always
-                     # returns a refresh token, including after disconnect or token loss.
-                     "prompt": "consent select_account", "bawthub_connection": True},
 }
-
-
-FINALIZE_SECONDS = 120
 
 
 class IntegrationError(Exception):
     """A bounded, public error code; never includes an upstream body or token."""
-
-
-def _connection_subject(record) -> str | None:
-    """The account BawtHub fences a connected integration's runs by, else None."""
-    return record.meta.get("google_subject") if record and record.status == "connected" else None
 
 
 def keep_failure_code(response: httpx.Response, prefix: str = "keep") -> str:
@@ -273,50 +243,6 @@ class IntegrationStore(CredentialStore):
             pending["claim"] = claimed
             return pending
 
-    def finalize_claim(self, integration_id: str, claim: str) -> str:
-        """Promote an exchanging claim to finalizing before an external side effect.
-
-        While finalizing, start, configure and disconnect refuse (``finalizing``),
-        so nothing can replace this flow between the BawtHub notification and
-        the local commit.
-        """
-        payload = json.loads(claim)
-        payload["status"] = "finalizing"
-        payload["finalizing_at"] = time.time()
-        promoted = json.dumps(payload)
-        with Session(self._store.engine) as session:
-            result = session.execute(update(RuntimeSetting).where(
-                RuntimeSetting.scope_type == "global", RuntimeSetting.scope_id == "*",
-                RuntimeSetting.key == self._key(f"pending:{integration_id}"), RuntimeSetting.value_json == claim,
-            ).values(value_json=promoted))
-            if result.rowcount != 1:
-                raise IntegrationError("invalid_state")
-            session.commit()
-        return promoted
-
-    def release_claim(self, integration_id: str, claim: str) -> None:
-        """Drop this flow's own claim (a failed finalization); a newer flow is untouched."""
-        with Session(self._store.engine) as session:
-            session.execute(delete(RuntimeSetting).where(
-                RuntimeSetting.scope_type == "global", RuntimeSetting.scope_id == "*",
-                RuntimeSetting.key == self._key(f"pending:{integration_id}"), RuntimeSetting.value_json == claim,
-            ))
-            session.commit()
-
-    def finalizing(self, integration_id: str) -> bool:
-        """True while a callback owns the final step (bounded: a crashed one expires)."""
-        if not self.available:
-            return False
-        with Session(self._store.engine) as session:
-            row = session.exec(select(RuntimeSetting).where(
-                RuntimeSetting.scope_type == "global", RuntimeSetting.scope_id == "*",
-                RuntimeSetting.key == self._key(f"pending:{integration_id}"),
-            )).first()
-        if row is None:
-            return False
-        payload = json.loads(row.value_json)
-        return payload.get("status") == "finalizing" and payload.get("finalizing_at", 0) > time.time() - FINALIZE_SECONDS
-
     def commit_connection(self, integration_id: str, claim: str, record: ConnectionRecord, *, provisional: bool = False) -> None:
         """Commit only while this callback still owns the pending flow.
 
@@ -368,27 +294,9 @@ def validate_redirect(uri: str, integration_id: str = "google-keep") -> str:
 
 
 class IntegrationConnections:
-    def __init__(self, config, *, store=None, client_factory=httpx.Client, record_connection=None):
+    def __init__(self, config, *, store=None, client_factory=httpx.Client):
         self.store = store if store is not None else IntegrationStore(config)
         self.client_factory = client_factory
-        # Google Tasks: BawtHub fences import runs by connection generation, so
-        # it hears about connect, disconnect and account change first.
-        self.record_connection = record_connection or record_bawthub_connection
-
-    def _lifecycle(self, integration_id: str):
-        """The cross-worker lifecycle lock for BawtHub-fenced integrations (Keep is unchanged)."""
-        if OAUTH.get(integration_id, {}).get("bawthub_connection") and hasattr(self.store, "lifecycle"):
-            return self.store.lifecycle(integration_id)
-        return nullcontext()
-
-    def _fenced(self, integration_id: str) -> None:
-        """Lifecycle changes wait while a callback finalizes a BawtHub-fenced connection."""
-        if OAUTH.get(integration_id, {}).get("bawthub_connection") and self.store.finalizing(integration_id):
-            raise IntegrationError("connection_in_progress")
-
-    def _notify_bawthub(self, integration_id: str, subject: str | None) -> None:
-        if OAUTH.get(integration_id, {}).get("bawthub_connection"):
-            self.record_connection(subject)
 
     def descriptor(self, integration_id: str) -> dict:
         definition = REGISTRY[integration_id]
@@ -422,100 +330,6 @@ class IntegrationConnections:
             },
             "connection": (connection or ConnectionRecord(provider=integration_id)).public(),
         }
-
-    def list_keep_notes(self, integration_id: str) -> dict:
-        """Read-only discovery. Return note titles/shape, never checklist contents."""
-        connection = self.store.load(integration_id)
-        config = self.store.load(f"workspace:{integration_id}")
-        if not connection or connection.status != "connected" or connection.auth_method != "service_account_delegation":
-            raise IntegrationError("keep_not_connected")
-        if not config or not config.secret.get("private_key") or config.meta["subject"] != connection.account:
-            raise IntegrationError("workspace_not_configured")
-        results = []
-        page_token = None
-        seen = set()
-        try:
-            with self.client_factory(timeout=20, follow_redirects=False) as http:
-                token, _ = delegated_token(http, config.meta, config.secret)
-                for _ in range(20):
-                    params = {"pageSize": 100}
-                    if page_token:
-                        params["pageToken"] = page_token
-                    response = http.get(KEEP_URL, params=params, headers={"Authorization": f"Bearer {token}"})
-                    if response.status_code != 200:
-                        raise IntegrationError(keep_failure_code(response))
-                    page = response.json()
-                    if not isinstance(page, dict) or not isinstance(page.get("notes", []), list):
-                        raise IntegrationError("keep_invalid_response")
-                    for note in page.get("notes", []):
-                        if not isinstance(note, dict) or note.get("trashed"):
-                            continue
-                        name = note.get("name")
-                        if not isinstance(name, str) or not re.fullmatch(r"notes/[A-Za-z0-9_-]+", name):
-                            continue
-                        body = note.get("body") or {}
-                        if not isinstance(body, dict):
-                            body = {}
-                        items = body.get("list", {}).get("listItems", []) if isinstance(body.get("list"), dict) else []
-                        if not isinstance(items, list):
-                            items = []
-                        title = note.get("title")
-                        results.append({"name": name, "title": title[:1000] if isinstance(title, str) else "",
-                                        "type": "list" if "list" in body else "text",
-                                        "item_count": len(items),
-                                        "unchecked_count": sum(isinstance(item, dict) and not item.get("checked", False) for item in items)})
-                    next_token = page.get("nextPageToken")
-                    if not next_token:
-                        return {"notes": results, "total": len(results)}
-                    if not isinstance(next_token, str) or next_token in seen:
-                        raise IntegrationError("keep_invalid_response")
-                    seen.add(next_token)
-                    page_token = next_token
-        except WorkspaceAuthError as exc:
-            raise IntegrationError(str(exc)) from exc
-        except (httpx.HTTPError, ValueError, TypeError) as exc:
-            raise IntegrationError("google_unavailable") from exc
-        raise IntegrationError("keep_too_many_pages")
-
-    def read_keep_list(self, integration_id: str, name: str) -> dict:
-        """Return one explicitly named list's unchecked texts; never mutate Keep."""
-        if not re.fullmatch(r"notes/[A-Za-z0-9_-]+", name):
-            raise IntegrationError("invalid_keep_note")
-        connection = self.store.load(integration_id)
-        config = self.store.load(f"workspace:{integration_id}")
-        if (not connection or connection.status != "connected"
-                or connection.auth_method != "service_account_delegation"
-                or not config or config.meta.get("subject") != connection.account
-                or not config.secret.get("private_key")):
-            raise IntegrationError("keep_not_connected")
-        try:
-            with self.client_factory(timeout=20, follow_redirects=False) as http:
-                token, _ = delegated_token(http, config.meta, config.secret)
-                response = http.get(f"{KEEP_URL}/{name.removeprefix('notes/')}",
-                                    headers={"Authorization": f"Bearer {token}"})
-                if response.status_code != 200:
-                    raise IntegrationError(keep_failure_code(response))
-                note = response.json()
-        except WorkspaceAuthError as exc:
-            raise IntegrationError(str(exc)) from exc
-        except (httpx.HTTPError, ValueError, TypeError) as exc:
-            raise IntegrationError("google_unavailable") from exc
-        if not isinstance(note, dict) or note.get("name") != name or note.get("trashed"):
-            raise IntegrationError("keep_invalid_response")
-        body = note.get("body")
-        listing = body.get("list") if isinstance(body, dict) else None
-        if not isinstance(listing, dict) or not isinstance(listing.get("listItems"), list):
-            raise IntegrationError("keep_not_list")
-        items = []
-        for item in listing["listItems"]:
-            if not isinstance(item, dict) or item.get("checked") or item.get("childListItems"):
-                continue  # Nested items need explicit semantics before importing.
-            text = item.get("text")
-            value = text.get("text") if isinstance(text, dict) else None
-            if isinstance(value, str) and value.strip():
-                items.append(value.strip())
-        return {"name": name, "title": note.get("title", ""), "unchecked_items": items,
-                "account": connection.account, "updated_at": note.get("updateTime")}
 
     def _delegation_scope(self, integration_id: str) -> str:
         definition = REGISTRY.get(integration_id, {})
@@ -551,29 +365,21 @@ class IntegrationConnections:
                 meta, secret = validate_service_account(raw or "", subject)
             except WorkspaceAuthError as exc:
                 raise IntegrationError(str(exc)) from exc
-        with self._lifecycle(integration_id):
-            self._fenced(integration_id)
-            previous = self.store.load(f"workspace:{integration_id}")
-            connection = self.store.load(integration_id)
-            replaced = (connection and connection.auth_method == "service_account_delegation"
-                        and (not previous or previous.meta != meta or previous.secret != secret))
-            if replaced:
-                # Fence imports, then drop the connection before the new key lands so
-                # no refresh can pair the old verified record with the new key.
-                self._notify_bawthub(integration_id, None)
-                self.store.delete(integration_id)
-            self.store.save(ConnectionRecord(provider=f"workspace:{integration_id}", status="configured",
-                                             auth_method="service_account_delegation", meta=meta, secret=secret))
-            self.store.delete(f"pending:{integration_id}")
-            self.store.delete(f"unverified:{integration_id}")
+        previous = self.store.load(f"workspace:{integration_id}")
+        connection = self.store.load(integration_id)
+        replaced = (connection and connection.auth_method == "service_account_delegation"
+                    and (not previous or previous.meta != meta or previous.secret != secret))
+        if replaced:
+            # Drop the connection before the new key lands so no refresh can
+            # pair the old verified record with the new key.
+            self.store.delete(integration_id)
+        self.store.save(ConnectionRecord(provider=f"workspace:{integration_id}", status="configured",
+                                         auth_method="service_account_delegation", meta=meta, secret=secret))
+        self.store.delete(f"pending:{integration_id}")
+        self.store.delete(f"unverified:{integration_id}")
         return self.descriptor(integration_id)
 
     def verify_workspace(self, integration_id: str):
-        with self._lifecycle(integration_id):
-            self._fenced(integration_id)
-            return self._verify_workspace(integration_id)
-
-    def _verify_workspace(self, integration_id: str):
         scope = self._delegation_scope(integration_id)
         oauth = OAUTH[integration_id]
         config = self.store.load(f"workspace:{integration_id}")
@@ -599,23 +405,8 @@ class IntegrationConnections:
             raise IntegrationError(str(exc)) from exc
         except httpx.HTTPError as exc:
             raise IntegrationError("google_unavailable") from exc
-        claim = pending["claim"]
         subject = config.meta["subject"]
-        if oauth.get("bawthub_connection"):
-            # Same order as browser OAuth: own the final step, tell BawtHub the
-            # account (the delegated user's address), then commit.
-            claim = self.store.finalize_claim(integration_id, claim)
-            try:
-                self._notify_bawthub(integration_id, subject)
-            except Exception:
-                current = self.store.load(integration_id)
-                try:
-                    self.record_connection(_connection_subject(current))
-                except Exception:
-                    pass
-                self.store.release_claim(integration_id, claim)
-                raise
-        self._commit_after_notify(integration_id, claim, bool(oauth.get("bawthub_connection")), ConnectionRecord(
+        self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
             provider=integration_id, status="connected", auth_method="service_account_delegation",
             account=subject,
             meta={"client_id": config.meta["client_id"], "scopes": [scope], "google_subject": subject,
@@ -629,11 +420,6 @@ class IntegrationConnections:
     def configure(self, integration_id: str, client_id: str, client_secret: str | None, redirect_uri: str):
         if integration_id not in OAUTH:
             raise IntegrationError("unsupported_integration")
-        with self._lifecycle(integration_id):
-            return self._configure(integration_id, client_id, client_secret, redirect_uri)
-
-    def _configure(self, integration_id: str, client_id: str, client_secret: str | None, redirect_uri: str):
-        self._fenced(integration_id)
         redirect_uri = validate_redirect(redirect_uri, integration_id)
         if not client_id.endswith(".apps.googleusercontent.com"):
             raise IntegrationError("invalid_client_id")
@@ -655,11 +441,6 @@ class IntegrationConnections:
     def start(self, integration_id: str, return_to: str, origin: str) -> dict:
         if return_to not in RETURN_PATHS:
             raise IntegrationError("invalid_return_path")
-        with self._lifecycle(integration_id):
-            return self._start(integration_id, return_to, origin)
-
-    def _start(self, integration_id: str, return_to: str, origin: str) -> dict:
-        self._fenced(integration_id)
         client = self.store.load(f"client:{integration_id}")
         if not client or not client.secret.get("client_secret"):
             raise IntegrationError("client_not_configured")
@@ -756,31 +537,7 @@ class IntegrationConnections:
                     raise IntegrationError(failure or "offline_access_required")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise IntegrationError("google_unavailable") from exc
-        # Finalize, notify and commit under the lifecycle lock: a start, configure or
-        # disconnect either completed before (and replaced the claim, so the
-        # finalize CAS fails here) or waits until this commit lands.
-        with self._lifecycle(integration_id):
-            self._finalize(integration_id, pending, oauth, user, token, expires_in, refresh_token)
-        return pending["return_to"]
-
-    def _finalize(self, integration_id, pending, oauth, user, token, expires_in, refresh_token) -> None:
-        claim = pending["claim"]
-        if oauth.get("bawthub_connection"):
-            # Own the final step before telling BawtHub: a newer start, configure or
-            # disconnect now refuses until this commit lands or the claim is released.
-            claim = self.store.finalize_claim(integration_id, claim)
-            try:
-                self._notify_bawthub(integration_id, user["sub"])
-            except Exception:
-                # An ambiguous bump may have landed: restore BawtHub to the local truth.
-                current = self.store.load(integration_id)
-                try:
-                    self.record_connection(_connection_subject(current))
-                except Exception:
-                    pass  # runs still refuse a subject mismatch; the next connect heals it
-                self.store.release_claim(integration_id, claim)
-                raise
-        self._commit_after_notify(integration_id, claim, bool(oauth.get("bawthub_connection")), ConnectionRecord(
+        self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
             provider=integration_id, status="connected", auth_method="oauth_redirect",
             account=user["email"],
             meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
@@ -789,120 +546,11 @@ class IntegrationConnections:
                   "read_only": oauth["read_only"]},
             secret={"access_token": token["access_token"], "refresh_token": refresh_token},
         ))
-
-    def _commit_after_notify(self, integration_id: str, claim: str, notified: bool, record: ConnectionRecord) -> None:
-        """Commit a connection BawtHub was already told about; on failure, re-align BawtHub.
-
-        If the write may have failed, BawtHub's subject is set back to whatever the
-        local record actually holds and the finalizing claim is released for retry.
-        """
-        try:
-            self.store.commit_connection(integration_id, claim, record)
-        except Exception:
-            if not notified:
-                raise
-            current = self.store.load(integration_id)
-            landed = bool(current and current.status == "connected"
-                          and current.meta.get("verified_at") == record.meta.get("verified_at"))
-            if landed:
-                return  # ambiguous error, but the write is in place and matches BawtHub
-            try:
-                self.record_connection(_connection_subject(current))
-            except Exception:
-                pass  # runs still refuse a subject mismatch; the next connect heals it
-            try:
-                self.store.release_claim(integration_id, claim)
-            except Exception:
-                pass
-            raise
+        return pending["return_to"]
 
     def disconnect(self, integration_id: str) -> bool:
-        with self._lifecycle(integration_id):
-            return self._disconnect(integration_id)
-
-    def _disconnect(self, integration_id: str) -> bool:
-        self._fenced(integration_id)
-        self._notify_bawthub(integration_id, None)  # fence import runs first
         self.store.delete(f"pending:{integration_id}")
         removed_unverified = self.store.delete(f"unverified:{integration_id}")
         removed_workspace = self.store.delete(f"workspace:{integration_id}")
         return self.store.delete(integration_id) or removed_unverified or removed_workspace
 
-
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-
-
-def access_token(manager: IntegrationConnections, integration_id: str, http: httpx.Client) -> tuple[str, str]:
-    """A live access token and the Google subject for a connected browser-OAuth integration.
-
-    Refreshes with the stored refresh token near expiry. The write is
-    compare-and-set; a concurrent refresher's token is equally valid, so a lost
-    race simply reloads.
-    """
-    snap = manager.store.snapshot(integration_id)
-    record = snap.record
-    if (not record or record.status != "connected"
-            or record.auth_method not in ("oauth_redirect", "service_account_delegation")):
-        raise IntegrationError("not_connected")
-    subject = record.meta.get("google_subject")
-    if record.secret.get("access_token") and record.meta.get("expires_at", 0) > time.time() + 60:
-        return record.secret["access_token"], subject
-    if record.auth_method == "service_account_delegation":
-        # Re-mint for the verified subject only; a changed key needs re-verification.
-        config = manager.store.load(f"workspace:{integration_id}")
-        if (not config or not config.secret.get("private_key") or config.meta.get("subject") != record.account
-                or config.meta.get("client_id") != record.meta.get("client_id")
-                or digest(config.secret["private_key"]) != record.meta.get("key_digest")):
-            raise IntegrationError("reauthorization_required")
-        try:
-            token, expires_at = delegated_token(http, config.meta, config.secret, OAUTH[integration_id]["required_scope"])
-        except WorkspaceAuthError as exc:
-            raise IntegrationError(str(exc)) from exc
-        record.secret = {**record.secret, "access_token": token}
-        record.meta = {**record.meta, "expires_at": expires_at}
-        if not manager.store.replace(integration_id, snap, record):
-            # Lost the write: use only a winner that is still this verified connection.
-            winner = manager.store.load(integration_id)
-            if (winner and winner.status == "connected" and winner.auth_method == "service_account_delegation"
-                    and winner.account == record.account and winner.meta.get("key_digest") == record.meta.get("key_digest")
-                    and winner.secret.get("access_token") and winner.meta.get("expires_at", 0) > time.time() + 60):
-                return winner.secret["access_token"], winner.meta.get("google_subject")
-            raise IntegrationError("reauthorization_required")
-        return token, subject
-    client = manager.store.load(f"client:{integration_id}")
-    refresh = record.secret.get("refresh_token")
-    if not client or not refresh or client.meta.get("client_id") != record.meta.get("client_id"):
-        raise IntegrationError("reauthorization_required")
-    response = http.post(GOOGLE_TOKEN_URL, data={
-        "client_id": client.meta["client_id"], "client_secret": client.secret["client_secret"],
-        "refresh_token": refresh, "grant_type": "refresh_token",
-    })
-    if response.status_code in (400, 401):
-        raise IntegrationError("reauthorization_required")  # revoked or expired grant
-    if response.status_code != 200:
-        raise IntegrationError("google_unavailable")
-    token = response.json()
-    if not isinstance(token, dict) or not token.get("access_token"):
-        raise IntegrationError("google_unavailable")
-    record.secret = {**record.secret, "access_token": token["access_token"]}
-    record.meta = {**record.meta, "expires_at": time.time() + int(token.get("expires_in", 3600))}
-    if not manager.store.replace(integration_id, snap, record):
-        logging.getLogger(__name__).info("%s token refresh raced; keeping the fresh token in memory", integration_id)
-    return token["access_token"], subject
-
-
-GOOGLE_TASKS_CONNECTION_PATH = "/internal/integrations/google-tasks/connection"
-
-
-def record_bawthub_connection(subject: str | None) -> None:
-    """Tell BawtHub the Google Tasks account changed; bounded error if it can't hear."""
-    from llm_bawt.bawthub_auth import service_auth
-    from llm_bawt.integrations.notify_bell import bell_base_url
-    try:
-        with httpx.Client(base_url=bell_base_url(), timeout=10, auth=service_auth()) as http:
-            response = http.post(GOOGLE_TASKS_CONNECTION_PATH, json={"subject": subject})
-    except httpx.HTTPError as exc:
-        raise IntegrationError("bawthub_unavailable") from exc
-    if not response.is_success:
-        logging.getLogger(__name__).warning("BawtHub connection record failed: http_status=%s", response.status_code)
-        raise IntegrationError("bawthub_unavailable")

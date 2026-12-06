@@ -171,75 +171,6 @@ def test_disconnect_removes_delegated_signing_key(manager, key):
     assert manager.store.load("client:google-keep") is not None
 
 
-def test_note_preview_paginates_without_exposing_contents(manager, key):
-    configure(manager, key)
-    google(manager, key)
-    manager.verify_workspace("google-keep")
-    pages = [
-        {"notes": [{"name": "notes/a", "title": "Inbox", "body": {"list": {"listItems": [
-            {"text": {"text": "PRIVATE CONTENT"}, "checked": False}, {"text": {"text": "another"}, "checked": True}
-        ]}}}], "nextPageToken": "next"},
-        {"notes": [{"name": "notes/b", "title": "Archive", "body": {"text": {"text": "PRIVATE TEXT"}}},
-                   {"name": "notes/c", "title": "Trashed", "trashed": True, "body": {"list": {}}}]},
-    ]
-    def handle(request):
-        if request.url.path == "/token":
-            return httpx.Response(200, json={"access_token": "private-access", "expires_in": 3600})
-        return httpx.Response(200, json=pages[1 if request.url.params.get("pageToken") == "next" else 0])
-    manager.client_factory = lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw)
-    preview = manager.list_keep_notes("google-keep")
-    assert preview["total"] == 2
-    assert preview["notes"][0]["unchecked_count"] == 1
-    assert preview["notes"][0]["item_count"] == 2
-    assert preview["notes"][1]["type"] == "text"
-    assert "PRIVATE CONTENT" not in json.dumps(preview)
-    assert "PRIVATE TEXT" not in json.dumps(preview)
-
-
-def test_selected_list_reads_only_unchecked_flat_items(manager, key):
-    configure(manager, key)
-    google(manager, key)
-    manager.verify_workspace("google-keep")
-    calls = []
-    def handle(request):
-        calls.append(request)
-        if request.url.path == "/token":
-            return httpx.Response(200, json={"access_token": "private-access", "expires_in": 3600})
-        return httpx.Response(200, json={"name": "notes/a", "title": "Selected list",
-            "body": {"list": {"listItems": [
-                {"checked": False, "text": {"text": " first task "}},
-                {"checked": True, "text": {"text": "completed"}},
-                {"checked": False, "text": {"text": "parent"},
-                 "childListItems": [{"text": {"text": "nested"}}]},
-                {"checked": False, "text": {"text": ""}},
-            ]}}})
-    manager.client_factory = lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw)
-    result = manager.read_keep_list("google-keep", "notes/a")
-    assert result["unchecked_items"] == ["first task"]
-    assert result["account"] == "operator@example.com"
-    assert calls[-1].url.path == "/v1/notes/a"
-    assert calls[-1].method == "GET"
-
-
-def test_selected_list_rejects_bad_note_and_disconnected(manager, key):
-    with pytest.raises(IntegrationError, match="invalid_keep_note"):
-        manager.read_keep_list("google-keep", "notes/a/extra")
-    with pytest.raises(IntegrationError, match="keep_not_connected"):
-        manager.read_keep_list("google-keep", "notes/a")
-    configure(manager, key)
-    google(manager, key)
-    manager.verify_workspace("google-keep")
-    manager.disconnect("google-keep")
-    with pytest.raises(IntegrationError, match="keep_not_connected"):
-        manager.read_keep_list("google-keep", "notes/a")
-
-
-def test_preview_requires_verified_workspace_connection(manager, key):
-    configure(manager, key)
-    with pytest.raises(IntegrationError, match="keep_not_connected"):
-        manager.list_keep_notes("google-keep")
-
-
 def test_workspace_routes(manager, key, monkeypatch):
     monkeypatch.setattr(routes, "manager", lambda _: manager)
     app = FastAPI()
@@ -255,7 +186,3 @@ def test_workspace_routes(manager, key, monkeypatch):
     response = client.post("/v1/integrations/google-keep/workspace/verify")
     assert response.status_code == 200
     assert response.json()["connection"]["connected"]
-    response = client.get("/v1/integrations/google-keep/notes")
-    assert response.status_code == 200
-    assert response.json()["total"] == 0
-    assert "PRIVATE NOTE" not in response.text

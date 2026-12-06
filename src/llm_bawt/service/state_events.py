@@ -57,9 +57,6 @@ UTILITY_USAGE = "utility_usage"
 #: TASK-1085: a Nextcloud Talk binding or its delivery health moved
 #: (reconnect, disconnect, webhook/outbox health notes).
 NEXTCLOUD_TALK = "nextcloud_talk"
-#: TASK-905: the Google Tasks connection changed or a sync run imported or
-#: updated tasks (published directly by the app, its only writer).
-GOOGLE_TASKS = "google_tasks"
 #: TASK-893: a user guidance proposal was decided.
 GUIDANCE = "guidance"
 #: A profile summary was saved. The event carries no profile identity or content.
@@ -72,7 +69,7 @@ VOICE_CLONING = "voice_cloning"
 #: Every topic a browser may receive. Closed: the client ignores anything else.
 TOPICS = frozenset({OPS_JOBS, OPS_RELEASES, GPU, QUEUE_HOLD, APPROVAL_POLICIES, MEDIA, SCHEDULES,
                     MAINTENANCE_JOBS, DELIVERIES, NOTIFICATIONS, FREEZE, OPS_CATALOG, PLAYGROUND,
-                    UTILITY_USAGE, NEXTCLOUD_TALK, GOOGLE_TASKS, GUIDANCE, PROFILE_SUMMARY,
+                    UTILITY_USAGE, NEXTCLOUD_TALK, GUIDANCE, PROFILE_SUMMARY,
                     VOICE_CLONING})
 
 #: Bursts of commits inside this window produce one fingerprint pass.
