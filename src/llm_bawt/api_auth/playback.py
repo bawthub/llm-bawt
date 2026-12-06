@@ -51,7 +51,8 @@ def admits(scope, *, root: Callable[[], bytes] | None = None,
     if not match:
         return False
     try:
-        params = parse_qs((scope.get("query_string") or b"").decode("ascii"), strict_parsing=True)
+        params = parse_qs((scope.get("query_string") or b"").decode("ascii"), strict_parsing=True,
+                          keep_blank_values=True)
     except (UnicodeDecodeError, ValueError):
         return False
     if set(params) != {"v", "exp", "sig"} or any(len(v) != 1 for v in params.values()):

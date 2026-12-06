@@ -38,6 +38,7 @@ def test_everything_else_is_refused():
     assert not admits(_scope(path, query.replace("v=job1", "v=job2")))
     assert not admits(_scope(path, query[:-1] + ("0" if query[-1] != "0" else "1")))
     assert not admits(_scope(path, query + "&extra=1"))
+    assert not admits(_scope(path, query + "&download="))
     assert not admits(_scope(path, "v=job1"))
     expired = _signed(expires=int(NOW) - 1)
     assert not admits(_scope(*expired))
