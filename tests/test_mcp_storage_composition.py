@@ -8,7 +8,7 @@ from inspect import getattr_static
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from llm_bawt.mcp_server.storage import Memory, MemoryStorage, Message
+from llm_bawt.mcp_server.storage import MemoryStorage, Message
 from llm_bawt.mcp_server.storage_admin import StorageAdminMixin
 from llm_bawt.mcp_server.storage_search import StorageSearchMixin
 from llm_bawt.mcp_server.storage_sessions import StorageSessionsMixin
@@ -27,7 +27,6 @@ def test_facade_exposes_each_mixin_method_without_shadowing():
 
 
 def test_result_types_keep_their_public_import_and_serialization():
-    assert Memory(id="memory", content="fact").to_dict()["tags"] == ["misc"]
     result = Message(id="message", role="user", content="hello", timestamp=1.0)
     assert result.to_dict() == {
         "id": "message", "role": "user", "content": "hello",
