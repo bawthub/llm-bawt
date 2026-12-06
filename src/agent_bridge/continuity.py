@@ -156,6 +156,33 @@ def _skills_clause(skills) -> str:
     return f" Injected skills: {', '.join(refs)}{size}."
 
 
+def _working_memory_value(facts) -> dict | None:
+    """The validated ``working_memory`` facts (TASK-2892), or None."""
+    value = facts.get("working_memory") if isinstance(facts, dict) else None
+    if not isinstance(value, dict) or not isinstance(value.get("state"), str):
+        return None
+    return {"state": value["state"], "items": _count(value.get("items")),
+            "tokens": _count(value.get("tokens"))}
+
+
+def _working_memory_clause(facts) -> str:
+    """`` Working memory: N items (~Nk tokens).`` from the section the reset render carried."""
+    value = _working_memory_value(facts)
+    if value is None:
+        return ""
+    if value["state"] == "unavailable":
+        return " Working memory: couldn't be loaded."
+    if not value["items"]:
+        return " Working memory: empty."
+    size = f" (~{fmt_tokens(value['tokens'])} tokens)" if value["tokens"] else ""
+    return f" Working memory: {_plural(value['items'], 'item')}{size}."
+
+
+def _prompt_clause(facts) -> str:
+    """Skills then working memory, each omitted when unknown."""
+    return _skills_clause(facts) + _working_memory_clause(facts)
+
+
 def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
     """The one /new receipt text, shared by the app receipt and bridge acks.
 
@@ -164,13 +191,14 @@ def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
     ``newest_timestamp``); None or no countable bucket is the plain
     confirmation. Zero buckets are omitted. ``skills`` (TASK-1750) is
     ``{"refs": [...], "tokens": N}`` for the skill bodies the session's
-    prompt render carried; None, malformed or empty adds nothing.
-    A string ``empty_reason`` (TASK-851) means continuity was on but the seed
+    prompt render carried, plus TASK-2892's optional ``working_memory``
+    (``{"state", "items", "tokens"}``) from the same render; None, malformed
+    or empty adds nothing. A string ``empty_reason`` (TASK-851) means continuity was on but the seed
     held no prior context (at most a /new exchange); the receipt says so
     instead of claiming a restore.
     """
     seed = seed if isinstance(seed, dict) else {}
-    clause = _skills_clause(skills)
+    clause = _prompt_clause(skills)
     empty_reason = seed.get("empty_reason")
     if isinstance(empty_reason, str) and empty_reason.strip():
         return (f"Session reset.{clause} Nothing carried over: {empty_reason.strip()}. "
@@ -189,11 +217,16 @@ def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
 
 def reset_skills_field(skills) -> str | None:
     """The :data:`RESET_SKILLS_FIELD` value, or None when there is nothing to claim."""
-    if not _skills_clause(skills):
+    if not _prompt_clause(skills):
         return None
-    refs = [r for r in skills["refs"] if isinstance(r, str) and r]
-    return json.dumps({"refs": refs, "tokens": _count(skills.get("tokens"))},
-                      ensure_ascii=False)
+    value: dict = {}
+    if _skills_clause(skills):
+        value = {"refs": [r for r in skills["refs"] if isinstance(r, str) and r],
+                 "tokens": _count(skills.get("tokens"))}
+    memory = _working_memory_value(skills)
+    if memory is not None:
+        value["working_memory"] = memory
+    return json.dumps(value, ensure_ascii=False)
 
 
 def reset_skills_from_field(raw) -> dict | None:
@@ -204,13 +237,13 @@ def reset_skills_from_field(raw) -> dict | None:
         value = json.loads(raw) if isinstance(raw, str) else raw
     except (TypeError, ValueError):
         return None
-    return value if _skills_clause(value) else None
+    return value if _prompt_clause(value) else None
 
 
 def reset_skill_tokens(skills: dict | None) -> int:
     """Known injected skill tokens from the validated reset receipt; no refs means unknown."""
     value = reset_skills_from_field(skills)
-    return _count(value.get("tokens")) if value else 0
+    return _count(value.get("tokens")) if value and _skills_clause(value) else 0
 
 
 def format_seed_ack(stats: dict | None, skills: dict | None = None) -> str:
@@ -223,7 +256,7 @@ def format_seed_ack(stats: dict | None, skills: dict | None = None) -> str:
         return format_reset_receipt(None, skills)
     if not stats.get("seeded"):
         reason = stats.get("reason", "nothing to seed")
-        return f"Session reset. History seeding on, but {reason}.{_skills_clause(skills)} Fresh start."
+        return f"Session reset. History seeding on, but {reason}.{_prompt_clause(skills)} Fresh start."
     return format_reset_receipt(stats, skills)
 
 

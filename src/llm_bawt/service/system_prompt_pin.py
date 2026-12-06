@@ -277,15 +277,23 @@ def fresh_injected_skill_facts(ctx) -> dict | None:
     None when the render never resolved skills (the section failed closed or
     the backend renders none), so a receipt says nothing rather than guess.
     Tokens are the resolver's admitted counts for exactly those refs.
+
+    TASK-2892: ``working_memory`` (``{"state", "items", "tokens"}``) is added
+    when this render carried the working-memory section, from the same
+    render the prompt injects; it stands alone when skills are unknown.
     """
-    resolution = getattr(getattr(ctx, "llm_bawt", None), "_skill_resolution", None)
-    if resolution is None:
-        return None
-    refs = fresh_injected_skills(ctx)
-    tokens = {e.ref: e.tokens or 0 for e in resolution.injected}
-    if any(ref not in tokens for ref in refs):
-        return None
-    return {"refs": list(refs), "tokens": sum(tokens[ref] for ref in refs)}
+    llm_bawt = getattr(ctx, "llm_bawt", None)
+    facts: dict = {}
+    resolution = getattr(llm_bawt, "_skill_resolution", None)
+    if resolution is not None:
+        refs = fresh_injected_skills(ctx)
+        tokens = {e.ref: e.tokens or 0 for e in resolution.injected}
+        if all(ref in tokens for ref in refs):
+            facts = {"refs": list(refs), "tokens": sum(tokens[ref] for ref in refs)}
+    memory = getattr(llm_bawt, "_working_memory_facts", None)
+    if isinstance(memory, dict):
+        facts["working_memory"] = dict(memory)
+    return facts or None
 
 
 def fresh_skill_manifest(ctx) -> dict | None:

@@ -107,3 +107,63 @@ def test_skills_without_a_token_count_omit_the_size():
     assert reset_confirmation(metadata) == (
         "Session reset. Injected skills: llm-bawt. Ready for a new conversation."
     )
+
+
+# TASK-2892: working memory from the same render the reset turn injected.
+MEMORY = {"state": "ok", "items": 3, "tokens": 412}
+
+
+def test_receipt_names_working_memory_after_skills():
+    metadata = {**_restored(), "reset_injected_skills": {**SKILLS, "working_memory": MEMORY}}
+    assert reset_confirmation(metadata) == (
+        "Session reset. Seeded 40 recent messages (~11.0k tokens), from 2026-10-21. "
+        "Injected skills: agent-system, bawthub, llm-bawt (~18.3k tokens). "
+        "Working memory: 3 items (~412 tokens). Continuity restored."
+    )
+
+
+@pytest.mark.parametrize(("memory", "clause"), [
+    ({"state": "empty", "items": 0, "tokens": 40}, "Working memory: empty."),
+    ({"state": "unavailable", "items": 0, "tokens": 30}, "Working memory: couldn't be loaded."),
+    ({"state": "ok", "items": 1, "tokens": 1500}, "Working memory: 1 item (~1.5k tokens)."),
+])
+def test_working_memory_alone_is_named_without_skills(memory, clause):
+    metadata = {"reset_injected_skills": {"working_memory": memory}}
+    assert reset_confirmation(metadata) == f"Session reset. {clause} Ready for a new conversation."
+
+
+@pytest.mark.parametrize("memory", [None, "ok", {"items": 3}, {"state": None, "items": 2}])
+def test_malformed_working_memory_adds_nothing(memory):
+    metadata = {"reset_injected_skills": {**SKILLS, "working_memory": memory}}
+    assert reset_confirmation(metadata) == reset_confirmation({"reset_injected_skills": SKILLS})
+
+
+def test_bridge_field_round_trips_working_memory_and_ack_matches():
+    from agent_bridge.continuity import (
+        format_seed_ack, reset_skill_tokens, reset_skills_field, reset_skills_from_field,
+    )
+
+    only_memory = {"working_memory": MEMORY}
+    decoded = reset_skills_from_field(reset_skills_field(only_memory))
+    assert decoded == only_memory
+    assert reset_skill_tokens(decoded) == 0
+    both = reset_skills_from_field(reset_skills_field({**SKILLS, "working_memory": MEMORY}))
+    assert reset_skill_tokens(both) == 18342
+    assert format_seed_ack({"clean_start": True}, decoded) == reset_confirmation(
+        {"reset_injected_skills": only_memory})
+
+
+def test_fresh_facts_merge_skills_and_working_memory():
+    from types import SimpleNamespace
+
+    from llm_bawt.service.system_prompt_pin import fresh_injected_skill_facts
+
+    entry = SimpleNamespace(ref="llm-bawt", tokens=900)
+    llm = SimpleNamespace(_skill_resolution=SimpleNamespace(injected=[entry]),
+                          _injected_skill_refs=["llm-bawt"], _working_memory_facts=MEMORY)
+    assert fresh_injected_skill_facts(SimpleNamespace(llm_bawt=llm)) == {
+        "refs": ["llm-bawt"], "tokens": 900, "working_memory": MEMORY}
+    llm._skill_resolution = None
+    assert fresh_injected_skill_facts(SimpleNamespace(llm_bawt=llm)) == {"working_memory": MEMORY}
+    llm._working_memory_facts = None
+    assert fresh_injected_skill_facts(SimpleNamespace(llm_bawt=llm)) is None

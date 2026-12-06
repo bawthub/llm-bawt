@@ -392,7 +392,7 @@ def get_context_seed(
     effective_bot_id = bot_id or service._default_bot
     from ...model_catalog import ModelResolutionError
     try:
-        return build_context_seed(bot_id, model, service, user_id=user_id)
+        seed = build_context_seed(bot_id, model, service, user_id=user_id)
     except ModelResolutionError as e:
         # Not a server fault: this bot's model can't be resolved for a seed
         # (e.g. a chat-harness bot whose model falls back to a responses-only
@@ -417,3 +417,16 @@ def get_context_seed(
         }
     except Exception as e:
         raise internal_error(e, f"Failed to build context seed for {effective_bot_id}") from e
+    # TASK-2892: the working-memory section the next fresh session's prompt
+    # carries, from the same render a turn injects. Absent when none applies.
+    from ...working_memory.turn import preview_section
+
+    try:
+        llm_bawt = service._get_llm_bawt(seed.get("model"), effective_bot_id, user_id)
+        seed["working_memory"] = preview_section(
+            service._turn_log_store.engine, llm_bawt, bot_id=effective_bot_id, user_id=user_id,
+        )
+    except Exception:
+        log.warning("working memory preview unavailable for %s", effective_bot_id, exc_info=True)
+        seed["working_memory"] = None
+    return seed

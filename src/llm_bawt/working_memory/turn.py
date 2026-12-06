@@ -70,6 +70,25 @@ def _pins(llm_bawt: Any) -> bool:
     return bool(getattr(getattr(llm_bawt.client, "_backend", None), "pins_system_prompt", False))
 
 
+def preview_section(engine: Any, llm_bawt: Any, *, bot_id: str, user_id: str) -> dict | None:
+    """The section a fresh session for this bot and user would get (TASK-2892).
+
+    Same gates and render as :meth:`WorkingMemoryTurn.begin` for a new
+    session (no session id, so every item reads as from another session):
+    a backend that doesn't pin, or a bot the policy excludes, gets None.
+    Returns ``{"state", "items", "tokens", "text"}``.
+    """
+    try:
+        if not _pins(llm_bawt):
+            return None
+        render = render_section(engine, bot_id=bot_id, user_id=user_id, session_id=None)
+    except Exception:
+        logger.warning("working memory preview skipped for %s", bot_id, exc_info=True)
+        return None
+    facts = render.facts() if render is not None else None
+    return {**facts, "text": render.text} if facts else None
+
+
 class WorkingMemoryTurn:
     """One turn's working-memory state between prompt assembly and publish."""
 
@@ -83,6 +102,7 @@ class WorkingMemoryTurn:
         """Render this turn's section and set it on ``ctx.llm_bawt`` (None when none applies)."""
         llm_bawt = ctx.llm_bawt
         llm_bawt._working_memory_section = None
+        llm_bawt._working_memory_facts = None
         # A bare reset renders too: its stored render is what the next cold
         # turn pins (TASK-1750), so skipping it drops the section (TASK-2857).
         if not ctx.is_agent_backend:
@@ -102,6 +122,7 @@ class WorkingMemoryTurn:
         if render is None:
             return cls(ctx)
         llm_bawt._working_memory_section = render.text
+        llm_bawt._working_memory_facts = render.facts()
         return cls(ctx, render, scheduler=scheduler_turn(ctx.svc, ctx.request))
 
     @property

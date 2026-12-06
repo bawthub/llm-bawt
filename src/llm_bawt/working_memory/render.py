@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ..utils.token_estimate import estimate_tokens
 from . import metrics
 from .policy import WorkingMemoryPolicy
 from .prompts import section_empty_text, section_text, section_unavailable_text
@@ -44,10 +45,21 @@ class SectionRender:
     text: str | None
     version: int | None
     state: str
+    items: int = field(default=0, compare=False)  # items in the list, rendered or counted as omitted
     meta: dict[str, Any] = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "meta", {"v": META_VERSION, "version": self.version, "state": self.state})
+
+    def facts(self) -> dict[str, Any] | None:
+        """``{"state", "items", "tokens"}`` for this exact text, or None when nothing renders.
+
+        The /new receipt and the context preview quote these, so they describe
+        the bytes the turn injects rather than a separate count (TASK-2892).
+        """
+        if self.text is None:
+            return None
+        return {"state": self.state, "items": self.items, "tokens": estimate_tokens(self.text)}
 
 
 def age_bucket(updated_at: str | None, now: datetime) -> str:
@@ -174,7 +186,7 @@ def render_section(engine, *, bot_id: str, user_id: str, session_id: str | None,
     if not snapshot["items"]:
         return SectionRender(section_empty_text(bot_id), version, EMPTY)
     lines = render_items(snapshot["items"], session_id, now or datetime.now(timezone.utc))
-    return SectionRender(section_text(bot_id, lines), version, OK)
+    return SectionRender(section_text(bot_id, lines), version, OK, len(snapshot["items"]))
 
 
 __all__ = [

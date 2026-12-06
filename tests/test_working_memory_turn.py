@@ -440,3 +440,50 @@ def test_bump_after_finalize_skips_protected_and_survives_failure(monkeypatch, p
 
 def test_notice_module_exports_the_turn_hook():
     assert callable(notice.prepare_notice)
+
+
+# TASK-2892: the receipt and the preview quote facts from the injected render.
+def test_begin_records_facts_of_the_exact_injected_text(monkeypatch):
+    text = "## Working Memory\n" + "x" * 400
+    monkeypatch.setattr(turn, "render_section", lambda *a, **k: render.SectionRender(text, 4, "ok", 3))
+    monkeypatch.setattr(turn, "scheduler_turn", lambda svc, req: False)
+    ctx = _ctx()
+    turn.WorkingMemoryTurn.begin(ctx)
+    assert ctx.llm_bawt._working_memory_facts == {"state": "ok", "items": 3, "tokens": len(text) // 4}
+
+
+def test_begin_clears_stale_facts_and_suppressed_has_none(monkeypatch):
+    ctx = _ctx(agent=False)
+    ctx.llm_bawt._working_memory_facts = {"state": "ok"}
+    turn.WorkingMemoryTurn.begin(ctx)
+    assert ctx.llm_bawt._working_memory_facts is None
+    _, wm, _ = _active(monkeypatch, state="suppressed")
+    assert wm.render.facts() is None
+
+
+def test_items_do_not_change_pin_meta_or_equality():
+    assert render.SectionRender("S", 4, "ok", 3) == render.SectionRender("S", 4, "ok", 0)
+    assert render.SectionRender("S", 4, "ok", 3).meta == {"v": 1, "version": 4, "state": "ok"}
+
+
+def test_preview_section_uses_a_new_session_render(monkeypatch):
+    seen = {}
+
+    def fake_render(engine, **kwargs):
+        seen.update(kwargs, engine=engine)
+        return render.SectionRender("## Working Memory\nabcd", 2, "ok", 1)
+
+    monkeypatch.setattr(turn, "render_section", fake_render)
+    llm = _ctx().llm_bawt
+    assert turn.preview_section("ENGINE", llm, bot_id="b", user_id="u") == {
+        "state": "ok", "items": 1, "tokens": len("## Working Memory\nabcd") // 4,
+        "text": "## Working Memory\nabcd",
+    }
+    assert seen == {"engine": "ENGINE", "bot_id": "b", "user_id": "u", "session_id": None}
+
+
+def test_preview_section_respects_backend_and_policy(monkeypatch):
+    monkeypatch.setattr(turn, "render_section", lambda *a, **k: None)
+    assert turn.preview_section("E", _ctx().llm_bawt, bot_id="b", user_id="u") is None
+    monkeypatch.setattr(turn, "render_section", lambda *a, **k: pytest.fail("rendered"))
+    assert turn.preview_section("E", _ctx(pins=False).llm_bawt, bot_id="b", user_id="u") is None
