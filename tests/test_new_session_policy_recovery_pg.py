@@ -122,7 +122,7 @@ def test_public_bot_send_preserves_formatted_task_through_exact_receipt(rig, rea
 
     monkeypatch.setattr(send, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _slug: bot))
     monkeypatch.setattr(route, "get_service", lambda: real_lifecycle.service)
-    monkeypatch.setattr(send, "resolve_delivery_user", lambda _config, _user: rig.user)
+    monkeypatch.setattr(send, "resolve_delivery_user", lambda _config, _user=None, _turn_user=None: rig.user)
     real_lifecycle.dispatcher._emit = AsyncMock()
     app = FastAPI()
     app.include_router(route.router)
