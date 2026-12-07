@@ -463,6 +463,16 @@ def cpu_budget(host_cpus: int) -> int:
 TERMINAL_RECEIPT_STATES = ("succeeded", "failed", "timed_out", "lost")
 #: The reconciler's fence for a worker that went missing (worker_launch.ABANDONED).
 ABANDONED_MARKER = "abandoned.json"
+#: Written into a dispatched job's receipt directory by the submitter's cancel
+#: (OpsService.cancel_test_run); the worker stops at its next check.
+CANCEL_MARKER = "cancel.json"
+
+
+class Cancelled(RuntimeError):
+    """The submitter cancelled this test run. A known outcome: everything the
+    run created is removed before the receipt is written."""
+
+    outcome_known = True
 
 
 def job_finished(jobs_root, job_id: str) -> bool:
@@ -705,6 +715,13 @@ class FencedApi:
         with self._cond:
             self._stopped = True
 
+    def fenced_sleep(self, seconds: float) -> None:
+        """An admission wait that ends once the job is stopping, so a torn-down
+        run never keeps its place in the ledger queue."""
+        if self._stopped:
+            raise Stopped("test_run is stopping")
+        time.sleep(seconds)
+
     def settle(self, timeout: float = SETTLE_SECONDS) -> bool:
         with self._cond:
             return self._cond.wait_for(lambda: self._inflight == 0, timeout=timeout)
@@ -853,7 +870,7 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
     # either container exists, and freed together after both are removed.
     unit = f"{job_id}:{job['name']}"
     queued = ledger.reserve(unit, job_id, memory_mb=memory, cpus=cpus, host_cpus=host_cpus,
-                            alive=lambda other: job_alive(api, other))
+                            alive=lambda other: job_alive(api, other), sleep=api.fenced_sleep)
     mine: list = []
     try:
         binding = socket_volume = scratch_volume = None
@@ -895,13 +912,13 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             "seconds": round(time.monotonic() - started, 1), "output_tail": output}
 
 
-def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, raw_api) -> str:
+def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, raw_api, sleep=time.sleep) -> str:
     """Build the shared deps volume unless it is ready; prune this repo's other
     deps volumes (one in use by another run refuses removal and stays)."""
     api.request("POST", "/volumes/create", body={"Name": volume, "Labels": {DEPS_LABEL: spec["repo"]}})
     unit = f"{job_id}:deps"
     ledger.reserve(unit, job_id, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
-                   alive=lambda other: job_alive(raw_api, other))
+                   alive=lambda other: job_alive(raw_api, other), sleep=sleep)
     mine: list = []
     try:
         mine.append(_create(api, f"llm-bawt-ops-deps-{names(job_id)['tag']}", deps_body(spec, commit, volume, job_id),
@@ -957,6 +974,22 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     # Job receipt directories sit beside the lock directory (worker.run).
     jobs_root = Path(lock_root).parent if lock_root else None
     ledger = AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR, jobs_root=jobs_root)
+    cancel_path = jobs_root / job_id / CANCEL_MARKER if jobs_root else None
+
+    def check_cancel():
+        if cancel_path is not None and cancel_path.exists():
+            try:
+                request = json.loads(cancel_path.read_text())
+            except (OSError, ValueError):
+                request = {}
+            by = request.get("by") if isinstance(request, dict) else None
+            note = request.get("reason") if isinstance(request, dict) else None
+            result.update(verdict="CANCELLED", cancelled_by=by)
+            raise Cancelled(f"test_run cancelled by {by or 'its submitter'}" + (f": {note}" if note else ""))
+
+    def admission_wait(seconds):  # main-thread admission waits end on a cancel
+        check_cancel()
+        api.fenced_sleep(seconds)
     reuse = snapshot.get(REUSE_KEY)
     if reuse is not None:
         if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
@@ -980,6 +1013,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
               "key": receipt_key(spec["repo"], commit, suite, args.get("tests")), "jobs": []}
     receipt["test_run"] = result
     try:
+        check_cancel()
         reaped = reap_abandoned(raw_api, job_id, jobs_root=jobs_root)
         if reaped:
             receipt["test_run_reaped"] = reaped
@@ -990,7 +1024,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             raise
         unit = f"{job_id}:export"
         ledger.reserve(unit, job_id, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, host_cpus=host_cpus,
-                       alive=lambda other: job_alive(raw_api, other))
+                       alive=lambda other: job_alive(raw_api, other), sleep=admission_wait)
         mine: list = []
         try:
             mine.append(_create(api, f"{n['volume']}-export",
@@ -1009,7 +1043,9 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             image_id = pinned or toolchain_image_id(api, spec["toolchain_image"]) or spec["toolchain_image"]
             deps_vol = deps_volume(spec, image_id, locks)
             result["deps_volume"] = deps_vol
-            result["deps"] = _ensure_deps(api, spec, commit, deps_vol, job_id, created, host_cpus, ledger, raw_api)
+            result["deps"] = _ensure_deps(api, spec, commit, deps_vol, job_id, created, host_cpus, ledger, raw_api,
+                                          sleep=admission_wait)
+        check_cancel()
         api.request("POST", "/networks/create", body={"Name": n["network"], "Driver": "bridge",
                                                       "Labels": _labels(job_id, "network")})
         network_made = n["network"]
@@ -1030,6 +1066,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         for thread in threads:
             while thread.is_alive():
                 thread.join(1.0)  # short joins keep the worker's SIGALRM deadline deliverable
+                check_cancel()  # the finally below stops every thread and container
         result["jobs"] = [entries[job["name"]] for job in jobs]
         failed = not all(entry.get("passed") for entry in result["jobs"])
         result["verdict"] = "FAILED" if failed else "PASSED"

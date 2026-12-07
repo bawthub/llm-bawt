@@ -255,6 +255,32 @@ async def ops_job_status(
 
 
 # ---------------------------------------------------------------------------
+# ops_job_cancel
+# ---------------------------------------------------------------------------
+
+@mcp.tool(name="ops_job_cancel")
+async def ops_job_cancel(job_id: str, reason: str | None = None) -> dict:
+    """Cancel your own test-run job (TASK-2905): a queued one ends at once; a
+    running one stops, its containers and test capacity are freed, and its
+    receipt arrives as usual. Only the bot that submitted it may cancel."""
+    if not job_id:
+        raise ValueError("job_id is required")
+    bot_id = _caller_provenance().get("caller_bot_id")
+    if not bot_id:
+        raise PermissionError("ops_job_cancel needs a signed bot turn")
+    note = (reason or "").strip()[:200] or None
+    ops = await asyncio.to_thread(_get_ops_service)
+    outcome, job = await asyncio.to_thread(ops.cancel_test_run, job_id, bot_id=bot_id, reason=note)
+    if outcome == "missing":
+        raise LookupError(f"no job with id {job_id!r}")
+    if outcome == "not_test_run":
+        raise PermissionError("only test-run jobs can be cancelled with ops_job_cancel")
+    if outcome == "not_yours":
+        raise PermissionError("only the bot that submitted this test run can cancel it")
+    return {"outcome": outcome, "job": job}
+
+
+# ---------------------------------------------------------------------------
 # ops_quiesce_ack
 # ---------------------------------------------------------------------------
 
@@ -353,4 +379,5 @@ async def ops_catalog_edit(
     return result
 
 
-__all__ = ["ops_list_operations", "ops_run", "ops_job_status", "ops_quiesce_ack", "ops_catalog_edit"]
+__all__ = ["ops_list_operations", "ops_run", "ops_job_status", "ops_job_cancel", "ops_quiesce_ack",
+           "ops_catalog_edit"]

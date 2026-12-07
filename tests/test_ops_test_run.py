@@ -892,3 +892,110 @@ def test_ensure_pinned_image_pulls_only_when_missing():
     repo, digest = ref.split("@")
     assert method == "POST" and path == "/images/create?" + test_run.urlencode(
         {"fromImage": repo, "tag": digest})
+
+
+# --- TASK-2905: the submitter cancels its own test run ----------------------
+
+def _cancel(jobs, job_id, reason="superseded"):
+    (jobs / job_id).mkdir(parents=True, exist_ok=True)
+    (jobs / job_id / test_run.CANCEL_MARKER).write_text(json.dumps({"by": "integrator", "reason": reason}))
+
+
+def test_a_cancelled_run_stops_before_creating_anything(tmp_path):
+    jobs = tmp_path / "jobs"
+    _cancel(jobs, "job-1")
+    api, receipt = FakeAPI({}), {}
+    with pytest.raises(test_run.Cancelled, match="cancelled by integrator: superseded") as exc:
+        test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16, lock_root=jobs / ".target-locks")
+    assert exc.value.outcome_known  # the worker records failed, never lost
+    assert receipt["test_run"]["verdict"] == "CANCELLED"
+    assert receipt["test_run"]["cancelled_by"] == "integrator"
+    assert api.created == {} and _ledger_units(jobs) == {}
+
+
+def _ledger_units(jobs):
+    return test_run.AdmissionLedger(jobs / ".target-locks", jobs_root=jobs).units()
+
+
+def test_a_cancel_ends_an_admission_wait_and_gives_up_its_place(tmp_path, monkeypatch):
+    jobs = tmp_path / "jobs"
+    full = test_run.AdmissionLedger(jobs / ".target-locks", jobs_root=jobs)
+    full.reserve("other:unit", "other", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20)
+    # The cancel lands while the export waits for the busy budget.
+    monkeypatch.setattr(test_run, "reap_abandoned", lambda *_a, **_k: _cancel(jobs, "job-1") or [])
+    monkeypatch.setattr(test_run, "job_alive", lambda *_a: True)
+    monkeypatch.setattr(test_run.time, "sleep", lambda _s: None)
+    api, receipt = FakeAPI({}), {}
+    with pytest.raises(test_run.Cancelled):
+        test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=4, lock_root=jobs / ".target-locks")
+    assert api.created == {}
+    assert set(_ledger_units(jobs)) == {"other:unit"}  # its waiting ticket is gone
+
+
+def test_a_cancel_mid_run_removes_every_container(tmp_path, monkeypatch):
+    jobs = tmp_path / "jobs"
+    real = test_run._run_attached
+
+    def attached(api, cid):  # the cancel arrives while containers run
+        _cancel(jobs, "job-1")
+        return real(api, cid)
+
+    api, receipt = FakeAPI({}), {}
+    monkeypatch.setattr(test_run, "_run_attached", attached)
+    with pytest.raises(test_run.Cancelled):
+        test_run.run_worker(api, _snapshot(), "job-1", receipt, host_cpus=16, lock_root=jobs / ".target-locks")
+    assert receipt["test_run"]["verdict"] == "CANCELLED" and receipt["test_run"]["cleanup_verified"]
+    assert set(api.created) <= api.removed
+    assert _ledger_units(jobs) == {}
+
+
+class _CancelStore:
+    def __init__(self, job, *, undispatched=False):
+        self.job, self.undispatched, self.cas = job, undispatched, []
+
+    def get_job(self, job_id):
+        return self.job if self.job and job_id == self.job.id else None
+
+    def cancel_undispatched(self, job_id, *, error_text):
+        self.cas.append(error_text)
+        if self.undispatched:
+            self.job.state = "cancelled"
+        return self.undispatched
+
+
+def _cancel_job(tmp_path, *, state="running", caller="integrator", action="test_run"):
+    from types import SimpleNamespace
+
+    snapshot = {"spec": {"action": action}, "execution": {"receipt_root": str(tmp_path)}}
+    job = SimpleNamespace(id="job-9", state=state, caller_bot_id=caller,
+                          invocation_snapshot_json=json.dumps(snapshot))
+    job.to_api = lambda include_output=False: {"id": job.id, "state": job.state}
+    return job
+
+
+def _service(store):
+    from llm_bawt.ops.service import OpsService
+
+    service = OpsService.__new__(OpsService)
+    service.store = store
+    return service
+
+
+def test_service_cancel_routes_by_state_and_submitter(tmp_path):
+    running = _service(_CancelStore(_cancel_job(tmp_path)))
+    outcome, job = running.cancel_test_run("job-9", bot_id="integrator", reason="superseded")
+    assert (outcome, job["state"]) == ("stopping", "running")
+    marker = json.loads((tmp_path / "job-9" / test_run.CANCEL_MARKER).read_text())
+    assert marker["by"] == "integrator" and marker["reason"] == "superseded"
+
+    queued = _CancelStore(_cancel_job(tmp_path / "q", state="queued"), undispatched=True)
+    assert _service(queued).cancel_test_run("job-9", bot_id="integrator")[0] == "cancelled"
+    assert queued.cas == ["cancelled by integrator; never dispatched"]
+    assert not (tmp_path / "q" / "job-9").exists()
+
+    for job, bot, expected in ((_cancel_job(tmp_path, caller="someone-else"), "integrator", "not_yours"),
+                               (_cancel_job(tmp_path), None, "not_yours"),
+                               (_cancel_job(tmp_path, action="image_deploy"), "integrator", "not_test_run"),
+                               (_cancel_job(tmp_path, state="failed"), "integrator", "already"),
+                               (None, "integrator", "missing")):
+        assert _service(_CancelStore(job)).cancel_test_run("job-9", bot_id=bot)[0] == expected

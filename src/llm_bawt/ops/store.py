@@ -33,7 +33,8 @@ from .release_spec import is_release_spec
 from .freeze_spec import is_freeze_spec
 from .execution_mode import (DEFAULT_EXECUTION_MODE, legacy_execution_mode,
                              validate_execution_mode)
-from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_QUEUED,
+from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
+                     JOB_FAILED, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
                      OpsOperationRevision)
 from .quiesce_settings import validate_quiesce_settings
@@ -856,6 +857,25 @@ class OpsStore:
                 append_job_transition_by_id(getattr(self, "events", None), conn, job_id)
         if result.rowcount == 1:
             self._settle_gpu_reconcile(self.get_job(job_id))  # TASK-1844: never dispatched
+        return result.rowcount == 1
+
+    def cancel_undispatched(self, job_id, *, error_text):
+        """QUEUED -> CANCELLED for a job nothing was handed to yet (TASK-2905).
+        The same CAS shape as :meth:`fail_stale_queued`: it races
+        ``claim_job``'s QUEUED CAS and whichever commits first wins, so a
+        claimed job is never cancelled here. True when it cancelled it."""
+        self._require()
+        if self.engine.dialect.name != "postgresql":
+            return False
+        with self.engine.begin() as conn:
+            result = conn.execute(text(
+                "UPDATE ops_jobs SET state = :cancelled, finished_at = now(), error_text = :error"
+                " WHERE id = :id AND state = :queued AND dispatched_at IS NULL"),
+                {"cancelled": JOB_CANCELLED, "queued": JOB_QUEUED, "id": job_id, "error": error_text})
+            if result.rowcount == 1:
+                append_job_transition_by_id(getattr(self, "events", None), conn, job_id)
+        if result.rowcount == 1:
+            self._settle_gpu_reconcile(self.get_job(job_id))
         return result.rowcount == 1
 
     def touch_reconcile(self, job_id):

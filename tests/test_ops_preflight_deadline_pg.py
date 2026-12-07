@@ -201,6 +201,26 @@ def test_only_a_queued_job_can_expire(rig, state):
     assert (job.state, job.error_text) == (state, "boom")
 
 
+def test_a_cancel_that_commits_first_makes_the_claim_lose(rig):
+    """TASK-2905: the submitter's cancel of a never-dispatched job is the same
+    CAS race with claim_job; a claimed job is never cancelled here."""
+    from llm_bawt.ops.models import JOB_CANCELLED
+
+    job_id = rig.job(rig.operation())
+    assert rig.store.cancel_undispatched(job_id, error_text="cancelled by integrator") is True
+    rig.executor._available = True
+    assert rig.store.claim_job(job_id) is False
+    job = rig.store.get_job(job_id)
+    assert (job.state, job.error_text) == (JOB_CANCELLED, "cancelled by integrator")
+    assert job.finished_at is not None and job.dispatched_at is None
+
+    claimed = rig.job(rig.operation())
+    with rig.store.engine.begin() as conn:
+        conn.execute(text("UPDATE ops_jobs SET state = :s WHERE id = :id"), {"s": JOB_DISPATCHING, "id": claimed})
+    assert rig.store.cancel_undispatched(claimed, error_text="x") is False
+    assert rig.store.get_job(claimed).state == JOB_DISPATCHING
+
+
 def test_failed_job_completes_the_approval_continuation(rig):
     job_id = rig.job(rig.operation())
     row = SimpleNamespace(request_kind=KIND_MCP, tool_name=OPS_RUN_TOOL,

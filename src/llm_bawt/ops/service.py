@@ -1185,6 +1185,41 @@ class OpsService:
         job = self.store.get_job(job_id)
         return outcome, attach_members(self.store.engine, [job.to_api(include_output=False)])[0]
 
+    def cancel_test_run(self, job_id: str, *, bot_id: str | None, reason: str | None = None):
+        """The submitting bot cancels its own test run (TASK-2905).
+
+        Returns ``(outcome, job_api)``. Outcomes: ``cancelled`` (never
+        dispatched; terminal now), ``stopping`` (its worker stops at its next
+        check, removes every container and unit it holds, and its receipt ends
+        the job), ``already`` (terminal), ``missing``, ``not_test_run`` and
+        ``not_yours`` (another caller submitted it)."""
+        from pathlib import Path
+
+        from .test_run import CANCEL_MARKER
+        from .worker import atomic_json
+
+        job = self.store.get_job(job_id)
+        if job is None:
+            return "missing", None
+        snapshot = json.loads(job.invocation_snapshot_json or "{}")
+        if (snapshot.get("spec") or {}).get("action") != TEST_RUN_ACTION:
+            return "not_test_run", None
+        if not bot_id or job.caller_bot_id != bot_id:
+            return "not_yours", None
+        note = f"cancelled by {bot_id}" + (f": {reason}" if reason else "")
+        if job.state in JOB_TERMINAL_STATES:
+            outcome = "already"
+        elif self.store.cancel_undispatched(job_id, error_text=f"{note}; never dispatched"):
+            outcome = "cancelled"
+        else:
+            # Claimed or running: the worker owns its containers and ledger units.
+            directory = Path(snapshot["execution"]["receipt_root"]) / job_id
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            atomic_json(directory / CANCEL_MARKER, {"by": bot_id, "reason": reason,
+                                                    "at": datetime.now(timezone.utc).isoformat()})
+            outcome = "stopping"
+        return outcome, self.store.get_job(job_id).to_api(include_output=False)
+
     WORKER_REAP_INTERVAL = 60.0
 
     def _reap_finished_workers(self):
