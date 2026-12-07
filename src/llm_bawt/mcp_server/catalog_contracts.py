@@ -135,7 +135,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "home_audio_cancel": "Cancel only a queued announcement. Does not stop preparing/playing jobs; inspect returned status.",
     "schedule_wakeup": "Durable future message to a bot (default you); survives restart, /new, compaction. Use instead of CronCreate. at|in_minutes|cron; task_id tags it. list/cancel your wake-ups.",
     "notifications_list": "Read-only bell history (replies, pushes, approvals, tasks, alerts). Filter kind, since, limit.",
-    "notify_user": "Push to the user's phone. Only for: an approval waiting on the user, a release/deploy finished or failed, or a decision blocking work. Never routine progress. high passes quiet hours. Rate limited; dedupe_key collapses repeats. link: app path.",
+    "notify_user": "Push to the user's phone. Only for: an approval waiting on the user, a release/deploy finished or failed, or a decision blocking work. Never routine progress. high passes quiet hours. Rate limited; dedupe_key collapses repeats. link: app path for a card/approval; omitted, it opens this turn's message in your chat (calls with no turn must pass one).",
     "playground_send": "Send the user an artifact (chat card + Playground). Never open/fetch/screenshot your own. Source: asset_id or content+format.",
     "ui_navigate": "Move the user's app view to an in-app path beside your chat; phones get a link instead. outcome says if they moved.",
     "attachment_get": "See an uploaded image: ma_ id, upload URL/path, or TASK-N for its card images.",

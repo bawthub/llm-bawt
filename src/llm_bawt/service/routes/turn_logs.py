@@ -856,6 +856,8 @@ def get_turn_log(turn_id: str):
         question_id=getattr(row, "question_id", None),
         parent_turn_id=getattr(row, "parent_turn_id", None),
         question=_question_for_turn(service, row),
+        trigger_message_id=getattr(row, "trigger_message_id", None),
+        assistant_message_id=getattr(row, "assistant_message_id", None),
     )
 
 

@@ -324,6 +324,9 @@ def tool(monkeypatch, rig, store):
         return state.caller
 
     monkeypatch.setattr(bot_access_identity, "trusted_caller", trusted_caller)
+    state.trigger = "msg-1"
+    monkeypatch.setattr(bot_access_identity, "current_turn_trigger_message_id",
+                        lambda bot_id, user_id: state.trigger)
     monkeypatch.setattr(notify_tools, "BotTags", lambda: SimpleNamespace(snapshot=lambda: state.tags))
     monkeypatch.setattr(notify_tools, "Config", lambda: CONFIG)
     monkeypatch.setattr(notify_tools, "_store", lambda config: store)
@@ -381,6 +384,22 @@ async def test_off_origin_link_is_an_audited_refusal(tool, rig, store):
     assert store.get(receipt["id"])["result"] == "refused:invalid_link"
 
 
+@pytest.mark.anyio
+async def test_push_without_link_opens_the_calling_turns_message(tool, rig, store):
+    tool.caller = signed("fixture-bot")
+    receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="Look at this")
+    assert receipt["result"] == "sent"
+    assert bell_bodies(tool)[0]["link"] == "/chat/fixture-bot?message=msg-1"
+
+
+@pytest.mark.anyio
+async def test_push_with_no_link_and_no_turn_is_refused(tool, rig, store):
+    tool.caller, tool.trigger = signed("fixture-bot"), None
+    receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="blind")
+    assert receipt["result"] == "refused:no_link" and rig.requests == []
+    assert store.get(receipt["id"])["result"] == "refused:no_link"
+
+
 # --- bell history (TASK-2002) ----------------------------------------------
 
 def bell_bodies(tool):
@@ -410,7 +429,8 @@ async def test_partial_push_is_recorded_with_its_result(tool, rig, store):
     receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="hi")
     assert receipt["result"] == "partial:ha_error:500"
     [body] = bell_bodies(tool)
-    assert body["result"] == "partial:ha_error:500" and body["link"] is None
+    assert body["result"] == "partial:ha_error:500"
+    assert body["link"] == "/chat/fixture-bot?message=msg-1"
     assert body["title"] == "Name-fixture-bot" and body["urgency"] == "normal"
 
 

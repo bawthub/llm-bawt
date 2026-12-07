@@ -374,6 +374,9 @@ class TurnLogDetail(BaseModel):
     question_id: str | None = None
     parent_turn_id: str | None = None
     question: dict[str, Any] | None = None
+    # TASK-2921: lets a bell entry open the chat at this turn's messages.
+    trigger_message_id: str | None = None
+    assistant_message_id: str | None = None
 
 
 class RecentBotTurn(BaseModel):

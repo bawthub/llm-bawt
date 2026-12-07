@@ -64,6 +64,24 @@ def _check(bot_id: str, arguments: dict):
     return None, caller
 
 
+def _resolve_link(link: str | None, bot_id: str, caller) -> tuple[str | None, str | None]:
+    """``(link, refusal)``: every push opens what it is about (TASK-2921).
+
+    An explicit app path (a card, an approval) wins. Otherwise the push opens
+    this bot's chat at the message that started the calling turn, so it still
+    lands there after hours of newer chat. No resolvable target is refused.
+    """
+    link = (link or "").strip() or None
+    if link:
+        return link, None  # the notifier validates and normalizes it
+    from urllib.parse import quote
+    from .bot_access_identity import current_turn_trigger_message_id
+    message_id = current_turn_trigger_message_id(bot_id, getattr(caller, "user_id", None))
+    if not message_id:
+        return None, "refused:no_link"
+    return f"/chat/{quote(bot_id, safe='')}?message={quote(message_id, safe='')}", None
+
+
 async def _record_bell(receipt: dict, *, bot_id: str, user_id: str | None, message: str,
                        title: str | None, urgency: str, link: str | None) -> None:
     """Best-effort bell entry for a delivered push; never changes the receipt."""
@@ -102,6 +120,8 @@ async def notify_user(
     config = Config()
     store = await asyncio.to_thread(_store, config)
     refusal, caller = await asyncio.to_thread(_check, bot_id, arguments)
+    if not refusal:
+        link, refusal = await asyncio.to_thread(_resolve_link, link, bot_id, caller)
     if refusal:
         row = await asyncio.to_thread(store.record, bot_id, urgency, message, dedupe_key, refusal)
         return {"result": refusal, "id": row}
