@@ -114,7 +114,7 @@ class SetupRoleConflict(PresetError):
 
 
 # Only the exact shipped role definition may carry the shipped starter grants.
-# The portable catalog still never imports capabilities into a tenant.
+# The portable catalog still never imports a source's capabilities into a tenant.
 _STARTER_GRANTS = {
     SetupRole(slug, name, description, None, f"role.{slug}"): list(grants)
     for slug, name, description, grants in STARTER_ROLES
@@ -165,10 +165,12 @@ def install_missing_roles(conn, roles: tuple[SetupRole, ...]) -> None:
             if local_body is not None and local_body != synced_body(role.prompt_key):
                 raise SetupRoleConflict(f"Required role '{role.name}' has different local instructions.")
         if not matches:
+            # TASK-2898: an exact shipped starter role keeps its routing grants
+            # (coordinate/implement/review), or capability routing finds nobody.
             conn.execute(text("""
-                INSERT INTO bot_tag_catalog (slug, name, description, kind, color, prompt_key)
-                VALUES (:slug, :name, :description, 'role', :color, :prompt_key)
-            """), fields)
+                INSERT INTO bot_tag_catalog (slug, name, description, kind, color, prompt_key, capabilities)
+                VALUES (:slug, :name, :description, 'role', :color, :prompt_key, CAST(:capabilities AS jsonb))
+            """), {**fields, "capabilities": json.dumps(_STARTER_GRANTS.get(role, []))})
             created = True
     if created:
         policy_changed(conn)

@@ -142,3 +142,22 @@ def test_tasks_create_silent_for_queued_target(monkeypatch):
     _wire(monkeypatch, api, _task("TASK-14", "QUEUED"))
     result = asyncio.run(task_tools.create_task(title="new work", agent_bot_id="worker-bot"))
     assert "assignmentWarning" not in result
+
+
+# TASK-2898: assignment hands the card over; hold parks it, handoff is surfaced.
+def test_tasks_update_sends_hold_and_returns_handoff(monkeypatch):
+    handoff = {"state": "held", "botId": "worker-bot"}
+    api = FakeApi([_task("TASK-11", "IN_PROGRESS")])
+    bodies = _wire(monkeypatch, api, {**_task("TASK-12", "QUEUED"), "handoff": handoff})
+    result = asyncio.run(task_tools.update_task(task_id="TASK-12", agent_bot_id="worker-bot", hold=True))
+    assert bodies == [{"agentBotId": "worker-bot", "hold": True}]
+    assert result["handoff"] == handoff and "assignmentWarning" not in result
+
+
+def test_tasks_create_returns_handoff_without_warning(monkeypatch):
+    handoff = {"state": "queued_behind", "botId": "worker-bot", "behind": "TASK-11"}
+    api = FakeApi([_task("TASK-11", "IN_PROGRESS")])
+    bodies = _wire(monkeypatch, api, {**_task("TASK-14", "QUEUED"), "handoff": handoff})
+    result = asyncio.run(task_tools.create_task(title="new work", agent_bot_id="worker-bot"))
+    assert "hold" not in bodies[0]
+    assert result["handoff"] == handoff and "assignmentWarning" not in result

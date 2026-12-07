@@ -482,6 +482,7 @@ class DeliverySender:
             delivery_user = resolve_delivery_user(
                 self.service.config,
                 author.entity_id if author.entity_type == "user" else None,
+                caller.user_id if caller is not None else None,
             )
             policy = normalize_session_policy(
                 body.session_policy,

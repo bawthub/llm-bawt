@@ -224,6 +224,7 @@ class BotProfileStore:
             tag_catalog.require_owned(conn, "bot_profiles")
             tag_catalog.ensure_schema(conn)
             tag_catalog.seed(conn)
+            tag_catalog.backfill_starter_grants(conn)
             from .house_retirement import ensure_schema as ensure_house_retirements
             ensure_house_retirements(conn)
             if not tags_existed:

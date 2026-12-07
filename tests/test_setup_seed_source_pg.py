@@ -13,7 +13,9 @@ from sqlmodel import Session
 from llm_bawt.bot_tags.catalog import STARTER_ROLES, seed_starter_roles
 from llm_bawt.seeding import bot_presets, setup_live_source
 from llm_bawt.seeding.preset_source import read_preset_source
-from llm_bawt.seeding.setup_role_dependencies import SetupRole, SetupRoleConflict, install_missing_roles
+from llm_bawt.seeding.setup_role_dependencies import (
+    _STARTER_GRANTS, SetupRole, SetupRoleConflict, install_missing_roles,
+)
 from llm_bawt.seeding.setup_seed_sync import SetupSeedSnapshot, live_setup_snapshot, stage_catalog
 from llm_bawt.utils import db
 from tests.private_postgres import PORT
@@ -235,7 +237,9 @@ def test_shipped_catalog_import_is_create_only_on_disposable_pg(rig, monkeypatch
     with rig.engine.connect() as conn:
         rows = conn.execute(text("SELECT slug, prompt_key, capabilities FROM bot_tag_catalog WHERE kind='role'"))
         assert {slug: (key, grants) for slug, key, grants in rows} == {
-            role.slug: (role.prompt_key, []) for item in (first, second) for role in item.role_dependencies
+            # TASK-2898: an exact shipped starter role carries its routing grants.
+            role.slug: (role.prompt_key, _STARTER_GRANTS.get(role, []))
+            for item in (first, second) for role in item.role_dependencies
         }
     assert store.get(existing.slug).model_dump() == local_before
     store.upsert({"slug": first.slug, "system_prompt": "Fixture locally edited after import"})
@@ -311,3 +315,12 @@ def test_setup_retries_stock_presets_with_seeded_roles(rig, monkeypatch, tmp_pat
         assert rig.tags(preset.slug) == list(preset.tags)
     after = seeded_rows()
     assert {slug: after[slug] for slug in before} == before
+
+
+def test_an_exact_starter_role_is_installed_with_its_grants(rig):  # noqa: F811
+    # TASK-2898: capability routing needs coordinate/implement/review on a fresh install.
+    rig.store()
+    with rig.engine.begin() as conn:
+        conn.execute(text("DELETE FROM bot_tag_catalog WHERE slug='coder'"))
+        install_missing_roles(conn, (SetupRole("coder", "Coder", "Takes implementation work.", None, "role.coder"),))
+    assert rig.scalar("SELECT capabilities FROM bot_tag_catalog WHERE slug='coder'") == ["implement"]

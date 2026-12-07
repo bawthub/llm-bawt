@@ -579,3 +579,20 @@ def test_starter_roles_are_insert_only_and_seeded_only_at_creation(rig, legacy_s
                              "WHERE slug='coordinator'")
         # Name clash (case-insensitive) skips reviewer; existing rows are untouched.
         assert seed_starter_roles(conn) == []
+
+
+def test_untouched_starter_roles_get_their_grants_and_edited_ones_do_not(rig, legacy_setup):
+    # TASK-2898: setup once created starter roles with no capabilities.
+    rig.store()
+    from llm_bawt.bot_tags.catalog import backfill_starter_grants
+    with rig.engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE bot_tag_catalog SET capabilities='[]'::jsonb, updated_at=created_at "
+                             "WHERE slug IN ('coordinator', 'coder', 'reviewer')")
+        conn.exec_driver_sql("UPDATE bot_tag_catalog SET description='mine' WHERE slug='coder'")
+        conn.exec_driver_sql("UPDATE bot_tag_catalog SET updated_at=created_at + interval '1 minute' "
+                             "WHERE slug='reviewer'")
+        assert backfill_starter_grants(conn) == ["coordinator"]
+        assert backfill_starter_grants(conn) == []
+    assert rig.scalar("SELECT capabilities::text FROM bot_tag_catalog WHERE slug='coordinator'") == '["coordinate"]'
+    assert rig.scalar("SELECT capabilities::text FROM bot_tag_catalog WHERE slug IN ('coder')") == "[]"
+    assert rig.scalar("SELECT capabilities::text FROM bot_tag_catalog WHERE slug='reviewer'") == "[]"

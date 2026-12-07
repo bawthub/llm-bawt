@@ -191,6 +191,34 @@ def seed_starter_roles(conn) -> list[str]:
     return inserted
 
 
+def backfill_starter_grants(conn) -> list[str]:
+    """Give untouched starter roles their shipped grants (TASK-2898).
+
+    Setup used to create the starter roles without capabilities, so routing
+    by capability found no coordinator, coder or reviewer. Fills only a role
+    that still matches its shipped definition exactly, has no capabilities
+    and was never edited (updated_at = created_at), so an operator's own
+    change is never overwritten.
+    """
+    filled: list[str] = []
+    for slug, name, description, capabilities in STARTER_ROLES:
+        if not capabilities:
+            continue
+        result = conn.execute(text("""
+            UPDATE bot_tag_catalog
+               SET capabilities = CAST(:capabilities AS jsonb), updated_at = now()
+             WHERE slug = :slug AND kind = 'role' AND system = FALSE
+               AND name = :name AND description = :description AND prompt_key = :prompt_key
+               AND capabilities = '[]'::jsonb AND updated_at = created_at
+        """), {"slug": slug, "name": name, "description": description,
+               "prompt_key": f"role.{slug}", "capabilities": json.dumps(list(capabilities))})
+        if result.rowcount:
+            filled.append(slug)
+    if filled:
+        policy_changed(conn)
+    return filled
+
+
 def migrate_legacy_flag(conn) -> int:
     """One-shot copy of ``include_in_global_search = false`` into tags.
 

@@ -32,3 +32,9 @@ def test_configured_delivery_owner_is_used_when_payload_is_blank():
     config = SimpleNamespace(DEFAULT_USER="  casey  ")
     assert resolve_delivery_user(config, None) == "casey"
     assert resolve_delivery_user(config, "  ") == "casey"
+
+
+def test_turn_user_is_the_last_resort():
+    # TASK-2898: an install without DEFAULT_USER still delivers for the sender's turn.
+    assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER=None), None, " casey ") == "casey"
+    assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER="owner"), None, "casey") == "owner"

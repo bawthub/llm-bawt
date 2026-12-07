@@ -467,6 +467,7 @@ async def update_task(
     replace_current_results: bool = False,
     release: str | None = None,
     release_components: list[str] | None = None,
+    hold: bool = False,
 ) -> dict:
     """Update a task's fields. Only provided fields are changed.
 
@@ -538,7 +539,9 @@ async def update_task(
         planned: True after writing spec + steps.
         project_id: Move task to a different project (cuid).
         agent_bot_id: Assign task to a specific bot; "" explicitly unassigns,
-                      while None leaves ownership unchanged. Defaults to bot_id
+                      while None leaves ownership unchanged. Assigning hands
+                      the card to that bot (see handoff in the result); don't
+                      also message it. Defaults to bot_id
                       when moving an UNOWNED task to REVIEW. Explicitly
                       unassigning while entering REVIEW is rejected.
         bot_id: YOUR bot ID (the actor) for activity attribution. Never pass
@@ -586,9 +589,13 @@ async def update_task(
         release: Tag this card to a release ("next" or its name, e.g.
                  "v0.1.144"); tagging again adds components.
         release_components: Components it changes in that release.
+        hold: With agent_bot_id, assign without handing the card over
+              (deliberately parked; it is not delivered later either).
 
     Returns:
         Compact updated task summary, or error dict. Use tasks_get for full detail.
+        handoff, when this call assigned a bot: delivered, queued_behind
+        (delivered when that bot's current card ends), held or failed.
     """
     if error := _outcome_error(outcome):
         return error
@@ -618,6 +625,8 @@ async def update_task(
         body["projectId"] = project_id
     if agent_bot_id is not None:
         body["agentBotId"] = agent_bot_id or None
+        if hold and agent_bot_id:
+            body["hold"] = True
     if blocked_reason is not None:
         body["blockedReason"] = blocked_reason
     if waiting_on is not None:
@@ -725,7 +734,9 @@ async def update_task(
                 # combined call looks like the release was ignored.
                 result["updated"] = sorted([*result["updated"], "release"])
                 result["release"] = {"name": tagged["release"], "components": tagged["components"]}
-            if agent_bot_id and (warning := await busy_assignment_warning(_api_get, agent_bot_id, updated)):
+            if isinstance(updated.get("handoff"), dict):
+                result["handoff"] = updated["handoff"]
+            elif agent_bot_id and (warning := await busy_assignment_warning(_api_get, agent_bot_id, updated)):
                 result["assignmentWarning"] = warning
             if associate_current_turn:
                 try:
@@ -947,6 +958,7 @@ async def create_task(
     image_role: ImageRole = "requirement",
     image_captions: dict[str, str] | None = None,
     check_links: list[CheckLinkInput] | None = None,
+    hold: bool = False,
 ) -> dict:
     """Create a new agent task.
 
@@ -975,6 +987,8 @@ async def create_task(
         bot_id: Your bot ID for activity attribution.
         agent_bot_id: Assign the new task to this bot. Omit to leave it
                       unassigned (bot_id alone does not assign it).
+                      Assigning hands the card to that bot (see handoff in
+                      the result); don't also message it.
         associate_current_turn: Link the newly created task to this trusted
                 current chat session and exact turn immediately after creation.
                 The server supplies all correlation IDs.
@@ -993,9 +1007,12 @@ async def create_task(
                     as in tasks_update.
         image_captions: Caption per image ref, as in tasks_update.
         check_links: As in tasks_update; required for a REVIEW create.
+        hold: With agent_bot_id, assign without handing the card over
+              (deliberately parked; it is not delivered later either).
 
     Returns:
         Created task with generated shortId and, when requested, an association result.
+        handoff, when agent_bot_id is set: delivered, queued_behind, held or failed.
     """
     if error := _outcome_error(outcome):
         return error
@@ -1019,6 +1036,8 @@ async def create_task(
         body["waitingReason"] = waiting_reason
     if agent_bot_id:
         body["agentBotId"] = agent_bot_id
+        if hold:
+            body["hold"] = True
     if check_links is not None:
         # A bot-created REVIEW task requires them; the backend validates.
         body["checkLinks"] = check_links
@@ -1049,8 +1068,9 @@ async def create_task(
 
     try:
         created = await _api_post("/tasks", json=body, headers=_headers(bot_id))
+        handed = isinstance(created, dict) and isinstance(created.get("handoff"), dict)
         warning = (await busy_assignment_warning(_api_get, agent_bot_id, created)
-                   if agent_bot_id and isinstance(created, dict) else None)
+                   if agent_bot_id and isinstance(created, dict) and not handed else None)
         if not associate_current_turn or not isinstance(created, dict):
             return {**created, "assignmentWarning": warning} if warning else created
         task_ref = str(created.get("shortId") or created.get("id") or "").strip()
@@ -1073,6 +1093,8 @@ async def create_task(
                 else {"error": str(error) or type(error).__name__}
             )
         result = {"task": created, "currentTurnAssociation": association}
+        if handed:
+            result["handoff"] = created["handoff"]
         if warning:
             result["assignmentWarning"] = warning
         return _turn_images(result, turn_attached, turn_error)
