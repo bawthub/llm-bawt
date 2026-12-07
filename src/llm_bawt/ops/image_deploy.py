@@ -606,6 +606,11 @@ def clone_create_body(old: dict, old_image: dict, new_image: dict, ref: str, job
     for key in _INHERITABLE:
         if oc.get(key) is not None and oc.get(key) != ic.get(key):
             body[key] = oc[key]
+    if "Entrypoint" in body and "Cmd" not in body:
+        # Docker drops the image's default Cmd whenever create sets an
+        # Entrypoint, so an inherited entrypoint override (a wrapper that
+        # execs "$@") would start with no command and exit 0 at once.
+        body["Cmd"] = (new_image.get("Config") or {}).get("Cmd")
     image_env = set(ic.get("Env") or [])
     body["Env"] = [e for e in oc.get("Env") or [] if e not in image_env]
     image_labels = ic.get("Labels") or {}

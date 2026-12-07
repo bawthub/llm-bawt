@@ -456,6 +456,20 @@ def test_clone_keeps_compose_overrides_that_differ_from_image():
     assert body["Cmd"] == ["node", "custom"] and "Healthcheck" not in body
 
 
+def test_clone_with_inherited_entrypoint_passes_the_new_image_cmd():
+    # Docker ignores the image Cmd when create sets an Entrypoint, so a kept
+    # entrypoint wrapper must carry the NEW image's Cmd or it runs nothing.
+    api = FakeDocker()
+    old = api.by_name(NAME)
+    old["Config"]["Entrypoint"] = ["/bin/sh", "-c", 'exec /app/entry.sh "$@"', "--"]
+    old["Config"]["Cmd"] = ["node", "old"]
+    api.images[OLD_ID]["Config"]["Cmd"] = ["node", "old"]
+    api._new["Config"]["Cmd"] = ["node", "server/index.ts"]
+    body = clone_create_body(old, api.images[OLD_ID], api._new, f"{REPO}@{DIGEST}", JOB_ID)
+    assert body["Entrypoint"] == old["Config"]["Entrypoint"]
+    assert body["Cmd"] == ["node", "server/index.ts"]
+
+
 def test_clone_keeps_compose_identity_even_when_old_image_was_compose_built():
     # `make rebuild-prod` images carry compose project/service labels too; they
     # must survive or every later deploy refuses the target's identity.
