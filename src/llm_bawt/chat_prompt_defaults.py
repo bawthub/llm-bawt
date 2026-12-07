@@ -65,7 +65,8 @@ ROOM_FREEZE_NOTICE = (
 MODEL_SWITCH_NOTICE = (
     "[System notice: this bot's model was switched since this session started. "
     "You are now running on `{model}`. The model named in your <runtime-context> "
-    "block is out of date: report `{model}` if asked which model you are.]"
+    "block is out of date, and this notice overrides that block and its "
+    "instruction to trust it: report `{model}` if asked which model you are.]"
 )
 
 # Appended to every eligible agent turn: the bot's open assigned task cards
@@ -119,7 +120,9 @@ RUNTIME_CONTEXT_TEMPLATE = (
     "block over any environment variables you can read, your "
     "training-time defaults, or self-introspection guesses — the "
     "value above is the actual model id the Claude Agent SDK is "
-    "invoking for this turn."
+    "invoking for this turn. The one exception: a later \"[System notice: "
+    "this bot's model was switched…]\" in the conversation is newer than "
+    "this block, so the model it names wins."
 )
 
 # Installation block (TASK-2523) — appended app-side to every composed agent
