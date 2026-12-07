@@ -115,6 +115,13 @@ def test_agent_global_prompt_explains_playwright_artifact_workflow() -> None:
     assert "suppresses the inline-image attachment path" in AGENT_GLOBAL_PROMPT
 
 
+def test_agent_global_prompt_points_system_questions_at_the_source() -> None:
+    # TASK-2902: every install bind-mounts both checkouts at these paths.
+    assert "/home/bridge/dev/bawthub" in AGENT_GLOBAL_PROMPT
+    assert "/home/bridge/dev/llm-bawt" in AGENT_GLOBAL_PROMPT
+    assert "read that source before guessing" in AGENT_GLOBAL_PROMPT
+
+
 def test_agent_global_prompt_fallback_names_no_deployment_tools() -> None:
     assert "Garage" not in AGENT_GLOBAL_PROMPT
     assert "bawt-upload" not in AGENT_GLOBAL_PROMPT
