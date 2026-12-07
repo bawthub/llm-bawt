@@ -372,3 +372,48 @@ def test_mansion_republishes_after_nogroup_recovery_through_the_real_reader(monk
         pass
     assert redis.reads >= 2
     assert json.loads(redis.data["agent:mansion:versions:claude-code"]) == {"versions": VERSIONS}
+
+
+# --- skills bundle (TASK-2532) -------------------------------------------------
+
+def test_skills_bundle_reads_the_image_bundle(monkeypatch, tmp_path):
+    (tmp_path / "BUNDLE.json").write_text(json.dumps({
+        "source": "agent-skills", "revision": "abc1234def", "dirty": False,
+        "skills": ["bawthub", "../escape", 3, "git-commits"]}))
+    assert versions.skills_bundle(str(tmp_path)) == {"revision": "abc1234def", "skills": ["bawthub", "git-commits"]}
+    monkeypatch.setenv("SKILL_SOURCES_FALLBACK", f"{tmp_path}:/elsewhere")
+    assert versions.skills_bundle()["revision"] == "abc1234def"
+    assert versions.skills_bundle(str(tmp_path / "missing")) is None
+    (tmp_path / "BUNDLE.json").write_text(json.dumps({"revision": "main", "skills": []}))
+    assert versions.skills_bundle(str(tmp_path)) is None
+
+
+def test_skill_bundles_route_reports_app_and_each_bridge(monkeypatch, tmp_path):
+    import redis.asyncio as aioredis
+
+    from llm_bawt.service.routes import skills as route
+
+    (tmp_path / "BUNDLE.json").write_text(json.dumps({"revision": "abc1234", "skills": ["bawthub"]}))
+    monkeypatch.setenv("SKILL_SOURCES_FALLBACK", str(tmp_path))
+    bridge = dict(VERSIONS, skills_bundle={"revision": "def5678", "skills": ["llm-bawt"]})
+    redis = FakeRedis({lease_key("h1", "cc"): "2", "agent:house:h1:versions:cc": _house("2", bridge),
+                       "agent:mansion:versions:codex": json.dumps({"versions": VERSIONS})})
+
+    async def aclose():
+        return None
+
+    redis.aclose = aclose
+    monkeypatch.setattr(aioredis, "from_url", lambda *a, **k: redis)
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=SimpleNamespace(REDIS_URL="redis://x")))
+    out = asyncio.run(route.skill_bundles())
+    assert out["app"] == {"revision": "abc1234", "skills": ["bawthub"]}
+    assert out["bridges"] == [
+        {"slot": "h1", "backend": "cc", "status": "running", "bundle": {"revision": "def5678", "skills": ["llm-bawt"]}},
+        {"slot": "mansion", "backend": "codex", "status": "last_reported", "bundle": None},
+    ]
+
+    def down(*a, **k):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(aioredis, "from_url", down)
+    assert asyncio.run(route.skill_bundles())["bridges"] == []

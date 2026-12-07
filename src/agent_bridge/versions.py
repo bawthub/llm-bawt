@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import uuid
@@ -69,11 +70,38 @@ def cli_version(path: Path | None) -> str | None:
     return text.split()[0] if out.returncode == 0 and text else None
 
 
+SKILLS_BUNDLE_DEFAULT = "/opt/bawthub/skills"
+_BUNDLE_REVISION = re.compile(r"^[0-9a-f]{7,64}$")
+_BUNDLE_SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def skills_bundle(root: str | None = None) -> dict | None:
+    """The product skills baked into this image (TASK-2532): ``{revision, skills}``.
+
+    Read from ``BUNDLE.json`` in the image's skill bundle (the first
+    ``SKILL_SOURCES_FALLBACK`` entry); None when the image has none.
+    """
+    if root is None:
+        root = (os.environ.get("SKILL_SOURCES_FALLBACK") or SKILLS_BUNDLE_DEFAULT).split(os.pathsep)[0]
+    try:
+        data = json.loads((Path(root) / "BUNDLE.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    revision, skills = data.get("revision"), data.get("skills")
+    if not isinstance(revision, str) or not _BUNDLE_REVISION.match(revision) or not isinstance(skills, list):
+        return None
+    return {"revision": revision,
+            "skills": [s for s in skills if isinstance(s, str) and _BUNDLE_SKILL.match(s)][:200]}
+
+
 def collect() -> dict:
     return {
         "schema": SCHEMA,
         "harness": {name: package_version(name) for name in HARNESS_PACKAGES},
         "claude_cli": cli_version(bundled_claude_cli()),
+        "skills_bundle": skills_bundle(),
         "image": os.environ.get("BAWT_IMAGE_REF") or None,
         "started_at": datetime.now(UTC).isoformat(),
         "instance": f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}",
