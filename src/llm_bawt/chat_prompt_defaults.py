@@ -61,12 +61,13 @@ ROOM_FREEZE_NOTICE = (
 
 # Appended to the first agent turn after the bot's model changed while its
 # SDK session (and so its pinned <runtime-context> block) was kept (TASK-1956).
-# {model} is the model now serving the bot.
+# {model} is the model now serving the bot. It also fires on a switch back to
+# the model the block names, so it must not call the block wrong (TASK-2909).
 MODEL_SWITCH_NOTICE = (
-    "[System notice: this bot's model was switched since this session started. "
-    "You are now running on `{model}`. The model named in your <runtime-context> "
-    "block is out of date, and this notice overrides that block and its "
-    "instruction to trust it: report `{model}` if asked which model you are.]"
+    "[System notice: this bot's model was switched during this session. "
+    "You are now running on `{model}`. This notice is newer than your "
+    "<runtime-context> block and any earlier switch notice, and overrides them "
+    "and their instruction to trust them: report `{model}` if asked which model you are.]"
 )
 
 # Appended to every eligible agent turn: the bot's open assigned task cards
