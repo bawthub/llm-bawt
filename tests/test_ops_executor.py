@@ -97,6 +97,8 @@ def test_replay_uses_same_worker_and_never_restarts_exited(tmp_path, monkeypatch
     assert worker.starts == 1
     assert len(client.containers.creates) == 1
     assert executor.reconcile(job_id=JOB, snapshot=snapshot).state == "lost"
+    # TASK-2905: fenced, so its leftover test containers read as finished.
+    assert (tmp_path / JOB / "abandoned.json").exists()
 
 
 def test_create_response_lost_reconciles_deterministic_worker(tmp_path, monkeypatch):

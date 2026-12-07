@@ -447,11 +447,41 @@ MEMORY_HEADROOM_MB = 8192
 APP_RESERVED_CPUS = 4
 #: Docker's default weight is 1024; tests yield to every live service under load.
 CPU_SHARES = 128
+#: Admission counts each unit's hard CPU limit, but suites use far less: on a
+#: 16-core host with two gates running, measured load stayed near 6 (TASK-2905).
+#: Since tests run at CPU_SHARES and always yield to live services, admission
+#: may grant up to this multiple of the host's cores; memory stays the real limit.
+CPU_OVERCOMMIT = 2
 
 
 def cpu_budget(host_cpus: int) -> int:
     """Total CPU limit all running test jobs may share."""
-    return max(1, host_cpus - APP_RESERVED_CPUS)
+    return max(1, host_cpus * CPU_OVERCOMMIT - APP_RESERVED_CPUS)
+
+
+#: Receipt states after which an ops job's worker never touches Docker again.
+TERMINAL_RECEIPT_STATES = ("succeeded", "failed", "timed_out", "lost")
+#: The reconciler's fence for a worker that went missing (worker_launch.ABANDONED).
+ABANDONED_MARKER = "abandoned.json"
+
+
+def job_finished(jobs_root, job_id: str) -> bool:
+    """Whether the ops job is over for good: its worker wrote a terminal
+    receipt, or the reconciler fenced it as abandoned. Its test containers are
+    then leftovers, even a still-running database sidecar. Anything unreadable
+    counts as not finished: nothing is dropped on a guess."""
+    from pathlib import Path
+
+    if jobs_root is None or not re.fullmatch(r"[A-Za-z0-9_-]+", job_id or ""):
+        return False
+    directory = Path(jobs_root) / job_id
+    try:
+        if (directory / ABANDONED_MARKER).exists():
+            return True
+        receipt = json.loads((directory / "receipt.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(receipt, dict) and receipt.get("state") in TERMINAL_RECEIPT_STATES
 
 
 def host_memory_available_mb(path: str = "/proc/meminfo") -> int:
@@ -490,7 +520,7 @@ class AdmissionLedger:
 
     _thread_lock = None
 
-    def __init__(self, directory, *, clock=time.time):
+    def __init__(self, directory, *, clock=time.time, jobs_root=None):
         import threading
         from pathlib import Path
 
@@ -498,6 +528,9 @@ class AdmissionLedger:
             AdmissionLedger._thread_lock = threading.Lock()
         self.dir = Path(directory)
         self.clock = clock
+        #: Ops job receipt directories; a unit of a finished job is dropped
+        #: at once, whatever of it still runs (TASK-2905).
+        self.jobs_root = jobs_root
 
     def _locked(self, mutate):
         import fcntl
@@ -521,7 +554,9 @@ class AdmissionLedger:
 
     def _prune(self, state, alive, now):
         for unit, entry in list(state["units"].items()):
-            if not entry["granted"]:
+            if job_finished(self.jobs_root, entry["job"]):
+                del state["units"][unit]
+            elif not entry["granted"]:
                 if now - entry["seen"] > WAITING_STALE_SECONDS:
                     del state["units"][unit]
             elif now - entry["granted_at"] > GRANT_GRACE_SECONDS and not alive(entry["job"]):
@@ -728,10 +763,12 @@ def _docker_time(value) -> float | None:
         return None
 
 
-def reap_abandoned(api, own_job_id: str, *, now=None) -> list:
+def reap_abandoned(api, own_job_id: str, *, now=None, jobs_root=None) -> list:
     """Remove other test-run jobs' leftover containers, networks and volumes
-    once they are abandoned (see STALE_SECONDS). Returns the reaped job IDs.
-    Anything unreadable is left alone: nothing is removed on a guess."""
+    once they are abandoned (see STALE_SECONDS), or at once when their ops job
+    is finished (:func:`job_finished`), even if a sidecar still runs. Returns
+    the reaped job IDs. Anything unreadable is left alone: nothing is removed
+    on a guess."""
     now = time.time() if now is None else now
     query = "?" + urlencode({"filters": json.dumps({"label": [RUN_LABEL]})})
     jobs: dict = {}
@@ -756,7 +793,7 @@ def reap_abandoned(api, own_job_id: str, *, now=None) -> list:
                 entry["fresh"] = True
     reaped = []
     for job, entry in sorted(jobs.items()):
-        if entry["fresh"]:
+        if entry["fresh"] and not job_finished(jobs_root, job):
             continue
         network = entry["networks"][0] if entry["networks"] else None
         if not _cleanup(api, job, entry["containers"], entry["volumes"], network):
@@ -914,8 +951,12 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     spec = validate_spec(snapshot["spec"])
     args = validate_args(spec, snapshot.get("resolved_args") or {})
     commit, suite = args["commit"], args["suite"]
+    from pathlib import Path
+
     host_cpus = host_cpus or os.cpu_count() or 4
-    ledger = AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR)
+    # Job receipt directories sit beside the lock directory (worker.run).
+    jobs_root = Path(lock_root).parent if lock_root else None
+    ledger = AdmissionLedger(lock_root or DEFAULT_LEDGER_DIR, jobs_root=jobs_root)
     reuse = snapshot.get(REUSE_KEY)
     if reuse is not None:
         if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
@@ -939,7 +980,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
               "key": receipt_key(spec["repo"], commit, suite, args.get("tests")), "jobs": []}
     receipt["test_run"] = result
     try:
-        reaped = reap_abandoned(raw_api, job_id)
+        reaped = reap_abandoned(raw_api, job_id, jobs_root=jobs_root)
         if reaped:
             receipt["test_run_reaped"] = reaped
         try:

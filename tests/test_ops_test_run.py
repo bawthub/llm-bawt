@@ -425,26 +425,29 @@ def _ledger(tmp_path, now=None):
     return test_run.AdmissionLedger(tmp_path / "ledger", clock=clock)
 
 
-def test_aggregate_cpu_budget_leaves_cores_for_the_app():
-    assert test_run.cpu_budget(16) == 16 - test_run.APP_RESERVED_CPUS
-    assert test_run.cpu_budget(8) == 4
+def test_aggregate_cpu_budget_overcommits_cores_but_leaves_some_for_the_app():
+    # TASK-2905: suites use far below their limit at low CPU shares, so one
+    # bawthub gate's units (18 CPUs) fit together on a 16-core host.
+    assert test_run.cpu_budget(16) == 16 * test_run.CPU_OVERCOMMIT - test_run.APP_RESERVED_CPUS == 28
+    assert test_run.cpu_budget(8) == 12
+    assert test_run.cpu_budget(1) == 1
 
 
 def test_suite_and_its_postgres_never_fitting_the_budget_fail_fast_without_any_container(tmp_path):
-    """8 cores, budget 4: a 4-CPU suite plus its 2-CPU database is one 6-CPU
+    """4 cores, budget 4 (2 x 4 - 4): a 4-CPU suite plus its 2-CPU database is one 6-CPU
     unit. It is refused at once; no database starts and then blocks forever."""
     spec = _spec(suites={"gate": [{"name": "db", "targets": ["ci-db"], "postgres": True}]})
     api, receipt = FakeAPI({}), {}
     with pytest.raises(RuntimeError, match="FAILED"):
         test_run.run_worker(api, {"spec": spec, "resolved_args": {"commit": SHA, "suite": "gate"}},
-                            "job1", receipt, host_cpus=8, lock_root=tmp_path / "ledger")
+                            "job1", receipt, host_cpus=4, lock_root=tmp_path / "ledger")
     job = receipt["test_run"]["jobs"][0]
     assert "AdmissionRefused" in job["error"] and "6 CPUs" in job["error"]
     roles = [b["Labels"][test_run.RUN_LABEL] for b in api.created.values()]
     assert roles == ["export"]  # no postgres, no suite container was ever created
     assert _ledger(tmp_path).units() == {}
     with pytest.raises(test_run.AdmissionRefused):
-        _ledger(tmp_path).reserve("u", "j", memory_mb=1024, cpus=6, host_cpus=8, available=lambda: 1 << 20)
+        _ledger(tmp_path).reserve("u", "j", memory_mb=1024, cpus=6, host_cpus=4, available=lambda: 1 << 20)
 
 
 def test_reservation_is_atomic_across_concurrent_workers(tmp_path):
@@ -459,7 +462,7 @@ def test_reservation_is_atomic_across_concurrent_workers(tmp_path):
         ledger = _ledger(tmp_path)
         barrier.wait()
         slept = []
-        ledger.reserve(f"u{i}", f"job{i}", memory_mb=1024, cpus=4, host_cpus=8,
+        ledger.reserve(f"u{i}", f"job{i}", memory_mb=1024, cpus=4, host_cpus=4,
                        available=lambda: 1 << 20, sleep=lambda _s: (slept.append(1), (_ for _ in ()).throw(
                            StopIteration)), poll=0)
         with lock:
@@ -484,7 +487,7 @@ def test_reservation_is_atomic_across_concurrent_workers(tmp_path):
 
 def test_later_ticket_waits_for_release_regardless_of_container_ids(tmp_path):
     first, second = _ledger(tmp_path), _ledger(tmp_path)
-    assert first.reserve("z-first", "job-z", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20) == 0
+    assert first.reserve("z-first", "job-z", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20) == 0
     sleeps = []
 
     def sleep(_s):
@@ -492,20 +495,20 @@ def test_later_ticket_waits_for_release_regardless_of_container_ids(tmp_path):
         if len(sleeps) == 2:
             first.release("z-first")
 
-    waited = second.reserve("a-second", "job-a", memory_mb=1024, cpus=2, host_cpus=8,
+    waited = second.reserve("a-second", "job-a", memory_mb=1024, cpus=2, host_cpus=4,
                             available=lambda: 1 << 20, sleep=sleep, poll=1)
     assert waited == 2 and sleeps == [1, 1]
 
 
 def test_waiters_are_served_first_come_first_served(tmp_path):
     ledger = _ledger(tmp_path)
-    ledger.reserve("big-holder", "j0", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20)
+    ledger.reserve("big-holder", "j0", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20)
     stop = StopIteration
     with pytest.raises(stop):  # the 4-CPU waiter takes ticket 2 and waits
-        ledger.reserve("early", "j1", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20,
+        ledger.reserve("early", "j1", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20,
                        sleep=lambda _s: (_ for _ in ()).throw(stop))
     ledger.release("big-holder")
-    ledger.reserve("big-holder2", "j9", memory_mb=1024, cpus=1, host_cpus=8, available=lambda: 1 << 20,
+    ledger.reserve("big-holder2", "j9", memory_mb=1024, cpus=1, host_cpus=4, available=lambda: 1 << 20,
                    sleep=lambda _s: ledger.release("early"))
     # The later 1-CPU arrival could only go once the earlier waiter left the queue.
     assert "early" not in ledger.units() and ledger.units()["big-holder2"]["granted"]
@@ -529,14 +532,82 @@ def test_memory_admission_keeps_headroom_and_never_bypasses_the_probe_alone(tmp_
 def test_stale_reservations_are_pruned_only_when_their_job_is_gone(tmp_path):
     now = [1000.0]
     ledger = _ledger(tmp_path, now=lambda: now[0])
-    ledger.reserve("dead", "gone-job", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20)
+    ledger.reserve("dead", "gone-job", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20)
     now[0] += test_run.GRANT_GRACE_SECONDS + 1
     slept = []
     alive = {"gone-job": True}
-    ledger.reserve("next", "j2", memory_mb=1024, cpus=4, host_cpus=8, available=lambda: 1 << 20,
+    ledger.reserve("next", "j2", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20,
                    alive=lambda job: alive.get(job, True),
                    sleep=lambda _s: (slept.append(1), alive.update({"gone-job": False})), poll=1)
     assert slept == [1] and "dead" not in ledger.units()
+
+
+def _finish(root, job, *, state=None, abandoned=False):
+    directory = root / job
+    directory.mkdir(parents=True, exist_ok=True)
+    if state:
+        (directory / "receipt.json").write_text(json.dumps({"job_id": job, "state": state}))
+    if abandoned:
+        (directory / test_run.ABANDONED_MARKER).write_text("{}")
+
+
+def test_job_finished_reads_terminal_receipts_and_the_abandoned_fence(tmp_path):
+    assert test_run.ABANDONED_MARKER == __import__(
+        "llm_bawt.ops.worker_launch", fromlist=["ABANDONED"]).ABANDONED
+    _finish(tmp_path, "done", state="succeeded")
+    _finish(tmp_path, "fenced", state="running", abandoned=True)
+    _finish(tmp_path, "running", state="running")
+    (tmp_path / "garbled").mkdir()
+    (tmp_path / "garbled" / "receipt.json").write_text("{not json")
+    assert test_run.job_finished(tmp_path, "done") and test_run.job_finished(tmp_path, "fenced")
+    for job in ("running", "garbled", "missing", "../done"):
+        assert not test_run.job_finished(tmp_path, job), job
+    assert not test_run.job_finished(None, "done")
+
+
+def test_a_lost_job_whose_sidecar_still_runs_frees_its_cpus_at_once(tmp_path):
+    """TASK-2905: a lost gate's Postgres sidecar kept running, so liveness said
+    alive and its granted unit held the budget for 20 hours. A finished job's
+    units go at the next admission attempt, grace period or not."""
+    jobs = tmp_path / "jobs"
+    ledger = test_run.AdmissionLedger(jobs / ".target-locks", clock=lambda: 1000.0, jobs_root=jobs)
+    ledger.reserve("lost:test-offline", "lost", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20)
+    _finish(jobs, "lost", state="running", abandoned=True)
+    slept = []
+    ledger.reserve("next", "j2", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20,
+                   alive=lambda _job: True, sleep=lambda _s: slept.append(1), poll=0)
+    assert slept == [] and set(ledger.units()) == {"next"}
+
+
+def test_reaper_removes_a_finished_jobs_running_sidecar_at_once(tmp_path):
+    now = 10_000.0
+    lab = lambda job: {test_run.JOB_LABEL: job, test_run.RUN_LABEL: "postgres"}  # noqa: E731
+
+    class Api:
+        def __init__(self):
+            self.deleted = []
+
+        def request(self, method, path, body=None):
+            if method == "DELETE":
+                self.deleted.append(path.split("?")[0])
+                return None
+            if path.startswith("/containers/json"):
+                rows = [{"Id": "lost-pg", "State": "running", "Created": now - 60, "Labels": lab("lost")},
+                        {"Id": "live-pg", "State": "running", "Created": now - 60, "Labels": lab("live")}]
+                if test_run.JOB_LABEL + "%3D" in path:  # _cleanup's per-job query
+                    job = path.split(test_run.JOB_LABEL + "%3D")[1].split("%22")[0]
+                    rows = [r for r in rows if r["Labels"][test_run.JOB_LABEL] == job]
+                return [r for r in rows if f"/containers/{r['Id']}" not in self.deleted]
+            if path.startswith("/volumes"):
+                return {"Volumes": []}
+            return []
+
+    _finish(tmp_path, "lost", state="lost")
+    _finish(tmp_path, "live", state="running")
+    api = Api()
+    assert test_run.reap_abandoned(api, "me", now=now, jobs_root=tmp_path) == ["lost"]
+    assert api.deleted == ["/containers/lost-pg"]
+    assert test_run.reap_abandoned(Api(), "me", now=now) == []  # without receipts: unchanged
 
 
 def test_units_are_released_after_their_containers_are_removed(tmp_path):

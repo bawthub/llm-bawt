@@ -1192,6 +1192,9 @@ class DockerExecutor(Executor):
                         return self._reconcile_locked(job_id=job_id, snapshot=snapshot,
                                                       output_tail_bytes=output_tail_bytes, fence=fence)
                     receipt = final  # preserve a checkpoint published after the first read
+                # Fence it like a missing worker, so its leftover test
+                # containers read as finished (TASK-2905).
+                atomic_json(directory / ABANDONED, {"reason": "worker exited without terminal receipt"})
                 return lost("worker exited without terminal receipt; side effects unknown",
                             self._diagnostics(snapshot, directory, output_tail_bytes))
             if receipt and receipt.get("state") == "running":
