@@ -159,10 +159,14 @@ def seed(conn) -> None:
 #: Generic starter roles for a new install (TASK-2127), shipped as data in
 #: ``starter_roles.json`` so role slugs stay out of source (TASK-1249 guard).
 #: Instructions live in the prompt registry under ``role.<slug>``.
+_STARTER_ROLE_DATA = json.loads(
+    (Path(__file__).with_name("starter_roles.json")).read_text(encoding="utf-8"))
 STARTER_ROLES = tuple(
     (r["slug"], r["name"], r["description"], tuple(r["capabilities"]))
-    for r in json.loads((Path(__file__).with_name("starter_roles.json")).read_text(encoding="utf-8"))
+    for r in _STARTER_ROLE_DATA
 )
+#: Skills each starter role injects on a fresh install (TASK-2898), same file.
+STARTER_ROLE_SKILLS = tuple((r["slug"], tuple(r.get("skills") or ())) for r in _STARTER_ROLE_DATA)
 
 
 def seed_starter_roles(conn) -> list[str]:
