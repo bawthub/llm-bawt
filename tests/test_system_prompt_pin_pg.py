@@ -549,6 +549,24 @@ def test_a_reset_follow_up_pins_its_own_render(rig):
     assert (decision.reason, decision.text) == (COLD_START, "V2")
 
 
+def test_a_model_switch_after_bare_new_pins_the_fresh_render(rig):
+    """TASK-2909: the reset stored bytes for the old model; the switch's cold turn names the new one."""
+    old = "<runtime-context>\nmodel: model-a\n</runtime-context>"
+    new = "<runtime-context>\nmodel: model-b\n</runtime-context>"
+    _bare_new_with_render(rig, text_=old)
+    decision = rig.resolve(rig.add_turn(), new, cold=True)
+    assert (decision.reason, decision.text) == (COLD_START, new)
+    assert "reset_turn_id" not in rig.turn_request(decision.pin_turn_id)[PIN_KEY]
+    assert BOUNDARY_KEY not in rig.metadata()
+
+
+def test_an_unchanged_model_still_pins_the_reset_render(rig):
+    old = "<runtime-context>\nmodel: model-a\n</runtime-context>"
+    _bare_new_with_render(rig, text_=old)
+    decision = rig.resolve(rig.add_turn(), old + "\nnewer skills", cold=True)
+    assert decision.text == old
+
+
 def test_a_missing_or_tampered_reset_render_falls_back_to_the_fresh_render(rig):
     reset_turn = _bare_new_with_render(rig)
     payload = rig.turn_request(reset_turn)
