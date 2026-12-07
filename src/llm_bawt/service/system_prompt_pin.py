@@ -55,6 +55,7 @@ from sqlalchemy import text
 
 from agent_bridge.maintenance import is_compact_command, is_new_command
 
+from ..model_switch_notice import pinned_model
 from .prompt_stale import clear_on_verified_boundary, reconcile_kept, working_memory_span
 
 from .turn_termination import dump_payload, turn_payload
@@ -688,6 +689,12 @@ class SystemPromptPinStore:
                     self._drop_keys(conn, session_id, BOUNDARY_KEY)
                 if use_reset_render and cold_start and _reset_render_applies(marker, resume_id):
                     reset_render = self._reset_render(conn, marker)
+                    # TASK-2909: a model switch since the reset makes its
+                    # stored bytes name the old model; pin this render.
+                    if reset_render is not None and (
+                        pinned_model(reset_render["text"]) != pinned_model(rendered)
+                    ):
+                        reset_render = None
 
             pin_row_found = False
             pinned_text: str | None = None
