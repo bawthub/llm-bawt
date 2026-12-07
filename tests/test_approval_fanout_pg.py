@@ -302,3 +302,29 @@ def test_a_requeued_notice_withdrawn_ends_only_an_unstarted_turn(fan, withdrawn_
     assert tuple(_status(fan, claimed.id)) == ("CANCELLED", fanout.WITHDRAWN)
     status, ended_at = _turn(fan, claimed.turn_id)
     assert (status, ended_at is None) == (("reserved", True) if ran else ("aborted", False))
+
+
+def _row(ctx, request_id):
+    with ctx.deliveries.engine.connect() as conn:
+        return fanout._request(conn, request_id)
+
+
+def test_delegated_only_when_another_bot_will_be_asked_to_decide(fan, monkeypatch):
+    """TASK-2920: the person's bell stays quiet only for a card a bot approver gets."""
+    store = fan.deliveries
+    assert fanout.delegated_to_approver(store, _row(fan, fan.card())) is True
+    # The only holder asked for it itself: nobody else will decide it.
+    assert fanout.delegated_to_approver(store, _row(fan, fan.card(bot=HOLDER))) is False
+    # A private requester's card never reaches an approver bot.
+    private_card = _row(fan, fan.card(bot=BYSTANDER))
+    _private(fan, BYSTANDER)
+    assert fanout.delegated_to_approver(store, private_card) is False
+    # Notices off or report-only: the person is the approver again.
+    card = _row(fan, fan.card())
+    for mode in (fanout.OFF, fanout.REPORT):
+        monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self, m=mode: m)
+        assert fanout.delegated_to_approver(store, card) is False
+    monkeypatch.setattr(fanout.ApprovalFanoutPump, "mode", lambda self: fanout.NOTIFY)
+    # With the grant revoked, no bot holds approve_ops.
+    assert fan.api.as_person(HOLDER, granted=False).status_code == 200
+    assert fanout.delegated_to_approver(store, card) is False

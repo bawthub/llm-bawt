@@ -53,10 +53,15 @@ def request_invocation(ops, approvals, envelope) -> dict:
         continuation_capable=True, trigger_message_id=caller.trigger_message_id,
         session_key=caller.session_key, with_created=True,
     )
-    return _projection(row, created, arguments, snapshot)
+    delegated = False
+    if created:
+        from ..service.approval_fanout import delegated_to_approver
+
+        delegated = delegated_to_approver(approvals, row)
+    return _projection(row, created, arguments, snapshot, delegated=delegated)
 
 
-def _projection(row, created, arguments, snapshot) -> dict:
+def _projection(row, created, arguments, snapshot, *, delegated: bool = False) -> dict:
     # The committed row, not a proposed card. The app publishes its projection.
     return {
         "status": "approval_required", "created": created,
@@ -73,5 +78,7 @@ def _projection(row, created, arguments, snapshot) -> dict:
             "prompt": row.prompt, "severity": row.severity, "policy_id": row.policy_id,
             "session_key": row.session_key or "", "provider": row.backend,
             "request_kind": "mcp", "continuation_capable": bool(row.continuation_capable),
+            # TASK-2920: a bot approver decides it, so the person's bell stays quiet.
+            "delegated": delegated,
         },
     }

@@ -155,6 +155,34 @@ def claim_fence(conn, head: dict[str, Any]) -> str | None:
     return None
 
 
+def delegated_to_approver(store: Any, row: ToolApprovalRequest) -> bool:
+    """Whether an approver bot will be asked to decide this new card (TASK-2920).
+
+    True only when notices are on and at least one bot is an eligible approver
+    with a showable card, so the pump will put it in front of that bot. The
+    person's bell and modal stay quiet for such a card; any doubt (no engine,
+    unreadable mode or tags, an error) answers False so the person still sees it.
+    """
+    engine = getattr(store, "engine", None)
+    if engine is None or not is_postgresql(engine):
+        return False
+    try:
+        if ApprovalFanoutPump(store).mode() != NOTIFY or notice_card(row) is None:
+            return False
+        from ..bot_tags.facade import BotTags
+
+        with engine.connect() as conn:
+            holders = _holders(conn)
+            if not holders:
+                return False
+            tags = BotTags().snapshot(conn)
+        return any(approver_eligible(holds=True, tags=tags, row=row, approver=bot, user_id=row.user_id)
+                   for bot in holders)
+    except Exception:
+        log.exception("Could not tell whether approval %s has a bot approver", getattr(row, "id", "?"))
+        return False
+
+
 def _request(conn, request_id: Any) -> ToolApprovalRequest | None:
     """The approval row, read on ``conn`` (inside the caller's lock), or None."""
     if not isinstance(request_id, str) or not request_id:
