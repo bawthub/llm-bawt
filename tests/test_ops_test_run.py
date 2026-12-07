@@ -99,6 +99,9 @@ DONE = test_run.DONE_MARKER.encode()
 def _plenty_of_memory(monkeypatch, tmp_path):
     monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: 1 << 20)
     monkeypatch.setattr(test_run, "DEFAULT_LEDGER_DIR", str(tmp_path / "ledger"))
+    # run_worker without host_cpus reads os.cpu_count(); a 4-core CI runner's
+    # budget (4) refuses the sample 6-CPU suite+db unit. Pin a 16-core host.
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
 
 
 class FakeAPI:
