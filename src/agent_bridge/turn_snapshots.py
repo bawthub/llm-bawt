@@ -575,6 +575,16 @@ class TurnSnapshotObserver:
                 and not is_sensitive_path(p, tracked=p in state.tracked_paths)
             ]
             if paths:
+                # Git compares cached stat times to the second, so a same-size
+                # edit within the second of the cached entry looks clean to
+                # `add` even though status listed it. Dropping the entries of
+                # paths still on disk makes `add` hash their content.
+                present = [p for p in paths if p in indexed and os.path.lexists(root / p)]
+                if present:
+                    _git(
+                        root, "update-index", "--force-remove", "-z", "--stdin", env=env,
+                        input_bytes=b"\0".join(p.encode("utf-8", "surrogateescape") for p in present) + b"\0",
+                    )
                 spec = b"\0".join(p.encode("utf-8", "surrogateescape") for p in paths)
                 _git(
                     root, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",

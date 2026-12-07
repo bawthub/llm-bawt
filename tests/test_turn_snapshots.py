@@ -54,6 +54,27 @@ def by_path(files: list[dict]) -> dict[str, dict]:
     return {Path(f["path"]).name: f for f in files}
 
 
+def test_listed_same_size_edit_is_hashed_despite_matching_cached_stat(repo: Path) -> None:
+    """TASK-2931: Git compares cached mtimes to the second. When status lists a
+    same-size edit whose stat still matches the cached entry, the snapshot tree
+    must hold the new content, not the cached blob."""
+    git(repo, "config", "core.trustctime", "false")
+    target = repo / "b.txt"
+    past = target.stat().st_mtime_ns - 10_000_000_000
+    os.utime(target, ns=(past, past))
+    git(repo, "add", "b.txt")  # cache the past mtime in the index
+    target.write_text("bea\n")
+    os.utime(target, ns=(past, past))
+
+    obs = TurnSnapshotObserver()
+    state = obs._new_state(repo)
+    assert state is not None
+    tree = obs._write_tree(state, ["b.txt"])
+
+    blob = git(repo, "rev-parse", f"{tree}:b.txt")
+    assert git(repo, "cat-file", "-p", blob) == "bea"
+
+
 def test_sed_after_relative_cd_is_observed(repo: Path) -> None:
     obs = TurnSnapshotObserver()
     dev = repo.parent
