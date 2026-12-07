@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 # Suppress noisy MCP library session lifecycle logging BEFORE the FastMCP
 # import so its own logger inherits the WARNING level.
@@ -28,15 +29,29 @@ from mcp.server.transport_security import TransportSecuritySettings  # noqa: E40
 from .catalog import CatalogFastMCP  # noqa: E402 — logging first
 
 
-# Allow localhost by default; add LAN hosts via LLM_BAWT_MCP_ALLOWED_HOSTS env var.
-# The MCP library matches host:port patterns — use ":*" suffix to allow any port.
-_allowed_hosts = [
-    h.strip() for h in os.getenv(
-        "LLM_BAWT_MCP_ALLOWED_HOSTS",
-        "127.0.0.1:*,localhost:*",
-    ).split(",")
-]
-_allowed_origins = [f"http://{h}" for h in _allowed_hosts]
+def transport_allowlist(environ=None) -> tuple[list[str], list[str]]:
+    """Hosts and origins the MCP HTTP transport accepts.
+
+    Localhost by default; add LAN hosts via LLM_BAWT_MCP_ALLOWED_HOSTS. The MCP
+    library matches host:port patterns, so use a ":*" suffix to allow any port.
+    The public OAuth resource URL is always allowed: clients are told to call it,
+    so refusing its Host header would reject every authenticated request.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get("LLM_BAWT_MCP_ALLOWED_HOSTS") or "127.0.0.1:*,localhost:*"
+    hosts = [h.strip() for h in raw.split(",") if h.strip()]
+    origins = [f"http://{h}" for h in hosts]
+    resource = urlsplit(env.get("LLM_BAWT_MCP_OAUTH_RESOURCE", "").strip())
+    if resource.scheme in ("http", "https") and resource.netloc:
+        if resource.netloc not in hosts:
+            hosts.append(resource.netloc)
+        origin = f"{resource.scheme}://{resource.netloc}"
+        if origin not in origins:
+            origins.append(origin)
+    return hosts, origins
+
+
+_allowed_hosts, _allowed_origins = transport_allowlist()
 
 
 @asynccontextmanager
