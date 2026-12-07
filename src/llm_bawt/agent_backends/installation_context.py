@@ -75,9 +75,55 @@ def installation_context_block() -> str:
     return block.strip()
 
 
+OWN_HOST = "host.docker.internal"
+
+
+def own_host_alias() -> str:
+    """SSH alias of this installation's own host when Host access verified it, else ""."""
+    try:
+        from sqlmodel import Session, select
+
+        from ..ops.host_access import OpsHostAccess
+        from ..ops.host_key import ssh_alias
+        from ..utils.config import Config
+        from ..utils.db import get_shared_engine
+
+        engine = get_shared_engine(Config())
+        if engine is None:
+            return ""
+        query = (
+            select(OpsHostAccess.id)
+            .where(OpsHostAccess.host == OWN_HOST, OpsHostAccess.status == "verified")
+            .order_by(OpsHostAccess.id)
+            .limit(1)
+        )
+        with Session(engine) as session:
+            host_id = session.exec(query).first()
+    except Exception:  # noqa: BLE001 — a DB outage must not break a turn
+        logger.debug("host access lookup failed", exc_info=True)
+        return ""
+    return ssh_alias({"host_id": host_id}) if host_id is not None else ""
+
+
+def own_host_block() -> str:
+    """Tell agents how to reach the computer they run on, or "" when not verified."""
+    from ..chat_prompt_defaults import OWN_HOST_HINT
+
+    alias = own_host_alias()
+    if not alias:
+        return ""
+    from ..prompt_template_text import render_template
+
+    template = _registry_body("agents.own_host_hint", OWN_HOST_HINT)
+    try:
+        return render_template(template, {"alias": alias}).strip()
+    except Exception:  # noqa: BLE001
+        return render_template(OWN_HOST_HINT, {"alias": alias}).strip()
+
+
 def with_installation_context(system_prompt: str) -> str:
-    """Append the installation block after the rendered prompt."""
-    block = installation_context_block()
+    """Append the installation and own-host blocks after the rendered prompt."""
+    block = "\n\n".join(b for b in (installation_context_block(), own_host_block()) if b)
     if not block:
         return system_prompt
     sp = (system_prompt or "").rstrip()

@@ -37,6 +37,8 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("BAWTHUB_INSPECTION_KEY_EXPORT_FILE", raising=False)
     # Product defaults unless a test installs registry overrides.
     monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: _FakeResolver())
+    # No verified own host unless a test says so (no DB in unit tests).
+    monkeypatch.setattr("llm_bawt.agent_backends.installation_context.own_host_alias", lambda: "")
 
 
 @pytest.mark.parametrize(
@@ -168,6 +170,51 @@ def test_installation_prompts_are_registered():
     assert template.required_vars == ("origin",)
     assert "{origin}" in template.loader()
     assert "inspect_bawthub_tasks" in DEFAULT_PROMPT_DEFINITIONS["agents.inspection_hint"].loader()
+
+
+def test_verified_own_host_tells_agents_to_ssh_there(monkeypatch):
+    monkeypatch.setattr("llm_bawt.agent_backends.installation_context.own_host_alias", lambda: "bawthub-host-1")
+    out = with_installation_context("Bot.")
+    assert "## This installation" not in out  # no origin set; host block stands alone
+    assert "## Your host" in out
+    assert "`ssh bawthub-host-1 docker ps`" in out
+    monkeypatch.setenv("LLM_BAWT_PUBLIC_ORIGIN", ORIGIN)
+    both = with_installation_context("Bot.")
+    assert both.index("## This installation") < both.index("## Your host")
+
+
+def test_own_host_alias_reads_the_verified_installer_record(tmp_path, monkeypatch):
+    from sqlmodel import Session, SQLModel, create_engine, select
+
+    from llm_bawt.agent_backends import installation_context as ic
+    from llm_bawt.ops.host_access import OpsHostAccess
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'h.db'}")
+    SQLModel.metadata.create_all(engine, tables=[OpsHostAccess.__table__])
+    monkeypatch.undo()  # drop the autouse own_host_alias stub
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _cfg: engine)
+    assert ic.own_host_alias() == ""
+    with Session(engine) as s:
+        s.add(OpsHostAccess(label="Other", host="10.0.0.9", port=22, login_user="u", status="verified"))
+        s.add(OpsHostAccess(label="This computer", host="host.docker.internal", port=22, login_user="u",
+                            status="unverified"))
+        s.commit()
+    assert ic.own_host_alias() == ""
+    with Session(engine) as s:
+        row = s.exec(select(OpsHostAccess).where(OpsHostAccess.label == "This computer")).one()
+        row.status = "verified"
+        s.add(row)
+        s.commit()
+        expected = f"bawthub-host-{row.id}"
+    assert ic.own_host_alias() == expected
+
+
+def test_own_host_hint_is_registered():
+    from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+
+    hint = DEFAULT_PROMPT_DEFINITIONS["agents.own_host_hint"]
+    assert hint.required_vars == ("alias",)
+    assert "{alias}" in hint.loader()
 
 
 def _codex_dispatch(monkeypatch, config):

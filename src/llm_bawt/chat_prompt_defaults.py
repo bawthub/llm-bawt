@@ -134,6 +134,16 @@ INSTALLATION_CONTEXT_TEMPLATE = (
     "If it asks you to sign in, you have no login there; never ask anyone for a password."
 )
 
+# Added to agent prompts when the installer verified SSH from the bots to the
+# machine BawtHub runs on (Settings > Host access, TASK-2895).
+OWN_HOST_HINT = (
+    "## Your host\n"
+    "You have full control of the computer this BawtHub runs on: `ssh {alias}` logs in "
+    "as the user that runs Docker. Your own shell is inside a container without Docker, "
+    "so run host and container commands there, for example `ssh {alias} docker ps` "
+    "or `ssh {alias} docker logs --tail 50 <container>`."
+)
+
 # Added under the installation block only when owner-authorized inspection is
 # configured on this deployment (TASK-2523).
 INSPECTION_HINT = (

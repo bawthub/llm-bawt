@@ -27,6 +27,7 @@ from .chat_prompt_defaults import (
     RUNTIME_CONTEXT_TEMPLATE,
     INSTALLATION_CONTEXT_TEMPLATE,
     INSPECTION_HINT,
+    OWN_HOST_HINT,
     SCOPED_COMMIT_PROMPT,
     TASK_COPY_POLICY,
     SESSION_SEED_ACK,
@@ -461,6 +462,20 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "Appended app-side to every composed agent prompt when the "
                 "deployment's public UI origin is a valid http(s) origin. "
                 "Requires {origin}. TASK-2523."
+            ),
+        },
+    ),
+    "agents.own_host_hint": PromptDefinition(
+        key="agents.own_host_hint",
+        title="Agent Own-Host Hint",
+        category="agent_execution",
+        required_vars=("alias",),
+        loader=lambda: OWN_HOST_HINT,
+        metadata={
+            "notes": (
+                "Appended to composed agent prompts when the installer's own host "
+                "(host.docker.internal) is verified in Host access. Requires {alias}, "
+                "the managed SSH alias. TASK-2895."
             ),
         },
     ),
