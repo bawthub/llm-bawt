@@ -203,6 +203,20 @@ async def ops_run(
 # ops_job_status
 # ---------------------------------------------------------------------------
 
+#: Shortest job-id prefix ops_job_status resolves (TASK-2910).
+JOB_PREFIX_MIN = 6
+
+
+def _resolve_job_id(ops, job_id: str) -> str:
+    """The full id for ``job_id``, or a unique prefix of it; else unchanged."""
+    if ops.store.get_job(job_id) is not None or len(job_id) < JOB_PREFIX_MIN:
+        return job_id
+    matches = ops.store.job_ids_with_prefix(job_id)
+    if len(matches) > 1:
+        raise LookupError(f"job id prefix {job_id!r} matches more than one job; give more characters")
+    return matches[0] if matches else job_id
+
+
 @mcp.tool(name="ops_job_status")
 async def ops_job_status(
     job_id: str,
@@ -212,7 +226,8 @@ async def ops_job_status(
     progress, so ``observed_at`` vs ``last_reconcile_at`` shows how fresh it is.
 
     Args:
-        job_id: Job id from a prior ``ops_run`` call.
+        job_id: Job id from a prior ``ops_run`` call, or a unique prefix of
+            at least 6 characters (the short id bots quote).
         output_tail_bytes: When non-null, include the last N bytes of the
             job's combined stdout/stderr in the response. Default: omit.
 
@@ -221,9 +236,11 @@ async def ops_job_status(
         ``terminal`` flag, ``started_at`` / ``finished_at``, and
         ``output_tail`` when requested.
     """
+    job_id = (job_id or "").strip()
     if not job_id:
         raise ValueError("job_id is required")
     ops = await asyncio.to_thread(_get_ops_service)
+    job_id = await asyncio.to_thread(_resolve_job_id, ops, job_id)
     result = await asyncio.to_thread(
         ops.get_job_status,
         job_id,

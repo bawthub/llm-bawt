@@ -68,3 +68,17 @@ def test_the_reconciler_still_advances_the_job(queued):
     service.reconcile_active_jobs()
     assert store.get_job(job_id).state != JOB_QUEUED
     assert len(executor.dispatch_calls) == 1
+
+
+def test_mcp_job_status_resolves_a_unique_short_id(queued, monkeypatch):
+    """TASK-2910: bots quote 8-char job ids; a unique 6+ char prefix resolves."""
+    store, service, executor, job_id = queued
+    monkeypatch.setattr(ops_tools, "_get_ops_service", lambda: service)
+    monkeypatch.setattr(ops_tools, "_caller_provenance", lambda: {})
+    monkeypatch.setattr(ops_tools, "_caller_instruction", lambda *_: None)
+    tool = getattr(ops_tools.ops_job_status, "fn", ops_tools.ops_job_status)
+
+    assert asyncio.run(tool(job_id[:8]))["id"] == job_id
+    with pytest.raises(LookupError):
+        asyncio.run(tool(job_id[:5]))  # too short to resolve
+    _unchanged(store, executor, job_id)

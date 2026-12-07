@@ -180,6 +180,76 @@ def _may_switch_models(bot_slug: str) -> bool:
         return grants.holds_capability(conn, bot_slug, capability)
 
 
+#: Profile fields a read returns besides tags (TASK-2910). system_prompt is
+#: reported by length only; the rest are short.
+_READ_FIELDS = ("name", "description", "default_model", ENDPOINT, HARNESS, BACKEND,
+                "house", "house_pinned", "prompt_override_id", "uses_tools", "uses_search")
+
+
+def _tag_catalog() -> dict[str, dict[str, Any]]:
+    """Every tag the install defines: kind, description and capabilities."""
+    from sqlalchemy import text
+
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    with get_shared_engine(Config()).connect() as conn:
+        rows = conn.execute(text(
+            "SELECT slug, kind, description, capabilities FROM bot_tag_catalog ORDER BY kind, slug"
+        )).all()
+    return {slug: {k: v for k, v in (("kind", kind), ("description", description or None),
+                                      ("capabilities", list(caps or []) or None)) if v is not None}
+            for slug, kind, description, caps in rows}
+
+
+def _endpoint_option(row: dict[str, Any]) -> dict[str, Any]:
+    option = {"id": row.get("id"), "model": row.get("model_key"),
+              "access": row.get("access_path_key")}
+    eligibility = row.get("eligibility") or {}
+    if eligibility.get("eligible") is False:
+        option["unusable"] = str(eligibility.get("reason") or "route not usable")
+    return option
+
+
+async def _read(slug: str) -> str:
+    """bots_profile_patch without ``changes``: what a patch needs to know."""
+    try:
+        access = await _resolve_access()
+    except BotAccessError as error:
+        return _error(error.code, "bot policy unavailable")
+    if slug not in access.partitions or slug in access.private_bots:
+        return _denied()
+    try:
+        read = await _app("GET", slug)
+    except Exception:
+        logger.exception("bots_profile_patch: profile read failed for %s", slug)
+        return _error("unavailable", "could not read the profile")
+    if read.status_code == 404:
+        return _denied()
+    if read.status_code >= 400:
+        return _error("unavailable", f"profile read failed ({read.status_code})")
+    profile = read.json()
+    if BehaviorTag.PRIVATE in (profile.get(TAGS) or []):
+        return _denied()
+    result: dict[str, Any] = {
+        "profile": {**{field: profile.get(field) for field in _READ_FIELDS},
+                    TAGS: sorted(profile.get(TAGS) or []),
+                    "system_prompt_chars": len(profile.get("system_prompt") or "")},
+    }
+    try:
+        endpoints = await _picker_endpoints(profile.get(BACKEND))
+        result["endpoints"] = [_endpoint_option(row) for row in endpoints]
+    except Exception:
+        logger.exception("bots_profile_patch: model catalog read failed")
+        result["endpoints_error"] = "could not read the model catalog"
+    try:
+        result["tag_catalog"] = await asyncio.to_thread(_tag_catalog)
+    except Exception:
+        logger.exception("bots_profile_patch: tag catalog read failed")
+        result["tag_catalog_error"] = "could not read the tag catalog"
+    return _dump(result)
+
+
 async def _picker_endpoints(agent_backend: str | None) -> list[dict[str, Any]]:
     """The endpoints the UI model picker lists for a bot on ``agent_backend``."""
     import httpx
@@ -290,15 +360,18 @@ def _validate(changes: Any, reason: Any, expected: Any) -> str | None:
 @mcp.tool(name="bots_profile_patch")
 async def bots_profile_patch(
     bot_id: str,
-    changes: dict[str, Any],
-    reason: str,
+    changes: dict[str, Any] | None = None,
+    reason: str | None = None,
     expected: dict[str, Any] | None = None,
 ) -> str:
     """Edit another bot's profile fields or tags as a compare-and-set.
 
     Args:
         bot_id: The bot to edit. Private bots are refused.
-        changes: Field -> new value. ``tags`` is a full-set replace; the
+        changes: Omit to read instead: the profile, the endpoints its runtime
+            can switch to (id, model, access; ``unusable`` with a reason) and
+            the tag catalog with descriptions (TASK-2910).
+            Field -> new value. ``tags`` is a full-set replace; the
             private tag and protected roles can't be added or removed.
             ``endpoint_id`` (with optional ``default_model`` it must serve)
             switches the model; it needs the model-switch capability.
@@ -314,6 +387,9 @@ async def bots_profile_patch(
         turn = current_task_turn_context()
     except TaskTurnContextError:
         return _error("unauthorized", "a trusted turn capability is required")
+    if changes is None and expected is None:
+        slug = bot_id.strip().lower() if isinstance(bot_id, str) else ""
+        return await _read(slug)
     invalid = _validate(changes, reason, expected)
     if invalid is not None:
         return invalid

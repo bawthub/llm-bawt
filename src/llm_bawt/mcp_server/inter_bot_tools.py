@@ -952,6 +952,7 @@ def _route_facts(profiles: list, caller: str | None, turn_id: str | None
         quota = (quota_state(get_cached(adapter.provider), endpoint.model.key)
                  if adapter is not None else Quota(QUOTA_UNKNOWN))
         facts[row.slug] = {
+            "endpoint_id": endpoint.id if endpoint else None,
             "model": endpoint.ref if endpoint else None,
             "provider": endpoint.model.vendor if endpoint else None,
             "quota": quota.state,
@@ -961,6 +962,41 @@ def _route_facts(profiles: list, caller: str | None, turn_id: str | None
         ref = _turn_model(turn_id, caller)
         caller_endpoint = catalog.endpoint_by_ref(ref) if catalog is not None and ref else None
     return facts, caller_endpoint.model.vendor if caller_endpoint else None
+
+
+#: How much of a failed turn's error text a discovery row carries.
+_LAST_ERROR_CHARS = 160
+
+
+def _last_errors(slugs: list[str]) -> dict[str, dict]:
+    """Each bot's last finished turn, when it failed (TASK-2910).
+
+    A bot whose latest ended turn errored is likely still broken (an exhausted
+    subscription, a dead credential), so discovery shows the code, a short
+    text and when. A later successful turn clears it. Unreadable: empty.
+    """
+    from sqlalchemy import text
+
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    try:
+        with get_shared_engine(Config()).connect() as conn:
+            rows = conn.execute(text(
+                "SELECT p.slug, t.error_code, t.error_text, t.ended_at"
+                " FROM unnest(CAST(:slugs AS text[])) AS p(slug)"
+                " JOIN LATERAL (SELECT status, error_code, error_text, ended_at FROM turn_logs"
+                "  WHERE bot_id = p.slug AND ended_at IS NOT NULL"
+                "  ORDER BY created_at DESC LIMIT 1) t ON t.status = 'error'"
+            ), {"slugs": slugs}).all()
+    except Exception:
+        logger.warning("bot discovery: last turn errors unavailable", exc_info=True)
+        return {}
+    return {slug: {k: v for k, v in (
+        ("code", code),
+        ("error", (error or "")[:_LAST_ERROR_CHARS] or None),
+        ("at", ended.isoformat() if ended else None)) if v is not None}
+        for slug, code, error, ended in rows}
 
 
 def _task_ref(turn: Any) -> str | None:
@@ -974,6 +1010,9 @@ def _compact_bot(entry: dict) -> dict:
                            "capabilities": entry["capabilities"]}
     if entry.get("model"):
         row["model"] = entry["model"]
+        row["endpoint_id"] = entry.get("endpoint_id")
+    if entry.get("last_error"):
+        row["last_error"] = entry["last_error"]
     if entry.get("provider"):
         row["provider"] = entry["provider"]
     if entry.get("quota") not in (None, "unknown"):
@@ -1110,6 +1149,8 @@ async def list_available_bots(
     facts, caller_provider = await asyncio.to_thread(_route_facts, routed, caller, turn_id)
     states = await asyncio.to_thread(_live_states, profiles) if include_state and profiles else {}
     steerable = await asyncio.to_thread(_steerable, profiles) if include_state and profiles else {}
+    errors = (await asyncio.to_thread(_last_errors, [row.slug for row in profiles])
+              if include_state and profiles else {})
     await _add_task_titles(states)
     listed = []
     for row in profiles:
@@ -1131,5 +1172,7 @@ async def list_available_bots(
         if include_state:
             entry["state"] = {**states[row.slug], "location": locations[row.slug],
                               "steerable": steerable.get(row.slug)}
+            if errors.get(row.slug):
+                entry["last_error"] = errors[row.slug]
         listed.append(entry if detail == "full" else _compact_bot(entry))
     return listed

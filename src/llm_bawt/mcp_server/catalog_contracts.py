@@ -90,8 +90,8 @@ TOOL_SUMMARIES: dict[str, str] = {
     "projects_update": "Patch provided project fields by project ID (cuid); omitted fields remain unchanged.",
     "projects_delete": "Permanently delete a project; its tasks remain but become unassigned.",
     "activity_get": "Read task/project change history; next_cursor pages, limit ≤100.",
-    "bots_list_available": "List inter-bot message targets with tags and live state (busy/idle turn, queue, gate, approvals, session); tag filters. Private and inactive bots are hidden.",
-    "bots_profile_patch": "Edit a bot's profile/tags (full set)/model/backend/house with a reason; compare-and-set, 409 writes nothing. Private bots and own tags refused. Returns diff + rollback.",
+    "bots_list_available": "List inter-bot message targets with tags, model/endpoint_id and live state (busy/idle turn, queue, gate, approvals, session, last_error when its last turn failed); tag filters. Private and inactive bots are hidden.",
+    "bots_profile_patch": "Edit a bot's profile/tags (full set)/model/backend/house with a reason; compare-and-set, 409 writes nothing. Private bots and own tags refused. Returns diff + rollback. Omit changes to read profile, switchable endpoints and tag catalog.",
     "bots_grant_set": "Grant or revoke a grant tag (approve_ops) on another bot with a reason; grant managers only. Own and private bots refused. Audited, idempotent.",
     "ops_approvals_list": "approve_ops holders: other bots' pending ops approvals you may decide; sensitive args masked.",
     "ops_approvals_get": "approve_ops holders: read one ops approval you may decide by ID, pending or resolved; sensitive args masked.",
@@ -113,7 +113,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "ops_list_operations": "List ops before ops_run; slug= gives its schema; include_disabled grants no run permission.",
     "ops_run": "Run a discovered op with validated args and idempotency_key. Approval/queued is not success; verify ops_job_status and target health. Never bypass a denial.",
     "ops_catalog_edit": "read an op's version and editable fields; propose one batch of exact changes for the user to approve. You never apply; stale needs re-read.",
-    "ops_job_status": "Read-only ops job state and exit code; the reconciler records progress. output_tail_bytes: bounded output.",
+    "ops_job_status": "Read-only ops job state and exit code; the reconciler records progress. job_id: full id or unique 6+ char prefix. output_tail_bytes: bounded output.",
     # TASK-2121: the user required their "finished" definition verbatim in this
     # description; it is the one tool exempt from the 100-token cap.
     "ops_quiesce_ack": (

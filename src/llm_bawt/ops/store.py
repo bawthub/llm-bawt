@@ -616,6 +616,15 @@ class OpsStore:
         with Session(self.engine) as session:
             return session.get(OpsJob, job_id)
 
+    def job_ids_with_prefix(self, prefix, *, limit=2):
+        """Job ids starting with ``prefix`` (the short ids bots quote), newest first."""
+        if self.engine is None:
+            return []
+        with Session(self.engine) as session:
+            return list(session.exec(
+                select(OpsJob.id).where(OpsJob.id.startswith(prefix, autoescape=True))
+                .order_by(OpsJob.submitted_at.desc()).limit(limit)).all())
+
     @staticmethod
     def _job_filters(operation_slug=None, state=None):
         return ([OpsJob.operation_slug == operation_slug] if operation_slug else []) + ([OpsJob.state == state] if state else [])

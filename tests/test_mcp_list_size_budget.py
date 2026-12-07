@@ -22,7 +22,7 @@ FULL_BOT = {
     "description": "Implements requested changes and verifies them end to end.",
     "default_model": "fixture-model", "agent_backend": "claude-code",
     "tags": ["coder"], "capabilities": ["implement"],
-    "model": "fixture-model@fixture-path", "provider": "vendor-a",
+    "endpoint_id": 7, "model": "fixture-model@fixture-path", "provider": "vendor-a",
     "quota": "unknown", "quota_checked_at": None, "same_provider_as_caller": True,
     "state": {
         "turn": {"kind": "executing", "turn_id": "turn-0123456789abcdef",
@@ -46,7 +46,8 @@ FULL_BOT = {
 #: ~90 tokens per bot (JSON punctuation tokenizes densely; 4 chars/token is pessimistic).
 #: Raised from 340 to 370 when the model ref returned to compact rows: callers
 #: and the chat card need which model a bot runs, not just its vendor.
-BOT_ROW_BUDGET = 370
+#: Raised to 390 for endpoint_id (TASK-2910): a model switch names it.
+BOT_ROW_BUDGET = 390
 
 
 def test_a_compact_bot_row_fits_its_budget_and_keeps_the_routing_facts():
@@ -55,11 +56,18 @@ def test_a_compact_bot_row_fits_its_budget_and_keeps_the_routing_facts():
     assert _chars(row) <= BOT_ROW_BUDGET, row
     assert row == {
         "slug": "fixture-coder", "tags": ["coder"], "capabilities": ["implement"],
-        "model": "fixture-model@fixture-path", "provider": "vendor-a",
+        "model": "fixture-model@fixture-path", "endpoint_id": 7, "provider": "vendor-a",
         "turn": {"kind": "executing", "task": "TASK-1234", "started_at": "2026-11-14T04:40:00+00:00"},
         "last_turn": {"ended_at": "2026-11-14T04:30:00+00:00", "task": "TASK-1234"},
         "queued": 2, "pending_approvals": 1, "location": "h1", "prompt_stale": True,
     }
+
+
+def test_a_compact_bot_shows_a_failed_last_turn():
+    error = {"code": "usage_exhausted", "error": "HTTP 429: weekly limit", "at": "2026-11-14T04:30:00+00:00"}
+
+    assert inter_bot_tools._compact_bot({**FULL_BOT, "last_error": error})["last_error"] == error
+    assert "last_error" not in inter_bot_tools._compact_bot(FULL_BOT)
 
 
 def test_a_compact_bot_keeps_gate_and_unreadable_state():

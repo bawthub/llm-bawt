@@ -33,7 +33,7 @@ def _rows() -> list[dict]:
              "tags": tags, "catalog": _CATALOG} for slug, tags in sorted(_TAGS.items())]
 
 
-_NO_ROUTE = {"model": None, "provider": None, "quota": "unknown", "quota_checked_at": None}
+_NO_ROUTE = {"endpoint_id": None, "model": None, "provider": None, "quota": "unknown", "quota_checked_at": None}
 
 
 def _profile(slug: str, **overrides: Any) -> SimpleNamespace:
@@ -91,6 +91,7 @@ def policy(monkeypatch):
     monkeypatch.setattr(tools, "_role_capabilities", role_capabilities)
     monkeypatch.setattr(tools, "_profile_rows", profile_rows)
     monkeypatch.setattr(tools, "_live_states", live_states)
+    monkeypatch.setattr(tools, "_last_errors", lambda slugs: {})
 
     def steerable(profiles):
         state["order"].append("steerable")
@@ -400,10 +401,12 @@ def test_route_facts_come_from_the_bound_endpoint_and_cached_usage(routes):
     facts, caller_provider = tools._route_facts(rows, None, None)
 
     # default_model never wins over the endpoint binding.
-    assert facts["fixture-sub"] == {"model": "fixture-a@path-sub", "provider": "vendor-a",
+    assert facts["fixture-sub"] == {"endpoint_id": facts["fixture-sub"]["endpoint_id"],
+                                    "model": "fixture-a@path-sub", "provider": "vendor-a",
                                     "quota": "available",
                                     "quota_checked_at": facts["fixture-sub"]["quota_checked_at"]}
     assert facts["fixture-sub"]["quota_checked_at"] is not None
+    assert facts["fixture-sub"]["endpoint_id"] is not None
     # Same vendor, a path no usage report owns: provider known, quota unknown.
     assert (facts["fixture-api"]["provider"], facts["fixture-api"]["quota"]) == ("vendor-a", "unknown")
     # An owning report with nothing cached yet is unknown, never available.

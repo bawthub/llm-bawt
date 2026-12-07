@@ -668,3 +668,25 @@ def test_the_app_call_forwards_the_signed_turn_so_the_route_records_the_bot(monk
     finally:
         task_association.reset_current_task_turn_capability(binding)
     assert sent["headers"] == {TASK_TURN_CONTEXT_HEADER: "fixture-capability"}
+
+
+def test_omitting_changes_reads_profile_endpoints_and_tag_catalog(rig, monkeypatch):
+    """TASK-2910: one call shows what a model switch or tag edit can pick."""
+    monkeypatch.setattr(tools, "_tag_catalog",
+                        lambda: {"inactive": {"kind": "behavior", "description": "Hidden."}})
+
+    result = json.loads(asyncio.run(tools.bots_profile_patch(bot_id=TARGET)))
+
+    assert result["profile"]["endpoint_id"] == 1 and result["profile"]["tags"] == ["inactive"]
+    assert result["profile"]["system_prompt_chars"] == len("fixture")
+    assert [e["id"] for e in result["endpoints"]] == [1, 2, 3]
+    assert result["endpoints"][2]["unusable"] == "fixture route not connected"
+    assert result["tag_catalog"]["inactive"]["description"] == "Hidden."
+    assert rig.catalog_reads == ["fixture-harness"]
+    assert all(call[0] == "GET" for call in rig.app.calls)
+
+
+def test_a_read_of_a_private_bot_is_refused(rig):
+    result = json.loads(asyncio.run(tools.bots_profile_patch(bot_id=HIDDEN)))
+
+    assert result == {"error": "access_denied", "message": "no such editable bot"}
