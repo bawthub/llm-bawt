@@ -27,6 +27,15 @@ def test_resource_with_port_and_no_duplicates():
     assert origins == ["http://mcp.example.test:8443", "https://mcp.example.test:8443"]
 
 
+def test_explicitly_empty_allowlist_adds_no_loopback_defaults():
+    hosts, origins = transport_allowlist({
+        "LLM_BAWT_MCP_ALLOWED_HOSTS": "",
+        "LLM_BAWT_MCP_OAUTH_RESOURCE": "https://mcp.example.test/mcp",
+    })
+    assert hosts == ["mcp.example.test"]
+    assert origins == ["https://mcp.example.test"]
+
+
 def test_invalid_resource_is_ignored():
     hosts, _ = transport_allowlist({"LLM_BAWT_MCP_OAUTH_RESOURCE": "not a url"})
     assert hosts == ["127.0.0.1:*", "localhost:*"]

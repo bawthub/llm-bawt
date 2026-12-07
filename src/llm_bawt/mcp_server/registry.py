@@ -38,7 +38,8 @@ def transport_allowlist(environ=None) -> tuple[list[str], list[str]]:
     so refusing its Host header would reject every authenticated request.
     """
     env = os.environ if environ is None else environ
-    raw = env.get("LLM_BAWT_MCP_ALLOWED_HOSTS") or "127.0.0.1:*,localhost:*"
+    # Only an unset variable gets the loopback defaults; an empty one allows none.
+    raw = env.get("LLM_BAWT_MCP_ALLOWED_HOSTS", "127.0.0.1:*,localhost:*")
     hosts = [h.strip() for h in raw.split(",") if h.strip()]
     origins = [f"http://{h}" for h in hosts]
     resource = urlsplit(env.get("LLM_BAWT_MCP_OAUTH_RESOURCE", "").strip())
