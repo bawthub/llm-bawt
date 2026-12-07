@@ -188,3 +188,23 @@ def test_voice_service_marks_its_cloning_topic(monkeypatch):
     assert state_changed_event(["voice_cloning"]) == {
         "_type": "state_changed", "topics": ["voice_cloning"],
     }
+
+
+def test_bawthub_marks_release_updates_and_the_bell(monkeypatch):
+    """TASK-2532: BawtHub's scheduled release check reaches connected clients."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from llm_bawt.service.routes import release_state
+
+    marked: list[tuple] = []
+    service = SimpleNamespace()
+    monkeypatch.setattr(release_state, "get_service", lambda: service)
+    monkeypatch.setattr(release_state, "mark", lambda svc, *topics: marked.append((svc, topics)))
+    app = FastAPI()
+    app.include_router(release_state.router)
+    assert TestClient(app).post("/v1/state/release-updates").status_code == 204
+    assert marked == [(service, ("release_updates", "notifications"))]
+    assert state_changed_event(["release_updates"]) == {
+        "_type": "state_changed", "topics": ["release_updates"],
+    }
