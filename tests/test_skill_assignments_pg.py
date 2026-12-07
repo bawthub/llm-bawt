@@ -458,3 +458,20 @@ def test_routes_report_a_missing_database_as_503(monkeypatch):
     app = FastAPI()
     app.include_router(skill_routes.router)
     assert TestClient(app).get("/v1/skills/bots").status_code == 503
+
+
+def test_tenant_seed_injects_starter_skills_once(rig):  # noqa: F811
+    """TASK-2898: a fresh install gets the starter injects; any row means the
+    operator has chosen, so a re-seed leaves the table alone."""
+    from llm_bawt.seeding.engine import STARTER_SKILL_INJECTS, TenantSeeder
+
+    seeder = TenantSeeder(config=SimpleNamespace(), engine=rig.engine)
+    assert seeder._seed_skill_assignments() == {"created": len(STARTER_SKILL_INJECTS)}
+    rows = lambda: sorted(rig.engine.connect().execute(text(  # noqa: E731
+        "SELECT scope_type, scope_id, skill_ref, mode FROM skill_assignments")).all())
+    assert rows() == sorted((*row, "inject") for row in STARTER_SKILL_INJECTS)
+
+    with rig.engine.begin() as conn:
+        conn.execute(text("DELETE FROM skill_assignments WHERE skill_ref <> 'bawthub'"))
+    assert seeder._seed_skill_assignments() == {"created": 0}
+    assert rows() == [("global", "*", "bawthub", "inject")]

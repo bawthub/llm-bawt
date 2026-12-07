@@ -8,6 +8,7 @@ tenant needs before any bot can exist:
 - the ``bot_profiles`` table itself (via :class:`BotProfileStore`);
 - built-in prompt-registry defaults.
 - disabled ops starter specifications and starter approval policies.
+- starter skill injection by role tag, into an empty assignment table only.
 
 It deliberately seeds **no bots and no model rows**: a bot without a provider
 credential is broken on arrival. The setup wizard connects a provider first,
@@ -38,6 +39,20 @@ from sqlalchemy import Engine, text
 from .data import EndpointSeed, ModelSeed
 
 logger = logging.getLogger(__name__)
+
+
+#: (scope_type, scope_id, skill) injected on a fresh install, by role tag.
+STARTER_SKILL_INJECTS: tuple[tuple[str, str, str], ...] = (
+    ("global", "*", "agent-system"),
+    ("global", "*", "bawthub"),
+    ("tag", "coder", "git-commits"),
+    ("tag", "coder", "llm-bawt"),
+    ("tag", "reviewer", "peer-review"),
+    ("tag", "reviewer", "peer-review-reviewer"),
+    ("tag", "reviewer", "llm-bawt"),
+    ("tag", "coordinator", "llm-bawt"),
+    ("tag", "arbiter", "bawthub-ops"),
+)
 
 
 class TenantSeeder:
@@ -80,6 +95,7 @@ class TenantSeeder:
         report["prompts"] = self._seed_prompt_defaults()
         report["ops_operations"] = self._seed_ops_catalog()
         report["approval_policies"] = self._seed_approval_policies()
+        report["skill_assignments"] = self._seed_skill_assignments()
         logger.info("Tenant seed complete: %s", report)
         return report
 
@@ -233,6 +249,25 @@ class TenantSeeder:
             raise RuntimeError("Tool approval policy DB unavailable")
         seeded = store.seed_defaults()
         return {"created": seeded, "total": len(store.list_all())}
+
+    def _seed_skill_assignments(self) -> dict[str, Any]:
+        """Starter skill injection (TASK-2898), only into an empty table.
+
+        Without rows no bot gets an injected skill, so a fresh install's
+        coordinator and coders start blind to the task and git workflows. Any
+        existing row means the operator has chosen, so nothing is touched.
+        """
+        from ..skills.resolver import Assignment
+        from ..skills.store import SkillAssignmentStore
+
+        store = SkillAssignmentStore(self.engine)
+        with store.write() as conn:
+            if conn.execute(text("SELECT EXISTS (SELECT 1 FROM skill_assignments)")).scalar():
+                return {"created": 0}
+            for scope_type, scope_id, ref in STARTER_SKILL_INJECTS:
+                store.upsert(conn, Assignment(scope_type, scope_id, ref, "inject",
+                                              updated_by="seed"))
+        return {"created": len(STARTER_SKILL_INJECTS)}
 
     def _resolve_endpoint_id(self, conn, model_key: str, access_path_key: str) -> int:
         endpoint_id = conn.execute(
