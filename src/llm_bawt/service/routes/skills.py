@@ -56,6 +56,41 @@ async def list_harnesses():
     return {"data": skill_service().harnesses()}
 
 
+@router.get("/v1/skills/bundles", tags=["Skills"])
+async def skill_bundles():
+    """The product skills packaged in this install's images (TASK-2532).
+
+    ``app`` is this image's bundle; ``bridges`` are what each agent bridge
+    reported for its own image, with the same running/unknown status Campus
+    shows. ``bridges`` is empty when Redis can't be read.
+    """
+    from agent_bridge.versions import skills_bundle
+
+    return {"app": await asyncio.to_thread(skills_bundle), "bridges": await _bridge_bundles()}
+
+
+async def _bridge_bundles() -> list[dict]:
+    import logging
+
+    import redis.asyncio as aioredis
+
+    from ...harness_versions import read_all
+
+    client = None
+    try:
+        client = aioredis.from_url(get_service().config.REDIS_URL, decode_responses=True,
+                                   socket_timeout=2.0, socket_connect_timeout=2.0)
+        rows = list((await read_all(client)).values())
+    except Exception:
+        logging.getLogger(__name__).warning("skills: bridge bundles unavailable", exc_info=True)
+        return []
+    finally:
+        if client is not None:
+            await client.aclose()
+    return [{"slot": r["slot"], "backend": r["backend"], "status": r["status"],
+             "bundle": (r.get("versions") or {}).get("skills_bundle")} for r in rows]
+
+
 @router.get("/v1/skills/catalog/{ref}/tree", tags=["Skills"])
 async def skill_tree(ref: str):
     """A skill's files and where its bytes come from."""
