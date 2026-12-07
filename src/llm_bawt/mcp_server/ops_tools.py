@@ -262,7 +262,9 @@ async def ops_job_status(
 async def ops_job_cancel(job_id: str, reason: str | None = None) -> dict:
     """Cancel your own test-run job (TASK-2905): a queued one ends at once; a
     running one stops, its containers and test capacity are freed, and its
-    receipt arrives as usual. Only the bot that submitted it may cancel."""
+    receipt arrives as usual. Only the bot that submitted it may cancel.
+    ``job_id`` may be a unique prefix of at least 6 characters."""
+    job_id = (job_id or "").strip()
     if not job_id:
         raise ValueError("job_id is required")
     bot_id = _caller_provenance().get("caller_bot_id")
@@ -270,6 +272,7 @@ async def ops_job_cancel(job_id: str, reason: str | None = None) -> dict:
         raise PermissionError("ops_job_cancel needs a signed bot turn")
     note = (reason or "").strip()[:200] or None
     ops = await asyncio.to_thread(_get_ops_service)
+    job_id = await asyncio.to_thread(_resolve_job_id, ops, job_id)
     outcome, job = await asyncio.to_thread(ops.cancel_test_run, job_id, bot_id=bot_id, reason=note)
     if outcome == "missing":
         raise LookupError(f"no job with id {job_id!r}")
