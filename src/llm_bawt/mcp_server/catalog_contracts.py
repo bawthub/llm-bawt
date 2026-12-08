@@ -110,6 +110,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "self_model": "View or persistently switch bot_id's model endpoint; applies next turn, not this one. continue_prompt queues one when_idle follow-up turn on the new model.",
     "usage_utility_rollup": "Utility-model calls and tokens per UTC day and caller (recall, title, ...). Aggregates only.",
     "host_access_list": "List up to 25 registered SSH hosts and recorded login outcomes for this installation. Trusted turn required. No probe; verification is historical, not live reachability or permission. Unmanaged SSH is not listed.",
+    "secret_request": "Ask the user for a password/API key via a form in their chat; the value goes to the encrypted store, never to you or the chat. End your turn and wait for their saved message, then read it in a command: X=$(bawt-secret NAME). Never print it or ask for it in chat. expires preselects the form's expiry.",
     "ops_list_operations": "List ops before ops_run; slug= gives its schema; include_disabled grants no run permission.",
     "ops_run": "Run a discovered op with validated args and idempotency_key. Approval/queued is not success; verify ops_job_status and target health. Never bypass a denial.",
     "ops_catalog_edit": "read an op's version and editable fields; propose one batch of exact changes for the user to approve. You never apply; stale needs re-read.",
@@ -156,7 +157,7 @@ REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
     "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
     "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_"),
     "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_"),
-    "ops-media": ("ops_", "host_access_", "monitors_", "media_", "generate_", "web_", "x_", "speech_", "home_audio_", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_"),
+    "ops-media": ("ops_", "host_access_", "secret_","monitors_", "media_", "generate_", "web_", "x_", "speech_", "home_audio_", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_"),
 }
 
 

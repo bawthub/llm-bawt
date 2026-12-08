@@ -3,12 +3,19 @@
 ``GET/PUT /v1/internal/secrets/bawthub-auth/{name}`` where ``name`` is
 ``session-secret`` or ``oidc/<providerId>``. The bearer is checked before
 anything else, so an unauthenticated caller learns nothing about which names
-exist. There is no list route and a PUT never echoes the value.
+exist. A PUT never echoes the value.
+
+TASK-2942: ``bot/<name>`` secrets (the in-chat secret form) may also carry
+an expiry, can be deleted, and are listed by name and dates only through
+``GET /v1/internal/bot-secrets``. Bot scripts read one value through
+``GET /v1/bot-secrets/{name}``, which the bridge ``vault`` gate opens instead
+of the service token.
 """
 
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -16,12 +23,16 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from llm_bawt.bawthub_auth.secret_store import (
+    BOT_PREFIX,
     MAX_VALUE_CHARS,
     BawtHubAuthSecretStore,
+    BotSecretInfo,
     SecretUnreadable,
+    is_bot_secret,
     is_create_only,
     valid_secret_name,
 )
+from llm_bawt.service import bridge_gate
 from llm_bawt.service.dependencies import get_service
 from llm_bawt.utils.db import get_shared_engine
 
@@ -29,6 +40,8 @@ from .service_auth import NO_STORE, require_service_token
 
 logger = logging.getLogger(__name__)
 PREFIX = "/v1/internal/secrets/bawthub-auth"
+# A bot secret lives at most a year; "never" is no expiry at all.
+MAX_EXPIRES_IN_SECONDS = 366 * 24 * 3600
 
 
 def get_secret_store() -> BawtHubAuthSecretStore:
@@ -45,6 +58,8 @@ router = APIRouter(prefix=PREFIX, dependencies=[Depends(require_service_token)],
 class SecretWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     value: str = Field(min_length=1, max_length=MAX_VALUE_CHARS)
+    # TASK-2942: bot secrets only; omitted or null keeps it until deleted.
+    expires_in_seconds: int | None = Field(default=None, ge=60, le=MAX_EXPIRES_IN_SECONDS)
 
 
 def _known(name: str) -> str:
@@ -82,11 +97,74 @@ async def put_secret(name: str, request: Request,
                      store: BawtHubAuthSecretStore = Depends(get_secret_store)):
     name = _known(name)
     body = await _read_write(request)
+    if body.expires_in_seconds is not None and not is_bot_secret(name):
+        raise HTTPException(422, "only bot secrets expire", headers=NO_STORE)
     if is_create_only(name):
         if not await run_in_threadpool(store.create_if_absent, name, body.value):
             raise HTTPException(409, "exists", headers=NO_STORE)
         logger.info("bawthub-auth secret %s created", name)
         return JSONResponse({"name": name, "created": True}, status_code=201, headers=NO_STORE)
-    created = await run_in_threadpool(store.put, name, body.value)
+    expires_at = (datetime.now(UTC) + timedelta(seconds=body.expires_in_seconds)
+                  if body.expires_in_seconds is not None else None)
+    created = await run_in_threadpool(store.put, name, body.value, expires_at)
     logger.info("bawthub-auth secret %s %s", name, "created" if created else "replaced")
-    return JSONResponse({"name": name, "created": created}, headers=NO_STORE)
+    result: dict = {"name": name, "created": created}
+    if is_bot_secret(name):
+        result["expires_at"] = expires_at.isoformat() if expires_at else None
+    return JSONResponse(result, headers=NO_STORE)
+
+
+@router.delete("/{name:path}")
+async def delete_secret(name: str, store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    """Delete a bot secret. Auth secrets can't be deleted through the API."""
+    if not is_bot_secret(name):
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    if not await run_in_threadpool(store.delete, name):
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    logger.info("bawthub-auth secret %s deleted", name)
+    return JSONResponse({"name": name, "deleted": True}, headers=NO_STORE)
+
+
+def secret_info_json(info: BotSecretInfo) -> dict:
+    return {
+        "name": info.name,
+        "created_at": info.created_at.isoformat(),
+        "updated_at": info.updated_at.isoformat(),
+        "expires_at": info.expires_at.isoformat() if info.expires_at else None,
+    }
+
+
+# TASK-2942: names and dates of the bot secrets, for BawtHub's Settings and
+# the in-chat form. Values never leave through this route.
+list_router = APIRouter(dependencies=[Depends(require_service_token)], tags=["Internal"])
+
+
+@list_router.get("/v1/internal/bot-secrets")
+async def list_bot_secrets(store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    infos = await run_in_threadpool(store.list_bot)
+    return JSONResponse({"secrets": [secret_info_json(info) for info in infos]}, headers=NO_STORE)
+
+
+# TASK-2942: a bot script reads one bot secret by its short name. The bridge
+# ``vault`` gate (always enforced, the same one ``bw-secret`` uses) opens it;
+# the value goes to the script's stdout, never into a tool result.
+def _vault_gate(request: Request) -> None:
+    bridge_gate.check(request, bridge_gate.VAULT)
+
+
+read_router = APIRouter(dependencies=[Depends(_vault_gate)], tags=["Internal"])
+
+
+@read_router.get("/v1/bot-secrets/{short_name}")
+async def read_bot_secret(short_name: str, store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    name = BOT_PREFIX + short_name
+    if not is_bot_secret(name):
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    try:
+        value = await run_in_threadpool(store.get, name)
+    except SecretUnreadable:
+        logger.error("bot secret %s is stored but can't be decrypted", short_name)
+        raise HTTPException(503, "secret_unreadable", headers=NO_STORE) from None
+    if value is None:
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    return JSONResponse({"name": short_name, "value": value}, headers=NO_STORE)

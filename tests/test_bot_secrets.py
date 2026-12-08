@@ -1,0 +1,245 @@
+"""TASK-2942: bot secrets from the in-chat secret form.
+
+They share the encrypted bawthub-auth table as ``bot/<name>``, may expire,
+are listed by name and dates only, and bot scripts read one value through
+the bridge ``vault`` gate.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import StaticPool
+
+from agent_bridge import bawt_secret, bridge_token
+from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
+from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, is_bot_secret, valid_secret_name
+from llm_bawt.service import bridge_gate
+from llm_bawt.service.providers import crypto
+from llm_bawt.service.routes import bawthub_auth_secrets as route
+
+TOKEN = "fixture-service-token-0123456789"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+URL = "/v1/internal/secrets/bawthub-auth"
+VAULT_TOKEN = "fixture-vault-token"
+
+
+class Clock:
+    def __init__(self):
+        self.now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def engine():
+    return create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+
+
+@pytest.fixture
+def store(monkeypatch, engine, clock):
+    fernet = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
+    BawtHubAuthSecretStore._guard.reset_for_tests()
+    return BawtHubAuthSecretStore(engine, now=clock)
+
+
+@pytest.fixture
+def client(store, monkeypatch):
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
+
+    def vault_gate(request):
+        if request.headers.get(bridge_gate.HEADER) != VAULT_TOKEN:
+            raise HTTPException(401, "bad bridge token")
+
+    monkeypatch.setattr(bridge_gate, "check", lambda request, gate: vault_gate(request))
+    app = FastAPI()
+    app.include_router(route.router)
+    app.include_router(route.list_router)
+    app.include_router(route.read_router)
+    app.dependency_overrides[route.get_secret_store] = lambda: store
+    return TestClient(app)
+
+
+# --- names -------------------------------------------------------------------
+
+@pytest.mark.parametrize("name,ok", [
+    ("bot/github-token", True), ("bot/a", True), ("bot/x.y_z-1", True),
+    ("bot/", False), ("bot/Upper", False), ("bot/-lead", False), ("bot/a/b", False),
+    ("bot/" + "a" * 64, False),
+])
+def test_bot_names(name, ok):
+    assert is_bot_secret(name) is ok
+    assert valid_secret_name(name) is ok
+
+
+# --- store -------------------------------------------------------------------
+
+def test_expired_secret_is_deleted_on_read_and_list(store, engine, clock):
+    store.put("bot/short", "v1", clock.now + timedelta(minutes=5))
+    store.put("bot/keep", "v2")
+    assert store.get("bot/short") == "v1"
+    assert [i.name for i in store.list_bot()] == ["keep", "short"]
+
+    clock.now += timedelta(minutes=5)
+    assert store.get("bot/short") is None
+    assert [i.name for i in store.list_bot()] == ["keep"]
+    with engine.connect() as conn:
+        names = [r[0] for r in conn.execute(text("SELECT name FROM bawthub_auth_secrets"))]
+    assert names == ["bot/keep"]  # actually deleted, not just hidden
+
+
+def test_put_replaces_value_and_expiry(store, clock):
+    store.put("bot/t", "old", clock.now + timedelta(hours=1))
+    assert store.put("bot/t", "new") is False
+    clock.now += timedelta(days=30)
+    assert store.get("bot/t") == "new"
+    assert store.info("bot/t").expires_at is None
+
+
+def test_only_bot_secrets_expire_or_delete(store, clock):
+    with pytest.raises(ValueError):
+        store.put("oidc/x", "v", clock.now + timedelta(hours=1))
+    store.put("oidc/x", "v")
+    with pytest.raises(ValueError):
+        store.delete("oidc/x")
+    assert store.get("oidc/x") == "v"
+
+
+def test_existing_table_gains_expiry_column(engine, monkeypatch, clock):
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE bawthub_auth_secrets (name VARCHAR(80) PRIMARY KEY, value_enc TEXT NOT NULL,"
+            " created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)"))
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: Fernet(Fernet.generate_key()))
+    BawtHubAuthSecretStore._guard.reset_for_tests()
+    store = BawtHubAuthSecretStore(engine, now=clock)
+    store.put("bot/t", "v", clock.now + timedelta(hours=1))
+    assert store.info("bot/t").expires_at == clock.now + timedelta(hours=1)
+
+
+# --- service routes ----------------------------------------------------------
+
+def test_put_with_expiry_list_and_delete(client, store):
+    put = client.put(f"{URL}/bot/api-key", headers=AUTH,
+                     json={"value": "fixture-value-123", "expires_in_seconds": 3600})
+    assert put.status_code == 200
+    body = put.json()
+    assert body["created"] is True and body["expires_at"]
+    assert "fixture-value-123" not in put.text
+
+    listed = client.get("/v1/internal/bot-secrets", headers=AUTH)
+    assert listed.status_code == 200
+    [entry] = listed.json()["secrets"]
+    assert entry["name"] == "api-key" and entry["expires_at"]
+    assert "fixture-value-123" not in listed.text
+
+    assert client.delete(f"{URL}/bot/api-key", headers=AUTH).json() == {"name": "bot/api-key", "deleted": True}
+    assert client.delete(f"{URL}/bot/api-key", headers=AUTH).status_code == 404
+    assert client.get("/v1/internal/bot-secrets", headers=AUTH).json() == {"secrets": []}
+
+
+def test_expiry_refused_for_auth_secrets_and_delete_refused(client, store):
+    assert client.put(f"{URL}/oidc/x", headers=AUTH,
+                      json={"value": "v", "expires_in_seconds": 3600}).status_code == 422
+    store.put("oidc/x", "v")
+    assert client.delete(f"{URL}/oidc/x", headers=AUTH).status_code == 404
+    assert store.get("oidc/x") == "v"
+
+
+@pytest.mark.parametrize("seconds", [0, 59, 366 * 24 * 3600 + 1])
+def test_expiry_bounds(client, seconds):
+    response = client.put(f"{URL}/bot/t", headers=AUTH, json={"value": "v", "expires_in_seconds": seconds})
+    assert response.status_code == 422
+
+
+def test_list_and_delete_need_service_token(client, store):
+    store.put("bot/t", "v")
+    assert client.get("/v1/internal/bot-secrets").status_code == 401
+    assert client.delete(f"{URL}/bot/t").status_code == 401
+    assert store.get("bot/t") == "v"
+
+
+# --- bot read route ----------------------------------------------------------
+
+def test_bot_read_needs_vault_token(client, store):
+    store.put("bot/t", "fixture-value")
+    assert client.get("/v1/bot-secrets/t").status_code == 401
+    assert client.get("/v1/bot-secrets/t", headers=AUTH).status_code == 401  # service bearer isn't enough
+    ok = client.get("/v1/bot-secrets/t", headers={bridge_gate.HEADER: VAULT_TOKEN})
+    assert ok.status_code == 200
+    assert ok.json() == {"name": "t", "value": "fixture-value"}
+    assert ok.headers["Cache-Control"] == "no-store"
+
+
+def test_bot_read_only_bot_names(client, store):
+    store.put("oidc/x", "auth-value")
+    headers = {bridge_gate.HEADER: VAULT_TOKEN}
+    for path in ("oidc%2Fx", "x", "..", "Upper"):
+        response = client.get(f"/v1/bot-secrets/{path}", headers=headers)
+        assert response.status_code == 404
+        assert "auth-value" not in response.text
+
+
+def test_bot_read_after_expiry_is_404(client, store, clock):
+    store.put("bot/t", "v", clock.now + timedelta(minutes=1))
+    clock.now += timedelta(minutes=2)
+    assert client.get("/v1/bot-secrets/t", headers={bridge_gate.HEADER: VAULT_TOKEN}).status_code == 404
+
+
+# --- bawt-secret -------------------------------------------------------------
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_bawt_secret_sends_vault_token_and_prints_value(tmp_path, monkeypatch, capsys):
+    token_file = tmp_path / "vault"
+    token_file.write_text(VAULT_TOKEN + "\n")
+    env = {"BRIDGE_VAULT_TOKEN_FILE": str(token_file), "LLM_BAWT_API_URL": "http://app.test:1/"}
+    seen = {}
+
+    def opener(request, timeout):
+        seen["url"] = request.full_url
+        seen["token"] = request.get_header(bridge_token.HEADER.capitalize())
+        return _Response(json.dumps({"name": "t", "value": "fixture-value"}).encode())
+
+    assert bawt_secret.fetch("t", env, opener) == "fixture-value"
+    assert seen == {"url": "http://app.test:1/v1/bot-secrets/t", "token": VAULT_TOKEN}
+
+    monkeypatch.setattr(bawt_secret, "fetch", lambda name: "fixture-value")
+    assert bawt_secret.main(["t"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "fixture-value"  # no trailing newline
+    assert "fixture-value" not in out.err
+
+
+def test_bawt_secret_missing_and_errors(monkeypatch, capsys):
+    def not_found(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 404, "nf", {}, None)
+
+    assert bawt_secret.fetch("t", {}, not_found) is None
+    monkeypatch.setattr(bawt_secret, "fetch", lambda name: None)
+    assert bawt_secret.main(["t"]) == 1
+    assert bawt_secret.main(["Bad Name"]) == 2
+    assert bawt_secret.main([]) == 2
+    assert capsys.readouterr().out == ""

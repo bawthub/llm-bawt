@@ -2,6 +2,8 @@
 
 from .admin_gates import router as admin_gates_router
 from .auth_observations import router as auth_observations_router
+from .bawthub_auth_secrets import list_router as bot_secrets_list_router
+from .bawthub_auth_secrets import read_router as bot_secrets_read_router
 from .bawthub_auth_secrets import router as bawthub_auth_secrets_router
 from .internal_connections import router as internal_connections_router
 from .bot_grants import router as bot_grants_router
@@ -134,6 +136,8 @@ all_routers = [
     ui_navigation_router,
     guidance_router,
     bawthub_auth_secrets_router,
+    bot_secrets_list_router,
+    bot_secrets_read_router,
     internal_connections_router,
     admin_gates_router,
     auth_observations_router,

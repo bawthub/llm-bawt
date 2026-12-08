@@ -126,6 +126,7 @@ llm-service = "llm_bawt.service.server:main"
 llm-mcp-server = "llm_bawt.mcp_server:run_server"
 claude-code-bridge = "claude_code_bridge.__main__:main"
 codex-bridge = "codex_bridge.__main__:main"
+bawt-secret = "agent_bridge.bawt_secret:main"
 
 [project.entry-points."llm_bawt.memory"]
 postgresql = "llm_bawt.memory.postgresql:PostgreSQLMemoryBackend"

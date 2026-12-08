@@ -41,6 +41,7 @@ NON_HISTORY_TOOLS = frozenset({
     "usage_utility_rollup",  # TASK-1538: aggregate counts, no bot or content
     "inspect_bawthub_tasks",  # signed owner/bot turn and current frontend grant; no target argument
     "host_access_list",  # installation inventory; handler requires a signed turn
+    "secret_request",  # TASK-2942: returns a name and dates, never a value; signed turn
 })
 # ops_approvals_* (TASK-1609) read and decide approval cards, not history; the
 # route hides private requesters' and other users' cards itself.

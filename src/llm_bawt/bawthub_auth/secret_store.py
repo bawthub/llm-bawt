@@ -3,6 +3,11 @@
 BawtHub keeps its session-signing secret and OIDC client secrets here, read
 through the service-token-gated ``/v1/internal/secrets/bawthub-auth/*`` API.
 
+TASK-2942: the same table holds the secrets a user gives bots through the
+in-chat secret form, as ``bot/<name>``. Only those may expire: a bot secret
+with ``expires_at`` in the past is deleted the next time anything reads or
+lists it, so it is never returned after its expiry.
+
 Values are encrypted with the provider-credential Fernet envelope
 (``service.providers.crypto``). They live in their own table, not in
 ``runtime_settings``: the generic ``/v1/settings`` routes list and overwrite
@@ -14,11 +19,12 @@ plaintext row written behind the API's back is refused rather than trusted.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, MetaData, String, Table, Text, select, update
+from sqlalchemy import Column, DateTime, MetaData, String, Table, Text, delete, inspect, select, text, update
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from llm_bawt.service.providers import crypto
 from llm_bawt.utils.schema import SchemaBootstrapGuard
@@ -29,6 +35,9 @@ WEB_PUSH_VAPID = "web-push/vapid"
 _OIDC_NAME = re.compile(r"oidc/[a-z0-9][a-z0-9_-]{0,62}")
 # TASK-2458: credentials BawtHub monitors send to the services they probe.
 _MONITOR_NAME = re.compile(r"monitor/[a-z0-9][a-z0-9_-]{0,62}")
+# TASK-2942: secrets the user typed into a bot's in-chat secret form.
+BOT_PREFIX = "bot/"
+_BOT_SHORT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 MAX_VALUE_CHARS = 8192
 # ON CONFLICT DO NOTHING is the create-if-absent fence; both dialects have it.
 _UPSERT_DIALECTS = {"postgresql": postgresql, "sqlite": sqlite}
@@ -40,6 +49,7 @@ _secrets = Table(
     Column("value_enc", Text, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=True),
 )
 
 
@@ -47,32 +57,66 @@ class SecretUnreadable(Exception):
     """A stored value can't be decrypted (wrong key, or not ciphertext)."""
 
 
+@dataclass(frozen=True)
+class BotSecretInfo:
+    """A bot secret's name and dates. Never carries the value."""
+
+    name: str  # short name, without ``bot/``
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime | None
+
+
+def valid_bot_secret_name(short_name: str) -> bool:
+    """A bot secret's short name: lowercase letters, digits, ``_ . -``."""
+    return _BOT_SHORT_NAME.fullmatch(short_name) is not None
+
+
+def is_bot_secret(name: str) -> bool:
+    return name.startswith(BOT_PREFIX) and valid_bot_secret_name(name[len(BOT_PREFIX):])
+
+
 def valid_secret_name(name: str) -> bool:
-    """Only ``session-secret``, ``web-push/vapid``, ``oidc/<providerId>`` and
-    ``monitor/<name>`` exist."""
+    """Only ``session-secret``, ``web-push/vapid``, ``oidc/<providerId>``,
+    ``monitor/<name>`` and ``bot/<name>`` exist."""
     return (name in (SESSION_SECRET, WEB_PUSH_VAPID) or _OIDC_NAME.fullmatch(name) is not None
-            or _MONITOR_NAME.fullmatch(name) is not None)
+            or _MONITOR_NAME.fullmatch(name) is not None or is_bot_secret(name))
 
 
 def is_create_only(name: str) -> bool:
     """``session-secret`` and the VAPID pair are written once (create-if-absent:
-    replacing the VAPID pair would orphan every device subscription); OIDC and
-    monitor credentials upsert, so a rotated token replaces the old one in place."""
+    replacing the VAPID pair would orphan every device subscription); OIDC,
+    monitor and bot credentials upsert, so a rotated token replaces the old one
+    in place."""
     return name in (SESSION_SECRET, WEB_PUSH_VAPID)
 
 
+def _add_expiry_column(conn: Connection) -> None:
+    columns = {column["name"] for column in inspect(conn).get_columns("bawthub_auth_secrets")}
+    if "expires_at" not in columns:
+        kind = "TIMESTAMPTZ" if conn.dialect.name == "postgresql" else "TIMESTAMP"
+        conn.execute(text(f"ALTER TABLE bawthub_auth_secrets ADD COLUMN expires_at {kind} NULL"))
+
+
+def _bootstrap(conn: Connection) -> None:
+    _metadata.create_all(conn)
+    _add_expiry_column(conn)
+
+
 class BawtHubAuthSecretStore:
-    """Get, create-if-absent and upsert; there is deliberately no list."""
+    """Get, create-if-absent, upsert and (bot secrets only) list and delete."""
 
     _guard = SchemaBootstrapGuard()
 
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, now=lambda: datetime.now(UTC)):
         self.engine = engine
-        self._guard.run(engine, "bawthub-auth-secrets-v1", lambda conn: _metadata.create_all(conn))
+        self._now = now
+        self._guard.run(engine, "bawthub-auth-secrets-v2", _bootstrap)
 
     def get(self, name: str) -> str | None:
         _require_name(name)
-        with self.engine.connect() as conn:
+        with self.engine.begin() as conn:
+            self._purge_expired(conn)
             stored = conn.execute(
                 select(_secrets.c.value_enc).where(_secrets.c.name == name)
             ).scalar_one_or_none()
@@ -89,27 +133,82 @@ class BawtHubAuthSecretStore:
         """Store ``value`` unless ``name`` exists. True when this call created it."""
         _require_name(name)
         with self.engine.begin() as conn:
-            return self._insert(conn, name, value)
+            return self._insert(conn, name, value, None)
 
-    def put(self, name: str, value: str) -> bool:
-        """Create or replace ``name``. True when this call created it."""
+    def put(self, name: str, value: str, expires_at: datetime | None = None) -> bool:
+        """Create or replace ``name``. True when this call created it.
+
+        ``expires_at`` applies to bot secrets only and replaces any earlier
+        expiry; ``None`` keeps the secret until it is deleted.
+        """
         _require_name(name)
+        if expires_at is not None and not is_bot_secret(name):
+            raise ValueError("only bot secrets expire")
         with self.engine.begin() as conn:
-            if self._insert(conn, name, value):
+            self._purge_expired(conn)
+            if self._insert(conn, name, value, expires_at):
                 return True
             conn.execute(
                 update(_secrets).where(_secrets.c.name == name)
-                .values(value_enc=_encrypt(value), updated_at=datetime.now(UTC))
+                .values(value_enc=_encrypt(value), updated_at=self._now(), expires_at=expires_at)
             )
             return False
 
-    def _insert(self, conn, name: str, value: str) -> bool:
-        now = datetime.now(UTC)
+    def info(self, name: str) -> BotSecretInfo | None:
+        """A bot secret's dates, or ``None`` when it isn't stored (or has expired)."""
+        if not is_bot_secret(name):
+            raise ValueError("unknown secret name")
+        with self.engine.begin() as conn:
+            self._purge_expired(conn)
+            row = conn.execute(
+                select(_secrets.c.name, _secrets.c.created_at, _secrets.c.updated_at, _secrets.c.expires_at)
+                .where(_secrets.c.name == name)
+            ).one_or_none()
+        return _info(row) if row else None
+
+    def list_bot(self) -> list[BotSecretInfo]:
+        """Every unexpired bot secret, by name. Values are never read."""
+        with self.engine.begin() as conn:
+            self._purge_expired(conn)
+            rows = conn.execute(
+                select(_secrets.c.name, _secrets.c.created_at, _secrets.c.updated_at, _secrets.c.expires_at)
+                .where(_secrets.c.name.like(BOT_PREFIX + "%")).order_by(_secrets.c.name)
+            ).all()
+        return [_info(row) for row in rows if is_bot_secret(row.name)]
+
+    def delete(self, name: str) -> bool:
+        """Delete a bot secret. True when one was deleted."""
+        if not is_bot_secret(name):
+            raise ValueError("only bot secrets can be deleted")
+        with self.engine.begin() as conn:
+            return conn.execute(delete(_secrets).where(_secrets.c.name == name)).rowcount > 0
+
+    def _purge_expired(self, conn: Connection) -> None:
+        conn.execute(delete(_secrets).where(
+            _secrets.c.name.like(BOT_PREFIX + "%"),
+            _secrets.c.expires_at.is_not(None),
+            _secrets.c.expires_at <= self._now(),
+        ))
+
+    def _insert(self, conn, name: str, value: str, expires_at: datetime | None) -> bool:
+        now = self._now()
         dialect = _UPSERT_DIALECTS[conn.dialect.name]
         statement = dialect.insert(_secrets).values(
-            name=name, value_enc=_encrypt(value), created_at=now, updated_at=now,
+            name=name, value_enc=_encrypt(value), created_at=now, updated_at=now, expires_at=expires_at,
         ).on_conflict_do_nothing(index_elements=[_secrets.c.name])
         return conn.execute(statement).rowcount == 1
+
+
+def _info(row) -> BotSecretInfo:
+    return BotSecretInfo(name=row.name[len(BOT_PREFIX):], created_at=_aware(row.created_at),
+                         updated_at=_aware(row.updated_at), expires_at=_aware(row.expires_at))
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    # SQLite returns naive datetimes; every stored time is UTC.
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
 
 
 def _require_name(name: str) -> None:
