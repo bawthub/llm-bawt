@@ -275,13 +275,37 @@ class BackgroundTasksMixin:
             backend = summarizer._backend
             return companion_moments.extract_new_turns(
                 backend.engine, backend._messages_table_name, bot_id,
-                ask=lambda transcript, told_on: companion_moments.ask_model(
-                    client, self.config, bot_id, transcript, told_on),
+                ask=lambda transcript, told_on, known: companion_moments.ask_model(
+                    client, self.config, bot_id, transcript, told_on, known),
                 now=datetime.now(UTC),
+                add_profile=lambda user_id, facts, source_id: self._add_profile_candidates(
+                    bot_id, user_id, facts, source_id),
             )
         except Exception as e:  # noqa: BLE001 - moments never fail the summary job
             log.warning("Companion moment extraction failed for %s: %s", bot_id, e)
             return {"error": str(e)}
+
+    def _add_profile_candidates(self, bot_id: str, user_id: str, facts: list,
+                                source_message_id: str) -> int:
+        """Record a companion's learned user facts for profile curation (TASK-2935).
+
+        They land as candidates, never live, so the 30-minute profile curation
+        decides what joins the profile. A trait learned with a personal (chat)
+        bot stays private to that bot (TASK-2723).
+        """
+        from ..bots import BotManager
+        from ..profiles import EntityType
+        from .dependencies import get_profile_manager
+
+        bot = BotManager(self.config).get_bot(bot_id)
+        owner = bot.slug if bot is not None and bot.bot_type == "chat" else None
+        manager = get_profile_manager(self.config)
+        for fact in facts:
+            manager.add_candidate(
+                EntityType.USER, user_id, fact.category, fact.key, fact.value,
+                confidence=fact.confidence, source="companion", source_message_id=source_message_id,
+                idempotent=True, owner_bot_id=owner)
+        return len(facts)
 
     def _process_media_assets_gc(self, task: Task) -> dict:
         """Garbage-collect orphan ``media_assets`` rows + their blobs (TASK-231).

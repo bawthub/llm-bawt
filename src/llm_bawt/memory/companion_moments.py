@@ -8,6 +8,10 @@ and never write to the user's profile: an episode is not a defining trait.
 Extraction runs on each summarization job run, reading the turns since the
 bot's last pass (TASK-2935; it used to wait for a new summary, which a light
 chat bot rarely produces). Recall into the prompt is companion_recall.
+
+The same model call also names lasting facts about the user (a pet's name,
+their job). Those are not moments: they go to the user's profile as
+candidates, and profile curation decides what becomes live (TASK-2935).
 """
 from __future__ import annotations
 
@@ -37,6 +41,21 @@ FIRST_PASS_LOOKBACK = timedelta(days=7)
 MAX_WINDOWS_PER_RUN = 8
 # A user turn still unread this long after it was said means extraction stopped.
 EXTRACTION_GRACE = timedelta(hours=3)
+# Profile candidates from the same call (TASK-2935).
+PROFILE_CATEGORIES = ("fact", "preference", "interest", "communication")
+PROFILE_KEY = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
+MIN_PROFILE_CONFIDENCE = 0.6
+MAX_PROFILE_PER_WINDOW = 5
+# Moments already held, shown to the model so a told moment isn't kept twice.
+MAX_KNOWN = 20
+
+
+@dataclass(frozen=True)
+class ProfileFact:
+    category: str
+    key: str
+    value: str
+    confidence: float
 
 
 @dataclass(frozen=True)
@@ -97,6 +116,40 @@ def parse_moments(raw: str | None) -> list[Moment]:
         ))
     moments.sort(key=lambda m: -m.significance)
     return moments[:MAX_PER_SUMMARY]
+
+
+def parse_profile(raw: str | None) -> list[ProfileFact]:
+    """Lasting user facts from the same reply. Malformed or unsure ones are dropped."""
+    from .summarization import _extract_json_object
+
+    doc = _extract_json_object(raw or "")
+    items = doc.get("profile") if isinstance(doc, dict) else None
+    if not isinstance(items, list):
+        return []
+    facts: list[ProfileFact] = []
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        category = str(item.get("category") or "").strip().lower()
+        key = str(item.get("key") or "").strip().lower()
+        value = " ".join(str(item.get("value") or "").split())
+        confidence = _clamp(item.get("confidence"), 0.0, 1.0, 0.0)
+        if (category not in PROFILE_CATEGORIES or not PROFILE_KEY.match(key) or not value
+                or confidence < MIN_PROFILE_CONFIDENCE or (key, value.lower()) in seen):
+            continue
+        seen.add((key, value.lower()))
+        facts.append(ProfileFact(category, key, value[:300], confidence))
+    facts.sort(key=lambda f: -f.confidence)
+    return facts[:MAX_PROFILE_PER_WINDOW]
+
+
+def known_lines(conn, bot_id: str) -> str:
+    """The bot's most recent active moments, one per line, for the prompt."""
+    rows = conn.execute(text(
+        f"SELECT what FROM {TABLE} WHERE bot_id=:b AND status='active' "
+        "ORDER BY told_at DESC LIMIT :n"), {"b": bot_id, "n": MAX_KNOWN}).all()
+    return "\n".join(f"- {row[0]}" for row in rows) or "(none yet)"
 
 
 def _key(what: str) -> str:
@@ -247,7 +300,7 @@ def _new_turns(conn, messages_table: str, bot_id: str, after: float) -> list[dic
     the user talking, so they never become the user's moments.
     """
     return [dict(r) for r in conn.execute(text(
-        f"SELECT id, role, content, timestamp FROM {messages_table} "
+        f"SELECT id, role, content, timestamp, author_entity_type, author_entity_id FROM {messages_table} "
         "WHERE bot_id=:b AND timestamp > :after AND role IN ('user', 'assistant') "
         "AND NOT COALESCE(recalled_history, FALSE) "
         "AND NOT (role='user' AND COALESCE(author_entity_type, '')='bot') "
@@ -322,26 +375,38 @@ def _set_cursor(conn, bot_id: str, through: float) -> None:
 
 # --------------------------------------------------------------------------- LLM
 
-def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: date) -> str | None:
+def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: date,
+              known: str = "(none yet)") -> str | None:
     from ..models.message import Message
     from ..prompt_registry import PromptResolver
 
     prompt = PromptResolver(config).render(
-        key=PROMPT_KEY, variables={"today": told_on.isoformat(), "conversation": transcript},
+        key=PROMPT_KEY, variables={"today": told_on.isoformat(), "conversation": transcript,
+                                   "known": known},
         scope_type="bot", scope_id=bot_id)
     try:
         return client.query(
             messages=[Message(role="system", content="You return only valid JSON."),
                       Message(role="user", content=prompt)],
-            max_tokens=800, temperature=0.2, plaintext_output=True, stream=False,
+            max_tokens=1200, temperature=0.2, plaintext_output=True, stream=False,
         )
     except Exception as e:  # noqa: BLE001
         logger.error("Companion moment extraction failed for %s: %s", bot_id, e)
         return None
 
 
+def window_user(window: list[dict[str, Any]]) -> str | None:
+    """The person who said the window's user turns; None when it isn't one person."""
+    authors = {str(t.get("author_entity_id") or "").strip().lower() for t in window
+               if t["role"] == "user" and t.get("author_entity_type") == "user"}
+    authors.discard("")
+    return authors.pop() if len(authors) == 1 else None
+
+
 def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
-                      ask: Callable[[str, date], str | None], *, now: datetime) -> dict[str, Any]:
+                      ask: Callable[[str, date, str], str | None], *, now: datetime,
+                      add_profile: Callable[[str, list[ProfileFact], str], int] | None = None,
+                      ) -> dict[str, Any]:
     """Extract moments from the turns since this bot's last pass (TASK-2935).
 
     Runs on every summarization job run that sees new conversation, so a
@@ -349,8 +414,12 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
     overflow the context and get summarized. A bot's first pass reads back
     FIRST_PASS_LOOKBACK. The cursor advances one window at a time, only after
     the model answered, so a failed call is retried on the next run.
+
+    ``add_profile(user_id, facts, source_message_id)`` records the lasting
+    user facts the same reply named; a window whose user turns aren't one
+    known person records none.
     """
-    stats: dict[str, Any] = {"windows": 0, "moments": 0, "failed": 0}
+    stats: dict[str, Any] = {"windows": 0, "moments": 0, "profile": 0, "failed": 0}
     with engine.connect() as conn:
         ensure_schema(conn)
         conn.commit()
@@ -360,12 +429,23 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
         turns = _new_turns(conn, messages_table, bot_id, float(cursor))
     for window in _chunks(turns)[:MAX_WINDOWS_PER_RUN]:
         told_at = datetime.fromtimestamp(float(window[-1]["timestamp"]), tz=UTC)
-        raw = ask("\n".join(_line(t) for t in window), told_at.date())
+        with engine.connect() as conn:
+            known = known_lines(conn, bot_id)
+        raw = ask("\n".join(_line(t) for t in window), told_at.date(), known)
         if raw is None:
             stats["failed"] += 1
             break
         moments = parse_moments(raw)
         stats["windows"] += 1
+        facts = parse_profile(raw)
+        user_id = window_user(window)
+        if facts and user_id and add_profile is not None:
+            # A failed profile write is logged and skipped; it never holds
+            # the moment cursor back.
+            try:
+                stats["profile"] += add_profile(user_id, facts, str(window[-1]["id"]))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Companion profile candidates failed for %s: %s", bot_id, e)
         with engine.connect() as conn:
             if moments:
                 stats["moments"] += store(conn, bot_id, moments, told_at=told_at.replace(tzinfo=None),

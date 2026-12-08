@@ -233,14 +233,24 @@ COMPANION_MOMENTS_EXTRACT = (
     '"kind": "life_event|loss|milestone|struggle|joy|disclosure|open_thread", '
     '"when_happened": "YYYY-MM-DD or null", "significance": 1-10, '
     '"valence": -1.0 to 1.0, "arousal": 0.0 to 1.0, "sensitivity": "normal|tender", '
-    '"follow_up_after": "YYYY-MM-DD or null"}}]}}\n\n'
+    '"follow_up_after": "YYYY-MM-DD or null"}}], '
+    '"profile": [{{"category": "fact|preference|interest|communication", '
+    '"key": "short_snake_case", "value": "one short statement about the user", '
+    '"confidence": 0.0 to 1.0}}]}}\n\n'
     "Rules:\n"
     "- Be strictly faithful to the conversation. Invent nothing.\n"
     "- significance: 10 = a parent's death or a birth, 1 = what they had for lunch. "
     "Only include moments of 6 or higher.\n"
     "- Mark grief, illness, breakups and similar as \"tender\".\n"
     "- Set follow_up_after only when a friend would naturally check in later "
-    "(an interview, a surgery, a trip).\n\n"
+    "(an interview, a surgery, a trip).\n"
+    "- Skip any moment already in the list below, even if worded differently.\n"
+    "- profile: lasting facts about the user that stay true for months: their job, "
+    "where they live, family, pets and their names, a hobby they keep up, how they "
+    "like to be talked to. Only what the user said about themselves. Not events, "
+    "moods, plans, requests, or things about other people or software. "
+    "Most conversations have none.\n\n"
+    "Already remembered:\n{known}\n\n"
     "Conversation:\n{conversation}"
 )
 

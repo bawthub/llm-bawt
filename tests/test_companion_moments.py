@@ -36,9 +36,11 @@ def test_parse_keeps_valid_significant_moments_and_clamps():
 
 def test_prompt_registered_and_renders_literal_json_shape():
     definition = DEFAULT_PROMPT_DEFINITIONS["companion.moments.extract"]
-    assert set(definition.required_vars) == {"today", "conversation"}
-    body = render_template(definition.default_body(), {"today": "2026-12-02", "conversation": "user: hi"})
-    assert '{"moments": [{"what"' in body
+    assert set(definition.required_vars) == {"today", "known", "conversation"}
+    body = render_template(definition.default_body(), {"today": "2026-12-02", "conversation": "user: hi",
+                                                        "known": "- a held moment"})
+    assert '{"moments": [{"what"' in body and '"profile": [{"category"' in body
+    assert "Already remembered:\n- a held moment" in body
     assert "Today is 2026-12-02" in body and body.endswith("user: hi")
 
 
@@ -63,13 +65,13 @@ def _messages(engine, *rows):
     with engine.connect() as conn:
         conn.execute(text(
             "CREATE TABLE IF NOT EXISTS msgs (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT)"))
         for mid, role, content, ago, *rest in rows:
             author = rest[0] if rest else None
             recalled = rest[1] if len(rest) > 1 else False
-            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :rc, :a)"), {
+            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :rc, :a, :ai)"), {
                 "b": "dash", "id": mid, "r": role, "c": content, "t": NOW.timestamp() - ago,
-                "rc": recalled, "a": author})
+                "rc": recalled, "a": author, "ai": "sam" if author == "user" else author})
         conn.commit()
 
 
@@ -77,7 +79,7 @@ def test_extract_reads_new_turns_once_and_skips_repeats():
     """TASK-2935: moments come from the turns since the last pass, not from summaries."""
     engine, asked = _engine(), []
 
-    def ask(transcript, told_on):
+    def ask(transcript, told_on, known):
         asked.append((transcript, told_on))
         return json.dumps({"moments": [LOSS]})
 
@@ -107,17 +109,68 @@ def test_extract_reads_new_turns_once_and_skips_repeats():
 def test_extract_keeps_cursor_when_the_model_fails_and_splits_long_backlogs(monkeypatch):
     engine = _engine()
     _messages(engine, ("m1", "user", "x" * 30, 600, "user"), ("m2", "user", "y" * 30, 500, "user"))
-    assert cm.extract_new_turns(engine, "msgs", "dash", lambda t, d: None, now=NOW)["failed"] == 1
+    assert cm.extract_new_turns(engine, "msgs", "dash", lambda t, d, k: None, now=NOW)["failed"] == 1
     with engine.connect() as conn:
         assert cm.get_cursor(conn, "dash") is None
 
     monkeypatch.setattr(cm, "MAX_TRANSCRIPT_CHARS", 40)
     seen = []
     stats = cm.extract_new_turns(engine, "msgs", "dash",
-                                 lambda t, d: seen.append(t) or '{"moments": []}', now=NOW)
+                                 lambda t, d, k: seen.append(t) or '{"moments": []}', now=NOW)
     assert stats["windows"] == 2 and len(seen) == 2 and stats["moments"] == 0
     with engine.connect() as conn:
         assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 500
+
+
+def test_parse_profile_keeps_confident_lasting_facts():
+    raw = json.dumps({"moments": [], "profile": [
+        {"category": "fact", "key": "pet_cactus", "value": "Has a cactus named  Spike", "confidence": 0.9},
+        {"category": "fact", "key": "pet_cactus", "value": "has a cactus named spike", "confidence": 0.8},
+        {"category": "preference", "key": "Bad Key!", "value": "x", "confidence": 0.9},
+        {"category": "personality", "key": "mood", "value": "tired", "confidence": 0.9},
+        {"category": "interest", "key": "pottery", "value": "Learning pottery", "confidence": 0.4},
+    ]})
+    assert cm.parse_profile(raw) == [cm.ProfileFact("fact", "pet_cactus", "Has a cactus named Spike", 0.9)]
+    assert cm.parse_profile('{"moments": []}') == [] and cm.parse_profile(None) == []
+
+
+def test_extract_sends_profile_facts_for_the_one_user_and_shows_known_moments():
+    """TASK-2935: the same reply's lasting user facts go to profile curation."""
+    engine, added, knowns = _engine(), [], []
+    fact = {"category": "fact", "key": "pet_cactus", "value": "Has a cactus named Spike",
+            "confidence": 0.9}
+
+    def ask(transcript, told_on, known):
+        knowns.append(known)
+        return json.dumps({"moments": [LOSS], "profile": [fact]})
+
+    def add_profile(user_id, facts, source_id):
+        added.append((user_id, [f.key for f in facts], source_id))
+        return len(facts)
+
+    _messages(engine, ("m1", "user", "my dad died; Spike the cactus helps", 600, "user"),
+              ("m2", "assistant", "I'm so sorry.", 500, "bot"))
+    stats = cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW, add_profile=add_profile)
+    assert stats["profile"] == 1 and stats["moments"] == 1
+    assert added == [("sam", ["pet_cactus"], "m2")] and knowns == ["(none yet)"]
+
+    # The next window is shown what's already held; a failing profile write
+    # never holds the cursor back.
+    _messages(engine, ("m3", "user", "more", 60, "user"))
+    stats = cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW,
+                                 add_profile=lambda *a: 1 / 0)
+    assert knowns[-1] == f"- {LOSS['what']}" and stats["profile"] == 0
+    with engine.connect() as conn:
+        assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 60
+
+
+def test_profile_facts_skip_windows_without_one_known_user():
+    assert cm.window_user([{"role": "user", "author_entity_type": "user", "author_entity_id": "Sam"},
+                           {"role": "assistant", "author_entity_type": "bot",
+                            "author_entity_id": "dash"}]) == "sam"
+    assert cm.window_user([{"role": "user", "author_entity_type": None, "author_entity_id": None}]) is None
+    assert cm.window_user([{"role": "user", "author_entity_type": "user", "author_entity_id": "a"},
+                           {"role": "user", "author_entity_type": "user", "author_entity_id": "b"}]) is None
 
 
 def test_lagging_bots_flags_companion_turns_left_unread():

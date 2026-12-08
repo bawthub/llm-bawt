@@ -336,11 +336,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="companion.moments.extract",
         title="Companion Moment Extraction",
         category="memory",
-        required_vars=("today", "conversation"),
+        required_vars=("today", "known", "conversation"),
         loader=lambda: COMPANION_MOMENTS_EXTRACT,
         metadata={"notes": "Picks out significant moments (loss, milestones, open threads) "
-                           "from a companion bot's summarized turns. Moments never write "
-                           "to the user profile (TASK-2725)."},
+                           "from a companion bot's new turns, skipping ones already held, "
+                           "plus lasting user facts that go to profile curation as "
+                           "candidates (TASK-2725, TASK-2935)."},
     ),
     "chat.response_style.tldr": PromptDefinition(
         key="chat.response_style.tldr",
