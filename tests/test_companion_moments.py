@@ -109,9 +109,11 @@ def test_extract_reads_new_turns_once_and_skips_repeats():
 def test_extract_keeps_cursor_when_the_model_fails_and_splits_long_backlogs(monkeypatch):
     engine = _engine()
     _messages(engine, ("m1", "user", "x" * 30, 600, "user"), ("m2", "user", "y" * 30, 500, "user"))
-    assert cm.extract_new_turns(engine, "msgs", "dash", lambda t, d, k: None, now=NOW)["failed"] == 1
-    with engine.connect() as conn:
-        assert cm.get_cursor(conn, "dash") is None
+    for reply in (None, "", "sorry, no"):
+        stats = cm.extract_new_turns(engine, "msgs", "dash", lambda t, d, k: reply, now=NOW)
+        assert stats["failed"] == 1 and stats["windows"] == 0
+        with engine.connect() as conn:
+            assert cm.get_cursor(conn, "dash") is None
 
     monkeypatch.setattr(cm, "MAX_TRANSCRIPT_CHARS", 40)
     seen = []

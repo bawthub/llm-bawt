@@ -118,6 +118,13 @@ def parse_moments(raw: str | None) -> list[Moment]:
     return moments[:MAX_PER_SUMMARY]
 
 
+def answered(raw: str | None) -> bool:
+    """Whether the model replied with the JSON object the prompt asks for."""
+    from .summarization import _extract_json_object
+
+    return isinstance(_extract_json_object(raw or ""), dict)
+
+
 def parse_profile(raw: str | None) -> list[ProfileFact]:
     """Lasting user facts from the same reply. Malformed or unsure ones are dropped."""
     from .summarization import _extract_json_object
@@ -432,8 +439,12 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
         with engine.connect() as conn:
             known = known_lines(conn, bot_id)
         raw = ask("\n".join(_line(t) for t in window), told_at.date(), known)
-        if raw is None:
+        # An empty or non-JSON reply is a failed call, not "nothing here":
+        # advancing past it would lose the window for good.
+        if not answered(raw):
             stats["failed"] += 1
+            logger.warning("Companion moment extraction for %s got no JSON reply; "
+                           "window kept for the next run", bot_id)
             break
         moments = parse_moments(raw)
         stats["windows"] += 1
