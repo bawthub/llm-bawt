@@ -55,26 +55,66 @@ def _engine():
     return engine
 
 
-def test_extract_stores_per_bot_and_skips_repeats(monkeypatch):
+NOW = datetime(2026, 12, 2, 18, tzinfo=UTC)
+
+
+def _messages(engine, *rows):
+    """rows: (id, role, content, seconds before NOW[, author_entity_type[, recalled]])."""
+    with engine.connect() as conn:
+        conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS msgs (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
+        for mid, role, content, ago, *rest in rows:
+            author = rest[0] if rest else None
+            recalled = rest[1] if len(rest) > 1 else False
+            conn.execute(text("INSERT INTO msgs VALUES (:b, :id, :r, :c, :t, :rc, :a)"), {
+                "b": "dash", "id": mid, "r": role, "c": content, "t": NOW.timestamp() - ago,
+                "rc": recalled, "a": author})
+        conn.commit()
+
+
+def test_extract_reads_new_turns_once_and_skips_repeats():
+    """TASK-2935: moments come from the turns since the last pass, not from summaries."""
     engine, asked = _engine(), []
-    monkeypatch.setattr(cm, "_transcript", lambda conn, table, ids: "user: my dad died in March")
 
     def ask(transcript, told_on):
         asked.append((transcript, told_on))
         return json.dumps({"moments": [LOSS]})
 
-    end = datetime(2026, 12, 2, 18, tzinfo=UTC).timestamp()
-    results = [{"created": True, "summary_id": "sum1", "message_ids": ["m1", "m2"], "session_end": end},
-               {"created": False, "summary_id": "old", "message_ids": ["m0"], "session_end": end}]
-    stats = cm.extract_from_summaries(engine, "msgs", "dash", results, ask)
-    assert stats == {"summaries": 1, "moments": 1}
-    assert asked == [("user: my dad died in March", date(2026, 12, 2))]
-    # Same summary again, or the same moment retold from another summary: no duplicate.
-    cm.extract_from_summaries(engine, "msgs", "dash", results, ask)
-    cm.extract_from_summaries(engine, "msgs", "dash", [{**results[0], "summary_id": "sum2"}], ask)
+    _messages(engine,
+              ("m0", "user", "old chat before the first-pass lookback", 8 * 86400),
+              ("m1", "user", "my dad died in March", 3600, "user"),
+              ("r1", "user", "a recalled line", 3500, "user", True),
+              ("b1", "user", "a probe another bot sent", 3400, "bot"),
+              ("m2", "assistant", "I'm so sorry.", 3300, "bot"))
+    stats = cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW)
+    assert stats["windows"] == 1 and stats["moments"] == 1 and stats["failed"] == 0
+    assert asked == [("user: my dad died in March\nassistant: I'm so sorry.", date(2026, 12, 2))]
+
+    # Nothing new: no model call. A later turn is read alone; a retold moment is not doubled.
+    assert cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW)["windows"] == 0
+    _messages(engine, ("m3", "user", "still thinking about dad", 60, "user"))
+    cm.extract_new_turns(engine, "msgs", "dash", ask, now=NOW)
+    assert asked[-1][0] == "user: still thinking about dad"
     with engine.connect() as conn:
         rows = cm.load(conn, "dash")
         assert len(rows) == 1 and rows[0]["kind"] == "loss" and rows[0]["status"] == "active"
         assert json.loads(rows[0]["source_message_ids"]) == ["m1", "m2"]
         assert cm.load(conn, "other") == []
-        assert conn.execute(text("SELECT count(*) FROM companion_moments")).scalar() == 1
+        assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 60
+
+
+def test_extract_keeps_cursor_when_the_model_fails_and_splits_long_backlogs(monkeypatch):
+    engine = _engine()
+    _messages(engine, ("m1", "user", "x" * 30, 600, "user"), ("m2", "user", "y" * 30, 500, "user"))
+    assert cm.extract_new_turns(engine, "msgs", "dash", lambda t, d: None, now=NOW)["failed"] == 1
+    with engine.connect() as conn:
+        assert cm.get_cursor(conn, "dash") is None
+
+    monkeypatch.setattr(cm, "MAX_TRANSCRIPT_CHARS", 40)
+    seen = []
+    stats = cm.extract_new_turns(engine, "msgs", "dash",
+                                 lambda t, d: seen.append(t) or '{"moments": []}', now=NOW)
+    assert stats["windows"] == 2 and len(seen) == 2 and stats["moments"] == 0
+    with engine.connect() as conn:
+        assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 500

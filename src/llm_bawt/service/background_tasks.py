@@ -236,8 +236,7 @@ class BackgroundTasksMixin:
         if client is not None and resolver.resolve("companion_memory", False) is True:
             result["companion_digests"] = self._roll_up_companion_digests(
                 summarizer, client, bot_id, resolver)
-            result["companion_moments"] = self._extract_companion_moments(
-                summarizer, client, bot_id, result.get("results", []))
+            result["companion_moments"] = self._extract_companion_moments(summarizer, client, bot_id)
 
         # Summary writes change context composition; invalidate cached history views
         # for this bot so next request reloads from DB immediately.
@@ -267,15 +266,18 @@ class BackgroundTasksMixin:
             log.warning("Companion digest rollup failed for %s: %s", bot_id, e)
             return {"error": str(e)}
 
-    def _extract_companion_moments(self, summarizer, client, bot_id: str, results: list[dict]) -> dict:
+    def _extract_companion_moments(self, summarizer, client, bot_id: str) -> dict:
+        from datetime import UTC, datetime
+
         from ..memory import companion_moments
 
         try:
             backend = summarizer._backend
-            return companion_moments.extract_from_summaries(
-                backend.engine, backend._messages_table_name, bot_id, results,
+            return companion_moments.extract_new_turns(
+                backend.engine, backend._messages_table_name, bot_id,
                 ask=lambda transcript, told_on: companion_moments.ask_model(
                     client, self.config, bot_id, transcript, told_on),
+                now=datetime.now(UTC),
             )
         except Exception as e:  # noqa: BLE001 - moments never fail the summary job
             log.warning("Companion moment extraction failed for %s: %s", bot_id, e)

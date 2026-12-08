@@ -5,8 +5,9 @@ loss, a milestone, a struggle, a joy, a disclosure, or a thread left open. It
 carries when it happened and how it felt. Moments belong to one companion bot
 and never write to the user's profile: an episode is not a defining trait.
 
-Extraction runs after the summarization job writes a new summary, reading the
-summary's source turns. Recall into the prompt is a later step.
+Extraction runs on each summarization job run, reading the turns since the
+bot's last pass (TASK-2935; it used to wait for a new summary, which a light
+chat bot rarely produces). Recall into the prompt is companion_recall.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -30,6 +31,10 @@ SENSITIVITY = ("normal", "tender")
 MIN_SIGNIFICANCE = 6  # proposal 3.2: a moment a friend remembers a year later
 MAX_PER_SUMMARY = 5
 MAX_TRANSCRIPT_CHARS = 24000
+# TASK-2935: where each bot's extraction pass got to.
+CURSOR_TABLE = "companion_moment_cursors"
+FIRST_PASS_LOOKBACK = timedelta(days=7)
+MAX_WINDOWS_PER_RUN = 8
 
 
 @dataclass(frozen=True)
@@ -125,6 +130,13 @@ def ensure_schema(conn) -> None:
     """))
     conn.execute(text(
         f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_bot_status ON {TABLE}(bot_id, status, significance)"))
+    conn.execute(text(f"""
+        CREATE TABLE IF NOT EXISTS {CURSOR_TABLE} (
+            bot_id VARCHAR(64) PRIMARY KEY,
+            through_ts DOUBLE PRECISION NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
     # TASK-2873: "told" = saved on purpose by the bot's remember tool; older
     # tables gain the column here.
     if conn.dialect.name == "postgresql":
@@ -226,15 +238,50 @@ def forget(conn, bot_id: str, moment_id: str) -> bool:
                         {"b": bot_id, "id": moment_id}).rowcount > 0
 
 
-def _transcript(conn, messages_table: str, message_ids: list[str]) -> str:
-    if not message_ids:
-        return ""
-    rows = conn.execute(text(
-        f"SELECT role, content, timestamp FROM {messages_table} "
-        "WHERE id = ANY(:ids) AND role IN ('user', 'assistant') ORDER BY timestamp"),
-        {"ids": list(message_ids)}).mappings()
-    lines = [f"{r['role']}: {(r['content'] or '').strip()}" for r in rows]
-    return "\n".join(lines)[-MAX_TRANSCRIPT_CHARS:]
+def _new_turns(conn, messages_table: str, bot_id: str, after: float) -> list[dict[str, Any]]:
+    """The user's and the bot's turns after ``after``, oldest first.
+
+    Recalled rows and messages another bot sent in the user's place are not
+    the user talking, so they never become the user's moments.
+    """
+    return [dict(r) for r in conn.execute(text(
+        f"SELECT id, role, content, timestamp FROM {messages_table} "
+        "WHERE bot_id=:b AND timestamp > :after AND role IN ('user', 'assistant') "
+        "AND NOT COALESCE(recalled_history, FALSE) "
+        "AND NOT (role='user' AND COALESCE(author_entity_type, '')='bot') "
+        "ORDER BY timestamp, id"), {"b": bot_id, "after": after}).mappings()]
+
+
+def _chunks(turns: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Split turns into consecutive windows that fit one extraction prompt."""
+    chunks: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    size = 0
+    for turn in turns:
+        cost = len(_line(turn)) + 1
+        if current and size + cost > MAX_TRANSCRIPT_CHARS:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(turn)
+        size += cost
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _line(turn: dict[str, Any]) -> str:
+    return f"{turn['role']}: {(turn['content'] or '').strip()}"[:MAX_TRANSCRIPT_CHARS]
+
+
+def get_cursor(conn, bot_id: str) -> float | None:
+    return conn.execute(text(f"SELECT through_ts FROM {CURSOR_TABLE} WHERE bot_id=:b"),
+                        {"b": bot_id}).scalar()
+
+
+def _set_cursor(conn, bot_id: str, through: float) -> None:
+    conn.execute(text(f"DELETE FROM {CURSOR_TABLE} WHERE bot_id=:b"), {"b": bot_id})
+    conn.execute(text(f"INSERT INTO {CURSOR_TABLE} (bot_id, through_ts) VALUES (:b, :t)"),
+                 {"b": bot_id, "t": through})
 
 
 # --------------------------------------------------------------------------- LLM
@@ -257,28 +304,41 @@ def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: d
         return None
 
 
-def extract_from_summaries(engine: Any, messages_table: str, bot_id: str,
-                           results: list[dict], ask: Callable[[str, date], str | None]) -> dict[str, int]:
-    """Extract moments from each newly created summary's source turns."""
-    stats = {"summaries": 0, "moments": 0}
+def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
+                      ask: Callable[[str, date], str | None], *, now: datetime) -> dict[str, Any]:
+    """Extract moments from the turns since this bot's last pass (TASK-2935).
+
+    Runs on every summarization job run that sees new conversation, so a
+    moment is kept within one job interval instead of waiting until its turns
+    overflow the context and get summarized. A bot's first pass reads back
+    FIRST_PASS_LOOKBACK. The cursor advances one window at a time, only after
+    the model answered, so a failed call is retried on the next run.
+    """
+    stats: dict[str, Any] = {"windows": 0, "moments": 0, "failed": 0}
     with engine.connect() as conn:
         ensure_schema(conn)
         conn.commit()
-    for result in results:
-        if not result.get("created") or not result.get("message_ids"):
-            continue
+        cursor = get_cursor(conn, bot_id)
+        if cursor is None:
+            cursor = now.timestamp() - FIRST_PASS_LOOKBACK.total_seconds()
+        turns = _new_turns(conn, messages_table, bot_id, float(cursor))
+    for window in _chunks(turns)[:MAX_WINDOWS_PER_RUN]:
+        told_at = datetime.fromtimestamp(float(window[-1]["timestamp"]), tz=UTC)
+        raw = ask("\n".join(_line(t) for t in window), told_at.date())
+        if raw is None:
+            stats["failed"] += 1
+            break
+        moments = parse_moments(raw)
+        stats["windows"] += 1
         with engine.connect() as conn:
-            transcript = _transcript(conn, messages_table, result["message_ids"])
-        if not transcript:
-            continue
-        told_at = datetime.fromtimestamp(float(result.get("session_end") or 0), tz=UTC)
-        moments = parse_moments(ask(transcript, told_at.date()))
-        stats["summaries"] += 1
-        if not moments:
-            continue
-        with engine.connect() as conn:
-            stats["moments"] += store(conn, bot_id, moments, told_at=told_at.replace(tzinfo=None),
-                                      source_summary_id=result.get("summary_id"),
-                                      source_message_ids=[str(i) for i in result["message_ids"]])
+            if moments:
+                stats["moments"] += store(conn, bot_id, moments, told_at=told_at.replace(tzinfo=None),
+                                          source_summary_id=None,
+                                          source_message_ids=[str(t["id"]) for t in window])
+            _set_cursor(conn, bot_id, float(window[-1]["timestamp"]))
             conn.commit()
+    with engine.connect() as conn:
+        through = get_cursor(conn, bot_id)
+    if through is not None:
+        stats["through"] = datetime.fromtimestamp(float(through), tz=UTC).isoformat()
     return stats

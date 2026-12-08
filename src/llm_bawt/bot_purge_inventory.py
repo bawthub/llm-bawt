@@ -54,6 +54,7 @@ DELETED = (
                   (("tool_call_records", ("id", "bot_id")),)),
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
     owned("session_resumption_receipts"), owned("companion_digests"), owned("companion_moments"),
+    owned("companion_moment_cursors"),
 )
 
 _RETAINED_REASON = "Not deleted by the existing standalone purge; operational records can survive."
