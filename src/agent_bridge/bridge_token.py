@@ -31,8 +31,8 @@ class Sender:
 
 BROKER = Sender("BRIDGE_BROKER_TOKEN_FILE", "BRIDGE_CLAUDE_TOKEN_SECRET")
 GIT_CREDENTIAL = Sender("BRIDGE_GIT_CREDENTIAL_TOKEN_FILE", "BRIDGE_GIT_CREDENTIAL_TOKEN")
-# TASK-2942: the always-enforced vault gate has no legacy secret.
-VAULT = Sender("BRIDGE_VAULT_TOKEN_FILE", "")
+# TASK-2942: bawt-secret's own always-enforced gate; no legacy secret.
+BOT_SECRETS = Sender("BRIDGE_BOT_SECRETS_TOKEN_FILE", "")
 
 _warned: set[str] = set()
 

@@ -2,7 +2,7 @@
 
 They share the encrypted bawthub-auth table as ``bot/<name>``, may expire,
 are listed by name and dates only, and bot scripts read one value through
-the bridge ``vault`` gate.
+the bridge ``bot_secrets`` gate, never the ``vault`` gate.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from llm_bawt.service.routes import bawthub_auth_secrets as route
 TOKEN = "fixture-service-token-0123456789"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 URL = "/v1/internal/secrets/bawthub-auth"
-VAULT_TOKEN = "fixture-vault-token"
+GATE_TOKEN = "fixture-bot-secrets-token"
 
 
 class Clock:
@@ -63,11 +63,12 @@ def client(store, monkeypatch):
     monkeypatch.setenv(TOKEN_ENV, TOKEN)
     monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
 
-    def vault_gate(request):
-        if request.headers.get(bridge_gate.HEADER) != VAULT_TOKEN:
+    def gate_check(request, gate):
+        assert gate is bridge_gate.BOT_SECRETS
+        if request.headers.get(bridge_gate.HEADER) != GATE_TOKEN:
             raise HTTPException(401, "bad bridge token")
 
-    monkeypatch.setattr(bridge_gate, "check", lambda request, gate: vault_gate(request))
+    monkeypatch.setattr(bridge_gate, "check", gate_check)
     app = FastAPI()
     app.include_router(route.router)
     app.include_router(route.list_router)
@@ -177,11 +178,11 @@ def test_list_and_delete_need_service_token(client, store):
 
 # --- bot read route ----------------------------------------------------------
 
-def test_bot_read_needs_vault_token(client, store):
+def test_bot_read_needs_bot_secrets_token(client, store):
     store.put("bot/t", "fixture-value")
     assert client.get("/v1/bot-secrets/t").status_code == 401
     assert client.get("/v1/bot-secrets/t", headers=AUTH).status_code == 401  # service bearer isn't enough
-    ok = client.get("/v1/bot-secrets/t", headers={bridge_gate.HEADER: VAULT_TOKEN})
+    ok = client.get("/v1/bot-secrets/t", headers={bridge_gate.HEADER: GATE_TOKEN})
     assert ok.status_code == 200
     assert ok.json() == {"name": "t", "value": "fixture-value"}
     assert ok.headers["Cache-Control"] == "no-store"
@@ -189,7 +190,7 @@ def test_bot_read_needs_vault_token(client, store):
 
 def test_bot_read_only_bot_names(client, store):
     store.put("oidc/x", "auth-value")
-    headers = {bridge_gate.HEADER: VAULT_TOKEN}
+    headers = {bridge_gate.HEADER: GATE_TOKEN}
     for path in ("oidc%2Fx", "x", "..", "Upper"):
         response = client.get(f"/v1/bot-secrets/{path}", headers=headers)
         assert response.status_code == 404
@@ -199,7 +200,7 @@ def test_bot_read_only_bot_names(client, store):
 def test_bot_read_after_expiry_is_404(client, store, clock):
     store.put("bot/t", "v", clock.now + timedelta(minutes=1))
     clock.now += timedelta(minutes=2)
-    assert client.get("/v1/bot-secrets/t", headers={bridge_gate.HEADER: VAULT_TOKEN}).status_code == 404
+    assert client.get("/v1/bot-secrets/t", headers={bridge_gate.HEADER: GATE_TOKEN}).status_code == 404
 
 
 # --- bawt-secret -------------------------------------------------------------
@@ -212,10 +213,10 @@ class _Response(io.BytesIO):
         return False
 
 
-def test_bawt_secret_sends_vault_token_and_prints_value(tmp_path, monkeypatch, capsys):
-    token_file = tmp_path / "vault"
-    token_file.write_text(VAULT_TOKEN + "\n")
-    env = {"BRIDGE_VAULT_TOKEN_FILE": str(token_file), "LLM_BAWT_API_URL": "http://app.test:1/"}
+def test_bawt_secret_sends_gate_token_and_prints_value(tmp_path, monkeypatch, capsys):
+    token_file = tmp_path / "bot-secrets"
+    token_file.write_text(GATE_TOKEN + "\n")
+    env = {"BRIDGE_BOT_SECRETS_TOKEN_FILE": str(token_file), "LLM_BAWT_API_URL": "http://app.test:1/"}
     seen = {}
 
     def opener(request, timeout):
@@ -224,7 +225,7 @@ def test_bawt_secret_sends_vault_token_and_prints_value(tmp_path, monkeypatch, c
         return _Response(json.dumps({"name": "t", "value": "fixture-value"}).encode())
 
     assert bawt_secret.fetch("t", env, opener) == "fixture-value"
-    assert seen == {"url": "http://app.test:1/v1/bot-secrets/t", "token": VAULT_TOKEN}
+    assert seen == {"url": "http://app.test:1/v1/bot-secrets/t", "token": GATE_TOKEN}
 
     monkeypatch.setattr(bawt_secret, "fetch", lambda name: "fixture-value")
     assert bawt_secret.main(["t"]) == 0

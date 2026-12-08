@@ -118,6 +118,8 @@ services:
       # directory (owned by that directory's owner, 0600).
       - BRIDGE_VAULT_TOKEN_EXPORT_FILE=/run/llm-bawt-bridge-tokens/vault
       - BRIDGE_VAULT_TOKEN_HOST_EXPORT_FILE=/root/.config/llm-bawt/vault-token
+      # TASK-2942: bawt-secret's own gate token (bot secrets, not the vault).
+      - BRIDGE_BOT_SECRETS_TOKEN_EXPORT_FILE=/run/llm-bawt-bridge-tokens/bot-secrets
       # The Crawl4AI bearer, derived the same way (crawl4ai_token_export.py):
       # one copy for the bridges, one for the crawl4ai container (uid 999,
       # `appuser` in the crawl4ai image), which reads it at boot. The app's own
@@ -426,6 +428,7 @@ services:
       - BRIDGE_BROKER_TOKEN_FILE=/run/llm-bawt-bridge-tokens/broker
       - BRIDGE_GIT_CREDENTIAL_TOKEN_FILE=/run/llm-bawt-bridge-tokens/git-credential
       - BRIDGE_VAULT_TOKEN_FILE=/run/llm-bawt-bridge-tokens/vault
+      - BRIDGE_BOT_SECRETS_TOKEN_FILE=/run/llm-bawt-bridge-tokens/bot-secrets
       - CRAWL4AI_API_TOKEN_FILE=/run/llm-bawt-bridge-tokens/crawl4ai
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
       # TASK-2072: bawt-wt defaults to the host-identical root (mounted below),

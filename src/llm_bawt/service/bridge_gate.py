@@ -12,6 +12,9 @@ token:
   or legacy secret can open it, and a request is refused when the root can't
   derive its token. Revoking its token means bumping the label version, which
   changes the derived value and rewrites every export.
+* ``bot_secrets``: the route ``bawt-secret`` reads the user's bot secrets
+  from (TASK-2942). Always enforced like ``vault`` but a separate token, so
+  bridges that get it can't fetch the Vaultwarden master password.
 
 Each gate's token is **derived** from the one bootstrap root
 (``crypto.derive_key(<label>)``, hex), never stored. The app writes it to a
@@ -83,7 +86,11 @@ GIT_CREDENTIAL = Gate("git_credential", "bridge-git-credential-token/v1",
 # boundary (TASK-2369), so a vault route must not depend on a settings row.
 VAULT = Gate("vault", "bridge-vault-token/v1", "", "BRIDGE_VAULT_TOKEN_EXPORT_FILE",
              always_enforced=True)
-GATES: tuple[Gate, ...] = (BROKER, GIT_CREDENTIAL, VAULT)
+# TASK-2942: bot scripts read the secrets the user gave bots (``bawt-secret``).
+# Its own token, so every bridge can hold it without opening the vault route.
+BOT_SECRETS = Gate("bot_secrets", "bridge-bot-secrets-token/v1", "", "BRIDGE_BOT_SECRETS_TOKEN_EXPORT_FILE",
+                   always_enforced=True)
+GATES: tuple[Gate, ...] = (BROKER, GIT_CREDENTIAL, VAULT, BOT_SECRETS)
 #: A second vault token copy for the host user's ``bw-secret``: a path in the
 #: host config directory the app mounts. The file is owned by that directory's owner.
 VAULT_HOST_EXPORT_ENV = "BRIDGE_VAULT_TOKEN_HOST_EXPORT_FILE"

@@ -4,8 +4,8 @@ secret form (TASK-2942), for use inside a command, never in chat.
     TOKEN=$(bawt-secret github-token) && curl -H "Authorization: Bearer $TOKEN" ...
 
 The value is written to stdout with no trailing newline. Failures go to
-stderr and never include the value. The bridge ``vault`` gate token comes
-from ``BRIDGE_VAULT_TOKEN_FILE`` and is sent in a header, not argv.
+stderr and never include the value. The bridge ``bot_secrets`` gate token comes
+from ``BRIDGE_BOT_SECRETS_TOKEN_FILE`` and is sent in a header, not argv.
 
 Exit status: 0 printed, 1 not stored (or expired), 2 usage, 3 any other failure.
 """
@@ -37,7 +37,7 @@ def fetch(name: str, environ=os.environ, opener=urllib.request.urlopen) -> str |
     """The stored value, or ``None`` when it isn't stored. Raises on other failures."""
     request = urllib.request.Request(
         f"{api_url(environ)}/v1/bot-secrets/{urllib.parse.quote(name, safe='')}",
-        headers=bridge_token.headers(bridge_token.VAULT, environ),
+        headers=bridge_token.headers(bridge_token.BOT_SECRETS, environ),
     )
     try:
         with opener(request, timeout=TIMEOUT_SECONDS) as response:

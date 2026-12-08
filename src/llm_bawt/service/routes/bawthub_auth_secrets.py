@@ -146,13 +146,13 @@ async def list_bot_secrets(store: BawtHubAuthSecretStore = Depends(get_secret_st
 
 
 # TASK-2942: a bot script reads one bot secret by its short name. The bridge
-# ``vault`` gate (always enforced, the same one ``bw-secret`` uses) opens it;
+# ``bot_secrets`` gate (always enforced; not the ``vault`` gate) opens it;
 # the value goes to the script's stdout, never into a tool result.
-def _vault_gate(request: Request) -> None:
-    bridge_gate.check(request, bridge_gate.VAULT)
+def _bot_secrets_gate(request: Request) -> None:
+    bridge_gate.check(request, bridge_gate.BOT_SECRETS)
 
 
-read_router = APIRouter(dependencies=[Depends(_vault_gate)], tags=["Internal"])
+read_router = APIRouter(dependencies=[Depends(_bot_secrets_gate)], tags=["Internal"])
 
 
 @read_router.get("/v1/bot-secrets/{short_name}")
