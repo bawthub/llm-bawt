@@ -652,6 +652,7 @@ def _git_credential_failure(error: Exception) -> tuple[int, str]:
 @router.get("/v1/providers/github/git-credential")
 async def github_git_credential(
     request: Request, repository: str | None = None, host: str = "github.com",
+    access: str | None = None,
 ):
     """Internal: return App or encrypted tenant PAT git credentials.
 
@@ -664,6 +665,8 @@ async def github_git_credential(
     and restrict the token to it, without changing global installation state.
     Omission retains the legacy selected-installation behavior in App mode.
     Only deployments with no App configuration use the connected PAT.
+    ``access=public-read`` (without ``repository``) returns an App token limited
+    to ``metadata: read`` for reading public repositories the App is not on.
     """
     no_store = {"Cache-Control": "no-store"}
     try:
@@ -673,6 +676,8 @@ async def github_git_credential(
         raise
     if host != "github.com":
         raise HTTPException(status_code=400, detail="GitHub credentials require host=github.com", headers=no_store)
+    if access is not None and (access != "public-read" or repository is not None):
+        raise HTTPException(status_code=400, detail="access must be public-read, without repository", headers=no_store)
     if repository is not None:
         try:
             parse_repository(repository)
@@ -684,7 +689,9 @@ async def github_git_credential(
     if not isinstance(adapter, GitHubAdapter):
         raise HTTPException(status_code=404, detail="github not available", headers=no_store)
     try:
-        if repository is None:
+        if access == "public-read":
+            token = await run_in_threadpool(adapter.public_read_token)
+        elif repository is None:
             token = await run_in_threadpool(adapter.git_credential_token)
         else:
             token = await run_in_threadpool(adapter.git_credential_token, repository=repository)

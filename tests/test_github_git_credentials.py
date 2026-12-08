@@ -641,3 +641,46 @@ async def test_config_storage_failure_is_sanitized(client, adapter, app_key, mon
     })
     assert response.status_code == 503 and response.headers["cache-control"] == "no-store"
     assert "test-sensitive-value" not in response.text + caplog.text
+
+
+def test_public_read_token_is_metadata_only(adapter, app_key, monkeypatch):
+    """TASK-2941: gh on repos outside the App gets a token that cannot write."""
+    configure(adapter, app_key)
+    get = Mock(return_value=httpx.Response(
+        200, json=[{"id": 82}, {"id": 90}],
+        request=httpx.Request("GET", "https://api.github.com/app/installations"),
+    ))
+    _, post = upstream(monkeypatch)
+    monkeypatch.setattr(github.httpx, "get", get)
+    assert adapter.public_read_token() == "test-installation-token"
+    assert get.call_args.args == ("https://api.github.com/app/installations",)
+    assert post.call_args.args == ("https://api.github.com/app/installations/82/access_tokens",)
+    assert post.call_args.kwargs["json"] == {"permissions": {"metadata": "read"}}
+    assert_app_jwt(post.call_args.kwargs["headers"], app_key[0])
+
+
+def test_public_read_refuses_pat_mode_and_empty_installations(adapter, app_key, monkeypatch):
+    with pytest.raises(github.GitHubConfigError):
+        adapter.public_read_token()
+    configure(adapter, app_key)
+    monkeypatch.setattr(github.httpx, "get", Mock(return_value=httpx.Response(
+        200, json=[], request=httpx.Request("GET", "https://api.github.com/app/installations"),
+    )))
+    with pytest.raises(RuntimeError, match="no installation"):
+        adapter.public_read_token()
+    github.httpx.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_route_public_read(client, adapter, monkeypatch):
+    public = Mock(return_value="test-public-token")
+    scoped = Mock(side_effect=AssertionError("scoped mint"))
+    monkeypatch.setattr(adapter, "public_read_token", public)
+    monkeypatch.setattr(adapter, "git_credential_token", scoped)
+    response = await client.get("/v1/providers/github/git-credential", params={"access": "public-read"})
+    assert response.status_code == 200
+    assert response.text == "username=x-access-token\npassword=test-public-token\n"
+    for params in ({"access": "write"}, {"access": "public-read", "repository": "Other/Project"}):
+        response = await client.get("/v1/providers/github/git-credential", params=params)
+        assert response.status_code == 400
+    assert public.call_count == 1

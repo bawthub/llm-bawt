@@ -401,6 +401,36 @@ class GitHubAdapter(ApiKeyAdapter):
             raise RuntimeError("Invalid GitHub token response")
         return token
 
+    def public_read_token(self) -> str:
+        """Mint an App token limited to ``metadata: read`` for public GitHub reads.
+
+        Any authenticated token reads public repositories and search, so this
+        lets gh work on repositories where the App is not installed. Metadata
+        read is the narrowest permission GitHub accepts: the token cannot write
+        anywhere or read the contents of the installation's private repositories.
+        PAT mode refuses: a PAT cannot be narrowed per request.
+        """
+        if not self.uses_app():
+            raise GitHubConfigError("Public read tokens require a GitHub App")
+        headers = _headers(self._installation_jwt(), bearer=True)
+        listing = httpx.get(f"{_API}/app/installations", headers=headers, timeout=_TIMEOUT)
+        listing.raise_for_status()
+        installations = listing.json()
+        installation_id = installations[0].get("id") if isinstance(installations, list) and installations else None
+        if type(installation_id) is not int or installation_id <= 0:
+            raise RuntimeError("GitHub App has no installation")
+        resp = httpx.post(
+            f"{_API}/app/installations/{installation_id}/access_tokens",
+            headers=headers,
+            timeout=_TIMEOUT,
+            json={"permissions": {"metadata": "read"}},
+        )
+        resp.raise_for_status()
+        token = resp.json()["token"]
+        if not isinstance(token, str) or not token or any(char.isspace() for char in token):
+            raise RuntimeError("Invalid GitHub token response")
+        return token
+
     def list_installations(self) -> list[dict[str, Any]]:
         rec = self.store.load(self.id)
         if rec is None:
