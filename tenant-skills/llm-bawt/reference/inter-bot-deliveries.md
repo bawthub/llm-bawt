@@ -2,11 +2,17 @@
 
 > Part of the llm-bawt skill. Read before touching `bots_send_message` delivery semantics, session_policy resets, or agent context health/compaction. Full contracts: `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md` in the repo.
 
-`bots_send_message` has three contracts:
+`bots_send_message` has these contracts:
 
-- default asynchronous: PostgreSQL-backed durable FIFO delivery. It steers an
-  active Claude Code turn in place; otherwise it starts exactly one safe idle
-  fallback turn. Returns a stable `delivery_id` immediately.
+- default asynchronous (`auto`, TASK-2773): PostgreSQL-backed durable FIFO
+  delivery. At claim time it steers the target's running turn only when
+  `turn_task` attributes that turn to the row's `task_id`; any other running
+  turn turns the row into a wait-for-turn-end row for good
+  (`inter_bot_auto_delivery.py`). An idle target starts one turn. Returns a
+  stable `delivery_id` immediately. HTTP callers get it by omitting
+  `prefer_steer` (or `auto_delivery=true`; batch `mode="auto"`).
+- `delivery="steer_or_idle"`: steers any active Claude Code turn in place,
+  else starts one safe idle turn.
 - `delivery="when_idle"` (or `queue_if_busy=true`): same durable path but
   deliberately skips steering and waits for a separate idle turn.
 - `wait_for_reply=true` (or `fire_and_forget=false`): durable `when_idle`
@@ -14,7 +20,7 @@
   target = rejected with no side effect; keyed = re-attaches to the existing
   delivery. Timeout returns `in_flight=true` — retry with the SAME key.
   `force=true` never authorizes concurrent agent turns and async force
-  follows the default durable steer-or-idle path.
+  follows the default durable path.
 - TASK-1015: one resolver (`inter_bot_send_mode.py`) rejects conflicting flags
   before any side effect; the idempotency key spans both modes; waited task
   handoffs require a key. Prefer default async for task handoffs.
@@ -108,4 +114,4 @@ turn is required. Never poll as the primary scheduler. See
 
 ### Inter-bot deliveries + context control (TASK-710/711)
 
-`bots_send_message`: default = durable PostgreSQL-backed FIFO that steers an active Claude Code turn or starts exactly one idle fallback turn; `delivery="when_idle"` skips steering; `wait_for_reply=true` is bounded sync. `session_policy` ∈ `continue|reset_retain_history|reset_without_history`. Inspect with `agent_context_health` / `agent_context_compact` / `agent_context_reset`. Manager/worker invariant: persist the task receipt FIRST, then send with a stable idempotency key; never poll as primary scheduler. Contracts: **`reference/inter-bot-deliveries.md`** + repo `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md`.
+`bots_send_message`: default `auto` = durable PostgreSQL-backed FIFO that steers a running turn only on the same task, else waits for the next turn (idle target: one turn now); `delivery="steer_or_idle"` steers any turn; `delivery="when_idle"` skips steering; `wait_for_reply=true` is bounded sync. `session_policy` ∈ `continue|reset_retain_history|reset_without_history`. Inspect with `agent_context_health` / `agent_context_compact` / `agent_context_reset`. Manager/worker invariant: persist the task receipt FIRST, then send with a stable idempotency key; never poll as primary scheduler. Contracts: **`reference/inter-bot-deliveries.md`** + repo `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md`.

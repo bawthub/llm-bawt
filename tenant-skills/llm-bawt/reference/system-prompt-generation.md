@@ -51,7 +51,7 @@ the agent bridges bolt on.
   | 0   | `USER_CONTEXT` | `user_context` |
   | 1   | `BOT_TRAITS` | `bot_traits` |
   | 2   | `BASE_PROMPT` | `base_prompt` |
-  | 3   | `MEMORY_CONTEXT` | `cold_start_memory` |
+  | 3   | `MEMORY_CONTEXT` | `companion_digests`, `companion_moments` |
   | 4   | `TOOLS` | `tools` |
   | 5   | `CLIENT_CONTEXT` | `client_context` |
   | 6   | `GLOBAL_INSTRUCTIONS` | `global_instructions`, `agent_global_prompt` |
@@ -271,7 +271,7 @@ Request-level flags (`service/schemas.py`) that shape the prompt:
 `tts_mode`, `inject_user_prefix`, `client_system_context`, `ha_mode`.
 
 Generation params (`temperature`, `top_p`, `max_output_tokens`) and context
-budgets (`max_context_tokens`, summarization tunables, memory tunables) affect
+budgets (`max_context_tokens`, summarization tunables) affect
 **how much** history/memory is included or the sampling — not the prompt's
 section content directly.
 

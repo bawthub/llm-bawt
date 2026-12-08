@@ -6,10 +6,10 @@ Query the live DB only via `pgq llm-bawt` (never inline the password).
 
 ## The one fact that explains the whole schema
 
-**Conversation storage has three partitioned parents; most relationships remain logical, but some are FK-enforced.**
-- **The conversation timeline, memory, and forgotten-message stores are 3 LIST-partitioned
-  tables keyed by `bot_id`** (TASK-571, cutover 2026-07-20): `messages`, `memories`,
-  `forgotten_messages` — each a partitioned parent with one partition per bot
+**Conversation storage has two partitioned parents; most relationships remain logical, but some are FK-enforced.**
+- **The conversation timeline and forgotten-message stores are 2 LIST-partitioned
+  tables keyed by `bot_id`** (TASK-571, cutover 2026-07-20; the old `memories`
+  parent was dropped in TASK-2875): `messages`, `forgotten_messages` — each a partitioned parent with one partition per bot
   (`messages_p_<bot>`, etc.). **This replaced the old per-bot sharding** (`<bot>_messages`
   × 11); those shard tables are gone. A new bot = one auto-provisioned partition on first
   write (`ensure_partitions`), not DDL. Schema changes are now ×1 on the parent.
@@ -84,7 +84,7 @@ NULL-`user_id` rows leaked (~503) and are reaped by the migration step.
 
 | Cluster | Tables |
 |---|---|
-| **Memory** | `memories` (pgvector, partitioned by `bot_id`), `forgotten_messages` (soft-deleted bubbles, partitioned), `entity_profiles`, `entity_profile_attributes`, `user_profiles` |
+| **Memory** | `forgotten_messages` (soft-deleted bubbles, partitioned), `entity_profiles`, `entity_profile_attributes`, `user_profiles` |
 | **Agent execution** | `agent_runs`, `agent_events`, `agent_session_state` |
 | **Approvals** | `tool_approval_policies` (rules), `tool_approval_requests` (audit), `chat_pending_questions` |
 | **Config / models** | `bot_profiles`, `runtime_settings`, `prompt_templates` (+`prompt_template_versions`), `models`, `model_endpoints`, `access_paths`, `model_definitions`, `model_definitions_compat` |
@@ -182,7 +182,7 @@ pgq llm-bawt -tAc "SELECT role, count(*) FROM messages WHERE bot_id='example-bot
 
 **→ `reference/data-model.md`** before reasoning about conversation storage, session scoping, tool-call rendering, or the model catalog. Load-bearing facts:
 
-- Conversation and memory storage uses LIST-partitioned parent tables `messages`, `memories`, and `forgotten_messages` (keyed by `bot_id`); per-bot `<bot>_messages` shards are gone. `messages.session_id → sessions.id` is FK-enforced; not every relationship is merely conventional.
+- Conversation storage uses LIST-partitioned parent tables `messages` and `forgotten_messages` (keyed by `bot_id`); per-bot `<bot>_messages` shards are gone. `messages.session_id → sessions.id` is FK-enforced; not every relationship is merely conventional.
 - Conversation core: `sessions ──< messages ──< turn_logs ──< tool_call_records`. `messages.session_id` and `tool_call_records.turn_id` are FK-enforced; `turn_logs.trigger_message_id → messages.id` is logical (no FK). `messages` is the canonical timeline; `tool_call_records` is what chat renders as tool cards (NOT `turn_logs.tool_calls_json`); you cannot rebuild the timeline from `turn_logs`.
 - Session scoping = filter `messages` by `bot_id` and `session_id` (only timeline table in the chain with `session_id`); bot-scoped backend queries can target `messages_p_<bot>` directly.
 - Model catalog: live = `models → model_endpoints → access_paths`; `model_definitions` is legacy alias. Context window = `model_endpoints.context_window_override ?? models.default_context_window`, resolved via the bot's int `endpoint_id`.

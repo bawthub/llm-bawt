@@ -5,13 +5,15 @@ description: Review code or maintenance procedures against their actual scope, r
 
 # Reviewing work
 
-Read the diff or executable operation, trace the affected paths, and check the evidence. Run targeted checks when they resolve a concrete concern; reuse valid receipts. Keep the review proportional to the actual scope.
+Review the exact revision or executable operation against the requested outcome, using the operator's own words when the card has them. Read each touched file in full, not only the diff, and follow what the change depends on outside it: callers, invariants, concurrency, migrations and configuration. Run targeted checks when they settle a concrete concern; reuse valid receipts. Use the [technical checklists](../peer-review/references/checklists.md) for the risks that apply, including reward hacking in agent-written tests: a regression test must fail without the fix. Keep the review proportional to the actual scope.
+
+Before recording a finding, try to disprove it: read the caller, run the test or query. Each finding gives file:line, the input or sequence that triggers it and what goes wrong. If you can't confirm it, record a `QUESTION` saying what would settle it, not a `BLOCKER`. Report only what changes the outcome or the code; skip style, theoretical risks that need unlikely preconditions, and filler. "No findings" is a valid result.
 
 Apply the [reviewer selection and provider fallback policy](../peer-review/SKILL.md): do not decline or hold an independent review solely because you share the author's provider when another provider is unavailable. Record the availability fallback with your verdict; do not require a user exception.
 
 Use `BLOCKER` for a concrete failure in supported conditions: explain the state, wrong result, and evidence. Use `SHOULD_FIX`, `NIT`, `QUESTION`, or `PRE_EXISTING` for findings that do not prevent this change from working. Future generality and unrelated cleanup are follow-ups.
 
-Record `APPROVE`, `APPROVE_WITH_CHANGES`, or `REQUEST_CHANGES` with `tasks_reviews_add`, pinned to the reviewed revision. For implementation spanning repos, set `targetRevision` to every reviewed pin (for example, `bawthub:<sha>; llm-bawt:<sha>`); release intake does not look for SHAs in the body. State what you checked and any material limit. For a recheck, focus on outstanding blockers and regressions introduced by the fix. Preserve review history using supported recheck or linked-review records; do not invent resolved evidence.
+Record `APPROVE`, `APPROVE_WITH_CHANGES`, or `REQUEST_CHANGES` with `tasks_reviews_add`, pinned to the reviewed revision. For implementation spanning repos, set `targetRevision` to every reviewed pin (for example, `bawthub:<sha>; llm-bawt:<sha>`); release intake does not look for SHAs in the body. State what you checked: the paths you traced and the commands you ran with their results, plus any material limit. An approval without that is not a review. For a recheck, focus on outstanding blockers and regressions introduced by the fix. Preserve review history using supported recheck or linked-review records; do not invent resolved evidence.
 
 For an IMPLEMENTATION review of code, set `targetRevision` to the exact full Git commit SHA(s) you approved; put packet or patch digests in the review body.
 

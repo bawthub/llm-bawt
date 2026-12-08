@@ -9,10 +9,10 @@ pool, preview launcher) and `docs/HEAVY_QUEUE.md` (queue containment).
 A house is a capped bridge container for one harness (`claude-code` or
 `codex`) on the shared project filesystem. Worktrees, sessions and
 skills are the same files the mansion sees; nothing persistent lives in the
-container. The mansion is the shared Claude bridge, which runs Anthropic and
-proxy-routed GPT bots. The separate native Codex mansion service is retired;
-optional `codex` houses remain supported and extend the Claude Compose parent,
-not a removed Codex service.
+container. The mansion is the shared Claude bridge. It runs Anthropic and
+proxy-routed GPT bots, and also runs the `codex` harness as a supervised child
+process (`python -m codex_bridge`), so there is no separate Codex service.
+Optional `codex` houses remain supported and extend the Claude Compose parent.
 
 ## Routing
 
@@ -63,6 +63,11 @@ the occupant's most recently used `.wt-bawthub-<bot>-TASK-N` worktree by
 itself; `house-preview <worktree>/frontend` picks a different one. No house
 free: say so on the card and continue; this is not a gate.
 
+Moving in mid-turn: the move and its preview start only on your next turn, so
+end the current turn right after `move_in` instead of building on. Give the
+user the preview URL only after `self_house list` shows your worktree `up`
+there; until then, say it isn't live yet.
+
 Lifecycle: `/new` and the idle janitor vacate unpinned tenants (unless the
 reset asked to keep the house); a pinned tenant stays until it moves out,
 which also clears its pin. An emptied house recycles to a fresh container.
@@ -77,7 +82,7 @@ empty; delete the bots and their retained rows afterwards.
 |---|---|
 | Focused tests (named files/nodes), lint on changed files | In place, in your task worktree: pytest in a house (`/opt/house-tests`), or `make test-target NODES=…` on the host from a bridge (see testing.md). Node/pnpm in either. |
 | Broad pytest/vitest subsets, project-wide `tsc`, mypy, repo-wide lint | The heavy queue (`heavy-queue submit … -- <cmd>`), which runs one capped job at a time and calls you back. Only prepared, self-contained checks: no network, PostgreSQL or other external service. Bridge guards refuse these locally. |
-| Full llm-bawt unit suite or full gate | Not the queue and not a house: neither is a full-unit or full-gate environment. If you genuinely need a full pre-check, ask the integrator for one solo host `make gate` on your reviewed tip. Its passing exact-SHA receipt is reused for publication, never rerun. |
+| Full llm-bawt or BawtHub suite, full gate | The `<repo>.test-run` ops job (`ops_run` with `commit` and `suite`), then end your turn; its receipt wakes you, and a passing receipt for the same commit and suite is reused. Not the queue, a house or the bridge. |
 | Live UI for your change | Your house preview: `house-preview <worktree>/frontend`, then the house's HTTPS origin with real sign-in. Shared `dev.example.test` shows integrated `main`, not branch work. |
 | Browser checks and screenshots | Playwright MCP against the house origin or the deployed dev surface, at phone and desktop width. |
 

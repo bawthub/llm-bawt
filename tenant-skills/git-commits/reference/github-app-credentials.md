@@ -19,6 +19,10 @@ the `X-Bridge-Token` gate file.
   other than exactly `github.com` (no port, suffix or userinfo), a missing or
   non-`owner/repo` path, duplicate or malformed attributes. No proxies, no
   redirects, no echoed error bodies, nothing written to disk.
+- A failed mint names its cause: the app's HTTP status and short JSON
+  `detail` (for example `GitHub API timed out (GET /repos/OWNER/REPO/installation)`),
+  or a timeout, refused connection or DNS failure reaching the app. The helper
+  waits 40 s, longer than the app's two 15 s GitHub calls.
 - `gh-bawthub-app` resolves the repository (`-R`/`--repo`, a URL selector such
   as `gh pr view https://github.com/OWNER/REPO/pull/1` or `gh repo view
   OWNER/REPO`, `GH_REPO`, `gh api repos/OWNER/REPO/…`, then `origin`), mints

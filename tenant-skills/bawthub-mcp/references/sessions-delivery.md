@@ -19,9 +19,12 @@ one Claude /compact turn for idle execution; use a stable idempotency_key.
 ## Durable bot messaging
 
 `bots_send_message(target_bot_id, message, sender_bot_id=<self>)` defaults to
-asynchronous durable delivery and returns delivery_id. It steers a busy capable
-Claude turn or starts one idle fallback turn. `delivery="when_idle"` explicitly
-requires an idle turn; queue_if_busy=true is the legacy equivalent.
+asynchronous durable delivery and returns delivery_id. Leave `delivery` unset
+(`auto`): the message joins the target's running turn only when that turn is on
+the same card as `task_id`; otherwise it waits for the target's next turn, and
+an idle target starts one turn now. Set it only with a specific reason:
+`delivery="steer_or_idle"` interrupts whatever is running, `delivery="when_idle"`
+always waits for a separate turn (queue_if_busy=true is the legacy equivalent).
 
 - Use `idempotency_key` per logical handoff, not a new random value on retry.
 - `task_id`, `project_id`, `message_kind`, and metadata attach work context.

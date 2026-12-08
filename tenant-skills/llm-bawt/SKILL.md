@@ -21,7 +21,7 @@ On the host or inside the bridge, never stop jobs by name/pattern with `pkill`, 
 
 ## Long-running work
 
-The Claude bridge aborts a turn after 300 s with no SDK output, or when a background subagent is still running after 900 s. Don't block a turn on a scrub, VM push, bootstrap or gate: launch it as a durable host job (`systemd-run`/`nohup` with a log and receipt), read its state once, record it on the card, and set a wake-up or callback for the result. An SDK background shell dies with an aborted turn, so it can't carry such work. After an abort, check with `pgrep -a` for a surviving run before starting another.
+The Claude bridge ends a turn after 300 s with no SDK output, and a turn holding its result for its own background shells or subagents after 900 s. Before either kill it checks the turn's processes and extends while they use CPU or start new children, up to one hour past the limit. A message that arrives while a turn holds its result ends that wait, and the next turn kills the held shell. Test suites and gates go through the `<repo>.test-run` ops job: submit it and end your turn; its receipt wakes you ([testing](reference/testing.md)). Don't block a turn on a scrub, VM push or bootstrap either: launch it as a durable host job (`systemd-run --user --collect` or `nohup`, with a log and receipt; `--collect` stops a failed run lingering as a failed unit that pages echo's alert), read its state once, record it on the card, and set a callback for the result. An SDK background shell can't carry such work. After an abort, check with `pgrep -a` for a surviving run before starting another.
 
 ## Technical references
 

@@ -99,6 +99,17 @@ Read the returned image before deciding whether to iterate. Reuse its asset_id
 as reference_asset_id with a change prompt; use returned URLs for links.
 Inspect error payloads rather than claiming an image was generated.
 
+## PDF conversion
+
+`pdf_convert(ref, max_pages=100)` turns a PDF in BawtHub media (`ma_` id or
+upload URL) into a Markdown file plus one image per chart, diagram or photo,
+all stored in media. Tables stay Markdown tables; figures are linked where
+they appear. Read `markdown.agent_url` first (curl it from tools), then fetch
+only the figure `agent_url`s you need; give the user the `url` forms. Results
+are cached per PDF, so calling again is cheap. `truncated` means pages past
+`max_pages` were skipped. An error saying the converter isn't installed means
+the optional converter service is off on this install: tell the user.
+
 ## Playground
 
 `playground_send(bot_id, title, note=None, asset_id=None | content=..., format="html"|"markdown"|"text")`

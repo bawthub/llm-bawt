@@ -69,7 +69,7 @@ as part of this rollback.
 
 The schedule is data. Read the live set instead of trusting this snapshot:
 `pgq llm-bawt -c "select job_type, bot_id, enabled, interval_minutes, next_run_at from scheduled_jobs order by 1,2"`.
-Each run is recorded in `job_runs`. Job types include `IDLE_CONTEXT_RESET` (resets idle agent sessions; appears as `/new` from `system` in delivery lists), `HISTORY_SUMMARIZATION`, `MEMORY_EXTRACTION`, `PROFILE_MAINTENANCE`, `MEDIA_GC`, `TOOL_RESULT_GC` and `SEND_PROMPT`. `bot_id='*'` expands to every bot at run time.
+Each run is recorded in `job_runs`. Job types include `IDLE_CONTEXT_RESET` (resets idle agent sessions; appears as `/new` from `system` in delivery lists), `HISTORY_SUMMARIZATION`, `PROFILE_MAINTENANCE`, `MEDIA_GC`, `TOOL_RESULT_GC` and `SEND_PROMPT`. `bot_id='*'` expands to every bot at run time.
 
 | Job | Cadence / owner | Writes and fences | Code |
 |---|---|---|---|

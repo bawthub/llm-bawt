@@ -19,8 +19,9 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
    plain-language change. Verify objective UI acceptance yourself on dev
    (Playwright, phone and desktop width), record it and attach the screenshots
    (`add_image_urls=[<asset_id>, ...]` from each screenshot result); a coordinator closes
-   that as `COMPLETED`. Only when the operator must judge it (subjective
-   look/feel, his device/account, a product call), submit `REVIEW`
+   that as `COMPLETED`, look/feel included; the operator reopens it if needed.
+   Only when a step needs him (his device/account, a product call his words
+   leave open), submit `REVIEW`
    with `check_links` ("Where to look", required for bots): the pages to open,
    each `{label, path, steps}` with an app-relative path ("/tools/approvals",
    no host) and 1-4 plain steps saying what to check. Open every link yourself
@@ -55,7 +56,7 @@ do not create the task again to repair a link.
   than presenting bot-owned blockers as his action items. An empty reason or a
   reason without BLOCKED is rejected (400). Surplus deliberately paused or
   unstarted work belongs in QUEUED, not IN_PROGRESS or an invented blocker.
-- REVIEW is for what only the operator can judge (see step 4), and a bot, cron or system caller entering
+- REVIEW is for what only the operator can do (see step 4), never sign-off, and a bot, cron or system caller entering
   it must send `check_links` (400 without; people moving a card are exempt).
   Links show at the top of the task popup and as a pill on REVIEW cards;
   `check_links` replaces the list. Paths are app-relative and open on whatever

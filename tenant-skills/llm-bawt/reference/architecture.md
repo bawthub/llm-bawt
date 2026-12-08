@@ -50,7 +50,7 @@ src/local_model_bridge/ # GPU inference + embeddings (ports 8683/8684)
 
 ## API Endpoints
 
-Direct calls need a caller key (TASK-2380): prefer MCP tools and keyed helpers (`bawt-upload`, `llm`); for raw curl/urllib, send `X-LLM-Bawt-Key: $(cat "$LLM_BAWT_API_KEY_FILE")`.
+Direct calls need a caller key (TASK-2380): prefer MCP tools and keyed helpers such as `bawt-upload`; for raw curl/urllib, send `X-LLM-Bawt-Key: $(cat "$LLM_BAWT_API_KEY_FILE")`.
 
 | Route | Method | Purpose |
 |-------|--------|---------|
@@ -71,7 +71,7 @@ Direct calls need a caller key (TASK-2380): prefer MCP tools and keyed helpers (
 
 ## Chat Request Pipeline
 
-Every `/v1/chat/completions` request: 1 Pre-process → 2 Context build (system prompt from bot config + profile) → 3 Memory retrieval (pgvector, if `augment_memory`) → 4 History filter (token budget) → 5 Message assembly → 6 Execute (LLM client + tool loop, or agent bridge) → 7 Post-process (memory extraction, history persist, turn log).
+Every `/v1/chat/completions` request: 1 Pre-process → 2 Context build (system prompt from bot config + profile) → 3 Companion memory (if `augment_memory`) → 4 History filter (token budget) → 5 Message assembly → 6 Execute (LLM client + tool loop, or agent bridge) → 7 Post-process (history persist, turn log).
 
 Request extensions beyond OpenAI spec: `bot_id`, `augment_memory`, `include_summaries` (dead legacy — see below), `tts_mode`, `user` (memory/history scoping), `session_id`.
 
@@ -83,9 +83,11 @@ App → AgentBackendClient → Redis command queue → bridge → external agent
 ```
 Current mansion: Redis → claude-code-bridge → Claude Agent SDK (stdio),
 using native Anthropic or the in-process proxy for GPT/other providers.
-GPT model choice does not imply a Codex harness. The separate native
-`codex-bridge` service is retired; its Python backend and optional Codex houses
-remain compatibility code. Both harnesses use the shared `AgentEvent` format.
+GPT model choice does not imply a Codex harness. The `codex` harness is a
+supported option for OpenAI models: the mansion claude-code-bridge runs
+`python -m codex_bridge` as a supervised child process (no separate service),
+and optional Codex houses remain. Both harnesses use the shared `AgentEvent`
+format.
 
 ### Bridge incident routing
 

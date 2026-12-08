@@ -94,11 +94,10 @@ delegates with default asynchronous `bots_send_message`; every async send is
 durable and returns a delivery ID. The worker updates task steps and persists its
 READY/BLOCKED receipt in the task response first, then calls default
 `bots_send_message(task_id=..., message_kind=...,
-idempotency_key="TASK-N:READY|BLOCKED")`. If the manager has an active
-steer-capable Claude turn, the callback redirects that same run; otherwise exactly
-one safe idle fallback turn starts. Use `delivery="when_idle"` only when a
-separate turn is intentional. `force=true` never authorizes concurrent agent
-turns. Delivery state is inspectable through
+idempotency_key="TASK-N:READY|BLOCKED")` with `delivery` unset. The callback
+joins the manager's running turn only when that turn is on the same task;
+otherwise it waits for the manager's next turn, and an idle manager starts one.
+`force=true` never authorizes concurrent agent turns. Delivery state is inspectable through
 `bots_delivery_get`/`bots_deliveries_list`; polling is fallback diagnostics only.
 For large independent assignments, managers may inspect `agent_context_health`
 and choose `session_policy="reset_retain_history"` or

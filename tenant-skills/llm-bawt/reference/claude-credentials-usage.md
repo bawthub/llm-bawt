@@ -30,9 +30,18 @@ feeds EVERYTHING — usage AND claude-code bridge inference.**
   `$HOME/.claude-broker/.credentials.json` → broker endpoint
   `GET /v1/providers/claude/token` (`?force=true` after a 401; optional
   `BRIDGE_CLAUDE_TOKEN_SECRET`/`X-Bridge-Token` guard) → legacy
-  `~/.claude/.credentials.json` (read-only) → env `CLAUDE_CODE_OAUTH_TOKEN`
-  (long-lived setup-token, `user:inference` only — fine for inference, 403s on
-  usage).
+  `~/.claude/.credentials.json` (read-only). `anthropic-oauth` bots never read
+  env `CLAUDE_CODE_OAUTH_TOKEN`.
+- **Setup-token fallback (TASK-2768).** A `claude setup-token` token (a year
+  long, `user:inference` only) is stored encrypted as provider
+  `claude-setup-token`. The broker serves it with `state: "fallback"` only when
+  the login is missing, not ok, or inference rejected the login's exact bearer
+  and forced recovery returned it unchanged. A refresh failure alone never
+  displaces a working login. Usage reads only the login, so the meter still
+  shows Reconnect while bots run on the fallback; a Reconnect switches back.
+  Store or replace it on the host:
+  `docker exec -i llm-bawt-app python -c "import sys; from llm_bawt.service.providers.claude_setup_token import ClaudeSetupTokenAdapter as A; from llm_bawt.utils.config import Config; print(A(Config()).set_api_key(sys.stdin.read().strip()))" < <token-file>`
+  (it validates the token against Anthropic before saving).
 - **NEVER re-add a second refresher** (bridge-side or otherwise): two writers
   racing one rotate-on-use chain = `invalid_grant`, the exact failure TASK-635
   removed. The old `claude-sub`/`claude-usage` dual adapters are gone.
@@ -43,9 +52,10 @@ feeds EVERYTHING — usage AND claude-code bridge inference.**
 `stale`/`unauthorized` → the refresh chain died upstream or the bundle lacks
 scopes → **one-click Reconnect** in the usage popup (or Models admin →
 Provider accounts → Claude); fixes usage and bots together, no restarts.
-`rate_limited` → 429, cache backs off. Single failure domain is by design:
-a dead credential takes usage AND claude-code bots once the access token
-lapses — acceptable because recovery is the 15-second UI reconnect.
+`fallback` → bots run on the setup-token; Reconnect restores the login.
+`rate_limited` → 429, cache backs off. Without a stored setup-token, a dead
+login takes usage AND claude-code bots once the access token lapses; recovery
+is the 15-second UI reconnect.
 
 ## Summary formerly in the parent SKILL.md (TASK-1640)
 

@@ -1,6 +1,6 @@
 ---
 name: bawthub-mcp
-description: Use BawtHub MCP tools for tasks, memories, message history, bot callbacks/deliveries, sessions, ops, media and search. Load the relevant reference for advanced arguments or workflows; also use when designing or reducing MCP tool context.
+description: Use BawtHub MCP tools for tasks, companion memory, message history, bot callbacks/deliveries, sessions, ops, media and search. Load the relevant reference for advanced arguments or workflows; also use when designing or reducing MCP tool context.
 ---
 
 # BawtHub MCP

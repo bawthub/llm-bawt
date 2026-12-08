@@ -9,9 +9,15 @@ User-facing chat, voice and task dashboard. Vite/React + Hono + Prisma; Python v
 
 ## Updating bundled skills on an installed tenant
 
-Bundled skills ship inside the app and agent-bridge images. On the tenant host, use `bash deploy/install.sh update` from the existing Git-connected installation, or copy the whole newer official release folder to the host and run `bash bawthub-release/install.sh` for an offline install. See `deploy/README.md` in the installer for both paths. Custom-pinned images may stay on their current bundle.
+Bundled skills ship inside the app and agent-bridge images, so updating BawtHub updates them. On the computer BawtHub runs on:
 
-Check the manifest in each running image, not the upstream skills checkout. A newer bundled skill doesn't replace a local custom skill or override. Don't send an installed owner to upstream authoring, `skills-sync`, or a Settings upgrade control that isn't available on their install.
+- Installed with the install line (most installs): `curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.sh | bash -s -- update`. Without `update`, the installer keeps the current version.
+- Git-connected installation: `bash deploy/install.sh update`.
+- Offline: copy the whole newer official release folder to the host and run `bash bawthub-release/install.sh`.
+
+See `deploy/README.md` in the installer for details. Custom-pinned images may stay on their current bundle. Where the install has Settings › Updates, it shows the installed and latest release, the skill bundle each image carries, and these commands; updating itself always runs on the host, never from the web app.
+
+Check the bundle each running image reports (Settings › Updates, or `/opt/bawthub/skills/BUNDLE.json` in the image), not the upstream skills checkout. A newer bundled skill doesn't replace a local custom skill or override. Don't send an installed owner to upstream authoring or `skills-sync`.
 
 ## Development
 
@@ -19,7 +25,7 @@ Use the BawtHub checkout configured for your environment. Canonical branch `main
 
 Use [git-commits](../git-commits/SKILL.md) for isolated worktrees and publication, [agent-system](../agent-system/SKILL.md) for tasks, and [bawthub-ops](../bawthub-ops/SKILL.md) for service changes. These are their authoritative homes; do not add parallel workflow rules here.
 
-Use the task worktree for edits and focused tests; full suites, project-wide typechecks and branch UI previews follow [houses and test placement](../llm-bawt/reference/houses.md). For visual changes, the owner attaches screenshots of the changed element at phone width (and desktop where the layout differs), in a representative state that stresses it (long label, badge, open menu). Follow the [preview-to-dev workflow](../agent-system/SKILL.md) for handoff. The shared checkout feeds dev HMR with integrated `main`. Production is a separate ops release with live verification. Prisma uses the BawtHub PostgreSQL database; use pgq for live queries. Inspect actual client errors instead of asking users to clear browser state.
+Use the task worktree for edits and focused tests; full suites, project-wide typechecks and branch UI previews follow [houses and test placement](../llm-bawt/reference/houses.md). For visual changes, the owner attaches screenshots of the changed element at phone width (and desktop where the layout differs), in a representative state that stresses it (long label, badge, open menu). Follow the [preview-to-dev workflow](../agent-system/SKILL.md) for handoff. Integrated `main` reaches the dev surface as the installation configures it (HMR or a loaded build); confirm dev is on your commit before acceptance. Production is a separate ops release with live verification. Prisma uses the BawtHub PostgreSQL database; use pgq for live queries. Inspect actual client errors instead of asking users to clear browser state.
 
 Keep changes bounded and verify the actual behavior. Routine design details belong to the owner. Refactoring is justified by the change, not a file-size threshold.
 

@@ -32,9 +32,18 @@ At desktop widths, put related groups side by side (multi-column forms and
 cards, inline sections instead of drill-in panels, pickers inside the open
 popup instead of a second one), size controls to their content (short fields
 and buttons are not full width) and use compact desktop controls rather than
-touch tiles. Phone keeps the single column and drill-ins. Visual acceptance for
+touch tiles. Status strips, pills and banners work the same way: size them to
+their text and grow them as more detail fits; never stretch one across the
+column with sparse left-aligned text, and use the extra room for real detail
+(what, which, who, how long). Phone keeps the single column and drill-ins. Visual acceptance for
 a desktop-facing change includes a 1440 px screenshot showing no large empty
 areas or oversized controls.
+
+### Actions are quick links, settings are buried
+
+An action the user takes (start a call, attach, schedule) gets a top-level
+control, such as a chat-menu action tile, at every width. Section tabs and
+drill-ins hold settings only; never make an action reachable only from one.
 
 ### Design elements — the three icon systems
 
@@ -260,6 +269,7 @@ Building/modifying UI components → load the **`ui-ux-guidelines`** skill (cont
 - **Which "menu" the operator means:** "Tools menu" = the `/tools` launcher tiles (`TOOLS_MENU_ITEMS` in `tools/page.tsx`). The **top menu** (`AppMainNav`) is fixed `NAV_ITEMS` + the user's toggleable favorites (bookmark icon / Settings → Appearance) — never hardcode extra links there (TASK-866 wrongly pinned Approvals/Models; removed in TASK-940).
 - **Views and page controls go in the page header row, not the section bar.** The section bar holds only the section's tabs (overflow into More). Views (`ViewTabs`, never a dropdown) and controls (which fold) share one row under it. No in-page toolbar rows or phone-only filter panels. See § Menu layers.
 - **Floating surfaces reuse `floating-glass-surface`** (globals.css) — never copy the gradient/filter inline; children stay transparent; no `transform` on ancestors of backdrop-filtered UI; never nest backdrop filters.
+- **Close X is always top right.** Every popup, panel, sheet, drawer and dialog puts its close X last in its header (or absolutely at the top-right corner); settings, filters and actions sit to its left. One close per surface, no extra bottom or phone-only close. A back arrow (navigation) may stay left. `FormSheet` and `PromptModal` already do this; `PopupShell`/`EditorDialog` callers draw the X themselves, so put it last.
 - **Home tiles must mirror `AppMainNav` `NAV_ITEMS`** — new nav route ⇒ new tile.
 - **Bots are never a plain list.** Bots are the product: every place a bot is chosen or shown uses the shared bot-display suite in `src/app/chat/` — choose = `BotSelect` (avatar + palette, `groupByKind`, `zClassName` inside modals), label = `BotChip`, avatar = `BotAvatar`/`BotPickerAvatar`, data = `useBots()` (`BotRecord`) + `useBotColors()`. **Never** a native `<select>`, `@/lib/ui` `Select`, or a private `/v1/bots` query for bots. Bot-specific defaults come from the bot too (e.g. a new bot tile's emoji = the bot's avatar). Inventory: `references/design-system.md` § Bot display suite.
 - **Task identity = `TaskTag`.** Any `TASK-N` shown on a task surface uses `TaskTag` from `src/app/tasks/TaskTag.tsx`, placed first with a separate `TaskStatusBadge` (text label, not colour alone). Never put a gray mono ID span there, and never repeat the ID or status in the row snippet. See `references/design-system.md` § TaskTag.
