@@ -95,7 +95,35 @@ def get_maintenance_health():
         fallback_rows = []
     payload = maintenance_health().checks_payload()
     payload["checks"].extend(fallback_rows)
+    payload["checks"].extend(_companion_moment_checks())
     return payload
+
+
+def _companion_moment_checks() -> list[dict]:
+    """One ``down`` row per companion bot whose turns went unread (TASK-2935).
+
+    Moments are kept by the summarization job's extraction pass. A user turn
+    still unread past the grace window means that stopped, whatever the cause.
+    A failed probe is one ``degraded`` row, never a dropped endpoint.
+    """
+    from datetime import UTC, datetime
+
+    from ...memory import companion_moments
+    from ...utils.db import get_shared_engine
+
+    try:
+        engine = get_shared_engine(get_service().config)
+        if engine is None:
+            return []
+        with engine.connect() as conn:
+            lagging = companion_moments.lagging_bots(conn, now=datetime.now(UTC))
+    except Exception as error:  # noqa: BLE001 - health must answer
+        return [{"name": "companion_moments", "status": "degraded",
+                 "reason": f"couldn't check companion memory extraction: {type(error).__name__}"}]
+    return [{"name": f"companion_moments:{row['bot_id']}", "status": "down",
+             "reason": f"{row['bot_id']}'s conversation since {row['oldest_unread']} hasn't been "
+                       "read for companion memories; check the history_summarization job"}
+            for row in lagging]
 
 
 @router.post("/v1/maintenance/primary-available", tags=["System"])

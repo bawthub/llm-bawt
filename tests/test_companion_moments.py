@@ -118,3 +118,29 @@ def test_extract_keeps_cursor_when_the_model_fails_and_splits_long_backlogs(monk
     assert stats["windows"] == 2 and len(seen) == 2 and stats["moments"] == 0
     with engine.connect() as conn:
         assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 500
+
+
+def test_lagging_bots_flags_companion_turns_left_unread():
+    """TASK-2935: the health check that rings when extraction stops."""
+    engine = _engine()
+    with engine.connect() as conn:
+        conn.execute(text("CREATE TABLE runtime_settings (scope_type TEXT, scope_id TEXT, key TEXT, value_json TEXT)"))
+        conn.execute(text("INSERT INTO runtime_settings VALUES ('bot','dash','companion_memory','true'),"
+                          "('bot','nova','companion_memory','false')"))
+        conn.execute(text(
+            "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
+        rows = [("dash", "d1", "user", 4 * 3600, "user"), ("dash", "d2", "user", 3600, "user"),
+                ("dash", "p1", "user", 5 * 3600, "bot"), ("nova", "n1", "user", 5 * 3600, "user")]
+        for bot, mid, role, ago, author in rows:
+            conn.execute(text("INSERT INTO messages VALUES (:b,:id,:r,'x',:t,0,:a)"),
+                         {"b": bot, "id": mid, "r": role, "t": NOW.timestamp() - ago, "a": author})
+        conn.commit()
+        # A user turn unread for 4 hours: flagged. Bot-sent probes and non-companion bots never are.
+        lagging = cm.lagging_bots(conn, now=NOW)
+        assert [row["bot_id"] for row in lagging] == ["dash"]
+        assert lagging[0]["oldest_unread"] == datetime.fromtimestamp(NOW.timestamp() - 4 * 3600, tz=UTC).isoformat(
+            timespec="seconds")
+        # Read through the 4-hour turn: the 1-hour one is still inside the grace window.
+        cm._set_cursor(conn, "dash", NOW.timestamp() - 4 * 3600)
+        assert cm.lagging_bots(conn, now=NOW) == []

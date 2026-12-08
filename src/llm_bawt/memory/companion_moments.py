@@ -35,6 +35,8 @@ MAX_TRANSCRIPT_CHARS = 24000
 CURSOR_TABLE = "companion_moment_cursors"
 FIRST_PASS_LOOKBACK = timedelta(days=7)
 MAX_WINDOWS_PER_RUN = 8
+# A user turn still unread this long after it was said means extraction stopped.
+EXTRACTION_GRACE = timedelta(hours=3)
 
 
 @dataclass(frozen=True)
@@ -271,6 +273,39 @@ def _chunks(turns: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 
 def _line(turn: dict[str, Any]) -> str:
     return f"{turn['role']}: {(turn['content'] or '').strip()}"[:MAX_TRANSCRIPT_CHARS]
+
+
+def lagging_bots(conn, *, now: datetime, grace: timedelta = EXTRACTION_GRACE) -> list[dict[str, Any]]:
+    """Companion bots whose user turns have waited past ``grace`` unread (TASK-2935).
+
+    A user turn the extraction pass should have read by now means moments
+    stopped being kept: the job isn't running, the model keeps failing, or the
+    pass broke. Served on the maintenance health endpoint so it rings the bell.
+    """
+    from .message_store import MESSAGES_PARENT
+
+    if conn.execute(text("SELECT to_regclass('runtime_settings')")).scalar() is None:
+        return []
+    bots = [row[0] for row in conn.execute(text(
+        "SELECT scope_id FROM runtime_settings WHERE scope_type='bot' "
+        "AND key='companion_memory' AND CAST(value_json AS TEXT)='true'"))]
+    if not bots:
+        return []
+    has_cursors = conn.execute(text("SELECT to_regclass(:t)"), {"t": CURSOR_TABLE}).scalar() is not None
+    cutoff = now.timestamp() - grace.total_seconds()
+    lagging = []
+    for bot_id in sorted(bots):
+        cursor = get_cursor(conn, bot_id) if has_cursors else None
+        waiting = conn.execute(text(
+            f"SELECT min(timestamp) FROM {MESSAGES_PARENT} WHERE bot_id=:b AND role='user' "
+            "AND NOT COALESCE(recalled_history, FALSE) AND COALESCE(author_entity_type, '')<>'bot' "
+            "AND timestamp > :after AND timestamp < :cutoff"),
+            {"b": bot_id, "after": max(cursor or 0.0, now.timestamp() - FIRST_PASS_LOOKBACK.total_seconds()),
+             "cutoff": cutoff}).scalar()
+        if waiting is not None:
+            lagging.append({"bot_id": bot_id, "oldest_unread": datetime.fromtimestamp(
+                float(waiting), tz=UTC).isoformat(timespec="seconds"), "cursor": cursor})
+    return lagging
 
 
 def get_cursor(conn, bot_id: str) -> float | None:
