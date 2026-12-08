@@ -119,10 +119,17 @@ def parse_moments(raw: str | None) -> list[Moment]:
 
 
 def answered(raw: str | None) -> bool:
-    """Whether the model replied with the JSON object the prompt asks for."""
+    """Whether the model replied with the extraction object the prompt asks for.
+
+    That needs a ``moments`` list (empty is a real "nothing here") and, when
+    present, a ``profile`` list. Any other object, such as an error payload,
+    is a failed call.
+    """
     from .summarization import _extract_json_object
 
-    return isinstance(_extract_json_object(raw or ""), dict)
+    doc = _extract_json_object(raw or "")
+    return (isinstance(doc, dict) and isinstance(doc.get("moments"), list)
+            and isinstance(doc.get("profile", []), list))
 
 
 def parse_profile(raw: str | None) -> list[ProfileFact]:
@@ -375,7 +382,7 @@ def has_unread(conn, bot_id: str) -> bool:
     The summarization job only runs on fresh conversation, so a window kept
     after a failed call, or a backlog past MAX_WINDOWS_PER_RUN, would wait
     for the user's next message without this. A bot with no cursor yet has
-    never been read and starts on its first new message.
+    never had a pass; its first pass stores its lower bound as the cursor.
     """
     from .message_store import MESSAGES_PARENT
 
@@ -454,7 +461,11 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
         conn.commit()
         cursor = get_cursor(conn, bot_id)
         if cursor is None:
+            # Persist the first pass's lower bound, so a first window that
+            # fails still shows as unread and wakes the next run.
             cursor = now.timestamp() - FIRST_PASS_LOOKBACK.total_seconds()
+            _set_cursor(conn, bot_id, cursor)
+            conn.commit()
         turns = _new_turns(conn, messages_table, bot_id, float(cursor))
     for window in _chunks(turns)[:MAX_WINDOWS_PER_RUN]:
         told_at = datetime.fromtimestamp(float(window[-1]["timestamp"]), tz=UTC)

@@ -109,11 +109,15 @@ def test_extract_reads_new_turns_once_and_skips_repeats():
 def test_extract_keeps_cursor_when_the_model_fails_and_splits_long_backlogs(monkeypatch):
     engine = _engine()
     _messages(engine, ("m1", "user", "x" * 30, 600, "user"), ("m2", "user", "y" * 30, 500, "user"))
-    for reply in (None, "", "sorry, no"):
+    lower_bound = NOW.timestamp() - cm.FIRST_PASS_LOOKBACK.total_seconds()
+    for reply in (None, "", "sorry, no", '{"error": "output unavailable"}',
+                  '{"moments": "none"}', '{"moments": [], "profile": null}'):
         stats = cm.extract_new_turns(engine, "msgs", "dash", lambda t, d, k: reply, now=NOW)
         assert stats["failed"] == 1 and stats["windows"] == 0
         with engine.connect() as conn:
-            assert cm.get_cursor(conn, "dash") is None
+            # The first pass's lower bound is kept, so the window still reads as unread.
+            assert cm.get_cursor(conn, "dash") == lower_bound
+    assert cm.answered('{"moments": []}') and cm.answered('{"moments": [], "profile": []}')
 
     monkeypatch.setattr(cm, "MAX_TRANSCRIPT_CHARS", 40)
     seen = []
@@ -207,13 +211,18 @@ def test_has_unread_wakes_the_job_for_a_kept_window():
     with engine.connect() as conn:
         conn.execute(text(
             "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
-            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
-        conn.execute(text("INSERT INTO messages VALUES ('dash','d1','user','x',:t,0,'user'),"
-                          "('dash','p1','user','x',:p,0,'bot')"),
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT, author_entity_id TEXT)"))
+        conn.execute(text("INSERT INTO messages VALUES ('dash','d1','user','x',:t,0,'user','sam'),"
+                          "('dash','p1','user','x',:p,0,'bot','vex')"),
                      {"t": NOW.timestamp() - 3600, "p": NOW.timestamp() - 60})
         conn.commit()
         # Never read yet: the first pass starts on the next new message.
         assert cm.has_unread(conn, "dash") is False
+    # A failed first pass still leaves its turns unread, so the job retries it.
+    stats = cm.extract_new_turns(engine, "messages", "dash", lambda t, d, k: None, now=NOW)
+    assert stats["failed"] == 1
+    with engine.connect() as conn:
+        assert cm.has_unread(conn, "dash") is True
         cm._set_cursor(conn, "dash", NOW.timestamp() - 2 * 3600)
         assert cm.has_unread(conn, "dash") is True
         # Read through the user turn: a bot-sent probe after it is not unread.
