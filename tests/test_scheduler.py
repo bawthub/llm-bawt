@@ -142,6 +142,24 @@ class TestJobActivityGates:
         assert should_run is True
         assert reason == "New conversation activity detected"
 
+    def test_history_job_runs_when_companion_moments_lag(self):
+        """TASK-2935: a kept companion window reruns the job without new messages."""
+        scheduler = JobScheduler(engine=None, task_processor=None)
+        last_run = datetime.utcnow()
+        job = ScheduledJob(
+            job_type=JobType.HISTORY_SUMMARIZATION,
+            bot_id="dash",
+            last_run_at=last_run,
+        )
+
+        scheduler._max_timestamp_message_activity = lambda _bot_id: last_run.timestamp() - 60  # type: ignore[method-assign]
+        scheduler._companion_moments_unread = lambda _bot_id: True  # type: ignore[method-assign]
+        assert scheduler._has_new_activity_for_job(job) == (True, "Companion moments have unread turns")
+
+        scheduler._companion_moments_unread = lambda _bot_id: False  # type: ignore[method-assign]
+        assert scheduler._has_new_activity_for_job(job) == (
+            False, "No new conversation activity since last run")
+
     def test_pending_probe_uses_trigger_budget_not_model_window(self, monkeypatch):
         """Regression: the pending-summary probe must size its eligibility budget
         from the summarization TRIGGER (default 12000), mirroring

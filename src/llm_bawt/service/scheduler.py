@@ -697,6 +697,19 @@ class JobScheduler:
             )
             return False, 0
 
+    def _companion_moments_unread(self, bot_id: str) -> bool:
+        """Whether the companion moment pass still has turns to read (TASK-2935)."""
+        if self.engine is None:
+            return False
+        from ..memory import companion_moments
+
+        try:
+            with self.engine.connect() as conn:
+                return companion_moments.has_unread(conn, bot_id)
+        except Exception as e:  # noqa: BLE001 - the gate falls back to activity only
+            logger.debug("Companion moment probe failed for bot %s: %s", bot_id, e)
+            return False
+
     @staticmethod
     def _has_datetime_activity_since(
         latest_value: datetime | None, last_run_at: datetime | None
@@ -738,6 +751,8 @@ class JobScheduler:
                     return False, "No eligible sessions yet"
                 if latest_ts > last_run_at.timestamp():
                     return True, "New conversation activity detected"
+                if self._companion_moments_unread(job.bot_id):
+                    return True, "Companion moments have unread turns"
                 return False, "No new conversation activity since last run"
 
             if job.job_type == JobType.PROFILE_MAINTENANCE:

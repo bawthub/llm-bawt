@@ -369,6 +369,28 @@ def lagging_bots(conn, *, now: datetime, grace: timedelta = EXTRACTION_GRACE) ->
     return lagging
 
 
+def has_unread(conn, bot_id: str) -> bool:
+    """Whether a bot's moment pass has turns left to read past its cursor.
+
+    The summarization job only runs on fresh conversation, so a window kept
+    after a failed call, or a backlog past MAX_WINDOWS_PER_RUN, would wait
+    for the user's next message without this. A bot with no cursor yet has
+    never been read and starts on its first new message.
+    """
+    from .message_store import MESSAGES_PARENT
+
+    if not inspect(conn).has_table(CURSOR_TABLE):
+        return False
+    cursor = get_cursor(conn, bot_id)
+    if cursor is None:
+        return False
+    return conn.execute(text(
+        f"SELECT 1 FROM {MESSAGES_PARENT} WHERE bot_id=:b AND timestamp > :after "
+        "AND role IN ('user', 'assistant') AND NOT COALESCE(recalled_history, FALSE) "
+        "AND NOT (role='user' AND COALESCE(author_entity_type, '')='bot') LIMIT 1"),
+        {"b": bot_id, "after": float(cursor)}).first() is not None
+
+
 def get_cursor(conn, bot_id: str) -> float | None:
     return conn.execute(text(f"SELECT through_ts FROM {CURSOR_TABLE} WHERE bot_id=:b"),
                         {"b": bot_id}).scalar()

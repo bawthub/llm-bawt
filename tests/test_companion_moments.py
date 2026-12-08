@@ -199,3 +199,23 @@ def test_lagging_bots_flags_companion_turns_left_unread():
         # Read through the 4-hour turn: the 1-hour one is still inside the grace window.
         cm._set_cursor(conn, "dash", NOW.timestamp() - 4 * 3600)
         assert cm.lagging_bots(conn, now=NOW) == []
+
+
+def test_has_unread_wakes_the_job_for_a_kept_window():
+    """TASK-2935: a window kept after a failed call is retried without a new message."""
+    engine = _engine()
+    with engine.connect() as conn:
+        conn.execute(text(
+            "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, "
+            "timestamp REAL, recalled_history BOOLEAN, author_entity_type TEXT)"))
+        conn.execute(text("INSERT INTO messages VALUES ('dash','d1','user','x',:t,0,'user'),"
+                          "('dash','p1','user','x',:p,0,'bot')"),
+                     {"t": NOW.timestamp() - 3600, "p": NOW.timestamp() - 60})
+        conn.commit()
+        # Never read yet: the first pass starts on the next new message.
+        assert cm.has_unread(conn, "dash") is False
+        cm._set_cursor(conn, "dash", NOW.timestamp() - 2 * 3600)
+        assert cm.has_unread(conn, "dash") is True
+        # Read through the user turn: a bot-sent probe after it is not unread.
+        cm._set_cursor(conn, "dash", NOW.timestamp() - 3600)
+        assert cm.has_unread(conn, "dash") is False
