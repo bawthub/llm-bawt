@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 logger = logging.getLogger(__name__)
 
@@ -284,14 +284,15 @@ def lagging_bots(conn, *, now: datetime, grace: timedelta = EXTRACTION_GRACE) ->
     """
     from .message_store import MESSAGES_PARENT
 
-    if conn.execute(text("SELECT to_regclass('runtime_settings')")).scalar() is None:
+    tables = inspect(conn)
+    if not tables.has_table("runtime_settings"):
         return []
     bots = [row[0] for row in conn.execute(text(
         "SELECT scope_id FROM runtime_settings WHERE scope_type='bot' "
         "AND key='companion_memory' AND CAST(value_json AS TEXT)='true'"))]
     if not bots:
         return []
-    has_cursors = conn.execute(text("SELECT to_regclass(:t)"), {"t": CURSOR_TABLE}).scalar() is not None
+    has_cursors = tables.has_table(CURSOR_TABLE)
     cutoff = now.timestamp() - grace.total_seconds()
     lagging = []
     for bot_id in sorted(bots):
