@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 
 import anyio
 import pytest
@@ -261,14 +260,15 @@ def test_wait_seconds_is_finite_and_bounded(value, expected):
 def test_fetch_stops_waiting_when_the_caller_hangs_up(monkeypatch):
     store = FakeStore()
     store.ack = lambda *_: 0
-    store.pending = lambda _id: []
+    polls = []
+    store.pending = lambda _id: polls.append(_id) or []
     monkeypatch.setattr(endpoints, "mail_store", lambda config=None: store)
     monkeypatch.setattr(endpoints, "_config", lambda: None)
-    monkeypatch.setattr(endpoints, "POLL_SECONDS", 0.01)
-    started = time.monotonic()
+    # One pause would outlast the whole wait: only the hang-up can end it early.
+    monkeypatch.setattr(endpoints, "POLL_SECONDS", 10 * endpoints.MAX_WAIT_SECONDS)
     status, body = _call(mail.PATH_FETCH, "POST", {"from": {"install_id": "laptop-id", "name": "laptop"},
                                                     "wait_seconds": 25}, hang_up=True)
-    assert status == 200 and body["mail"] == [] and time.monotonic() - started < 5
+    assert status == 200 and body["mail"] == [] and 1 <= len(polls) <= 2
 
 
 def test_fetch_acks_then_returns_pending(monkeypatch):

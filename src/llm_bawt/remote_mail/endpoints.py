@@ -118,7 +118,8 @@ async def _fetch(config, body: Any, gone: anyio.Event | None = None) -> dict[str
         items = await anyio.to_thread.run_sync(lambda: store.pending(install_id))
         if items or time.monotonic() >= deadline or (gone is not None and gone.is_set()):
             return {"protocol": PROTOCOL, "mail": items}
-        await anyio.sleep(POLL_SECONDS)
+        with anyio.move_on_after(POLL_SECONDS):  # a hang-up ends the pause at once
+            await (gone.wait() if gone is not None else anyio.sleep_forever())
 
 
 async def _fetch_request(config, receive_) -> dict[str, Any]:
