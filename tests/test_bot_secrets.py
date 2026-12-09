@@ -169,10 +169,26 @@ def test_expiry_bounds(client, seconds):
     assert response.status_code == 422
 
 
+def test_single_segment_bot_routes(client, store):
+    # BawtHub's user-bound proxy matches OpenAPI templates segment by segment.
+    paths = client.app.openapi()["paths"]
+    assert {"put", "delete"} <= set(paths["/v1/internal/bot-secrets/{short_name}"])
+
+    put = client.put("/v1/internal/bot-secrets/api-key", headers=AUTH,
+                     json={"value": "fixture-value-456", "expires_in_seconds": 3600})
+    assert put.status_code == 200 and put.json()["name"] == "bot/api-key"
+    assert "fixture-value-456" not in put.text
+    assert store.get("bot/api-key") == "fixture-value-456"
+    assert client.delete("/v1/internal/bot-secrets/api-key", headers=AUTH).json()["deleted"] is True
+    assert store.get("bot/api-key") is None
+
+
 def test_list_and_delete_need_service_token(client, store):
     store.put("bot/t", "v")
     assert client.get("/v1/internal/bot-secrets").status_code == 401
     assert client.delete(f"{URL}/bot/t").status_code == 401
+    assert client.put("/v1/internal/bot-secrets/t", json={"value": "w"}).status_code == 401
+    assert client.delete("/v1/internal/bot-secrets/t").status_code == 401
     assert store.get("bot/t") == "v"
 
 

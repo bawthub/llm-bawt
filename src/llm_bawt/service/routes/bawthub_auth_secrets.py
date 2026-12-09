@@ -145,6 +145,19 @@ async def list_bot_secrets(store: BawtHubAuthSecretStore = Depends(get_secret_st
     return JSONResponse({"secrets": [secret_info_json(info) for info in infos]}, headers=NO_STORE)
 
 
+# Single-segment save/delete for BawtHub's user-bound proxy: OpenAPI publishes
+# ``{name:path}`` as ``{name}``, so its route contract can't match ``bot/<name>``.
+@list_router.put("/v1/internal/bot-secrets/{short_name}")
+async def put_bot_secret(short_name: str, request: Request,
+                         store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    return await put_secret(BOT_PREFIX + short_name, request, store)
+
+
+@list_router.delete("/v1/internal/bot-secrets/{short_name}")
+async def delete_bot_secret(short_name: str, store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    return await delete_secret(BOT_PREFIX + short_name, store)
+
+
 # TASK-2942: a bot script reads one bot secret by its short name. The bridge
 # ``bot_secrets`` gate (always enforced; not the ``vault`` gate) opens it;
 # the value goes to the script's stdout, never into a tool result.
