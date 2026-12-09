@@ -417,6 +417,7 @@ def test_remote_mail_lands_in_the_named_owners_chat(delivery_route) -> None:
 def test_remote_mail_with_an_owner_reaches_a_chat_bot(delivery_route, monkeypatch) -> None:
     """TASK-2946: the owner picks the chat; it doesn't make mail a service dispatch."""
     chat_bot = SimpleNamespace(agent_backend=None, harness="chat", bot_type="chat")
+    route.get_service().config.POSTGRES_PASSWORD = ""  # no DB: skip the persisted-settings read
     monkeypatch.setattr(send, "BotManager", lambda config: SimpleNamespace(
         get_bot=lambda slug: chat_bot if slug.strip().lower() == "pal" else None,
     ))
