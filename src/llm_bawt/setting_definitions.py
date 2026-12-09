@@ -330,6 +330,21 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "woken to check it. Empty: only POST /v1/task-chain/events fires releases."
         ),
     ),
+    # TASK-2946: global only; read by remote_mail.identity. Unset: the first
+    # label of the public origin's host, else "bawthub".
+    "install_name": SettingDefinition(
+        key="install_name",
+        type="str",
+        default=None,
+        applies_to=(),  # GLOBAL-ONLY
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Install name",
+        help=(
+            "Global only: this install's name in bot addresses on other connected "
+            "installs (a bot here is reached as bot@name). Lowercase letters, digits, "
+            "'-' and '_'. Unset: derived from the public origin."
+        ),
+    ),
     "task_chain_restart_operations": SettingDefinition(
         key="task_chain_restart_operations",
         type="string_list",

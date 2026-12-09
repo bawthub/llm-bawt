@@ -18,6 +18,7 @@ from llm_bawt.bot_types import normalize_bot_type
 from .bot_access_deliveries import ScopedDeliveryReader
 from .delivery_receipt_compact import compact_send_receipt
 from llm_bawt.inter_bot_send_targets import SelectorError
+from llm_bawt.remote_mail.address import is_remote_address
 from .inter_bot_fanout import (
     gate_refusal_receipt, selector_error, send_batch, send_outcome_unknown, single_explicit_target,
     uncertain_receipt,
@@ -379,6 +380,27 @@ async def _send_fanout(
     return {**result, "skipped": skipped} if skipped else result
 
 
+async def _send_remote(sender_bot_id: str, target: str, message: str, idempotency_key: str | None,
+                       *, waited: bool, resets: bool) -> dict:
+    """TASK-2946: one async message to ``bot@install`` over the install connection."""
+    from llm_bawt.remote_mail.mail import MailError, send
+    from llm_bawt.utils.config import Config
+
+    if waited or resets:
+        return {"success": False, "dispatched": False, "bot_id": target, "sender": sender_bot_id,
+                "error": ("A bot on another install gets one async message: no wait_for_reply "
+                          "or session reset. Its reply arrives in your chat as a new message.")}
+    if is_remote_address(sender_bot_id):
+        return {"success": False, "dispatched": False, "bot_id": target,
+                "error": "A remote bot's message cannot be relayed to a third install"}
+    try:
+        receipt = await send(Config(), sender_bot_id, target, message, idempotency_key)
+    except MailError as exc:
+        return {"success": False, "dispatched": False, "bot_id": target, "sender": sender_bot_id,
+                "error": str(exc)}
+    return {**receipt, "bot_id": target, "sender": sender_bot_id, "mode": "remote"}
+
+
 @mcp.tool(name="bots_send_message")
 async def send_message_to_bot(
     target_bot_id: str = "",
@@ -430,6 +452,11 @@ async def send_message_to_bot(
       effects unless the key already owns a delivery. Cannot be combined with
       ``delivery="steer_or_idle"``; task handoffs (``task_id``) require a key.
 
+    ``target_bot_id="bot@install"`` (TASK-2946) reaches a bot on another install
+    this one is connected to. It is always one async message: its reply arrives
+    later in your chat as a message from that address, which you answer the
+    same way.
+
     Name the recipient with exactly one of ``target_bot_id`` or ``targets``.
     ``targets`` is ``{"bots": [...]}`` (or a bare list), ``{"all_agents": true}``,
     ``{"backends": [...]}`` or ``{"tags": [...]}``; you are left out. One
@@ -459,6 +486,12 @@ async def send_message_to_bot(
             "error": str(exc),
             "bot_id": target_bot_id,
         }
+    if targets is None and is_remote_address(target_bot_id):
+        return await _send_remote(
+            sender_bot_id, target_bot_id, message, idempotency_key,
+            waited=bool(wait_for_reply or fire_and_forget is False),
+            resets=any(v is not None for v in (session_policy, reset_session_before_delivery, retain_history)),
+        )
     try:
         require_one_recipient(target_bot_id, targets)
         mode = resolve_send_mode(

@@ -441,6 +441,10 @@ async def lifespan(app):
     from .bridge_down_alert import run_bridge_down_alert
     service._bridge_down_alert_task = asyncio.create_task(
         run_bridge_down_alert(config), name="bridge-down-alert")
+    # TASK-2946: collect bot mail queued for this install on connected installs.
+    from ..remote_mail.poller import run_remote_mail_poller
+    service._remote_mail_task = asyncio.create_task(
+        run_remote_mail_poller(config), name="remote-mail-poller")
     if scheduler is not None:
         scheduler.wake_hub = service._commit_wake_hub
         scheduler.on_runs_changed = lambda: mark_state(service, MAINTENANCE_JOBS)
@@ -572,6 +576,7 @@ BACKGROUND_TASK_ATTRIBUTES = (
     "_ops_bell_task",
     "_house_watcher_task",
     "_bridge_down_alert_task",
+    "_remote_mail_task",
     "_claude_refresh_task",
     "_codex_refresh_task",
 )

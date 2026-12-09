@@ -154,6 +154,12 @@ class DeliveryCreate(_DeliveryFields):
     raw_message: bool | None = Field(
         default=None, description="Store the message verbatim, without sender attribution.",
     )
+    # TASK-2946: set only by remote_mail when it admits mail from a bot on a
+    # connected install; refused on a request carrying a bot turn capability.
+    remote_sender: str | None = Field(
+        default=None, max_length=128,
+        description="bot@install of a bot on a connected install; it authors the delivery.",
+    )
 
     @model_validator(mode="after")
     def _steer_only_is_a_steer(self) -> DeliveryCreate:
@@ -232,6 +238,25 @@ def _format_delivery_message(message: str, author: AuthorReference) -> str:
     if author.entity_type == "bot" and author.entity_id != "unknown":
         return f"Message from bot '{author.entity_id}': {message}"
     return message
+
+
+def _remote_author(request: Any, body: DeliveryCreate) -> tuple[str, AuthorReference]:
+    """``(sender, author)`` for mail from a bot on a connected install (TASK-2946).
+
+    Only remote_mail sets ``remote_sender``; a bot tool request is refused.
+    The address authors an async delivery, so the recipient's reply goes back
+    to it with bots_send_message.
+    """
+    from .remote_mail.address import AddressError, parse_address
+
+    _refuse_bot_privileged(request, ["remote_sender"])
+    try:
+        address = str(parse_address(body.remote_sender))
+    except AddressError as exc:
+        raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
+    if body.reply_mode != "async" or body.author_entity_type is not None or body.author_entity_id is not None:
+        raise DeliveryRefused(status_code=422, detail="remote_sender sends one async bot-authored delivery")
+    return address, AuthorReference.bot(address)
 
 
 def _is_real_bot(bots: BotManager, bot_id: str | None) -> bool:
@@ -424,6 +449,9 @@ class DeliverySender:
         except ValueError as exc:
             raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
         author = explicit_author or AuthorReference.bot(sender)
+        remote = body.remote_sender is not None
+        if remote:
+            sender, author = _remote_author(request, body)
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:
@@ -431,7 +459,7 @@ class DeliverySender:
         if not body.message.strip():
             raise DeliveryRefused(status_code=422, detail="message is required")
         bots = BotManager(self.service.config)
-        if author.entity_type == "bot" and not _is_real_bot(bots, author.entity_id):
+        if author.entity_type == "bot" and not remote and not _is_real_bot(bots, author.entity_id):
             # A bot-authored row renders as that bot; "unknown" is not one (TASK-1241).
             raise DeliveryRefused(
                 status_code=422,

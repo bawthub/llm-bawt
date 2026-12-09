@@ -88,6 +88,9 @@ class EntityPresentationResolver:
 
             profile = profiles.get((entity_type, entity_id), {})
             bot = bots.get(entity_id, {}) if entity_type == "bot" else {}
+            if entity_type == "bot" and not bot and "@" in entity_id:
+                result[key] = self._remote_bot(author)
+                continue
             exists = bool(profile or bot)
             # Registered bots use the registry row as a unit. Falling back
             # field-by-field can revive a cleared avatar with an old render.
@@ -163,6 +166,20 @@ class EntityPresentationResolver:
     @staticmethod
     def _stable_color(entity_type: str, entity_id: str) -> str:
         return stable_entity_color(entity_type, entity_id)
+
+    def _remote_bot(self, author: AuthorReference) -> EntityPresentation:
+        """TASK-2946: a bot on a connected install, shown by its address (Beta@hub)."""
+        bot, _, install = (author.entity_id or "").partition("@")
+        name = bot.replace("-", " ").replace("_", " ").title()
+        return EntityPresentation(
+            entity_type="bot",
+            entity_id=author.entity_id,
+            display_name=f"{name}@{install}",
+            color=self._stable_color("bot", author.entity_id or ""),
+            avatar=None,
+            avatar_render=None,
+            status=author.status,
+        )
 
     def _system(self, author: AuthorReference) -> EntityPresentation:
         """TASK-1807: fixed first-party label; no profile lookup."""

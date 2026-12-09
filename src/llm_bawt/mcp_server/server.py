@@ -642,10 +642,14 @@ def run_server(
 
         # TASK-2610: agent-bridge bots reach granted remote MCP servers at
         # /remote-mcp/<slug>/mcp, behind the same caller gate.
-        app = mcp_auth.wrap(with_remote_mcp(
+        from llm_bawt.remote_mail.endpoints import WithInstallMail
+
+        # TASK-2946: connected installs exchange bot mail at /.well-known/bawthub/*,
+        # behind the same caller gate.
+        app = mcp_auth.wrap(WithInstallMail(with_remote_mcp(
             BotAccessMiddleware(TaskTurnCapabilityMiddleware(
                 mcp.streamable_http_app(**HTTP_APP_OPTIONS, host=final_host))),
-            security_settings=HTTP_APP_OPTIONS["transport_security"]))
+            security_settings=HTTP_APP_OPTIONS["transport_security"])))
         config = uvicorn.Config(
             app,
             host=final_host,
