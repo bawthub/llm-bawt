@@ -392,3 +392,19 @@ def test_signed_bot_request_cannot_claim_system_author(delivery_route) -> None:
         asyncio.run(route.create_delivery(body, request))
     assert error.value.status_code == 403
     delivery_route.enqueue.assert_not_called()
+
+
+def test_system_notice_reaches_the_named_owner_and_echoes_it(delivery_route) -> None:
+    """TASK-2927 review: the configured owner, not DEFAULT_USER, and the receipt says so."""
+    delivery_route.payload.return_value = {"user": "second-user"}
+    body = route.DeliveryCreate(target_bot_id="snark", message="notice", session_policy="continue",
+                                sender_bot_id="system", author_entity_type="bot", author_entity_id="system",
+                                owner_user_id="second-user", prefer_steer=False)
+    asyncio.run(route.create_delivery(body))
+    assert delivery_route.enqueue.call_args.kwargs["payload"]["user"] == "second-user"
+
+
+def test_owner_user_id_is_only_for_system_notices(delivery_route) -> None:
+    with pytest.raises(HTTPException, match="only for System notices") as error:
+        _create(sender_bot_id="al", owner_user_id="second-user")
+    assert error.value.status_code == 422

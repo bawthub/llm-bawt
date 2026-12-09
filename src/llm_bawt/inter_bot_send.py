@@ -57,7 +57,7 @@ _BARE_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w-]*")
 # them). The route additionally refuses them on any request carrying a bot turn
 # capability. Neither stops a direct HTTP call: /v1/* has no service auth, the
 # same as /v1/chat/completions (TASK-1420 adds it).
-PRIVILEGED_FIELDS = ("session_id", "augment_memory", "raw_message")
+PRIVILEGED_FIELDS = ("session_id", "augment_memory", "raw_message", "owner_user_id")
 
 # Metadata only the server writes. Receipts, recovery and scheduled reset
 # continuity trust ``new_session_intent``; the fan-out rate limit counts
@@ -161,6 +161,10 @@ class DeliveryCreate(_DeliveryFields):
     remote_sender: str | None = Field(
         default=None, max_length=128,
         description="bot@install of a bot on a connected install; it authors the delivery.",
+    )
+    owner_user_id: str | None = Field(
+        default=None, min_length=1, max_length=128,
+        description="System notices only: the chat owner (default DEFAULT_USER); echoed on the receipt.",
     )
 
     @model_validator(mode="after")
@@ -464,6 +468,8 @@ class DeliverySender:
             if (sender != SYSTEM_BOT_ID or body.reply_mode != "async" or body.from_selector
                     or body.reset_requested or body.steer_only):
                 raise DeliveryRefused(status_code=422, detail="System authors are only for plain service notices")
+        elif body.owner_user_id is not None:
+            raise DeliveryRefused(status_code=422, detail="owner_user_id is only for System notices")
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:
@@ -521,7 +527,7 @@ class DeliverySender:
         try:
             delivery_user = resolve_delivery_user(
                 self.service.config,
-                author.entity_id if author.entity_type == "user" else None,
+                author.entity_id if author.entity_type == "user" else body.owner_user_id,
                 caller.user_id if caller is not None else None,
             )
             policy = normalize_session_policy(
@@ -715,4 +721,7 @@ class DeliverySender:
         )
         if stored_payload.get(STEER_ONLY_KEY):
             status_code, result = _steer_only_receipt(current, status_code, result)
+        if system_notice:
+            # TASK-2927: the owner whose chat it reached, for the caller to verify.
+            result["owner_user_id"] = stored_payload.get("user")
         return status_code, result
