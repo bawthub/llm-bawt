@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
+import anyio
 import pytest
 
+from llm_bawt.api_auth.middleware import Principal
 from llm_bawt.entity_presentation import EntityPresentationResolver
+from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.remote_mail import endpoints, mail
 from llm_bawt.remote_mail.address import AddressError, parse_address
@@ -140,6 +144,70 @@ def test_receive_labels_sender_by_connection_slug_when_collected(wired):
     assert admitted[1][0]["to_bot"] == "beta"
 
 
+class _Response:
+    def __init__(self, status_code, data):
+        self.status_code, self._data = status_code, data
+
+    def json(self):
+        return self._data
+
+
+@pytest.fixture
+def route(monkeypatch):
+    """The local delivery route's answer to admit()'s POST."""
+    import httpx
+
+    answer = {}
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def post(self, url, json, timeout):
+            answer["body"] = json
+            return _Response(*answer["reply"])
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    return answer
+
+
+GOOD = mail.envelope({"install_id": "hub-id", "name": "hub"}, "beta", "alpha", "hi", None)
+
+
+def test_admit_accepts_a_queued_delivery(route):
+    route["reply"] = (202, {"delivery_id": "d1", "status": "QUEUED", "success": True})
+    result = run(mail.admit(GOOD, Peer("hub-id", "hub", None)))
+    assert result == {"delivery_id": "d1", "status": "QUEUED", "from": "beta@hub"}
+    assert route["body"]["remote_sender"] == "beta@hub" and route["body"]["reply_mode"] == "async"
+
+
+@pytest.mark.parametrize("reply", [
+    (404, {"delivery_id": "d2", "status": "FAILED", "success": False, "last_error": "unknown bot"}),
+    (422, {"delivery_id": "d3", "status": "FAILED", "success": False}),
+    (422, {"detail": "message is required"}),
+    (403, {"detail": {"error": "refused"}}),
+    (202, {"delivery_id": "d4", "status": "CANCELLED", "success": False}),
+    (200, {}),
+])
+def test_admit_reports_a_terminal_or_refused_delivery_as_refused(route, reply):
+    route["reply"] = reply
+    with pytest.raises(mail.MailError):
+        run(mail.admit(GOOD, Peer("hub-id", "hub", None)))
+
+
+def test_admit_treats_an_unrecorded_server_error_as_transient(route):
+    route["reply"] = (503, {"detail": "down"})
+    with pytest.raises(RuntimeError) as caught:
+        run(mail.admit(GOOD, Peer("hub-id", "hub", None)))
+    assert not isinstance(caught.value, mail.MailError)
+
+
 def test_receive_refuses_own_install(wired):
     with pytest.raises(mail.MailError):
         run(mail.receive(None, mail.envelope(SELF, "x", "y", "loop", None)))
@@ -147,25 +215,60 @@ def test_receive_refuses_own_install(wired):
 
 # --- :8001 endpoints -------------------------------------------------------------
 
-def _call(path, method="GET", body=None, headers=()):
+CONNECTION = Principal("someone", "user")
+
+
+def _call(path, method="GET", body=None, headers=(), principal=CONNECTION, hang_up=False):
     sent = []
     chunks = [json.dumps(body).encode()] if body is not None else [b""]
 
     async def receive():
-        return {"type": "http.request", "body": chunks.pop(0) if chunks else b"", "more_body": False}
+        if chunks:
+            return {"type": "http.request", "body": chunks.pop(0), "more_body": False}
+        if hang_up:
+            return {"type": "http.disconnect"}
+        await anyio.sleep_forever()  # a real server blocks until the client leaves
 
     async def send(message):
         sent.append(message)
 
-    scope = {"type": "http", "path": path, "method": method, "headers": list(headers)}
+    scope = {"type": "http", "path": path, "method": method, "headers": list(headers),
+             "state": {"api_principal": principal}}
     run(endpoints.WithInstallMail(None)(scope, receive, send))
     return sent[0]["status"], json.loads(sent[1]["body"])
 
 
-def test_endpoints_refuse_bot_turns(monkeypatch):
-    from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
-    status, body = _call(mail.PATH_INSTALL, headers=[(TASK_TURN_CONTEXT_HEADER.lower().encode(), b"x")])
+@pytest.mark.parametrize("principal,headers", [
+    (CONNECTION, [(TASK_TURN_CONTEXT_HEADER.lower().encode(), b"x")]),  # a bot turn
+    (None, []),  # anonymous: the gate passes callers through in off/log mode
+    (Principal("bawthub-service", "service"), []),
+    (Principal("bawthub-service", "key"), []),
+    (Principal("alpha", "bot"), []),
+])
+def test_endpoints_require_a_connection_credential(principal, headers):
+    status, body = _call(mail.PATH_INSTALL, headers=headers, principal=principal)
     assert status == 403 and body["error"] == "install_credential_required"
+
+
+@pytest.mark.parametrize("value,expected", [
+    (5, 5.0), ("7", 7.0), (-1, 0.0), (99, endpoints.MAX_WAIT_SECONDS), (None, 0.0), ("x", 0.0),
+    (float("inf"), 0.0), (float("nan"), 0.0), ("inf", 0.0), ("-inf", 0.0),
+])
+def test_wait_seconds_is_finite_and_bounded(value, expected):
+    assert endpoints._wait_seconds(value) == expected
+
+
+def test_fetch_stops_waiting_when_the_caller_hangs_up(monkeypatch):
+    store = FakeStore()
+    store.ack = lambda *_: 0
+    store.pending = lambda _id: []
+    monkeypatch.setattr(endpoints, "mail_store", lambda config=None: store)
+    monkeypatch.setattr(endpoints, "_config", lambda: None)
+    monkeypatch.setattr(endpoints, "POLL_SECONDS", 0.01)
+    started = time.monotonic()
+    status, body = _call(mail.PATH_FETCH, "POST", {"from": {"install_id": "laptop-id", "name": "laptop"},
+                                                    "wait_seconds": 25}, hang_up=True)
+    assert status == 200 and body["mail"] == [] and time.monotonic() - started < 5
 
 
 def test_fetch_acks_then_returns_pending(monkeypatch):

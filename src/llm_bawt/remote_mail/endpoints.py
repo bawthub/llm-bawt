@@ -1,8 +1,9 @@
 """Install-to-install mail endpoints on the :8001 listener (TASK-2946).
 
-Mounted inside the MCP caller gate, so every request already carries a
-verified credential: the token of the connection the calling install holds.
-A bot turn capability is refused: these speak for an install, not a bot.
+Mounted inside the MCP caller gate. Each request must carry a verified
+connection credential (the user token the calling install's connection
+holds), whatever the gate's mode; a bot turn capability, bridge, service key
+or anonymous caller is refused: these speak for an install, not a bot.
 
 * ``GET  /.well-known/bawthub/install``     this install's id and name
 * ``POST /.well-known/bawthub/mail``        deliver one envelope here
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -61,12 +63,39 @@ def _has_turn(scope) -> bool:
     return any(k.lower() == name for k, _ in scope.get("headers") or ())
 
 
+# A connection credential is a signed-in user's token (OAuth or personal),
+# verified by the MCP OAuth layer. Service keys (the only keys :8001 accepts),
+# bot turns, bridges and anonymous callers (gate in off/log mode) are not.
+INSTALL_PRINCIPAL_KINDS = frozenset({"user"})
+
+
+def _connection_caller(scope) -> bool:
+    principal = (scope.get("state") or {}).get("api_principal")
+    return getattr(principal, "kind", None) in INSTALL_PRINCIPAL_KINDS and not _has_turn(scope)
+
+
+def _wait_seconds(value: Any) -> float:
+    try:
+        wait = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(max(wait, 0.0), MAX_WAIT_SECONDS) if math.isfinite(wait) else 0.0
+
+
+async def _until_disconnect(receive_, gone: anyio.Event) -> None:
+    while True:
+        message = await receive_()
+        if message.get("type") == "http.disconnect":
+            gone.set()
+            return
+
+
 def _config():
     from ..utils.config import Config
     return Config()
 
 
-async def _fetch(config, body: Any) -> dict[str, Any]:
+async def _fetch(config, body: Any, gone: anyio.Event | None = None) -> dict[str, Any]:
     if not isinstance(body, dict) or not isinstance(body.get("from"), dict):
         raise MailError("malformed fetch")
     caller = body["from"]
@@ -84,21 +113,40 @@ async def _fetch(config, body: Any) -> dict[str, Any]:
     acks = body.get("ack") if isinstance(body.get("ack"), list) else []
     if acks:
         await anyio.to_thread.run_sync(lambda: store.ack(install_id, acks))
-    try:
-        wait = min(max(float(body.get("wait_seconds") or 0), 0.0), MAX_WAIT_SECONDS)
-    except (TypeError, ValueError):
-        wait = 0.0
-    deadline = time.monotonic() + wait
+    deadline = time.monotonic() + _wait_seconds(body.get("wait_seconds"))
     while True:
         items = await anyio.to_thread.run_sync(lambda: store.pending(install_id))
-        if items or time.monotonic() >= deadline:
+        if items or time.monotonic() >= deadline or (gone is not None and gone.is_set()):
             return {"protocol": PROTOCOL, "mail": items}
         await anyio.sleep(POLL_SECONDS)
 
 
+async def _fetch_request(config, receive_) -> dict[str, Any]:
+    """Fetch, but stop waiting once the collecting install hangs up."""
+    body = await _body(receive_)
+    gone = anyio.Event()
+    outcome: list = []
+
+    async def fetch() -> None:
+        try:
+            outcome.append(await _fetch(config, body, gone))
+        except Exception as exc:  # noqa: BLE001 - re-raised below, outside the task group
+            outcome.append(exc)
+        group.cancel_scope.cancel()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(_until_disconnect, receive_, gone)
+        group.start_soon(fetch)
+    if not outcome:
+        raise RuntimeError("fetch cancelled")
+    if isinstance(outcome[0], Exception):
+        raise outcome[0]
+    return outcome[0]
+
+
 async def handle(scope, receive_, send) -> None:
     path, method = scope.get("path"), scope.get("method")
-    if _has_turn(scope):
+    if not _connection_caller(scope):
         await _json(send, 403, {"error": "install_credential_required"})
         return
     config = _config()
@@ -111,7 +159,7 @@ async def handle(scope, receive_, send) -> None:
             identity = await anyio.to_thread.run_sync(self_identity, config)
             await _json(send, 200, {"protocol": PROTOCOL, "install": identity, **result})
         elif path == PATH_FETCH and method == "POST":
-            await _json(send, 200, await _fetch(config, await _body(receive_)))
+            await _json(send, 200, await _fetch_request(config, receive_))
         else:
             await _json(send, 405, {"error": "method_not_allowed"})
     except MailError as exc:

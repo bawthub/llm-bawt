@@ -131,13 +131,19 @@ async def admit(mail: dict[str, Any], peer: Peer) -> dict[str, Any]:
         data = response.json()
     except ValueError:
         data = {}
-    if response.status_code >= 500 and not (isinstance(data, dict) and data.get("delivery_id")):
+    if not isinstance(data, dict):
+        data = {}
+    recorded = bool(data.get("delivery_id"))
+    if response.status_code >= 500 and not recorded:
         # Transient: not a refusal, so collected mail stays unacknowledged and is retried.
         raise RuntimeError(f"delivery route unavailable ({response.status_code})")
-    if response.status_code >= 400 and not (isinstance(data, dict) and data.get("delivery_id")):
-        detail = data.get("detail") if isinstance(data, dict) else None
+    if response.status_code >= 400 or data.get("success") is False or not recorded:
+        # Permanent: refused outright, or recorded already terminal (e.g. no such bot).
+        detail = data.get("detail") or data.get("last_error")
         if isinstance(detail, dict):
             detail = detail.get("detail") or detail.get("error")
+        if response.status_code == 404:
+            detail = f"No bot named {mail['to_bot']!r} here"
         raise MailError(str(detail or f"delivery refused ({response.status_code})"))
     return {"delivery_id": data.get("delivery_id"), "status": data.get("status"), "from": address}
 
