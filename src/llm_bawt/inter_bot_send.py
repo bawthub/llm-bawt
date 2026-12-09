@@ -26,6 +26,7 @@ from .agent_context import (
     validate_session_policy,
 )
 from .bot_types import NATIVE_TURN, accepts_delivery, durable_agent_backend
+from .bot_identities import SYSTEM_BOT_ID
 from .bots import BotManager
 from .inter_bot_delivery import CANCELLED, submission_result
 from .inter_bot_delivery_user import resolve_delivery_user
@@ -82,7 +83,8 @@ class _DeliveryFields(BaseModel):
     sender_bot_id: str = "unknown"
     author_entity_type: Literal["user", "bot"] | None = Field(
         default=None,
-        description="Automated service notices use user/system; sender_bot_id and metadata retain service provenance.",
+        description=("Automated notices to the owner's chat use sender_bot_id=system with author bot/system "
+                     "(shown as System); user/system runs in System's own thread."),
     )
     author_entity_id: str | None = Field(default=None, max_length=128)
     message: str
@@ -452,6 +454,16 @@ class DeliverySender:
         remote = body.remote_sender is not None
         if remote:
             sender, author = _remote_author(request, body)
+        system_notice = author.entity_type == "bot" and author.entity_id == SYSTEM_BOT_ID
+        if system_notice:
+            # TASK-2927: an automated notice (GitHub failure, monitor wake) lands
+            # in the owner's chat with the target, shown as System rather than
+            # as the owner. System is a presentation identity, not a runnable
+            # bot: service callers only, and only for a plain one-way notice.
+            _refuse_bot_privileged(request, ["author_entity_id"])
+            if (sender != SYSTEM_BOT_ID or body.reply_mode != "async" or body.from_selector
+                    or body.reset_requested or body.steer_only):
+                raise DeliveryRefused(status_code=422, detail="System authors are only for plain service notices")
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:
@@ -459,7 +471,7 @@ class DeliverySender:
         if not body.message.strip():
             raise DeliveryRefused(status_code=422, detail="message is required")
         bots = BotManager(self.service.config)
-        if author.entity_type == "bot" and not remote and not _is_real_bot(bots, author.entity_id):
+        if author.entity_type == "bot" and not remote and not system_notice and not _is_real_bot(bots, author.entity_id):
             # A bot-authored row renders as that bot; "unknown" is not one (TASK-1241).
             raise DeliveryRefused(
                 status_code=422,

@@ -321,7 +321,6 @@ def _create(**kwargs):
     {},
     {"sender_bot_id": "unknown"},
     {"sender_bot_id": "ghost"},
-    {"sender_bot_id": "system", "author_entity_type": "bot", "author_entity_id": "system"},
     {"sender_bot_id": "al", "author_entity_type": "bot", "author_entity_id": "unknown"},
 ])
 def test_route_rejects_bot_author_that_is_not_a_real_bot(delivery_route, fields) -> None:
@@ -360,3 +359,36 @@ def test_service_notice_uses_existing_system_user_and_preserves_sender(delivery_
     assert kwargs["author"].entity_id == "system"
     assert kwargs["payload"]["user"] == "system"
     assert kwargs["metadata"]["source"] == service_sender
+
+
+def test_system_notice_lands_in_the_owners_chat_authored_as_system(delivery_route) -> None:
+    """TASK-2927: an automated notice shows as System, not as the owner."""
+    _create(sender_bot_id="system", author_entity_type="bot", author_entity_id="system",
+            user_message_id="00000000-0000-4000-8000-000000002927", prefer_steer=False)
+    kwargs = delivery_route.enqueue.call_args.kwargs
+    assert kwargs["sender_bot_id"] == "system"
+    assert (kwargs["author"].entity_type, kwargs["author"].entity_id) == ("bot", "system")
+    assert kwargs["payload"]["user"] == "operator"
+
+
+@pytest.mark.parametrize("fields", [
+    {"sender_bot_id": "al"},
+    {"sender_bot_id": "system", "reply_mode": "waited", "prefer_steer": False},
+])
+def test_system_author_is_only_for_plain_service_notices(delivery_route, fields) -> None:
+    with pytest.raises(HTTPException, match="plain service notices") as error:
+        _create(author_entity_type="bot", author_entity_id="system", **fields)
+    assert error.value.status_code == 422
+    delivery_route.enqueue.assert_not_called()
+
+
+def test_signed_bot_request_cannot_claim_system_author(delivery_route) -> None:
+    from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
+
+    body = route.DeliveryCreate(target_bot_id="snark", message="notice", session_policy="continue",
+                                sender_bot_id="system", author_entity_type="bot", author_entity_id="system")
+    request = SimpleNamespace(headers={TASK_TURN_CONTEXT_HEADER: "capability"})
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(route.create_delivery(body, request))
+    assert error.value.status_code == 403
+    delivery_route.enqueue.assert_not_called()
