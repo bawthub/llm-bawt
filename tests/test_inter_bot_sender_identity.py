@@ -414,6 +414,18 @@ def test_remote_mail_lands_in_the_named_owners_chat(delivery_route) -> None:
     assert delivery_route.enqueue.call_args.kwargs["payload"]["user"] == "second-user"
 
 
+def test_remote_mail_with_an_owner_reaches_a_chat_bot(delivery_route, monkeypatch) -> None:
+    """TASK-2946: the owner picks the chat; it doesn't make mail a service dispatch."""
+    chat_bot = SimpleNamespace(agent_backend=None, harness="chat", bot_type="chat")
+    monkeypatch.setattr(send, "BotManager", lambda config: SimpleNamespace(
+        get_bot=lambda slug: chat_bot if slug.strip().lower() == "pal" else None,
+    ))
+    body = route.DeliveryCreate(target_bot_id="pal", message="hi", sender_bot_id="beta@hub",
+                                remote_sender="beta@hub", owner_user_id="second-user", prefer_steer=False)
+    asyncio.run(route.create_delivery(body))
+    assert delivery_route.enqueue.call_args.kwargs["payload"]["user"] == "second-user"
+
+
 def test_owner_user_id_is_only_for_system_notices(delivery_route) -> None:
     with pytest.raises(HTTPException, match="only for System notices") as error:
         _create(sender_bot_id="al", owner_user_id="second-user")

@@ -502,7 +502,10 @@ class DeliverySender:
             metadata[NATIVE_TURN] = True
         # A service dispatch: fail typed before admission rather than leaving a
         # FAILED row that also burns the caller's pinned UUID.
-        service_dispatch = bool(privileged) or body.user_message_id is not None
+        # Remote mail's owner only picks whose chat it lands in; it is ordinary
+        # bot mail, so chat bots take it like any local delivery.
+        dispatch_fields = [f for f in privileged if not (remote and f == "owner_user_id")]
+        service_dispatch = bool(dispatch_fields) or body.user_message_id is not None
         if service_dispatch and not target_exists:
             raise DeliveryRefused(status_code=404, detail={
                 "error": "unknown_target", "detail": f"Unknown target bot {target!r}",
