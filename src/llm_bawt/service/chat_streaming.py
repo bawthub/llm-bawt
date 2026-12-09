@@ -694,6 +694,12 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             # is scrubbed at block boundaries (not per-token), so audio still
             # streams — just at paragraph granularity.
             "tts_scrubbed": tts_scrub,
+            # TASK-2950: a bare /new replies with an app-authored status
+            # receipt, not a bot reply, so speak-responses must not read it.
+            "speak": not (
+                bridge_reset_action == "reset_only"
+                or (chat_reset is not None and chat_reset.follow_up is None)
+            ),
             "ts": time.time(),
         })
 

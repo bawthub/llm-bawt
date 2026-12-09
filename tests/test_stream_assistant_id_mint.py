@@ -79,3 +79,5 @@ def test_stream_turn_events_and_row_share_one_assistant_id(monkeypatch, supplied
     starts = [c.args[-1] for c in published.call_args_list if c.args and c.args[-1].get("_type") == "turn_start"]
     assert starts and all(event["assistant_message_id"] == persisted for event in starts)
     assert all(event["content"] == "hi" for event in starts)
+    # TASK-2950: an ordinary reply stays speakable; only a bare /new receipt is not.
+    assert all(event["speak"] is True for event in starts)
