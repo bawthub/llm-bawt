@@ -468,8 +468,9 @@ class DeliverySender:
             if (sender != SYSTEM_BOT_ID or body.reply_mode != "async" or body.from_selector
                     or body.reset_requested or body.steer_only):
                 raise DeliveryRefused(status_code=422, detail="System authors are only for plain service notices")
-        elif body.owner_user_id is not None:
-            raise DeliveryRefused(status_code=422, detail="owner_user_id is only for System notices")
+        elif body.owner_user_id is not None and not remote:
+            # Remote mail also names its owner: the person whose connection carried it.
+            raise DeliveryRefused(status_code=422, detail="owner_user_id is only for System notices and remote mail")
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:

@@ -156,7 +156,8 @@ async def handle(scope, receive_, send) -> None:
             identity = await anyio.to_thread.run_sync(self_identity, config)
             await _json(send, 200, {"protocol": PROTOCOL, **identity})
         elif path == PATH_MAIL and method == "POST":
-            result = await receive(config, await _body(receive_))
+            principal = (scope.get("state") or {}).get("api_principal")
+            result = await receive(config, await _body(receive_), owner=getattr(principal, "name", None))
             identity = await anyio.to_thread.run_sync(self_identity, config)
             await _json(send, 200, {"protocol": PROTOCOL, "install": identity, **result})
         elif path == PATH_FETCH and method == "POST":

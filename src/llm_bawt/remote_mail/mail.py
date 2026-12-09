@@ -115,8 +115,13 @@ def validate_envelope(value: Any) -> dict[str, Any]:
         raise MailError(str(exc)) from None
 
 
-async def admit(mail: dict[str, Any], peer: Peer) -> dict[str, Any]:
-    """Deliver validated mail to the local bot as an async message from ``bot@label``."""
+async def admit(mail: dict[str, Any], peer: Peer, owner: str | None = None) -> dict[str, Any]:
+    """Deliver validated mail to the local bot as an async message from ``bot@label``.
+
+    ``owner`` is the local person whose connection carried it (the pushing
+    caller, or whoever set up the collecting connection); it lands in their
+    chat. Without one, DEFAULT_USER decides.
+    """
     import httpx
 
     address = f"{mail['from']['bot']}@{peer.label}"
@@ -125,6 +130,8 @@ async def admit(mail: dict[str, Any], peer: Peer) -> dict[str, Any]:
         "remote_sender": address, "reply_mode": "async", "prefer_steer": False,
         "idempotency_key": f"remote-mail:{mail['id']}",
     }
+    if isinstance(owner, str) and owner.strip():
+        body["owner_user_id"] = owner.strip()
     async with httpx.AsyncClient() as client:
         response = await client.post(f"{_APP_BASE_URL}/v1/inter-bot-deliveries", json=body, timeout=15.0)
     try:
@@ -217,11 +224,12 @@ async def send(config, sender_bot: str, target: str, message: str,
             "note": f"{address.install} collects it over its connection to this install"}
 
 
-async def receive(config, raw: Any, connection_slug: str | None = None) -> dict[str, Any]:
+async def receive(config, raw: Any, connection_slug: str | None = None,
+                  owner: str | None = None) -> dict[str, Any]:
     """Admit one incoming envelope (pushed to us, or collected over ``connection_slug``)."""
     mail = validate_envelope(raw)
     store = mail_store(config)
     if mail["from"]["install_id"] == await asyncio.to_thread(store.self_id):
         raise MailError("mail from this install to itself")
     peer = await asyncio.to_thread(store.seen, mail["from"]["install_id"], mail["from"]["name"], connection_slug)
-    return await admit(mail, peer)
+    return await admit(mail, peer, owner)

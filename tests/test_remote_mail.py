@@ -92,13 +92,16 @@ def wired(monkeypatch):
     store = FakeStore()
     pushes: list[tuple[str, dict]] = []
     admitted: list[tuple[dict, Peer]] = []
+    owners: list[str | None] = []
+    store.owners = owners
 
     async def push(_config, slug, envelope):
         pushes.append((slug, envelope))
         return {"delivery_id": "d-1", "install": {"install_id": "hub-id", "name": "app"}}
 
-    async def admit(envelope, peer):
+    async def admit(envelope, peer, owner=None):
         admitted.append((envelope, peer))
+        owners.append(owner)
         return {"delivery_id": "local-1", "from": f"{envelope['from']['bot']}@{peer.label}"}
 
     monkeypatch.setattr(mail, "mail_store", lambda config=None: store)
@@ -184,6 +187,21 @@ def test_admit_accepts_a_queued_delivery(route):
     result = run(mail.admit(GOOD, Peer("hub-id", "hub", None)))
     assert result == {"delivery_id": "d1", "status": "QUEUED", "from": "beta@hub"}
     assert route["body"]["remote_sender"] == "beta@hub" and route["body"]["reply_mode"] == "async"
+    assert "owner_user_id" not in route["body"]
+
+
+def test_admit_lands_in_the_connection_owners_chat(route):
+    """An install without DEFAULT_USER still has an owner for incoming mail."""
+    route["reply"] = (202, {"delivery_id": "d1", "status": "QUEUED", "success": True})
+    run(mail.admit(GOOD, Peer("hub-id", "hub", None), " owner-1 "))
+    assert route["body"]["owner_user_id"] == "owner-1"
+
+
+def test_receive_passes_the_owner_through(wired):
+    store, _, _ = wired
+    run(mail.receive(None, mail.envelope({"install_id": "hub-id", "name": "app"}, "beta", "alpha", "hi", None),
+                     connection_slug="hub", owner="owner-1"))
+    assert store.owners == ["owner-1"]
 
 
 @pytest.mark.parametrize("reply", [

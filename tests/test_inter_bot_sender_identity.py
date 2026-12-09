@@ -404,6 +404,15 @@ def test_system_notice_reaches_the_named_owner_and_echoes_it(delivery_route) -> 
     assert delivery_route.enqueue.call_args.kwargs["payload"]["user"] == "second-user"
 
 
+def test_remote_mail_lands_in_the_named_owners_chat(delivery_route) -> None:
+    """TASK-2946: an install without DEFAULT_USER routes mail to the connection's owner."""
+    delivery_route.payload.return_value = {"user": "second-user"}
+    body = route.DeliveryCreate(target_bot_id="snark", message="hi", sender_bot_id="beta@hub",
+                                remote_sender="beta@hub", owner_user_id="second-user", prefer_steer=False)
+    asyncio.run(route.create_delivery(body))
+    assert delivery_route.enqueue.call_args.kwargs["payload"]["user"] == "second-user"
+
+
 def test_owner_user_id_is_only_for_system_notices(delivery_route) -> None:
     with pytest.raises(HTTPException, match="only for System notices") as error:
         _create(sender_bot_id="al", owner_user_id="second-user")

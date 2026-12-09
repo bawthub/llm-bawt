@@ -56,7 +56,7 @@ async def _fetch_once(client, config, servers, slug: str, acks: list[str]) -> li
     for raw in (response.json().get("mail") or [])[:50]:
         mail_id = raw.get("id") if isinstance(raw, dict) else None
         try:
-            await receive(config, raw, connection_slug=slug)
+            await receive(config, raw, connection_slug=slug, owner=server.updated_by)
         except MailError as exc:
             # Undeliverable here (unknown bot, malformed): acknowledge so it is not retried forever.
             logger.warning("remote mail %s from %s not delivered: %s", mail_id, slug, exc)
