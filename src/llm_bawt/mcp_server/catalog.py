@@ -9,6 +9,7 @@ FastMCP renders a tool's dict/list result with ``indent=2``, and every
 newline and indent is a model token: the same payload costs ~45% more.
 """
 
+import asyncio
 import json
 import logging
 from copy import deepcopy
@@ -107,30 +108,44 @@ def always_loaded_tools(config: dict, caller_tags=None) -> frozenset[str]:
     return frozenset(sorted(selected)[:MAX_ALWAYS_LOADED])
 
 
-def resolve_always_loaded() -> frozenset[str]:
-    """This request's preload set. Never raises: list_tools must not fail over it."""
-    bot_id = None
+PRELOAD_RESOLVE_TIMEOUT = 2.0  # seconds; a slow DB keeps the last good list
+
+
+def _caller_bot() -> str | None:
     try:
         caller = trusted_caller("tools/list", {})
         if caller is not None and caller.kind != "service":
-            bot_id = caller.bot_id or None
+            return caller.bot_id or None
     except Exception:
         pass  # bad/expired header: unknown caller
-    try:
-        from llm_bawt.bot_tags.facade import BotTags
-        from llm_bawt.runtime_setting_resolution import resolve_global_runtime_setting
-        from llm_bawt.utils.config import Config
+    return None
 
-        config = resolve_global_runtime_setting(Config(), ALWAYS_LOADED_SETTING)
-        if not isinstance(config, dict):
-            config = _code_default()
-        tags = frozenset()
-        if bot_id:
-            snapshot = BotTags().snapshot()
-            if not snapshot.available:
-                raise RuntimeError("tag snapshot unavailable")
-            tags = snapshot.tags.get(bot_id, frozenset())
-        result = always_loaded_tools(config, tags)
+
+def _resolve_from_db(bot_id: str | None) -> frozenset[str]:
+    from llm_bawt.bot_tags.facade import BotTags
+    from llm_bawt.runtime_setting_resolution import resolve_global_runtime_setting
+    from llm_bawt.utils.config import Config
+
+    config = resolve_global_runtime_setting(Config(), ALWAYS_LOADED_SETTING)
+    if not isinstance(config, dict):
+        config = _code_default()
+    tags = frozenset()
+    if bot_id:
+        snapshot = BotTags().snapshot()
+        if not snapshot.available:
+            raise RuntimeError("tag snapshot unavailable")
+        tags = snapshot.tags.get(bot_id, frozenset())
+    return always_loaded_tools(config, tags)
+
+
+async def resolve_always_loaded() -> frozenset[str]:
+    """This request's preload set. Never raises and never blocks the event loop:
+    the DB reads run off-loop with a short bound; any failure or timeout keeps
+    the caller's last good list so its cached prompt prefix doesn't flip."""
+    bot_id = _caller_bot()
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(_resolve_from_db, bot_id), PRELOAD_RESOLVE_TIMEOUT)
     except Exception as exc:
         logger.warning("Always-loaded tools unresolved (%s); keeping last list",
                        type(exc).__name__)
@@ -179,8 +194,9 @@ def compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
                 del node["anyOf"]
                 node.update(other)
                 node.pop("title", None)
-        if "default" in node and node["default"] in (None, False, "", []):
-            if node["default"] is not False or node.get("type") == "boolean":
+        if "default" in node:
+            value = node["default"]
+            if value is None or value is False or value == "" or value == []:
                 del node["default"]
         for key in _SCHEMA_MAPS:
             children = node.get(key)
@@ -296,7 +312,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
                  if tool.name not in APP_INTERNAL_TOOLS]
         if not service_request():
             tools = [tool for tool in tools if tool.name not in SERVICE_ONLY_TOOLS]
-        preload = resolve_always_loaded()
+        preload = await resolve_always_loaded()
         return [
             tool.model_copy(update={
                 # Unmigrated/new tools remain callable and discoverable. Tests

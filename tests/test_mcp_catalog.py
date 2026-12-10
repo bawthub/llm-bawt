@@ -139,7 +139,9 @@ DEFAULT_PRELOAD = frozenset(SETTING_DEFINITIONS["mcp_always_loaded_tools"].defau
 
 @pytest.mark.anyio
 async def test_only_configured_tools_are_always_loaded(monkeypatch):
-    monkeypatch.setattr(catalog, "resolve_always_loaded", lambda: DEFAULT_PRELOAD)
+    async def preload():
+        return DEFAULT_PRELOAD
+    monkeypatch.setattr(catalog, "resolve_always_loaded", preload)
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     assert DEFAULT_PRELOAD <= set(tools)
     loaded = {name for name, tool in tools.items()
@@ -164,7 +166,9 @@ def test_preload_set_union_of_tags_sorted_and_capped():
     assert len(always_loaded_tools(big, {"coder"})) == catalog.MAX_ALWAYS_LOADED
 
 
-def test_preload_never_raises_and_keeps_last_good(monkeypatch):
+@pytest.mark.anyio
+async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
+    import time
     import llm_bawt.runtime_setting_resolution as rsr
 
     def bad_caller(*_):
@@ -173,14 +177,22 @@ def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting",
                         lambda *_a, **_k: {"default": ["x"]})
     catalog._last_resolved.clear()
-    assert catalog.resolve_always_loaded() == {"x"}
+    assert await catalog.resolve_always_loaded() == {"x"}
 
     def db_down(*_a, **_k):
         raise RuntimeError("db")
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
-    assert catalog.resolve_always_loaded() == {"x"}  # last good, not the code default
+    assert await catalog.resolve_always_loaded() == {"x"}  # last good, not the code default
+
+    def db_stalled(*_a, **_k):
+        time.sleep(1)
+        return {"default": ["y"]}
+    monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_stalled)
+    monkeypatch.setattr(catalog, "PRELOAD_RESOLVE_TIMEOUT", 0.05)
+    assert await catalog.resolve_always_loaded() == {"x"}  # timeout keeps last good
     catalog._last_resolved.clear()
-    assert catalog.resolve_always_loaded() == DEFAULT_PRELOAD
+    monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
+    assert await catalog.resolve_always_loaded() == DEFAULT_PRELOAD
 
 
 def test_published_schema_drops_null_filler_but_validation_accepts_null():
@@ -189,11 +201,13 @@ def test_published_schema_drops_null_filler_but_validation_accepts_null():
               "description": "d"},
         "b": {"type": "boolean", "default": False},
         "c": {"type": "integer", "default": 3},
+        "d": {"type": "integer", "default": 0},
     }, "required": []}
     out = compact_schema(schema)["properties"]
     assert out["a"] == {"type": "string", "description": "d"}
     assert out["b"] == {"type": "boolean"}
     assert out["c"]["default"] == 3
+    assert out["d"]["default"] == 0  # 0 == False, but it is a real default
 
 
 @pytest.mark.anyio
@@ -203,6 +217,18 @@ async def test_explicit_null_still_validates_on_collapsed_field():
     registered = {t.name: t for t in await FastMCP.list_tools(mcp)}
     status = registered["tasks_update"].input_schema["properties"]["status"]
     assert {"type": "null"} in status["anyOf"]
+
+    toy = CatalogFastMCP("toy")
+    seen = []
+
+    @toy.tool(name="toy_optional")
+    async def toy_optional(value: str | None = None) -> str:
+        seen.append(value)
+        return "ok"
+    listed = {t.name: t for t in await toy.list_tools()}
+    assert listed["toy_optional"].input_schema["properties"]["value"] == {"type": "string"}
+    await FastMCP.call_tool(toy, "toy_optional", {"value": None})
+    assert seen == [None]
 
 
 @pytest.mark.anyio
