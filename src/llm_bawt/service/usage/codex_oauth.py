@@ -35,6 +35,8 @@ from pathlib import Path
 
 import httpx
 
+from . import credential_events
+
 logger = logging.getLogger(__name__)
 
 # ── Constants (lifted from codex-rs/login + proxy/adapters/openai_chatgpt.py) ──
@@ -373,10 +375,12 @@ def _refresh_serialized(*, buffer_s: float, force: bool = False) -> dict | None:
             refreshed = _refresh_upstream(dict(bundle, tokens=dict(bundle.get("tokens") or {})))
         except Exception as e:  # noqa: BLE001
             _record_refresh_outcome(str(e))
+            credential_events.record("codex", credential_events.REFRESH_FAILED)
             raise
         # Health stays degraded until the rotated bundle is saved.
         _persist_rotated(raw, db_token, refreshed)
         logger.info("Refreshed ChatGPT/codex OAuth token")
+        credential_events.record("codex", credential_events.REFRESHED)
         return refreshed
 
 

@@ -166,7 +166,8 @@ def test_auth_failure_refreshes_app_bundle_without_replaying_turn(harness, monke
 
     events = send(harness)
 
-    refresh.assert_called_once()
+    # Once before the turn (TASK-2974), once after the auth failure.
+    assert refresh.call_count == 2
     harness.bridge._supervisor_teardown.assert_called_once()
     harness.sdk.start_thread.assert_called_once()
     assert len(harness.prompts) == 1

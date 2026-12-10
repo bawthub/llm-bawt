@@ -21,14 +21,32 @@ def ensure_auth_file(auth_file: Path) -> bool:
     return materialize_auth_from_broker(auth_file) or auth_file.exists()
 
 
-def materialize_auth_from_broker(auth_file: Path) -> bool:
+# The CLI gets this instead of the real refresh token (TASK-2974). The token
+# rotates on use, so a CLI refresh from a copy the app had already rotated
+# failed with "refresh token was already used", and a CLI refresh from a
+# current copy would orphan the app's. The app is the sole refresher; the
+# bridge re-materializes before every send instead.
+CLI_REFRESH_TOKEN_PLACEHOLDER = "app-owned-refresh-token-not-available"
+
+
+def cli_bundle(bundle: dict) -> dict:
+    """The broker bundle with its refresh token withheld from the CLI."""
+    tokens = bundle.get("tokens")
+    if not isinstance(tokens, dict) or not tokens.get("refresh_token"):
+        return bundle
+    return {**bundle, "tokens": {**tokens, "refresh_token": CLI_REFRESH_TOKEN_PLACEHOLDER}}
+
+
+def materialize_auth_from_broker(auth_file: Path, *, attempts: int | None = None) -> bool:
     """Refresh the CLI's local copy without ever refreshing OAuth in the bridge."""
     api_url = (os.environ.get("LLM_BAWT_API_URL") or "").rstrip("/")
     if not api_url:
         logger.warning("LLM_BAWT_API_URL not set — cannot materialize auth.json from broker")
         return False
     headers = bridge_token.headers()
-    attempts = max(1, int(os.getenv("CODEX_AUTH_BROKER_ATTEMPTS", "8")))
+    if attempts is None:
+        attempts = int(os.getenv("CODEX_AUTH_BROKER_ATTEMPTS", "8"))
+    attempts = max(1, attempts)
     delay = max(0.0, float(os.getenv("CODEX_AUTH_BROKER_RETRY_SECONDS", "1")))
     for attempt in range(1, attempts + 1):
         try:
@@ -38,7 +56,7 @@ def materialize_auth_from_broker(auth_file: Path) -> bool:
                 timeout=10.0,
             )
             if not resp.is_error:
-                bundle = resp.json()
+                bundle = cli_bundle(resp.json())
                 auth_file.parent.mkdir(parents=True, exist_ok=True)
                 # A concurrent CLI process must never observe a truncated bundle.
                 with tempfile.NamedTemporaryFile(
@@ -53,7 +71,7 @@ def materialize_auth_from_broker(auth_file: Path) -> bool:
                         os.replace(temp_path, auth_file)
                     finally:
                         temp_path.unlink(missing_ok=True)
-                logger.info("Materialized auth.json from app broker (path=%s)", auth_file)
+                logger.debug("Materialized auth.json from app broker (path=%s)", auth_file)
                 return True
             logger.warning(
                 "Auth bundle broker returned %s on attempt %d/%d",

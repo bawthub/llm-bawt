@@ -409,6 +409,8 @@ class CodexAdapter(ProviderAdapter):
         )
         self.store.save(record)
         logger.info("Saved codex OAuth bundle to DB (account=%s)", account_id)
+        from ..usage import credential_events
+        credential_events.record("codex", credential_events.CONNECTED, actor_type="user", actor_id=None)
 
     def disconnect(self) -> bool:
         """Clear both the adapter's own key and the shared provider key."""

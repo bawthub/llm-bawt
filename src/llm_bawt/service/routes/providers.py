@@ -483,10 +483,16 @@ async def chatgpt_auth_bundle(request: Request):
     Same trust model as the token broker above. Returns the full bundle dict
     suitable for writing verbatim to auth.json.
     """
-    from ..usage.codex_oauth import _load  # noqa: PLC0415
+    from ..usage.codex_oauth import _load, _refresh_serialized  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
+    # The CLI cannot refresh its copy (TASK-2974), so hand out at least an
+    # hour of access token; the bridge re-materializes before every send.
+    try:
+        await run_in_threadpool(_refresh_serialized, buffer_s=3600)
+    except Exception:  # noqa: BLE001 - recorded by the refresher; serve what is stored
+        pass
     _, bundle = await run_in_threadpool(_load)
     if not bundle:
         raise HTTPException(status_code=503, detail="no ChatGPT credential installed")

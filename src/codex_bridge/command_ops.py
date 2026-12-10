@@ -278,6 +278,10 @@ class CodexCommandMixin(CodexAppServerMixin):
                 f"{len(system_prompt)} chars" if system_prompt else "none",
                 message,
             )
+            # The CLI never refreshes OAuth itself (TASK-2974): give it the
+            # app's current token before each turn. One attempt; on failure
+            # the previous copy stays and the turn reports any auth error.
+            await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
 
             seq = 0
             text_parts: list[str] = []

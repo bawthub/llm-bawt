@@ -15,11 +15,14 @@ def test_bootstrap_replaces_existing_auth_file_with_broker_bundle(monkeypatch, t
     auth_file.write_text(json.dumps({"tokens": {"refresh_token": "old"}}))
     monkeypatch.setenv("LLM_BAWT_API_URL", "http://app:8642")
     monkeypatch.setattr(httpx, "get", lambda *_args, **_kwargs: SimpleNamespace(
-        is_error=False, json=lambda: {"tokens": {"refresh_token": "new"}},
+        is_error=False, json=lambda: {"tokens": {"access_token": "new", "refresh_token": "app-only"}},
     ))
 
     assert auth_broker.ensure_auth_file(auth_file)
-    assert json.loads(auth_file.read_text())["tokens"]["refresh_token"] == "new"
+    tokens = json.loads(auth_file.read_text())["tokens"]
+    assert tokens["access_token"] == "new"
+    # TASK-2974: the app is the sole refresher; the CLI never sees the real token.
+    assert tokens["refresh_token"] == auth_broker.CLI_REFRESH_TOKEN_PLACEHOLDER
     assert auth_file.stat().st_mode & 0o777 == 0o600
 
 

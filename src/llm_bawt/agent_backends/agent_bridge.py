@@ -954,6 +954,12 @@ class AgentBridgeBackend(AgentBackend):
                                     error_code=raw.get("error_code"),
                                     provider=raw.get("provider"),
                                 )
+                                if raw.get("error_code") == "credential_expired" and raw.get("provider"):
+                                    from llm_bawt.service.usage import credential_events
+                                    credential_events.record(
+                                        str(raw["provider"]), credential_events.EXPIRED,
+                                        actor_type="bot", actor_id=str(config.get("bot_id") or "") or None,
+                                        bot_id=str(config.get("bot_id") or "") or None)
                     except TimeoutError:
                         # Never cancel a run this process is handing to its
                         # successor on shutdown (TASK-1286).

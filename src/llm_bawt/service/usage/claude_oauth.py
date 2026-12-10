@@ -47,6 +47,8 @@ from pathlib import Path
 
 import httpx
 
+from . import credential_events
+
 logger = logging.getLogger(__name__)
 
 # Same OAuth client the Claude CLI / bridge use for subscription refresh.
@@ -396,10 +398,12 @@ def _refresh_serialized(
             refreshed = _refresh_upstream(bundle)
         except Exception as e:  # noqa: BLE001 — record then re-raise for callers
             _record_refresh_outcome(str(e))
+            credential_events.record("claude", credential_events.REFRESH_FAILED)
             raise
         # Health stays degraded until the rotated bundle is saved.
         _persist_rotated(raw, consumed, refreshed)
         logger.info("Refreshed Claude OAuth token")
+        credential_events.record("claude", credential_events.REFRESHED)
         return refreshed
 
 
