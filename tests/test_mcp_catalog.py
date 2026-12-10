@@ -10,7 +10,10 @@ from mcp.server.mcpserver import MCPServer as FastMCP
 
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
-from llm_bawt.mcp_server.catalog import SERVICE_ONLY_TOOLS, CatalogFastMCP, compact_schema
+from llm_bawt.mcp_server.catalog import (
+    ALWAYS_LOAD_META, CORE_ALWAYS_LOADED_TOOLS, SERVICE_ONLY_TOOLS, CatalogFastMCP,
+    compact_schema,
+)
 from llm_bawt.mcp_server.catalog_contracts import OPTIONAL_TOOLS, TOOL_SUMMARIES, tool_reference
 from llm_bawt.mcp_server.server import mcp
 
@@ -33,8 +36,9 @@ async def test_catalog_covers_every_registered_tool_without_changing_validation(
     assert [tool.name for tool in visible] == [tool.name for tool in compact]
     for before, after in zip(visible, compact, strict=True):
         assert after.input_schema == compact_schema(before.input_schema)
-        # Everything outside the two presentation fields stays identical.
-        excluded = {"description", "input_schema"}
+        # Everything outside the presentation fields stays identical; _meta
+        # carries only the core always-load flag (TASK-2970).
+        excluded = {"description", "input_schema", "meta"}
         assert before.model_dump(exclude=excluded) == after.model_dump(exclude=excluded)
         assert after.description.endswith(f"Details: {tool_reference(after.name)}.")
     # Reading discovery must not mutate FastMCP's actual validator schemas.
@@ -124,6 +128,21 @@ async def test_task_outcome_guidance_survives_catalog_compaction():
                         "No task IDs", "receipts", "tests", "file names",
                         "review steps", "response/check_links"):
             assert wording in field["description"]
+
+
+@pytest.mark.anyio
+async def test_only_core_tools_are_always_loaded():
+    tools = {tool.name: tool for tool in await mcp.list_tools()}
+    assert CORE_ALWAYS_LOADED_TOOLS <= set(tools)
+    loaded = {name for name, tool in tools.items()
+              if (tool.meta or {}).get(ALWAYS_LOAD_META) is True}
+    assert loaded == CORE_ALWAYS_LOADED_TOOLS
+    wire = tools["tasks_board"].model_dump(by_alias=True, exclude_none=True)
+    assert wire["_meta"] == {ALWAYS_LOAD_META: True}
+    enc = tiktoken.get_encoding("cl100k_base")
+    core_tokens = sum(len(enc.encode(json.dumps(tools[name].model_dump(
+        by_alias=True, exclude_none=True)))) for name in CORE_ALWAYS_LOADED_TOOLS)
+    assert core_tokens < 6000, core_tokens
 
 
 @pytest.mark.anyio

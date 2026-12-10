@@ -28,6 +28,21 @@ from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
 
 APP_INTERNAL_ERROR = "Unknown tool: {name}"
 
+# TASK-2970: Claude Code defers every MCP tool behind ToolSearch unless the
+# server marks it with this _meta key. These are used on nearly every agent
+# turn, so their schemas load up front; everything else stays deferred. Keep
+# the set small and fixed: it is part of the cached prompt prefix.
+ALWAYS_LOAD_META = "anthropic/alwaysLoad"
+CORE_ALWAYS_LOADED_TOOLS = frozenset({
+    "bots_send_message",
+    "context_recall",
+    "tasks_board",
+    "tasks_create",
+    "tasks_get_context",
+    "tasks_update",
+    "working_memory_update",
+})
+
 
 def _app_service_call(name: str, arguments: dict) -> bool:
     """Whether this call carries the app's own signed service principal."""
@@ -181,6 +196,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
                 "description": tool_description(tool.name)
                 if tool.name in TOOL_SUMMARIES else tool.description,
                 "input_schema": compact_schema(tool.input_schema),
+                **({"meta": {**(tool.meta or {}), ALWAYS_LOAD_META: True}}
+                   if tool.name in CORE_ALWAYS_LOADED_TOOLS else {}),
             })
             for tool in tools
         ]
