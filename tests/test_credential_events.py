@@ -68,6 +68,14 @@ def test_undelivered_alert_rearms(monkeypatch):
     credential_events._alert("codex", credential_events.EXPIRED)
     assert "codex" not in credential_events._alerted
 
+    async def deduped(**_kw):
+        return {"result": "suppressed:dedupe"}
+
+    credential_events._alerted.add("codex")
+    monkeypatch.setattr(house_fallback, "push_system_notice", deduped)
+    credential_events._alert("codex", credential_events.EXPIRED)
+    assert "codex" not in credential_events._alerted
+
     async def sent(**_kw):
         return {"result": "sent"}
 

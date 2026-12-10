@@ -106,7 +106,8 @@ def _alert(provider: str, change: str) -> None:
     except Exception:  # noqa: BLE001
         logger.exception("%s credential %s: user alert failed", provider, change)
         result = "error"
-    if not (notify_bell.delivered(result) or result == "suppressed:dedupe"):
-        # Not delivered: let the next failure try again.
+    if not notify_bell.delivered(result):
+        # Latch only on confirmed delivery. A dedupe hit may be an abandoned
+        # reservation; the ledger's window still keeps retries from spamming.
         with _alert_lock:
             _alerted.discard(provider)
