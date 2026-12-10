@@ -12,8 +12,8 @@ from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
 from llm_bawt.mcp_server import catalog
 from llm_bawt.mcp_server.catalog import (
-    ALWAYS_LOAD_META, SERVICE_ONLY_TOOLS, CatalogFastMCP, always_loaded_tools,
-    compact_schema,
+    ALWAYS_LOAD_META, PUBLISHED_FIELDS, SERVICE_ONLY_TOOLS, CatalogFastMCP,
+    always_loaded_tools, compact_schema, published_schema,
 )
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
@@ -39,7 +39,7 @@ async def test_catalog_covers_every_registered_tool_without_changing_validation(
     visible = [tool for tool in original if tool.name not in hidden]
     assert [tool.name for tool in visible] == [tool.name for tool in compact]
     for before, after in zip(visible, compact, strict=True):
-        assert after.input_schema == compact_schema(before.input_schema)
+        assert after.input_schema == published_schema(after.name, compact_schema(before.input_schema))
         # Everything outside the presentation fields stays identical; _meta
         # carries only the core always-load flag (TASK-2970).
         excluded = {"description", "input_schema", "meta"}
@@ -745,3 +745,19 @@ def test_published_references_ship_in_the_tenant_skills_bundle():
     assert "bawthub-mcp" in manifest["skills"]
     missing = sorted(p for p in PUBLISHED_REFERENCES if not (bundle / p).is_file())
     assert not missing, f"cited by MCP tools but absent from tenant-skills: {missing}"
+
+
+@pytest.mark.anyio
+async def test_hidden_fields_stay_registered_and_accepted():
+    """TASK-2973: rare fields leave the published schema, never validation."""
+    registered = {t.name: t for t in await FastMCP.list_tools(mcp)}
+    listed = {t.name: t for t in await mcp.list_tools()}
+    for name, keep in PUBLISHED_FIELDS.items():
+        published = set(listed[name].input_schema["properties"])
+        assert published == keep & set(registered[name].input_schema["properties"])
+        hidden = set(registered[name].input_schema["properties"]) - keep
+        assert hidden, name  # something was actually hidden
+        assert hidden <= set(registered[name].input_schema["properties"])
+    assert {"title", "priority", "archived"} <= set(
+        registered["tasks_update"].input_schema["properties"]) - PUBLISHED_FIELDS["tasks_update"]
+    assert "sender_bot_id" not in listed["bots_send_message"].input_schema["properties"]

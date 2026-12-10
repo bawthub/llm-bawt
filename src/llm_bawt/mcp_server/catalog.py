@@ -39,6 +39,49 @@ ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 ALWAYS_LOADED_SETTING = "mcp_always_loaded_tools"
 
 
+# TASK-2973: the heavy tools publish only the fields bots actually use (30-day
+# tool_call_records). Hidden fields stay registered and accepted, so a pinned
+# session that still sends one keeps working. The full tasks_update schema is
+# named in the tool description instead.
+PUBLISHED_FIELDS = {
+    "bots_send_message": frozenset({
+        "message", "target_bot_id", "targets", "task_id", "idempotency_key",
+        "message_kind", "delivery", "wait_for_reply", "timeout_seconds",
+        "separate_message_reason",
+    }),
+    "tasks_update": frozenset({
+        "task_id", "status", "response", "outcome", "waiting_on", "waiting_reason",
+        "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id",
+        "add_image_urls", "image_role", "image_captions", "replace_current_results",
+        "check_links", "release", "release_components",
+    }),
+    "tasks_create": frozenset({
+        "title", "description", "priority", "status", "bot_id", "agent_bot_id",
+        "associate_current_turn", "image_urls", "image_role", "image_captions",
+        "outcome", "steps", "project_id", "blocked_reason", "waiting_on",
+        "waiting_reason",
+    }),
+}
+
+
+def published_schema(name: str, schema: dict[str, Any]) -> dict[str, Any]:
+    keep = PUBLISHED_FIELDS.get(name)
+    if keep is None:
+        return schema
+    result = dict(schema)
+    result["properties"] = {k: v for k, v in schema.get("properties", {}).items() if k in keep}
+    if "required" in schema:
+        result["required"] = [k for k in schema["required"] if k in keep]
+    refs = json.dumps(result["properties"])
+    if "$defs" in schema:
+        defs = {k: v for k, v in schema["$defs"].items() if f'"#/$defs/{k}"' in refs}
+        if defs:
+            result["$defs"] = defs
+        else:
+            result.pop("$defs")
+    return result
+
+
 MAX_ALWAYS_LOADED = 20  # one tag must not preload the whole catalog
 # Last good list per bot: a transient DB error keeps a bot's tools array (and
 # so its cached prompt prefix) unchanged instead of flipping to the default.
@@ -260,7 +303,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
                 # require explicit coverage before they can land in this repo.
                 "description": tool_description(tool.name)
                 if tool.name in TOOL_SUMMARIES else tool.description,
-                "input_schema": compact_schema(tool.input_schema),
+                "input_schema": published_schema(tool.name, compact_schema(tool.input_schema)),
                 **({"meta": {**(tool.meta or {}), ALWAYS_LOAD_META: True}}
                    if tool.name in preload else {}),
             })
