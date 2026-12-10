@@ -621,6 +621,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                                     "host CLI credentials are a separate path"
                                 ),
                                 model=model,
+                                extra_raw={"error_code": "credential_expired", "provider": "codex"},
                             )
                             return
 

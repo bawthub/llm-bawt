@@ -172,6 +172,9 @@ def test_auth_failure_refreshes_app_bundle_without_replaying_turn(harness, monke
     harness.sdk.start_thread.assert_called_once()
     assert len(harness.prompts) == 1
     assert len(events) == 1 and events[0].kind == AgentEventKind.ERROR
+    # The app keys its credential audit and reconnect alert on this contract.
+    assert events[0].raw["error_code"] == "credential_expired"
+    assert events[0].raw["provider"] == "codex"
     assert_no_ack(harness)
 
 

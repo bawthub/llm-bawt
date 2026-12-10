@@ -7,6 +7,7 @@ import logging
 import os
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -34,7 +35,11 @@ def cli_bundle(bundle: dict) -> dict:
     tokens = bundle.get("tokens")
     if not isinstance(tokens, dict) or not tokens.get("refresh_token"):
         return bundle
-    return {**bundle, "tokens": {**tokens, "refresh_token": CLI_REFRESH_TOKEN_PLACEHOLDER}}
+    # The CLI also refreshes proactively when ``last_refresh`` looks old. The
+    # broker guarantees at least an hour on the access token, so stamp the copy
+    # as fresh to keep the CLI off that path too.
+    return {**bundle, "last_refresh": datetime.now(timezone.utc).isoformat(),
+            "tokens": {**tokens, "refresh_token": CLI_REFRESH_TOKEN_PLACEHOLDER}}
 
 
 def materialize_auth_from_broker(auth_file: Path, *, attempts: int | None = None) -> bool:

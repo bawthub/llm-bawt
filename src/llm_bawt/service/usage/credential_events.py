@@ -91,6 +91,7 @@ def _write_event(provider: str, change: str, *, actor_type: str, actor_id: str |
 
 def _alert(provider: str, change: str) -> None:
     from ...house_fallback import push_system_notice
+    from ...integrations import notify_bell
 
     label = _LABELS.get(provider, provider)
     what = "expired" if change == EXPIRED else "could not be renewed"
@@ -100,6 +101,12 @@ def _alert(provider: str, change: str) -> None:
             message=(f"The {label} sign-in {what}, so bots using it will fail until you "
                      "reconnect it on the Usage page."),
             dedupe_key=f"{KIND}:{provider}:failing", link=RECONNECT_LINK))
-        logger.warning("%s credential %s: user alert %s", provider, change, receipt.get("result"))
+        result = str(receipt.get("result", ""))
+        logger.warning("%s credential %s: user alert %s", provider, change, result)
     except Exception:  # noqa: BLE001
         logger.exception("%s credential %s: user alert failed", provider, change)
+        result = "error"
+    if not (notify_bell.delivered(result) or result == "suppressed:dedupe"):
+        # Not delivered: let the next failure try again.
+        with _alert_lock:
+            _alerted.discard(provider)

@@ -52,3 +52,27 @@ def test_audit_failure_never_raises(monkeypatch):
     monkeypatch.setattr(credential_events, "_write_event", boom)
     credential_events.record("claude", credential_events.REFRESHED)
     assert alerts == []
+
+
+def test_undelivered_alert_rearms(monkeypatch):
+    import asyncio as _asyncio
+
+    from llm_bawt import house_fallback
+
+    monkeypatch.setattr(credential_events, "_alerted", {"codex"})
+
+    async def not_sent(**_kw):
+        return {"result": "not_configured"}
+
+    monkeypatch.setattr(house_fallback, "push_system_notice", not_sent)
+    credential_events._alert("codex", credential_events.EXPIRED)
+    assert "codex" not in credential_events._alerted
+
+    async def sent(**_kw):
+        return {"result": "sent"}
+
+    credential_events._alerted.add("codex")
+    monkeypatch.setattr(house_fallback, "push_system_notice", sent)
+    credential_events._alert("codex", credential_events.EXPIRED)
+    assert "codex" in credential_events._alerted
+    assert _asyncio  # keep import used

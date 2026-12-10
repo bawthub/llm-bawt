@@ -23,6 +23,8 @@ def test_bootstrap_replaces_existing_auth_file_with_broker_bundle(monkeypatch, t
     assert tokens["access_token"] == "new"
     # TASK-2974: the app is the sole refresher; the CLI never sees the real token.
     assert tokens["refresh_token"] == auth_broker.CLI_REFRESH_TOKEN_PLACEHOLDER
+    # Stamped fresh so the CLI never refreshes proactively either.
+    assert json.loads(auth_file.read_text())["last_refresh"]
     assert auth_file.stat().st_mode & 0o777 == 0o600
 
 
