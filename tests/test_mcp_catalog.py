@@ -168,7 +168,7 @@ def test_preload_set_union_of_tags_sorted_and_capped():
 
 @pytest.mark.anyio
 async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
-    import time
+    import threading
     import llm_bawt.runtime_setting_resolution as rsr
 
     def bad_caller(*_):
@@ -184,12 +184,15 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
     assert await catalog.resolve_always_loaded() == {"x"}  # last good, not the code default
 
+    release = threading.Event()
+
     def db_stalled(*_a, **_k):
-        time.sleep(1)
+        release.wait(5)
         return {"default": ["y"]}
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_stalled)
     monkeypatch.setattr(catalog, "PRELOAD_RESOLVE_TIMEOUT", 0.05)
     assert await catalog.resolve_always_loaded() == {"x"}  # timeout keeps last good
+    release.set()  # let the abandoned worker thread finish before teardown
     catalog._last_resolved.clear()
     monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
     assert await catalog.resolve_always_loaded() == DEFAULT_PRELOAD
