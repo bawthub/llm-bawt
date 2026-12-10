@@ -173,6 +173,9 @@ where = ["src"]
 # are never auto-collected — run them by explicit path only.
 testpaths = ["tests"]
 addopts = "-m 'not service and not llm_call and not integration'"
+# A test running past 60 s dumps every thread's stack into the log, so a hang
+# names itself instead of silently burning the gate deadline (TASK-2975).
+faulthandler_timeout = 60
 markers = [
     "service: requires the llm-bawt service running at :8642",
     "llm_call: makes real LLM API calls (slow, uses API credits)",
