@@ -9,14 +9,10 @@ def _capture(monkeypatch):
     monkeypatch.setattr(credential_events, "_write_event",
                         lambda provider, change, **kw: events.append((provider, change, kw)))
 
-    class _Now:
-        def __init__(self, target, args, **_):
-            self.target, self.args = target, args
-
-        def start(self):
-            alerts.append(self.args)
-
-    monkeypatch.setattr(credential_events.threading, "Thread", _Now)
+    monkeypatch.setattr(credential_events, "_alert", lambda provider, change: alerts.append((provider, change)))
+    # Run the background delivery inline so the test sees it.
+    monkeypatch.setattr(credential_events, "_dispatch",
+                        lambda p, c, alert, actor: credential_events._deliver(p, c, alert, actor))
     monkeypatch.setattr(credential_events, "_alerted", set())
     return events, alerts
 

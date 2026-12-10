@@ -271,6 +271,20 @@ def force_fs_media_backend(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_credential_event_delivery(monkeypatch):
+    """Never write provider credential events or push alerts from tests (TASK-2974).
+
+    Credential refresh and login tests reach ``credential_events.record``; its
+    background delivery would open the configured database and notifier.
+    ``tests/test_credential_events.py`` patches delivery back in explicitly.
+    """
+    from llm_bawt.service.usage import credential_events
+
+    monkeypatch.setattr(credential_events, "_dispatch", lambda *_a, **_k: None)
+    monkeypatch.setattr(credential_events, "_alerted", set())
+
+
+@pytest.fixture(autouse=True)
 def isolated_master_key_file(monkeypatch, request):
     """Never read or mint the real ``~/.config/llm-bawt/secret.key`` (TASK-2399).
 

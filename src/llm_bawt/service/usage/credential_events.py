@@ -46,21 +46,38 @@ def _provider_key(provider: str) -> str:
 
 def record(provider: str, change: str, *, actor_type: str = "system",
            actor_id: str | None = "app", bot_id: str | None = None) -> None:
-    """Write the audit event and, for a new failure, alert the user once."""
+    """Write the audit event and, for a new failure, alert the user once.
+
+    Only the alert decision runs inline; the database write and the push run
+    on a background thread, so a slow or unreachable database or notifier can
+    never stall the credential path (or its caller's locks) that called it.
+    """
     provider = _provider_key(provider)
-    try:
-        _write_event(provider, change, actor_type=actor_type, actor_id=actor_id, bot_id=bot_id)
-    except Exception:  # noqa: BLE001 - audit never blocks a credential path
-        logger.warning("provider credential event not written (%s %s)", provider, change)
     with _alert_lock:
         if change not in FAILING:
             _alerted.discard(provider)
-            return
-        if provider in _alerted:
-            return
-        _alerted.add(provider)
-    threading.Thread(target=_alert, args=(provider, change), daemon=True,
-                     name=f"credential-alert-{provider}").start()
+            alert = False
+        elif provider in _alerted:
+            alert = False
+        else:
+            _alerted.add(provider)
+            alert = True
+    _dispatch(provider, change, alert,
+              {"actor_type": actor_type, "actor_id": actor_id, "bot_id": bot_id})
+
+
+def _dispatch(provider: str, change: str, alert: bool, actor: dict) -> None:
+    threading.Thread(target=_deliver, args=(provider, change, alert, actor), daemon=True,
+                     name=f"credential-event-{provider}").start()
+
+
+def _deliver(provider: str, change: str, alert: bool, actor: dict) -> None:
+    try:
+        _write_event(provider, change, **actor)
+    except Exception:  # noqa: BLE001 - audit never blocks a credential path
+        logger.warning("provider credential event not written (%s %s)", provider, change)
+    if alert:
+        _alert(provider, change)
 
 
 def _write_event(provider: str, change: str, *, actor_type: str, actor_id: str | None,
