@@ -617,9 +617,9 @@ def test_native_schema_keeps_structured_mcp_arguments():
                for s in NativeOpenAIFormatHandler().get_tools_schema(executor.mcp_tool_definitions())}
 
     send, update = schemas["bots_send_message"], schemas["tasks_update"]
-    jsonschema.validate({"message": "hi", "metadata": {"k": "v"}}, send)
+    jsonschema.validate({"message": "hi", "targets": {"bots": ["a"]}}, send)
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"message": "hi", "metadata": '{"k": "v"}'}, send)
+        jsonschema.validate({"message": "hi", "targets": '{"bots": ["a"]}'}, send)
     links = [{"label": "Chat", "path": "/chat", "steps": ["Open it"]}]
     jsonschema.validate({"task_id": "TASK-1", "check_links": links}, update)
     with pytest.raises(jsonschema.ValidationError):
@@ -636,7 +636,7 @@ def test_inline_tool_help_names_structured_argument_types():
               for t in asyncio.run(mcp.list_tools()) if t.name in ("bots_send_message", "tasks_update")]
     types = {(tool.name, p.name): p.type for tool in ha_tools_to_tool_definitions(served)
              for p in tool.parameters}
-    assert types[("bots_send_message", "metadata")] == "object"
+    assert types[("bots_send_message", "targets")] == "object"
     assert types[("tasks_update", "check_links")] == "array[object]"
     assert types[("bots_send_message", "message")] == "string"
 

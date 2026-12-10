@@ -229,7 +229,8 @@ def test_published_schemas_carry_the_status_enum() -> None:
         assert step_def["properties"]["status"]["enum"] == enum, name
 
     status = tools["steps_update"].input_schema["properties"]["status"]
-    assert {"enum": enum, "type": "string"} in status["anyOf"]
+    # TASK-2972: the published schema collapses the nullable wrapper.
+    assert status["enum"] == enum and status["type"] == "string"
 
 
 # Through FastMCP: the bot must see the real error, never the output-model
