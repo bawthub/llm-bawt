@@ -376,6 +376,26 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "proxy turns additionally disable WebSearch and WebFetch."
         ),
     ),
+    "mcp_always_loaded_tools": SettingDefinition(
+        key="mcp_always_loaded_tools",
+        type="json",
+        default={"default": [
+            "bots_send_message", "context_recall", "ops_job_status", "ops_run",
+            "schedule_wakeup", "tasks_associate_current", "tasks_board",
+            "tasks_create", "tasks_get_context", "tasks_update",
+            "working_memory_update",
+        ]},
+        applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Claude Code preloaded BawtHub tools",
+        help=(
+            "TASK-2972: BawtHub MCP tools whose schemas Claude Code loads up front "
+            "instead of behind ToolSearch. {\"default\": [...], \"<tag>\": [...]}: "
+            "a bot gets the union of its tags' lists, else default (max 20). "
+            "Each edit resets the prompt cache once for every affected bot, so "
+            "change it deliberately."
+        ),
+    ),
     "inbox_batch": SettingDefinition(
         key="inbox_batch",
         type="bool",

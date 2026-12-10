@@ -10,10 +10,14 @@ from mcp.server.mcpserver import MCPServer as FastMCP
 
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.mcp_server.bot_access_manifest import APP_INTERNAL_TOOLS
+from llm_bawt.mcp_server import catalog
 from llm_bawt.mcp_server.catalog import (
-    ALWAYS_LOAD_META, CORE_ALWAYS_LOADED_TOOLS, SERVICE_ONLY_TOOLS, CatalogFastMCP,
+    ALWAYS_LOAD_META, SERVICE_ONLY_TOOLS, CatalogFastMCP, always_loaded_tools,
     compact_schema,
 )
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+
+PRELOAD_TOKEN_CEILING = 4050  # TASK-2972: measured 3,859 for the 11 defaults, +5%
 from llm_bawt.mcp_server.catalog_contracts import OPTIONAL_TOOLS, TOOL_SUMMARIES, tool_reference
 from llm_bawt.mcp_server.server import mcp
 
@@ -90,8 +94,8 @@ def test_schema_compaction_preserves_title_fields_and_arbitrary_data():
     assert "title" in result["properties"]
     assert result["properties"]["title"] == {"type": "string", "minLength": 1}
     assert result["properties"]["payload"] == before["properties"]["payload"]
-    assert result["properties"]["optional"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
-    assert result["properties"]["optional"]["default"] is None
+    # TASK-2972: nullable filler is published-only; registered validation keeps it.
+    assert result["properties"]["optional"] == {"type": "string"}
     assert result["properties"]["ref"] == {"$ref": "#/$defs/Row"}
     assert result["required"] == ["title"]
     assert result["additionalProperties"] is False
@@ -130,19 +134,75 @@ async def test_task_outcome_guidance_survives_catalog_compaction():
             assert wording in field["description"]
 
 
+DEFAULT_PRELOAD = frozenset(SETTING_DEFINITIONS["mcp_always_loaded_tools"].default["default"])
+
+
 @pytest.mark.anyio
-async def test_only_core_tools_are_always_loaded():
+async def test_only_configured_tools_are_always_loaded(monkeypatch):
+    monkeypatch.setattr(catalog, "resolve_always_loaded", lambda: DEFAULT_PRELOAD)
     tools = {tool.name: tool for tool in await mcp.list_tools()}
-    assert CORE_ALWAYS_LOADED_TOOLS <= set(tools)
+    assert DEFAULT_PRELOAD <= set(tools)
     loaded = {name for name, tool in tools.items()
               if (tool.meta or {}).get(ALWAYS_LOAD_META) is True}
-    assert loaded == CORE_ALWAYS_LOADED_TOOLS
+    assert loaded == DEFAULT_PRELOAD
     wire = tools["tasks_board"].model_dump(by_alias=True, exclude_none=True)
     assert wire["_meta"] == {ALWAYS_LOAD_META: True}
     enc = tiktoken.get_encoding("cl100k_base")
     core_tokens = sum(len(enc.encode(json.dumps(tools[name].model_dump(
-        by_alias=True, exclude_none=True)))) for name in CORE_ALWAYS_LOADED_TOOLS)
-    assert core_tokens < 6000, core_tokens
+        by_alias=True, exclude_none=True)))) for name in DEFAULT_PRELOAD)
+    # TASK-2972: measured 11-tool total after the filler strip, plus ~5%.
+    assert core_tokens < PRELOAD_TOKEN_CEILING, core_tokens
+
+
+def test_preload_set_union_of_tags_sorted_and_capped():
+    config = {"default": ["tasks_board"], "coder": ["b", "a"], "reviewer": ["a", "c"]}
+    assert always_loaded_tools(config, {"coder", "reviewer"}) == {"a", "b", "c"}
+    assert always_loaded_tools(config, {"coordinator"}) == {"tasks_board"}
+    assert always_loaded_tools(config, set()) == {"tasks_board"}
+    assert always_loaded_tools({}, set()) == DEFAULT_PRELOAD
+    big = {"coder": [f"t{i:02d}" for i in range(40)]}
+    assert len(always_loaded_tools(big, {"coder"})) == catalog.MAX_ALWAYS_LOADED
+
+
+def test_preload_never_raises_and_keeps_last_good(monkeypatch):
+    import llm_bawt.runtime_setting_resolution as rsr
+
+    def bad_caller(*_):
+        raise RuntimeError("expired header")
+    monkeypatch.setattr(catalog, "trusted_caller", bad_caller)
+    monkeypatch.setattr(rsr, "resolve_global_runtime_setting",
+                        lambda *_a, **_k: {"default": ["x"]})
+    catalog._last_resolved.clear()
+    assert catalog.resolve_always_loaded() == {"x"}
+
+    def db_down(*_a, **_k):
+        raise RuntimeError("db")
+    monkeypatch.setattr(rsr, "resolve_global_runtime_setting", db_down)
+    assert catalog.resolve_always_loaded() == {"x"}  # last good, not the code default
+    catalog._last_resolved.clear()
+    assert catalog.resolve_always_loaded() == DEFAULT_PRELOAD
+
+
+def test_published_schema_drops_null_filler_but_validation_accepts_null():
+    schema = {"type": "object", "properties": {
+        "a": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None,
+              "description": "d"},
+        "b": {"type": "boolean", "default": False},
+        "c": {"type": "integer", "default": 3},
+    }, "required": []}
+    out = compact_schema(schema)["properties"]
+    assert out["a"] == {"type": "string", "description": "d"}
+    assert out["b"] == {"type": "boolean"}
+    assert out["c"]["default"] == 3
+
+
+@pytest.mark.anyio
+async def test_explicit_null_still_validates_on_collapsed_field():
+    tools = {tool.name: tool for tool in await mcp.list_tools()}
+    assert "anyOf" not in json.dumps(tools["tasks_update"].input_schema["properties"]["status"])
+    registered = {t.name: t for t in await FastMCP.list_tools(mcp)}
+    status = registered["tasks_update"].input_schema["properties"]["status"]
+    assert {"type": "null"} in status["anyOf"]
 
 
 @pytest.mark.anyio

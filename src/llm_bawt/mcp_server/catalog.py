@@ -10,6 +10,7 @@ newline and indent is a model token: the same payload costs ~45% more.
 """
 
 import json
+import logging
 from copy import deepcopy
 from typing import Any
 
@@ -27,21 +28,72 @@ from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
 
 APP_INTERNAL_ERROR = "Unknown tool: {name}"
+logger = logging.getLogger(__name__)
 
-# TASK-2970: Claude Code defers every MCP tool behind ToolSearch unless the
-# server marks it with this _meta key. These are used on nearly every agent
-# turn, so their schemas load up front; everything else stays deferred. Keep
-# the set small and fixed: it is part of the cached prompt prefix.
+# TASK-2970/2972: Claude Code defers every MCP tool behind ToolSearch unless
+# the server marks it with this _meta key. Which tools load up front comes from
+# the global ``mcp_always_loaded_tools`` setting: {"default": [...], "<tag>": [...]}.
+# A caller gets the union of its tags' lists, else "default". Bot identity is
+# fixed for an SDK session, so each bot's list stays byte-stable for caching.
 ALWAYS_LOAD_META = "anthropic/alwaysLoad"
-CORE_ALWAYS_LOADED_TOOLS = frozenset({
-    "bots_send_message",
-    "context_recall",
-    "tasks_board",
-    "tasks_create",
-    "tasks_get_context",
-    "tasks_update",
-    "working_memory_update",
-})
+ALWAYS_LOADED_SETTING = "mcp_always_loaded_tools"
+
+
+MAX_ALWAYS_LOADED = 20  # one tag must not preload the whole catalog
+# Last good list per bot: a transient DB error keeps a bot's tools array (and
+# so its cached prompt prefix) unchanged instead of flipping to the default.
+_last_resolved: dict[str, frozenset[str]] = {}
+
+
+def _code_default() -> dict:
+    from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+    return SETTING_DEFINITIONS[ALWAYS_LOADED_SETTING].default
+
+
+def always_loaded_tools(config: dict, caller_tags=None) -> frozenset[str]:
+    """Tool names to preload: the union of the caller's tag lists, else "default"."""
+    def names(key):
+        value = config.get(key)
+        return {n for n in value if isinstance(n, str)} if isinstance(value, list) else set()
+
+    selected: set[str] = set()
+    for tag in sorted(caller_tags or ()):
+        selected |= names(tag)
+    if not selected:
+        selected = names("default") or set(_code_default()["default"])
+    return frozenset(sorted(selected)[:MAX_ALWAYS_LOADED])
+
+
+def resolve_always_loaded() -> frozenset[str]:
+    """This request's preload set. Never raises: list_tools must not fail over it."""
+    bot_id = None
+    try:
+        caller = trusted_caller("tools/list", {})
+        if caller is not None and caller.kind != "service":
+            bot_id = caller.bot_id or None
+    except Exception:
+        pass  # bad/expired header: unknown caller
+    try:
+        from llm_bawt.bot_tags.facade import BotTags
+        from llm_bawt.runtime_setting_resolution import resolve_global_runtime_setting
+        from llm_bawt.utils.config import Config
+
+        config = resolve_global_runtime_setting(Config(), ALWAYS_LOADED_SETTING)
+        if not isinstance(config, dict):
+            config = _code_default()
+        tags = frozenset()
+        if bot_id:
+            snapshot = BotTags().snapshot()
+            if not snapshot.available:
+                raise RuntimeError("tag snapshot unavailable")
+            tags = snapshot.tags.get(bot_id, frozenset())
+        result = always_loaded_tools(config, tags)
+    except Exception as exc:
+        logger.warning("Always-loaded tools unresolved (%s); keeping last list",
+                       type(exc).__name__)
+        return _last_resolved.get(bot_id or "", always_loaded_tools(_code_default()))
+    _last_resolved[bot_id or ""] = result
+    return result
 
 
 def _app_service_call(name: str, arguments: dict) -> bool:
@@ -75,6 +127,18 @@ def compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(node, dict):
             return
         node.pop("title", None)
+        # TASK-2972: published-only filler. Validation still uses the
+        # registered schema, so explicit null stays accepted.
+        options = node.get("anyOf")
+        if isinstance(options, list) and len(options) == 2 and {"type": "null"} in options:
+            other = next(o for o in options if o != {"type": "null"})
+            if isinstance(other, dict) and not (set(other) & set(node) - {"anyOf"}):
+                del node["anyOf"]
+                node.update(other)
+                node.pop("title", None)
+        if "default" in node and node["default"] in (None, False, "", []):
+            if node["default"] is not False or node.get("type") == "boolean":
+                del node["default"]
         for key in _SCHEMA_MAPS:
             children = node.get(key)
             if isinstance(children, dict):
@@ -189,6 +253,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
                  if tool.name not in APP_INTERNAL_TOOLS]
         if not service_request():
             tools = [tool for tool in tools if tool.name not in SERVICE_ONLY_TOOLS]
+        preload = resolve_always_loaded()
         return [
             tool.model_copy(update={
                 # Unmigrated/new tools remain callable and discoverable. Tests
@@ -197,7 +262,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
                 if tool.name in TOOL_SUMMARIES else tool.description,
                 "input_schema": compact_schema(tool.input_schema),
                 **({"meta": {**(tool.meta or {}), ALWAYS_LOAD_META: True}}
-                   if tool.name in CORE_ALWAYS_LOADED_TOOLS else {}),
+                   if tool.name in preload else {}),
             })
             for tool in tools
         ]
