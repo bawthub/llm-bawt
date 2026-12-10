@@ -161,6 +161,7 @@ def test_clean_follow_up_proves_exact_binding_and_keeps_task_answer(harness, sta
 def test_auth_failure_refreshes_app_bundle_without_replaying_turn(harness, monkeypatch):
     refresh = MagicMock(return_value=True)
     monkeypatch.setattr("codex_bridge.command_ops.materialize_auth_from_broker", refresh)
+    monkeypatch.setenv("LLM_BAWT_API_URL", "http://app.invalid")  # enables the pre-turn copy
     harness.bridge._supervisor_teardown = MagicMock()
     harness.script = [RuntimeError("invalid_grant: stale local refresh token")]
 

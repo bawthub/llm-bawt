@@ -281,7 +281,10 @@ class CodexCommandMixin(CodexAppServerMixin):
             # The CLI never refreshes OAuth itself (TASK-2974): give it the
             # app's current token before each turn. One attempt; on failure
             # the previous copy stays and the turn reports any auth error.
-            await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
+            # No broker URL (tests, standalone CLI auth): nothing to fetch, and
+            # no worker thread, which a virtual-clock test loop cannot wait on.
+            if os.environ.get("LLM_BAWT_API_URL"):
+                await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
 
             seq = 0
             text_parts: list[str] = []
