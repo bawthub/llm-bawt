@@ -297,7 +297,8 @@ class TestDispatchSetsOverrideFresh:
 
     def test_prepare_messages_honors_override(self):
         text = (SRC / "llm_bawt/service/core.py").read_text(encoding="utf-8")
-        assert "load_history(session_id=_thread_override)" in text
+        # TASK-3002: history loads through the session's persistence sink.
+        assert "load_history(self.history_manager, _thread_override)" in text
         assert "invalidate_history_cache()" in text, (
             "scoped pool must be invalidated so the next continuous turn "
             "reloads the continuous pool"

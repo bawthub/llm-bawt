@@ -135,6 +135,7 @@ def test_app_timeout_cancels_only_supported_request_and_preserves_error(monkeypa
         "room_freeze_state": lambda *_a, **_kw: None,
         "with_room_freeze_notice": lambda prompt, *_a, **_kw: prompt,
         "drain_with_idle_flush": drain_with_idle_flush,
+        "_private_session": lambda _sid: None,  # TASK-3002: ordinary turn
     }
     exec(compile(module, str(source), "exec"), scope)
     local = SimpleNamespace(connect=AsyncMock(), close=AsyncMock(), send_command=AsyncMock(),
