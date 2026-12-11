@@ -292,7 +292,7 @@ def _ctx(*, agent=True, pins=True, session="s1", prompt="hi", reset=None, bot="b
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"pins": False}, {"session": None},
+    {"agent": False}, {"pins": False}, {"session": None},
 ])
 def test_begin_clears_a_stale_section_and_stays_inert(kwargs, monkeypatch):
     monkeypatch.setattr(turn, "render_section", lambda *a, **k: pytest.fail("rendered"))
@@ -304,30 +304,6 @@ def test_begin_clears_a_stale_section_and_stays_inert(kwargs, monkeypatch):
     msgs = [Message(role="user", content="x")]
     assert wm.after_pin(msgs, None) is msgs
     assert metrics.snapshot("b")["no_pin_decision"] == 0
-
-
-def test_chat_bot_gets_a_fresh_section_without_pin_or_notice(monkeypatch):
-    """TASK-2985: a chat bot renders per turn as a new session; nothing else runs."""
-    seen = {}
-
-    def fake_render(engine, **kwargs):
-        seen.update(kwargs)
-        return render.SectionRender("SECTION", 4, "ok", 1)
-
-    monkeypatch.setattr(turn, "render_section", fake_render)
-    monkeypatch.setattr(turn, "scheduler_turn", lambda svc, req: pytest.fail("scheduler read"))
-    ctx = _ctx(agent=False, pins=False, session=None)
-    wm = turn.WorkingMemoryTurn.begin(ctx)
-    assert ctx.llm_bawt._working_memory_section == "SECTION"
-    assert seen == {"bot_id": "b", "user_id": "u", "session_id": None}
-    assert (wm.active, wm.sections) == (False, None)
-    assert wm.extend_suffix("S") == "S"
-    msgs = [Message(role="user", content="x")]
-    assert wm.after_pin(msgs, None) is msgs
-
-    monkeypatch.setattr(turn, "render_section", lambda *a, **k: None)  # excluded chat bot
-    turn.WorkingMemoryTurn.begin(ctx)
-    assert ctx.llm_bawt._working_memory_section is None
 
 
 def test_bare_reset_renders_the_section_its_stored_render_will_pin(monkeypatch):
