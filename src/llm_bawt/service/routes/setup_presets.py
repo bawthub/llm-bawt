@@ -182,8 +182,9 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                 prompt=prompt, store=dispatcher.store if dispatcher is not None else None,
             )
 
+        voice = await run_in_threadpool(_voice_installed, service)
         results = []
-        for row in state["plan"]:
+        for row in _coordinator_first(state["plan"], known):
             result = dict(row)
             if row["action"] == "create":
                 preset = known[row["ref"]]
@@ -191,7 +192,9 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
                 payload = {
                     "slug": preset.slug, "name": preset.name, "description": preset.summary,
                     "system_prompt": preset.system_prompt, "requires_memory": True,
-                    "voice_optimized": False, "tts_mode": False, "include_summaries": True,
+                    # The bot you land in speaks its replies when voice was installed.
+                    "voice_optimized": False, "tts_mode": bool(voice and first_created is None),
+                    "include_summaries": True,
                     "uses_tools": True, "uses_search": True, "uses_home_assistant": False,
                     "bot_type": "agent", "agent_backend": FIRST_BOT_AGENT_BACKEND,
                     "harness": FIRST_BOT_AGENT_BACKEND, "endpoint_id": row["endpoint_id"],
@@ -237,6 +240,23 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
         raise _http_error(exc, what="Bot presets") from exc
     ok = all(r["action"] in {"created", "skip"} for r in results)
     return {"ok": ok, "selection": state["selection"], "results": results}
+
+
+def _coordinator_first(plan: list[dict], known) -> list[dict]:
+    """Coordinators first (stable), so the first bot created, the default and
+    the chat Setup opens is the coordinator rather than whatever sorts first."""
+    def rank(row):
+        preset = known.get(row.get("ref"))
+        return 0 if preset is not None and "coordinator" in preset.tags else 1
+    return sorted(plan, key=rank)
+
+
+def _voice_installed(service) -> bool:
+    """Setup recorded that speech was installed (``tenant.voice_enabled``)."""
+    try:
+        return _settings(service.config).get_value("global", "*", "tenant.voice_enabled") is True
+    except Exception:  # noqa: BLE001 — unknown: leave speaking off
+        return False
 
 
 def _reason(detail) -> str:

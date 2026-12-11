@@ -560,3 +560,29 @@ def test_pack_requires_emoji_icon_and_text_description():
         bp.parse_pack({**_pack(), "description": {"nested": "token=abc"}})
     stored = bp.merge_pack([], bp.parse_pack(_pack(icon="🧪", avatar="https://x.test/a.png")))
     assert "avatar" not in stored[0]["presets"][0] and stored[0]["presets"][0]["icon"] == "🧪"
+
+
+@pytest.fixture
+def lineup_catalog(tmp_path, monkeypatch):
+    """A coder that sorts before the coordinator (TASK-3012)."""
+    target = tmp_path / "setup_catalog.json"
+    profiles = [{"key": slug, "slug": slug, "name": slug.title(), "summary": "Does a thing.",
+                 "system_prompt": "Be useful.", "role": "Assistant", "tags": tags, "recommended": True}
+                for slug, tags in (("ada", ["coder"]), ("zed", ["coordinator"]))]
+    roles = {slug: {"slug": slug, "name": slug.title()} for slug in ("coder", "coordinator")}
+    assert stage_catalog(lambda: SetupSeedSnapshot({"ada", "zed"}, profiles, roles, set()), target)
+    monkeypatch.setattr(bp, "GENERATED_CATALOG", target)
+    monkeypatch.setattr(routes, "install_missing_roles", MagicMock())
+    return target
+
+
+@pytest.mark.parametrize("voice", [True, False, None])
+def test_coordinator_is_created_first_and_speaks_when_voice_installed(voice, lineup_catalog):
+    settings = _Settings({"tenant.voice_enabled": voice} if voice is not None else {})
+    with _fakes(settings=settings) as f:
+        body = _client().post("/v1/setup/bot-presets",
+                              json={"selection": ["stock/ada", "stock/zed"]}).json()
+    assert [r["slug"] for r in body["results"]] == ["zed", "ada"]
+    assert [p["slug"] for p in f.created] == ["zed", "ada"]
+    assert f.default_bot.call_args.args[1] == "zed"
+    assert [p["tts_mode"] for p in f.created] == [voice is True, False]
