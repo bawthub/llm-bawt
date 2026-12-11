@@ -41,6 +41,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "messages_forget": "Ignore your latest count (or minutes of) messages.",
     "messages_ignore_by_id": "Soft-delete one message into ignored storage; use messages_restore_ignored to restore ignored history.",
     "messages_restore_ignored": "Restore ALL ignored messages for bot_id into history.",
+    "messages_truncate_to_heard": "App-internal: keep only the heard part of an interrupted spoken reply.",
     "messages_get_for_summary": "Read summary_id source messages.",
     "messages_mark_recalled": "Mark summary-expanded messages recalled; writes metadata.",
     "messages_remove_last_partial": "Delete your user's latest message for bot_id if role matches; trusted caller required. This does NOT verify partial status; use only for an explicitly authorized cleanup.",

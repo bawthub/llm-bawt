@@ -5,7 +5,7 @@ BOT_TARGET_TOOLS = frozenset({
     "messages_get_for_summary", "messages_preview_recent", "messages_preview_since_minutes",
     "messages_preview_ignored", "messages_ignore_recent", "messages_ignore_since_minutes",
     "messages_ignore_by_id", "messages_forget", "messages_restore_ignored", "messages_mark_recalled",
-    "messages_clear", "messages_remove_last_partial", "context_get_recent",
+    "messages_clear", "messages_remove_last_partial", "messages_truncate_to_heard", "context_get_recent",
     "system_stats", "sessions_get", "sessions_close",
     "sessions_get_active", "sessions_get_or_create_active", "sessions_rotate",
     "self_tail", "self_system_prompt", "self_model", "agent_context_health",
@@ -65,6 +65,7 @@ SCOPED_RETRIEVAL_TOOLS = frozenset({"messages_find", "messages_context", "tool_c
 APP_INTERNAL_TOOLS = frozenset({
     "messages_get_for_summary", "messages_mark_recalled", "messages_remove_last_partial",
     "sessions_get_or_create_active", "messages_clear", "messages_forget",
+    "messages_truncate_to_heard",
 })
 GUARDED_TOOLS = BOT_TARGET_TOOLS | AGGREGATE_TOOLS | SPECIAL_TOOLS | PARTICIPANT_TOOLS
 CLASSIFIED_TOOLS = (GUARDED_TOOLS | SELF_NAMESPACE_TOOLS | NON_HISTORY_TOOLS
