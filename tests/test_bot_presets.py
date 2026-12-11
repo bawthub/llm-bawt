@@ -601,9 +601,20 @@ def test_setup_rename_sets_the_bot_id_not_just_the_name(crew_catalog):
     assert set(made) == {"cool-guy", "critic"}
     assert made["cool-guy"]["name"] == "Cool Guy" and made["cool-guy"]["avatar"] == "😎"
     assert made["critic"]["name"] == "🦊"
+    # The starting prompt introduces the bot by its new name, whole words only.
+    assert made["cool-guy"]["system_prompt"] == "You are a builder."
+    assert made["critic"]["system_prompt"] == "You are a critic."
     assert {r["ref"]: (r["slug"], r["action"]) for r in body["results"]} == {
         "stock/builder": ("cool-guy", "created"), "stock/critic": ("critic", "created")}
     assert [(r["slug"], r["action"]) for r in again["results"]] == [("cool-guy", "skip")]
+
+
+def test_setup_rename_replaces_the_preset_name_in_its_prompt():
+    preset = bp.BotPreset(pack="stock", key="alpha", slug="alpha", name="Alpha", role="r", summary="s",
+                          system_prompt="You are Alpha. Alpha's job: review. Alphabet and alpha-x stay.")
+    renamed = bp.with_identities({preset.ref: preset}, {preset.ref: {"name": "Nimbus"}})[preset.ref]
+    assert (renamed.slug, renamed.name) == ("nimbus", "Nimbus")
+    assert renamed.system_prompt == "You are Nimbus. Nimbus's job: review. Alphabet and alpha-x stay."
 
 
 def test_setup_rename_onto_another_chosen_bot_is_refused(crew_catalog):

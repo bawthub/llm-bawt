@@ -308,8 +308,9 @@ def with_identities(known: Mapping[str, BotPreset], identities: Any) -> dict[str
     """Presets renamed or re-iconed in Setup (TASK-3025).
 
     A new name also sets the bot ID, so other bots, mentions and messages use
-    the name the operator chose rather than the preset's. A name that yields no
-    valid ID (for example emoji only) keeps the preset's ID.
+    the name the operator chose rather than the preset's, and replaces the
+    preset's name in its starting prompt. A name that yields no valid ID (for
+    example emoji only) keeps the preset's ID.
     """
     if not identities:
         return dict(known)
@@ -328,6 +329,9 @@ def with_identities(known: Mapping[str, BotPreset], identities: Any) -> dict[str
                 raise PresetError(f"the name for {ref} is longer than {_TEXT_LIMITS['name']} characters")
             changes["name"] = name
             changes["slug"] = slug_for_name(name) or preset.slug
+            # The starting prompt introduces the bot by its preset name ("You are Alpha").
+            changes["system_prompt"] = re.sub(
+                rf"(?<![\w-]){re.escape(preset.name)}(?![\w-])", lambda _: name, preset.system_prompt)
         if isinstance(icon, str) and icon.strip():
             changes["icon"] = icon.strip()
         if changes:
