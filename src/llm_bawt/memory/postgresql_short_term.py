@@ -492,6 +492,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         bot_id: str | None = None,
         user_id: str | None = None,
         session_metadata: dict | None = None,
+        is_private: bool = False,
     ) -> str:
         """Insert a new session row that is born archived (TASK-702).
 
@@ -510,13 +511,14 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         with self._backend.engine.begin() as conn:
             return self.create_inactive_session_row(
                 conn, bot_id=target_bot, user_id=target_user,
-                session_metadata=session_metadata,
+                session_metadata=session_metadata, is_private=is_private,
             )
 
     @staticmethod
     def create_inactive_session_row(
         conn, *, bot_id: str, user_id: str | None,
         session_metadata: dict | None = None, session_id: str | None = None,
+        is_private: bool = False,
     ) -> str:
         """Born-archived primitive, composable with an outbox transaction.
 
@@ -530,11 +532,13 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         conn.execute(text(f"""
             INSERT INTO sessions
                 (id, bot_id, user_id, started_at, ended_at,
-                 archived_at, status, session_metadata)
+                 archived_at, status, session_metadata, is_private)
             VALUES (:id, :bot_id, :user_id, CURRENT_TIMESTAMP,
-                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'archived', {meta_expr})
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'archived', {meta_expr},
+                    :is_private)
             ON CONFLICT (id) DO NOTHING
-        """), {"id": new_id, "bot_id": bot_id, "user_id": user_id, "meta": meta})
+        """), {"id": new_id, "bot_id": bot_id, "user_id": user_id, "meta": meta,
+               "is_private": bool(is_private)})
         row = conn.execute(text(
             "SELECT bot_id, user_id, status FROM sessions WHERE id=:id"
         ), {"id": new_id}).mappings().one()
@@ -567,9 +571,12 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                     SELECT id FROM sessions
                     WHERE id = :id AND bot_id = :bot_id
                       AND (user_id = :user_id OR (:user_id IS NULL AND user_id IS NULL))
+                      AND NOT COALESCE(is_private, FALSE)
                 """),
                 {"id": session_id, "bot_id": target_bot, "user_id": target_user},
             ).fetchone()
+            # A private session is never the active continuous thread: its
+            # turns resolve only with an explicit session_id.
             if owned is None:
                 return False
             # Deactivate the current active thread(s) BEFORE activating the

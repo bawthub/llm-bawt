@@ -349,6 +349,12 @@ class PostgreSQLMemoryBackend(
                 ALTER TABLE sessions
                 ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP
             """))
+            # TASK-3002: migration 0011 is a no-op when this bootstrap
+            # creates the table later, so the private flag lands here too.
+            conn.execute(text("""
+                ALTER TABLE sessions
+                ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE
+            """))
             # Idempotent legacy-data migration: retire the pre-TASK-250
             # 'completed' status and stamp archived_at on any archived row
             # still missing it (backfilled from ended_at). Zero rows touched

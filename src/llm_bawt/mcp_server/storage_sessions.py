@@ -150,6 +150,7 @@ class StorageSessionsMixin:
         bot_id: str = "default",
         user_id: str | None = None,
         session_metadata: dict | None = None,
+        is_private: bool = False,
     ) -> str:
         """Mint a session row that is born archived (TASK-702).
 
@@ -164,6 +165,7 @@ class StorageSessionsMixin:
             bot_id=bot_id,
             user_id=user_id,
             session_metadata=session_metadata,
+            is_private=is_private,
         )
 
     async def activate_session(

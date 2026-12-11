@@ -173,3 +173,31 @@ def test_agent_context_routes_use_bot_endpoint_when_model_key_is_ambiguous(
     assert reset.status_code == 200, reset.text
     api.submit.assert_awaited_once()
     no_adapter_side_effects(api)
+
+
+@pytest.mark.asyncio
+async def test_private_create_is_non_activating_and_flagged(monkeypatch):
+    """TASK-3002: private=true mints a flagged, born-archived session and
+    never rotates the continuous thread; activate=true or fork is refused."""
+    from fastapi import HTTPException
+
+    from llm_bawt.service.routes import sessions
+
+    storage = SimpleNamespace(rotate_session=AsyncMock(),
+                              create_inactive_session=AsyncMock(return_value="p1"))
+    monkeypatch.setattr(sessions, "get_storage", lambda: storage)
+    monkeypatch.setattr(sessions, "get_effective_bot_id", lambda b: "b")
+    monkeypatch.setattr(sessions, "_resolve_user", lambda u: "u")
+
+    out = await sessions.create_session(
+        body=sessions.CreateSessionRequest(private=True), bot_id="b", user="u")
+    assert (out.session_id, out.private, out.rotated) == ("p1", True, False)
+    assert storage.create_inactive_session.call_args.kwargs["is_private"] is True
+    storage.rotate_session.assert_not_called()
+
+    for body in (sessions.CreateSessionRequest(private=True, activate=True),
+                 sessions.CreateSessionRequest(
+                     private=True, fork_from=sessions.ForkFrom(at_message_id="m"))):
+        with pytest.raises(HTTPException) as exc:
+            await sessions.create_session(body=body, bot_id="b", user="u")
+        assert exc.value.status_code == 422

@@ -458,3 +458,19 @@ class TestRegistryInvariantsLiveDB:
         assert [r[0] for r in active_rows] == [live], (
             "one-active-per-(bot,user) invariant must survive many inactive creations"
         )
+
+    def test_private_session_is_flagged_and_never_activates(self, live_managers):
+        """TASK-3002: a private session is born archived with is_private set,
+        and activate refuses it so it can never become the continuous thread."""
+        from sqlalchemy import text
+        bot, make = live_managers["bot"], live_managers["make"]
+        m = make("t3002-a")
+        live = m.get_or_create_active_session(bot_id=bot, user_id="t3002-a")
+        sid = m.create_inactive_session(bot_id=bot, user_id="t3002-a", is_private=True)
+        with m._backend.engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT is_private, status FROM sessions WHERE id=:id"), {"id": sid},
+            ).mappings().one()
+        assert row["is_private"] is True and row["status"] == "archived"
+        assert m.activate_session(sid, bot_id=bot, user_id="t3002-a") is False
+        assert [r[0] for r in _active_rows(m, bot, "t3002-a")] == [live]

@@ -137,6 +137,15 @@ class CreateSessionRequest(BaseModel):
             "is refused (422)."
         ),
     )
+    private: bool = Field(
+        default=False,
+        description=(
+            "TASK-3002: mint a private session whose messages are never "
+            "written to the database (no history, summaries, memory or "
+            "continuity). Always non-activating; turns must name it with an "
+            "explicit session_id. Refused (422) with activate=true or fork_from."
+        ),
+    )
 
 
 class UpdateSessionRequest(BaseModel):
@@ -179,6 +188,7 @@ class CreateSessionResponse(BaseModel):
             "touching the active-thread invariant."
         ),
     )
+    private: bool = False
 
 
 class ActivateSessionResponse(BaseModel):
@@ -467,6 +477,22 @@ async def create_session(
     effective_bot = get_effective_bot_id(body.bot_id or bot_id)
     user_id = _resolve_user(body.user or user)
     storage = get_storage()
+    if body.private:
+        if "activate" in body.model_fields_set and body.activate:
+            raise HTTPException(status_code=422, detail="a private session is never activated")
+        if body.fork_from is not None:
+            raise HTTPException(status_code=422, detail="a private session cannot fork a saved thread")
+        meta = {"private": True}
+        if body.title and body.title.strip():
+            meta.update(title=body.title.strip(), title_source="user")
+        new_id = await storage.create_inactive_session(
+            bot_id=effective_bot, user_id=user_id,
+            session_metadata=meta, is_private=True,
+        )
+        return CreateSessionResponse(
+            session_id=new_id, bot_id=effective_bot, user_id=user_id,
+            status="archived", rotated=False, private=True,
+        )
     if body.include_working_memory is False and not body.activate:
         raise HTTPException(
             status_code=422,
