@@ -152,4 +152,5 @@ def test_force_push_rule_stays_linear_on_long_commands(command: str):
     """Ambiguous option parses once backtracked exponentially on non-matches."""
     started = time.monotonic()
     re.search(_force_push_rule(), command)
+    # timing-ok: hang detector; linear runs take ms, the exponential backtracking it guards against never finishes
     assert time.monotonic() - started < 1.0
