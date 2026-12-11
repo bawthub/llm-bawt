@@ -103,3 +103,39 @@ def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypat
     assert module._private_session("priv-1") == "priv-1"
     assert module._private_session("s-2") is None
     assert module._private_session(None) is None
+
+
+def test_end_command_deletes_the_home_without_another_turn(homes):
+    home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
+    (home / "projects").mkdir()
+    (home / "projects" / "t.jsonl").write_text("secret")
+    assert not ph.end_from_command("claude", {"action": "chat.send"})
+    assert ph.end_from_command("claude", {"action": ph.END_ACTION, "bot": "bot", ph.FIELD: "priv-1"})
+    assert not home.exists()
+
+
+def test_idle_sweep_ends_homes_without_a_turn(homes, monkeypatch):
+    import os
+    import time
+
+    home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
+    old = time.time() - ph.IDLE_SECONDS - 5
+    os.utime(home, (old, old))
+    ph._sweep_idle("claude", time.time())
+    assert not home.exists()
+
+
+def test_private_command_entry_is_deleted_once_read():
+    import asyncio
+
+    class R:
+        def __init__(self):
+            self.deleted = []
+
+        async def xdel(self, stream, msg_id):
+            self.deleted.append((stream, msg_id))
+
+    r = R()
+    asyncio.run(ph.forget_command(r, "s", {"action": "chat.send"}, "1-0"))
+    asyncio.run(ph.forget_command(r, "s", {"action": "chat.send", ph.FIELD: "priv-1"}, "2-0"))
+    assert r.deleted == [("s", "2-0")]

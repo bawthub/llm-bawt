@@ -131,6 +131,11 @@ class ClaudeCommandMixin:
                         action = fields.get("action", "")
                         backend = fields.get("backend", "")
 
+                        from agent_bridge.private_home import end_from_command
+                        if end_from_command("claude", fields):  # TASK-3002
+                            await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)
+                            continue
+
                         if action == "chat.send" and backend != self._backend_name:
                             # Not our chat command — ACK so it doesn't pile up
                             await async_redis.xack(COMMANDS_STREAM, "claude-code-bridge", msg_id)

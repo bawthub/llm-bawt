@@ -18,6 +18,10 @@ import threading
 import time
 from typing import Any, Callable
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 #: A private session's messages are dropped after this long without a turn,
 #: even if nothing ended it explicitly.
 PRIVATE_IDLE_SECONDS = 6 * 60 * 60
@@ -155,9 +159,29 @@ class PrivateHistoryStore:
 PRIVATE_HISTORY = PrivateHistoryStore()
 
 
-def end_private_session(session_id: str | None) -> None:
-    """Drop a private session's messages for good."""
+def end_private_session(session_id: str | None, bot_id: str | None = None,
+                        publish: Callable[[dict], None] | None = None) -> None:
+    """Drop a private session's messages for good, and tell the agent bridges
+    to delete its harness home now (no content in the command)."""
     PRIVATE_HISTORY.end(session_id)
+    if session_id and bot_id:
+        try:
+            (publish or _publish_command)({"action": "private.end", "bot": bot_id,
+                                           "private_session": session_id})
+        except Exception:  # noqa: BLE001 - the bridge's idle sweep still ends it
+            logger.warning("private.end for %s not published", session_id, exc_info=True)
+
+
+def _publish_command(fields: dict) -> None:
+    import redis
+
+    from agent_bridge.publisher import COMMANDS_STREAM
+    from ..utils.config import Config
+
+    url = getattr(Config(), "REDIS_URL", None)
+    if url:
+        redis.Redis.from_url(url, socket_timeout=2.0, socket_connect_timeout=2.0).xadd(
+            COMMANDS_STREAM, fields, maxlen=1000, approximate=True)
 
 
 class EphemeralSink(SessionPersistence):

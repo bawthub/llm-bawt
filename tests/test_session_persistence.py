@@ -158,3 +158,12 @@ def test_privacy_lookup_caches_known_sessions_only():
     assert _REAL_IS_PRIVATE("missing", lookup) is False
     assert _REAL_IS_PRIVATE(None, lookup) is False
     assert calls == ["a", "missing", "missing"]
+
+
+def test_ending_a_private_session_tells_the_bridges_without_content():
+    from llm_bawt.sessions.persistence import end_private_session
+
+    sent = []
+    end_private_session("priv-9", "dash", publish=sent.append)
+    end_private_session("plain-1", None, publish=sent.append)
+    assert sent == [{"action": "private.end", "bot": "dash", "private_session": "priv-9"}]

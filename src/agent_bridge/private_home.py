@@ -7,9 +7,14 @@ land in the bot's normal home. The directory links in only what the harness
 needs to start (credentials, settings, skills); everything the harness writes
 stays inside it and is deleted when the session ends.
 
-A session ends when the same bot gets a turn in another session (the user has
-left it), when it sits idle past ``IDLE_SECONDS``, or when the bridge starts
-(``reset_all``). The app sends the private session id in the command field
+A session ends when the app says so (``END_ACTION`` command, sent when the
+user leaves or deletes it), when the same bot gets a turn in another session,
+when it sits idle past ``IDLE_SECONDS`` (``sweep_forever`` checks without
+waiting for a turn), or when the bridge starts (``reset_all``).
+
+The command stream entry that carried a private prompt is deleted as soon as
+the bridge has read it (``forget_command``), so the plaintext doesn't sit in
+the persisted stream. The app sends the private session id in the command field
 ``FIELD``; the bridge never decides privacy itself.
 """
 from __future__ import annotations
@@ -29,7 +34,11 @@ logger = logging.getLogger(__name__)
 #: Command field carrying the private session id (absent on ordinary turns).
 FIELD = "private_session"
 
+#: Command the app publishes when a private session ends (no content).
+END_ACTION = "private.end"
+
 IDLE_SECONDS = 6 * 60 * 60
+SWEEP_SECONDS = 10 * 60
 
 ROOT = Path(os.getenv("LLM_BAWT_PRIVATE_HOME_ROOT") or Path(tempfile.gettempdir()) / "llm-bawt-private")
 
@@ -51,13 +60,7 @@ def _remove(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
-def _sweep(kind: str, bot: str, keep: Path | None, now: float) -> None:
-    bot_dir = ROOT / kind / bot
-    if bot_dir.is_dir():
-        for entry in bot_dir.iterdir():
-            if entry != keep:
-                # The bot has moved to another session: its other private homes end.
-                _remove(entry)
+def _sweep_idle(kind: str, now: float) -> None:
     kind_dir = ROOT / kind
     if kind_dir.is_dir():
         for other in kind_dir.iterdir():
@@ -67,6 +70,16 @@ def _sweep(kind: str, bot: str, keep: Path | None, now: float) -> None:
                         _remove(entry)
                 except OSError:
                     pass
+
+
+def _sweep(kind: str, bot: str, keep: Path | None, now: float) -> None:
+    bot_dir = ROOT / kind / bot
+    if bot_dir.is_dir():
+        for entry in bot_dir.iterdir():
+            if entry != keep:
+                # The bot has moved to another session: its other private homes end.
+                _remove(entry)
+    _sweep_idle(kind, now)
 
 
 def _link(home: Path, source_home: Path, names: Iterable[str]) -> None:
@@ -100,6 +113,44 @@ def enter(kind: str, bot: str, session_id: str | None, *, source_home: Path,
                 shutil.copyfile(source, target)
         os.utime(home, (now, now))
         return home
+
+
+def end(kind: str, bot: str, session_id: str) -> None:
+    """The app ended this private session: delete its home now."""
+    if session_id:
+        with _lock:
+            _remove(_dir_for(kind, bot or "_", session_id))
+
+
+def end_from_command(kind: str, fields: dict) -> bool:
+    """Handle an ``END_ACTION`` command; False when it is some other action."""
+    if fields.get("action") != END_ACTION:
+        return False
+    end(kind, (fields.get("bot") or "").strip(), (fields.get(FIELD) or "").strip())
+    return True
+
+
+async def forget_command(redis, stream: str, fields: dict, msg_id: str) -> None:
+    """Delete a private command's stream entry once read (no-op otherwise).
+
+    Its pending-list entry (id only) still gets the normal ACK; a missing
+    source takes the ack owner's direct-XACK path.
+    """
+    if fields.get(FIELD):
+        try:
+            await redis.xdel(stream, msg_id)
+        except Exception:  # noqa: BLE001 - the turn still runs; logged for follow-up
+            logger.warning("private command %s not deleted from %s", msg_id, stream, exc_info=True)
+
+
+async def sweep_forever(kind: str, interval: float = SWEEP_SECONDS) -> None:
+    """Idle private homes end on time, even if no further turn arrives."""
+    import asyncio
+
+    while True:
+        await asyncio.sleep(interval)
+        with _lock:
+            _sweep_idle(kind, time.time())
 
 
 def reset_all(kind: str) -> None:

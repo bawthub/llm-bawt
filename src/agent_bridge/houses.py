@@ -544,6 +544,11 @@ async def gate_send(slot: "HouseSlot | None", fields: dict, msg_id: str, redis: 
     A refused send gets the run's ``done`` sentinel (``disconnect=refused``,
     nothing ran) and is acked, so the app's wait ends and it never runs.
     """
+    from .private_home import forget_command
+    from .publisher import COMMANDS_STREAM
+
+    # TASK-3002: a private prompt leaves the persisted stream once read.
+    await forget_command(redis, slot.stream if slot is not None else COMMANDS_STREAM, fields, msg_id)
     if slot is None or slot.admit(fields):
         if slot is not None:
             slot.track(fields)

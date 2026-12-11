@@ -635,8 +635,12 @@ async def delete_session(
     row = await _owned_session_or_404(
         session_id, effective_bot, user_id, allow_deleted=True
     )
-    from ...sessions.persistence import end_private_session
-    end_private_session(session_id)
+    from ...sessions.persistence import end_private_session, is_private_session
+    try:
+        private = is_private_session(session_id)
+    except Exception:  # noqa: BLE001 - still drop app memory below
+        private = True
+    end_private_session(session_id, effective_bot if private else None)
     if row.get("status") != "deleted":
         ok = await get_storage().set_session_status(
             session_id, "deleted", bot_id=effective_bot

@@ -104,6 +104,11 @@ class CodexCommandMixin(CodexAppServerMixin):
                         action = fields.get("action", "")
                         backend = fields.get("backend", "")
 
+                        from agent_bridge.private_home import end_from_command
+                        if end_from_command("codex", fields):  # TASK-3002
+                            await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
+                            continue
+
                         if action == "chat.send" and backend != self._backend_name:
                             await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)
                             continue
