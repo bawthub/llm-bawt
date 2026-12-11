@@ -122,6 +122,17 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
             requires_one_of=("region", "endpoint"),
         ),
         CredentialIntegration(
+            # TASK-3023: an install without its own GPU uses another
+            # machine's Moshi server for Moshi voices.
+            id="moshi",
+            label="Moshi server",
+            description="Moshi voices from a Moshi TTS server on another machine.",
+            fields=(
+                CredentialField("url", "Moshi TTS server URL", "url", placeholder="http://gpu-host.example:8089"),
+                CredentialField("api_key", "API key (if the server needs one)", "secret", required=False),
+            ),
+        ),
+        CredentialIntegration(
             id="home-assistant",
             label="Home Assistant",
             description="Weather and home state from Home Assistant.",

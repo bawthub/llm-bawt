@@ -39,6 +39,7 @@ VALID = {
     },
     "azure-speech": {"region": "eastus", "key": SECRET},
     "home-assistant": {"url": "https://ha.example", "token": SECRET},
+    "moshi": {"url": "http://gpu.example:8089", "api_key": SECRET},
 }
 
 
@@ -82,6 +83,7 @@ def test_read_contract_field_names_are_frozen():
             secret=("key",), meta_any=("region", "endpoint"), meta_optional=("region", "endpoint"),
         ),
         ("integration", "home-assistant"): FieldSpec(secret=("token",), meta=("url",)),
+        ("integration", "moshi"): FieldSpec(secret=(), meta=("url",), secret_optional=("api_key",)),
     }
 
 
@@ -97,6 +99,14 @@ def test_only_bawthub_readable_integrations_are_on_the_bawthub_allowlist():
 
 
 # --- save and read back ---------------------------------------------------------
+
+def test_an_optional_secret_left_blank_still_reads_back(manager, store):
+    # TASK-3023: a Moshi server without an API key is a complete record.
+    descriptor = manager.configure("moshi", {"url": "http://gpu.example:8089", "api_key": ""})
+    assert descriptor["connection"]["connected"] is True
+    result = read_connection(None, "integration", "moshi", BAWTHUB_READABLE[("integration", "moshi")], store=store)
+    assert result is not None and result.meta == {"url": "http://gpu.example:8089"} and result.secret == {}
+
 
 @pytest.mark.parametrize("integration_id", list(VALID))
 def test_saved_credentials_read_back_through_the_internal_contract(manager, store, integration_id):

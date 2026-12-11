@@ -48,15 +48,18 @@ class FieldSpec:
     meta: tuple[str, ...] = ()
     meta_any: tuple[str, ...] = ()
     meta_optional: tuple[str, ...] = field(default=())
+    # Secrets returned when set; a missing one is not "unreadable" (TASK-3023).
+    secret_optional: tuple[str, ...] = field(default=())
 
 
 def _integration_spec(definition: CredentialIntegration) -> FieldSpec:
     """The read contract for a credential integration, from its own fields."""
     return FieldSpec(
-        secret=definition.secret_names,
+        secret=tuple(f.name for f in definition.fields if f.secret and f.required),
         meta=definition.required_meta,
         meta_any=definition.requires_one_of,
         meta_optional=definition.optional_meta,
+        secret_optional=tuple(f.name for f in definition.fields if f.secret and not f.required),
     )
 
 
@@ -184,7 +187,7 @@ def read_connection(config, kind: str, connection_id: str, spec: FieldSpec,
         kind=kind,
         id=connection_id,
         meta=meta_out,
-        secret={name: secret[name] for name in spec.secret},
+        secret={name: secret[name] for name in (*spec.secret, *spec.secret_optional) if _present(secret.get(name))},
     )
 
 
@@ -238,7 +241,7 @@ def resolve_integration(config, integration_id: str, legacy: Mapping[str, str | 
         kind="integration",
         id=integration_id,
         meta={name: values[name] for name in (*spec.meta, *spec.meta_optional) if name in values},
-        secret={name: values[name] for name in spec.secret},
+        secret={name: values[name] for name in (*spec.secret, *spec.secret_optional) if name in values},
         source="legacy",
     )
 
