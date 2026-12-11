@@ -28,4 +28,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    from sqlalchemy import inspect
+
+    if not inspect(op.get_bind()).has_table("sessions"):
+        return
     op.execute("ALTER TABLE sessions DROP COLUMN IF EXISTS is_private")
