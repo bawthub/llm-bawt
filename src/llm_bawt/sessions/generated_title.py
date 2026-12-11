@@ -197,8 +197,10 @@ def _worker(engine, session_id: str, bot_id: str, user_id: str | None) -> None:
             _pending.discard(session_id)
             ids = set(_triggers.get(session_id, ()))
         try:
-            outcome = generate_session_title(engine, session_id, bot_id, user_id,
-                                             trigger_ids=ids)
+            from .persistence import persistence_for_session
+
+            outcome = persistence_for_session(session_id).record(
+                generate_session_title, engine, session_id, bot_id, user_id, trigger_ids=ids)
         except Exception as error:  # cosmetic; type only, never message text
             logger.warning("session title failed for %s (%s)", session_id,
                            type(error).__name__)

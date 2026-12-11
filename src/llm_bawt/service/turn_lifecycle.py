@@ -307,9 +307,9 @@ class TurnLifecycleMixin:
 
     def _turn_persistence(self, turn_id: str):
         """The session persistence sink for one turn (TASK-3002)."""
-        from ..sessions.persistence import persistence_for_session
+        from ..sessions.persistence import persistence_for_turn
 
-        return persistence_for_session(None)
+        return persistence_for_turn(turn_id)
 
     def _update_turn_log(
         self,

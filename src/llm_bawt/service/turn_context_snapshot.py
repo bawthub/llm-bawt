@@ -16,6 +16,13 @@ from ..memory.postgresql import _sanitize_table_name
 
 
 def record_turn_context(session, row) -> None:
+    """Write the turn's context snapshot through its persistence sink (TASK-3002)."""
+    from ..sessions.persistence import persistence_for_turn
+
+    persistence_for_turn(getattr(row, "id", None)).record(_record_turn_context, session, row)
+
+
+def _record_turn_context(session, row) -> None:
     """Project a turn into its thread without overwriting a newer turn.
 
     Admission invalidates a gauge only when its message already identifies the

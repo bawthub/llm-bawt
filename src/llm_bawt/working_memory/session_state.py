@@ -154,7 +154,9 @@ def bump_after_finalize(ctx, usage: Any) -> None:
         session_id = str((ctx.thread_binding or {}).get("thread_session_id") or "").strip()
         if not session_id:
             return
-        bump_compaction_gen(engine, session_id)
+        from ..sessions.persistence import persistence_for_session
+
+        persistence_for_session(session_id).record(bump_compaction_gen, engine, session_id)
     except Exception:
         logger.warning(
             "working memory compaction_gen bump failed for turn %s; the notice re-arm for this "

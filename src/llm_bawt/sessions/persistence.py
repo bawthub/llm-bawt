@@ -13,6 +13,7 @@ the database; adding that sink must not need any writer to change.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import threading
 from typing import Any, Callable
 
 
@@ -42,6 +43,13 @@ class SessionPersistence(ABC):
     def write_debug_turn(self, writer: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         """Write the optional on-disk debug turn file."""
 
+    @abstractmethod
+    def record(self, writer: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Run one durable side record of the turn (tool calls, lineage, title,
+        working-memory bump, context snapshot, prompt pin, continuity manifest,
+        scheduled-run notice). A sink that keeps nothing returns ``None``.
+        """
+
 
 class DurableSink(SessionPersistence):
     """Persist everything, exactly as before the sink existed."""
@@ -60,6 +68,9 @@ class DurableSink(SessionPersistence):
     def write_debug_turn(self, writer, *args, **kwargs):
         writer(*args, **kwargs)
 
+    def record(self, writer, *args, **kwargs):
+        return writer(*args, **kwargs)
+
 
 DURABLE = DurableSink()
 
@@ -67,3 +78,31 @@ DURABLE = DurableSink()
 def persistence_for_session(session_id: str | None = None) -> SessionPersistence:
     """Resolve the sink for a session. Every session is durable until private sessions land."""
     return DURABLE
+
+
+# Writers keyed only by turn id (tool events, turn-log updates) resolve the
+# sink the turn bound when its session was resolved. Unbound turns are durable.
+_turn_sinks: dict[str, SessionPersistence] = {}
+_turn_sinks_lock = threading.Lock()
+
+
+def bind_turn(turn_id: str | None, sink: SessionPersistence) -> None:
+    """Remember a non-durable turn's sink for the turn's lifetime."""
+    if not turn_id or sink is DURABLE:
+        return
+    with _turn_sinks_lock:
+        _turn_sinks[turn_id] = sink
+
+
+def release_turn(turn_id: str | None) -> None:
+    if turn_id:
+        with _turn_sinks_lock:
+            _turn_sinks.pop(turn_id, None)
+
+
+def persistence_for_turn(turn_id: str | None) -> SessionPersistence:
+    """The sink a turn bound, else durable."""
+    if not turn_id:
+        return DURABLE
+    with _turn_sinks_lock:
+        return _turn_sinks.get(turn_id, DURABLE)

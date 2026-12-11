@@ -115,7 +115,21 @@ class ScheduledRunNotices:
     @classmethod
     def prepare(cls, engine, *, bot_id, user_id, session_id, turn_id,
                 service, request, user_prompt):
-        """Select bounded pending receipts only for the canonical active thread."""
+        """Select bounded pending receipts only for the canonical active thread.
+
+        Claiming a receipt is a durable write, so it goes through the session's
+        sink (TASK-3002): a session that keeps nothing leaves receipts pending.
+        """
+        from ..sessions.persistence import persistence_for_session
+
+        return persistence_for_session(session_id).record(
+            cls._prepare, engine, bot_id=bot_id, user_id=user_id, session_id=session_id,
+            turn_id=turn_id, service=service, request=request, user_prompt=user_prompt,
+        ) or cls(engine, turn_id)
+
+    @classmethod
+    def _prepare(cls, engine, *, bot_id, user_id, session_id, turn_id,
+                 service, request, user_prompt):
         from ..working_memory.turn import is_maintenance_command, scheduler_turn
 
         notice = cls(engine, turn_id)

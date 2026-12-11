@@ -399,7 +399,10 @@ def _record_reset_skills(ctx, *, session_id: str, turn_id: str) -> None:
     if facts is None:
         return
     try:
-        if SystemPromptPinStore(ctx.svc._turn_log_store.engine).record_reset_skills(
+        from ..sessions.persistence import persistence_for_session
+
+        if persistence_for_session(session_id).record(
+            SystemPromptPinStore(ctx.svc._turn_log_store.engine).record_reset_skills,
             session_id=session_id, facts={**facts, "turn_id": turn_id},
         ):
             ctx.reset_skill_facts = facts
@@ -564,7 +567,10 @@ class SessionPinConfirmer:
         ctx, turn_id = self._ctx, self._turn_id
         session_id = str((ctx.thread_binding or {}).get("thread_session_id") or "").strip()
         try:
-            SystemPromptPinStore(ctx.svc._turn_log_store.engine).confirm(
+            from ..sessions.persistence import persistence_for_session
+
+            persistence_for_session(session_id).record(
+                SystemPromptPinStore(ctx.svc._turn_log_store.engine).confirm,
                 session_id=session_id, turn_id=turn_id,
             )
         except Exception:

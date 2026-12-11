@@ -283,6 +283,12 @@ async def lifespan(app):
                 await asyncio.to_thread(_persist_event, event_data)
 
             def _persist_event(event_data: dict) -> None:
+                """Write one drained event through its turn's sink (TASK-3002)."""
+                from ..sessions.persistence import persistence_for_turn
+
+                persistence_for_turn(event_data.get("turn_id")).record(_write_event, event_data)
+
+            def _write_event(event_data: dict) -> None:
                 """Persist tool_start/tool_end + text_delta + reasoning_delta events to Postgres."""
                 store = service._turn_log_store
                 _type = event_data.get("_type")

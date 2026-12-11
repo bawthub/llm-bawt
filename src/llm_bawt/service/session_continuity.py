@@ -32,7 +32,10 @@ def record_session_continuity(llm_bawt, binding, messages, *, bot_id, user_id, h
             # TASK-851: continuity was on but nothing carried over; never silent.
             log.warning("Continuity seed for %s/%s carries no prior context: %s",
                         bot_id, session_id, manifest["empty_reason"])
-        SessionContinuity(get_storage().engine).record(session_id, bot_id, user_id, manifest)
+        from ..sessions.persistence import persistence_for_session
+
+        persistence_for_session(session_id).record(
+            SessionContinuity(get_storage().engine).record, session_id, bot_id, user_id, manifest)
     except Exception:
         # Observability must not turn a valid reset into a failed conversation.
         log.warning("Unable to record continuity for %s/%s", bot_id, session_id, exc_info=True)
