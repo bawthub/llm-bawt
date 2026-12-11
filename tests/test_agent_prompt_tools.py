@@ -27,6 +27,7 @@ class _PromptProbe:
     _assemble_system_builder = BaseLLMBawt._assemble_system_builder
     _sec_working_memory = BaseLLMBawt._sec_working_memory
     _sec_chat_working_memory = BaseLLMBawt._sec_chat_working_memory
+    _chat_working_memory_on = lambda self: False
     _working_memory_section = None
 
     def _sec_global_instructions(self, builder, prompt) -> None:
