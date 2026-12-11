@@ -23,6 +23,7 @@ def test_history_facade_preserves_route_order_and_names() -> None:
         ("/v1/history/search", ("GET",), "search_history_get"),
         ("/v1/history/search_all", ("POST",), "search_all_history"),
         ("/v1/history", ("DELETE",), "clear_history"),
+        ("/v1/history/{message_id}/heard", ("POST",), "cut_to_heard"),
         ("/v1/history/{message_id}", ("DELETE",), "delete_message"),
         (
             "/v1/history/summarize/preview",
