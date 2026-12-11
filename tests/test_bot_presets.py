@@ -586,3 +586,36 @@ def test_coordinator_is_created_first_and_speaks_when_voice_installed(voice, lin
     assert [p["slug"] for p in f.created] == ["zed", "ada"]
     assert f.default_bot.call_args.args[1] == "zed"
     assert [p["tts_mode"] for p in f.created] == [voice is True, False]
+
+
+def test_setup_rename_sets_the_bot_id_not_just_the_name(crew_catalog):
+    """TASK-3025: renaming 'builder' to 'Cool Guy' must create bot 'cool-guy'."""
+    identities = {"stock/builder": {"name": "Cool Guy", "avatar": "😎"},
+                  "stock/critic": {"name": "🦊"}}  # no usable ID: keeps 'critic'
+    with _fakes() as f:
+        body = _client().post("/v1/setup/bot-presets", json={
+            "selection": ["stock/builder", "stock/critic"], "identities": identities}).json()
+        again = _client().post("/v1/setup/bot-presets", json={
+            "selection": ["stock/builder"], "identities": identities}).json()
+    made = {p["slug"]: p for p in f.created}
+    assert set(made) == {"cool-guy", "critic"}
+    assert made["cool-guy"]["name"] == "Cool Guy" and made["cool-guy"]["avatar"] == "😎"
+    assert made["critic"]["name"] == "🦊"
+    assert {r["ref"]: (r["slug"], r["action"]) for r in body["results"]} == {
+        "stock/builder": ("cool-guy", "created"), "stock/critic": ("critic", "created")}
+    assert [(r["slug"], r["action"]) for r in again["results"]] == [("cool-guy", "skip")]
+
+
+def test_setup_rename_onto_another_chosen_bot_is_refused(crew_catalog):
+    with _fakes() as f:
+        res = _client().post("/v1/setup/bot-presets", json={
+            "selection": ["stock/builder", "stock/critic"],
+            "identities": {"stock/builder": {"name": "Critic!"}}})
+    assert res.status_code == 400 and "critic" in res.json()["detail"]
+    assert f.created == []
+
+
+def test_slug_for_name_matches_the_wizard():
+    assert bp.slug_for_name("  Cool Guy ") == "cool-guy"
+    assert bp.slug_for_name("Snarky_Poo") == "snarky_poo"
+    assert bp.slug_for_name("X") == "" and bp.slug_for_name("🦊") == ""

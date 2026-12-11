@@ -45,6 +45,9 @@ class PresetSelection(BaseModel):
     # Optional per-preset endpoint choice: ``{"stock/alpha": 12}``.
     endpoints: dict[str, int] | None = None
     guide_me: bool | None = None
+    # Optional per-preset name/icon from Setup: ``{"stock/alpha": {"name": "Ace"}}``.
+    # A new name also sets the bot ID (TASK-3025).
+    identities: dict[str, dict[str, str]] | None = Field(default=None, max_length=presets._MAX_PRESETS * 4)
 
 
 def _settings(config):
@@ -81,11 +84,12 @@ def _known_tags(store) -> set[str] | None:
 
 
 def load_state(config, selection: list[str] | None = None,
-               endpoints: dict[str, int] | None = None, *, allow_retired: bool = False) -> dict:
+               endpoints: dict[str, int] | None = None, *, allow_retired: bool = False,
+               identities: dict | None = None) -> dict:
     """Catalog, selection and dry-run plan. Shared by the routes and ``preset_cli``."""
     settings = _settings(config)
     packs = presets.all_packs(settings.get_value("global", "*", presets.PACKS_KEY))
-    known = presets.presets_by_ref(packs)
+    known = presets.with_identities(presets.presets_by_ref(packs), identities)
     stored = settings.get_value("global", "*", presets.SELECTION_KEY)
     retired: list[str] = []
     if selection is not None:
@@ -116,7 +120,8 @@ def load_state(config, selection: list[str] | None = None,
 
 def _state(service, body: PresetSelection | None = None, *, allow_retired: bool = False) -> dict:
     return load_state(service.config, body.selection if body is not None else None,
-                      body.endpoints if body is not None else None, allow_retired=allow_retired)
+                      body.endpoints if body is not None else None, allow_retired=allow_retired,
+                      identities=body.identities if body is not None else None)
 
 
 def save_selection(config, selection: list[str]) -> dict:
