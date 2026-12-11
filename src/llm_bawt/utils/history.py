@@ -71,17 +71,19 @@ class ContextPayload:
     summary_messages: list = field(default_factory=list)       # already gated (empty if excluded)
     tool_result_messages: list = field(default_factory=list)   # role=system tool-evidence rows
     regular_messages: list = field(default_factory=list)       # user / assistant
+    # TASK-3001: tool evidence + regular rows in their original order.
+    conversation_messages: list = field(default_factory=list)
 
     @property
     def inline_history(self) -> list:
         """Rows a CHAT turn appends after its own system-prompt builder.
 
-        Order preserves what the pre-refactor loop produced: tool-result system
-        rows (hoisted to the front by ``get_context_messages``), then summaries,
-        then the regular conversation. The plain persona system row is omitted —
+        Summaries first, then the conversation with tool evidence in its
+        original place (TASK-3001: hoisting new tool rows to the front changed
+        the prompt prefix every turn). The plain persona system row is omitted —
         the chat path builds its own.
         """
-        return self.tool_result_messages + self.summary_messages + self.regular_messages
+        return self.summary_messages + self.conversation_messages
 
     @property
     def seed_messages(self) -> list:
@@ -618,10 +620,11 @@ class HistoryManager:
             elif msg.role == "system":
                 plain_system_messages.append(msg)
             elif msg.role == "summary":
-                # Add time context to summaries
-                time_ago = self._format_time_ago(msg.timestamp)
+                # TASK-3001: an absolute date, not "3 hours ago". A relative age
+                # changes between turns and breaks the cached prompt prefix.
+                when = self._format_summary_date(msg.timestamp)
                 compact_summary = self._compact_summary_content(msg.content)
-                enhanced_content = f"[Previous conversation {time_ago}]\n{compact_summary}"
+                enhanced_content = f"[Previous conversation, {when}]\n{compact_summary}"
                 summary_messages.append(Message(
                     role="summary",
                     content=enhanced_content,
@@ -969,6 +972,7 @@ class HistoryManager:
                 # seed carries no system rows.
                 if delivery != "seed" and (include_history or is_current_turn):
                     payload.regular_messages.append(msg)
+                    payload.conversation_messages.append(msg)
                 continue
             if role == "system":
                 if _is_tool_result_system(msg):
@@ -980,12 +984,22 @@ class HistoryManager:
                     # honest too.
                     if include_history or is_current_turn:
                         payload.tool_result_messages.append(msg)
+                        payload.conversation_messages.append(msg)
                 else:
                     payload.system_messages.append(msg)
                 continue
             if include_history or is_current_turn:
                 payload.regular_messages.append(msg)
+                payload.conversation_messages.append(msg)
         return payload
+
+    @staticmethod
+    def _format_summary_date(timestamp: float | None) -> str:
+        """A fixed label for a summary's time, stable across turns (TASK-3001)."""
+        if not timestamp:
+            return "undated"
+        from datetime import datetime
+        return datetime.fromtimestamp(timestamp).astimezone().strftime("%Y-%m-%d %H:%M")
 
     def _format_time_ago(self, timestamp: float) -> str:
         """Format a timestamp as a human-readable relative time."""

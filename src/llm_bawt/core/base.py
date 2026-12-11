@@ -24,7 +24,7 @@ from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
-from ..utils.history import HistoryManager, Message, _is_tool_result_system, scope_flags
+from ..utils.history import _TOOL_RESULT_PREFIXES, HistoryManager, Message, _is_tool_result_system, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
@@ -51,7 +51,11 @@ _SLASH_COMMAND_RE = re.compile(r"^\s*/[a-zA-Z][\w-]*\b")
 def is_operator_turn(message) -> bool:
     """A real user turn on the outbound list, not a persona-switch marker's
     user-role copy (TASK-2733): per-turn stamps belong on the operator's message."""
-    return message.role == "user" and not str(message.content or "").startswith(PERSONA_MARKER_PREFIX)
+    content = str(message.content or "")
+    # TASK-3001: summaries and tool evidence also ride as user-role copies.
+    return message.role == "user" and not content.startswith(
+        (PERSONA_MARKER_PREFIX, "[Previous conversation", *_TOOL_RESULT_PREFIXES)
+    )
 
 
 def has_mcp_discovery(bot) -> bool:
@@ -607,8 +611,14 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # TASK-2733: every client hoists role=system rows into the system
             # prompt, which would bury a persona switch again. Send the marker
             # as a user turn at its place in the history (outbound copy only).
+            # TASK-3001: summaries and tool evidence go the same way. Clients
+            # merge every system row into the one system prompt, so these
+            # changing rows made it differ every turn and the prompt cache
+            # missed everything after the bot's own prompt.
             messages.extend(
-                Message(role="user", content=msg.content) if is_persona_marker(msg) else msg
+                Message(role="user", content=msg.content)
+                if is_persona_marker(msg) or msg.role == "summary" or _is_tool_result_system(msg)
+                else msg
                 for msg in payload.inline_history
             )
 

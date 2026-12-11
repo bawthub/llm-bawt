@@ -464,3 +464,29 @@ def test_seed_delivery_unaffected_by_current_turn_floor() -> None:
     )
 
     assert payload.regular_messages == []
+
+
+def test_inline_history_is_byte_stable_between_turns() -> None:
+    # TASK-3001: summaries carry a fixed date (not "N minutes ago") and tool
+    # evidence keeps its place, so the prefix of turn N+1 equals turn N.
+    history = _history(_getter({"history_tokens": 12000, "summary_count": 5}))
+    history.messages = [
+        Message("summary", "S", timestamp=1_700_000_000.0),
+        Message("user", "u1", timestamp=1_700_000_100.0),
+        _tool("t1", 1_700_000_101.0),
+        Message("assistant", "a1", timestamp=1_700_000_102.0),
+    ]
+
+    def snapshot() -> list[str]:
+        payload = history.build_context_payload(
+            include_history=True, include_summaries=True, max_tokens=0
+        )
+        return [m.content for m in payload.inline_history]
+
+    first = snapshot()
+    assert first[0].startswith("[Previous conversation, 20")
+    assert first[1:] == ["u1", history.messages[2].content, "a1"]
+
+    history.messages.append(Message("user", "u2", timestamp=1_700_000_200.0))
+    second = snapshot()
+    assert second[: len(first)] == first
