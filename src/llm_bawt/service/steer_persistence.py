@@ -35,10 +35,13 @@ def persist_input_history(
         raise RuntimeError("Memory client unavailable")
     from ..sessions.persistence import persistence_for_session
 
-    persistence_for_session(destination.session_id).add_memory_message(
+    sink = persistence_for_session(destination.session_id)
+    sink.add_memory_message(
         memory_client, "user", message, destination.session_id, None, message_id,
         attachment_refs, None, author.entity_type, author.entity_id,
     )
+    if sink.private:
+        return True  # no durable row for the anchor to point at
     # The source identifies an accepted steer even if its text position is unknown.
     if not persist_anchor(
         service, bot_id=destination.bot_id, message_id=message_id,

@@ -271,6 +271,20 @@ def force_fs_media_backend(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def sessions_not_private(monkeypatch):
+    """Session privacy lookups never open the configured database (TASK-3002).
+
+    Every session-scoped writer resolves its sink through
+    ``persistence_for_session``; unit tests see ordinary (durable) sessions.
+    ``tests/test_session_persistence.py`` covers private sessions explicitly.
+    """
+    from llm_bawt.sessions import persistence
+
+    monkeypatch.setattr(persistence, "_lookup_private", lambda _sid: False)
+    persistence._private_cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_credential_event_delivery(monkeypatch):
     """Never write provider credential events or push alerts from tests (TASK-2974).
 

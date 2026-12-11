@@ -701,7 +701,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             ):
                 raise ValueError("history write pin must be canonical and match explicit selection")
         if _thread_override:
-            self.history_manager.load_history(session_id=_thread_override)
+            self._persistence().load_history(self.history_manager, _thread_override)
             self.invalidate_history_cache()
         else:
             # Refresh from DB only when stale to reduce per-turn read pressure.

@@ -668,6 +668,11 @@ class SystemPromptPinStore:
         """
         if self.engine is None or not session_id or not turn_id:
             return None
+        from ..sessions.persistence import persistence_for_session
+
+        # TASK-3002: a private session pins nothing (the pin stores prompt text).
+        if persistence_for_session(session_id).private:
+            return None
         resume_id = (resume_id or "").strip() or None
         rendered_sha = prompt_sha256(rendered)
         with self.engine.begin() as conn:
