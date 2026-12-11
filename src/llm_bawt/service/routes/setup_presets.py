@@ -22,7 +22,9 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
+from ...bot_tags.catalog import STARTER_ROLES
 from ...seeding import FIRST_BOT_AGENT_BACKEND
+from ...task_chain.checker import COORDINATOR_CAPABILITY as COORDINATE_CAPABILITY
 from ...seeding import bot_presets as presets
 from ...seeding.setup_role_dependencies import SetupRoleConflict, install_missing_roles
 from ... import bot_profile_changes as profile_changes
@@ -247,8 +249,13 @@ def _coordinator_first(plan: list[dict], known) -> list[dict]:
     the chat Setup opens is the coordinator rather than whatever sorts first."""
     def rank(row):
         preset = known.get(row.get("ref"))
-        return 0 if preset is not None and "coordinator" in preset.tags else 1
+        return 0 if preset is not None and set(preset.tags) & _COORDINATOR_ROLES else 1
     return sorted(plan, key=rank)
+
+
+#: Starter roles with the coordinate capability; slugs stay in role data.
+_COORDINATOR_ROLES = frozenset(
+    slug for slug, _name, _desc, caps in STARTER_ROLES if COORDINATE_CAPABILITY in caps)
 
 
 def _voice_installed(service) -> bool:
