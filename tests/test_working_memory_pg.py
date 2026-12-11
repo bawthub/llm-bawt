@@ -65,8 +65,12 @@ def wm(private_app_pg, monkeypatch):
         "off": f"test-wm-off-{tag}",
         "codex": f"test-wm-codex-{tag}",
         "protected": f"test-wm-protected-{tag}",
+        "chat": f"test-wm-chat-{tag}",
     }
     for name, slug in bots.items():
+        if name == "chat":
+            profiles.upsert({"slug": slug, "bot_type": "chat", "agent_backend": None, "harness": "chat"})
+            continue
         backend = "codex" if name == "codex" else "claude-code"
         profiles.upsert({"slug": slug, "bot_type": "agent", "agent_backend": backend, "harness": backend})
     settings.set_value("bot", bots["on"], KEY, True)
@@ -325,15 +329,33 @@ def test_policy_gates_tools_but_not_owner_cleanup(wm):
     on = wm.service.bot_create(wm.context(), {"objective": "keep"}, _key())["item"]
     assert _code(lambda: wm.service.bot_list(wm.context(bot=wm.bots["off"]))) == "not_enabled"
     assert _code(lambda: wm.service.bot_list(wm.context(bot=wm.bots["codex"]))) == "not_enabled"
-    assert _code(lambda: wm.service.bot_list(wm.context(bot=wm.bots["protected"]))) == "protected_bot"
-    assert _code(lambda: wm.service.owner_list(wm.bots["protected"], wm.user)) == "protected_bot"
-    assert _code(lambda: wm.service.owner_delete(wm.bots["protected"], wm.user, on["id"], hard=True)) == "protected_bot"
+    assert _code(lambda: wm.service.bot_list(wm.context(bot=wm.bots["protected"]))) == "not_enabled"
 
     # Disabling stops the tools at once; the user can still read and clean up.
     wm.settings.set_value("bot", wm.bots["on"], KEY, False)
     assert _code(lambda: wm.service.bot_list(wm.context())) == "not_enabled"
     assert [i["id"] for i in wm.service.owner_list(wm.bots["on"], wm.user)["items"]] == [on["id"]]
     assert wm.service.owner_delete(wm.bots["on"], wm.user, on["id"], hard=False)["state"] == "removed"
+
+
+def test_private_and_chat_bots_use_their_own_namespace(wm):
+    """TASK-2985: a private (or chat) bot opts in like any bot; no other bot sees its items."""
+    wm.settings.set_value("bot", wm.bots["protected"], KEY, True)
+    wm.settings.set_value("bot", wm.bots["chat"], KEY, True)
+    on = wm.service.bot_create(wm.context(), {"objective": "public"}, _key())["item"]
+    private = wm.service.bot_create(wm.context(bot=wm.bots["protected"]), {"objective": "private"}, _key())["item"]
+    chat = wm.service.bot_create(wm.context(bot=wm.bots["chat"]), {"objective": "chat"}, _key())["item"]
+
+    def ids(bot):
+        return [i["id"] for i in wm.service.bot_list(wm.context(bot=bot))["items"]]
+
+    assert ids(wm.bots["on"]) == [on["id"]]
+    assert ids(wm.bots["protected"]) == [private["id"]]
+    assert ids(wm.bots["chat"]) == [chat["id"]]
+    assert [i["id"] for i in wm.service.owner_list(wm.bots["protected"], wm.user)["items"]] == [private["id"]]
+    # Another bot's turn cannot reach the private item by id.
+    assert _code(lambda: wm.service.bot_update(wm.context(), private["id"], 1, {"status": "done"})) == "not_found"
+    assert render_section(wm.engine, bot_id=wm.bots["chat"], user_id=wm.user, session_id=None).state == "ok"
 
 
 def test_setting_validation_single_and_batch(wm, monkeypatch):
@@ -350,7 +372,7 @@ def test_setting_validation_single_and_batch(wm, monkeypatch):
 
     refused = [
         ("global", None, True), ("global", None, False), ("bot", wm.bots["codex"], True),
-        ("bot", wm.bots["protected"], True), ("bot", f"test-wm-missing-{uuid.uuid4().hex[:6]}", True),
+        ("bot", f"test-wm-missing-{uuid.uuid4().hex[:6]}", True),
         ("bot", wm.bots["off"], "true"),
     ]
     for scope_type, scope_id, value in refused:
@@ -368,9 +390,11 @@ def test_setting_validation_single_and_batch(wm, monkeypatch):
 
     settings_routes.batch_upsert_runtime_settings(RuntimeSettingBatchUpsertRequest(items=[
         RuntimeSettingBatchItem(scope_type="bot", scope_id=wm.bots["off"], key=KEY, value=True),
-        RuntimeSettingBatchItem(scope_type="bot", scope_id=wm.bots["protected"], key=KEY, value=False),
+        RuntimeSettingBatchItem(scope_type="bot", scope_id=wm.bots["protected"], key=KEY, value=True),
+        RuntimeSettingBatchItem(scope_type="bot", scope_id=wm.bots["chat"], key=KEY, value=True),
     ]))
     assert stored(wm.bots["off"]) == "true"
+    assert stored(wm.bots["protected"]) == "true" and stored(wm.bots["chat"]) == "true"
 
 
 def test_owner_rest_routes(wm, monkeypatch):
@@ -397,7 +421,7 @@ def test_owner_rest_routes(wm, monkeypatch):
 
     listing = client.get(base).json()
     assert listing["items"] == [] and [p["id"] for p in listing["purged"]] == [item["id"]]
-    assert client.get(f"/v1/working-memory/{wm.bots['protected']}/{wm.user}").status_code == 403
+    assert client.get(f"/v1/working-memory/{wm.bots['protected']}/{wm.user}").status_code == 200
     assert client.delete(f"{base}/not-a-uuid").status_code == 404
 
 
@@ -846,7 +870,7 @@ def test_private_and_off_bots_never_resolve_or_touch_task_links(wm, monkeypatch)
             pytest.fail("private/off bots must not read tasks")
 
     wm.service.catalog = ForbiddenCatalog()
-    for name, code in (("protected", "protected_bot"), ("off", "not_enabled"),
+    for name, code in (("protected", "not_enabled"), ("off", "not_enabled"),
                        ("codex", "not_enabled")):
         ctx = wm.context(bot=wm.bots[name])
         assert _code(lambda: wm.service.link_associated(ctx, "task-id")) == code
@@ -1080,16 +1104,6 @@ def test_disabled_owner_cleans_unresolvable_legacy_link(wm, monkeypatch, hard):
     with wm.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM working_memory_items WHERE id=:id"),
                             {"id": item["id"]}).scalar_one() == (0 if hard else 1)
-
-
-def test_protected_owner_cannot_resolve_legacy_link(wm, monkeypatch):
-    class ForbiddenCatalog:
-        def get(self, _ref):
-            pytest.fail("protected owner must not read task catalog")
-
-    wm.service.catalog = ForbiddenCatalog()
-    assert _code(lambda: wm.service.owner_delete(
-        wm.bots["protected"], wm.user, str(uuid.uuid4()), hard=True)) == "protected_bot"
 
 
 def test_historical_unidentifiable_purge_gates_new_task_links(wm, monkeypatch):

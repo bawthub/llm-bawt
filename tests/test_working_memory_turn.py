@@ -202,11 +202,6 @@ class _Boom:
     begin = connect
 
 
-def test_protected_bot_renders_nothing_before_any_read(private_bots):
-    private_bots.add("fixture-private")
-    assert render.render_section(_Boom(), bot_id="Fixture-Private", user_id="operator", session_id="s") is None
-
-
 def test_policy_failure_fails_closed(monkeypatch):
     assert render.render_section(_Boom(), bot_id="b", user_id="u", session_id="s") is None
 
@@ -297,7 +292,7 @@ def _ctx(*, agent=True, pins=True, session="s1", prompt="hi", reset=None, bot="b
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"agent": False}, {"pins": False}, {"session": None},
+    {"pins": False}, {"session": None},
 ])
 def test_begin_clears_a_stale_section_and_stays_inert(kwargs, monkeypatch):
     monkeypatch.setattr(turn, "render_section", lambda *a, **k: pytest.fail("rendered"))
@@ -309,6 +304,30 @@ def test_begin_clears_a_stale_section_and_stays_inert(kwargs, monkeypatch):
     msgs = [Message(role="user", content="x")]
     assert wm.after_pin(msgs, None) is msgs
     assert metrics.snapshot("b")["no_pin_decision"] == 0
+
+
+def test_chat_bot_gets_a_fresh_section_without_pin_or_notice(monkeypatch):
+    """TASK-2985: a chat bot renders per turn as a new session; nothing else runs."""
+    seen = {}
+
+    def fake_render(engine, **kwargs):
+        seen.update(kwargs)
+        return render.SectionRender("SECTION", 4, "ok", 1)
+
+    monkeypatch.setattr(turn, "render_section", fake_render)
+    monkeypatch.setattr(turn, "scheduler_turn", lambda svc, req: pytest.fail("scheduler read"))
+    ctx = _ctx(agent=False, pins=False, session=None)
+    wm = turn.WorkingMemoryTurn.begin(ctx)
+    assert ctx.llm_bawt._working_memory_section == "SECTION"
+    assert seen == {"bot_id": "b", "user_id": "u", "session_id": None}
+    assert (wm.active, wm.sections) == (False, None)
+    assert wm.extend_suffix("S") == "S"
+    msgs = [Message(role="user", content="x")]
+    assert wm.after_pin(msgs, None) is msgs
+
+    monkeypatch.setattr(turn, "render_section", lambda *a, **k: None)  # excluded chat bot
+    turn.WorkingMemoryTurn.begin(ctx)
+    assert ctx.llm_bawt._working_memory_section is None
 
 
 def test_bare_reset_renders_the_section_its_stored_render_will_pin(monkeypatch):
@@ -453,7 +472,7 @@ def test_begin_records_facts_of_the_exact_injected_text(monkeypatch):
 
 
 def test_begin_clears_stale_facts_and_suppressed_has_none(monkeypatch):
-    ctx = _ctx(agent=False)
+    ctx = _ctx(pins=False)
     ctx.llm_bawt._working_memory_facts = {"state": "ok"}
     turn.WorkingMemoryTurn.begin(ctx)
     assert ctx.llm_bawt._working_memory_facts is None

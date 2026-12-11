@@ -2,8 +2,8 @@
 
 Both run every operation through one :class:`WorkingMemoryPolicy` (design 7).
 A bot's identity comes only from its signed turn capability; the owner path
-names the namespace explicitly. Protected bots are refused before the store is
-touched, and the bot path re-checks opt-in under the namespace lock.
+names the namespace explicitly. A private bot uses its own namespace like any
+bot (TASK-2985); the bot path re-checks opt-in under the namespace lock.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Any
 
 from ..task_turn_context import TaskTurnContext
 from .contracts import WorkingMemoryError, normalize_create
-from .policy import WorkingMemoryPolicy, is_protected
+from .policy import WorkingMemoryPolicy
 from .store import Actor, WorkingMemoryStore
 from .task_links import TaskCatalog
 
@@ -31,8 +31,6 @@ class WorkingMemoryService:
     # -- bot, through the trusted turn capability (6.1) ----------------------
 
     def _bot_gate(self, context: TaskTurnContext):
-        if is_protected(context.bot_id, self.policy.engine):
-            raise WorkingMemoryError("protected_bot", "working memory is not available for this bot")
         return lambda conn: self.policy.require_tools(context.bot_id, conn)
 
     @staticmethod
@@ -128,19 +126,16 @@ class WorkingMemoryService:
     # Disabled bots stay readable and editable so the user can clean up (7).
 
     def owner_list(self, bot_id: str, user_id: str) -> dict[str, Any]:
-        self.policy.require_owner_access(bot_id)
         return self.store.list_items(bot_id, user_id, include_archived=True, include_removed=True)
 
     def owner_update(self, bot_id: str, user_id: str, item_id: Any, expected_revision: Any,
                      changes: Mapping[str, Any]) -> dict[str, Any]:
-        self.policy.require_owner_access(bot_id)
         return self.store.update(
             bot_id, user_id, item_id, expected_revision=expected_revision, changes=changes,
             actor=Actor("user", str(user_id).strip()),
         )
 
     def owner_delete(self, bot_id: str, user_id: str, item_id: Any, *, hard: bool) -> dict[str, Any]:
-        self.policy.require_owner_access(bot_id)
         # Owner cleanup must work after opt-out. Resolve only this item's
         # legacy reference off-lock; never require the bot's tools gate or
         # migrate unrelated items before allowing its removal.

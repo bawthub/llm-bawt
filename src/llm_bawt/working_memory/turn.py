@@ -106,6 +106,19 @@ class WorkingMemoryTurn:
         # A bare reset renders too: its stored render is what the next cold
         # turn pins (TASK-1750), so skipping it drops the section (TASK-2857).
         if not ctx.is_agent_backend:
+            # TASK-2985: a chat bot's prompt is rebuilt every turn, so it gets
+            # the section fresh with no pin, notice or scheduler note.
+            try:
+                render = render_section(
+                    ctx.svc._turn_log_store.engine, bot_id=ctx.bot_id, user_id=ctx.user_id,
+                    session_id=None,
+                )
+            except Exception:
+                logger.warning("working memory section skipped for %s", ctx.bot_id, exc_info=True)
+                return cls(ctx)
+            if render is not None:
+                llm_bawt._working_memory_section = render.text
+                llm_bawt._working_memory_facts = render.facts()
             return cls(ctx)
         session_id = _session_id(ctx)
         try:

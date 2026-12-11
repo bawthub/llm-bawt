@@ -19,7 +19,6 @@ from llm_bawt.working_memory.contracts import (
     normalize_idempotency_key,
     normalize_item_id,
 )
-from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.working_memory import policy as policy_module
 from llm_bawt.working_memory.policy import WorkingMemoryPolicy
 from llm_bawt.working_memory.store import Actor, WorkingMemoryStore
@@ -97,48 +96,38 @@ def test_setting_refused_without_reading_the_database(scope_type, value):
     policy.validate_setting_write("bot", "vex", "working_memory_enabled", False)
 
 
-def test_protected_bot_refused_before_any_read(monkeypatch):
-    class _Tags:  # the private fixture bot, answered without a database
+def test_private_tag_is_not_a_working_memory_gate(monkeypatch):
+    """TASK-2985: a private bot uses its own namespace like any bot; the tag isn't read."""
+    class _Tags:
         def __init__(self, engine=None):
             pass
 
         def has(self, bot, tag, conn=None):
-            return tag == BehaviorTag.PRIVATE and bot.strip().lower() == "fixture-private"
-
-    class _NoReads:  # a connection whose every statement fails the test
-        def connect(self):
-            return self
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def execute(self, *args, **kwargs):
-            raise AssertionError("a private bot's rows were read")
+            raise AssertionError("working memory policy must not read the private tag")
 
     monkeypatch.setattr(policy_module, "BotTags", _Tags)
-    policy = WorkingMemoryPolicy(engine=_NoReads())
-    assert _code(lambda: policy.require_tools("Fixture-Private")) == "protected_bot"
-    assert _code(lambda: policy.require_owner_access("fixture-private")) == "protected_bot"
-    assert _code(lambda: policy.validate_setting_write(
-        "bot", "fixture-private", "working_memory_enabled", True)) == "invalid_setting"
-    with pytest.raises(AssertionError, match="rows were read"):
-        policy.require_tools("fixture-public")  # the control: a public bot does read
+    assert WorkingMemoryPolicy(engine=None).describe("fixture-private").tools_allowed is False
 
 
-def test_an_unreachable_database_is_private_without_a_tag_read():
-    assert WorkingMemoryPolicy(engine=None).describe("fixture-public").protected
+@pytest.mark.parametrize("profile, backend", [
+    ({"agent_backend": "claude-code", "harness": "claude-code"}, "claude-code"),
+    ({"agent_backend": None, "harness": "chat"}, "chat"),
+    ({"agent_backend": "codex", "harness": "codex"}, "codex"),
+    (None, None),
+])
+def test_backend_kinds(profile, backend):
+    assert policy_module._backend(profile) == backend
+    allowed = policy_module.BotPolicy("b", profile is not None, True, backend).tools_allowed
+    assert allowed is (backend in ("claude-code", "chat"))
 
 
-def test_an_unreadable_tag_snapshot_refuses_every_bot():
+def test_an_unreadable_policy_is_not_enabled():
     class _Down:
         def connect(self):
             raise OperationalError("SELECT", {}, Exception("down"))
 
-    assert policy_module.is_protected("fixture-public", _Down()) is True
-    assert _code(lambda: WorkingMemoryPolicy(_Down()).require_tools("fixture-public")) == "protected_bot"
+    assert WorkingMemoryPolicy(_Down()).describe("fixture-public").tools_allowed is False
+    assert _code(lambda: WorkingMemoryPolicy(_Down()).require_tools("fixture-public")) == "not_enabled"
 
 
 class _DownEngine:
@@ -191,6 +180,6 @@ def test_plain_chat_bots_are_a_supported_backend():
     assert policy_module._backend({"agent_backend": "claude-code", "harness": "claude-code"}) == "claude-code"
     assert policy_module._backend({"agent_backend": "codex", "harness": "codex"}) == "codex"
     assert policy_module._backend(None) is None
-    assert policy_module.BotPolicy("b", False, True, True, "chat").tools_allowed
+    assert policy_module.BotPolicy("b", True, True, "chat").tools_allowed
     assert not policy_module.BotPolicy("b", True, True, True, "chat").tools_allowed  # protected stays out
     assert not policy_module.BotPolicy("b", False, True, True, "codex").tools_allowed

@@ -165,7 +165,7 @@ def render_section(engine, *, bot_id: str, user_id: str, session_id: str | None,
                    now: datetime | None = None) -> SectionRender | None:
     """This turn's section, or None when the policy excludes the bot (7, 8.1).
 
-    Protected bots are refused before any read. A suppressed session renders
+    An excluded bot reads no item. A suppressed session renders
     nothing but still reports its state. A storage failure renders the
     unavailable line, never the empty one, with ``version`` None.
     """

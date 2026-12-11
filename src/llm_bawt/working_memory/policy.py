@@ -1,9 +1,10 @@
 """One server-side policy for who may use working memory (design section 7).
 
-Opt-in, protected status and the durable backend are read from the bot's
-profile, its tags and bot-scoped runtime setting, never from model input.
-Private bots (BOT_TAGS.md §3) are refused before any of their rows is read;
-an unreadable tag snapshot treats every bot as private.
+Opt-in and the backend are read from the bot's profile and bot-scoped runtime
+setting, never from model input. Private bots (BOT_TAGS.md §3) use it like any
+bot (TASK-2985): items live in the bot's own (bot_id, user_id) namespace, the
+tools take identity only from the signed turn, so no other bot can read them.
+An unreadable policy fails closed as not enabled.
 """
 from __future__ import annotations
 
@@ -30,14 +31,13 @@ SUPPORTED_BACKENDS = frozenset({SUPPORTED_BACKEND, CHAT_BACKEND})
 @dataclass(frozen=True)
 class BotPolicy:
     bot_id: str
-    protected: bool
     exists: bool
     enabled: bool
     backend: str | None
 
     @property
     def tools_allowed(self) -> bool:
-        return not self.protected and self.exists and self.enabled and self.backend in SUPPORTED_BACKENDS
+        return self.exists and self.enabled and self.backend in SUPPORTED_BACKENDS
 
 
 def is_protected(bot_id: str, engine=None, *, conn=None) -> bool:
@@ -49,7 +49,7 @@ def is_protected(bot_id: str, engine=None, *, conn=None) -> bool:
 
 
 def _backend(profile) -> str | None:
-    """The durable agent harness, ``chat`` for a plain chat bot, else None."""
+    """claude-code (or another durable harness) for agents, ``chat`` for plain chat bots."""
     if profile is None:
         return None
     bot = SimpleNamespace(**profile)
@@ -73,18 +73,16 @@ class WorkingMemoryPolicy:
         self.engine = engine
 
     def describe(self, bot_id: str, conn=None) -> BotPolicy:
-        """The bot's policy; tags and rows are read on one connection, tags first."""
+        """The bot's policy from its profile and setting; unreadable means not enabled."""
         slug = bot_id.strip().lower()
         if conn is None:
             try:
                 own = self.engine.connect()
             except Exception:
-                logger.warning("working memory policy unreadable for %s; treating it as private", slug)
-                return BotPolicy(slug, True, False, False, None)
+                logger.warning("working memory policy unreadable for %s; treating it as not enabled", slug)
+                return BotPolicy(slug, False, False, None)
             with own:
                 return self.describe(slug, own)
-        if is_protected(slug, conn=conn):
-            return BotPolicy(slug, True, False, False, None)
         profile = conn.execute(text(
             "SELECT agent_backend, harness FROM bot_profiles WHERE slug = :slug"
         ), {"slug": slug}).mappings().first()
@@ -92,24 +90,17 @@ class WorkingMemoryPolicy:
             "SELECT value_json FROM runtime_settings"
             " WHERE scope_type = 'bot' AND scope_id = :slug AND key = :key"
         ), {"slug": slug, "key": SETTING_KEY}).scalar()
-        return BotPolicy(slug, False, profile is not None, _enabled(raw), _backend(profile))
+        return BotPolicy(slug, profile is not None, _enabled(raw), _backend(profile))
 
     def require_tools(self, bot_id: str, conn=None) -> BotPolicy:
-        """MCP tools: refused for protected, unknown, not opted-in or non-claude-code bots."""
+        """MCP tools: refused for unknown, not opted-in or unsupported-backend bots."""
         policy = self.describe(bot_id, conn)
-        if policy.protected:
-            raise WorkingMemoryError("protected_bot", "working memory is not available for this bot")
         if not policy.tools_allowed:
             raise WorkingMemoryError(
                 "not_enabled",
                 "working memory is not enabled for this bot (bot-scoped working_memory_enabled on a claude-code or chat bot)",
             )
         return policy
-
-    def require_owner_access(self, bot_id: str) -> None:
-        """REST owner path: protected bots are refused; disabled bots stay manageable."""
-        if is_protected(bot_id, self.engine):
-            raise WorkingMemoryError("protected_bot", "working memory is not available for this bot")
 
     def validate_setting_write(self, scope_type: str, scope_id: str, key: str, value: Any,
                                *, conn=None) -> None:
@@ -123,8 +114,6 @@ class WorkingMemoryPolicy:
         if not value:
             return
         policy = self.describe(scope_id, conn=conn)
-        if policy.protected:
-            raise WorkingMemoryError("invalid_setting", f"{SETTING_KEY} cannot be enabled for a protected bot")
         if not policy.exists or policy.backend not in SUPPORTED_BACKENDS:
             raise WorkingMemoryError(
                 "invalid_setting",

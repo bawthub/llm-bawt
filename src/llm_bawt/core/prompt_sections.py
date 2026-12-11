@@ -542,5 +542,5 @@ class PromptSectionsMixin:
                 "working_memory",
                 self._working_memory_section,
                 position=SectionPosition.WORKING_MEMORY,
-                metadata={"source": "working_memory.render", "gate": "agent_backend & working_memory policy"},
+                metadata={"source": "working_memory.render", "gate": "working_memory policy"},
             )
