@@ -469,6 +469,14 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             if _style_key:
                 resolved = self.config_resolver.resolve_body(_style_key)
                 response_style = resolved.body if resolved else None
+        # TASK-2984: phone assistant turns carry their own per-turn directive
+        # (voice rules plus when to end with a question), on the same outbound
+        # stamp as response_style, so chatbots and agents both get it.
+        if getattr(self, "_assistant_mode", False):
+            resolved_assist = self.config_resolver.resolve_body("chat.assistant_mode_prefix")
+            body_assist = (resolved_assist.body if resolved_assist else "").strip()
+            if body_assist:
+                response_style = f"{body_assist}\n\n{response_style}" if response_style else body_assist
 
         # Build final system message
         system_content = builder.build()
@@ -531,7 +539,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                         prefix_parts.append(body_user)
                         applied_keys.append(("chat.agent_user_prefix", len(body_user), resolved_user.source))
 
-                if self._tts_mode:
+                if self._tts_mode and not getattr(self, "_assistant_mode", False):
                     resolved_voice = resolver.resolve("chat.agent_voice_prefix")
                     body_voice = (resolved_voice.body if resolved_voice else "").strip()
                     if body_voice:

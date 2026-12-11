@@ -165,6 +165,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             else:
                 llm_bawt._tts_mode = request.tts_mode or llm_bawt.bot.tts_mode
             llm_bawt._inject_user_prefix = bool(request.inject_user_prefix)
+            llm_bawt._assistant_mode = bool(getattr(request, "assistant_mode", False))
             # TASK-251: explicit thread selection — set FRESH every turn so a
             # cached instance never leaks a prior turn's thread override into
             # a continuous (no-session_id) request.

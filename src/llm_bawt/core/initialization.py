@@ -89,6 +89,8 @@ class OrchestratorInitializationMixin:
         self._client_system_context: str | None = None
         self._ha_mode: bool = False
         self._include_summaries: bool = True
+        # TASK-2984: turn from the phone assistant sheet (chat.assistant_mode_prefix).
+        self._assistant_mode: bool = False
         self._tts_mode: bool = False
         # When True, prepend chat.agent_user_prefix body to every user message
         # for agent backends. Independent of tts_mode (which gates the voice

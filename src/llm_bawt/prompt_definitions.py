@@ -20,6 +20,7 @@ from .chat_prompt_defaults import (
     COMPANION_MODULES,
     COMPANION_MOMENTS_EXTRACT,
     AGENT_VOICE_PREFIX,
+    ASSISTANT_MODE_PREFIX,
     MCP_TOOL_CONTEXT_TEMPLATE,
     RESPONSE_STYLE_DEEP_DIVE,
     RESPONSE_STYLE_ELI5,
@@ -399,6 +400,22 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "that ride along in the system prompt never reach the agent "
                 "if the session started in text mode. This per-turn prefix is "
                 "the reliable signal. Leave body empty to disable."
+            ),
+        },
+    ),
+    "chat.assistant_mode_prefix": PromptDefinition(
+        key="chat.assistant_mode_prefix",
+        title="Phone Assistant Per-Turn Prefix",
+        category="chat",
+        required_vars=(),
+        loader=lambda: ASSISTANT_MODE_PREFIX,
+        metadata={
+            "notes": (
+                "Stamped on the outbound user message (never stored) for turns "
+                "sent from the phone's side-key assistant (assistant_mode=true), "
+                "for chatbots and agents. Replaces chat.agent_voice_prefix on "
+                "those turns. The assistant reopens the mic only when the spoken "
+                "reply ends with a question mark. TASK-2984."
             ),
         },
     ),

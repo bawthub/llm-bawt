@@ -353,6 +353,20 @@ AGENT_VOICE_PREFIX = (
     "Skip preambles like \"sure\" or \"okay\" — just answer."
 )
 
+# Default body for chat.assistant_mode_prefix: turns from the phone's
+# side-key assistant sheet (assistant_mode=true). Replaces the voice prefix for
+# those turns, for chatbots and agents alike. The sheet reopens the mic only
+# when the spoken reply ends with a question mark (TASK-2984).
+ASSISTANT_MODE_PREFIX = (
+    "ASSISTANT MODE (spoken, from the phone's assistant):\n"
+    "Keep your response to 1 to 3 short sentences for text-to-speech. "
+    "No markdown, no emojis, no asterisks. "
+    "Write out numbers and abbreviations as spoken words. "
+    "Skip preambles like \"sure\" or \"okay\" — just answer.\n"
+    "If you need the user's answer to continue, end with a direct question. "
+    "Otherwise don't ask one; the assistant closes when you finish."
+)
+
 # Default body for chat.agent_user_prefix — the always-on, toggle-controlled
 # per-turn prefix for agent backends. Voice-aware body so a single prompt covers
 # both modes; the system prompt that the SDK locks in at session start cannot
