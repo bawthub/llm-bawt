@@ -46,6 +46,7 @@ FIXTURES = {
     ),
     ("integration", "azure-speech"): ({"region": "eastus"}, {"key": SECRET_VALUE}),
     ("integration", "home-assistant"): ({"url": "https://ha.example"}, {"token": SECRET_VALUE}),
+    ("integration", "moshi"): ({"url": "http://gpu.example:8089"}, {"api_key": SECRET_VALUE}),
 }
 
 
