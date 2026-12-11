@@ -192,6 +192,25 @@ def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
     assert store.seed_defaults() == 0
 
 
+def test_store_start_upgrades_existing_install_without_setup():
+    """TASK-3021: seed_defaults runs only at first-run setup, so an existing
+    install's untouched starter rule upgrades when the app's store starts."""
+    from llm_bawt.approval_defaults import _SUPERSEDED_DEFAULT_PATTERNS
+
+    old = r"git\s+push\b.*(--force|-f)\b"
+    rule = {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
+            "action": "require_approval", "category": "git"}
+    existing = _store()
+    stale = existing.create(rule, actor="seed")
+    authored = existing.create(rule, actor="operator")
+    started = ToolApprovalPolicyStore(object(), engine=existing.engine)
+    upgraded = started.get(stale.id)
+    assert upgraded is not None and upgraded.pattern == _SUPERSEDED_DEFAULT_PATTERNS[old]
+    kept = started.get(authored.id)
+    assert kept is not None and kept.pattern == old
+    assert len(started.list_all()) == 2  # no setup-only seeding at start
+
+
 def test_policy_update_expect_loses_to_a_concurrent_edit():
     store = _store()
     row = store.create({"tool_name": "Bash", "matcher_type": "regex",

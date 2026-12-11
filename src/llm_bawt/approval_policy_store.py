@@ -80,6 +80,7 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             self.engine = engine
             self._ensure_tables_exist()
             self._ensure_event_ledger()
+            self._upgrade_superseded_once()
             return
         if not has_database_credentials(config):
             return
@@ -91,6 +92,7 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
                 return
             self._ensure_tables_exist()
             self._ensure_event_ledger()
+            self._upgrade_superseded_once()
         except Exception as e:  # noqa: BLE001
             self.engine = None
             logger.warning("Tool approval policies DB unavailable: %s", e)
@@ -100,6 +102,19 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             self.events = SystemEventEmitter(self.engine)
         except Exception:
             logger.exception("Approval event ledger unavailable; approvals continue")
+
+    def _upgrade_superseded_once(self) -> None:
+        # TASK-3021: seed_defaults only runs at first-run setup, so an existing
+        # install needs the starter-rule upgrade applied when the app starts.
+        # Once per engine per process; a failure never blocks approvals.
+        if not self._schema_guard.run(self.engine, "tool-approval-default-upgrade", lambda conn: None):
+            return
+        try:
+            upgraded = self.upgrade_superseded_defaults()
+            if upgraded:
+                logger.info("Upgraded %d untouched starter approval rule(s)", upgraded)
+        except Exception:
+            logger.exception("Starter approval rule upgrade failed; rules unchanged")
 
     def _ensure_tables_exist(self) -> None:
         if self.engine is None:
@@ -464,6 +479,13 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             payload = {key: value for key, value in default.items() if key != "id"}
             self._create_with_id(policy_id, payload, actor="seed")
             seeded += 1
+        return seeded + self.upgrade_superseded_defaults()
+
+    def upgrade_superseded_defaults(self) -> int:
+        """Move untouched starter rows off a superseded default pattern."""
+        if self.engine is None:
+            return 0
+        upgraded = 0
         # A starter row the seed wrote and nobody has touched since (same
         # superseded pattern, created and last updated by the seed) inherits the
         # current default. Anything an operator created or edited, even just
@@ -480,8 +502,8 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             ):
                 expect = {"pattern": row.pattern, "version": row.version, "updated_by": "seed"}
                 if self.update(row.id, {"pattern": replacement}, actor="seed", expect=expect):
-                    seeded += 1
-        return seeded
+                    upgraded += 1
+        return upgraded
 
     def _revision(self, session, row, change, actor):
         # Every policy create/update/delete records a revision here; the commit
