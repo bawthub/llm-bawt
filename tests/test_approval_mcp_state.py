@@ -168,6 +168,28 @@ def test_seed_defaults_preserves_legacy_ops_rule_until_explicit_retirement():
     assert preserved.updated_by == "operator"
 
 
+def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
+    """TASK-3021: the old force-push text upgrades; an edited pattern stays."""
+    from llm_bawt.approval_defaults import _SUPERSEDED_DEFAULT_PATTERNS
+
+    old = r"git\s+push\b.*(--force|-f)\b"
+    store = _store()
+    stale = store.create(
+        {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
+         "action": "require_approval", "category": "git"}, actor="seed")
+    edited = store.create(
+        {"tool_name": "Bash", "matcher_type": "regex", "pattern": old + "x",
+         "action": "require_approval", "category": "git"}, actor="operator")
+    assert store.seed_defaults() == 3  # two stable denials plus the upgrade
+    upgraded = store.get(stale.id)
+    assert upgraded is not None
+    assert upgraded.pattern == _SUPERSEDED_DEFAULT_PATTERNS[old]
+    assert upgraded.updated_by == "seed"
+    kept = store.get(edited.id)
+    assert kept is not None and kept.pattern == old + "x"
+    assert store.seed_defaults() == 0
+
+
 def test_seed_defaults_does_not_reintroduce_ops_rules_into_existing_policy_table():
     store = _store()
     store.create({"tool_name": "Bash", "matcher_type": "always"}, actor="operator")

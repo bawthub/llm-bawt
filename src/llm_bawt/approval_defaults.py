@@ -87,6 +87,37 @@ def _shell_command_pattern(command: str) -> str:
 
 _RM_OPTION = r"(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)"
 
+# TASK-3021: a force-push prompts only where it can overwrite shared history:
+# a main/master target, or no explicit refspec (the pushed branch is unknown).
+# Bots routinely amend and force-push their own task branches. The match stays
+# inside the `git push` segment, so a later `tail -f` or `rm -f` can't trip it.
+# --force-with-lease is still a history rewrite and is treated like --force.
+# Compact on purpose: the shared command-position helper alone nearly fills the
+# 8192-character pattern limit, so this anchors at a word start instead and
+# would also prompt on a quoted `echo 'git push -f origin main'`.
+_GIT_WORD = r"[^\s;&|()<>]++"
+_GIT_END = r"(?=[ \t;&|\n)]|\Z)"
+_GIT_PUSH_OPTION = (
+    rf"(?:-o|--push-option|--repo|--receive-pack|--exec)[ \t]+{_GIT_WORD}"
+    rf"|[0-9]*>>?(?:&[0-9-]+|[ \t]*{_GIT_WORD})|[0-9]*<[ \t]*{_GIT_WORD}|-{_GIT_WORD}"
+)
+# Atomic groups give every token exactly one parse; without them a long run of
+# options backtracks exponentially when the command doesn't match.
+_GIT_PUSH_ARG = rf"(?>{_GIT_PUSH_OPTION}|{_GIT_WORD})"
+_GIT_PUSH_OPTIONS = rf"(?>(?:[ \t]+(?>{_GIT_PUSH_OPTION}))*)"
+_GIT_FORCE_PUSH = (
+    rf"(?<![^\s;&|('\"{{])(?:/usr/bin/|/bin/)?git"
+    rf"(?:[ \t]+(?:-[Cc][ \t]+{_GIT_WORD}|--[a-z-]+(?:={_GIT_WORD})?))*[ \t]+push"
+    # some argument forces: --force, --force-with-lease, -f/-qf, or +refspec
+    rf"(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+(?:--force(?:-with-lease(?:=[^\s;&|]*)?)?"
+    rf"|-[a-zA-Z]*f[a-zA-Z]*|['\"]?\+[^\s;&|]+){_GIT_END})"
+    # and the target is main/master, or no refspec names the branch
+    rf"(?:(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+['\"]?\+?(?:[^\s:;&|]*:)?"
+    rf"(?:refs/heads/)?(?:main|master)['\"]?{_GIT_END})"
+    rf"|(?={_GIT_PUSH_OPTIONS}(?:[ \t]+(?!-){_GIT_WORD})?"
+    rf"{_GIT_PUSH_OPTIONS}[ \t]*(?:[;&|\n)'\"]|\Z)))"
+)
+
 
 _DEFAULT_POLICIES: list[dict[str, Any]] = [
     {
@@ -108,7 +139,7 @@ _DEFAULT_POLICIES: list[dict[str, Any]] = [
     },
     {
         "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
-        "pattern": r"git\s+push\b.*(--force|-f)\b",
+        "pattern": _GIT_FORCE_PUSH,
         "action": "require_approval", "severity": "high", "category": "git",
         "approval_prompt": "Force-push can overwrite remote history. Approve?",
         "order": 30,
@@ -133,3 +164,13 @@ _DEFAULT_POLICIES: list[dict[str, Any]] = [
         "order": 60,
     },
 ]
+
+
+# Starter patterns replaced by a later default, mapped to their replacement.
+# seed_defaults upgrades a row only while it still holds the old text exactly.
+_SUPERSEDED_DEFAULT_PATTERNS: dict[str, str] = {
+    # TASK-3021: `.*` crossed into later commands and every branch prompted.
+    r"git\s+push\b.*(--force|-f)\b": next(
+        p["pattern"] for p in _DEFAULT_POLICIES if p["category"] == "git"
+    ),
+}

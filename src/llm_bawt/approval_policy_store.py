@@ -31,7 +31,11 @@ from .utils.config import Config, has_database_credentials
 from .utils.schema import SchemaBootstrapGuard
 
 from .approval_request_store import ApprovalRequestStoreMixin
-from .approval_defaults import _DEFAULT_POLICIES, _STABLE_SHELL_DEFAULT_POLICIES
+from .approval_defaults import (
+    _DEFAULT_POLICIES,
+    _STABLE_SHELL_DEFAULT_POLICIES,
+    _SUPERSEDED_DEFAULT_PATTERNS,
+)
 
 # Fields a caller may set on create/update. Anything else is ignored.
 _POLICY_WRITABLE = {
@@ -451,6 +455,14 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             payload = {key: value for key, value in default.items() if key != "id"}
             self._create_with_id(policy_id, payload, actor="seed")
             seeded += 1
+        # A legacy default still carrying a superseded starter pattern byte for
+        # byte was never edited, so it inherits the current default. Any edited
+        # pattern is an operator choice and stays as it is.
+        for row in self.list_all():
+            replacement = _SUPERSEDED_DEFAULT_PATTERNS.get(row.pattern)
+            if replacement and row.tool_name == "Bash" and row.matcher_type == "regex":
+                self.update(row.id, {"pattern": replacement}, actor="seed")
+                seeded += 1
         return seeded
 
     def _revision(self, session, row, change, actor):

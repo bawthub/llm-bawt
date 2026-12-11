@@ -1,5 +1,6 @@
 """TASK-2280 review: preserve execution contexts the old rm rule caught."""
 import re
+import time
 
 import pytest
 
@@ -62,3 +63,63 @@ def test_execution_wrappers_are_command_positions(category, command, wrapper):
 def test_wrapped_arguments_are_still_data(command):
     for rule in _DEFAULT_POLICIES[:2]:
         assert re.search(rule["pattern"], command) is None
+
+
+def _force_push_rule() -> str:
+    return next(p for p in _DEFAULT_POLICIES if p["category"] == "git")["pattern"]
+
+
+@pytest.mark.parametrize("command", [
+    "git push -f",
+    "git push --force",
+    "git push -f origin",
+    "git push -f origin 2>/dev/null",
+    "git push -o ci.skip -f origin",
+    "git push --force --all origin",
+    "git push origin main -f",
+    "git push --force origin master",
+    "git push origin +main",
+    "git push --force-with-lease origin main",
+    "git push -qf origin HEAD:main",
+    "git push -f origin HEAD:refs/heads/main",
+    "git -C repo push -f",
+    "cd x && git push -f origin main 2>&1 | tail -3",
+    "ssh host 'git push -f origin main'",
+])
+def test_force_push_to_shared_or_unknown_branch_prompts(command):
+    """TASK-3021: main/master, or no explicit branch, still needs approval."""
+    assert re.search(_force_push_rule(), command)
+
+
+@pytest.mark.parametrize("command", [
+    # The real Air request: an amend plus a force-push of the bot's own branch.
+    "ssh bawthub-host-1 'cd ~/dev/.worktrees/.wt-bawthub-caid-TASK-2 && "
+    "git commit -q -a --amend --no-edit && "
+    "git push -q -f origin caid/TASK-2-moshi-tts-url 2>&1 | tail -3'",
+    "git commit -q -a --amend --no-edit",
+    "git push -f origin nova/TASK-1-x",
+    "git push --force-with-lease origin nova/TASK-1",
+    "git push -u origin main-ish -f",
+    "git push origin main",
+    "git push origin feature && tail -f log",
+    "git push origin x | cut -f 2",
+    "git push origin main; rm -f x",
+    "git push origin feature-f",
+    "echo git-push -f origin main",
+])
+def test_force_push_of_a_named_task_branch_or_later_f_flag_does_not_prompt(command):
+    assert re.search(_force_push_rule(), command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "git push " + "a " * 5000,
+    "git push " + "-a " * 5000 + "x",
+    "git push " + "-o x " * 3000 + "y",
+    "git push " + "2>&1 " * 3000,
+    "git push -f a b ; " * 2000,
+])
+def test_force_push_rule_stays_linear_on_long_commands(command: str):
+    """Ambiguous option parses once backtracked exponentially on non-matches."""
+    started = time.monotonic()
+    re.search(_force_push_rule(), command)
+    assert time.monotonic() - started < 1.0
