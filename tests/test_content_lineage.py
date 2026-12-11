@@ -208,10 +208,14 @@ def test_busy_approval_result_uses_authoritative_owner_and_holds_recipient(setup
 
 
 def checkpoint_held(store, turn):
-    return store.admit(
+    # TASK-3004: checkpoints are never held; their receipt still records the
+    # working-memory lineage view (fleet edges excluded), which is what this checks.
+    receipt = store.admit(
         turn, tool_name="working_memory_update", write_kind="working_memory",
         invocation_hash="b" * 64,
-    ).held
+    )
+    assert not receipt.held
+    return receipt.untrusted_seen
 
 
 def test_mixed_fleet_and_busy_approval_batch_keeps_each_purpose(setup):

@@ -112,7 +112,23 @@ def test_fleet_ancestry_is_retained_without_holding_checkpoints(store):
     assert store.admit(next_receiver, tool_name="profile", write_kind="trait",
                        invocation_hash="c" * 64).held
     store.expose(receiver)
-    assert checkpoint(store, receiver).held
+    receipt = checkpoint(store, receiver)
+    assert receipt.untrusted_seen and not receipt.held
+
+
+def test_working_memory_is_never_held_after_direct_external_reads(store):
+    """TASK-3004: a web search earlier in the turn must not refuse upkeep."""
+    target = turn()
+    store.expose(target)
+    receipt = checkpoint(store, target)
+    assert receipt.untrusted_seen and not receipt.held
+    assert admit(store, target).held  # Memory/trait protection stays.
+    with store.engine.connect() as conn:
+        decisions = conn.execute(text(
+            "SELECT write_kind, untrusted_seen, decision FROM agent_content_write_decisions"
+            " ORDER BY created_at"
+        )).all()
+    assert ("working_memory", True, "allowed") in [tuple(row) for row in decisions]
 
 
 def test_continuations_keep_own_exposure_but_not_ordinary_fleet_ancestry(store):
@@ -120,22 +136,22 @@ def test_continuations_keep_own_exposure_but_not_ordinary_fleet_ancestry(store):
     store.expose(sender)
     store.inherit(sender, receiver, purpose="fleet")
     store.inherit(receiver, resumed)
-    assert not checkpoint(store, resumed).held
+    assert not checkpoint(store, resumed).untrusted_seen
     store.expose(receiver)
-    assert checkpoint(store, resumed).held
+    assert checkpoint(store, resumed).untrusted_seen
     store.inherit(resumed, receiver)
-    assert checkpoint(store, resumed).held  # Continuation cycles terminate.
+    assert checkpoint(store, resumed).untrusted_seen  # Continuation cycles terminate.
 
 
 def test_duplicate_edge_can_upgrade_but_never_downgrade_continuation(store):
     sender, receiver = turn(), turn("second")
     store.expose(sender)
     store.inherit(sender, receiver, purpose="fleet")
-    assert not checkpoint(store, receiver).held
+    assert not checkpoint(store, receiver).untrusted_seen
     store.inherit(sender, receiver, purpose="continuation")
-    assert checkpoint(store, receiver).held
+    assert checkpoint(store, receiver).untrusted_seen
     store.inherit(sender, receiver, purpose="fleet")
-    assert checkpoint(store, receiver).held
+    assert checkpoint(store, receiver).untrusted_seen
     with pytest.raises(ValueError, match="purpose required"):
         store.inherit(sender, receiver, purpose="caller-clean")
 
@@ -150,7 +166,7 @@ def test_legacy_edge_remains_conservative_even_when_seen_again_as_fleet(store):
         ), {"s": sender.key, "t": receiver.key})
     store.expose(sender)
     store.inherit(sender, receiver, purpose="fleet")
-    assert checkpoint(store, receiver).held
+    assert checkpoint(store, receiver).untrusted_seen
 
 
 @pytest.mark.parametrize("name", [
@@ -176,7 +192,7 @@ def test_existing_sqlite_lineage_upgrades_without_clearing_legacy_exposure():
             ), {"s": sender.key, "t": receiver.key})
         store = ContentProvenanceStore(engine)
         store.expose(sender)
-        assert checkpoint(store, receiver).held
+        assert checkpoint(store, receiver).untrusted_seen
         with engine.connect() as conn:
             assert conn.execute(text(
                 "SELECT purpose FROM agent_content_lineage"

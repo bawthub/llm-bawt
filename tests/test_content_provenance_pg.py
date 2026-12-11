@@ -146,7 +146,7 @@ def test_existing_lineage_upgrade_preserves_old_rows_and_current_schema(engine, 
         assert store.admit(
             recipient, tool_name="working_memory_update", write_kind="working_memory",
             invocation_hash="b" * 64,
-        ).held
+        ).untrusted_seen
         with migrated.connect() as conn:
             assert conn.execute(text(
                 "SELECT purpose FROM agent_content_lineage WHERE source_id=:s"

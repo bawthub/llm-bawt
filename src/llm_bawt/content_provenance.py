@@ -85,10 +85,7 @@ class WriteAdmission:
     receipt_id: str
     source_turn: str
     untrusted_seen: bool
-
-    @property
-    def held(self) -> bool:
-        return self.untrusted_seen
+    held: bool
 
 
 class ContentProvenanceStore:
@@ -189,11 +186,14 @@ class ContentProvenanceStore:
         with self.engine.begin() as conn:
             key = self._turn(conn, turn)
             exposed = self._seen(conn, key, write_kind=write_kind)
+            # TASK-3004: working memory is the bot's own visible scratchpad, so
+            # exposure is recorded on the receipt but never holds the write.
+            held = exposed and write_kind != "working_memory"
             conn.execute(_writes.insert().values(
                 id=receipt_id, source_turn=turn.turn_id, bot_id=turn.bot_id,
                 user_id=turn.user_id, trigger_message_id=turn.trigger_message_id,
                 tool_name=tool_name, write_kind=write_kind, action=action[:32],
                 invocation_hash=invocation_hash, untrusted_seen=exposed,
-                decision="held" if exposed else "allowed",
+                decision="held" if held else "allowed",
             ))
-        return WriteAdmission(receipt_id, turn.turn_id, exposed)
+        return WriteAdmission(receipt_id, turn.turn_id, exposed, held)

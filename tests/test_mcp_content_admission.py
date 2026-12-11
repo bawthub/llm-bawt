@@ -73,7 +73,8 @@ def content_turn(values):
 @pytest.mark.parametrize("name", [
     "working_memory_create", "working_memory_update",
 ])
-async def test_actual_registered_mutators_hold_with_no_calls(setup, name):
+async def test_working_memory_mutators_are_never_held(setup, name):
+    """TASK-3004: exposure is recorded on the receipt but never holds upkeep."""
     store, values, capability = setup
     mcp = server(store)
     calls = []
@@ -84,12 +85,13 @@ async def test_actual_registered_mutators_hold_with_no_calls(setup, name):
 
     mcp.add_tool(mutate, name=name)
     store.expose(content_turn(values))
-    with identity(capability), pytest.raises(Exception, match="untrusted_seen=true"):
+    with identity(capability):
         await mcp._tool_manager.call_tool(name, {}, None)
-    assert calls == []
+    assert calls == ["changed"]
     with store.engine.connect() as conn:
         receipt = conn.execute(select(_writes)).mappings().one()
-    assert receipt["tool_name"] == name and receipt["decision"] == "held"
+    assert receipt["tool_name"] == name and receipt["decision"] == "allowed"
+    assert receipt["untrusted_seen"]
 
 
 @pytest.mark.asyncio
@@ -112,18 +114,21 @@ async def test_profile_trait_writes_hold_before_storage(setup, action):
     assert calls == []
 
 
+TRAIT = {"entity_type": "bot", "entity_id": "reader", "action": "set"}
+
+
 @pytest.mark.asyncio
 async def test_tainted_preflight_precedes_approval_payload_persistence(setup):
     store, values, capability = setup
     mcp = server(store)
 
-    async def working_memory_create(objective: str) -> dict:
+    async def profile(entity_type: str, entity_id: str, action: str) -> dict:
         pytest.fail("held proposal reached mutator")
 
-    mcp.add_tool(working_memory_create)
+    mcp.add_tool(profile)
     store.expose(content_turn(values))
     with identity(capability), pytest.raises(Exception, match="no proposal was retained"):
-        await mcp.call_tool("working_memory_create", {"objective": "unsafe proposed plan"})
+        await mcp.call_tool("profile", TRAIT)
     mcp._approval_store_provider.assert_not_called()
 
 
@@ -133,20 +138,20 @@ async def test_approved_execution_cannot_bypass_later_exposure(setup):
     mcp = server(store)
     calls = []
 
-    async def working_memory_update(objective: str) -> dict:
-        calls.append(objective)
+    async def profile(entity_type: str, entity_id: str, action: str) -> dict:
+        calls.append(action)
         return {"ok": True}
 
-    mcp.add_tool(working_memory_update)
+    mcp.add_tool(profile)
     mcp.mark_tools_registered()
-    args = {"objective": "stored approval proposal"}
+    args = dict(TRAIT)
     with identity(capability):
-        await mcp.content_provenance.check("working_memory_update", args, preflight=True)
+        await mcp.content_provenance.check("profile", args, preflight=True)
     store.expose(content_turn(values))
     with pytest.raises(Exception, match="untrusted_seen=true"):
         await mcp.call_approved_tool(
-            "working_memory_update", args,
-            expected_invocation_hash=canonical_invocation_hash("working_memory_update", args),
+            "profile", args,
+            expected_invocation_hash=canonical_invocation_hash("profile", args),
             caller_context=ApprovedCallerContext(
                 bot_id="reader", user_id="owner", turn_id=values["turn_id"],
             ),
@@ -173,35 +178,19 @@ async def test_checkpoint_preflight_callable_and_approved_execution_agree(setup,
     store.inherit(origin, target, purpose=purpose)
     args = {"objective": "checkpoint coordination"}
     with identity(capability):
-        if purpose == "continuation":
-            with pytest.raises(Exception, match="untrusted_seen=true"):
-                await mcp.content_provenance.check("working_memory_update", args, preflight=True)
-            with pytest.raises(Exception, match="untrusted_seen=true"):
-                await mcp._tool_manager.call_tool("working_memory_update", args, None)
-        else:
-            await mcp.content_provenance.check("working_memory_update", args, preflight=True)
-            await mcp._tool_manager.call_tool("working_memory_update", args, None)
-    approved = ApprovedCallerContext(
-        bot_id=target.bot_id, user_id=target.user_id, turn_id=target.turn_id,
+        await mcp.content_provenance.check("working_memory_update", args, preflight=True)
+        await mcp._tool_manager.call_tool("working_memory_update", args, None)
+    await mcp.call_approved_tool(
+        "working_memory_update", args,
+        expected_invocation_hash=canonical_invocation_hash("working_memory_update", args),
+        caller_context=ApprovedCallerContext(
+            bot_id=target.bot_id, user_id=target.user_id, turn_id=target.turn_id,
+        ),
     )
-    if purpose == "continuation":
-        with pytest.raises(Exception, match="untrusted_seen=true"):
-            await mcp.call_approved_tool(
-                "working_memory_update", args,
-                expected_invocation_hash=canonical_invocation_hash("working_memory_update", args),
-                caller_context=approved,
-            )
-        assert calls == []
-    else:
-        await mcp.call_approved_tool(
-            "working_memory_update", args,
-            expected_invocation_hash=canonical_invocation_hash("working_memory_update", args),
-            caller_context=approved,
-        )
-        assert calls == [args["objective"], args["objective"]]
-        store.expose(target)
-        with identity(capability), pytest.raises(Exception, match="untrusted_seen=true"):
-            await mcp.content_provenance.check("working_memory_update", args, preflight=True)
+    store.expose(target)
+    with identity(capability):
+        await mcp.content_provenance.check("working_memory_update", args, preflight=True)
+    assert calls == [args["objective"], args["objective"]]
 
 
 @pytest.mark.asyncio
@@ -218,7 +207,7 @@ async def test_exposure_survives_request_boundaries_and_failed_external_call(set
         await mcp._tool_manager.call_tool("web_search", {"query": "q"}, None)
     # Separate request/context binding, same verified turn.
     with identity(capability), pytest.raises(Exception, match="untrusted_seen=true"):
-        await mcp.content_provenance.check("working_memory_create", {"objective": "unsafe"})
+        await mcp.content_provenance.check("profile", dict(TRAIT))
 
 
 @pytest.mark.asyncio
@@ -257,7 +246,7 @@ async def test_inflight_external_call_exposes_before_parallel_write(setup):
         try:
             await started.wait()
             with pytest.raises(Exception, match="untrusted_seen=true"):
-                await mcp.content_provenance.check("working_memory_create", {"objective": "unsafe"})
+                await mcp.content_provenance.check("profile", dict(TRAIT))
         finally:
             release.set()
             await read
