@@ -52,20 +52,23 @@ FLEET_PRINCIPAL_KINDS = frozenset({"bot", "bridge"})
 
 
 def fleet_reader_refused(bot_id: str, principal: Any, engine=None) -> bool:
-    """A bot or the shared bridge key reading another private bot's items over REST.
+    """A fleet caller reading a namespace it doesn't own over REST.
 
-    The REST owner paths name the namespace in the URL, so they must not
-    serve a private bot's items to the fleet (TASK-2985 review). The bot
-    itself and owner principals (key, service, user) keep access; so does an
-    unauthenticated LAN call when API auth is off. Unknown tags refuse.
+    The REST owner paths name the namespace in the URL (TASK-2985 review).
+    A signed bot may read only its own namespace. The shared bridge
+    credential (a ``bridge`` principal, or the mounted ``bridge-*`` API key)
+    is refused for private bots. Owner principals (other keys, service,
+    user) keep access, as does an unauthenticated LAN call when API auth is
+    off. Unknown tags refuse.
     """
     kind = getattr(principal, "kind", None)
-    if kind not in FLEET_PRINCIPAL_KINDS:
-        return False
+    name = str(getattr(principal, "name", "") or "").strip().lower()
     slug = bot_id.strip().lower()
-    if kind == "bot" and str(getattr(principal, "name", "")).strip().lower() == slug:
-        return False
-    return is_protected(slug, engine)
+    if kind == "bot":
+        return name != slug
+    if kind in FLEET_PRINCIPAL_KINDS or (kind == "key" and name.startswith("bridge-")):
+        return is_protected(slug, engine)
+    return False
 
 
 def _backend(profile) -> str | None:

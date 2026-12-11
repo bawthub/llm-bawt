@@ -192,7 +192,9 @@ def test_fleet_reader_refused_only_for_other_bots_on_private_targets(monkeypatch
     refused = policy_module.fleet_reader_refused
     assert refused("secret", P(kind="bot", name="other"))
     assert refused("secret", P(kind="bridge", name="bridge-claude-code"))
+    assert refused("secret", P(kind="key", name="bridge-claude-code"))  # the mounted bridge API key
+    assert not refused("public", P(kind="key", name="bridge-claude-code"))
     assert not refused("Secret", P(kind="bot", name="secret"))  # the bot itself
     for owner in (P(kind="key", name="bawthub"), P(kind="service", name="s"), P(kind="user", name="u"), None):
         assert not refused("secret", owner)
-    assert not refused("public", P(kind="bot", name="other"))
+    assert refused("public", P(kind="bot", name="other"))  # signed bots read only their own

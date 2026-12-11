@@ -376,7 +376,8 @@ def test_owner_rest_refuses_fleet_callers_on_a_private_bot(wm, monkeypatch):
     app.include_router(wm_routes.router)
     client = TestClient(app)
     base = f"/v1/working-memory/{wm.bots['protected']}/{wm.user}"
-    for who in (Principal(wm.bots["on"], "bot"), Principal("bridge-claude-code", "bridge")):
+    for who in (Principal(wm.bots["on"], "bot"), Principal("bridge-claude-code", "bridge"),
+                Principal("bridge-claude-code", "key")):
         caller["p"] = who
         assert client.get(base).status_code == 403
         assert client.patch(f"{base}/{item['id']}", json={"expected_revision": 1, "objective": "x"}).status_code == 403
@@ -385,7 +386,7 @@ def test_owner_rest_refuses_fleet_callers_on_a_private_bot(wm, monkeypatch):
         caller["p"] = who
         assert [i["id"] for i in client.get(base).json()["items"]] == [item["id"]]
     caller["p"] = Principal(wm.bots["protected"], "bot")
-    assert client.get(f"/v1/working-memory/{wm.bots['on']}/{wm.user}").status_code == 200  # public target
+    assert client.get(f"/v1/working-memory/{wm.bots['on']}/{wm.user}").status_code == 403  # not its own
 
 
 def test_setting_validation_single_and_batch(wm, monkeypatch):

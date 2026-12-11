@@ -64,7 +64,7 @@ def _run(operation, request: Request | None = None, bot_id: str | None = None) -
             from ...working_memory.policy import fleet_reader_refused
 
             if fleet_reader_refused(bot_id, getattr(request.state, "api_principal", None), engine):
-                raise WorkingMemoryError("protected_bot", "working memory of a private bot is owner-only")
+                raise WorkingMemoryError("protected_bot", "this working memory belongs to another bot")
         return operation(WorkingMemoryService(engine))
     except WorkingMemoryError as error:
         return JSONResponse(error.as_dict(), status_code=_STATUS.get(error.code, 400))
