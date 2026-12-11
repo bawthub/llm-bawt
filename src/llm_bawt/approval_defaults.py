@@ -100,7 +100,7 @@ _GIT_WORD = r"[^\s;&|()<>]++"
 _GIT_END = r"""(?=[ \t;&|\n)]|['"](?![^\s;&|])|\Z)"""
 _GIT_PUSH_OPTION = (
     rf"(?:-o|--push-option|--repo|--receive-pack|--exec)[ \t]+{_GIT_WORD}"
-    rf"|[0-9]*>>?(?:&[0-9-]+|[ \t]*{_GIT_WORD})|[0-9]*<[ \t]*{_GIT_WORD}|-{_GIT_WORD}"
+    rf"|[0-9]*>>?(?:&[0-9-]+|[ \t]*{_GIT_WORD})|[0-9]*<[ \t]*{_GIT_WORD}|[\\'\"]*-{_GIT_WORD}"
 )
 # Atomic groups give every token exactly one parse; without them a long run of
 # options backtracks exponentially when the command doesn't match.
@@ -113,9 +113,11 @@ _GIT_PLAIN_REF = r"""(?:'[\w./+:@^~-]+'|"[\w./+:@^~-]+"|[\w./+:@^~-]+['"]?)"""
 _GIT_FORCE_PUSH = (
     rf"(?<![^\s;&|('\"{{])(?:/usr/bin/|/bin/)?git"
     rf"(?:[ \t]+(?:-[Cc][ \t]+{_GIT_WORD}|--[a-z-]+(?:={_GIT_WORD})?))*[ \t]+push"
-    # some argument forces: --force, --force-with-lease, -f/-qf, or +refspec
+    # some argument forces: --force, --force-with-lease, -f/-qf, or +refspec;
+    # an option with quoting or escapes inside ("-f", -\f, '--force') may be one
     rf"(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+(?:--force(?:-with-lease(?:=[^\s;&|]*)?)?"
-    rf"|-[a-zA-Z]*f[a-zA-Z]*|['\"]?\+[^\s;&|]+){_GIT_END})"
+    rf"|-[a-zA-Z]*f[a-zA-Z]*|['\"]?\+[^\s;&|]+"
+    rf"|(?=[\\'\"]|[^\s;&|]*?[\\'\"][^\s;&|])[\\'\"]*-[^\s;&|]*){_GIT_END})"
     # and the target is main/master, HEAD (the current branch), a refspec the
     # regex can't read, or no refspec names the branch
     rf"(?:(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+['\"]?\+?(?:[^\s:;&|]*:)?"

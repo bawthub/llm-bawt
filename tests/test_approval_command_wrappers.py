@@ -100,6 +100,13 @@ def _force_push_rule() -> str:
     "git push -f origin HEAD",
     "git push -f origin @",
     "git push --mirror -f origin",
+    # Codex re-review: shell quote removal still hands git a force flag.
+    "git push \"-f\" origin main",
+    "git push '--force' origin main",
+    "git push -\\f origin main",
+    "git push -\"f\" origin main",
+    "git push '-f' origin",
+    "git push '-f'",
 ])
 def test_force_push_to_shared_or_unknown_branch_prompts(command):
     """TASK-3021: main/master, or no explicit branch, still needs approval."""
@@ -126,6 +133,8 @@ def test_force_push_to_shared_or_unknown_branch_prompts(command):
     "ssh h 'git push -f origin feature'",
     "git push -f origin HEAD:nova/TASK-1",
     "git push -f origin feature > /tmp/log",
+    "git push \"-f\" origin feature",
+    "ssh h 'git push -q'",
 ])
 def test_force_push_of_a_named_task_branch_or_later_f_flag_does_not_prompt(command):
     assert re.search(_force_push_rule(), command) is None
@@ -134,6 +143,7 @@ def test_force_push_of_a_named_task_branch_or_later_f_flag_does_not_prompt(comma
 @pytest.mark.parametrize("command", [
     "git push " + "a " * 5000,
     "git push " + "-a " * 5000 + "x",
+    "git push " + "'-a' " * 5000 + "x",
     "git push " + "-o x " * 3000 + "y",
     "git push " + "2>&1 " * 3000,
     "git push -f a b ; " * 2000,
