@@ -125,6 +125,18 @@ class MemoryClientAdminMixin:
         backend = storage.get_backend(self.bot_id, provision_schema=True)
         return bool(backend.ignore_message_by_id(message_id, user_id=user_id))
 
+    def truncate_message_to_heard(self, message_id: str, char_offset: int, *, user_id: str | None = None) -> str | None:
+        """TASK-2992: cut a stored reply to the part the user heard; None if no such message."""
+        user_id = self._history_user(user_id)
+        self._ensure_initialized()
+        if self.server_url:
+            result = self._call_server("messages_truncate_to_heard", {
+                "bot_id": self.bot_id, "message_id": message_id, "char_offset": char_offset, **_owner_arg(user_id)})
+            return result if isinstance(result, str) else None
+        storage = self._get_storage()
+        backend = storage.get_backend(self.bot_id, provision_schema=True)
+        return backend.truncate_message_to_heard(message_id, char_offset, user_id=user_id)
+
     def restore_ignored_messages(self, *, user_id: str | None = None) -> int:
         user_id = self._history_user(user_id)
         self._ensure_initialized()

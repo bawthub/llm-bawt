@@ -355,6 +355,17 @@ async def ignore_message_by_id(
     return await storage.ignore_message_by_id(bot_id=bot_id, message_id=message_id, user_id=user_id)
 
 
+@mcp.tool(name="messages_truncate_to_heard")
+async def truncate_message_to_heard(
+    bot_id: str = "default", message_id: str = "", char_offset: int = 0, user_id: str | None = None,
+) -> str | None:
+    """Cut a stored reply at a character offset (the part the user heard); TASK-2992."""
+    user_id = history_caller_user(bot_id, user_id, operator=True)
+    storage = _get_storage()
+    return await storage.truncate_message_to_heard(
+        bot_id=bot_id, message_id=message_id, char_offset=char_offset, user_id=user_id)
+
+
 @mcp.tool(name="messages_restore_ignored")
 async def restore_ignored_messages(bot_id: str = "default", user_id: str | None = None) -> int:
     user_id = history_caller_user(bot_id, user_id, operator=True)

@@ -481,6 +481,9 @@ class TurnLifecycleMixin:
                 turn_id, bot_id, len(stripped), stripped[:160],
             )
 
+        # TASK-2992: the user interrupted playback before this write; store only what they heard.
+        from ..memory.heard_cut import apply_pending_cut
+        response_text = apply_pending_cut(assistant_message_id, response_text)
         llm_bawt.finalize_response(response_text, tool_context, attachments=attachments, reasoning=reasoning, message_id=assistant_message_id)
 
         self._update_turn_log(

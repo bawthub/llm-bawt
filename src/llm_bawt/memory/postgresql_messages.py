@@ -533,6 +533,32 @@ class PostgreSQLMessageMixin:
         logger.debug(f"Forgot message {message_id}")
         return True
 
+    def truncate_message_to_heard(self, message_id: str, char_offset: int, *, user_id: str | None = None) -> str | None:
+        """TASK-2992: cut a stored reply to the part the user heard.
+
+        Returns the stored text after the cut, or None when no such message
+        exists (the caller may then hold the cut for the turn still writing).
+        A cut at or past the end leaves the message unchanged.
+        """
+        from .heard_cut import heard_text
+
+        owner, params = self._owner_predicate(user_id)
+        params["id"] = message_id
+        with self.engine.begin() as conn:
+            row = conn.execute(text(
+                f"SELECT content FROM {self._messages_table_name} WHERE id = :id{owner} FOR UPDATE"
+            ), params).fetchone()
+            if row is None:
+                return None
+            cut = heard_text(row[0] or "", char_offset)
+            if cut is None:
+                return row[0] or ""
+            params["content"] = cut
+            conn.execute(text(
+                f"UPDATE {self._messages_table_name} SET content = :content WHERE id = :id{owner}"
+            ), params)
+            return cut
+
     def _owner_predicate(self, user_id: str | None) -> tuple[str, dict[str, Any]]:
         """`` AND <owner clause>`` for one user, or nothing for the operator."""
         params: dict[str, Any] = {}

@@ -81,6 +81,12 @@ class StorageAdminMixin:
         backend = self._get_backend(bot_id, provision_schema=True)
         return backend.ignore_message_by_id(message_id, user_id=user_id)
 
+    async def truncate_message_to_heard(
+        self, bot_id: str = "default", message_id: str = "", char_offset: int = 0, user_id: str | None = None,
+    ) -> str | None:
+        backend = self._get_backend(bot_id, provision_schema=True)
+        return backend.truncate_message_to_heard(message_id, char_offset, user_id=user_id)
+
     async def restore_ignored_messages(self, bot_id: str = "default", user_id: str | None = None) -> int:
         backend = self._get_backend(bot_id, provision_schema=True)
         return backend.restore_ignored_messages(user_id=user_id)

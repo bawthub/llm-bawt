@@ -1,15 +1,17 @@
 """Message paging, hydration, and mutation routes for conversation history."""
 
+import asyncio
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from ..dependencies import get_media_asset_store, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import HistoryClearResponse, HistoryMessage, HistoryResponse
-from .service_auth import require_mutation_service_token
+from .service_auth import read_body, require_mutation_service_token
 from .history_scheduler import hydrate_scheduler_for_page
 from .history_approval_notice import hydrate_approver_notices_for_page
 from .history_resumption import hydrate_resumptions_for_page
@@ -906,6 +908,42 @@ def _clear_history_direct(client, bot_id: str) -> bool:
     except Exception as e:
         log.warning("Cached history clear failed for '%s': %s", bot_id, e)
         return False
+
+
+class HeardCutRequest(BaseModel):
+    char_offset: int = Field(ge=0, description="Characters of the stored reply the user heard")
+    bot_id: str | None = None
+    user_id: str | None = None
+
+
+@mutation_router.post("/v1/history/{message_id}/heard", tags=["History"])
+async def cut_to_heard(message_id: str, request: Request):
+    """TASK-2992: keep only the part of a spoken reply the user heard.
+
+    ``char_offset`` counts characters from the start of the stored reply; the
+    cut snaps back to a word boundary. A reply still being generated has no
+    row yet, so the cut is held and applied by its final write.
+    """
+    from ...memory.heard_cut import PENDING_CUTS
+
+    body = await read_body(request, HeardCutRequest)
+    service = get_service()
+    effective_bot_id = body.bot_id or service._default_bot
+    owner = body.user_id.strip() if body.user_id and body.user_id.strip() else None
+    # Always hold it too: a turn still finishing would overwrite a cut made now.
+    PENDING_CUTS.put(message_id, body.char_offset)
+    try:
+        client = (service.get_memory_client(effective_bot_id, owner) if owner
+                  else service.get_memory_client(effective_bot_id))
+        if client is None:
+            raise RuntimeError("Memory service unavailable")
+        stored = await asyncio.to_thread(
+            client.truncate_message_to_heard, message_id, body.char_offset, user_id=owner)
+    except Exception as e:
+        raise internal_error(e, f"Failed to cut message {message_id}") from e
+    if stored is not None:
+        service.invalidate_bot_instances(effective_bot_id)
+    return {"ok": True, "applied": stored is not None, "content": stored}
 
 
 @mutation_router.delete("/v1/history/{message_id}", response_model=HistoryClearResponse, tags=["History"])
