@@ -43,7 +43,7 @@ def _msg(role, hours_ago):
 def test_resumed_rides_the_turn_gap_note():
     """companion.resumed joins TASK-2722's per-turn gap note; no system-prompt section."""
     old = [_msg("assistant", 30), _msg("user", 0)]
-    recent = [_msg("assistant", 2), _msg("user", 0)]
+    recent = [_msg("assistant", 0.2), _msg("user", 0)]  # under the 30-minute gap
 
     def run(bot):
         builder = PromptBuilder()
