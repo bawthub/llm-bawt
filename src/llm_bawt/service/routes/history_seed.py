@@ -1,6 +1,6 @@
 """Agent-session history seed assembly and preview route."""
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from ...utils.token_estimate import estimate_message_tokens
 from ..dependencies import get_service
@@ -400,6 +400,7 @@ def maybe_build_session_seed(
 
 @router.get("/v1/history/context-seed", tags=["History"])
 def get_context_seed(
+    request: Request,
     bot_id: str = Query(..., description="Bot ID to build a session seed for"),
     model: str | None = Query(None, description="Optional model alias for context-window sizing"),
     user_id: str = Query(..., min_length=1, max_length=128, description="Requesting user; the seed is that user's history (TASK-1774)"),
@@ -444,9 +445,16 @@ def get_context_seed(
 
     try:
         llm_bawt = service._get_llm_bawt(seed.get("model"), effective_bot_id, user_id)
-        seed["working_memory"] = preview_section(
-            service._turn_log_store.engine, llm_bawt, bot_id=effective_bot_id, user_id=user_id,
-        )
+        engine = service._turn_log_store.engine
+        preview = preview_section(engine, llm_bawt, bot_id=effective_bot_id, user_id=user_id)
+        # TASK-2985: the fleet (another bot, the shared bridge key) gets a
+        # private bot's facts but never its item text.
+        from ...working_memory.policy import fleet_reader_refused
+
+        if preview and fleet_reader_refused(
+                effective_bot_id, getattr(request.state, "api_principal", None), engine):
+            preview = {k: v for k, v in preview.items() if k != "text"}
+        seed["working_memory"] = preview
     except Exception:
         log.warning("working memory preview unavailable for %s", effective_bot_id, exc_info=True)
         seed["working_memory"] = None

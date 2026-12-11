@@ -48,6 +48,26 @@ def is_protected(bot_id: str, engine=None, *, conn=None) -> bool:
     return BotTags(engine).has(bot_id, BehaviorTag.PRIVATE, conn=conn)
 
 
+FLEET_PRINCIPAL_KINDS = frozenset({"bot", "bridge"})
+
+
+def fleet_reader_refused(bot_id: str, principal: Any, engine=None) -> bool:
+    """A bot or the shared bridge key reading another private bot's items over REST.
+
+    The REST owner paths name the namespace in the URL, so they must not
+    serve a private bot's items to the fleet (TASK-2985 review). The bot
+    itself and owner principals (key, service, user) keep access; so does an
+    unauthenticated LAN call when API auth is off. Unknown tags refuse.
+    """
+    kind = getattr(principal, "kind", None)
+    if kind not in FLEET_PRINCIPAL_KINDS:
+        return False
+    slug = bot_id.strip().lower()
+    if kind == "bot" and str(getattr(principal, "name", "")).strip().lower() == slug:
+        return False
+    return is_protected(slug, engine)
+
+
 def _backend(profile) -> str | None:
     """claude-code (or another durable harness) for agents, ``chat`` for plain chat bots."""
     if profile is None:
@@ -121,4 +141,4 @@ class WorkingMemoryPolicy:
             )
 
 
-__all__ = ["CHAT_BACKEND", "SETTING_KEY", "SUPPORTED_BACKEND", "SUPPORTED_BACKENDS", "BotPolicy", "WorkingMemoryPolicy", "is_protected"]
+__all__ = ["CHAT_BACKEND", "FLEET_PRINCIPAL_KINDS", "fleet_reader_refused", "SETTING_KEY", "SUPPORTED_BACKEND", "SUPPORTED_BACKENDS", "BotPolicy", "WorkingMemoryPolicy", "is_protected"]

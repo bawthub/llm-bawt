@@ -358,6 +358,36 @@ def test_private_and_chat_bots_use_their_own_namespace(wm):
     assert render_section(wm.engine, bot_id=wm.bots["chat"], user_id=wm.user, session_id=None).state == "ok"
 
 
+def test_owner_rest_refuses_fleet_callers_on_a_private_bot(wm, monkeypatch):
+    """TASK-2985 review: another bot or the bridge key can't read a private namespace over REST."""
+    from llm_bawt.api_auth.middleware import Principal
+
+    wm.settings.set_value("bot", wm.bots["protected"], KEY, True)
+    item = wm.service.bot_create(wm.context(bot=wm.bots["protected"]), {"objective": "private"}, _key())["item"]
+    monkeypatch.setattr(wm_routes, "get_service", lambda: SimpleNamespace(config=wm.settings.config))
+    caller: dict = {}
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def principal(request, call_next):
+        request.state.api_principal = caller.get("p")
+        return await call_next(request)
+
+    app.include_router(wm_routes.router)
+    client = TestClient(app)
+    base = f"/v1/working-memory/{wm.bots['protected']}/{wm.user}"
+    for who in (Principal(wm.bots["on"], "bot"), Principal("bridge-claude-code", "bridge")):
+        caller["p"] = who
+        assert client.get(base).status_code == 403
+        assert client.patch(f"{base}/{item['id']}", json={"expected_revision": 1, "objective": "x"}).status_code == 403
+        assert client.delete(f"{base}/{item['id']}").status_code == 403
+    for who in (Principal(wm.bots["protected"], "bot"), Principal("bawthub", "key"), None):
+        caller["p"] = who
+        assert [i["id"] for i in client.get(base).json()["items"]] == [item["id"]]
+    caller["p"] = Principal(wm.bots["protected"], "bot")
+    assert client.get(f"/v1/working-memory/{wm.bots['on']}/{wm.user}").status_code == 200  # public target
+
+
 def test_setting_validation_single_and_batch(wm, monkeypatch):
     service = SimpleNamespace(config=wm.settings.config, _default_bot=wm.bots["on"])
     monkeypatch.setattr(settings_routes, "get_service", lambda: service)

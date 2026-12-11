@@ -1,6 +1,6 @@
 """Owner REST path for working memory (docs/WORKING_MEMORY.md 6.2; LAN trust boundary).
 
-A private bot is listed like any bot (TASK-2985). A bot that isn't opted in stays readable and
+A private bot's items are owner-only: bots and the bridge key are refused (TASK-2985). A bot that isn't opted in stays readable and
 editable here, so the user can clean up after disabling it (7). There is no create.
 """
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -57,9 +57,15 @@ class ItemPatch(BaseModel):
         return self.model_dump(include=fields, exclude_none=False)
 
 
-def _run(operation) -> Any:
+def _run(operation, request: Request | None = None, bot_id: str | None = None) -> Any:
     try:
-        return operation(WorkingMemoryService(get_shared_engine(get_service().config)))
+        engine = get_shared_engine(get_service().config)
+        if request is not None and bot_id is not None:
+            from ...working_memory.policy import fleet_reader_refused
+
+            if fleet_reader_refused(bot_id, getattr(request.state, "api_principal", None), engine):
+                raise WorkingMemoryError("protected_bot", "working memory of a private bot is owner-only")
+        return operation(WorkingMemoryService(engine))
     except WorkingMemoryError as error:
         return JSONResponse(error.as_dict(), status_code=_STATUS.get(error.code, 400))
 
@@ -79,19 +85,19 @@ def health():
 
 
 @router.get("/{bot_id}/{user_id}")
-def list_items(bot_id: str, user_id: str):
+def list_items(bot_id: str, user_id: str, request: Request):
     """Every item, archived and removed included; hard-deleted items appear content-free under ``purged``."""
-    return _run(lambda service: service.owner_list(bot_id, user_id))
+    return _run(lambda service: service.owner_list(bot_id, user_id), request, bot_id)
 
 
 @router.patch("/{bot_id}/{user_id}/{item_id}")
-def update_item(bot_id: str, user_id: str, item_id: str, body: ItemPatch):
+def update_item(bot_id: str, user_id: str, item_id: str, body: ItemPatch, request: Request):
     return _run(lambda service: service.owner_update(
         bot_id, user_id, item_id, body.expected_revision, body.changes(),
-    ))
+    ), request, bot_id)
 
 
 @router.delete("/{bot_id}/{user_id}/{item_id}")
-def delete_item(bot_id: str, user_id: str, item_id: str, hard: bool = Query(False)):
+def delete_item(bot_id: str, user_id: str, item_id: str, request: Request, hard: bool = Query(False)):
     """Soft delete is final; ``hard=true`` purges. Repeats are idempotent."""
-    return _run(lambda service: service.owner_delete(bot_id, user_id, item_id, hard=hard))
+    return _run(lambda service: service.owner_delete(bot_id, user_id, item_id, hard=hard), request, bot_id)

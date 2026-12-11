@@ -181,5 +181,18 @@ def test_plain_chat_bots_are_a_supported_backend():
     assert policy_module._backend({"agent_backend": "codex", "harness": "codex"}) == "codex"
     assert policy_module._backend(None) is None
     assert policy_module.BotPolicy("b", True, True, "chat").tools_allowed
-    assert not policy_module.BotPolicy("b", True, True, True, "chat").tools_allowed  # protected stays out
-    assert not policy_module.BotPolicy("b", False, True, True, "codex").tools_allowed
+    assert not policy_module.BotPolicy("b", True, True, "codex").tools_allowed
+
+
+def test_fleet_reader_refused_only_for_other_bots_on_private_targets(monkeypatch):
+    """TASK-2985 review: REST owner paths serve a private bot's items to owners only."""
+    from types import SimpleNamespace as P
+
+    monkeypatch.setattr(policy_module, "is_protected", lambda bot, engine=None: bot == "secret")
+    refused = policy_module.fleet_reader_refused
+    assert refused("secret", P(kind="bot", name="other"))
+    assert refused("secret", P(kind="bridge", name="bridge-claude-code"))
+    assert not refused("Secret", P(kind="bot", name="secret"))  # the bot itself
+    for owner in (P(kind="key", name="bawthub"), P(kind="service", name="s"), P(kind="user", name="u"), None):
+        assert not refused("secret", owner)
+    assert not refused("public", P(kind="bot", name="other"))
