@@ -57,6 +57,25 @@ def _seed_window(llm_bawt, budget: int) -> tuple[int, int] | None:
     return (raw_history_cap(int(budget), history_tokens), summaries)
 
 
+def binding_limit(assembly: dict | None) -> str | None:
+    """Name the limit that bounded a seed assembly (TASK-2999). Pure.
+
+    ``raw_cap``: the raw message cap is full. ``summary_count``: more summaries
+    exist than the summary cap allows. ``budget``: summaries stopped at the
+    prompt budget. ``history``: everything available is in.
+    """
+    if not assembly:
+        return None
+    if assembly.get("raw_dropped") or assembly.get("expand_stop") == "cap":
+        return "raw_cap"
+    available = int(assembly.get("summaries_available") or 0)
+    included = int(assembly.get("summaries_included") or 0)
+    if available > included:
+        cap = int(assembly.get("summary_count") or 0)
+        return "summary_count" if included >= cap else "budget"
+    return "history"
+
+
 def build_context_seed(
     bot_id: str, model: str | None, service, session_id: str | None = None,
     *, llm_bawt=None, history_scope: str | None = None,
@@ -238,6 +257,8 @@ def build_context_seed(
         "bot_id": effective_bot_id,
         "model": model_alias,
         "budget_tokens": budget,
+        # TASK-2999: which limit stopped the seed growing.
+        "binding_limit": binding_limit(getattr(llm_bawt.history_manager, "last_assembly", None)),
         # Full Tier-2 decomposition: window - reserve = prompt budget.
         "budget": {
             "context_window": context_window,

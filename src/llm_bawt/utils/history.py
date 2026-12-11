@@ -699,6 +699,17 @@ class HistoryManager:
         # 0=whole-window footgun); defensively treat <=0 as "use all headroom".
         raw_cap = physical_headroom if history_tokens <= 0 else min(history_tokens, physical_headroom)
 
+        # (TASK-2999) Older full messages before summaries: when unsummarized
+        # history leaves room under the raw cap, swap the newest summaries for
+        # the messages they cover, whole summary at a time, so raw stays
+        # contiguous and summaries only cover what's older (no overlap).
+        expanded = 0
+        self._expand_stop: str | None = None
+        if want_history and history_tokens > 0 and max_age_hours <= 0 and summary_messages:
+            raw_stream, summary_messages, expanded = self._expand_summaries(
+                raw_stream, summary_messages, raw_cap
+            )
+
         included_raw: list[Message] = []
         raw_used = 0
         forced = ""
@@ -814,7 +825,72 @@ class HistoryManager:
             f"{len(included_summaries)}/{len(summary_messages)})"
         )
 
+        # (TASK-2999) What bounded this assembly, for the seed preview.
+        self.last_assembly = {
+            "raw_tokens": raw_used,
+            "raw_cap": raw_cap,
+            "raw_dropped": raw_dropped,
+            "expanded_summaries": expanded,
+            "expand_stop": getattr(self, "_expand_stop", None),
+            "summaries_included": len(included_summaries),
+            "summaries_available": len(summary_messages),
+            "summary_count": max_summaries,
+            "summary_tokens": summary_used,
+        }
         return plain_system_messages + included_summaries + included_raw
+
+    def _expand_summaries(
+        self, raw_stream: list, summary_messages: list, raw_cap: int,
+    ) -> tuple[list, list, int]:
+        """Replace the newest summaries with their source messages while they fit ``raw_cap``.
+
+        Returns ``(raw_stream, summary_messages, expanded_count)``. Stops at the
+        first summary whose messages don't fit or can't be read, so the raw
+        stream stays contiguous back from the newest row. Source rows are read
+        through the backend's ownership-checked ``get_messages_for_summary`` and
+        cached per summary id; system rows are left out (seeds drop them and
+        inline tool evidence isn't part of the conversation text).
+        """
+        reader = getattr(self._db_backend, "get_messages_for_summary", None)
+        if not callable(reader):
+            return raw_stream, summary_messages, 0
+        cache = self.__dict__.setdefault("_summary_source_cache", {})
+        used = sum(estimate_messages_tokens([m]) for m in raw_stream)
+        if used >= raw_cap:
+            self._expand_stop = "cap"
+            return raw_stream, summary_messages, 0
+        older: list = []
+        kept = list(summary_messages)
+        expanded = 0
+        while kept:
+            summary = kept[-1]
+            key = summary.db_id
+            if not key:
+                break
+            if key not in cache:
+                try:
+                    rows = reader(key) or []
+                except Exception as e:  # noqa: BLE001 - keep the summary instead
+                    logger.debug("Summary %s source read failed: %s", key, e)
+                    rows = []
+                cache[key] = sorted(
+                    (m for m in rows if m.role in ("user", "assistant") and (m.content or "").strip()),
+                    key=lambda m: (m.timestamp or 0),
+                )
+            rows = cache[key]
+            if not rows:
+                break
+            cost = sum(estimate_messages_tokens([m]) for m in rows)
+            if used + cost > raw_cap:
+                self._expand_stop = "cap"
+                break
+            older = rows + older
+            used += cost
+            kept.pop()
+            expanded += 1
+        if not expanded:
+            return raw_stream, summary_messages, 0
+        return older + raw_stream, kept, expanded
 
     def build_context_payload(
         self,
