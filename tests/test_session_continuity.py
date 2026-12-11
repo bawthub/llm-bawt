@@ -224,3 +224,14 @@ def test_clean_new_session_records_an_explicit_empty_selection():
     assert maybe_build_session_seed(llm, "test-bot", "model", "hello", None,
                                    {"thread_session_id": "dest", "thread_resume_id": "sdk"}) is None
     assert ClaudeSessionMixin._format_seed_ack({"clean_start": True}) == "Session reset. Ready for a new conversation."
+
+
+def test_streaming_records_continuity_off_the_event_loop():
+    # TASK-3000: the record does config reads and a DB commit; on the loop it
+    # stalled every bot's stream. The streaming path must await a worker thread.
+    import inspect
+    from llm_bawt.service import chat_streaming
+
+    source = inspect.getsource(chat_streaming)
+    assert "await run_in_thread(record_session_continuity," in source
+    assert "\n                record_session_continuity(" not in source

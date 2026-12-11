@@ -488,10 +488,12 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                         record_resumption=not is_new_command(user_prompt),
                     )
                 from .session_continuity import record_session_continuity
-                record_session_continuity(llm_bawt, thread_binding, inject_seed_messages,
-                                          bot_id=bot_id, user_id=user_id,
-                                          history_scope=prepared_reset.history_scope,
-                                          report_empty=prepared_reset.report_empty_seed)
+                # Config reads and the DB commit block; keep them off the loop
+                # (TASK-3000). Awaited, so ordering relative to the seed holds.
+                await run_in_thread(record_session_continuity, llm_bawt, thread_binding,
+                                    inject_seed_messages, bot_id=bot_id, user_id=user_id,
+                                    history_scope=prepared_reset.history_scope,
+                                    report_empty=prepared_reset.report_empty_seed)
                 from ..inspection_admission import inspection_is_fresh
                 from ..task_turn_context import mint_for_agent_turn
 
