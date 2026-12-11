@@ -548,7 +548,20 @@ async def gate_send(slot: "HouseSlot | None", fields: dict, msg_id: str, redis: 
     from .publisher import COMMANDS_STREAM
 
     # TASK-3002: a private prompt leaves the persisted stream once read.
-    await forget_command(redis, slot.stream if slot is not None else COMMANDS_STREAM, fields, msg_id)
+    stream = slot.stream if slot is not None else COMMANDS_STREAM
+    await forget_command(redis, stream, fields, msg_id)
+    from .private_seal import unseal_in_place
+
+    try:
+        unseal_in_place(fields)
+    except Exception:  # noqa: BLE001 - a sealed send we can't open never runs
+        from .run_contract import REFUSED
+
+        logger.warning("private send %s could not be unsealed; refused", fields.get("request_id"))
+        if fields.get("request_id"):
+            publisher.publish_run_done(fields["request_id"], teardown=REFUSED)
+        await redis.xack(stream, group, msg_id)
+        return False
     if slot is None or slot.admit(fields):
         if slot is not None:
             slot.track(fields)

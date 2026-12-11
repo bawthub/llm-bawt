@@ -223,6 +223,11 @@ class CommandPublisherMixin:
             if epoch is not None:
                 fields[EPOCH_FIELD] = epoch
 
+        if private_session:
+            # TASK-3002: private content never reaches the persisted stream in clear.
+            from .private_seal import app_key, seal
+
+            fields = seal(fields, app_key())
         dedupe_key = f"agent:command:request:{request_id}"
         flat_fields: list[str] = []
         for key, value in fields.items():

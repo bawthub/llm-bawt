@@ -38,7 +38,7 @@ FIELD = "private_session"
 END_ACTION = "private.end"
 
 IDLE_SECONDS = 6 * 60 * 60
-SWEEP_SECONDS = 10 * 60
+SWEEP_SECONDS = 60
 
 ROOT = Path(os.getenv("LLM_BAWT_PRIVATE_HOME_ROOT") or Path(tempfile.gettempdir()) / "llm-bawt-private")
 
@@ -49,6 +49,15 @@ CLAUDE_LINKS = (".credentials.json", "settings.json", "CLAUDE.md", "skills", "ho
 CODEX_LINKS = ("auth.json", "config.toml", "AGENTS.md", "skills", "plugins", "prompts")
 
 _lock = threading.Lock()
+
+#: Ended sessions (home dir -> ended at). A send admitted before the end must
+#: not recreate the home, and a turn still running when it ended has its
+#: leftovers removed by the sweep.
+_ended: dict[Path, float] = {}
+
+
+class PrivateSessionEnded(RuntimeError):
+    """The private session ended; its turn must not run."""
 
 
 def _dir_for(kind: str, bot: str, session_id: str) -> Path:
@@ -61,6 +70,10 @@ def _remove(path: Path) -> None:
 
 
 def _sweep_idle(kind: str, now: float) -> None:
+    for path, ended_at in list(_ended.items()):
+        _remove(path)
+        if now - ended_at > IDLE_SECONDS:
+            _ended.pop(path, None)
     kind_dir = ROOT / kind
     if kind_dir.is_dir():
         for other in kind_dir.iterdir():
@@ -101,6 +114,8 @@ def enter(kind: str, bot: str, session_id: str | None, *, source_home: Path,
     with _lock:
         now = time.time()
         home = _dir_for(kind, bot, session_id) if session_id else None
+        if home is not None and home in _ended:
+            raise PrivateSessionEnded("private session already ended")
         _sweep(kind, bot, home, now)
         if home is None:
             return None
@@ -119,7 +134,9 @@ def end(kind: str, bot: str, session_id: str) -> None:
     """The app ended this private session: delete its home now."""
     if session_id:
         with _lock:
-            _remove(_dir_for(kind, bot or "_", session_id))
+            home = _dir_for(kind, bot or "_", session_id)
+            _ended[home] = time.time()
+            _remove(home)
 
 
 def end_from_command(kind: str, fields: dict) -> bool:
@@ -139,7 +156,7 @@ async def forget_command(redis, stream: str, fields: dict, msg_id: str) -> None:
     if fields.get(FIELD):
         try:
             await redis.xdel(stream, msg_id)
-        except Exception:  # noqa: BLE001 - the turn still runs; logged for follow-up
+        except Exception:  # noqa: BLE001 - content is sealed; the turn still runs
             logger.warning("private command %s not deleted from %s", msg_id, stream, exc_info=True)
 
 
@@ -157,6 +174,8 @@ def reset_all(kind: str) -> None:
     """Bridge start: no private session survives a restart."""
     with _lock:
         _remove(ROOT / kind)
+        for path in [p for p in _ended if (ROOT / kind) in p.parents]:
+            _ended.pop(path, None)
 
 
 def claude_env(bot: str, session_id: str | None) -> dict[str, str]:

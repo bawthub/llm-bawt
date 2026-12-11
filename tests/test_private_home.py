@@ -75,8 +75,11 @@ def test_private_session_field_round_trips_to_the_claude_send_request():
     assert SendRequest.from_fields({**base, ph.FIELD: "priv-1"}).private_session == "priv-1"
 
 
-def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypatch):
+def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypatch, tmp_path):
     import asyncio
+
+    (tmp_path / "k").write_text("key")
+    monkeypatch.setenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE", str(tmp_path / "k"))
     from types import SimpleNamespace
 
     from agent_bridge.subscriber import RedisSubscriber
@@ -94,6 +97,7 @@ def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypat
     asyncio.run(subscriber.send_command(
         session_key="s", message="hi", request_id="r", private_session="priv-1"))
     assert captured[ph.FIELD] == "priv-1"
+    assert "hi" not in captured.values() and "message" not in captured  # sealed
     captured.clear()
     asyncio.run(subscriber.send_command(session_key="s", message="hi", request_id="r"))
     assert ph.FIELD not in captured
@@ -139,3 +143,21 @@ def test_private_command_entry_is_deleted_once_read():
     asyncio.run(ph.forget_command(r, "s", {"action": "chat.send"}, "1-0"))
     asyncio.run(ph.forget_command(r, "s", {"action": "chat.send", ph.FIELD: "priv-1"}, "2-0"))
     assert r.deleted == [("s", "2-0")]
+
+
+def test_a_send_admitted_before_end_cannot_recreate_the_home(homes):
+    ph.end("codex", "bot", "priv-2")
+    with pytest.raises(ph.PrivateSessionEnded):
+        ph.codex_env("bot", "priv-2")
+    assert not any((homes / "codex").rglob("*")) if (homes / "codex").exists() else True
+
+
+def test_leftovers_of_a_turn_running_at_end_are_swept(homes):
+    import time
+
+    home = Path(ph.claude_env("bot", "priv-3")["CLAUDE_CONFIG_DIR"])
+    ph.end("claude", "bot", "priv-3")
+    home.mkdir(parents=True)  # the running SDK writes again after the end
+    (home / "t.jsonl").write_text("secret")
+    ph._sweep_idle("claude", time.time())
+    assert not home.exists()
