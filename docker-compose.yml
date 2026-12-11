@@ -331,6 +331,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: llm-bawt-redis
+    # TASK-3002: no persistence. Redis is transport only (PG owns delivery
+    # state); stream content, private sessions included, never reaches disk.
     # TASK-2379: LLM_BAWT_REDIS_PASSWORD (when set) turns on requirepass; every
     # client then needs it in LLM_BAWT_REDIS_URL (redis://:<pw>@redis:6379/0).
     # $$ defers expansion to the container shell, so the password stays out of
@@ -340,6 +342,7 @@ services:
       - -c
       - >-
         exec redis-server --maxmemory 1gb --maxmemory-policy volatile-lru
+        --save "" --appendonly no
         $${REDISCLI_AUTH:+--requirepass "$$REDISCLI_AUTH"}
     environment:
       - REDISCLI_AUTH=${LLM_BAWT_REDIS_PASSWORD:-}
