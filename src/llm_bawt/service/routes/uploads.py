@@ -459,6 +459,9 @@ def _serve_variant(
     Honours ``If-None-Match`` by returning 304 *before* reading the blob —
     the DB-only ``stat`` call is enough to compute the ETag.
 
+    Sync on purpose (TASK-3005): the GET routes are plain ``def`` so FastAPI
+    runs this DB lookup and blob read in its threadpool, not on the event loop.
+
     TASK-847: every response carries ``Content-Disposition`` built from the
     stored filename. ``download=True`` (``?download=1``) or a MIME outside
     :data:`INLINE_MIME_TYPES` switches it from ``inline`` to ``attachment``.
@@ -552,7 +555,7 @@ def list_assets(
 
 
 @router.get("/v1/uploads/{asset_id}")
-async def get_original(
+def get_original(
     asset_id: str,
     if_none_match: Optional[str] = Header(default=None, alias="If-None-Match"),
     download: bool = Query(
@@ -565,7 +568,7 @@ async def get_original(
 
 
 @router.get("/v1/uploads/{asset_id}/thumb")
-async def get_thumb(
+def get_thumb(
     asset_id: str,
     if_none_match: Optional[str] = Header(default=None, alias="If-None-Match"),
 ) -> Response:
@@ -574,7 +577,7 @@ async def get_thumb(
 
 
 @router.get("/v1/uploads/{asset_id}/preview")
-async def get_preview(
+def get_preview(
     asset_id: str,
     if_none_match: Optional[str] = Header(default=None, alias="If-None-Match"),
 ) -> Response:
