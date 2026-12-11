@@ -297,13 +297,28 @@ COMPANION_MODULES = {
 
 
 # Companion chat time-gap note (TASK-2722). {gap} is a humanized duration
-# ("6 days"). Injected only when the previous message is older than the
-# conversation_gap_hours setting; chat bots only.
+# ("45 minutes", "6 days"). {working_memory} is the bot's working-memory list
+# (TASK-2987), empty when working memory is off. Injected only when the previous
+# message is older than the conversation_gap_hours setting; chat bots only.
 CONVERSATION_GAP_NOTE = (
     "TIME SINCE YOUR LAST CONVERSATION:\n"
     "Your last conversation with the user ended {gap} ago. Treat this as a fresh "
     "conversation, not a continuation: don't pick up the old thread as if no time "
-    "has passed, and let the time apart show naturally in how you greet them."
+    "has passed, and let the time apart show naturally in how you greet them.\n\n"
+    "{working_memory}"
+)
+
+# Working-memory maintenance guidance for chat bots (TASK-2987). System prompt,
+# only when working memory is enabled for the bot.
+CHAT_WORKING_MEMORY_GUIDANCE = (
+    "## Working Memory\n"
+    "You keep a short todo list for this user with the working_memory tools. Add an "
+    "item (working_memory_create) for anything still open: a promise you made, a "
+    "follow-up, a plan in progress. Update it as it moves (working_memory_update, "
+    "passing expected_revision from your last read), and mark it done or cancelled "
+    "when it's finished or dropped, so the list stays short and current. It is "
+    "shown to you after a break in the conversation; working_memory_list reads it "
+    "any time."
 )
 
 # Persona switch markers (TASK-2733). Appended ONCE to the open conversation

@@ -23,7 +23,10 @@ def test_gap_skips_the_current_user_turn_and_non_conversation_rows():
 
 
 def test_humanize_gap():
-    assert humanize_gap(30) == "1 hour"
+    assert humanize_gap(30) == "1 minute"
+    assert humanize_gap(45 * 60) == "45 minutes"
+    assert humanize_gap(59 * 60 + 50) == "1 hour"
+    assert humanize_gap(90 * 60) == "2 hours"
     assert humanize_gap(7 * 3600) == "7 hours"
     assert humanize_gap(6 * DAY) == "6 days"
     assert humanize_gap(21 * DAY) == "3 weeks"
@@ -93,3 +96,22 @@ def test_gap_reads_stored_turns_outside_the_loaded_window(monkeypatch):
     owner.history_manager._db_backend = SimpleNamespace(latest_conversation_rows=reader)
     assert _render(owner) == "Last talk ended 5 days ago.\n\nAsk about their day."
     assert calls == ["someone"]
+
+
+def test_default_threshold_is_thirty_minutes():
+    """TASK-2987: chat bots treat a 30-minute break as a fresh conversation."""
+    from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+
+    assert SETTING_DEFINITIONS["conversation_gap_hours"].default == 0.5
+
+
+def test_gap_note_carries_the_working_memory_list(monkeypatch):
+    """TASK-2987: {working_memory} fills from the bot's list inside the same note."""
+    monkeypatch.setattr("llm_bawt.core.conversation_gap.time.time", lambda: NOW)
+    bodies = {"chat.conversation_gap_note": "Last talk ended {gap} ago.\n\n{working_memory}"}
+    old = [_msg("assistant", 40 * 60), _msg("user", 0)]
+    owner = _Owner(old, threshold=0.5, bodies=bodies)
+    owner._gap_working_memory = lambda: "YOUR WORKING MEMORY: empty."
+    assert _render(owner) == "Last talk ended 40 minutes ago.\n\nYOUR WORKING MEMORY: empty."
+    off = _Owner(old, threshold=0.5, bodies=bodies)  # no database: working memory off
+    assert _render(off) == "Last talk ended 40 minutes ago."

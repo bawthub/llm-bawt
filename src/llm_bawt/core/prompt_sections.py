@@ -288,7 +288,7 @@ class PromptSectionsMixin:
         if getattr(self, "_ha_mode", False):
             return None
         try:
-            threshold_hours = float(self._resolve_setting("conversation_gap_hours", 6.0) or 0)
+            threshold_hours = float(self._resolve_setting("conversation_gap_hours", 0.5) or 0)
         except (TypeError, ValueError):
             return None
         if threshold_hours <= 0:
@@ -318,7 +318,10 @@ class PromptSectionsMixin:
         )
         if note and note.body and note.body.strip():
             try:
-                parts.append(render_template(note.body.strip(), {"gap": humanize_gap(gap_seconds)}))
+                parts.append(render_template(note.body.strip(), {
+                    "gap": humanize_gap(gap_seconds),
+                    "working_memory": self._gap_working_memory(),
+                }).strip())
                 sources.append(f"note:{note.source}")
             except KeyError:
                 logger.warning("chat.conversation_gap_note has an unknown placeholder; skipped")
@@ -342,6 +345,50 @@ class PromptSectionsMixin:
             logger.info(
                 "conversation_gap: bot=%s gap=%ss sources=%s",
                 self.bot_id, int(gap_seconds), ",".join(sources),
+            )
+
+    def _chat_working_memory_on(self) -> bool:
+        """Working memory is enabled for this chat bot (policy gate, fails closed)."""
+        if not getattr(self, "_db_available", False):
+            return False
+        try:
+            from ..utils.db import get_shared_engine
+            from ..working_memory.policy import WorkingMemoryPolicy
+
+            return WorkingMemoryPolicy(get_shared_engine(self.config)).describe(self.bot_id).tools_allowed
+        except Exception:
+            logger.warning("working memory policy unreadable for %s", self.bot_id, exc_info=True)
+            return False
+
+    def _gap_working_memory(self) -> str:
+        """The gap note's ``{working_memory}`` value (TASK-2987); "" when off."""
+        user_id = getattr(self.history_manager, "user_id", None)
+        if not (user_id and self._chat_working_memory_on()):
+            return ""
+        try:
+            from ..utils.db import get_shared_engine
+            from ..working_memory.render import render_gap_list
+
+            return render_gap_list(get_shared_engine(self.config), bot_id=self.bot_id, user_id=user_id)
+        except Exception:
+            logger.warning("working memory gap list unavailable for %s", self.bot_id, exc_info=True)
+            return ""
+
+    def _sec_chat_working_memory(self, builder: PromptBuilder, prompt: str) -> None:
+        """TASK-2987: how a chat bot maintains its working memory (registry
+        ``chat.working_memory_guidance``), when it is enabled for the bot."""
+        if not self._chat_working_memory_on():
+            return
+        resolved = self.config_resolver.resolve_body(
+            "chat.working_memory_guidance", scope_type="bot", scope_id=self.bot_id
+        )
+        body = resolved.body if resolved else None
+        if body and body.strip():
+            builder.add_section(
+                "chat_working_memory",
+                body,
+                position=SectionPosition.WORKING_MEMORY,
+                metadata={"source": f"registry:{resolved.source}", "gate": "working_memory policy & chat"},
             )
 
     def _latest_conversation_rows(self) -> list:

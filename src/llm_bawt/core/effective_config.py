@@ -39,7 +39,7 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
         ("max_output_tokens", setting_default("max_output_tokens", 4096)),
         ("history_tokens", setting_default("history_tokens", 12000)),
         ("summary_count", setting_default("summary_count", 5)),
-        ("conversation_gap_hours", 6.0),
+        ("conversation_gap_hours", 0.5),
     ]
     settings = []
     for key, fallback in setting_keys:

@@ -27,9 +27,11 @@ def previous_message_gap(messages: Iterable, now: float | None = None) -> float 
 
 
 def humanize_gap(seconds: float) -> str:
-    """Plain duration such as '7 hours', '6 days', '3 weeks' or '2 months'."""
+    """Plain duration such as '45 minutes', '7 hours', '6 days', '3 weeks' or '2 months'."""
     hours = seconds / 3600
-    if hours < 48:
+    if seconds < 3570:  # under an hour once rounded (TASK-2987: 30-minute gap)
+        value, unit = max(1, round(seconds / 60)), "minute"
+    elif hours < 48:
         value, unit = max(1, round(hours)), "hour"
     elif hours < 24 * 14:
         value, unit = round(hours / 24), "day"

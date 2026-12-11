@@ -183,3 +183,14 @@ def test_tools_are_catalogued_under_memory_history():
     for name in ("working_memory_list", "working_memory_create", "working_memory_update"):
         assert name in TOOL_SUMMARIES
         assert tool_reference(name) == "bawthub-mcp/references/memory-history.md"
+
+
+def test_plain_chat_bots_are_a_supported_backend():
+    """TASK-2987: chat bots may opt in; codex and unknown bots still can't."""
+    assert policy_module._backend({"agent_backend": None, "harness": "chat"}) == "chat"
+    assert policy_module._backend({"agent_backend": "claude-code", "harness": "claude-code"}) == "claude-code"
+    assert policy_module._backend({"agent_backend": "codex", "harness": "codex"}) == "codex"
+    assert policy_module._backend(None) is None
+    assert policy_module.BotPolicy("b", False, True, True, "chat").tools_allowed
+    assert not policy_module.BotPolicy("b", True, True, True, "chat").tools_allowed  # protected stays out
+    assert not policy_module.BotPolicy("b", False, True, True, "codex").tools_allowed

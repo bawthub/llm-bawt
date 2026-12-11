@@ -16,13 +16,15 @@ from typing import Any
 from sqlalchemy import text
 
 from ..bot_tags import BehaviorTag, BotTags
-from ..bot_types import durable_agent_backend
+from ..bot_types import durable_agent_backend, is_chat_bot
 from .contracts import WorkingMemoryError
 
 logger = logging.getLogger(__name__)
 
 SETTING_KEY = "working_memory_enabled"
 SUPPORTED_BACKEND = "claude-code"
+CHAT_BACKEND = "chat"  # plain chat bots: tools, guidance and the gap-note list (TASK-2987)
+SUPPORTED_BACKENDS = frozenset({SUPPORTED_BACKEND, CHAT_BACKEND})
 
 
 @dataclass(frozen=True)
@@ -35,7 +37,7 @@ class BotPolicy:
 
     @property
     def tools_allowed(self) -> bool:
-        return not self.protected and self.exists and self.enabled and self.backend == SUPPORTED_BACKEND
+        return not self.protected and self.exists and self.enabled and self.backend in SUPPORTED_BACKENDS
 
 
 def is_protected(bot_id: str, engine=None, *, conn=None) -> bool:
@@ -44,6 +46,14 @@ def is_protected(bot_id: str, engine=None, *, conn=None) -> bool:
     ``conn`` reads the tags on the caller's connection (never a second one).
     """
     return BotTags(engine).has(bot_id, BehaviorTag.PRIVATE, conn=conn)
+
+
+def _backend(profile) -> str | None:
+    """The durable agent harness, ``chat`` for a plain chat bot, else None."""
+    if profile is None:
+        return None
+    bot = SimpleNamespace(**profile)
+    return durable_agent_backend(bot) or (CHAT_BACKEND if is_chat_bot(bot) else None)
 
 
 def _enabled(raw: str | None) -> bool:
@@ -82,8 +92,7 @@ class WorkingMemoryPolicy:
             "SELECT value_json FROM runtime_settings"
             " WHERE scope_type = 'bot' AND scope_id = :slug AND key = :key"
         ), {"slug": slug, "key": SETTING_KEY}).scalar()
-        backend = durable_agent_backend(SimpleNamespace(**profile)) if profile else None
-        return BotPolicy(slug, False, profile is not None, _enabled(raw), backend)
+        return BotPolicy(slug, False, profile is not None, _enabled(raw), _backend(profile))
 
     def require_tools(self, bot_id: str, conn=None) -> BotPolicy:
         """MCP tools: refused for protected, unknown, not opted-in or non-claude-code bots."""
@@ -93,7 +102,7 @@ class WorkingMemoryPolicy:
         if not policy.tools_allowed:
             raise WorkingMemoryError(
                 "not_enabled",
-                "working memory is not enabled for this bot (bot-scoped working_memory_enabled on a claude-code bot)",
+                "working memory is not enabled for this bot (bot-scoped working_memory_enabled on a claude-code or chat bot)",
             )
         return policy
 
@@ -116,11 +125,11 @@ class WorkingMemoryPolicy:
         policy = self.describe(scope_id, conn=conn)
         if policy.protected:
             raise WorkingMemoryError("invalid_setting", f"{SETTING_KEY} cannot be enabled for a protected bot")
-        if not policy.exists or policy.backend != SUPPORTED_BACKEND:
+        if not policy.exists or policy.backend not in SUPPORTED_BACKENDS:
             raise WorkingMemoryError(
                 "invalid_setting",
-                f"{SETTING_KEY} can only be enabled for a bot on the {SUPPORTED_BACKEND} backend",
+                f"{SETTING_KEY} can only be enabled for a {SUPPORTED_BACKEND} or chat bot",
             )
 
 
-__all__ = ["SETTING_KEY", "SUPPORTED_BACKEND", "BotPolicy", "WorkingMemoryPolicy", "is_protected"]
+__all__ = ["CHAT_BACKEND", "SETTING_KEY", "SUPPORTED_BACKEND", "SUPPORTED_BACKENDS", "BotPolicy", "WorkingMemoryPolicy", "is_protected"]

@@ -39,6 +39,7 @@ from .chat_prompt_defaults import (
     ASSIGNED_CARDS,
     SCHEDULED_RUN_NOTICE,
     TTS_OUTPUT_INSTRUCTIONS,
+    CHAT_WORKING_MEMORY_GUIDANCE,
     CONVERSATION_GAP_NOTE,
     CONVERSATION_OPENER,
     PERSONA_CHANGE_MARKER,
@@ -206,7 +207,22 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "notes": (
                 "Chat bots only. Added to the system prompt when the previous "
                 "message is older than the conversation_gap_hours setting. {gap} "
-                "is the real time apart, e.g. '6 days'. Empty body disables it."
+                "is the real time apart, e.g. '45 minutes'. {working_memory} is "
+                "the bot's working-memory list, empty when working memory is off. "
+                "Empty body disables it."
+            ),
+        },
+    ),
+    "chat.working_memory_guidance": PromptDefinition(
+        key="chat.working_memory_guidance",
+        title="Working Memory Guidance (chat)",
+        category="chat",
+        required_vars=(),
+        loader=lambda: CHAT_WORKING_MEMORY_GUIDANCE,
+        metadata={
+            "notes": (
+                "Chat bots with working_memory_enabled only: how to maintain the "
+                "list. The list itself rides the conversation gap note."
             ),
         },
     ),

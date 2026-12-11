@@ -198,7 +198,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "conversation_gap_hours": SettingDefinition(
         key="conversation_gap_hours",
         type="float",
-        default=6.0,
+        default=0.5,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
         label="Fresh-conversation gap (hours)",
@@ -213,13 +213,13 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         key="working_memory_enabled",
         type="bool",
         default=False,
-        applies_to=("agent",),
+        applies_to=("agent", "chat"),
         storage=STORAGE_RUNTIME_SETTING,
         label="Working memory",
         help=(
             "Bot scope only (TASK-1281): enables the working_memory_* tools for "
             "this bot. A global value is refused, and true is refused for a "
-            "protected bot or one not on the claude-code backend. "
+            "protected bot or one that is neither on the claude-code backend nor a plain chat bot. "
             "See docs/WORKING_MEMORY.md."
         ),
     ),

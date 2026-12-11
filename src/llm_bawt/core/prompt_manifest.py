@@ -86,4 +86,5 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     # TASK-1309: same position again; walk order puts it after tag_context.
     SectionSpec("injected_skills", PER_TURN, "_sec_injected_skills", applies_to=("agent",)),
     SectionSpec("working_memory", PER_TURN, "_sec_working_memory", applies_to=("agent",)),
+    SectionSpec("chat_working_memory", PER_TURN, "_sec_chat_working_memory", applies_to=("chat",)),
 )
