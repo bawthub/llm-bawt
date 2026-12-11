@@ -9,6 +9,9 @@ from typing import Any, Awaitable, Callable
 from .delivery_reply import resolve_delivery_reply
 
 VOICE_STEP_TIMEOUT_SECONDS = 60.0
+# TASK-3027: a steered utterance waits for the absorbing turn's final reply;
+# agent turns that take calls routinely run several minutes.
+STEERED_REPLY_TIMEOUT_SECONDS = 900.0
 MAX_STEP_UNITS = 65536
 
 
@@ -16,6 +19,11 @@ MAX_STEP_UNITS = 65536
 class VoiceReply:
     text: str
     animation: str | None = None
+
+
+# TASK-3027: speech steered into a running turn that was superseded by a later
+# utterance, or whose turn outlived the deadline. Not a failure: stay quiet.
+STEER_QUIET = VoiceReply("")
 
 
 @dataclass
@@ -29,6 +37,9 @@ class VoiceStep:
     offset: int | None = None
     parts: list[str] = field(default_factory=list)
     units: int = 0
+    on_text: Callable[[str], None] | None = None
+    released: bool = False
+    superseded: bool = False
 
     def accept(self, event: dict) -> tuple[bool, str | None]:
         """Return (finished, text); None means no provable spoken answer."""
@@ -51,6 +62,7 @@ class VoiceStep:
             if exact and event.get("state") in {"cancelled", "rejected", "uncertain"}:
                 return True, None
             if self.offset is not None and event.get("state") == "started" and not exact:
+                self.superseded = True  # The later utterance speaks the reply.
                 return True, None  # Another injection makes attribution ambiguous.
         boundary = ((kind == "tool_event" and event.get("event") == "tool_start"
                      and not event.get("parent_tool_use_id")) or kind == "turn_complete")
@@ -60,11 +72,17 @@ class VoiceStep:
             if kind == "turn_complete" and event.get("status") not in {"ok", "completed"}:
                 return True, None
             text = "".join(self.parts).strip()
-            if not text and kind == "tool_event":
-                # TASK-2428: an agent usually runs a tool before it answers.
-                # A tool start before any spoken text is not the step's end;
-                # keep reading until the answer's text reaches a boundary.
+            if kind == "tool_event" and (not text or self.on_text is not None):
+                # TASK-2428/3027: a tool start is never the step's end. The
+                # turn that absorbed this speech keeps working; text so far is
+                # released live and its final reply is spoken at turn end.
+                if text:
+                    self.parts.clear()
+                    self.on_text(("\n\n" if self.released else "") + text)
+                    self.released = True
                 return False, None
+            if text and self.released:
+                text = "\n\n" + text
             return True, text or None
         if kind == "turn_complete":
             return True, None  # Finished without a consumption barrier.
@@ -103,6 +121,7 @@ class FreshTurnText:
     user_id: str
     offset: int = 0
     spoken: str = ""
+    handed_off: bool = False
 
     def accept(self, event: dict) -> tuple[bool, str]:
         """Return (stop, new_text)."""
@@ -111,6 +130,11 @@ class FreshTurnText:
             return False, ""
         kind = event.get("_type")
         if kind == "turn_complete":
+            return True, ""
+        if kind == "steer_lifecycle" and event.get("state") == "started":
+            # TASK-3027: a later utterance joined this turn; its observer
+            # speaks the rest, so this one must not speak it a second time.
+            self.handed_off = True
             return True, ""
         if kind != "text_delta":
             return False, ""
@@ -185,6 +209,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
     bot = receipt.get("bot_id") or request.bot_id or service._default_bot
     user = receipt.get("user_id") or request.user or service.config.DEFAULT_USER
     fresh: FreshTurnText | None = None
+    step: VoiceStep | None = None
     try:
         async with asyncio.timeout_at(deadline):
             while True:
@@ -232,18 +257,23 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
 
                     await _stream_fresh_turn(reader, fresh, on_text, deadline=deadline,
                                              still_running=still_running)
+                    if fresh.handed_off:
+                        return STEER_QUIET
                     continue
                 await asyncio.sleep(min(0.25, max(0, deadline - loop.time())))
-            step = VoiceStep(binding, receipt["user_message_id"], bot, user)
+            step = VoiceStep(binding, receipt["user_message_id"], bot, user, on_text=on_text)
             async with aclosing(reader.events(timeout_s=max(0, deadline - loop.time()))) as events:
                 async for event in events:
                     if event is not None:
                         done, text = step.accept(event)
                         if done:
-                            # A step can end at a tool boundary while its target
-                            # turn continues. That turn's animation is not a
-                            # classification of this injected speech segment.
-                            return VoiceReply(text) if text else None
+                            if text:
+                                return VoiceReply(text)
+                            return STEER_QUIET if step.superseded else None
+            return STEER_QUIET  # Turn still running at the deadline.
+    except TimeoutError:
+        # Bound to a steered step whose turn is still running: not a failure.
+        return STEER_QUIET if step is not None else None
     except Exception:
         # Database/reader failures are observation failures, not failed work.
         # CancelledError still propagates; never swallow call cancellation.

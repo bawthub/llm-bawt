@@ -232,7 +232,9 @@ async def completion_stream(
     ``none`` (stock OpenAI client: such frames are dropped).
     """
     reader = None
-    from .voice_step import VOICE_STEP_TIMEOUT_SECONDS, observe_voice_step
+    from .voice_step import (
+        STEER_QUIET, STEERED_REPLY_TIMEOUT_SECONDS, VOICE_STEP_TIMEOUT_SECONDS, observe_voice_step,
+    )
 
     voice_deadline = asyncio.get_running_loop().time() + VOICE_STEP_TIMEOUT_SECONDS
     if request.voice_input:
@@ -276,9 +278,10 @@ async def completion_stream(
                     live_created = 0
                     busy = payload.get("busy") is True
                     if not busy or payload.get("steer_capable") is True:
-                        deadline = voice_deadline if busy else (
-                            voice_deadline + REPLY_TIMEOUT_SECONDS - VOICE_STEP_TIMEOUT_SECONDS
-                        )
+                        # TASK-3027: speech steered into a running turn waits
+                        # for that turn's reply, just like a fresh turn.
+                        deadline = voice_deadline - VOICE_STEP_TIMEOUT_SECONDS + (
+                            STEERED_REPLY_TIMEOUT_SECONDS if busy else REPLY_TIMEOUT_SECONDS)
                         # TASK-2612: a fresh turn's text is released live so the
                         # call speaks each block instead of the whole reply at end.
                         live: list[str] = []
@@ -322,7 +325,14 @@ async def completion_stream(
                             if not observer.done():
                                 observer.cancel()
                                 await asyncio.gather(observer, return_exceptions=True)
-                    if reply is None and live_id:
+                    if reply is STEER_QUIET and not live_id:
+                        # Steered into a running turn and superseded or still
+                        # running: not a failure, so the call stays quiet.
+                        warning = {"object": "service.warning", "warnings": ["voice_step_steered"]}
+                        for frame in _openai_frames(_data(warning), warning, extensions):
+                            yield frame
+                        yield "data: [DONE]\n\n"
+                    elif (reply is None or reply is STEER_QUIET) and live_id:
                         # Live text was spoken; end cleanly without a warning.
                         for frame in _reply_frames(request, "", extensions=extensions,
                                                    continued=(live_id, live_created)):

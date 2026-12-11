@@ -408,7 +408,8 @@ def test_observer_missing_prerequisite_does_not_resolve_or_submit(resolver, miss
 def test_observer_supersession_rejection_or_incomplete_stream_discards_partial(resolver, events):
     async def scenario():
         service, reader = _service(), _Reader(events)
-        assert await _observe(service, reader) is None
+        # Partial text is never spoken; supersession or a cut stream is quiet.
+        assert await _observe(service, reader) in (None, voice_step.STEER_QUIET)
         assert reader.closed.is_set()
         _assert_shared_resources_untouched(service)
 
@@ -421,7 +422,8 @@ def test_observer_timeout_closes_iterator_without_aborting_shared_run(resolver):
         reader = _Reader([_started(), _delta("partial")], block=True)
         # An already-expired deadline cancels at the reader's first suspension.
         deadline = asyncio.get_running_loop().time() - 1
-        assert await _observe(service, reader, deadline=deadline) is None
+        # A steered turn still running at the deadline is quiet, not a failure.
+        assert await _observe(service, reader, deadline=deadline) is voice_step.STEER_QUIET
         assert reader.entered.is_set()
         assert reader.closed.is_set()
         _assert_shared_resources_untouched(service)
@@ -754,8 +756,8 @@ def test_idle_voice_verified_direct_reply_does_not_require_reader(resolver):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("busy,expected_timeout", [(True, 60.0), (False, 300.0)])
-def test_adapter_deadline_is_60_seconds_for_busy_and_300_for_own_idle_reply(monkeypatch, busy, expected_timeout):
+@pytest.mark.parametrize("busy,expected_timeout", [(True, 900.0), (False, 300.0)])
+def test_adapter_deadline_is_900_seconds_for_steered_and_300_for_own_idle_reply(monkeypatch, busy, expected_timeout):
     async def scenario():
         base_time = 1000.0
         deadlines = []
@@ -879,7 +881,7 @@ def test_observer_superseded_while_waiting_does_not_return_partial_text(resolver
             assert not task.done()
             # UiStreamReader ends iteration when another owner supersedes it.
             reader.release.set()
-            assert await task is None
+            assert await task in (None, voice_step.STEER_QUIET)
             assert reader.superseded and reader.closed.is_set()
             _assert_shared_resources_untouched(service)
         finally:
@@ -1145,3 +1147,48 @@ def test_adapter_cancellation_joins_the_live_waiter(monkeypatch):
         assert not [t for t in before if not t.done()]
 
     asyncio.run(scenario())
+
+
+def _steered_step(on_text):
+    return voice_step.VoiceStep(dict(BINDING), "message-1", "test-bot", "test-user",
+                                on_text=on_text)
+
+
+def test_steered_step_releases_text_at_tools_and_speaks_final_reply():
+    """TASK-3027: the turn that absorbed call speech is spoken to its end."""
+    spoken = []
+    step = _steered_step(spoken.append)
+    assert step.accept(_started()) == (False, None)
+    assert step.accept(_delta("checking")) == (False, None)  # Frontier 20.
+    assert step.accept(_tool(20)) == (False, None)
+    assert spoken == ["checking"]
+    assert step.accept(_delta("done now", 20)) == (False, None)  # Frontier 28.
+    assert step.accept(_complete(28)) == (True, "\n\ndone now")
+
+
+def test_steered_step_superseded_by_later_utterance_is_quiet():
+    step = _steered_step(lambda _text: None)
+    step.accept(_started())
+    assert step.accept(_replace(_started(), message_id="other")) == (True, None)
+    assert step.superseded
+
+
+def test_adapter_steered_and_quiet_sends_steered_warning_not_unavailable(monkeypatch):
+    """TASK-3027: a superseded or still-running steer never speaks the notice."""
+    async def scenario():
+        service = _stream_service(dict(RECEIPT), _Reader())
+        monkeypatch.setattr(voice_step, "observe_voice_step",
+                            AsyncMock(return_value=voice_step.STEER_QUIET))
+        frames = await _collect(service, extensions="data")
+        warning = {"object": "service.warning", "warnings": ["voice_step_steered"]}
+        assert frames == [_sse(warning), DONE]
+
+    asyncio.run(scenario())
+
+
+def test_fresh_turn_hands_off_when_a_later_utterance_joins():
+    """TASK-3027: the joining utterance speaks the rest; never twice."""
+    fresh = voice_step.FreshTurnText("turn-1", "test-bot", "test-user")
+    assert fresh.accept(_delta("hello", 0)) == (False, "hello")
+    assert fresh.accept(_started()) == (True, "")
+    assert fresh.handed_off
