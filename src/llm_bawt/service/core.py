@@ -709,8 +709,8 @@ class ServiceLLMBawt(BaseLLMBawt):
             self._refresh_history_if_stale()
 
         # Add user message to history first (with optional attachment refs).
-        self.history_manager.add_message(
-            "user", prompt, message_id=message_id, attachments=attachments,
+        self._persistence().add_history_message(
+            self.history_manager, "user", prompt, message_id=message_id, attachments=attachments,
             session_id=history_write_session_id if history_write_session_id is not None else _thread_override,
             author=author,
         )
@@ -908,17 +908,18 @@ class ServiceLLMBawt(BaseLLMBawt):
         _thread_override = (getattr(self, "_session_id_override", None) or "").strip() or None
 
         # Save tool context first so it appears before the response in history
+        persistence = self._persistence()
         if tool_context:
-            self.history_manager.add_message(
-                "system", f"[Tool Results]\n{tool_context}",
+            persistence.add_history_message(
+                self.history_manager, "system", f"[Tool Results]\n{tool_context}",
                 session_id=_thread_override,
             )
 
         if response:
             from ..message_authorship import AuthorReference
 
-            self.history_manager.add_message(
-                "assistant", response, message_id=message_id,
+            persistence.add_history_message(
+                self.history_manager, "assistant", response, message_id=message_id,
                 attachments=attachments, reasoning=reasoning,
                 session_id=_thread_override,
                 author=AuthorReference.bot(self.bot_id),

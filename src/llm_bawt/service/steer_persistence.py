@@ -33,8 +33,10 @@ def persist_input_history(
     memory_client = service.get_memory_client(destination.bot_id, destination.user_id)
     if memory_client is None:
         raise RuntimeError("Memory client unavailable")
-    memory_client.add_message(
-        "user", message, destination.session_id, None, message_id,
+    from ..sessions.persistence import persistence_for_session
+
+    persistence_for_session(destination.session_id).add_memory_message(
+        memory_client, "user", message, destination.session_id, None, message_id,
         attachment_refs, None, author.entity_type, author.entity_id,
     )
     # The source identifies an accepted steer even if its text position is unknown.

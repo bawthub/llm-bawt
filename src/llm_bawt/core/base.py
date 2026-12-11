@@ -251,7 +251,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         """
         try:
             # Add user message to history first
-            self.history_manager.add_message("user", prompt)
+            persistence = self._persistence()
+            persistence.add_history_message(self.history_manager, "user", prompt)
 
             # Build the outbound context messages (system prompt + history)
             context_messages = self._build_context_messages(prompt)
@@ -334,7 +335,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 if tool_context:
                     from datetime import datetime
                     ts = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    self.history_manager.add_message("system", f"[Tool Results @ {ts}]\n{tool_context}")
+                    persistence.add_history_message(
+                        self.history_manager, "system", f"[Tool Results @ {ts}]\n{tool_context}",
+                    )
             else:
                 # Pass adapter stop sequences even without tools
                 adapter_stops = self.adapter.get_stop_sequences()
@@ -357,11 +360,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 tool_call_details = []
 
             if assistant_response:
-                self.history_manager.add_message("assistant", assistant_response)
+                persistence.add_history_message(self.history_manager, "assistant", assistant_response)
 
             # Write debug turn log if enabled
             if self.debug:
-                self._write_debug_turn_log(context_messages, prompt, assistant_response, tool_call_details)
+                persistence.write_debug_turn(
+                    self._write_debug_turn_log, context_messages, prompt, assistant_response, tool_call_details,
+                )
 
             return assistant_response
         
@@ -698,6 +703,12 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             names = [n for n in mcp.cached_names() if n not in local] if mcp is not None else []
             tools.append(tool_search_tool(names))
         return tools
+
+    def _persistence(self):
+        """The current turn's session persistence sink (TASK-3002)."""
+        from ..sessions.persistence import persistence_for_session
+
+        return persistence_for_session((getattr(self, "_session_id_override", None) or "").strip() or None)
 
     def _write_debug_turn_log(
         self,

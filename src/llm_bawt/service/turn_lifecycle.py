@@ -274,7 +274,7 @@ class TurnLifecycleMixin:
             }
             if request_extensions:
                 request_payload.update(request_extensions)
-            return self._turn_log_store.save_turn(
+            return self._turn_log_store.save_turn(**self._turn_persistence(turn_id).turn_log_fields(dict(
                 turn_id=turn_id,
                 request_id=request_id,
                 path=path,
@@ -297,13 +297,19 @@ class TurnLifecycleMixin:
                 admission_claim=admission_claim,
                 connection=connection,
                 **({"terminal_protocol": True} if terminal_protocol else {}),
-            )
+            )))
         except Exception as e:
             from .turn_admission import AdmissionFenceLost, AdmissionUnavailable, TargetBusy
             if isinstance(e, (TargetBusy, AdmissionFenceLost, AdmissionUnavailable)):
                 raise
             log.warning("Turn admission failed for %s: %s", turn_id, e)
             raise AdmissionUnavailable(f"turn admission failed: {e}") from e
+
+    def _turn_persistence(self, turn_id: str):
+        """The session persistence sink for one turn (TASK-3002)."""
+        from ..sessions.persistence import persistence_for_session
+
+        return persistence_for_session(None)
 
     def _update_turn_log(
         self,
@@ -330,7 +336,7 @@ class TurnLifecycleMixin:
                 request_payload = {
                     "messages": [_message_to_dict(msg) for msg in prepared_messages],
                 }
-            self._turn_log_store.update_turn(
+            self._turn_log_store.update_turn(**self._turn_persistence(turn_id).turn_log_fields(dict(
                 turn_id=turn_id,
                 status=status,
                 latency_ms=latency_ms,
@@ -345,7 +351,7 @@ class TurnLifecycleMixin:
                 token_usage=token_usage,
                 end_reason=end_reason,
                 abort_cause=abort_cause,
-            )
+            )))
             if (status in {"ok", "completed", "error", "timeout", "cancelled", "aborted"} or end_reason is not None):
                 dispatcher = getattr(self, "_inter_bot_dispatcher", None)
                 if dispatcher is not None:
@@ -503,7 +509,8 @@ class TurnLifecycleMixin:
             log.llm_response(response_text, elapsed_ms=elapsed_ms)
 
         if self.config.DEBUG_TURN_LOG or os.environ.get("LLM_BAWT_DEBUG_TURN_LOG"):
-            _write_debug_turn_log(
+            self._turn_persistence(turn_id).write_debug_turn(
+                _write_debug_turn_log,
                 prepared_messages=prepared_messages,
                 user_prompt=user_prompt,
                 response=response_text,
