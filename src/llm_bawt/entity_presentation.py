@@ -25,13 +25,19 @@ _DEFAULT_COLORS = (
     "indigo",
 )
 
+# Default user bubble color: white text reads clearly on it.
+DEFAULT_USER_COLOR = "#012f7b"
+
 
 def stable_entity_color(entity_type: str, entity_id: str) -> str:
     """The one color for an entity with none set (TASK-2732).
 
     Message author envelopes and the bots list both use it, so a live reply
-    paints the same color its persisted message will carry.
+    paints the same color its persisted message will carry. People with no
+    color set all get one readable dark blue (TASK-3018); bots stay hashed.
     """
+    if str(entity_type).lower() == "user":
+        return DEFAULT_USER_COLOR
     digest = hashlib.sha256(f"{entity_type}:{entity_id}".encode()).digest()
     return _DEFAULT_COLORS[digest[0] % len(_DEFAULT_COLORS)]
 

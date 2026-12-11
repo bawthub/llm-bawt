@@ -178,3 +178,11 @@ def test_bots_list_sends_display_color(monkeypatch) -> None:
     listed = models.list_bots().data[0]
     assert listed.color is None
     assert listed.display_color == stable_entity_color("bot", "sample")
+
+
+def test_colorless_user_gets_default_blue() -> None:
+    """TASK-3018: users with no color get the readable blue, not a hashed hue."""
+    from llm_bawt.entity_presentation import DEFAULT_USER_COLOR, stable_entity_color
+
+    assert stable_entity_color("user", "sample") == DEFAULT_USER_COLOR
+    assert stable_entity_color("user", "other") == DEFAULT_USER_COLOR
