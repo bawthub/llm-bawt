@@ -354,7 +354,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         )
         from ..sessions.persistence import bind_turn_for_session
         # TASK-3002: bind the turn's session sink before its first write.
-        await run_in_thread(bind_turn_for_session, turn_log_id, getattr(request, "session_id", None))
+        await run_in_thread(
+            bind_turn_for_session, turn_log_id, getattr(request, "session_id", None), bot_id, user_id,
+        )
         try:
             admission_lease, abandoned = await finish_in_thread(
                 self._persist_turn_log,

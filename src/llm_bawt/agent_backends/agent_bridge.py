@@ -492,6 +492,7 @@ class AgentBridgeBackend(AgentBackend):
                                 or None
                             ),
                             secondary_route=config.get("secondary_route") or None,
+                            private_session=_private_session(config.get("thread_session_id")),
                         )
                         if execution is not None and execution.dispatched():
                             # Stop won while send_command was in flight. Publish
@@ -1094,3 +1095,12 @@ class AgentBridgeBackend(AgentBackend):
         """Check if bridge subscriber is connected."""
         subscriber = get_agent_subscriber()
         return subscriber is not None and subscriber.connected
+
+
+def _private_session(session_id) -> str | None:
+    """The session id when it is private, so the bridge runs the harness in a
+    per-session temporary home (TASK-3002)."""
+    from ..sessions.persistence import is_private_session
+
+    sid = str(session_id or "").strip() or None
+    return sid if sid and is_private_session(sid) else None

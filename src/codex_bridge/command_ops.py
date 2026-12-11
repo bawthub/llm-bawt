@@ -350,6 +350,14 @@ class CodexCommandMixin(CodexAppServerMixin):
                                 session_key=session_key,
                                 backend=self._backend_name,
                             )
+                        # TASK-3002: a private session's codex writes only into
+                        # its per-session temporary CODEX_HOME; any turn for this
+                        # bot ends the bot's other private homes.
+                        from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env
+                        private_env = codex_env(
+                            bot_slug, (fields.get(PRIVATE_FIELD) or "").strip() or None)
+                        if private_env:
+                            codex_environment = {**(codex_environment or os.environ), **private_env}
                         codex = (
                             self._transport.codex_for_environment(codex_environment)
                             if codex_environment is not None

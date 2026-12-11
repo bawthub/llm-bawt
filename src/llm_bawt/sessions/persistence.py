@@ -14,13 +14,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-import json
 import threading
 import time
 from typing import Any, Callable
 
-#: How long a private session's messages live in Redis after its last write.
-PRIVATE_HISTORY_TTL_SECONDS = 24 * 60 * 60
+#: A private session's messages are dropped after this long without a turn,
+#: even if nothing ended it explicitly.
+PRIVATE_IDLE_SECONDS = 6 * 60 * 60
 
 #: Turn-log fields that carry conversation content. A private turn keeps the
 #: row (it is the admission fence) but none of these.
@@ -92,48 +92,91 @@ class DurableSink(SessionPersistence):
 DURABLE = DurableSink()
 
 
-def _redis_client():
-    import redis
+class PrivateHistoryStore:
+    """Private sessions' messages, in this app process's memory only.
 
-    from ..utils.config import Config
+    Keyed by session. A session's messages are dropped when it ends: the user
+    moves the same bot to another session, deletes it, it sits idle past
+    ``PRIVATE_IDLE_SECONDS``, or the app restarts. Nothing touches disk.
+    """
 
-    url = getattr(Config(), "REDIS_URL", None)
-    if not url:
-        raise RuntimeError("private sessions need Redis")
-    return redis.Redis.from_url(url, decode_responses=True,
-                                socket_timeout=2.0, socket_connect_timeout=2.0)
+    def __init__(self, idle_seconds: float = PRIVATE_IDLE_SECONDS, clock: Callable[[], float] = time.monotonic):
+        self._idle = idle_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        # session_id -> (owner, last_touch, messages)
+        self._sessions: dict[str, tuple[tuple[str, str] | None, float, list[Any]]] = {}
+
+    def _sweep(self, now: float) -> None:
+        for sid in [sid for sid, (_, touched, _) in self._sessions.items() if now - touched > self._idle]:
+            del self._sessions[sid]
+
+    def append(self, session_id: str, message: Any) -> None:
+        with self._lock:
+            now = self._clock()
+            self._sweep(now)
+            owner, _, messages = self._sessions.get(session_id, (None, now, []))
+            messages.append(message)
+            self._sessions[session_id] = (owner, now, messages)
+
+    def messages(self, session_id: str) -> list[Any]:
+        with self._lock:
+            self._sweep(self._clock())
+            entry = self._sessions.get(session_id)
+            return list(entry[2]) if entry else []
+
+    def enter(self, session_id: str | None, bot_id: str | None, user_id: str | None) -> None:
+        """A turn for (bot, user) runs in ``session_id``: end that owner's
+        other private sessions (the user has left them)."""
+        if not bot_id:
+            return
+        owner = (bot_id, user_id or "")
+        with self._lock:
+            now = self._clock()
+            self._sweep(now)
+            for sid in [sid for sid, (o, _, _) in self._sessions.items() if o == owner and sid != session_id]:
+                del self._sessions[sid]
+
+    def claim(self, session_id: str, bot_id: str | None, user_id: str | None) -> None:
+        with self._lock:
+            _, _, messages = self._sessions.get(session_id, (None, 0.0, []))
+            self._sessions[session_id] = ((bot_id, user_id or "") if bot_id else None, self._clock(), messages)
+
+    def end(self, session_id: str | None) -> None:
+        if session_id:
+            with self._lock:
+                self._sessions.pop(session_id, None)
+
+    def __contains__(self, session_id: str) -> bool:
+        with self._lock:
+            return session_id in self._sessions
+
+
+PRIVATE_HISTORY = PrivateHistoryStore()
+
+
+def end_private_session(session_id: str | None) -> None:
+    """Drop a private session's messages for good."""
+    PRIVATE_HISTORY.end(session_id)
 
 
 class EphemeralSink(SessionPersistence):
-    """A private session: messages live in Redis for a day, nothing else is kept.
+    """A private session: messages live only in app memory, nothing else is kept.
 
-    History rows go to ``private:{session}:history`` (refreshed TTL on every
-    write); side records and the debug file are skipped; the turn-log row is
-    kept as the admission fence with its content stripped.
+    History rows go to ``PRIVATE_HISTORY`` until the session ends; side
+    records and the debug file are skipped; the turn-log row is kept as the
+    admission fence with its content stripped.
     """
 
     private = True
 
-    def __init__(self, session_id: str, redis_factory: Callable[[], Any] = _redis_client):
+    def __init__(self, session_id: str, store: PrivateHistoryStore | None = None):
         self.session_id = session_id
-        self._redis_factory = redis_factory
-        self._client: Any = None
-
-    @property
-    def key(self) -> str:
-        return f"private:{self.session_id}:history"
-
-    def _redis(self):
-        if self._client is None:
-            self._client = self._redis_factory()
-        return self._client
+        self._store = store if store is not None else PRIVATE_HISTORY
 
     def _append(self, message: Any) -> None:
-        client = self._redis()
-        data = message.to_dict()
-        data["session_id"] = self.session_id
-        client.rpush(self.key, json.dumps(data))
-        client.expire(self.key, PRIVATE_HISTORY_TTL_SECONDS)
+        message.session_id = self.session_id
+        self._store.append(self.session_id, message)
 
     def add_history_message(self, history_manager, role, content, message_id=None,
                             attachments=None, reasoning=None, session_id=None, author=None, **_):
@@ -165,8 +208,7 @@ class EphemeralSink(SessionPersistence):
     def load_history(self, history_manager, session_id):
         from ..models.message import Message
 
-        rows = self._redis().lrange(self.key, 0, -1)
-        history_manager.messages = [Message.from_dict(json.loads(row)) for row in rows]
+        history_manager.messages = self._store.messages(self.session_id)
 
     def turn_log_fields(self, fields):
         fields = dict(fields)
@@ -237,9 +279,16 @@ def persistence_for_session(session_id: str | None = None) -> SessionPersistence
     return DURABLE
 
 
-def bind_turn_for_session(turn_id: str | None, session_id: str | None) -> SessionPersistence:
-    """Resolve the turn's session sink and bind it for turn-keyed writers."""
+def bind_turn_for_session(turn_id: str | None, session_id: str | None,
+                          bot_id: str | None = None, user_id: str | None = None) -> SessionPersistence:
+    """Resolve the turn's session sink and bind it for turn-keyed writers.
+
+    A turn in any session ends the same bot/user's other private sessions:
+    the user has left them."""
+    PRIVATE_HISTORY.enter(session_id, bot_id, user_id)
     sink = persistence_for_session(session_id)
+    if sink.private and session_id:
+        PRIVATE_HISTORY.claim(session_id, bot_id, user_id)
     bind_turn(turn_id, sink)
     return sink
 

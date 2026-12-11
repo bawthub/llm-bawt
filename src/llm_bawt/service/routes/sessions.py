@@ -635,6 +635,8 @@ async def delete_session(
     row = await _owned_session_or_404(
         session_id, effective_bot, user_id, allow_deleted=True
     )
+    from ...sessions.persistence import end_private_session
+    end_private_session(session_id)
     if row.get("status") != "deleted":
         ok = await get_storage().set_session_status(
             session_id, "deleted", bot_id=effective_bot

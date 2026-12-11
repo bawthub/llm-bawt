@@ -418,6 +418,11 @@ class ClaudeSendMixin(
                         native_route=native_route,
                         prompt_cache_ttl=req.prompt_cache_ttl,
                     )
+                    # TASK-3002: a private session's harness writes only into
+                    # its per-session temporary home; any turn for this bot
+                    # ends the bot's other private homes.
+                    from agent_bridge.private_home import claude_env
+                    sdk_env.update(claude_env(bot_slug, req.private_session))
                     if mcp_tool_timeout_ms:
                         # TASK-618: DB-backed app policy, delivered per turn so
                         # runtime-setting edits require no bridge recreation.

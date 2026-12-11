@@ -77,6 +77,9 @@ class WorkingMemoryService:
 
     def link_associated(self, context: TaskTurnContext, task_id: str) -> dict[str, Any]:
         """Best-effort *after* a signed, successful BawtHub association."""
+        return _through_session_sink(context, lambda: self._link_associated(context, task_id))
+
+    def _link_associated(self, context: TaskTurnContext, task_id: str) -> dict[str, Any]:
         gate = self._bot_gate(context)
         self.policy.require_tools(context.bot_id)  # private/off before task or namespace reads
         info = self.catalog.get(task_id)
@@ -95,6 +98,9 @@ class WorkingMemoryService:
         )
 
     def bot_create(self, context: TaskTurnContext, fields: Mapping[str, Any], idempotency_key: Any) -> dict[str, Any]:
+        return _through_session_sink(context, lambda: self._bot_create(context, fields, idempotency_key))
+
+    def _bot_create(self, context: TaskTurnContext, fields: Mapping[str, Any], idempotency_key: Any) -> dict[str, Any]:
         gate = self._bot_gate(context)
         payload = normalize_create(fields)
         if payload["kind"] != "initiative_link":
@@ -116,6 +122,11 @@ class WorkingMemoryService:
 
     def bot_update(self, context: TaskTurnContext, item_id: Any, expected_revision: Any,
                    changes: Mapping[str, Any]) -> dict[str, Any]:
+        return _through_session_sink(
+            context, lambda: self._bot_update(context, item_id, expected_revision, changes))
+
+    def _bot_update(self, context: TaskTurnContext, item_id: Any, expected_revision: Any,
+                    changes: Mapping[str, Any]) -> dict[str, Any]:
         gate = self._bot_gate(context)
         return self.store.update(
             context.bot_id, context.user_id, item_id, expected_revision=expected_revision,
@@ -154,3 +165,19 @@ class WorkingMemoryService:
 
 
 __all__ = ["WorkingMemoryService"]
+
+
+#: What a bot's working-memory write returns in a private session (TASK-3002).
+NOT_SAVED_PRIVATE = {"state": "not_saved", "message": "not saved: private session"}
+
+
+def _through_session_sink(context: TaskTurnContext, write) -> dict[str, Any]:
+    """Run a bot's working-memory write through its turn's session sink: a
+    private session keeps nothing, so the write is a no-op."""
+    from ..sessions.persistence import persistence_for_session
+
+    session_id = None if getattr(context, "identity_only", False) else context.session_id
+    sink = persistence_for_session(session_id)
+    if sink.private:
+        return dict(NOT_SAVED_PRIVATE)
+    return sink.record(write)

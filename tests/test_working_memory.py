@@ -198,3 +198,25 @@ def test_fleet_reader_refused_only_for_other_bots_on_private_targets(monkeypatch
     for owner in (P(kind="key", name="bawthub"), P(kind="service", name="s"), P(kind="user", name="u"), None):
         assert not refused("secret", owner)
     assert refused("public", P(kind="bot", name="other"))  # signed bots read only their own
+
+
+def test_private_session_working_memory_writes_are_not_saved(monkeypatch):
+    """TASK-3002: in a private turn, create/update go through the session sink
+    and keep nothing."""
+    from unittest.mock import MagicMock
+
+    from llm_bawt.sessions import persistence
+    from llm_bawt.task_turn_context import TaskTurnContext
+    from llm_bawt.working_memory.service import NOT_SAVED_PRIVATE, WorkingMemoryService
+
+    monkeypatch.setattr(persistence, "_lookup_private", lambda sid: sid == "priv-s")
+    persistence._private_cache.clear()
+    service = WorkingMemoryService.__new__(WorkingMemoryService)
+    service.store, service.policy, service.catalog = MagicMock(), MagicMock(), MagicMock()
+    ctx = TaskTurnContext(session_id="priv-s", turn_id="t", trigger_message_id="m",
+                          bot_id="b", user_id="u", issued_at=0)
+    assert service.bot_create(ctx, {"objective": "secret"}, "k") == NOT_SAVED_PRIVATE
+    assert service.bot_update(ctx, "i", 1, {"checkpoint": "secret"}) == NOT_SAVED_PRIVATE
+    assert service.link_associated(ctx, "task") == NOT_SAVED_PRIVATE
+    service.store.create.assert_not_called()
+    service.store.update.assert_not_called()

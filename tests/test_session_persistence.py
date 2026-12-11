@@ -76,20 +76,6 @@ def test_turn_sink_binding_routes_turn_keyed_writers_until_released():
     assert persistence_for_turn("t-1") is DURABLE
 
 
-class FakeRedis:
-    def __init__(self):
-        self.lists, self.ttl = {}, {}
-
-    def rpush(self, key, value):
-        self.lists.setdefault(key, []).append(value)
-
-    def expire(self, key, seconds):
-        self.ttl[key] = seconds
-
-    def lrange(self, key, start, end):
-        return list(self.lists.get(key, []))
-
-
 def test_private_session_resolves_ephemeral_sink_and_binds_turn():
     sink = sp.bind_turn_for_session("turn-p", "priv-1")
     assert isinstance(sink, sp.EphemeralSink) and sink.private
@@ -98,23 +84,54 @@ def test_private_session_resolves_ephemeral_sink_and_binds_turn():
     assert sp.persistence_for_turn("turn-d") is DURABLE
 
 
-def test_ephemeral_sink_round_trips_history_through_redis_only():
-    redis = FakeRedis()
-    sink = sp.EphemeralSink("priv-1", redis_factory=lambda: redis)
+def test_ephemeral_sink_round_trips_history_in_memory_only():
+    store = sp.PrivateHistoryStore()
+    sink = sp.EphemeralSink("priv-1", store=store)
     history = MagicMock()
     history.messages = []
     sink.add_history_message(history, "user", "secret", message_id="m1", session_id="priv-1")
     sink.add_memory_message(MagicMock(), "user", "steer", "priv-1", None, "m2")
     history.add_message.assert_not_called()
-    assert redis.ttl["private:priv-1:history"] == sp.PRIVATE_HISTORY_TTL_SECONDS
     loaded = MagicMock()
     sink.load_history(loaded, "priv-1")
     assert [(m.role, m.content, m.db_id) for m in loaded.messages] == [
         ("user", "secret", "m1"), ("user", "steer", "m2")]
 
 
+def test_private_history_is_dropped_when_the_session_ends():
+    now = [0.0]
+    store = sp.PrivateHistoryStore(idle_seconds=100, clock=lambda: now[0])
+    msg = MagicMock()
+    # Leaving: a turn by the same bot/user in another session ends it.
+    store.claim("priv-a", "bot", "u")
+    store.append("priv-a", msg)
+    store.enter("priv-a", "bot", "other-user")
+    store.enter("priv-a", "other-bot", "u")
+    assert store.messages("priv-a") == [msg]
+    store.enter("s-normal", "bot", "u")
+    assert store.messages("priv-a") == [] and "priv-a" not in store
+    # Explicit end (delete).
+    store.append("priv-b", msg)
+    sp.PrivateHistoryStore.end(store, "priv-b")
+    assert "priv-b" not in store
+    # Idle expiry.
+    store.append("priv-c", msg)
+    now[0] = 101
+    assert store.messages("priv-c") == []
+
+
+def test_bind_turn_for_session_ends_the_owners_other_private_sessions(monkeypatch):
+    store = sp.PrivateHistoryStore()
+    monkeypatch.setattr(sp, "PRIVATE_HISTORY", store)
+    sp.bind_turn_for_session("t1", "priv-x", "bot", "u")
+    store.append("priv-x", MagicMock())
+    sp.bind_turn_for_session("t2", "s-normal", "bot", "u")
+    assert "priv-x" not in store
+    sp.release_turn("t1")
+
+
 def test_ephemeral_sink_strips_turn_log_content_and_skips_records():
-    sink = sp.EphemeralSink("priv-1", redis_factory=FakeRedis)
+    sink = sp.EphemeralSink("priv-1", store=sp.PrivateHistoryStore())
     fields = sink.turn_log_fields({
         "turn_id": "t", "user_prompt": "secret", "response_text": "reply", "error_text": "boom",
         "request_payload": {"messages": [{"content": "secret"}]},

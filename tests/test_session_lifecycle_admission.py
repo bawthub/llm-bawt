@@ -12,7 +12,8 @@ def engine():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
     with engine.begin() as conn:
         conn.exec_driver_sql("CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, last_session_id TEXT)")
-        conn.exec_driver_sql("CREATE TABLE sessions (id TEXT PRIMARY KEY, bot_id TEXT, status TEXT)")
+        conn.exec_driver_sql("CREATE TABLE sessions (id TEXT PRIMARY KEY, bot_id TEXT, status TEXT, "
+                             "is_private BOOLEAN DEFAULT FALSE)")
         conn.exec_driver_sql("""CREATE TABLE turn_logs (
             id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT, created_at INTEGER,
             status TEXT, ended_at INTEGER)
@@ -21,6 +22,9 @@ def engine():
         conn.exec_driver_sql("""INSERT INTO sessions (id,bot_id,status) VALUES
             ('first','fixture','active'),('second','fixture','archived'),
             ('foreign','other','active')
+        """)
+        conn.exec_driver_sql("""INSERT INTO sessions (id,bot_id,status,is_private) VALUES
+            ('private','fixture','archived',TRUE)
         """)
         conn.exec_driver_sql("""INSERT INTO turn_logs (id,bot_id,user_id,created_at,status) VALUES
             ('old','fixture','operator',1,'streaming'),
@@ -77,3 +81,17 @@ def test_terminal_turn_cannot_accept_a_delayed_binding(engine):
     with pytest.raises(AdmissionFenceLost):
         accept_session_binding(engine, turn_id="new", bot_id="fixture", user_id="operator", session_id="second")
     assert pointer(engine) is None
+
+
+def test_private_session_never_records_resumption_or_moves_pointer(engine, monkeypatch):
+    from llm_bawt.service.session_lifecycle import admission
+
+    monkeypatch.setattr(admission, "is_private_session", lambda sid: sid == "private")
+    accept_session_binding(engine, turn_id="new", bot_id="fixture", user_id="operator", session_id="first")
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO turn_logs (id,bot_id,user_id,created_at,status) "
+                          "VALUES ('priv','fixture','operator',9,'streaming')"))
+    receipt = accept_session_binding(engine, turn_id="priv", bot_id="fixture", user_id="operator",
+                                     session_id="private", record_resumption=True)
+    assert receipt is None
+    assert pointer(engine) == "first"

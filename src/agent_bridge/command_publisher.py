@@ -80,6 +80,7 @@ class CommandPublisherMixin:
         access_path: str | None = None,
         access_path_provider: str | None = None,
         secondary_route: Mapping | None = None,
+        private_session: str | None = None,
         skill_selection: Mapping | None = None,
         injected_skills: Sequence[str] | None = None,
         room_freeze: str | None = None,
@@ -191,6 +192,11 @@ class CommandPublisherMixin:
                 fields["thread_resume_id"] = thread_resume_id
             if explicit_thread:
                 fields["explicit_thread"] = "1"
+        if private_session:
+            # TASK-3002: the harness runs in a per-session temporary home.
+            from .private_home import FIELD as PRIVATE_FIELD
+
+            fields[PRIVATE_FIELD] = private_session
         if task_turn_capability:
             fields["task_turn_capability"] = task_turn_capability
             if remote_mcp:  # TASK-2610: granted server slugs only

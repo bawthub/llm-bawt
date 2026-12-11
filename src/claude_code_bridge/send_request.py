@@ -127,6 +127,8 @@ class SendRequest:
     # Explicit app-pinned capability; absent/legacy commands never attach a drain.
     inbox_next: bool = False
     user_id: str | None = None
+    # TASK-3002: the private session id; the harness runs in a temporary home.
+    private_session: str | None = None
     # Listener-captured original transport entry; never parsed from command data.
     command_ack_context: CommandAckContext | None = None
 
@@ -338,4 +340,5 @@ class SendRequest:
             secondary_route=_parse_secondary_route(fields.get("secondary_route")),
             inbox_next=fields.get("inbox_next") == "1",
             user_id=str(fields.get("user_id") or "").strip() or None,
+            private_session=str(fields.get("private_session") or "").strip() or None,
         )

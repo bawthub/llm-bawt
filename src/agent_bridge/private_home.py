@@ -1,0 +1,123 @@
+"""Private-session harness homes (TASK-3002).
+
+A private session's agent turns run with the harness's config home
+(``CLAUDE_CONFIG_DIR`` / ``CODEX_HOME``) pointed at a per-session temporary
+directory, so the SDK transcript, rollout and history files it writes never
+land in the bot's normal home. The directory links in only what the harness
+needs to start (credentials, settings, skills); everything the harness writes
+stays inside it and is deleted when the session ends.
+
+A session ends when the same bot gets a turn in another session (the user has
+left it), when it sits idle past ``IDLE_SECONDS``, or when the bridge starts
+(``reset_all``). The app sends the private session id in the command field
+``FIELD``; the bridge never decides privacy itself.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import shutil
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Iterable
+
+logger = logging.getLogger(__name__)
+
+#: Command field carrying the private session id (absent on ordinary turns).
+FIELD = "private_session"
+
+IDLE_SECONDS = 6 * 60 * 60
+
+ROOT = Path(os.getenv("LLM_BAWT_PRIVATE_HOME_ROOT") or Path(tempfile.gettempdir()) / "llm-bawt-private")
+
+#: What each harness home links in from the normal home: start-up state only,
+#: never transcripts, rollouts or history.
+CLAUDE_LINKS = (".credentials.json", "settings.json", "CLAUDE.md", "skills", "hooks", "agents",
+                "commands", "plugins", "output-styles")
+CODEX_LINKS = ("auth.json", "config.toml", "AGENTS.md", "skills", "plugins", "prompts")
+
+_lock = threading.Lock()
+
+
+def _dir_for(kind: str, bot: str, session_id: str) -> Path:
+    digest = hashlib.sha256(f"{bot}\0{session_id}".encode()).hexdigest()[:32]
+    return ROOT / kind / bot / digest
+
+
+def _remove(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _sweep(kind: str, bot: str, keep: Path | None, now: float) -> None:
+    bot_dir = ROOT / kind / bot
+    if bot_dir.is_dir():
+        for entry in bot_dir.iterdir():
+            if entry != keep:
+                # The bot has moved to another session: its other private homes end.
+                _remove(entry)
+    kind_dir = ROOT / kind
+    if kind_dir.is_dir():
+        for other in kind_dir.iterdir():
+            for entry in (other.iterdir() if other.is_dir() else ()):
+                try:
+                    if now - entry.stat().st_mtime > IDLE_SECONDS:
+                        _remove(entry)
+                except OSError:
+                    pass
+
+
+def _link(home: Path, source_home: Path, names: Iterable[str]) -> None:
+    for name in names:
+        source, target = source_home / name, home / name
+        if source.exists() and not target.exists() and not target.is_symlink():
+            target.symlink_to(source)
+
+
+def enter(kind: str, bot: str, session_id: str | None, *, source_home: Path,
+          links: Iterable[str], copies: Iterable[tuple[Path, str]] = ()) -> Path | None:
+    """The private home for this turn, or None for an ordinary turn.
+
+    Every turn for ``bot`` (private or not) ends the bot's other private homes.
+    ``copies`` are (source file, name) pairs copied in, for state the harness
+    rewrites in place.
+    """
+    bot = bot or "_"
+    with _lock:
+        now = time.time()
+        home = _dir_for(kind, bot, session_id) if session_id else None
+        _sweep(kind, bot, home, now)
+        if home is None:
+            return None
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(home, 0o700)
+        _link(home, source_home, links)
+        for source, name in copies:
+            target = home / name
+            if source.is_file() and not target.exists():
+                shutil.copyfile(source, target)
+        os.utime(home, (now, now))
+        return home
+
+
+def reset_all(kind: str) -> None:
+    """Bridge start: no private session survives a restart."""
+    with _lock:
+        _remove(ROOT / kind)
+
+
+def claude_env(bot: str, session_id: str | None) -> dict[str, str]:
+    """Env overrides for a Claude SDK turn (empty for an ordinary turn)."""
+    base = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    home = enter("claude", bot, session_id, source_home=base, links=CLAUDE_LINKS,
+                 copies=((Path.home() / ".claude.json", ".claude.json"),))
+    return {"CLAUDE_CONFIG_DIR": str(home)} if home else {}
+
+
+def codex_env(bot: str, session_id: str | None) -> dict[str, str]:
+    """Env overrides for a Codex turn (empty for an ordinary turn)."""
+    base = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
+    home = enter("codex", bot, session_id, source_home=base, links=CODEX_LINKS)
+    return {"CODEX_HOME": str(home)} if home else {}

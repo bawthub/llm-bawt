@@ -10,6 +10,7 @@ from __future__ import annotations
 from sqlalchemy import text
 
 from ...bot_session_state import BotSessionState
+from ...sessions.persistence import is_private_session
 from ..turn_admission import AdmissionFenceLost, lock_target
 
 
@@ -62,6 +63,10 @@ def accept_session_binding(
             # to a session that is neither active nor current runs there without
             # becoming the bot's current session, so the next ordinary prompt in
             # the main conversation is not a "resumption" of it.
+            return None
+        if is_private_session(session_id):
+            # TASK-3002: a private session leaves no trace on the bot: no
+            # resumption record, and the bot-wide last-session pointer stays.
             return None
         receipt = None
         if record_resumption:

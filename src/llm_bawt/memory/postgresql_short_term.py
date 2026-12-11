@@ -529,16 +529,16 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         meta = json.dumps(session_metadata) if session_metadata else None
         # SQLite is used only by hermetic tests, not as a production backend.
         meta_expr = "CAST(:meta AS JSONB)" if conn.dialect.name == "postgresql" else ":meta"
+        # Only a private session names the column; the default is FALSE.
+        private_col, private_val = (", is_private", ", TRUE") if is_private else ("", "")
         conn.execute(text(f"""
             INSERT INTO sessions
                 (id, bot_id, user_id, started_at, ended_at,
-                 archived_at, status, session_metadata, is_private)
+                 archived_at, status, session_metadata{private_col})
             VALUES (:id, :bot_id, :user_id, CURRENT_TIMESTAMP,
-                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'archived', {meta_expr},
-                    :is_private)
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'archived', {meta_expr}{private_val})
             ON CONFLICT (id) DO NOTHING
-        """), {"id": new_id, "bot_id": bot_id, "user_id": user_id, "meta": meta,
-               "is_private": bool(is_private)})
+        """), {"id": new_id, "bot_id": bot_id, "user_id": user_id, "meta": meta})
         row = conn.execute(text(
             "SELECT bot_id, user_id, status FROM sessions WHERE id=:id"
         ), {"id": new_id}).mappings().one()

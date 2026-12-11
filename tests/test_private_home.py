@@ -1,0 +1,105 @@
+"""TASK-3002: private agent turns run in a per-session temporary harness home."""
+
+from pathlib import Path
+
+import pytest
+
+from agent_bridge import private_home as ph
+
+
+@pytest.fixture
+def homes(tmp_path, monkeypatch):
+    root = tmp_path / "private"
+    base = tmp_path / "claude"
+    base.mkdir()
+    (base / ".credentials.json").write_text("{}")
+    (base / "settings.json").write_text("{}")
+    (base / "projects").mkdir()
+    codex = tmp_path / "codex"
+    codex.mkdir()
+    (codex / "auth.json").write_text("{}")
+    (codex / "sessions").mkdir()
+    monkeypatch.setattr(ph, "ROOT", root)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(base))
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return root
+
+
+def test_ordinary_turn_gets_no_private_home(homes):
+    assert ph.claude_env("bot", None) == {}
+    assert ph.codex_env("bot", None) == {}
+
+
+def test_private_claude_turn_runs_in_a_temp_home_without_transcripts(homes):
+    env = ph.claude_env("bot", "priv-1")
+    home = Path(env["CLAUDE_CONFIG_DIR"])
+    assert home.is_dir() and homes in home.parents
+    assert (home / ".credentials.json").is_symlink() and (home / "settings.json").is_symlink()
+    assert not (home / "projects").exists()
+    assert ph.claude_env("bot", "priv-1") == env  # same session keeps its home
+
+
+def test_private_codex_turn_runs_in_a_temp_codex_home(homes):
+    home = Path(ph.codex_env("bot", "priv-1")["CODEX_HOME"])
+    assert (home / "auth.json").is_symlink() and not (home / "sessions").exists()
+
+
+def test_private_home_is_deleted_when_the_session_ends(homes):
+    home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
+    (home / "projects").mkdir()
+    (home / "projects" / "t.jsonl").write_text("secret")
+    other = Path(ph.claude_env("other-bot", "priv-2")["CLAUDE_CONFIG_DIR"])
+    # The same bot's next turn elsewhere (ordinary or another session) ends it.
+    ph.claude_env("bot", None)
+    assert not home.exists() and other.exists()
+    # A bridge restart ends every private session of that harness.
+    codex = Path(ph.codex_env("bot", "priv-3")["CODEX_HOME"])
+    ph.reset_all("claude")
+    assert not other.exists() and codex.exists()
+
+
+def test_idle_private_home_is_swept(homes, monkeypatch):
+    home = Path(ph.claude_env("bot", "priv-1")["CLAUDE_CONFIG_DIR"])
+    import os
+    os.utime(home, (0, 0))
+    ph.claude_env("someone-else", None)
+    assert not home.exists()
+
+
+def test_private_session_field_round_trips_to_the_claude_send_request():
+    from claude_code_bridge.send_request import SendRequest
+
+    base = {"request_id": "r", "session_key": "bot:u", "bot_id": "bot", "message": "hi", "model": "m"}
+    assert SendRequest.from_fields(base).private_session is None
+    assert SendRequest.from_fields({**base, ph.FIELD: "priv-1"}).private_session == "priv-1"
+
+
+def test_publisher_forwards_private_session_and_app_flags_only_private(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from agent_bridge.subscriber import RedisSubscriber
+    from llm_bawt.agent_backends import agent_bridge as module
+    from llm_bawt.sessions import persistence
+
+    subscriber = RedisSubscriber("redis://localhost:6379/0")
+    captured: dict = {}
+
+    async def fake_xadd(_stream, fields, **_kwargs):
+        captured.update(fields)
+        return b"1"
+
+    subscriber._pub_redis = SimpleNamespace(xadd=fake_xadd)
+    asyncio.run(subscriber.send_command(
+        session_key="s", message="hi", request_id="r", private_session="priv-1"))
+    assert captured[ph.FIELD] == "priv-1"
+    captured.clear()
+    asyncio.run(subscriber.send_command(session_key="s", message="hi", request_id="r"))
+    assert ph.FIELD not in captured
+
+    monkeypatch.setattr(persistence, "_lookup_private", lambda sid: sid == "priv-1")
+    persistence._private_cache.clear()
+    assert module._private_session("priv-1") == "priv-1"
+    assert module._private_session("s-2") is None
+    assert module._private_session(None) is None

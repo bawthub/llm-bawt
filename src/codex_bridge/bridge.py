@@ -116,6 +116,9 @@ class CodexBridge(
     async def start(self) -> None:
         self._command_task = asyncio.create_task(self._command_listener())
         self._cleanup_task = asyncio.create_task(self._periodic_cache_cleanup())
+        # TASK-3002: no private session's harness home survives a restart.
+        from agent_bridge.private_home import reset_all
+        reset_all("codex")
         logger.info(
             "CodexBridge started (backend=%s, model=%s, cwd=%s)",
             self._backend_name, self._default_model, self._cwd,
