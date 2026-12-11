@@ -477,8 +477,7 @@ def test_create_only_checks_existing_slug_after_bot_lock(rig):
     {"bot_send_wait_seconds": 30},  # global-only
     {"include_summaries": True},  # request flag, not a bot runtime row
     {"history_scope": "unsupported"},
-    {"working_memory_enabled": True},  # protected/private bot
-])
+])  # working_memory_enabled on a private bot is allowed since TASK-2985
 def test_create_rejects_invalid_overrides_without_profile_or_tags(rig, overrides):
     slug = rig.new_slug()
     with pytest.raises(HTTPException) as refused:
