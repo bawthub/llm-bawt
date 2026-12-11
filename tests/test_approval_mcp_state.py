@@ -169,25 +169,38 @@ def test_seed_defaults_preserves_legacy_ops_rule_until_explicit_retirement():
 
 
 def test_seed_defaults_upgrades_unedited_superseded_force_push_rule():
-    """TASK-3021: the old force-push text upgrades; an edited pattern stays."""
+    """TASK-3021: only a seed-written, untouched old rule upgrades."""
     from llm_bawt.approval_defaults import _SUPERSEDED_DEFAULT_PATTERNS
 
     old = r"git\s+push\b.*(--force|-f)\b"
+    rule = {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
+            "action": "require_approval", "category": "git"}
     store = _store()
-    stale = store.create(
-        {"tool_name": "Bash", "matcher_type": "regex", "pattern": old,
-         "action": "require_approval", "category": "git"}, actor="seed")
-    edited = store.create(
-        {"tool_name": "Bash", "matcher_type": "regex", "pattern": old + "x",
-         "action": "require_approval", "category": "git"}, actor="operator")
+    stale = store.create(rule, actor="seed")
+    edited = store.create({**rule, "pattern": old + "x"}, actor="seed")
+    authored = store.create(rule, actor="operator")
+    toggled = store.create(rule, actor="seed")
+    store.update(toggled.id, {"enabled": False}, actor="operator")
     assert store.seed_defaults() == 3  # two stable denials plus the upgrade
     upgraded = store.get(stale.id)
     assert upgraded is not None
     assert upgraded.pattern == _SUPERSEDED_DEFAULT_PATTERNS[old]
     assert upgraded.updated_by == "seed"
-    kept = store.get(edited.id)
-    assert kept is not None and kept.pattern == old + "x"
+    for row, pattern in ((edited, old + "x"), (authored, old), (toggled, old)):
+        kept = store.get(row.id)
+        assert kept is not None and kept.pattern == pattern
     assert store.seed_defaults() == 0
+
+
+def test_policy_update_expect_loses_to_a_concurrent_edit():
+    store = _store()
+    row = store.create({"tool_name": "Bash", "matcher_type": "regex",
+                        "pattern": "a"}, actor="seed")
+    store.update(row.id, {"pattern": "b"}, actor="operator")
+    stale = {"pattern": "a", "version": row.version, "updated_by": "seed"}
+    assert store.update(row.id, {"pattern": "c"}, actor="seed", expect=stale) is None
+    current = store.get(row.id)
+    assert current is not None and current.pattern == "b"
 
 
 def test_seed_defaults_does_not_reintroduce_ops_rules_into_existing_policy_table():

@@ -349,8 +349,15 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             return row
 
     def update(
-        self, policy_id: str, data: dict[str, Any], actor: str | None = None
+        self,
+        policy_id: str,
+        data: dict[str, Any],
+        actor: str | None = None,
+        *,
+        expect: dict[str, Any] | None = None,
     ) -> ToolApprovalPolicy | None:
+        """Update one policy; with ``expect``, only while the locked row still
+        holds those column values (a compare-and-set for unattended writers)."""
         if self.engine is None:
             raise RuntimeError("Tool approval policies DB unavailable")
         clean = self._clean(data)
@@ -361,6 +368,8 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
                 .with_for_update()
             ).first()
             if row is None:
+                return None
+            if expect and any(getattr(row, k) != v for k, v in expect.items()):
                 return None
             self._revision(session, row, "baseline", row.updated_by)
             clean = validate_policy({**row.to_api(), **clean})
@@ -455,14 +464,23 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             payload = {key: value for key, value in default.items() if key != "id"}
             self._create_with_id(policy_id, payload, actor="seed")
             seeded += 1
-        # A legacy default still carrying a superseded starter pattern byte for
-        # byte was never edited, so it inherits the current default. Any edited
-        # pattern is an operator choice and stays as it is.
+        # A starter row the seed wrote and nobody has touched since (same
+        # superseded pattern, created and last updated by the seed) inherits the
+        # current default. Anything an operator created or edited, even just
+        # toggled, is their rule and stays as it is. The compare-and-set loses
+        # cleanly to an edit that lands between the read and the write.
         for row in self.list_all():
             replacement = _SUPERSEDED_DEFAULT_PATTERNS.get(row.pattern)
-            if replacement and row.tool_name == "Bash" and row.matcher_type == "regex":
-                self.update(row.id, {"pattern": replacement}, actor="seed")
-                seeded += 1
+            if (
+                replacement
+                and row.tool_name == "Bash"
+                and row.matcher_type == "regex"
+                and row.created_by == "seed"
+                and row.updated_by == "seed"
+            ):
+                expect = {"pattern": row.pattern, "version": row.version, "updated_by": "seed"}
+                if self.update(row.id, {"pattern": replacement}, actor="seed", expect=expect):
+                    seeded += 1
         return seeded
 
     def _revision(self, session, row, change, actor):

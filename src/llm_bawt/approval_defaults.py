@@ -96,7 +96,8 @@ _RM_OPTION = r"(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)"
 # 8192-character pattern limit, so this anchors at a word start instead and
 # would also prompt on a quoted `echo 'git push -f origin main'`.
 _GIT_WORD = r"[^\s;&|()<>]++"
-_GIT_END = r"(?=[ \t;&|\n)]|\Z)"
+# A closing quote also ends a word: the end of an ssh/sh -c payload.
+_GIT_END = r"""(?=[ \t;&|\n)]|['"](?![^\s;&|])|\Z)"""
 _GIT_PUSH_OPTION = (
     rf"(?:-o|--push-option|--repo|--receive-pack|--exec)[ \t]+{_GIT_WORD}"
     rf"|[0-9]*>>?(?:&[0-9-]+|[ \t]*{_GIT_WORD})|[0-9]*<[ \t]*{_GIT_WORD}|-{_GIT_WORD}"
@@ -105,17 +106,24 @@ _GIT_PUSH_OPTION = (
 # options backtracks exponentially when the command doesn't match.
 _GIT_PUSH_ARG = rf"(?>{_GIT_PUSH_OPTION}|{_GIT_WORD})"
 _GIT_PUSH_OPTIONS = rf"(?>(?:[ \t]+(?>{_GIT_PUSH_OPTION}))*)"
+# A refspec the regex can read for sure: one plain word, optionally wrapped in
+# quotes. Anything else (wildcards, variables, substitutions, split quoting like
+# ma'in') could still name main, so it counts as an unknown target.
+_GIT_PLAIN_REF = r"""(?:'[\w./+:@^~-]+'|"[\w./+:@^~-]+"|[\w./+:@^~-]+['"]?)"""
 _GIT_FORCE_PUSH = (
     rf"(?<![^\s;&|('\"{{])(?:/usr/bin/|/bin/)?git"
     rf"(?:[ \t]+(?:-[Cc][ \t]+{_GIT_WORD}|--[a-z-]+(?:={_GIT_WORD})?))*[ \t]+push"
     # some argument forces: --force, --force-with-lease, -f/-qf, or +refspec
     rf"(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+(?:--force(?:-with-lease(?:=[^\s;&|]*)?)?"
     rf"|-[a-zA-Z]*f[a-zA-Z]*|['\"]?\+[^\s;&|]+){_GIT_END})"
-    # and the target is main/master, or no refspec names the branch
+    # and the target is main/master, HEAD (the current branch), a refspec the
+    # regex can't read, or no refspec names the branch
     rf"(?:(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+['\"]?\+?(?:[^\s:;&|]*:)?"
-    rf"(?:refs/heads/)?(?:main|master)['\"]?{_GIT_END})"
+    rf"(?:refs/heads/)?(?:main|master|HEAD|@)['\"]?{_GIT_END})"
+    rf"|(?=(?:[ \t]+{_GIT_PUSH_ARG})*?[ \t]+(?!{_GIT_PUSH_OPTION})"
+    rf"(?!{_GIT_PLAIN_REF}{_GIT_END}){_GIT_WORD})"
     rf"|(?={_GIT_PUSH_OPTIONS}(?:[ \t]+(?!-){_GIT_WORD})?"
-    rf"{_GIT_PUSH_OPTIONS}[ \t]*(?:[;&|\n)'\"]|\Z)))"
+    rf"{_GIT_PUSH_OPTIONS}[ \t]*(?:[;&|\n)]|['\"](?![^\s;&|])|\Z)))"
 )
 
 

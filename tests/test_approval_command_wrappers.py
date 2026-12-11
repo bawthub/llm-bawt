@@ -85,6 +85,21 @@ def _force_push_rule() -> str:
     "git -C repo push -f",
     "cd x && git push -f origin main 2>&1 | tail -3",
     "ssh host 'git push -f origin main'",
+    "ssh host 'git push -f'",
+    # Codex review: targets a regex can't read might still be main.
+    "git push -f origin ma\"in\"",
+    "git push -f origin 'ma'in",
+    "git push -f origin \\main",
+    "git push -f origin {main,x}",
+    "git push -f origin \"main\"",
+    "git push -f origin \"refs/heads/*:refs/heads/*\"",
+    "git push -f origin +refs/heads/*",
+    "git push -f origin $BRANCH",
+    "git push -f origin $(git branch --show-current)",
+    "git push -f origin `git branch --show-current`",
+    "git push -f origin HEAD",
+    "git push -f origin @",
+    "git push --mirror -f origin",
 ])
 def test_force_push_to_shared_or_unknown_branch_prompts(command):
     """TASK-3021: main/master, or no explicit branch, still needs approval."""
@@ -106,6 +121,11 @@ def test_force_push_to_shared_or_unknown_branch_prompts(command):
     "git push origin main; rm -f x",
     "git push origin feature-f",
     "echo git-push -f origin main",
+    "git push -f origin \"nova/TASK-1\"",
+    "git push -f origin 'feature'",
+    "ssh h 'git push -f origin feature'",
+    "git push -f origin HEAD:nova/TASK-1",
+    "git push -f origin feature > /tmp/log",
 ])
 def test_force_push_of_a_named_task_branch_or_later_f_flag_does_not_prompt(command):
     assert re.search(_force_push_rule(), command) is None
