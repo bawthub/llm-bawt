@@ -542,8 +542,12 @@ class QuiesceDriver:
             self._write(conn, job["id"], {"quiesce_gate_id": gate_id, "quiesce_json": json.dumps(receipt)})
         statuses = list(self.gates.drain_status(conn, gate_id))
         escalations = _escalations(conn, gate_id)
+        from ..service.gate_steer_escalation import KIND_QUIESCE_ABORT
+
+        aborts = _escalations(conn, gate_id, KIND_QUIESCE_ABORT)
         job = self._observe(conn, job)
-        receipt["roster"] = [_status_row(s, escalations.get(s.member_id)) for s in statuses]
+        receipt["roster"] = [_status_row(s, escalations.get(s.member_id), aborts.get(s.member_id))
+                             for s in statuses]
         receipt["observed_at"] = _utc_iso(job["db_now"])
         if all(s.drained for s in statuses):
             return self._dispatch(conn, job, snapshot, gate_id, receipt)

@@ -71,7 +71,10 @@ _DUE = """
 # own (not_needed), the job caller's own turn (self) and an unstarted turn the
 # hold requeued (revoked_unstarted: it gets its work back) are not held.
 _HELD = """
-    SELECT DISTINCT ON (m.bot_id) m.bot_id, m.ack_status, m.ack_note, t.user_id
+    SELECT DISTINCT ON (m.bot_id) m.bot_id, m.ack_status, m.ack_note, t.user_id,
+           (SELECT e.outcome FROM gate_escalations e WHERE e.gate_id = m.gate_id
+              AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)
+              AND e.outcome LIKE 'aborted%' LIMIT 1) AS abort_outcome
     FROM system_gates g JOIN gate_members m ON m.gate_id = g.id
     LEFT JOIN turn_logs t ON t.id = m.turn_id
     WHERE g.owner_kind = 'job' AND g.owner_id = :job
@@ -179,8 +182,12 @@ class QuiesceResumeSender:
 
     @staticmethod
     def _note(member: dict[str, Any]) -> dict[str, Any]:
-        return {"bot_id": member["bot_id"], "ack_status": member["ack_status"],
+        note = {"bot_id": member["bot_id"], "ack_status": member["ack_status"],
                 "ack_note": (member["ack_note"] or None) and member["ack_note"][:NOTE_LIMIT]}
+        if member.get("abort_outcome"):
+            # TASK-3045: the system stopped this turn; say so in the resume facts.
+            note["abort"] = member["abort_outcome"]
+        return note
 
     def _resume(self, job, member: dict[str, Any]) -> str:
         bot_id = member["bot_id"]

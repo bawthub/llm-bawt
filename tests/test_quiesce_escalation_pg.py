@@ -230,3 +230,30 @@ def test_the_abort_claim_marks_the_member_so_a_later_ack_is_refused(rig):
                    " AND m.control_error IS DISTINCT FROM :marker",
                    id=member["id"], marker=ABORT_MARKER).scalar()
     assert left == 0
+
+
+def test_an_aborted_holdout_is_named_in_the_roster_and_resume_facts(rig):
+    """Codex round 2: the hold's roster and the resume notice both carry the Stop."""
+    from llm_bawt.ops.quiesce import _escalations, _status_row
+    from llm_bawt.ops.resume_sender import _HELD, QuiesceResumeSender
+    from sqlalchemy import text
+
+    turn_id, member = _unsupported(rig)
+    _enrolled_ago(rig, member["id"])
+
+    async def abort(*a, **k):
+        return "aborted:stopped"
+
+    assert asyncio.run(QuiesceHoldoutAborter(rig.deliveries).run_pass(_Service(rig), abort)) == 1
+    job_id = rig.sql("SELECT owner_id FROM system_gates WHERE id=:g", g=member["gate_id"]).scalar_one()
+    with rig.engine.connect() as conn:
+        aborts = _escalations(conn, member["gate_id"], KIND_QUIESCE_ABORT)
+        held = [dict(r) for r in conn.execute(text(_HELD), {"job": job_id}).mappings()]
+
+    class _S:
+        member_id, turn_id, drained, reason = member["id"], turn_id, False, "running"
+
+    row = _status_row(_S, None, aborts.get(member["id"]))
+    assert row["abort"] == "aborted:stopped" and row["aborted_at"]
+    [h] = held
+    assert QuiesceResumeSender._note(h)["abort"] == "aborted:stopped"
