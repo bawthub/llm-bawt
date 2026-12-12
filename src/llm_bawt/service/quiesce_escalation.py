@@ -29,7 +29,12 @@ from typing import Any, Mapping
 from sqlalchemy import text as sa_text
 
 from ..steer_capabilities import ESCALATE
-from .gate_steer_escalation import KIND_QUIESCE_ESCALATE, record_gate_escalation, set_escalation_outcome
+from .gate_steer_escalation import (
+    KIND_QUIESCE_ABORT,
+    KIND_QUIESCE_ESCALATE,
+    record_gate_escalation,
+    set_escalation_outcome,
+)
 from .system_gate_admission import LIVE_MEMBER_SQL, control_target
 from .turn_admission import lock_target
 
@@ -183,6 +188,107 @@ class QuiesceEscalator:
         return f"{REFUSED}:{reply.get('error') or 'rejected'}"
 
 
+# --- abort fallback (TASK-3045) -------------------------------------------
+#
+# A member that can't be steered (its backend has no ``next`` cap, so it is
+# ``unsupported``), whose escalation was refused, or that simply ignored the
+# ask, would otherwise hold the job until its quiesce deadline fails it. Once
+# it has been enrolled for ``ABORT_AFTER_SECONDS`` with its turn still
+# running and no ack, the run gets one system Stop (the same abort a user
+# Stop uses), recorded as a ``quiesce_abort`` escalation, so the op goes
+# ahead and the resume notice tells the bot its turn was stopped.
+
+ABORT_AFTER_SECONDS = 180
+ABORT_SOURCE = "quiesce_abort"
+
+_ABORT_DUE_SQL = (
+    "m.control_state NOT IN ('self', 'not_needed', 'cancelled')"
+    " AND m.disposition <> 'revoked_unstarted'"
+    " AND m.ack_status IS NULL"
+    " AND (j.caller_turn_id IS NULL OR m.turn_id <> j.caller_turn_id)"
+    " AND t.id IS NOT NULL AND t.ended_at IS NULL"
+    " AND m.created_at <= clock_timestamp() - (:grace * interval '1 second')"
+    " AND NOT EXISTS (SELECT 1 FROM gate_escalations e WHERE e.gate_id = m.gate_id"
+    "   AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT))"
+)
+
+
+@dataclass(frozen=True)
+class AbortAsk:
+    member_id: int
+    gate_id: int
+    bot_id: str
+    turn_id: str
+
+
+class QuiesceHoldoutAborter:
+    """Stops each quiesce holdout once, after the abort grace."""
+
+    BATCH = 16
+
+    def __init__(self, store, *, grace_seconds: int = ABORT_AFTER_SECONDS):
+        self.store = store
+        self.engine = store.engine
+        self.grace_seconds = grace_seconds
+
+    def due(self) -> list[tuple[int, str]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(sa_text(
+                LIVE_MEMBER_SQL.format(where=_ABORT_DUE_SQL) + " ORDER BY m.id LIMIT :limit"
+            ), {"grace": float(self.grace_seconds), "limit": self.BATCH}).mappings().all()
+        return [(int(row["id"]), row["bot_id"]) for row in rows]
+
+    def claim(self, member_id: int, bot_id: str) -> AbortAsk | None:
+        """Re-check one member under its bot's lock and stamp the one abort."""
+        with self.engine.begin() as conn:
+            lock_target(conn, bot_id)
+            row = conn.execute(sa_text(
+                LIVE_MEMBER_SQL.format(where=f"m.id = :id AND m.bot_id = :bot AND {_ABORT_DUE_SQL}")
+                + " FOR UPDATE OF m SKIP LOCKED"
+            ), {"id": member_id, "bot": bot_id, "grace": float(self.grace_seconds)}).mappings().first()
+            if row is None or not record_gate_escalation(
+                conn, gate_id=int(row["gate_id"]), bot_id=row["bot_id"], kind=KIND_QUIESCE_ABORT,
+                subject=str(row["id"]), actor="system:quiesce", turn_id=row["turn_id"],
+                outcome="attempting",
+            ):
+                return None
+            return AbortAsk(int(row["id"]), int(row["gate_id"]), row["bot_id"], row["turn_id"])
+
+    def record(self, ask: AbortAsk, outcome: str) -> None:
+        with self.engine.begin() as conn:
+            set_escalation_outcome(conn, gate_id=ask.gate_id, kind=KIND_QUIESCE_ABORT,
+                                   subject=str(ask.member_id), outcome=outcome[:500])
+
+    async def run_pass(self, service, abort=None) -> int:
+        import asyncio
+
+        if abort is None:
+            from .turn_abort import abort_turn as abort
+        stopped = 0
+        for member_id, bot_id in await asyncio.to_thread(self.due):
+            ask = await asyncio.to_thread(self.claim, member_id, bot_id)
+            if ask is None:
+                continue
+            try:
+                turn = await asyncio.to_thread(service._turn_log_store.get_turn, ask.turn_id)
+                outcome = (await abort(service, turn, source=ABORT_SOURCE, peer=None)
+                           if turn is not None else "already_completed")
+            except Exception as exc:  # never fails the sweep; the deadline still applies
+                outcome = f"{UNCERTAIN}:{exc.__class__.__name__}:{exc}"
+            stopped += outcome.startswith("aborted")
+            log.warning("quiesce holdout abort member=%s bot=%s turn=%s %s",
+                        ask.member_id, ask.bot_id, ask.turn_id, outcome)
+            await asyncio.to_thread(self.record, ask, outcome)
+        return stopped
+
+
+def build_aborter(store) -> QuiesceHoldoutAborter | None:
+    engine = getattr(store, "engine", None)
+    if getattr(getattr(engine, "dialect", None), "name", None) != "postgresql":
+        return None
+    return QuiesceHoldoutAborter(store)
+
+
 def build_escalator(store) -> QuiesceEscalator | None:
     """The app's escalator, or None off PostgreSQL (gates are PostgreSQL-only)."""
     engine = getattr(store, "engine", None)
@@ -192,6 +298,7 @@ def build_escalator(store) -> QuiesceEscalator | None:
 
 
 __all__ = [
-    "ESCALATED", "ESCALATE_AFTER_SECONDS", "EscalationAsk", "EscalationPass", "QuiesceEscalator",
-    "REFUSED", "UNCERTAIN", "build_escalator",
+    "ABORT_AFTER_SECONDS", "ABORT_SOURCE", "AbortAsk", "ESCALATED", "ESCALATE_AFTER_SECONDS",
+    "EscalationAsk", "EscalationPass", "QuiesceEscalator", "QuiesceHoldoutAborter",
+    "REFUSED", "UNCERTAIN", "build_aborter", "build_escalator",
 ]

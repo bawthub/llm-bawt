@@ -138,3 +138,76 @@ def test_an_ended_turn_or_a_control_not_yet_delivered_is_never_escalated(rig, mo
     _age(rig, control["id"])
     rig.end(turn_id, exited=False)
     assert asyncio.run(escalator.run_pass(bridge)).attempted == 0 and bridge.sent == []
+
+
+# --- TASK-3045: abort fallback for holdouts that never drain -------------------
+
+from llm_bawt.service.gate_steer_escalation import KIND_QUIESCE_ABORT  # noqa: E402
+from llm_bawt.service.quiesce_escalation import ABORT_SOURCE, QuiesceHoldoutAborter  # noqa: E402
+
+
+class _Service:
+    def __init__(self, rig):
+        self._turn_log_store = _Turns(rig)
+
+
+class _Turns:
+    def __init__(self, rig):
+        self.rig = rig
+
+    def get_turn(self, turn_id):
+        return self.rig.sql("SELECT id FROM turn_logs WHERE id=:t", t=turn_id).mappings().first()
+
+
+def _unsupported(rig):
+    """A codex (exec) running turn: rostered unsupported, never asked."""
+    turn_id = _turn(rig, backend="codex")
+    _open(rig)
+    _producer(rig).run_pass()
+    member = _member(rig, turn_id)
+    assert member["control_state"] == "unsupported"
+    return turn_id, member
+
+
+def _enrolled_ago(rig, member_id, seconds=240):
+    rig.sql("UPDATE gate_members SET created_at = now() - (:s * interval '1 second') WHERE id=:id",
+            s=seconds, id=member_id)
+
+
+def _aborts(rig, gate_id):
+    return rig.sql("SELECT * FROM gate_escalations WHERE gate_id=:g AND kind=:k ORDER BY id",
+                   g=gate_id, k=KIND_QUIESCE_ABORT).mappings().all()
+
+
+def test_an_unsteerable_holdout_past_the_abort_grace_is_stopped_once(rig):
+    turn_id, member = _unsupported(rig)
+    calls = []
+
+    async def abort(service, turn, *, source, peer):
+        calls.append((turn["id"], source))
+        return "aborted:stopped"
+
+    aborter = QuiesceHoldoutAborter(rig.deliveries)
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0  # inside the grace
+    _enrolled_ago(rig, member["id"])
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 1
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0  # one attempt only
+    assert calls == [(turn_id, ABORT_SOURCE)]
+    [record] = _aborts(rig, member["gate_id"])
+    assert record["outcome"] == "aborted:stopped" and record["turn_id"] == turn_id
+
+
+def test_an_acked_or_ended_holdout_is_never_stopped(rig):
+    turn_id, member = _unsupported(rig)
+    _enrolled_ago(rig, member["id"])
+    rig.sql("UPDATE gate_members SET ack_status='finishing' WHERE id=:id", id=member["id"])
+
+    async def abort(*a, **k):
+        raise AssertionError("must not abort")
+
+    aborter = QuiesceHoldoutAborter(rig.deliveries)
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0
+    rig.sql("UPDATE gate_members SET ack_status=NULL WHERE id=:id", id=member["id"])
+    rig.sql("UPDATE turn_logs SET ended_at=now(), status='completed' WHERE id=:t", t=turn_id)
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0
+    assert _aborts(rig, member["gate_id"]) == []
