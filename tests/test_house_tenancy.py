@@ -452,3 +452,52 @@ def test_an_unreadable_preview_still_lists_houses(api, monkeypatch):
     monkeypatch.setattr(api.routes, "_previews", down)
     response = api.call("GET", "", "alpha")
     assert response.status_code == 200 and response.json()["houses"]
+
+
+def _versions(started, epoch=None):
+    import json as _json
+
+    record = {"versions": {"started_at": started}}
+    if epoch is not None:
+        record["epoch"] = epoch
+    return _json.dumps(record)
+
+
+def test_a_house_started_before_the_mansion_is_stale():
+    """TASK-3069: h2's bridge predates the mansion's restart onto new code."""
+    client = FakeRedis(**{
+        "agent:house:h1:lease:claude-code": "5", "agent:house:h2:lease:claude-code": "7",
+        "agent:house:h3:lease:claude-code": "2",
+        "agent:mansion:versions:claude-code": _versions("2026-12-12T00:54:26+00:00"),
+        "agent:house:h1:versions:claude-code": _versions("2026-12-12T01:29:44+00:00", "5"),
+        "agent:house:h2:versions:claude-code": _versions("2026-12-11T03:38:00+00:00", "7"),
+        # A report from an older epoch says nothing about the bridge now holding h3.
+        "agent:house:h3:versions:claude-code": _versions("2026-12-01T00:00:00+00:00", "1"),
+    })
+    got = read_house_state(client, [{"id": h, "harness": "claude-code"} for h in ("h1", "h2", "h3")])
+    assert got.stale == {("h2", "claude-code")}
+    assert got.status("h2", "claude-code", []) == "stale"
+    assert got.status("h1", "claude-code", []) == "free"
+    assert got.status("h2", "claude-code", [("beta", False)]) == "occupied"
+    del client.values["agent:mansion:versions:claude-code"]
+    assert read_house_state(client).stale == frozenset()  # unknown: routing unchanged
+
+
+def test_move_in_never_lands_on_a_stale_house_and_asks_it_to_recycle():
+    store = Store(alpha={})
+    stale = state(stale=frozenset({("h1", "claude-code")}))
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "alpha", "h1", stale)
+    assert refused.value.code == "stale" and refused.value.extra["recycle"] == ["h1"]
+    assert move_in(store, "alpha", None, stale).house == "h2"
+    only_stale = state(stale=frozenset({("h1", "claude-code"), ("h2", "claude-code")}))
+    with pytest.raises(HouseMoveRefused) as none:
+        move_in(Store(beta={}), "beta", None, only_stale)
+    assert none.value.code == "no_free_house" and none.value.extra["recycle"] == ["h1", "h2"]
+
+
+def test_route_recycles_the_stale_house_it_refused(api, monkeypatch):
+    monkeypatch.setattr(api.routes, "_state", state(stale=frozenset({("h2", "claude-code")})))
+    refused = api.call("POST", "/move-in", "alpha", json={"house": "h2"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "stale"
+    assert api.calls == [("recycle", "h2")] and api.store.writes == []

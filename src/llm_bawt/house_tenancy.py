@@ -33,9 +33,11 @@ was admitted.
 """
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -85,10 +87,13 @@ class HouseState:
     retiring: frozenset[str] = frozenset()
     #: Advertised preview origins from the same pool snapshot as ``pool``.
     preview_hosts: dict[str, str] = field(default_factory=dict)
+    #: ``(house, backend)`` whose live bridge started before the mansion's
+    #: (TASK-3069): it may still run code the mansion has moved past.
+    stale: frozenset[tuple[str, str]] = frozenset()
 
     def status(self, house: str, backend: str, tenants: list) -> str:
         """``free`` | ``occupied`` | ``unconfigured`` | ``incompatible`` | ``down``
-        | ``recycling`` | ``draining`` | ``retiring``."""
+        | ``recycling`` | ``draining`` | ``retiring`` | ``stale``."""
         if tenants:
             return "occupied"
         if house in self.retiring:
@@ -104,6 +109,8 @@ class HouseState:
             return "recycling"
         if commands_stream(house) in self.busy_streams:
             return "draining"
+        if (house, backend) in self.stale:
+            return "stale"
         return "free"
 
 
@@ -164,7 +171,41 @@ def read_house_state(client: Any, pool: list[dict] | None = None) -> HouseState:
     preview_hosts = {h["id"]: h["preview_host"] for h in (pool or [])
                      if h.get("preview_host")}
     return HouseState(leases, recycling, frozenset(busy), configured,
-                      preview_hosts=preview_hosts)
+                      preview_hosts=preview_hosts, stale=_stale_houses(client, leases))
+
+
+def _started(raw: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(json.loads(raw)["versions"]["started_at"])
+    except Exception:
+        return None
+
+
+def _stale_houses(client: Any, leases: dict[str, dict[str, str]]) -> frozenset[tuple[str, str]]:
+    """Live houses whose bridge started before the mansion bridge (TASK-3069).
+
+    Bridge source is bind-mounted and loaded at process start, so a house that
+    started before the mansion's last restart can be running code the mansion
+    has replaced (an account-2 bot then fails on an old route table). Either
+    start time unknown: not stale; the existing routing stays as it was.
+    """
+    from agent_bridge.versions import house_versions_key, mansion_versions_key
+
+    stale = set()
+    mansion: dict[str, datetime | None] = {}
+    for house, backends in leases.items():
+        for backend, epoch in backends.items():
+            if backend not in mansion:
+                mansion[backend] = _started(client.get(mansion_versions_key(backend)))
+            raw = client.get(house_versions_key(house, backend))
+            try:
+                same_epoch = raw is not None and str(json.loads(raw).get("epoch")) == str(epoch)
+            except Exception:
+                same_epoch = False
+            started = _started(raw) if same_epoch else None
+            if started and mansion[backend] and started < mansion[backend]:
+                stale.add((house, backend))
+    return frozenset(stale)
 
 
 StateReader = Callable[[], HouseState]
@@ -273,6 +314,8 @@ _REFUSALS = {
     "recycling": "{house} is restarting for a fresh container; try again shortly or pick another",
     "draining": "{house} is still finishing a turn; try again shortly or pick another",
     "retiring": "{house} is reserved for removal; choose another house",
+    "stale": ("{house} runs bridge code older than the mansion; it is restarting "
+              "onto current code, try again shortly or pick another"),
 }
 
 
@@ -308,13 +351,19 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader) -
             if status != "free":
                 raise HouseMoveRefused(
                     "house_unavailable" if status == "down" else status,
-                    _REFUSALS[status].format(house=wanted, backend=backend), house=wanted)
+                    _REFUSALS[status].format(house=wanted, backend=backend), house=wanted,
+                    **({"recycle": [wanted]} if status == "stale" else {}))
             target = wanted
         else:
-            free = sorted(h for h in state.pool
-                          if state.status(h, backend, tenants.get(h, [])) == "free")
+            statuses = {h: state.status(h, backend, tenants.get(h, [])) for h in state.pool}
+            free = sorted(h for h, st in statuses.items() if st == "free")
             if not free:
-                raise HouseMoveRefused("no_free_house", f"no {backend} house is free right now")
+                stale = sorted(h for h, st in statuses.items() if st == "stale")
+                raise HouseMoveRefused(
+                    "no_free_house", f"no {backend} house is free right now"
+                    + ("; stale houses are restarting onto current code, try again shortly"
+                       if stale else ""),
+                    **({"recycle": stale} if stale else {}))
             target = free[0]
         store.upsert({
             "slug": slug, "house": target, "house_pinned": False,

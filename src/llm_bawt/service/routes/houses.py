@@ -58,6 +58,8 @@ async def _run(fn, *args) -> Any:
     try:
         return await asyncio.to_thread(fn, *args)
     except house_tenancy.HouseMoveRefused as refused:
+        if refused.extra.get("recycle"):
+            await asyncio.to_thread(_recycle_stale, refused.extra["recycle"])
         raise HTTPException(refused.status_code, refused.detail(), headers=NO_STORE) from refused
     except HTTPException:
         raise
@@ -72,6 +74,15 @@ async def _run(fn, *args) -> Any:
         raise HTTPException(503, {"code": "unavailable",
                                   "message": "house state is unavailable; nothing was changed"},
                             headers=NO_STORE) from exc
+
+
+def _recycle_stale(houses: list[str]) -> None:
+    """TASK-3069: a free house on code older than the mansion restarts onto
+    current code; the refused bot retries once it is back."""
+    from ... import house_lease
+
+    for house in houses:
+        house_lease.request_recycle(get_service().config, house)
 
 
 def _store():
