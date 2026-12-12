@@ -432,3 +432,19 @@ def test_owner_user_id_is_only_for_system_notices(delivery_route) -> None:
     with pytest.raises(HTTPException, match="only for System notices") as error:
         _create(sender_bot_id="al", owner_user_id="second-user")
     assert error.value.status_code == 422
+
+
+@pytest.mark.parametrize("recipient", [
+    {"target_bot_id": "al"},
+    {"target_bot_id": " AL "},
+    {"targets": ["al"]},
+    {"targets": {"bots": ["al"]}},
+])
+def test_send_to_yourself_is_refused_without_side_effect(monkeypatch, recipient) -> None:
+    """TASK-3132: a self-send queues nothing and points at the card instead."""
+    _signed(monkeypatch, "al")
+    calls = _capture_enqueue(monkeypatch)
+    result = asyncio.run(server.send_message_to_bot(message="hi", **recipient))
+    assert result["dispatched"] is False
+    assert "can't message yourself" in result["error"]
+    assert calls == []

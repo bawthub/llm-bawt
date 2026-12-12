@@ -488,7 +488,7 @@ def test_the_single_send_body_carries_from_selector_only_when_set(monkeypatch):
     assert "from_selector" not in posted[0] and posted[1]["from_selector"] is True
 
 
-@pytest.mark.parametrize("targets", [["fx-a", "fx-c"], {"tags": [ROLE]}, [SENDER]])
+@pytest.mark.parametrize("targets", [["fx-a", "fx-c"], {"tags": [ROLE]}, ["fx-a", SENDER]])
 def test_anything_else_is_one_batch(mcp_sends, targets):
     result = _send(targets=targets, idempotency_key="k", delivery="when_idle")
     assert result["batch_id"] == "b-1" and mcp_sends["single"] == []

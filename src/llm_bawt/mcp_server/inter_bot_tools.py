@@ -17,7 +17,7 @@ from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.bot_types import normalize_bot_type
 from .bot_access_deliveries import ScopedDeliveryReader
 from .delivery_receipt_compact import compact_send_receipt
-from llm_bawt.inter_bot_send_targets import SelectorError
+from llm_bawt.inter_bot_send_targets import SelectorError, TargetSelector
 from llm_bawt.remote_mail.address import is_remote_address
 from .inter_bot_fanout import (
     gate_refusal_receipt, selector_error, send_batch, send_outcome_unknown, single_explicit_target,
@@ -401,6 +401,26 @@ async def _send_remote(sender_bot_id: str, target: str, message: str, idempotenc
     return {**receipt, "bot_id": target, "sender": sender_bot_id, "mode": "remote"}
 
 
+_SELF_SEND_ERROR = (
+    "You can't message yourself. Put it on the task card (tasks_update) or set a "
+    "wake-up (schedule_wakeup); your next turn on the task reads the card."
+)
+
+
+def _names_only_sender(targets: Any, sender_bot_id: str) -> bool:
+    """A selector whose explicit bots are just the sender (TASK-3132).
+
+    Fan-outs already leave the sender out; this refuses the case where that
+    would leave nobody, instead of sending an empty batch.
+    """
+    try:
+        bots = TargetSelector.parse(targets).bots
+    except SelectorError:
+        return False
+    sender = sender_bot_id.strip().lower()
+    return bool(bots) and all(b == sender for b in bots)
+
+
 @mcp.tool(name="bots_send_message")
 async def send_message_to_bot(
     target_bot_id: str = "",
@@ -532,6 +552,13 @@ async def send_message_to_bot(
         retain_history=retain_history,
         reset_reason=reset_reason,
     )
+    self_named = (
+        target_bot_id.strip().lower() == sender_bot_id.strip().lower()
+        if targets is None else _names_only_sender(targets, sender_bot_id)
+    )
+    if self_named:
+        return {"success": False, "dispatched": False, "mode": mode.label,
+                "sender": sender_bot_id, "error": _SELF_SEND_ERROR}
     if targets is not None:
         try:
             single = single_explicit_target(targets, sender_bot_id)
