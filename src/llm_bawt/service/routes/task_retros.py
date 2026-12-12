@@ -1,7 +1,9 @@
 """Usage-only read contract for BawtHub task retros (TASK-2019)."""
 from datetime import timedelta
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -44,8 +46,7 @@ class RetroRead(BaseModel):
 
 
 @router.post("/v1/task-retros/read", tags=["System"])
-def task_retro_read(body: RetroRead, response: Response):
-    response.headers["Cache-Control"] = "no-store"
+def task_retro_read(body: RetroRead) -> JSONResponse:
     tags = BotTags().snapshot()
     if not tags.available:
         raise HTTPException(503, "Bot visibility unavailable")
@@ -76,4 +77,6 @@ def task_retro_read(body: RetroRead, response: Response):
                 result["claude_quota"] = {**snapshot, **quota, "basis": "recorded_visible_user_fleet"}
     except SQLAlchemyError as exc:
         raise HTTPException(503, "Task usage temporarily unavailable") from exc
-    return result
+    # The payload is large: encode and render it here, in the threadpool this
+    # sync handler runs in, so FastAPI doesn't serialize it on the event loop.
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
