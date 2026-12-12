@@ -298,6 +298,47 @@ def test_reconciler_loop_failure_recovery_updates_actual_progress():
     assert state.ready()[1]["checks"][-1]["status"] == "ok"
 
 
+def test_reconciler_reports_stale_schema_every_cycle_even_when_idle(monkeypatch):
+    """TASK-3073: an unknown DB revision keeps readiness down with a fixed
+    reason even when no job path reads the schema, until the image is rebuilt."""
+    from llm_bawt.ops import reconciler as reconciler_module
+    from llm_bawt.utils import alembic_state
+
+    state = Clock().state()
+    seed(state)
+    conn = Mock()
+    conn.execute.return_value = [("0099_future",)]
+    context = Mock(__enter__=Mock(return_value=conn), __exit__=Mock(return_value=False))
+    engine = SimpleNamespace(connect=lambda: context, dialect=SimpleNamespace(name="postgresql"))
+    service = SimpleNamespace(store=SimpleNamespace(engine=engine), reconcile_active_jobs=Mock(return_value=0))
+    revisions = {"rev": "0010_known"}
+
+    def read_revision(_conn):
+        if revisions["rev"] != "0010_known":
+            raise alembic_state.AlembicStateError("unknown")
+        return revisions["rev"]
+
+    monkeypatch.setattr(alembic_state, "read_revision", read_revision)
+    pump = OpsReconciler(service, interval=0)
+    stop = SimpleNamespace(is_set=Mock(side_effect=[False, True]), wait=Mock())
+    pump.run(stop, state)
+    assert state.ready()[0] == 200
+
+    revisions["rev"] = "0099_future"  # the app applied a newer migration
+    for _ in range(2):  # idle cycles stay down, not just one
+        stop.is_set = Mock(side_effect=[False, True])
+        pump.run(stop, state)
+        status, body = state.ready()
+        assert status == 503
+        assert body["checks"][-1] == {"name": "reconciler.loop", "status": "degraded",
+                                      "reason": reconciler_module.SCHEMA_STALE_REASON}
+
+    service.reconcile_active_jobs.side_effect = RuntimeError("private error")
+    stop.is_set = Mock(side_effect=[False, True])
+    pump.run(stop, state)
+    assert state.ready()[1]["checks"][-1]["reason"] == reconciler_module.SCHEMA_STALE_REASON
+
+
 def test_gets_are_cache_only_and_no_generic_proxy_is_exposed(collector):
     clock, state, client, probe, _ = collector
     probe.collect_docker()

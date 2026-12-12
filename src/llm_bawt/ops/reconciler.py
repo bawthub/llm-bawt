@@ -27,6 +27,9 @@ from .health_state import ExecutorModeSample, HealthSample
 from .service import OpsService
 from .store import JOB_CREATED_CHANNEL
 
+# Fixed, credential-free readiness reason; the fix is docs/OPERATIONS_RUNNER.md step 3.
+SCHEMA_STALE_REASON = "database schema is newer than this reconciler image; rebuild and repin it"
+
 logger = logging.getLogger(__name__)
 
 
@@ -117,6 +120,32 @@ class OpsReconciler:
         self.offset = 0
         self.admission = admission
         self.waiter = waiter or IntervalWaiter()
+        self._known_revision = None
+
+    def _schema_stale(self) -> bool:
+        """True when the database is at an Alembic revision this baked source
+        does not know (the app applied a newer migration). Checked every cycle,
+        not only when a job path happens to read it, so readiness stays down
+        until the reconciler is rebuilt and repinned (TASK-3073)."""
+        engine = getattr(getattr(self.service, "store", None), "engine", None)
+        if engine is None or engine.dialect.name != "postgresql":
+            return False
+        from ..utils.alembic_state import AlembicStateError, read_revision
+        try:
+            with engine.connect() as conn:
+                if self._known_revision is not None:
+                    from sqlalchemy import text
+                    from ..utils.alembic_state import VERSION_TABLE
+                    rows = [r[0] for r in conn.execute(text(f"SELECT version_num FROM {VERSION_TABLE}"))]
+                    if rows == [self._known_revision]:
+                        return False
+                self._known_revision = read_revision(conn)
+            return False
+        except AlembicStateError:
+            self._known_revision = None
+            return True
+        except Exception:  # noqa: BLE001 - DB liveness has its own health check
+            return False
 
     def tick(self):
         # Each half runs even when the other fails; the cycle reports the first
@@ -161,13 +190,15 @@ class OpsReconciler:
                 sampled = health.sample_time() if health else None
                 try:
                     self.tick()
+                    stale = self._schema_stale()
                     if health:
-                        health.publish("reconciler.loop", HealthSample(sampled, "ok"))
+                        health.publish("reconciler.loop", HealthSample(
+                            sampled, "degraded" if stale else "ok", SCHEMA_STALE_REASON if stale else None))
                 except Exception:
                     logger.exception("ops reconciliation cycle failed; durable jobs remain pending")
                     if health:
-                        health.publish("reconciler.loop",
-                                       HealthSample(sampled, "degraded", "reconciliation cycle failed"))
+                        reason = SCHEMA_STALE_REASON if self._schema_stale() else "reconciliation cycle failed"
+                        health.publish("reconciler.loop", HealthSample(sampled, "degraded", reason))
                 finally:
                     if health:
                         self._publish_process_health(health, sampled)
