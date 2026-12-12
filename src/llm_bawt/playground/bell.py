@@ -17,6 +17,11 @@ BELL_PATH = "/internal/notifications/playground"
 LINK = "/bots/playground"  # BawtHub pins the bell link to this page regardless
 
 
+def artifact_link(artifact_id: str) -> str:
+    """App path that opens one artifact in the Playground (TASK-3034)."""
+    return f"{LINK}?open={artifact_id}"
+
+
 async def record_artifact_bell(http: httpx.AsyncClient, *, artifact_id: str, bot_id: str,
                                user_id: str, sender: str, title: str) -> bool:
     body = {"artifactId": artifact_id, "botId": bot_id, "userId": user_id,
