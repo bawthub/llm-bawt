@@ -3,14 +3,14 @@
 The client reports a character offset into the stored reply text (where
 playback had reached when the user interrupted). The reply is cut there,
 snapped back to the previous word boundary so no half word survives, and
-marked with a dash so the bot can tell it was cut off.
+marked "— (interrupted by user)" so the bot knows the user cut it off.
 """
 from __future__ import annotations
 
 import threading
 import time
 
-INTERRUPTION_MARK = "—"
+INTERRUPTION_MARK = "— (interrupted by user)"
 
 
 def heard_text(text: str, char_offset: int) -> str | None:
@@ -18,7 +18,12 @@ def heard_text(text: str, char_offset: int) -> str | None:
 
     The offset counts characters from the start of the stored reply. A cut
     inside a word backs up to that word's start; trailing whitespace goes.
+    A reply already cut keeps one mark: a later cut inside or past the mark
+    changes nothing, and an earlier one replaces it.
     """
+    text = text.rstrip()
+    if text.endswith(INTERRUPTION_MARK):
+        text = text[: -len(INTERRUPTION_MARK)]
     if char_offset < 0 or char_offset >= len(text.rstrip()):
         return None
     cut = char_offset

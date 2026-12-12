@@ -1,17 +1,23 @@
 """TASK-2992: cutting a spoken reply to the part the user heard."""
 from llm_bawt.memory.heard_cut import PendingCuts, apply_pending_cut, heard_text, PENDING_CUTS
 
+M = "— (interrupted by user)"
+
+
+def test_mark_says_the_user_interrupted():
+    assert heard_text("Hello there, how are you", 13) == "Hello there,— (interrupted by user)"
+
 
 def test_cut_snaps_back_to_word_start():
     text = "Hello there, how are you today?"
     # Offset 15 is inside "how": the half-heard word goes.
-    assert heard_text(text, 15) == "Hello there,—"
+    assert heard_text(text, 15) == f"Hello there,{M}"
 
 
 def test_cut_on_a_boundary_keeps_the_last_word():
     text = "Hello there, how are you"
-    assert heard_text(text, 12) == "Hello there,—"
-    assert heard_text(text, 13) == "Hello there,—"
+    assert heard_text(text, 12) == f"Hello there,{M}"
+    assert heard_text(text, 13) == f"Hello there,{M}"
 
 
 def test_cut_at_or_past_the_end_changes_nothing():
@@ -21,8 +27,18 @@ def test_cut_at_or_past_the_end_changes_nothing():
 
 
 def test_cut_before_anything_heard_leaves_only_the_mark():
-    assert heard_text("Hello there", 0) == "—"
-    assert heard_text("Hello there", 3) == "—"
+    assert heard_text("Hello there", 0) == M
+    assert heard_text("Hello there", 3) == M
+
+
+def test_second_cut_keeps_one_mark():
+    cut = heard_text("Hello there, how are you today?", 15)
+    # Inside or past the existing mark: unchanged.
+    assert heard_text(cut, len(cut) - 3) is None
+    assert heard_text(cut, len("Hello there,")) is None
+    assert heard_text(cut, 200) is None
+    # Earlier than the first cut: one mark, at the new place.
+    assert heard_text(cut, 6) == f"Hello{M}"
 
 
 def test_pending_cut_applies_once():
@@ -35,5 +51,5 @@ def test_pending_cut_applies_once():
 
 def test_apply_pending_cut_on_final_write():
     PENDING_CUTS.put("msg-a", 6)
-    assert apply_pending_cut("msg-a", "Hello world and more") == "Hello—"
+    assert apply_pending_cut("msg-a", "Hello world and more") == f"Hello{M}"
     assert apply_pending_cut("msg-a", "Hello world and more") == "Hello world and more"
