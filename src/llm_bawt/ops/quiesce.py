@@ -156,6 +156,10 @@ def release_job_gates(conn, job_id: str) -> list[int]:
     return released
 
 
+#: ``gate_members.control_error`` once a holdout Stop claims the member (TASK-3045).
+ABORT_MARKER = "quiesce_abort"
+
+
 def record_ack(engine, *, bot_id: str, turn_id: str, status: str, note: str | None = None) -> int | None:
     """Record a held turn's answer to a quiesce steer; the gate id, or ``None``
     when the turn is no member of the current live generation of a job that is
@@ -176,9 +180,13 @@ def record_ack(engine, *, bot_id: str, turn_id: str, status: str, note: str | No
             "   ON j.id=g.owner_id AND g.owner_kind='job' AND j.quiesce_gate_id=g.id"
             " WHERE g.id=m.gate_id AND g.released_at IS NULL AND g.expires_at > now()"
             "   AND j.state=:quiescing AND m.bot_id=:bot AND m.turn_id=:turn"
+            # TASK-3045: a holdout Stop already claimed this member; a
+            # row-local marker so a waiting UPDATE rechecks it (EPQ).
+            "   AND m.control_error IS DISTINCT FROM :abort_marker"
             " RETURNING m.gate_id"
         ), {"status": status, "note": (note or None) and note[:2000], "bot": bot_id,
-            "turn": turn_id, "quiescing": JOB_QUIESCING}).first()
+            "turn": turn_id, "quiescing": JOB_QUIESCING,
+            "abort_marker": ABORT_MARKER}).first()
     return int(row[0]) if row else None
 
 
@@ -321,21 +329,26 @@ def _finish_unsubmitted_sequence(conn, job_id, reason):
                      {"ledger": json.dumps(ledger), "id": job_id})
 
 
-def _status_row(status: Any, escalation: Any = None) -> dict[str, Any]:
+def _status_row(status: Any, escalation: Any = None, abort: Any = None) -> dict[str, Any]:
     row = {"turn_id": status.turn_id, "drained": bool(status.drained), "reason": status.reason}
     if escalation is not None:
         # TASK-1748: the one interrupt of a control stuck behind a running tool.
         row["escalated_at"] = escalation["created_at"]
         row["escalation"] = escalation["outcome"]
+    if abort is not None:
+        # TASK-3045: the one system Stop of a holdout that never drained.
+        row["aborted_at"] = abort["created_at"]
+        row["abort"] = abort["outcome"]
     return row
 
 
-def _escalations(conn, gate_id: int) -> dict[int, Any]:
-    """The gate's quiesce escalation records (shared ``gate_escalations``), by member id."""
+def _escalations(conn, gate_id: int, kind: str | None = None) -> dict[int, Any]:
+    """The gate's quiesce escalation (or ``kind``) records (shared ``gate_escalations``), by member id."""
     from ..service.gate_steer_escalation import KIND_QUIESCE_ESCALATE, gate_escalations
 
+    want = kind or KIND_QUIESCE_ESCALATE
     return {int(row["subject"]): row for row in gate_escalations(conn, gate_id)
-            if row["kind"] == KIND_QUIESCE_ESCALATE}
+            if row["kind"] == want}
 
 
 class QuiesceDriver:

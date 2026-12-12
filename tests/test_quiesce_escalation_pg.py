@@ -211,3 +211,22 @@ def test_an_acked_or_ended_holdout_is_never_stopped(rig):
     rig.sql("UPDATE turn_logs SET ended_at=now(), status='completed' WHERE id=:t", t=turn_id)
     assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0
     assert _aborts(rig, member["gate_id"]) == []
+
+
+def test_the_abort_claim_marks_the_member_so_a_later_ack_is_refused(rig):
+    """Codex review cmxjpkg3g: ack eligibility and the Stop intent are one
+    transaction on the member row; record_ack's WHERE excludes the marker."""
+    from llm_bawt.ops.quiesce import ABORT_MARKER
+
+    turn_id, member = _unsupported(rig)
+    _enrolled_ago(rig, member["id"])
+    aborter = QuiesceHoldoutAborter(rig.deliveries)
+    ask = aborter.claim(member["id"], member["bot_id"])
+    assert ask is not None
+    row = rig.sql("SELECT control_error FROM gate_members WHERE id=:id", id=member["id"]).first()
+    assert row[0] == ABORT_MARKER
+    # The ack UPDATE's guard, evaluated against the claimed row.
+    left = rig.sql("SELECT count(*) FROM gate_members m WHERE m.id=:id"
+                   " AND m.control_error IS DISTINCT FROM :marker",
+                   id=member["id"], marker=ABORT_MARKER).scalar()
+    assert left == 0

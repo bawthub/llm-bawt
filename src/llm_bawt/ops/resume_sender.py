@@ -78,7 +78,8 @@ _HELD = """
       AND m.disposition <> 'revoked_unstarted' AND m.control_state <> 'self'
       AND (m.control_state IN ('steering', 'cancelled') OR m.ack_status = 'stopping'
            OR EXISTS (SELECT 1 FROM gate_escalations e WHERE e.gate_id = m.gate_id
-                      AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)))
+                      AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)
+                      AND e.outcome LIKE 'aborted%'))
     ORDER BY m.bot_id, m.acked_at DESC NULLS LAST, m.id DESC
 """
 

@@ -35,6 +35,7 @@ from .gate_steer_escalation import (
     record_gate_escalation,
     set_escalation_outcome,
 )
+from ..ops.quiesce import ABORT_MARKER
 from .system_gate_admission import LIVE_MEMBER_SQL, control_target
 from .turn_admission import lock_target
 
@@ -252,6 +253,11 @@ class QuiesceHoldoutAborter:
                 outcome="attempting",
             ):
                 return None
+            # Same transaction as the stamp, on the member row itself: an ack
+            # that waits on this row lock rechecks the marker and is refused,
+            # and one that committed first made the row ineligible above.
+            conn.execute(sa_text("UPDATE gate_members SET control_error = :marker WHERE id = :id"),
+                         {"marker": ABORT_MARKER, "id": int(row["id"])})
             return AbortAsk(int(row["id"]), int(row["gate_id"]), row["bot_id"], row["turn_id"])
 
     def record(self, ask: AbortAsk, outcome: str) -> None:
