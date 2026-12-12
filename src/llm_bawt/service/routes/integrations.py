@@ -108,6 +108,17 @@ async def configure_credentials(integration_id: str, request: Request):
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+@router.post("/email/test", dependencies=_SERVICE)
+async def test_email():
+    """Sign in to the saved mailbox's IMAP and SMTP servers (TASK-3038)."""
+    from llm_bawt.integrations import email_account
+    try:
+        account = await run_in_threadpool(email_account.require_account, get_service().config)
+        return await run_in_threadpool(email_account.check, account)
+    except email_account.EmailError as exc:
+        return {"ok": False, "message": email_account.describe_error(exc.code)}
+
+
 @router.put("/{integration_id}/client", dependencies=_SERVICE)
 async def configure_client(integration_id: str, body: ClientConfig):
     return await call(manager(integration_id).configure, integration_id,

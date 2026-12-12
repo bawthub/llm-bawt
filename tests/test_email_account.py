@@ -82,3 +82,38 @@ def test_send_failure_is_never_retried(monkeypatch):
     assert err.value.code == "send_failed_check_sent_folder"
     assert len(calls) == 1
 
+
+
+def test_server_urls_fill_in_known_providers():
+    assert ea.server_urls("someone@Gmail.com") == ("imaps://imap.gmail.com:993", "smtps://smtp.gmail.com:465")
+    assert ea.server_urls("a@example.net", "imaps://mail.example.net", "smtp://mail.example.net:587") == (
+        "imaps://mail.example.net", "smtp://mail.example.net:587")
+    with pytest.raises(ea.EmailError) as err:
+        ea.server_urls("a@example.net")
+    assert err.value.code == "needs_server"
+    assert "app password" in ea.describe_error("imap_login_failed")
+
+
+@pytest.mark.parametrize("bad", ["a\r\nX LOGOUT", "a\nb", "a\x00b"])
+def test_quote_refuses_line_breaks(bad):
+    with pytest.raises(ea.EmailError) as err:
+        ea._criteria(subject=bad)
+    assert err.value.code == "invalid_text"
+    with pytest.raises(ea.EmailError):
+        ea._quote(bad)
+
+
+def test_send_reports_partly_refused_recipients(monkeypatch):
+    class Server:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def login(self, *args): pass
+        def send_message(self, *args, **kwargs): return {"bad@example.org": (550, b"no such user")}
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Server)
+    message = ea.compose(ACCOUNT, to=["friend@example.org", "bad@example.org"], subject="s", body="b")
+    result = ea.send(ACCOUNT, message)
+    assert result["partial"] is True
+    assert result["refused"] == ["bad@example.org"]
+    assert result["to"] == ["friend@example.org"]

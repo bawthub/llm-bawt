@@ -138,13 +138,15 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
             # TASK-3038: one mailbox bots can read, draft in and send from.
             id="email",
             label="Email",
-            description="An email account your bots can read, draft and send from (IMAP and SMTP).",
+            description=("An email account your bots can read, draft and send from. For Gmail, Outlook, "
+                         "iCloud, Yahoo or Fastmail enter just the address and an app password; "
+                         "other providers also need their IMAP and SMTP servers."),
             fields=(
                 CredentialField("address", "Email address", "text", placeholder="assistant@example.com"),
                 CredentialField("display_name", "Sender name", "text", required=False, placeholder="Assistant"),
-                CredentialField("imap_url", "Incoming (IMAP) server", "url",
+                CredentialField("imap_url", "Incoming (IMAP) server", "url", required=False,
                                 placeholder="imaps://imap.example.com:993", schemes=("imaps",)),
-                CredentialField("smtp_url", "Outgoing (SMTP) server", "url",
+                CredentialField("smtp_url", "Outgoing (SMTP) server", "url", required=False,
                                 placeholder="smtps://smtp.example.com:465", schemes=("smtps", "smtp")),
                 CredentialField("username", "Username (if not the address)", "text", required=False),
                 CredentialField("password", "Password or app password", "secret"),

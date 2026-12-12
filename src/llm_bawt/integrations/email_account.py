@@ -65,6 +65,30 @@ def _server(url: str, default_port: int) -> tuple[str, int]:
     return parts.hostname, parts.port or default_port
 
 
+# Well-known providers: their servers are filled in from the address, so
+# connecting one takes only the address and an app password.
+PROVIDER_SERVERS: dict[str, tuple[str, str]] = {
+    "gmail.com": ("imaps://imap.gmail.com:993", "smtps://smtp.gmail.com:465"),
+    "googlemail.com": ("imaps://imap.gmail.com:993", "smtps://smtp.gmail.com:465"),
+    "outlook.com": ("imaps://outlook.office365.com:993", "smtp://smtp-mail.outlook.com:587"),
+    "hotmail.com": ("imaps://outlook.office365.com:993", "smtp://smtp-mail.outlook.com:587"),
+    "live.com": ("imaps://outlook.office365.com:993", "smtp://smtp-mail.outlook.com:587"),
+    "icloud.com": ("imaps://imap.mail.me.com:993", "smtp://smtp.mail.me.com:587"),
+    "me.com": ("imaps://imap.mail.me.com:993", "smtp://smtp.mail.me.com:587"),
+    "yahoo.com": ("imaps://imap.mail.yahoo.com:993", "smtps://smtp.mail.yahoo.com:465"),
+    "fastmail.com": ("imaps://imap.fastmail.com:993", "smtps://smtp.fastmail.com:465"),
+}
+
+
+def server_urls(address: str, imap_url: str = "", smtp_url: str = "") -> tuple[str, str]:
+    """The saved servers, or the provider's for a well-known address."""
+    preset = PROVIDER_SERVERS.get(address.rsplit("@", 1)[-1].strip().lower(), ("", ""))
+    imap, smtp = imap_url.strip() or preset[0], smtp_url.strip() or preset[1]
+    if not imap or not smtp:
+        raise EmailError("needs_server", "enter the IMAP and SMTP servers for this address")
+    return imap, smtp
+
+
 def load_account(config) -> EmailAccount | None:
     """The connected mailbox, ``None`` when none is set up."""
     try:
@@ -74,11 +98,11 @@ def load_account(config) -> EmailAccount | None:
     if found is None:
         return None
     meta = found.meta
-    imap_host, imap_port = _server(meta["imap_url"], 993)
-    smtp_url = meta["smtp_url"]
+    address = meta["address"].strip()
+    imap_url, smtp_url = server_urls(address, meta.get("imap_url") or "", meta.get("smtp_url") or "")
+    imap_host, imap_port = _server(imap_url, 993)
     smtp_tls = urlsplit(smtp_url).scheme == "smtps"
     smtp_host, smtp_port = _server(smtp_url, 465 if smtp_tls else 587)
-    address = meta["address"].strip()
     return EmailAccount(
         address=address, display_name=(meta.get("display_name") or "").strip(),
         imap_host=imap_host, imap_port=imap_port, smtp_host=smtp_host, smtp_port=smtp_port,
@@ -109,6 +133,10 @@ def _imap(account: EmailAccount) -> imaplib.IMAP4_SSL:
 
 
 def _quote(value: str) -> str:
+    # A quoted IMAP string can't carry line breaks or NUL; refusing them keeps
+    # caller text from ending the command and starting another.
+    if any(ord(ch) < 32 or ch == "\x7f" for ch in value):
+        raise EmailError("invalid_text", "search text and folder names must be one line")
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -314,7 +342,8 @@ def send(account: EmailAccount, message: EmailMessage) -> dict:
             server.starttls(context=context)
         with server:
             server.login(account.username, account.password)
-            server.send_message(message, from_addr=parseaddr(account.address)[1], to_addrs=recipients)
+            refused = server.send_message(message, from_addr=parseaddr(account.address)[1],
+                                          to_addrs=recipients)
     except smtplib.SMTPAuthenticationError:
         raise EmailError("smtp_login_failed") from None
     except smtplib.SMTPRecipientsRefused:
@@ -322,7 +351,49 @@ def send(account: EmailAccount, message: EmailMessage) -> dict:
     except (smtplib.SMTPException, OSError, ssl.SSLError):
         # Not retried: the message may have gone out (never risk a duplicate).
         raise EmailError("send_failed_check_sent_folder") from None
-    return {"sent": True, "message_id": str(message["Message-ID"]), "to": recipients}
+    refused_list = sorted(refused or {})
+    delivered = [addr for addr in recipients if addr not in refused]
+    result = {"sent": True, "message_id": str(message["Message-ID"]), "to": delivered}
+    if refused_list:
+        # Partly sent: say who didn't get it; never resend to the others.
+        result.update(partial=True, refused=refused_list)
+    return result
+
+
+_ERROR_WORDS = {
+    "not_connected": "No email account is saved yet.",
+    "needs_server": "Enter the IMAP and SMTP servers for this address.",
+    "invalid_server": "One of the server addresses isn't valid.",
+    "imap_login_failed": "The mail server refused the sign-in. Check the address and use an app password.",
+    "smtp_login_failed": "The outgoing server refused the sign-in. Check the username and app password.",
+    "imap_unreachable": "Couldn't reach the incoming (IMAP) server.",
+    "smtp_unreachable": "Couldn't reach the outgoing (SMTP) server.",
+}
+
+
+def describe_error(code: str) -> str:
+    return _ERROR_WORDS.get(code, "The email check failed.")
+
+
+def check(account: EmailAccount) -> dict:
+    """Sign in to both servers without reading or sending anything."""
+    client = _imap(account)
+    _logout(client)
+    try:
+        context = ssl.create_default_context()
+        if account.smtp_tls:
+            server: smtplib.SMTP = smtplib.SMTP_SSL(account.smtp_host, account.smtp_port,
+                                                    context=context, timeout=TIMEOUT_S)
+        else:
+            server = smtplib.SMTP(account.smtp_host, account.smtp_port, timeout=TIMEOUT_S)
+            server.starttls(context=context)
+        with server:
+            server.login(account.username, account.password)
+    except smtplib.SMTPAuthenticationError:
+        raise EmailError("smtp_login_failed") from None
+    except (smtplib.SMTPException, OSError, ssl.SSLError):
+        raise EmailError("smtp_unreachable") from None
+    return {"ok": True, "message": f"Working: bots can read and send as {account.address}."}
 
 
 def _now() -> float:
