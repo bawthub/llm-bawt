@@ -552,6 +552,8 @@ class ToolEventInterceptor:
             "response_id": item.get("response_id"),
             "ts": time.time(),
             "text_offset": text_chars,
+            # TASK-3118: reasoning units before this call (see ToolCallRecord).
+            "reasoning_offset": self.state.reasoning_units,
         })
         self.exec_stamps.on_tool_started(item.get("tool_use_id"), cid)
 

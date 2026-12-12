@@ -71,6 +71,19 @@ def _types(published):
     return [(e["_type"], e.get("event")) for e in published]
 
 
+def test_tool_start_records_the_reasoning_written_before_it():
+    # TASK-3118: a reloaded reply splits its reasoning between the calls.
+    h = _make()
+    list(h.it.run([
+        {"event": "reasoning", "text": "first🙂"},
+        {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu1", "provider": "claude"},
+        {"event": "reasoning", "text": "second"},
+        {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "tu2", "provider": "claude"},
+    ]))
+    starts = [e for e in h.published if e.get("event") == "tool_start"]
+    assert [e["reasoning_offset"] for e in starts] == [js_len("first🙂"), js_len("first🙂second")]
+
+
 def test_text_tool_text_ordering_offsets_and_paragraph_break():
     h = _make()
     out = list(h.it.run([

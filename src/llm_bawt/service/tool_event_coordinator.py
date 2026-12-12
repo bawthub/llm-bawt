@@ -64,6 +64,7 @@ class ToolEventCoordinator:
             started_at=event.get("ts"),
             exec_tracked=event.get("exec_tracked") is True,
             text_offset=event.get("text_offset"),
+            reasoning_offset=event.get("reasoning_offset"),
             tool_use_id=event.get("tool_use_id"),
             parent_tool_use_id=event.get("parent_tool_use_id"),
             response_id=event.get("response_id"),

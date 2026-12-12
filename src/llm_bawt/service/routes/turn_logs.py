@@ -105,6 +105,7 @@ def _records_to_calls(records: list[ToolCallRecord], *, turn_ended_at=None) -> l
             "ended_at": row.ended_at,
             "duration_ms": row.duration_ms,
             "text_offset": row.text_offset,
+            "reasoning_offset": row.reasoning_offset,
             "is_error": row.is_error,
             # TASK-344: SDK ids so sub-agent nesting survives reload.
             "tool_use_id": row.tool_use_id,

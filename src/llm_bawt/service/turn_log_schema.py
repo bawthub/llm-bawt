@@ -305,6 +305,11 @@ def bootstrap_turn_log_schema(conn) -> None:
         conn.execute(sa_text(
             "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS text_offset INTEGER"
         ))
+        # TASK-3118: reasoning units before each tool call (nullable; legacy
+        # rows keep one Thought row before the answer).
+        conn.execute(sa_text(
+            "ALTER TABLE tool_call_records ADD COLUMN IF NOT EXISTS reasoning_offset INTEGER"
+        ))
         # Persisted tool-call failure flag (see ToolCallRecord.is_error)
         # so the red error ring survives a reload/reconnect.
         conn.execute(sa_text(

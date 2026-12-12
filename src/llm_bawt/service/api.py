@@ -342,6 +342,7 @@ async def lifespan(app):
                         iteration=event_data.get("iteration", 1),
                         started_at=event_data.get("ts"),
                         text_offset=event_data.get("text_offset"),
+                        reasoning_offset=event_data.get("reasoning_offset"),
                         tool_use_id=event_data.get("tool_use_id"),
                         parent_tool_use_id=event_data.get("parent_tool_use_id"),
                         response_id=event_data.get("response_id"),

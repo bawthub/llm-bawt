@@ -98,6 +98,9 @@ class ToolCallRecord(SQLModel, table=True):
     )
     duration_ms: float | None = Field(default=None, sa_column=Column(Float, nullable=True))
     text_offset: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # TASK-3118: reasoning units emitted before this call, so a reloaded
+    # reply splits its reasoning between the calls it came between.
+    reasoning_offset: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     is_error: bool | None = Field(default=None, sa_column=Column(Boolean, nullable=True))
     tool_use_id: str | None = Field(default=None, index=True)
     parent_tool_use_id: str | None = Field(default=None, index=True)
@@ -288,6 +291,7 @@ class ToolCallStore:
         started_at: float | None = None,
         exec_tracked: bool = False,
         text_offset: int | None = None,
+        reasoning_offset: int | None = None,
         tool_use_id: str | None = None,
         parent_tool_use_id: str | None = None,
         response_id: str | None = None,
@@ -334,6 +338,8 @@ class ToolCallStore:
                         turn_id, tool_use_id, row.response_id, response_id,
                     )
             row.text_offset = text_offset
+            if isinstance(reasoning_offset, int) and reasoning_offset >= 0:
+                row.reasoning_offset = reasoning_offset
             row.tool_use_id = tool_use_id
             row.parent_tool_use_id = parent_tool_use_id
             session.add(row)
