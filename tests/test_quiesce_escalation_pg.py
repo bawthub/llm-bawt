@@ -250,10 +250,10 @@ def test_an_aborted_holdout_is_named_in_the_roster_and_resume_facts(rig):
         aborts = _escalations(conn, member["gate_id"], KIND_QUIESCE_ABORT)
         held = [dict(r) for r in conn.execute(text(_HELD), {"job": job_id}).mappings()]
 
-    class _S:
-        member_id, turn_id, drained, reason = member["id"], turn_id, False, "running"
+    from types import SimpleNamespace
 
-    row = _status_row(_S, None, aborts.get(member["id"]))
+    status = SimpleNamespace(member_id=member["id"], turn_id=turn_id, drained=False, reason="running")
+    row = _status_row(status, None, aborts.get(member["id"]))
     assert row["abort"] == "aborted:stopped" and row["aborted_at"]
     [h] = held
     assert QuiesceResumeSender._note(h)["abort"] == "aborted:stopped"
