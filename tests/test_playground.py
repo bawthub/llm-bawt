@@ -361,6 +361,9 @@ def test_tool_sends_inline_for_the_signed_caller(tool, pg, monkeypatch):
     assert result["title"] == "Notes" and result["sender_bot_id"] == "vex"
     assert "Don't open, fetch or screenshot" in result["notice"]
     assert "Don't open, fetch or screenshot" in playground_tools.playground_send.__doc__
+    # TASK-3034: the receipt links this artifact, for reuse in a later reply.
+    assert result["link"] == f"/bots/playground?open={result['id']}"
+    assert "[Title](link)" in playground_tools.playground_send.__doc__
     assert tool == [result["id"]]
     assert pg.store.get(result["id"], USER)["sender_bot_id"] == "vex"
 

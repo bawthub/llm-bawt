@@ -102,6 +102,9 @@ async def playground_send(
     content: it updates in place, live if the user has it open, with no new
     notification. Iterate on one artifact this way instead of sending copies.
 
+    The receipt's ``link`` opens this artifact. To point the user at it in a
+    later reply, write it as a Markdown link: ``[Title](link)``.
+
     Don't open, fetch or screenshot an artifact you sent. The chat card is the
     delivery, and opening it marks it read for the user.
     """
@@ -142,7 +145,7 @@ async def playground_send(
         await _bell(row)
     return {"id": row["id"], "kind": row["kind"], "size_bytes": row["size_bytes"],
             "status": status_of(row), "revision": row.get("revision") or 1,
-            "link": playground_bell.LINK,
+            "link": playground_bell.artifact_link(row["id"]),
             "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
             "notice": "Don't open, fetch or screenshot an artifact you sent. The chat card "
                       "is the delivery, and opening it marks it read for the user."}
