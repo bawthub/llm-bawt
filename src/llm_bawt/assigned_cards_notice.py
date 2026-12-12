@@ -71,9 +71,16 @@ def _fleet_rows(rows: list[dict]):
             and not r.get("archivedAt") and r.get("status") in STATUS_ORDER)
 
 
-def fleet_line(rows: list[dict], activity: dict[str, str]) -> str:
-    """Show live turn activity independently of cards and waiting counts."""
-    bots: dict[str, dict[str, Any]] = {}
+def fleet_line(rows: list[dict], activity: dict[str, str],
+               roster: dict[str, frozenset[str]] | None = None) -> str:
+    """Every roster bot (with its tags) plus any other card holder.
+
+    ``roster`` is the active, non-private agent bots and their tags, so an
+    idle bot with no cards still shows and an untagged one is visibly
+    untagged. A card holder outside the roster is listed without tags.
+    """
+    roster = roster or {}
+    bots: dict[str, dict[str, Any]] = {bot: {"active": [], "waiting": 0} for bot in roster}
     for r in _fleet_rows(rows):
         bot = r["agentBotId"]
         entry = bots.setdefault(bot, {"active": [], "waiting": 0})
@@ -85,16 +92,19 @@ def fleet_line(rows: list[dict], activity: dict[str, str]) -> str:
     for bot in sorted(bots):
         entry = bots[bot]
         cards = "+".join(sorted(entry["active"])) or "—"
-        parts.append(f"{bot} {activity.get(bot, 'unknown')} {cards} W{entry['waiting']}")
-    return "; ".join(parts) if parts else "no open assigned cards"
+        label = f"{bot}[{','.join(sorted(roster[bot])) or 'untagged'}]" if bot in roster else bot
+        parts.append(f"{label} {activity.get(bot, 'unknown')} {cards} W{entry['waiting']}")
+    return "; ".join(parts) if parts else "no agent bots or open assigned cards"
 
 
 def render(rows: list[dict], bot_id: str, coordinator: bool, *,
-           activity: dict[str, str] | None = None) -> tuple[str, str]:
+           activity: dict[str, str] | None = None,
+           roster: dict[str, frozenset[str]] | None = None) -> tuple[str, str]:
     """``(cards, fleet)`` placeholder values; fleet is empty for non-coordinators."""
     lines = card_lines(rows, bot_id)
     cards = "\n".join(lines) if lines else "- none"
-    fleet = (f"\nFleet (bot, live turn, IN_PROGRESS card, W=waiting): {fleet_line(rows, activity or {})}"
+    fleet = (f"\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting): "
+             f"{fleet_line(rows, activity or {}, roster)}"
              if coordinator else "")
     return cards, fleet
 
@@ -133,12 +143,34 @@ def is_coordinator(engine, bot_id: str) -> bool:
         return grants.holds_capability(conn, bot_id, FLEET_CAPABILITY)
 
 
-def fleet_activity(engine, rows: list[dict]) -> dict[str, str]:
-    """One advisory admission snapshot, only for visible bots on this board."""
+def fleet_roster(engine) -> dict[str, frozenset[str]]:
+    """Active, non-private agent bots and their tags: the ``bots_list_available``
+    visibility rule, limited to agent bots. Empty (card holders only) when unreadable."""
+    from sqlalchemy import text
+
+    from .bot_tags.facade import BotTags
+    from .bot_types import normalize_bot_type
+
+    try:
+        tags = BotTags(engine).snapshot()
+        with engine.connect() as conn:
+            profiles = conn.execute(text("SELECT slug, bot_type, agent_backend FROM bot_profiles")).mappings().all()
+        return {
+            p["slug"]: tags.tags[p["slug"]] for p in profiles
+            if normalize_bot_type(p["bot_type"], p["agent_backend"]) == "agent"
+            and p["slug"] in tags.known_bots and tags.excluded_reason(p["slug"]) is None
+        }
+    except Exception:
+        logger.warning("Fleet roster unavailable; listing card holders only", exc_info=True)
+        return {}
+
+
+def fleet_activity(engine, rows: list[dict], roster: dict[str, frozenset[str]] | None = None) -> dict[str, str]:
+    """One advisory admission snapshot, only for visible roster bots and card holders."""
     from .bot_tags.facade import BotTags
     from .service.turn_admission import peek_targets
 
-    bots = {row["agentBotId"] for row in _fleet_rows(rows)}
+    bots = {row["agentBotId"] for row in _fleet_rows(rows)} | set(roster or ())
     if not bots:
         return {}
     try:
@@ -181,8 +213,9 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
             return None
         rows = board_rows()
         coordinator = is_coordinator(engine, bot_id)
-        activity = fleet_activity(engine, rows) if coordinator else None
-        cards, fleet = render(rows, bot_id, coordinator, activity=activity)
+        roster = fleet_roster(engine) if coordinator else None
+        activity = fleet_activity(engine, rows, roster) if coordinator else None
+        cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster)
         return render_block(bot_id, cards, fleet)
     except Exception:
         logger.warning("assigned cards block failed for %s session %s; the turn continues without it",

@@ -50,7 +50,57 @@ def test_fleet_line():
     waiting = [row(1, "WAITING", bot="worker")]
     assert acn.fleet_line(waiting, {"worker": "busy"}) == "worker busy — W1"
     assert acn.fleet_line(waiting, {}) == "worker unknown — W1"
-    assert acn.fleet_line([], {}) == "no open assigned cards"
+    assert acn.fleet_line([], {}) == "no agent bots or open assigned cards"
+
+
+def test_fleet_line_lists_idle_roster_bots_with_tags():
+    """TASK-3037: an idle coder with no cards still shows; an untagged bot reads as untagged."""
+    roster = {"al": frozenset({"coder"}), "idle-coder": frozenset({"coder"}),
+              "plain": frozenset(), "lead": frozenset({"coordinator", "coder"})}
+    line = acn.fleet_line(ROWS, {"al": "busy", "idle-coder": "idle"}, roster)
+    assert line == ("al[coder] busy TASK-2 W1; idle-coder[coder] idle — W0; lead[coder,coordinator] unknown — W0; "
+                    "plain[untagged] unknown — W0; vex unknown TASK-7 W1")
+
+
+class _Conn:
+    def __init__(self, profiles):
+        self.profiles = profiles
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, _sql):
+        return SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: self.profiles))
+
+
+def test_fleet_roster_is_active_public_agent_bots(monkeypatch):
+    from llm_bawt.bot_tags.facade import TagSnapshot
+
+    tags = TagSnapshot(tags={
+        "coder-a": frozenset({"coder"}), "untagged": frozenset(), "chatty": frozenset(),
+        "secret": frozenset({"private", "coder"}), "retired": frozenset({"inactive", "coder"}),
+    })
+    profiles = [
+        {"slug": "coder-a", "bot_type": None, "agent_backend": "claude-code"},
+        {"slug": "untagged", "bot_type": "agent", "agent_backend": None},
+        {"slug": "chatty", "bot_type": "chat", "agent_backend": None},
+        {"slug": "secret", "bot_type": None, "agent_backend": "claude-code"},
+        {"slug": "retired", "bot_type": None, "agent_backend": "claude-code"},
+        {"slug": "brand-new", "bot_type": None, "agent_backend": "claude-code"},  # not in the snapshot
+    ]
+    monkeypatch.setattr("llm_bawt.bot_tags.facade.BotTags.snapshot", lambda _: tags)
+    engine = SimpleNamespace(connect=lambda: _Conn(profiles))
+    assert acn.fleet_roster(engine) == {"coder-a": frozenset({"coder"}), "untagged": frozenset()}
+
+
+def test_fleet_roster_unreadable_is_empty(monkeypatch):
+    def boom(_):
+        raise RuntimeError("db down")
+    monkeypatch.setattr("llm_bawt.bot_tags.facade.BotTags.snapshot", boom)
+    assert acn.fleet_roster(object()) == {}
 
 
 def test_render_default_body_coordinator_and_not():
@@ -60,7 +110,7 @@ def test_render_default_body_coordinator_and_not():
     assert "- TASK-7 IN_PROGRESS" in text and "Fleet" not in text
     cards, fleet = acn.render([], "snark", coordinator=True)
     text = render_template(ASSIGNED_CARDS, {"cards": cards, "fleet": fleet})
-    assert "- none\nFleet (bot, live turn, IN_PROGRESS card, W=waiting): no open assigned cards\n" in text
+    assert "- none\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting): no agent bots or open assigned cards\n" in text
 
 
 @pytest.mark.parametrize("unavailable", [False, True])
