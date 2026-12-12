@@ -164,7 +164,7 @@ class DeliveryCreate(_DeliveryFields):
     )
     owner_user_id: str | None = Field(
         default=None, min_length=1, max_length=128,
-        description="System notices only: the chat owner (default DEFAULT_USER); echoed on the receipt.",
+        description="Bot-authored or System deliveries: the chat owner (default DEFAULT_USER); echoed on the receipt.",
     )
 
     @model_validator(mode="after")
@@ -468,9 +468,12 @@ class DeliverySender:
             if (sender != SYSTEM_BOT_ID or body.reply_mode != "async" or body.from_selector
                     or body.reset_requested or body.steer_only):
                 raise DeliveryRefused(status_code=422, detail="System authors are only for plain service notices")
-        elif body.owner_user_id is not None and not remote:
+        elif body.owner_user_id is not None and not remote and author.entity_type != "bot":
             # Remote mail also names its owner: the person whose connection carried it.
-            raise DeliveryRefused(status_code=422, detail="owner_user_id is only for System notices and remote mail")
+            # A bot-authored service dispatch (a card one bot assigned another,
+            # TASK-3136) names the owner whose chat it lands in; owner_user_id
+            # is privileged, so a bot-capability caller is refused above.
+            raise DeliveryRefused(status_code=422, detail="owner_user_id is only for bot-authored or System deliveries")
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:
@@ -725,7 +728,7 @@ class DeliverySender:
         )
         if stored_payload.get(STEER_ONLY_KEY):
             status_code, result = _steer_only_receipt(current, status_code, result)
-        if system_notice:
-            # TASK-2927: the owner whose chat it reached, for the caller to verify.
+        if system_notice or (body.owner_user_id is not None and author.entity_type == "bot"):
+            # TASK-2927/3136: the owner whose chat it reached, for the caller to verify.
             result["owner_user_id"] = stored_payload.get("user")
         return status_code, result

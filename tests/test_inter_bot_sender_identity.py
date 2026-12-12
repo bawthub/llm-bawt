@@ -428,10 +428,24 @@ def test_remote_mail_with_an_owner_reaches_a_chat_bot(delivery_route, monkeypatc
     assert delivery_route.enqueue.call_args.kwargs["payload"]["user"] == "second-user"
 
 
-def test_owner_user_id_is_only_for_system_notices(delivery_route) -> None:
-    with pytest.raises(HTTPException, match="only for System notices") as error:
-        _create(sender_bot_id="al", owner_user_id="second-user")
+def test_owner_user_id_is_refused_for_a_user_author(delivery_route) -> None:
+    with pytest.raises(HTTPException, match="only for bot-authored or System") as error:
+        _create(sender_bot_id="snark", author_entity_type="user", author_entity_id="first-user",
+                owner_user_id="second-user")
     assert error.value.status_code == 422
+
+
+def test_bot_assigned_handoff_lands_in_the_named_owners_chat(delivery_route) -> None:
+    """TASK-3136: one bot hands another a card; it reads as that bot, in the owner's chat."""
+    delivery_route.payload.return_value = {"user": "second-user"}
+    body = route.DeliveryCreate(
+        target_bot_id="snark", message="card", session_policy="continue", sender_bot_id="al",
+        author_entity_type="bot", author_entity_id="al", owner_user_id="second-user",
+        prefer_steer=False, user_message_id="00000000-0000-4000-8000-000000003136",
+    )
+    asyncio.run(route.create_delivery(body))
+    payload = delivery_route.enqueue.call_args.kwargs["payload"]
+    assert payload["user"] == "second-user"
 
 
 @pytest.mark.parametrize("recipient", [
