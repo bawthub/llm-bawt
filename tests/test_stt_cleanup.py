@@ -55,6 +55,7 @@ def test_input_carries_only_the_last_two_messages() -> None:
         ("turn the fan on", "Don't turn the fan on."),
         ("Don\u2019t turn off the lights", "Turn off the lights."),
         ("Don't stop. Go.", "Stop. Don't go."),
+        ("Don't turn left. Turn right.", "Turn left. Don't turn right."),
         (
             "turn off the lights and do not turn on the fan",
             "Do not turn off the lights and turn on the fan.",
@@ -65,7 +66,8 @@ def test_a_cleanup_that_adds_or_removes_a_negation_falls_back(raw: str, cleaned:
     assert accept_cleanup(raw, cleaned) is None
 
 
-def test_fixing_words_around_a_negation_is_kept() -> None:
-    assert accept_cleanup("dont turn of the lights", "Don't turn off the lights.") == (
+def test_a_negated_transcript_keeps_its_words() -> None:
+    assert accept_cleanup("dont turn of the lights", "Don't turn off the lights.") is None
+    assert accept_cleanup("dont turn off the lights", "Don't turn off the lights.") == (
         "Don't turn off the lights."
     )

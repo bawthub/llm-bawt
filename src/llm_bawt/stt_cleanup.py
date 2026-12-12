@@ -30,8 +30,8 @@ MAX_GROWTH_WORDS = 4
 MAX_GROWTH_RATIO = 1.3
 
 _WORD = re.compile(r"[\w']+")
-# A cleanup may fix the words around a negation but never add or remove one:
-# "do not turn off the lights" must not become "turn off the lights".
+# Negations, apostrophes removed. A cleanup never rewords a transcript that has
+# one: "do not turn off the lights" must not become "turn off the lights".
 NEGATIONS = frozenset({
     "not", "no", "never", "nothing", "nobody", "none", "neither", "nor",
     "cannot", "without", "nope", "nah",
@@ -41,34 +41,22 @@ NEGATIONS = frozenset({
 })
 
 
-# A cleanup may fix the words around a negation but not what it negates: each
-# negation must stay with the same next word, near the same place.
-MAX_NEGATION_SHIFT = 2
-
-
-def _words(text: str) -> list[str]:
+def _raw_words(text: str) -> list[str]:
     return [w.lower() for w in _WORD.findall(text.replace("\u2019", "'"))]
 
 
-def _is_negation(word: str) -> bool:
-    return word in NEGATIONS or word.endswith("n't")
-
-
-def negation_anchors(text: str) -> list[tuple[int, str]]:
-    words = _words(text)
-    return [
-        (i, words[i + 1] if i + 1 < len(words) else "")
-        for i, w in enumerate(words)
-        if _is_negation(w)
-    ]
+def _has_negation(text: str) -> bool:
+    return any(w.endswith("n't") or w.replace("'", "") in NEGATIONS for w in _raw_words(text))
 
 
 def negations_kept(raw: str, cleaned: str) -> bool:
-    before, after = negation_anchors(raw), negation_anchors(cleaned)
-    return len(before) == len(after) and all(
-        abs(a - b) <= MAX_NEGATION_SHIFT and next_a == next_b
-        for (a, next_a), (b, next_b) in zip(before, after)
-    )
+    """A transcript with a negation keeps its exact words; only punctuation,
+    capitals and apostrophes may change. No guard can tell which command a
+    moved "not" belongs to, so a negated utterance is never reworded."""
+    if not (_has_negation(raw) or _has_negation(cleaned)):
+        return True
+    strip = lambda t: [w.replace("'", "") for w in _raw_words(t)]  # noqa: E731
+    return strip(raw) == strip(cleaned)
 
 
 def resolve_cleanup_prompt() -> str:
