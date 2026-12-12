@@ -294,6 +294,17 @@ def _seed_access_paths(conn) -> None:
                 "engine_kind": path.engine_kind,
             },
         )
+    # TASK-3052: a tenant that connected Ollama before ollama-anthropic existed
+    # has the server URL only on the chat-completions path. Copy its root (the
+    # native /v1/messages surface lives there, not under /v1) so agent turns
+    # don't fall back to the bridge's own localhost.
+    conn.execute(text("""
+        UPDATE access_paths a
+        SET base_url = regexp_replace(o.base_url, '/v1/?$', '')
+        FROM access_paths o
+        WHERE a.key = 'ollama-anthropic' AND a.base_url IS NULL
+          AND o.key = 'ollama' AND o.base_url IS NOT NULL AND o.base_url <> ''
+    """))
 
 
 #: Harness retired with its bridge (TASK-1439). Its rows have no endpoint to

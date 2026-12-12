@@ -95,3 +95,18 @@ def test_unresolved_assignment_still_fails_on_a_current_catalog(engine):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM bot_profiles WHERE slug='fixture-unresolved-catalog'"))
+
+
+def test_seed_backfills_the_agent_ollama_path_from_an_earlier_connection(engine):
+    """TASK-3052 (Loopy review): a tenant connected before ollama-anthropic
+    existed gets the server root copied over, without /v1."""
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE access_paths SET base_url='http://box:11434/v1' WHERE key='ollama'"))
+        conn.execute(text("UPDATE access_paths SET base_url=NULL WHERE key='ollama-anthropic'"))
+        catalog._seed_access_paths(conn)
+        url = conn.execute(text("SELECT base_url FROM access_paths WHERE key='ollama-anthropic'")).scalar()
+        conn.execute(text("UPDATE access_paths SET base_url='http://other:1' WHERE key='ollama'"))
+        catalog._seed_access_paths(conn)  # never overwrites a set URL
+        again = conn.execute(text("SELECT base_url FROM access_paths WHERE key='ollama-anthropic'")).scalar()
+        conn.execute(text("UPDATE access_paths SET base_url=NULL WHERE key IN ('ollama', 'ollama-anthropic')"))
+    assert url == "http://box:11434" and again == url
