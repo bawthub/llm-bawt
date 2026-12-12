@@ -1,0 +1,84 @@
+"""Email integration unit tests (TASK-3038): no network, IMAP/SMTP mocked."""
+from email.message import EmailMessage
+import smtplib
+
+import pytest
+
+from llm_bawt.integrations import email_account as ea
+
+
+ACCOUNT = ea.EmailAccount(
+    address="agent@example.com", display_name="Agent", imap_host="imap.example.com", imap_port=993,
+    smtp_host="smtp.example.com", smtp_port=465, smtp_tls=True, username="agent@example.com",
+    password="not-a-real-secret",
+)
+
+
+def test_repr_hides_password():
+    assert "not-a-real-secret" not in repr(ACCOUNT)
+
+
+def test_criteria_quotes_and_validates():
+    assert ea._criteria() == ["ALL"]
+    assert ea._criteria(from_='a "b"', unread_only=True) == ["FROM", '"a \\"b\\""', "UNSEEN"]
+    assert ea._criteria(since="01-Dec-2026") == ["SINCE", "01-Dec-2026"]
+    with pytest.raises(ea.EmailError) as err:
+        ea._criteria(since="2026-12-01")
+    assert err.value.code == "invalid_since"
+
+
+def test_compose_rejects_bad_and_bulk_recipients():
+    with pytest.raises(ea.EmailError) as err:
+        ea.compose(ACCOUNT, to=[], subject="s", body="b")
+    assert err.value.code == "no_recipient"
+    with pytest.raises(ea.EmailError) as err:
+        ea.compose(ACCOUNT, to=["not-an-address"], subject="s", body="b")
+    assert err.value.code == "invalid_recipient"
+    many = [f"user{i}@example.com" for i in range(ea.MAX_RECIPIENTS + 1)]
+    with pytest.raises(ea.EmailError) as err:
+        ea.compose(ACCOUNT, to=many, subject="s", body="b")
+    assert err.value.code == "too_many_recipients"
+
+
+def test_compose_new_message_has_signature_and_ids():
+    message = ea.compose(ACCOUNT, to=["friend@example.org"], cc="other@example.org",
+                         subject="Hello", body="Hi there", signature="-- \nSent by bot")
+    assert message["To"] == "friend@example.org"
+    assert message["Cc"] == "other@example.org"
+    assert message["Subject"] == "Hello"
+    assert message["Message-ID"].endswith("@example.com>")
+    assert "In-Reply-To" not in message
+    assert message.get_content().endswith("Hi there\n\n-- \nSent by bot\n")
+
+
+def test_compose_reply_threads_on_parent(monkeypatch):
+    parent = EmailMessage()
+    parent["Message-ID"] = "<p2@example.org>"
+    parent["References"] = "<p1@example.org>"
+    parent["Subject"] = "Plans"
+    fake = object()
+    monkeypatch.setattr(ea, "_imap", lambda account: fake)
+    monkeypatch.setattr(ea, "_folder", lambda client, folder: None)
+    monkeypatch.setattr(ea, "_fetch", lambda client, uid: parent)
+    monkeypatch.setattr(ea, "_logout", lambda client: None)
+    message = ea.compose(ACCOUNT, to=["friend@example.org"], subject="", body="Sure", reply_to_uid="7")
+    assert message["In-Reply-To"] == "<p2@example.org>"
+    assert message["References"] == "<p1@example.org> <p2@example.org>"
+    assert message["Subject"] == "Re: Plans"
+
+
+def test_send_failure_is_never_retried(monkeypatch):
+    calls = []
+
+    class Boom:
+        def __init__(self, *args, **kwargs):
+            calls.append(1)
+            raise smtplib.SMTPServerDisconnected("gone")
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Boom)
+    message = ea.compose(ACCOUNT, to=["friend@example.org"], subject="s", body="b")
+    with pytest.raises(ea.EmailError) as err:
+        ea.send(ACCOUNT, message)
+    assert err.value.code == "send_failed_check_sent_folder"
+    assert len(calls) == 1
+

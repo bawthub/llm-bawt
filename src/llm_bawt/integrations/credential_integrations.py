@@ -41,6 +41,8 @@ class CredentialField:
     # A text value that becomes part of the server's hostname, such as a cloud
     # region: it must be a single DNS label and counts as part of the address.
     host_label: bool = False
+    # URL schemes a ``url`` field accepts (TASK-3038: mail servers).
+    schemes: tuple[str, ...] = ("http", "https")
 
     @property
     def secret(self) -> bool:
@@ -133,6 +135,23 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
             ),
         ),
         CredentialIntegration(
+            # TASK-3038: one mailbox bots can read, draft in and send from.
+            id="email",
+            label="Email",
+            description="An email account your bots can read, draft and send from (IMAP and SMTP).",
+            fields=(
+                CredentialField("address", "Email address", "text", placeholder="assistant@example.com"),
+                CredentialField("display_name", "Sender name", "text", required=False, placeholder="Assistant"),
+                CredentialField("imap_url", "Incoming (IMAP) server", "url",
+                                placeholder="imaps://imap.example.com:993", schemes=("imaps",)),
+                CredentialField("smtp_url", "Outgoing (SMTP) server", "url",
+                                placeholder="smtps://smtp.example.com:465", schemes=("smtps", "smtp")),
+                CredentialField("username", "Username (if not the address)", "text", required=False),
+                CredentialField("password", "Password or app password", "secret"),
+            ),
+            bawthub_readable=False,
+        ),
+        CredentialIntegration(
             id="home-assistant",
             label="Home Assistant",
             description="Weather and home state from Home Assistant.",
@@ -201,12 +220,12 @@ def _clean(value: object) -> str:
 _HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 
-def _valid_url(value: str) -> bool:
+def _valid_url(value: str, schemes: tuple[str, ...] = ("http", "https")) -> bool:
     try:
         parts = urlsplit(value)
     except ValueError:
         return False
-    return parts.scheme in ("http", "https") and bool(parts.hostname) and not parts.username and not parts.password
+    return parts.scheme in schemes and bool(parts.hostname) and not parts.username and not parts.password
 
 
 class CredentialIntegrations:
@@ -280,7 +299,7 @@ class CredentialIntegrations:
             raise IntegrationError("invalid_field")
         cleaned = {name: _clean(raw) for name, raw in values.items()}
         for name, value in cleaned.items():
-            if value and definition.field(name).kind == "url" and not _valid_url(value):
+            if value and definition.field(name).kind == "url" and not _valid_url(value, definition.field(name).schemes):
                 raise IntegrationError("invalid_url")
             if value and definition.field(name).host_label and not _HOST_LABEL.fullmatch(value):
                 raise IntegrationError("invalid_region")

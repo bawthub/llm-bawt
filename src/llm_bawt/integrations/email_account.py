@@ -1,0 +1,330 @@
+"""One mailbox bots can search, read, draft in and send from (TASK-3038).
+
+Credentials come only from the encrypted ``integration_connection:email``
+record (the Integrations credentials form / setup step), resolved per call so
+a saved or rotated password applies without a restart. IMAP and SMTP cover
+Gmail (app password), Outlook, Fastmail and other providers with one path.
+
+Everything read from the mailbox is untrusted content: the MCP layer marks
+``email_search``/``email_read`` as external sources. Sending goes through the
+approval policy (seeded ``require_approval`` on ``email_send``).
+"""
+from __future__ import annotations
+
+import email
+import email.policy
+import imaplib
+import re
+import smtplib
+import ssl
+from dataclasses import dataclass
+from email.headerregistry import Address
+from email.message import EmailMessage
+from email.utils import formatdate, getaddresses, make_msgid, parseaddr
+from html import unescape
+from urllib.parse import urlsplit
+
+from llm_bawt.service.connection_secrets import ConnectionUnavailable, integration_spec, read_connection
+
+INTEGRATION_ID = "email"
+TIMEOUT_S = 30
+MAX_RESULTS = 50
+MAX_BODY_CHARS = 20_000
+MAX_RECIPIENTS = 20
+_ADDRESS = re.compile(r"[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+")
+
+
+class EmailError(Exception):
+    """A bounded public code; never an upstream response or the password."""
+
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(code if not detail else f"{code}: {detail}")
+        self.code = code
+
+
+@dataclass(frozen=True)
+class EmailAccount:
+    address: str
+    display_name: str
+    imap_host: str
+    imap_port: int
+    smtp_host: str
+    smtp_port: int
+    smtp_tls: bool  # implicit TLS (smtps); False means STARTTLS
+    username: str
+    password: str
+
+    def __repr__(self) -> str:  # never show the password
+        return f"EmailAccount(address={self.address!r}, password=<set>)"
+
+
+def _server(url: str, default_port: int) -> tuple[str, int]:
+    parts = urlsplit(url)
+    if not parts.hostname:
+        raise EmailError("invalid_server")
+    return parts.hostname, parts.port or default_port
+
+
+def load_account(config) -> EmailAccount | None:
+    """The connected mailbox, ``None`` when none is set up."""
+    try:
+        found = read_connection(config, "integration", INTEGRATION_ID, integration_spec(INTEGRATION_ID))
+    except ConnectionUnavailable as error:
+        raise EmailError("not_connected" if error.code == "not_connected" else "unavailable") from None
+    if found is None:
+        return None
+    meta = found.meta
+    imap_host, imap_port = _server(meta["imap_url"], 993)
+    smtp_url = meta["smtp_url"]
+    smtp_tls = urlsplit(smtp_url).scheme == "smtps"
+    smtp_host, smtp_port = _server(smtp_url, 465 if smtp_tls else 587)
+    address = meta["address"].strip()
+    return EmailAccount(
+        address=address, display_name=(meta.get("display_name") or "").strip(),
+        imap_host=imap_host, imap_port=imap_port, smtp_host=smtp_host, smtp_port=smtp_port,
+        smtp_tls=smtp_tls, username=(meta.get("username") or "").strip() or address,
+        password=found.secret["password"],
+    )
+
+
+def require_account(config) -> EmailAccount:
+    account = load_account(config)
+    if account is None:
+        raise EmailError("not_connected", "connect an email account in Integrations or setup first")
+    return account
+
+
+# ── IMAP ────────────────────────────────────────────────────────────────
+
+def _imap(account: EmailAccount) -> imaplib.IMAP4_SSL:
+    try:
+        client = imaplib.IMAP4_SSL(account.imap_host, account.imap_port,
+                                   ssl_context=ssl.create_default_context(), timeout=TIMEOUT_S)
+        client.login(account.username, account.password)
+        return client
+    except imaplib.IMAP4.error:
+        raise EmailError("imap_login_failed") from None
+    except (OSError, ssl.SSLError):
+        raise EmailError("imap_unreachable") from None
+
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _criteria(*, from_: str = "", to: str = "", subject: str = "", text: str = "",
+              since: str = "", unread_only: bool = False) -> list[str]:
+    parts: list[str] = []
+    for key, value in (("FROM", from_), ("TO", to), ("SUBJECT", subject), ("TEXT", text)):
+        if value.strip():
+            parts += [key, _quote(value.strip())]
+    if since.strip():
+        if not re.fullmatch(r"\d{1,2}-[A-Za-z]{3}-\d{4}", since.strip()):
+            raise EmailError("invalid_since", "use DD-Mon-YYYY, e.g. 01-Dec-2026")
+        parts += ["SINCE", since.strip()]
+    if unread_only:
+        parts.append("UNSEEN")
+    return parts or ["ALL"]
+
+
+def _decode(value: str | None) -> str:
+    if not value:
+        return ""
+    return str(email.header.make_header(email.header.decode_header(value)))
+
+
+def _folder(client: imaplib.IMAP4_SSL, folder: str) -> None:
+    status, _ = client.select(_quote(folder or "INBOX"), readonly=True)
+    if status != "OK":
+        raise EmailError("folder_not_found")
+
+
+def _special_folder(client: imaplib.IMAP4_SSL, flag: str, fallback: str) -> str:
+    status, rows = client.list()
+    if status == "OK":
+        for row in rows or []:
+            line = row.decode(errors="replace") if isinstance(row, bytes) else str(row)
+            if flag in line:
+                match = re.search(r'"([^"]+)"\s*$|(\S+)\s*$', line)
+                if match:
+                    return match.group(1) or match.group(2)
+    return fallback
+
+
+def search(account: EmailAccount, *, folder: str = "INBOX", limit: int = 20, **criteria) -> list[dict]:
+    """Newest first: uid, from, to, subject, date, message_id."""
+    limit = max(1, min(int(limit), MAX_RESULTS))
+    client = _imap(account)
+    try:
+        _folder(client, folder)
+        status, data = client.uid("SEARCH", None, *_criteria(**criteria))
+        if status != "OK":
+            raise EmailError("search_failed")
+        uids = (data[0] or b"").split()[-limit:][::-1]
+        if not uids:
+            return []
+        status, rows = client.uid("FETCH", b",".join(uids).decode(),
+                                  "(UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])")
+        results: dict[str, dict] = {}
+        for row in rows or []:
+            if not isinstance(row, tuple):
+                continue
+            uid = re.search(rb"UID (\d+)", row[0])
+            headers = email.message_from_bytes(row[1], policy=email.policy.compat32)
+            if uid:
+                results[uid.group(1).decode()] = {
+                    "uid": uid.group(1).decode(), "from": _decode(headers["From"]), "to": _decode(headers["To"]),
+                    "subject": _decode(headers["Subject"]), "date": headers["Date"] or "",
+                    "message_id": (headers["Message-ID"] or "").strip(),
+                }
+        return [results[u.decode()] for u in uids if u.decode() in results]
+    finally:
+        _logout(client)
+
+
+def _logout(client: imaplib.IMAP4_SSL) -> None:
+    try:
+        client.logout()
+    except Exception:  # noqa: BLE001 - best-effort close
+        pass
+
+
+def _fetch(client: imaplib.IMAP4_SSL, uid: str) -> EmailMessage:
+    if not re.fullmatch(r"\d{1,10}", str(uid)):
+        raise EmailError("invalid_uid")
+    status, rows = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
+    raw = next((row[1] for row in rows or [] if isinstance(row, tuple)), None)
+    if status != "OK" or raw is None:
+        raise EmailError("message_not_found")
+    return email.message_from_bytes(raw, policy=email.policy.default)  # type: ignore[return-value]
+
+
+def _html_text(html: str) -> str:
+    html = re.sub(r"(?is)<(script|style).*?</\1>", "", html)
+    html = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", html)
+    return unescape(re.sub(r"<[^>]+>", "", html))
+
+
+def _body_text(message: EmailMessage) -> str:
+    part = message.get_body(preferencelist=("plain", "html"))
+    if part is None:
+        return ""
+    content = part.get_content()
+    text = _html_text(content) if part.get_content_type() == "text/html" else content
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:MAX_BODY_CHARS] + ("\n[truncated]" if len(text) > MAX_BODY_CHARS else "")
+
+
+def read(account: EmailAccount, uid: str, *, folder: str = "INBOX") -> dict:
+    client = _imap(account)
+    try:
+        _folder(client, folder)
+        message = _fetch(client, uid)
+    finally:
+        _logout(client)
+    attachments = [
+        {"filename": part.get_filename() or "", "content_type": part.get_content_type(),
+         "size": len(part.get_payload(decode=True) or b"")}
+        for part in message.iter_attachments()
+    ]
+    return {
+        "uid": str(uid), "folder": folder, "from": str(message["From"] or ""), "to": str(message["To"] or ""),
+        "cc": str(message["Cc"] or ""), "subject": str(message["Subject"] or ""), "date": str(message["Date"] or ""),
+        "message_id": str(message["Message-ID"] or "").strip(), "body": _body_text(message),
+        "attachments": attachments,
+    }
+
+
+# ── Compose, draft, send ────────────────────────────────────────────────
+
+def _recipients(values: list[str] | str | None) -> list[str]:
+    if not values:
+        return []
+    items = [values] if isinstance(values, str) else list(values)
+    found = [addr for _, addr in getaddresses(items) if addr]
+    bad = [addr for addr in found if not _ADDRESS.fullmatch(addr)]
+    if bad:
+        raise EmailError("invalid_recipient", ", ".join(bad[:3]))
+    return found
+
+
+def compose(account: EmailAccount, *, to: list[str] | str, subject: str, body: str,
+            cc: list[str] | str | None = None, reply_to_uid: str | None = None,
+            folder: str = "INBOX", signature: str = "") -> EmailMessage:
+    """Build the message; a reply threads on the parent (In-Reply-To/References)."""
+    to_list, cc_list = _recipients(to), _recipients(cc)
+    if not to_list:
+        raise EmailError("no_recipient")
+    if len(to_list) + len(cc_list) > MAX_RECIPIENTS:
+        raise EmailError("too_many_recipients", f"at most {MAX_RECIPIENTS}; no bulk mail")
+    message = EmailMessage()
+    domain = account.address.rsplit("@", 1)[-1]
+    if account.display_name:
+        local, _, host = account.address.partition("@")
+        message["From"] = Address(account.display_name, local, host)
+    else:
+        message["From"] = account.address
+    message["To"] = ", ".join(to_list)
+    if cc_list:
+        message["Cc"] = ", ".join(cc_list)
+    message["Date"] = formatdate(localtime=True)
+    message["Message-ID"] = make_msgid(domain=domain)
+    if reply_to_uid:
+        client = _imap(account)
+        try:
+            _folder(client, folder)
+            parent = _fetch(client, reply_to_uid)
+        finally:
+            _logout(client)
+        parent_id = str(parent["Message-ID"] or "").strip()
+        if parent_id:
+            message["In-Reply-To"] = parent_id
+            message["References"] = " ".join(filter(None, [str(parent["References"] or "").strip(), parent_id]))
+        parent_subject = str(parent["Subject"] or "")
+        if not subject.strip():
+            subject = parent_subject if parent_subject.lower().startswith("re:") else f"Re: {parent_subject}"
+    message["Subject"] = subject.strip() or "(no subject)"
+    message.set_content(body.rstrip() + (f"\n\n{signature}" if signature else "") + "\n")
+    return message
+
+
+def save_draft(account: EmailAccount, message: EmailMessage) -> dict:
+    client = _imap(account)
+    try:
+        drafts = _special_folder(client, "\\Drafts", "Drafts")
+        status, _ = client.append(_quote(drafts), "(\\Draft)", imaplib.Time2Internaldate(_now()),
+                                  message.as_bytes())
+        if status != "OK":
+            raise EmailError("draft_failed")
+        return {"saved_to": drafts, "message_id": str(message["Message-ID"])}
+    finally:
+        _logout(client)
+
+
+def send(account: EmailAccount, message: EmailMessage) -> dict:
+    recipients = [addr for _, addr in getaddresses(
+        [str(message["To"] or ""), str(message["Cc"] or "")]) if addr]
+    try:
+        context = ssl.create_default_context()
+        if account.smtp_tls:
+            server: smtplib.SMTP = smtplib.SMTP_SSL(account.smtp_host, account.smtp_port,
+                                                    context=context, timeout=TIMEOUT_S)
+        else:
+            server = smtplib.SMTP(account.smtp_host, account.smtp_port, timeout=TIMEOUT_S)
+            server.starttls(context=context)
+        with server:
+            server.login(account.username, account.password)
+            server.send_message(message, from_addr=parseaddr(account.address)[1], to_addrs=recipients)
+    except smtplib.SMTPAuthenticationError:
+        raise EmailError("smtp_login_failed") from None
+    except smtplib.SMTPRecipientsRefused:
+        raise EmailError("recipient_refused") from None
+    except (smtplib.SMTPException, OSError, ssl.SSLError):
+        # Not retried: the message may have gone out (never risk a duplicate).
+        raise EmailError("send_failed_check_sent_folder") from None
+    return {"sent": True, "message_id": str(message["Message-ID"]), "to": recipients}
+
+
+def _now() -> float:
+    import time
+    return time.time()
