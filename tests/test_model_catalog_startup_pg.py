@@ -19,8 +19,11 @@ def engine(private_app_pg):
 
 
 @pytest.mark.parametrize("unstamped", [False, True])
-def test_ready_catalog_needs_no_ddl_or_advisory_lock(engine, unstamped):
+def test_ready_catalog_needs_no_ddl_or_advisory_lock(engine, unstamped, monkeypatch):
     if unstamped:
+        # Baseline adoption applies only while the current catalog equals the
+        # deployed baseline; any seed or DDL change moves past it and repairs.
+        monkeypatch.setattr(catalog, "_UNSTAMPED_BASELINE_VERSION", catalog._CATALOG_VERSION)
         with engine.begin() as conn:
             conn.execute(text("COMMENT ON FUNCTION public.bot_profiles_check_model_endpoint() IS NULL"))
 
