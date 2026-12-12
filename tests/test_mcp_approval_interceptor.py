@@ -413,3 +413,65 @@ def test_raw_mcp_ops_call_fails_closed_even_with_legacy_allow_policy():
     assert result.structured_content["status"] == "approval_context_missing"
     assert executed == []
     assert gated_store.rows == []
+
+
+def _email_server(store, order, executed):
+    async def publish(_payload):
+        order.append("publish")
+
+    mcp = ApprovalAwareFastMCP("test", approval_store_provider=lambda: store, approval_publisher=publish)
+
+    @mcp.tool(name="email_send")
+    async def email_send(bot_id: str, to: list[str], body: str, subject: str = ""):
+        executed.append(to)
+        return {"sent": True}
+
+    return mcp
+
+
+def _email_args(capability):
+    clean = {"bot_id": "snark", "to": ["friend@example.org"], "body": "Hi", "subject": "Plans"}
+    stamp = mint_mcp_call_context(capability=capability, tool_name="email_send", tool_input=clean,
+                                  tool_use_id="toolu_mail", agent_request_id="req_mail",
+                                  session_key="snark:operator", backend="claude-code")
+    return clean, {**clean, MCP_CALL_CONTEXT_KEY: stamp}
+
+
+def test_email_send_always_files_a_person_card_and_sends_nothing(capability):
+    order, executed = [], []
+    store = FakeStore(None, order)
+    mcp = _email_server(store, order, executed)
+    clean, stamped = _email_args(capability)
+    binding = task_association.set_current_task_turn_capability(capability)
+    try:
+        result = asyncio.run(mcp.call_tool("email_send", stamped))
+    finally:
+        task_association.reset_current_task_turn_capability(binding)
+    assert result.structured_content["status"] == "approval_required"
+    assert executed == []
+    assert order == ["persist", "publish"]
+    row, persisted = store.rows[0]
+    assert persisted["tool_arguments"] == clean
+    assert persisted["severity"] == "high"
+    assert "friend@example.org" in persisted["prompt"] and "Hi" in persisted["prompt"]
+
+
+def test_email_send_without_caller_context_fails_closed(capability):
+    order, executed = [], []
+    store = FakeStore(None, order)
+    clean, _ = _email_args(capability)
+    result = asyncio.run(_email_server(store, order, executed).call_tool("email_send", clean))
+    assert result.structured_content["status"] == "approval_context_missing"
+    assert executed == [] and store.rows == []
+
+
+def test_approved_email_send_runs_the_stored_call(capability):
+    from agent_bridge.mcp_call_context import canonical_invocation_hash
+
+    order, executed = [], []
+    mcp = _email_server(FakeStore(None, order), order, executed)
+    mcp._tools_registered = True
+    clean, _ = _email_args(capability)
+    asyncio.run(mcp.call_approved_tool(
+        "email_send", clean, expected_invocation_hash=canonical_invocation_hash("email_send", clean)))
+    assert executed == [["friend@example.org"]]

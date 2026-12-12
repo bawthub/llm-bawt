@@ -1,9 +1,8 @@
 """Email MCP tools (TASK-3038; registered via import side-effect from server.py).
 
 Search and read return untrusted content (see agent_bridge.content_provenance).
-First-party tool approval policies only evaluate shell tools today, so the
-send confirmation lives in the tool contract and the bundled email skill:
-draft by default, send only on the user's explicit go-ahead.
+Every email_send waits for the person's Approve card (mcp_server.tool_gates);
+drafting needs no approval.
 """
 from __future__ import annotations
 
@@ -125,8 +124,8 @@ async def email_send(
     reply_to_uid: str = "",
     folder: str = "INBOX",
 ) -> dict:
-    """Send an email now. Only after the user explicitly said to send this message
-    (otherwise use email_draft). Plain text, at most 20 recipients.
+    """Send an email. The user sees it on an Approve card first; it goes out only
+    if they approve. Plain text, at most 20 recipients.
 
     reply_to_uid replies in that message's thread. Never retried on failure:
     check the Sent folder before trying again.

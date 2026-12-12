@@ -328,7 +328,9 @@ class ApprovalAwareFastMCP(MCPServer):
                     message=f"Trusted approval context is invalid: {error}. The tool was not executed.",
                 )
 
-        if name != "ops_run":
+        from .tool_gates import GATED_TOOLS, record_gate
+
+        if name != "ops_run" and name not in GATED_TOOLS:
             # Ordinary tools are neither policy-evaluated nor recorded.
             return await super().call_tool(name, received, context)
 
@@ -372,6 +374,19 @@ class ApprovalAwareFastMCP(MCPServer):
             "backend": call_context.backend,
             "tool_use_id": call_context.tool_use_id,
         }
+        if name in GATED_TOOLS:
+            try:
+                outcome = await asyncio.to_thread(
+                    record_gate, self._approval_store(), name, received, caller_context, invocation_hash)
+            except Exception:
+                logger.exception("Could not record the approval card for %s", name)
+                return {"status": "approval_unavailable", "tool": name, "is_error": True,
+                        "message": "Approval is required but the card could not be saved; "
+                                   "the tool was not executed. Tell the user; don't retry."}
+            if outcome["created"]:
+                await self._publish_approval_required(outcome["card"])
+            return self._approval_required_reply(name, outcome)
+
         from ..ops.invocation_attestation import mint
         from ..ops.service import OpsDispatchError
 
@@ -411,6 +426,10 @@ class ApprovalAwareFastMCP(MCPServer):
                     logger.exception("Could not project superseded ops cards for %s",
                                      outcome["approval_request_id"])
             await self._publish_approval_required(outcome["card"])
+        return self._approval_required_reply(name, outcome)
+
+    @staticmethod
+    def _approval_required_reply(name: str, outcome: dict[str, Any]) -> dict[str, Any]:
         return {
             "status": "approval_required",
             "approval_request_id": outcome["approval_request_id"],

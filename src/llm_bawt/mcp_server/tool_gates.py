@@ -1,0 +1,78 @@
+"""First-party MCP tools that always wait for the person's Approve (TASK-3038).
+
+Unlike ``ops_run`` (cards created by the ops catalog), these tools have a fixed
+gate: every call becomes the existing durable, continuation-capable MCP card,
+and Approve runs the exact stored call through ``call_approved_tool``. The card
+goes to the person, never to an approver bot.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from agent_bridge.approval import derive_subject
+
+
+def _email_prompt(arguments: dict[str, Any]) -> str:
+    def names(value: Any) -> str:
+        items = [value] if isinstance(value, str) else list(value or [])
+        return ", ".join(str(item) for item in items) or "nobody"
+
+    lines = [f"Send this email to {names(arguments.get('to'))}?"]
+    if arguments.get("cc"):
+        lines.append(f"CC: {names(arguments.get('cc'))}")
+    subject = str(arguments.get("subject") or "").strip()
+    lines.append(f"Subject: {subject}" if subject else
+                 "Subject: (reply, keeps the thread's subject)" if arguments.get("reply_to_uid") else "Subject: (none)")
+    body = str(arguments.get("body") or "")
+    lines.append("")
+    lines.append(body if len(body) <= 2000 else body[:2000] + "\n…")
+    return "\n".join(lines)
+
+
+# tool name -> (label, severity, prompt builder)
+GATED_TOOLS: dict[str, tuple[str, str, Any]] = {
+    "email_send": ("Send email", "high", _email_prompt),
+}
+
+
+def request_id(backend: str, tool_use_id: str, invocation_hash: str) -> str:
+    """Deterministic per tool use, so a transport retry finds the same card."""
+    identity = f"{backend}\0{tool_use_id}\0{invocation_hash}"
+    return "mcp-appr-" + hashlib.sha256(identity.encode()).hexdigest()[:40]
+
+
+def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dict[str, Any],
+                invocation_hash: str) -> dict[str, Any]:
+    """Commit the card row and return the interceptor's outcome with its card."""
+    label, severity, prompt_for = GATED_TOOLS[name]
+    row, created = store.record_mcp_request(
+        request_id=request_id(caller_context["backend"], caller_context["tool_use_id"], invocation_hash),
+        tool_use_id=caller_context["tool_use_id"], mcp_server="bawthub",
+        bot_id=caller_context["bot_id"], user_id=caller_context["user_id"],
+        turn_id=caller_context["turn_id"], backend=caller_context["backend"], tool_name=name,
+        tool_arguments=arguments, subject=derive_subject(name, arguments, None),
+        grant_key=invocation_hash, policy_id=None, severity=severity, prompt=prompt_for(arguments),
+        invocation_hash=invocation_hash,
+        caller_context_json=json.dumps(caller_context, ensure_ascii=False, sort_keys=True),
+        operations_snapshot=None, continuation_capable=True, trigger_message_id=caller_context.get("trigger_message_id"),
+        session_key=caller_context.get("session_key"), with_created=True,
+    )
+    if row.tool_name != name or row.invocation_hash != invocation_hash:
+        raise ValueError("approval request belongs to a different invocation")
+    return {
+        "status": "approval_required", "created": created, "singleton": False,
+        "approval_request_id": row.id, "tool": name, "subject": row.subject,
+        "continuation_capable": bool(row.continuation_capable),
+        "card": {
+            "_type": "tool_approval_required", "request_id": row.id,
+            "tool_use_id": row.tool_use_id, "turn_id": row.turn_id,
+            "trigger_message_id": row.trigger_message_id, "bot_id": row.bot_id,
+            "user_id": row.user_id, "tool_name": name, "arguments": arguments,
+            "subject": row.subject, "label": label, "prompt": row.prompt,
+            "severity": row.severity, "policy_id": None, "session_key": row.session_key or "",
+            "provider": row.backend, "request_kind": "mcp",
+            "continuation_capable": bool(row.continuation_capable), "delegated": False,
+        },
+    }
