@@ -63,7 +63,7 @@ logger = logging.getLogger(__name__)
 # claude-agent-sdk versions whose private layout this module was verified
 # against (``client._transport._process``, ``close()`` escalation). The
 # claude-code-bridge image floor and uv.lock must agree; the dependency-lock
-# test enforces this (TASK-1269). 0.2.189 and 0.2.190 (argv --flag=value only) leave teardown unchanged.
+# test enforces this (TASK-1269). 0.2.189, 0.2.190 (argv --flag=value only) and 0.2.193 (sandbox settings merge, --await-initialize on resume) leave teardown unchanged.
 VERIFIED_SDK_VERSIONS = frozenset(
     {
         "0.2.160",
@@ -75,6 +75,7 @@ VERIFIED_SDK_VERSIONS = frozenset(
         "0.2.187",
         "0.2.189",
         "0.2.190",
+        "0.2.193",
     }
 )
 
