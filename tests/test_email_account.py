@@ -154,3 +154,19 @@ def test_reply_refuses_when_the_uid_now_names_another_message(monkeypatch):
         ea.compose(ACCOUNT, to=["friend@example.org"], subject="Re: Plans", body="Sure",
                    reply_to_uid="7", expected_parent_id="<p2@example.org>")
     assert err.value.code == "thread_changed"
+
+
+def test_reply_needs_a_parent_message_id(monkeypatch):
+    blank = EmailMessage()
+    blank["Subject"] = "No id"
+    monkeypatch.setattr(ea, "_imap", lambda account: object())
+    monkeypatch.setattr(ea, "_folder", lambda client, folder: None)
+    monkeypatch.setattr(ea, "_fetch", lambda client, uid: blank)
+    monkeypatch.setattr(ea, "_logout", lambda client: None)
+    with pytest.raises(ea.EmailError) as err:
+        ea.parent_info(ACCOUNT, "7")
+    assert err.value.code == "no_message_id"
+    with pytest.raises(ea.EmailError) as err:
+        ea.compose(ACCOUNT, to=["friend@example.org"], subject="Re: x", body="b",
+                   reply_to_uid="7", expected_parent_id="")
+    assert err.value.code == "thread_changed"

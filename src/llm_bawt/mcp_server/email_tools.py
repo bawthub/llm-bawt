@@ -83,6 +83,8 @@ async def _compose_and(action: str, *, bot_id: str, to, subject: str, body: str,
 
     def run() -> dict:
         account = email_account.require_account(config)
+        if action == "send" and reply_to_uid and not (reply_message_id or "").strip():
+            raise email_account.EmailError("not_approved", "replies go through the Approve card")
         if action == "send" and not from_address.strip():
             # Only the approval gate fills it in: an unbound send never goes out.
             raise email_account.EmailError("not_approved", "sends go through the Approve card")

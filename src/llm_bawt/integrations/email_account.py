@@ -285,8 +285,11 @@ def parent_info(account: EmailAccount, uid: str, *, folder: str = "INBOX") -> di
     finally:
         _logout(client)
     subject = _decode(str(parent["Subject"] or ""))
+    message_id = str(parent["Message-ID"] or "").strip()
+    if not message_id:
+        raise EmailError("no_message_id", "that message can't be replied to in its thread")
     return {
-        "message_id": str(parent["Message-ID"] or "").strip(),
+        "message_id": message_id,
         "from": _decode(str(parent["From"] or "")),
         "subject": subject,
         "reply_subject": subject if subject.lower().startswith("re:") else f"Re: {subject}",
@@ -325,7 +328,7 @@ def compose(account: EmailAccount, *, to: list[str] | str, subject: str, body: s
         finally:
             _logout(client)
         parent_id = str(parent["Message-ID"] or "").strip()
-        if expected_parent_id is not None and parent_id != expected_parent_id:
+        if expected_parent_id is not None and (not parent_id or parent_id != expected_parent_id):
             # Approved as a reply to another message (the uid now names a different one).
             raise EmailError("thread_changed", "the message this replies to is no longer the same")
         if parent_id:
