@@ -24,7 +24,7 @@ import hashlib
 from abc import ABC, abstractmethod
 from typing import Callable, ClassVar
 
-from llm_bawt import claude_accounts
+import llm_bawt.claude_accounts as claude_accounts
 
 from ._bridge_helpers import _fetch_broker_token, _get_fresh_oauth_token
 from .provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled, fetch_provider_api_key

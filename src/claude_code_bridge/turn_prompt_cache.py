@@ -5,7 +5,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from llm_bawt import claude_accounts
+import llm_bawt.claude_accounts as claude_accounts
 
 from agent_bridge.prompt_cache_clock import prompt_cache_clock, sdk_session_ref
 

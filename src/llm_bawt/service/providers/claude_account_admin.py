@@ -59,3 +59,27 @@ def add_claude_account(engine: Engine) -> int:
             {"new_id": new_id, "source": source},
         )
     return number
+
+
+def extra_account_numbers(config=None) -> list[int]:
+    """Numbers of the extra accounts present in the installed catalog, sorted."""
+    from ...utils.config import Config  # noqa: PLC0415
+
+    if config is None:
+        try:
+            from ..dependencies import get_service  # noqa: PLC0415
+
+            config = get_service().config
+        except Exception:  # noqa: BLE001 — service not up (CLI)
+            config = Config()
+    try:
+        catalog = config.ensure_model_catalog()
+    except Exception:  # noqa: BLE001
+        catalog = None
+    if catalog is None:
+        return []
+    numbers = {
+        claude_accounts.account_number_for_access_path(endpoint.access_path.key)
+        for endpoint in catalog.endpoints()
+    }
+    return sorted(n for n in numbers if n is not None and n > 1)

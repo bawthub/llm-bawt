@@ -71,26 +71,3 @@ def access_path_for_provider(provider: str | None) -> str | None:
     number = account_number_for_provider(provider)
     return access_path(number) if number is not None else None
 
-
-def extra_account_numbers(config=None) -> list[int]:
-    """Numbers of the extra accounts present in the installed catalog, sorted."""
-    from .utils.config import Config  # noqa: PLC0415 — keep naming import-light
-
-    if config is None:
-        try:
-            from .service.dependencies import get_service  # noqa: PLC0415
-
-            config = get_service().config
-        except Exception:  # noqa: BLE001 — service not up (CLI)
-            config = Config()
-    try:
-        catalog = config.ensure_model_catalog()
-    except Exception:  # noqa: BLE001
-        catalog = None
-    if catalog is None:
-        return []
-    numbers = {
-        account_number_for_access_path(endpoint.access_path.key)
-        for endpoint in catalog.endpoints()
-    }
-    return sorted(n for n in numbers if n is not None and n > 1)

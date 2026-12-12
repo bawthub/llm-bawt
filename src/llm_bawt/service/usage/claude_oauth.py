@@ -566,9 +566,10 @@ async def proactive_refresh_loop() -> None:
 def _account_providers() -> list[str]:
     """The first account plus every extra account in the catalog (TASK-3033)."""
     from ... import claude_accounts  # noqa: PLC0415
+    from ..providers import claude_account_admin  # noqa: PLC0415
 
     try:
-        extra = claude_accounts.extra_account_numbers()
+        extra = claude_account_admin.extra_account_numbers()
     except Exception as e:  # noqa: BLE001 — never stop refreshing the first account
         logger.warning("Could not list extra Claude accounts: %s", e)
         extra = []

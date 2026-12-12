@@ -20,7 +20,7 @@ from agent_bridge.maintenance import is_compact_command
 from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.run_contract import UNATTEMPTED
 from claude_code_bridge.tool_policy import effective_disallowed_tools
-from llm_bawt import claude_accounts
+import llm_bawt.claude_accounts as claude_accounts
 
 from ._bridge_helpers import (
     _is_cli_crash,

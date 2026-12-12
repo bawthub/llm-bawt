@@ -22,6 +22,7 @@ from .base import (
     ProviderAdapter,
 )
 from ... import claude_accounts
+from . import claude_account_admin
 from .claude import ClaudeAdapter, claude_account_adapter
 from .claude_setup_token import ClaudeSetupTokenAdapter
 from .codex import CodexAdapter
@@ -123,14 +124,14 @@ def access_path_adapter(config: Config, access_path_key: str | None) -> Provider
 
 def _extra_claude_classes(config: Config) -> list[type[ProviderAdapter]]:
     """Adapters for the extra Claude accounts present in the catalog (TASK-3033)."""
-    return [claude_account_adapter(n) for n in claude_accounts.extra_account_numbers(config)]
+    return [claude_account_adapter(n) for n in claude_account_admin.extra_account_numbers(config)]
 
 
 def get_adapter(config: Config, provider_id: str) -> ProviderAdapter | None:
     cls = _ADAPTER_CLASSES.get(provider_id)
     if cls is None:
         number = claude_accounts.account_number_for_provider(provider_id)
-        if number is not None and number in claude_accounts.extra_account_numbers(config):
+        if number is not None and number in claude_account_admin.extra_account_numbers(config):
             cls = claude_account_adapter(number)
     if cls is None:
         return None

@@ -100,7 +100,8 @@ def test_registry_owns_extra_account_paths(monkeypatch):
     assert (adapter.provider, adapter.display_name) == ("claude-2", "Claude account 2")
     assert usage.usage_adapter_for_access_path("anthropic-oauth").provider == "claude"
 
-    monkeypatch.setattr(claude_accounts, "extra_account_numbers", lambda config=None: [2])
+    from llm_bawt.service.providers import claude_account_admin
+    monkeypatch.setattr(claude_account_admin, "extra_account_numbers", lambda config=None: [2])
     built = []
     monkeypatch.setattr(registry, "claude_account_adapter", lambda n: (lambda cfg: built.append(n) or n))
     assert registry.get_adapter(object(), "claude-2") == 2
