@@ -129,6 +129,8 @@ def test_approved_send_refuses_after_the_mailbox_changed(monkeypatch):
     result = asyncio.run(email_tools.email_send(
         bot_id="bot", to=["friend@example.org"], body="b", subject="s", from_address="old@example.net"))
     assert result["code"] == "account_changed" and sent == []
+    result = asyncio.run(email_tools.email_send(bot_id="bot", to=["friend@example.org"], body="b", subject="s"))
+    assert result["code"] == "not_approved" and sent == []
     result = asyncio.run(email_tools.email_send(
         bot_id="bot", to=["friend@example.org"], body="b", subject="s", from_address="agent@example.com"))
     assert result["ok"] is True and len(sent) == 1

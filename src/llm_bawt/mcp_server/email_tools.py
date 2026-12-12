@@ -83,6 +83,9 @@ async def _compose_and(action: str, *, bot_id: str, to, subject: str, body: str,
 
     def run() -> dict:
         account = email_account.require_account(config)
+        if action == "send" and not from_address.strip():
+            # Only the approval gate fills it in: an unbound send never goes out.
+            raise email_account.EmailError("not_approved", "sends go through the Approve card")
         if from_address and from_address.strip().lower() != account.address.lower():
             # Approved for another mailbox: the connected one changed since.
             raise email_account.EmailError("account_changed", "ask again to send from " + account.address)
