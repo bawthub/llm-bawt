@@ -103,6 +103,21 @@ def test_text_tool_text_ordering_offsets_and_paragraph_break():
     h.stamps.on_tool_started.assert_called_once_with("tu1", call["_call_id"])
 
 
+def test_subagent_tool_mid_text_does_not_split_the_parent_text():
+    """TASK-3083: a sub-agent's tool fires while the parent's text streams."""
+    h = _make()
+    out = list(h.it.run([
+        "plain browser conf",
+        {"event": "tool_call", "name": "Bash", "arguments": {}, "tool_use_id": "sub1",
+         "parent_tool_use_id": "agent1", "provider": "claude"},
+        {"event": "tool_result", "name": "Bash", "tool_use_id": "sub1",
+         "parent_tool_use_id": "agent1", "result": "ok"},
+        "irm boxes.",
+    ]))
+    texts = [o for o in out if isinstance(o, str)]
+    assert "".join(texts) == "plain browser confirm boxes."
+
+
 def test_protocol_checkpoints_complete_text_and_reasoning_before_events():
     h = _make()
     h.ctx.terminal_follower = Mock()

@@ -293,7 +293,11 @@ class ToolEventInterceptor:
                     self._on_llm_response(item)
                     continue
                 if evt in ("tool_call", "tool_result"):
-                    st.saw_tool = True
+                    # A sub-agent's tool runs concurrently with the parent's
+                    # text, so it is not a text-block boundary: injecting the
+                    # paragraph break there split words mid-stream (TASK-3083).
+                    if not item.get("parent_tool_use_id"):
+                        st.saw_tool = True
                     # Flush buffered text BEFORE the tool event so the resume
                     # channel preserves text→tool order.
                     self.flush_text()
