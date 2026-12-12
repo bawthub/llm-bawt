@@ -11,7 +11,7 @@ from threading import Event
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -306,14 +306,16 @@ def test_reconciler_reports_stale_schema_every_cycle_even_when_idle(monkeypatch)
 
     state = Clock().state()
     seed(state)
-    conn = Mock()
-    conn.execute.return_value = [("0099_future",)]
+    revisions = {"rev": "0010_known"}
+    reads = []
+    conn = MagicMock()
+    conn.execute.side_effect = lambda stmt: [(revisions["rev"],)] if "SELECT" in str(stmt) else []
     context = Mock(__enter__=Mock(return_value=conn), __exit__=Mock(return_value=False))
     engine = SimpleNamespace(connect=lambda: context, dialect=SimpleNamespace(name="postgresql"))
     service = SimpleNamespace(store=SimpleNamespace(engine=engine), reconcile_active_jobs=Mock(return_value=0))
-    revisions = {"rev": "0010_known"}
 
     def read_revision(_conn):
+        reads.append(revisions["rev"])
         if revisions["rev"] != "0010_known":
             raise alembic_state.AlembicStateError("unknown")
         return revisions["rev"]
@@ -337,6 +339,18 @@ def test_reconciler_reports_stale_schema_every_cycle_even_when_idle(monkeypatch)
     stop.is_set = Mock(side_effect=[False, True])
     pump.run(stop, state)
     assert state.ready()[1]["checks"][-1]["reason"] == reconciler_module.SCHEMA_STALE_REASON
+    # Full discovery runs once per observed revision, not every cycle.
+    assert reads == ["0010_known", "0099_future"]
+    # Every probe is bounded by a short lock and statement timeout.
+    sets = [str(c.args[0]) for c in conn.execute.call_args_list if "SET LOCAL" in str(c.args[0])]
+    assert any("lock_timeout" in s for s in sets) and any("statement_timeout" in s for s in sets)
+
+    # A probe that times out keeps the last verdict instead of flapping to ok.
+    conn.execute.side_effect = TimeoutError("lock wait")
+    service.reconcile_active_jobs.side_effect = None
+    stop.is_set = Mock(side_effect=[False, True])
+    pump.run(stop, state)
+    assert state.ready()[0] == 503
 
 
 def test_gets_are_cache_only_and_no_generic_proxy_is_exposed(collector):

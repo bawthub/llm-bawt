@@ -29,6 +29,7 @@ from .store import JOB_CREATED_CHANNEL
 
 # Fixed, credential-free readiness reason; the fix is docs/OPERATIONS_RUNNER.md step 3.
 SCHEMA_STALE_REASON = "database schema is newer than this reconciler image; rebuild and repin it"
+SCHEMA_PROBE_TIMEOUT_MS = 2000
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,8 @@ class OpsReconciler:
         self.offset = 0
         self.admission = admission
         self.waiter = waiter or IntervalWaiter()
-        self._known_revision = None
+        self._observed_revision = None
+        self._schema_verdict = False
 
     def _schema_stale(self) -> bool:
         """True when the database is at an Alembic revision this baked source
@@ -130,22 +132,27 @@ class OpsReconciler:
         engine = getattr(getattr(self.service, "store", None), "engine", None)
         if engine is None or engine.dialect.name != "postgresql":
             return False
-        from ..utils.alembic_state import AlembicStateError, read_revision
+        from sqlalchemy import text
+        from ..utils.alembic_state import VERSION_TABLE, AlembicStateError, read_revision
         try:
-            with engine.connect() as conn:
-                if self._known_revision is not None:
-                    from sqlalchemy import text
-                    from ..utils.alembic_state import VERSION_TABLE
-                    rows = [r[0] for r in conn.execute(text(f"SELECT version_num FROM {VERSION_TABLE}"))]
-                    if rows == [self._known_revision]:
-                        return False
-                self._known_revision = read_revision(conn)
-            return False
-        except AlembicStateError:
-            self._known_revision = None
-            return True
+            with engine.connect() as conn, conn.begin():
+                # Bounded so a lock on the version table (schema maintenance)
+                # can't hold the job pump for the engine's long statement timeout.
+                conn.execute(text(f"SET LOCAL lock_timeout = '{SCHEMA_PROBE_TIMEOUT_MS}ms'"))
+                conn.execute(text(f"SET LOCAL statement_timeout = '{SCHEMA_PROBE_TIMEOUT_MS}ms'"))
+                observed = tuple(r[0] for r in conn.execute(text(f"SELECT version_num FROM {VERSION_TABLE}")))
+                if observed == self._observed_revision:
+                    return self._schema_verdict
+                try:
+                    read_revision(conn)
+                    verdict = False
+                except AlembicStateError:
+                    verdict = True
+                self._observed_revision, self._schema_verdict = observed, verdict
+                return verdict
         except Exception:  # noqa: BLE001 - DB liveness has its own health check
-            return False
+            # Probe unavailable (timeout, lock, outage): keep the last verdict.
+            return self._schema_verdict
 
     def tick(self):
         # Each half runs even when the other fails; the cycle reports the first
