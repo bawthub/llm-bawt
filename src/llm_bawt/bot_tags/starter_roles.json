@@ -3,5 +3,5 @@
   {"slug": "coder", "name": "Coder", "description": "Takes implementation work.", "capabilities": ["implement"], "skills": ["git-commits", "llm-bawt"]},
   {"slug": "reviewer", "name": "Reviewer", "description": "Reviews other bots' work.", "capabilities": ["review"], "skills": ["peer-review", "peer-review-reviewer", "llm-bawt"]},
   {"slug": "arbiter", "name": "Arbiter", "description": "Resolves repo conflicts and gives the neutral process check before push.", "capabilities": ["ship_check", "mediate"], "skills": ["bawthub-ops"]},
-  {"slug": "lead", "name": "Lead", "description": "Owns product and UX direction and the quality bar; coordinators answer to it.", "capabilities": ["lead"], "skills": []}
+  {"slug": "lead", "name": "Lead", "description": "Owns product and UX direction and the quality bar.", "capabilities": ["lead"], "skills": []}
 ]
