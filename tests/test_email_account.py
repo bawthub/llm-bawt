@@ -138,3 +138,17 @@ def test_compose_refuses_a_body_longer_than_the_card_shows():
     with pytest.raises(ea.EmailError) as err:
         ea.compose(ACCOUNT, to=["friend@example.org"], subject="s", body="z" * (ea.MAX_BODY_CHARS + 1))
     assert err.value.code == "body_too_long"
+
+
+def test_reply_refuses_when_the_uid_now_names_another_message(monkeypatch):
+    parent = EmailMessage()
+    parent["Message-ID"] = "<other@example.org>"
+    parent["Subject"] = "Something else"
+    monkeypatch.setattr(ea, "_imap", lambda account: object())
+    monkeypatch.setattr(ea, "_folder", lambda client, folder: None)
+    monkeypatch.setattr(ea, "_fetch", lambda client, uid: parent)
+    monkeypatch.setattr(ea, "_logout", lambda client: None)
+    with pytest.raises(ea.EmailError) as err:
+        ea.compose(ACCOUNT, to=["friend@example.org"], subject="Re: Plans", body="Sure",
+                   reply_to_uid="7", expected_parent_id="<p2@example.org>")
+    assert err.value.code == "thread_changed"

@@ -276,9 +276,27 @@ def _recipients(values: list[str] | str | None) -> list[str]:
     return found
 
 
+def parent_info(account: EmailAccount, uid: str, *, folder: str = "INBOX") -> dict:
+    """The message a reply would thread on: its Message-ID, sender and reply subject."""
+    client = _imap(account)
+    try:
+        _folder(client, folder)
+        parent = _fetch(client, uid)
+    finally:
+        _logout(client)
+    subject = _decode(str(parent["Subject"] or ""))
+    return {
+        "message_id": str(parent["Message-ID"] or "").strip(),
+        "from": _decode(str(parent["From"] or "")),
+        "subject": subject,
+        "reply_subject": subject if subject.lower().startswith("re:") else f"Re: {subject}",
+    }
+
+
 def compose(account: EmailAccount, *, to: list[str] | str, subject: str, body: str,
             cc: list[str] | str | None = None, reply_to_uid: str | None = None,
-            folder: str = "INBOX", signature: str = "") -> EmailMessage:
+            folder: str = "INBOX", signature: str = "",
+            expected_parent_id: str | None = None) -> EmailMessage:
     """Build the message; a reply threads on the parent (In-Reply-To/References)."""
     to_list, cc_list = _recipients(to), _recipients(cc)
     if not to_list:
@@ -307,6 +325,9 @@ def compose(account: EmailAccount, *, to: list[str] | str, subject: str, body: s
         finally:
             _logout(client)
         parent_id = str(parent["Message-ID"] or "").strip()
+        if expected_parent_id is not None and parent_id != expected_parent_id:
+            # Approved as a reply to another message (the uid now names a different one).
+            raise EmailError("thread_changed", "the message this replies to is no longer the same")
         if parent_id:
             message["In-Reply-To"] = parent_id
             message["References"] = " ".join(filter(None, [str(parent["References"] or "").strip(), parent_id]))

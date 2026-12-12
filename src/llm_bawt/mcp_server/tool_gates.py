@@ -28,8 +28,9 @@ def _email_prompt(arguments: dict[str, Any]) -> str:
     if arguments.get("cc"):
         lines.append(f"CC: {names(arguments.get('cc'))}")
     subject = str(arguments.get("subject") or "").strip()
-    lines.append(f"Subject: {subject}" if subject else
-                 "Subject: (reply, keeps the thread's subject)" if arguments.get("reply_to_uid") else "Subject: (none)")
+    lines.append(f"Subject: {subject}" if subject else "Subject: (none)")
+    if arguments.get("reply_to_uid"):
+        lines.append(f"In reply to: {arguments.get('reply_summary')}")
     # The whole message as it will go out: compose refuses longer bodies.
     lines.append(f"From: {arguments.get('from_address')}")
     lines += ["", str(arguments.get("body") or "").rstrip(), "",
@@ -51,7 +52,20 @@ def _bind_email(arguments: dict[str, Any]) -> dict[str, Any]:
     supplied = str(arguments.get("from_address") or "").strip()
     if supplied and supplied.lower() != account.address.lower():
         raise GateRefused("account_changed: the connected mailbox is " + account.address)
-    return {**arguments, "from_address": account.address}
+    bound = {**arguments, "from_address": account.address}
+    if arguments.get("reply_to_uid"):
+        # Resolve the thread now, so the card shows what the reply joins and the
+        # replay refuses if that uid later names another message.
+        try:
+            parent = email_account.parent_info(account, str(arguments["reply_to_uid"]),
+                                               folder=str(arguments.get("folder") or "INBOX"))
+        except email_account.EmailError as exc:
+            raise GateRefused(str(exc)) from None
+        bound["reply_message_id"] = parent["message_id"]
+        bound["reply_summary"] = f"{parent['subject']} (from {parent['from']})"
+        if not str(arguments.get("subject") or "").strip():
+            bound["subject"] = parent["reply_subject"]
+    return bound
 
 
 # tool name -> (label, severity, prompt builder, argument binder)

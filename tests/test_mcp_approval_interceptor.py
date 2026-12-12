@@ -422,7 +422,8 @@ def _email_server(store, order, executed):
     mcp = ApprovalAwareFastMCP("test", approval_store_provider=lambda: store, approval_publisher=publish)
 
     @mcp.tool(name="email_send")
-    async def email_send(bot_id: str, to: list[str], body: str, subject: str = "", from_address: str = ""):
+    async def email_send(bot_id: str, to: list[str], body: str, subject: str = "", from_address: str = "",
+                         reply_to_uid: str = "", reply_message_id: str | None = None, reply_summary: str = ""):
         executed.append(to)
         return {"sent": True}
 
@@ -514,3 +515,24 @@ def test_approved_email_send_runs_the_stored_call(capability, mailbox):
     asyncio.run(mcp.call_approved_tool(
         "email_send", clean, expected_invocation_hash=canonical_invocation_hash("email_send", clean)))
     assert executed == [["friend@example.org"]]
+
+
+def test_email_reply_card_shows_and_binds_the_thread(capability, mailbox, monkeypatch):
+    from llm_bawt.integrations import email_account
+
+    monkeypatch.setattr(email_account, "parent_info", lambda account, uid, folder="INBOX": {
+        "message_id": "<p@example.org>", "from": "Friend <friend@example.org>",
+        "subject": "Plans", "reply_subject": "Re: Plans"})
+    order, executed = [], []
+    store = FakeStore(None, order)
+    clean = {"bot_id": "snark", "to": ["friend@example.org"], "body": "Sure", "reply_to_uid": "7"}
+    stamp = mint_mcp_call_context(capability=capability, tool_name="email_send", tool_input=clean,
+                                  tool_use_id="toolu_reply", agent_request_id="req_reply",
+                                  session_key="snark:operator", backend="claude-code")
+    mcp = _email_server(store, order, executed)
+    _call_email(mcp, capability, {**clean, MCP_CALL_CONTEXT_KEY: stamp})
+    persisted = store.rows[0][1]
+    assert persisted["tool_arguments"]["reply_message_id"] == "<p@example.org>"
+    assert persisted["tool_arguments"]["subject"] == "Re: Plans"
+    assert "Subject: Re: Plans" in persisted["prompt"]
+    assert "In reply to: Plans (from Friend <friend@example.org>)" in persisted["prompt"]
