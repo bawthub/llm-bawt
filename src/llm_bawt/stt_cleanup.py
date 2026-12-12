@@ -41,20 +41,33 @@ NEGATIONS = frozenset({
 })
 
 
-# A cleanup may shift a word by a fix or two; a negation that travels further
-# has moved to another instruction.
+# A cleanup may fix the words around a negation but not what it negates: each
+# negation must stay with the same next word, near the same place.
 MAX_NEGATION_SHIFT = 2
 
 
-def negation_positions(text: str) -> list[int]:
-    words = [w.lower() for w in _WORD.findall(text.replace("\u2019", "'"))]
-    return [i for i, w in enumerate(words) if w in NEGATIONS or w.endswith("n't")]
+def _words(text: str) -> list[str]:
+    return [w.lower() for w in _WORD.findall(text.replace("\u2019", "'"))]
+
+
+def _is_negation(word: str) -> bool:
+    return word in NEGATIONS or word.endswith("n't")
+
+
+def negation_anchors(text: str) -> list[tuple[int, str]]:
+    words = _words(text)
+    return [
+        (i, words[i + 1] if i + 1 < len(words) else "")
+        for i, w in enumerate(words)
+        if _is_negation(w)
+    ]
 
 
 def negations_kept(raw: str, cleaned: str) -> bool:
-    before, after = negation_positions(raw), negation_positions(cleaned)
+    before, after = negation_anchors(raw), negation_anchors(cleaned)
     return len(before) == len(after) and all(
-        abs(a - b) <= MAX_NEGATION_SHIFT for a, b in zip(before, after)
+        abs(a - b) <= MAX_NEGATION_SHIFT and next_a == next_b
+        for (a, next_a), (b, next_b) in zip(before, after)
     )
 
 

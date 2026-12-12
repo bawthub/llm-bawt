@@ -54,6 +54,7 @@ def test_input_carries_only_the_last_two_messages() -> None:
         ("don't close the blinds", "Close the blinds."),
         ("turn the fan on", "Don't turn the fan on."),
         ("Don\u2019t turn off the lights", "Turn off the lights."),
+        ("Don't stop. Go.", "Stop. Don't go."),
         (
             "turn off the lights and do not turn on the fan",
             "Do not turn off the lights and turn on the fan.",
