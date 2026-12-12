@@ -328,7 +328,7 @@ class ApprovalAwareFastMCP(MCPServer):
                     message=f"Trusted approval context is invalid: {error}. The tool was not executed.",
                 )
 
-        from .tool_gates import GATED_TOOLS, record_gate
+        from .tool_gates import GATED_TOOLS, GateRefused, record_gate
 
         if name != "ops_run" and name not in GATED_TOOLS:
             # Ordinary tools are neither policy-evaluated nor recorded.
@@ -377,7 +377,10 @@ class ApprovalAwareFastMCP(MCPServer):
         if name in GATED_TOOLS:
             try:
                 outcome = await asyncio.to_thread(
-                    record_gate, self._approval_store(), name, received, caller_context, invocation_hash)
+                    record_gate, self._approval_store(), name, received, caller_context)
+            except GateRefused as refused:
+                return {"status": "refused", "tool": name, "is_error": True,
+                        "message": f"[{refused}] No approval was created and nothing was sent."}
             except Exception:
                 logger.exception("Could not record the approval card for %s", name)
                 return {"status": "approval_unavailable", "tool": name, "is_error": True,

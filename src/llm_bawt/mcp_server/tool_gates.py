@@ -12,6 +12,11 @@ import json
 from typing import Any
 
 from agent_bridge.approval import derive_subject
+from agent_bridge.mcp_call_context import canonical_invocation_hash
+
+
+class GateRefused(Exception):
+    """The call can't be put to the person as it stands; no card was filed."""
 
 
 def _email_prompt(arguments: dict[str, Any]) -> str:
@@ -25,15 +30,33 @@ def _email_prompt(arguments: dict[str, Any]) -> str:
     subject = str(arguments.get("subject") or "").strip()
     lines.append(f"Subject: {subject}" if subject else
                  "Subject: (reply, keeps the thread's subject)" if arguments.get("reply_to_uid") else "Subject: (none)")
-    body = str(arguments.get("body") or "")
-    lines.append("")
-    lines.append(body if len(body) <= 2000 else body[:2000] + "\n…")
+    # The whole message as it will go out: compose refuses longer bodies.
+    lines.append(f"From: {arguments.get('from_address')}")
+    lines += ["", str(arguments.get("body") or "").rstrip(), "",
+              f"-- \nSent by {str(arguments.get('bot_id') or '').strip() or 'an assistant'}, an AI assistant."]
     return "\n".join(lines)
 
 
-# tool name -> (label, severity, prompt builder)
-GATED_TOOLS: dict[str, tuple[str, str, Any]] = {
-    "email_send": ("Send email", "high", _email_prompt),
+def _bind_email(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Pin the approval to today's mailbox and a body the card shows in full."""
+    from llm_bawt.integrations import email_account
+    from llm_bawt.utils.config import config
+
+    if len(str(arguments.get("body") or "")) > email_account.MAX_BODY_CHARS:
+        raise GateRefused(f"body_too_long: at most {email_account.MAX_BODY_CHARS} characters")
+    try:
+        account = email_account.require_account(config)
+    except email_account.EmailError as exc:
+        raise GateRefused(str(exc)) from None
+    supplied = str(arguments.get("from_address") or "").strip()
+    if supplied and supplied.lower() != account.address.lower():
+        raise GateRefused("account_changed: the connected mailbox is " + account.address)
+    return {**arguments, "from_address": account.address}
+
+
+# tool name -> (label, severity, prompt builder, argument binder)
+GATED_TOOLS: dict[str, tuple[str, str, Any, Any]] = {
+    "email_send": ("Send email", "high", _email_prompt, _bind_email),
 }
 
 
@@ -43,10 +66,15 @@ def request_id(backend: str, tool_use_id: str, invocation_hash: str) -> str:
     return "mcp-appr-" + hashlib.sha256(identity.encode()).hexdigest()[:40]
 
 
-def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dict[str, Any],
-                invocation_hash: str) -> dict[str, Any]:
-    """Commit the card row and return the interceptor's outcome with its card."""
-    label, severity, prompt_for = GATED_TOOLS[name]
+def record_gate(store, name: str, received: dict[str, Any], caller_context: dict[str, Any]) -> dict[str, Any]:
+    """Commit the card row and return the interceptor's outcome with its card.
+
+    The binder adds server-owned facts (the sending mailbox) to the stored
+    arguments, so the approved replay is the exact call the person saw.
+    """
+    label, severity, prompt_for, bind = GATED_TOOLS[name]
+    arguments = bind(dict(received))
+    invocation_hash = canonical_invocation_hash(name, arguments)
     row, created = store.record_mcp_request(
         request_id=request_id(caller_context["backend"], caller_context["tool_use_id"], invocation_hash),
         tool_use_id=caller_context["tool_use_id"], mcp_server="bawthub",

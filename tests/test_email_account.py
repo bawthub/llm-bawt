@@ -117,3 +117,24 @@ def test_send_reports_partly_refused_recipients(monkeypatch):
     assert result["partial"] is True
     assert result["refused"] == ["bad@example.org"]
     assert result["to"] == ["friend@example.org"]
+
+
+def test_approved_send_refuses_after_the_mailbox_changed(monkeypatch):
+    import asyncio
+    from llm_bawt.mcp_server import email_tools
+
+    sent = []
+    monkeypatch.setattr(ea, "require_account", lambda config: ACCOUNT)
+    monkeypatch.setattr(ea, "send", lambda account, message: sent.append(message) or {"sent": True})
+    result = asyncio.run(email_tools.email_send(
+        bot_id="bot", to=["friend@example.org"], body="b", subject="s", from_address="old@example.net"))
+    assert result["code"] == "account_changed" and sent == []
+    result = asyncio.run(email_tools.email_send(
+        bot_id="bot", to=["friend@example.org"], body="b", subject="s", from_address="agent@example.com"))
+    assert result["ok"] is True and len(sent) == 1
+
+
+def test_compose_refuses_a_body_longer_than_the_card_shows():
+    with pytest.raises(ea.EmailError) as err:
+        ea.compose(ACCOUNT, to=["friend@example.org"], subject="s", body="z" * (ea.MAX_BODY_CHARS + 1))
+    assert err.value.code == "body_too_long"

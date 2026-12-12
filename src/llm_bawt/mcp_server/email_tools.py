@@ -76,12 +76,15 @@ async def email_read(uid: str, folder: str = "INBOX") -> dict:
 
 
 async def _compose_and(action: str, *, bot_id: str, to, subject: str, body: str, cc,
-                       reply_to_uid: str, folder: str) -> dict:
+                       reply_to_uid: str, folder: str, from_address: str = "") -> dict:
     from llm_bawt.integrations import email_account
     from llm_bawt.utils.config import config
 
     def run() -> dict:
         account = email_account.require_account(config)
+        if from_address and from_address.strip().lower() != account.address.lower():
+            # Approved for another mailbox: the connected one changed since.
+            raise email_account.EmailError("account_changed", "ask again to send from " + account.address)
         message = email_account.compose(
             account, to=to, subject=subject, body=body, cc=cc, reply_to_uid=reply_to_uid or None,
             folder=folder, signature=_signature(bot_id),
@@ -123,12 +126,14 @@ async def email_send(
     cc: list[str] | None = None,
     reply_to_uid: str = "",
     folder: str = "INBOX",
+    from_address: str = "",
 ) -> dict:
     """Send an email. The user sees it on an Approve card first; it goes out only
     if they approve. Plain text, at most 20 recipients.
 
-    reply_to_uid replies in that message's thread. Never retried on failure:
+    reply_to_uid replies in that message's thread. from_address is filled in by
+    the server (the connected mailbox); leave it empty. Never retried on failure:
     check the Sent folder before trying again.
     """
     return await _compose_and("send", bot_id=bot_id, to=to, subject=subject, body=body, cc=cc,
-                              reply_to_uid=reply_to_uid, folder=folder)
+                              reply_to_uid=reply_to_uid, folder=folder, from_address=from_address)

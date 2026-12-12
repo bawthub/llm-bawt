@@ -283,6 +283,8 @@ def compose(account: EmailAccount, *, to: list[str] | str, subject: str, body: s
     to_list, cc_list = _recipients(to), _recipients(cc)
     if not to_list:
         raise EmailError("no_recipient")
+    if len(body) > MAX_BODY_CHARS:
+        raise EmailError("body_too_long", f"at most {MAX_BODY_CHARS} characters")
     if len(to_list) + len(cc_list) > MAX_RECIPIENTS:
         raise EmailError("too_many_recipients", f"at most {MAX_RECIPIENTS}; no bulk mail")
     message = EmailMessage()
