@@ -35,6 +35,9 @@ WEB_PUSH_VAPID = "web-push/vapid"
 _OIDC_NAME = re.compile(r"oidc/[a-z0-9][a-z0-9_-]{0,62}")
 # TASK-2458: credentials BawtHub monitors send to the services they probe.
 _MONITOR_NAME = re.compile(r"monitor/[a-z0-9][a-z0-9_-]{0,62}")
+# TASK-3041: admin credentials BawtHub uses to manage an outside service it runs
+# (for example the install name service).
+_SERVICE_NAME = re.compile(r"service/[a-z0-9][a-z0-9_-]{0,62}")
 # TASK-2942: secrets the user typed into a bot's in-chat secret form.
 BOT_PREFIX = "bot/"
 _BOT_SHORT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
@@ -78,15 +81,16 @@ def is_bot_secret(name: str) -> bool:
 
 def valid_secret_name(name: str) -> bool:
     """Only ``session-secret``, ``web-push/vapid``, ``oidc/<providerId>``,
-    ``monitor/<name>`` and ``bot/<name>`` exist."""
+    ``monitor/<name>``, ``service/<name>`` and ``bot/<name>`` exist."""
     return (name in (SESSION_SECRET, WEB_PUSH_VAPID) or _OIDC_NAME.fullmatch(name) is not None
-            or _MONITOR_NAME.fullmatch(name) is not None or is_bot_secret(name))
+            or _MONITOR_NAME.fullmatch(name) is not None
+            or _SERVICE_NAME.fullmatch(name) is not None or is_bot_secret(name))
 
 
 def is_create_only(name: str) -> bool:
     """``session-secret`` and the VAPID pair are written once (create-if-absent:
     replacing the VAPID pair would orphan every device subscription); OIDC,
-    monitor and bot credentials upsert, so a rotated token replaces the old one
+    monitor, service and bot credentials upsert, so a rotated token replaces the old one
     in place."""
     return name in (SESSION_SECRET, WEB_PUSH_VAPID)
 

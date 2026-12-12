@@ -146,6 +146,7 @@ def test_oidc_secret_upserts(client):
     "", "sessions-secret", "session-secret/x", "oidc", "oidc/", "oidc/Authelia",
     "oidc/a/b", "oidc/-x", "oidc/" + "a" * 64, "OIDC/x",
     "monitor", "monitor/", "monitor/A", "monitor/a/b", "monitor/-x", "monitor/" + "a" * 64,
+    "service", "service/", "service/A", "service/a/b", "service/-x",
 ])
 def test_unknown_names_are_404_with_a_valid_token(client, name):
     assert not valid_secret_name(name)
@@ -241,3 +242,13 @@ def test_monitor_credentials_upsert_and_read_back(client):
     assert (second.status_code, second.json()) == (200, {"name": "monitor/ha-recorder", "created": False})
     assert client.get(f"{URL}/monitor/ha-recorder", headers=AUTH).json()["value"] == "two"
     assert client.get(f"{URL}/monitor/ha-recorder").status_code == 401
+
+
+def test_service_credentials_upsert_and_read_back(client):
+    """TASK-3041: service/<name> holds an admin credential for an outside service."""
+    first = client.put(f"{URL}/service/lan-names", headers=AUTH, json={"value": "one"})
+    assert (first.status_code, first.json()) == (200, {"name": "service/lan-names", "created": True})
+    second = client.put(f"{URL}/service/lan-names", headers=AUTH, json={"value": "two"})
+    assert (second.status_code, second.json()) == (200, {"name": "service/lan-names", "created": False})
+    assert client.get(f"{URL}/service/lan-names", headers=AUTH).json()["value"] == "two"
+    assert client.get(f"{URL}/service/lan-names").status_code == 401
