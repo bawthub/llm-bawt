@@ -45,3 +45,21 @@ def test_input_carries_only_the_last_two_messages() -> None:
     recent = [{"role": "user", "content": str(i)} for i in range(5)]
     sent = json.loads(cleanup_input("hi", recent))
     assert sent == {"recent": recent[-2:], "transcript": "hi"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "cleaned"),
+    [
+        ("Do not turn off the lights", "Turn off the lights."),
+        ("don't close the blinds", "Close the blinds."),
+        ("turn the fan on", "Don't turn the fan on."),
+    ],
+)
+def test_a_cleanup_that_adds_or_removes_a_negation_falls_back(raw: str, cleaned: str) -> None:
+    assert accept_cleanup(raw, cleaned) is None
+
+
+def test_fixing_words_around_a_negation_is_kept() -> None:
+    assert accept_cleanup("dont turn of the lights", "Don't turn off the lights.") == (
+        "Don't turn off the lights."
+    )

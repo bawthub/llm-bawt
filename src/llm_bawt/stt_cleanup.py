@@ -30,6 +30,20 @@ MAX_GROWTH_WORDS = 4
 MAX_GROWTH_RATIO = 1.3
 
 _WORD = re.compile(r"[\w']+")
+# A cleanup may fix the words around a negation but never add or remove one:
+# "do not turn off the lights" must not become "turn off the lights".
+NEGATIONS = frozenset({
+    "not", "no", "never", "nothing", "nobody", "none", "neither", "nor",
+    "cannot", "without", "nope", "nah",
+    # Recognizers often drop the apostrophe.
+    "dont", "doesnt", "didnt", "cant", "wont", "isnt", "arent", "wasnt",
+    "werent", "havent", "hasnt", "hadnt", "shouldnt", "wouldnt", "couldnt", "aint",
+})
+
+
+def negation_count(text: str) -> int:
+    words = [w.lower() for w in _WORD.findall(text)]
+    return sum(1 for w in words if w in NEGATIONS or w.endswith("n't"))
 
 
 def resolve_cleanup_prompt() -> str:
@@ -85,5 +99,7 @@ def accept_cleanup(raw: str, cleaned: str) -> str | None:
     if words > max(raw_words * MAX_GROWTH_RATIO, raw_words + MAX_GROWTH_WORDS):
         return None
     if "\n" in text and "\n" not in raw:
+        return None
+    if negation_count(text) != negation_count(raw):
         return None
     return text
