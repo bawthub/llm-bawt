@@ -344,14 +344,19 @@ class MediaAssetStore:
     def browse(
         self, *, q: str = "", kind: str | None = None,
         source: str | None = None, limit: int = 48, offset: int = 0,
+        since: datetime | None = None, until: datetime | None = None,
     ) -> dict[str, Any]:
         """Browse the tenant's registry, not raw S3 keys or image variants.
 
         Bound parameters and literal substring matching keep filenames containing
         SQL LIKE wildcards searchable. Stable ordering breaks timestamp ties.
+        ``since`` is inclusive and ``until`` exclusive, so adjacent ranges
+        never share an asset.
         """
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Invalid pagination")
+        if since is not None and until is not None and since >= until:
+            raise ValueError("Invalid date range")
         if kind is not None and kind not in ALLOWED_KINDS:
             raise ValueError("Invalid asset kind")
         if source is not None and source not in ALLOWED_SOURCES:
@@ -371,7 +376,13 @@ class MediaAssetStore:
         if source:
             clauses.append("source = :source")
             params["source"] = source
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        if until is not None:
+            clauses.append("created_at < :until")
+            params["until"] = until
+        where =" WHERE " + " AND ".join(clauses) if clauses else ""
         with self.engine.connect() as conn:
             totals = conn.execute(text(
                 f"SELECT COUNT(*) AS total, COALESCE(SUM(size_bytes), 0) AS total_bytes "

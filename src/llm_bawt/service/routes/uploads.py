@@ -60,6 +60,7 @@ import logging
 import mimetypes
 import os
 import re
+from datetime import datetime, timezone
 from typing import Literal, Optional
 from urllib.parse import quote
 
@@ -532,6 +533,8 @@ def list_assets(
     source: Optional[Literal["chat_upload", "tool_generated", "agent_attachment"]] = None,
     limit: int = Query(default=48, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    since: Optional[datetime] = Query(default=None, description="Created at or after (ISO 8601)"),
+    until: Optional[datetime] = Query(default=None, description="Created before (ISO 8601)"),
 ):
     """Tenant media registry for the admin browser; deletion remains owner-scoped.
 
@@ -543,7 +546,12 @@ def list_assets(
     store = _store()
     if store.db is None or getattr(store.db, "engine", None) is None:
         raise HTTPException(status_code=503, detail="Media registry unavailable")
-    page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset)
+    # A time without a zone is UTC, so it compares cleanly with timestamptz.
+    since, until = (d.replace(tzinfo=timezone.utc) if d and d.tzinfo is None else d for d in (since, until))
+    if since and until and since >= until:
+        raise HTTPException(status_code=422, detail="'since' must be before 'until'")
+    page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset,
+                           since=since, until=until)
     page["items"] = [
         {**asset_row_to_attachment_dict(row),
          "source": row["source"], "owner_user_id": row.get("owner_user_id"),

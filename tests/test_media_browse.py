@@ -50,7 +50,21 @@ def test_browse_filters_literal_search_and_injection(store):
     assert store.browse(q="missing")["total_bytes"] == 0
 
 
-@pytest.mark.parametrize("params", [{"limit":0}, {"limit":101}, {"offset":-1}, {"kind":"sql"}, {"source":"sql"}])
+def test_browse_date_range_is_inclusive_start_exclusive_end(store):
+    with store.engine.begin() as conn:
+        for asset_id, stamp in [("a", "2026-09-01 10:00:00+00:00"), ("b", "2026-10-01 00:00:00+00:00"),
+                                ("c", "2026-11-15 08:30:00+00:00")]:
+            conn.execute(text("UPDATE media_assets SET created_at=:t WHERE id=:id"), {"t": stamp, "id": asset_id})
+    sep = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    octo = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    assert [x["id"] for x in store.browse(since=sep, until=octo)["items"]] == ["a"]
+    assert [x["id"] for x in store.browse(since=octo)["items"]] == ["c", "b"]
+    assert store.browse(until=sep)["total"] == 0
+    assert store.browse(since=octo, kind="file")["total_bytes"] == 50
+
+
+@pytest.mark.parametrize("params", [{"limit":0}, {"limit":101}, {"offset":-1}, {"kind":"sql"}, {"source":"sql"},
+    {"since": datetime(2026, 10, 1, tzinfo=timezone.utc), "until": datetime(2026, 9, 1, tzinfo=timezone.utc)}])
 def test_store_rejects_invalid_filters(store, params):
     with pytest.raises(ValueError):
         store.browse(**params)
@@ -63,7 +77,9 @@ def client(monkeypatch):
     row = {"id":"ma_test", "kind":"image", "filename":"test.png", "mime_type":"image/webp",
            "size_bytes":100, "source":"chat_upload", "owner_user_id":"operator",
            "created_at":datetime(2026,9,23,tzinfo=timezone.utc)}
-    db = SimpleNamespace(engine=True, browse=lambda **kwargs: {"items":[row], "total":1,"total_bytes":100, **kwargs})
+    db = SimpleNamespace(engine=True, browse=lambda **kwargs: {"items":[row], "total":1,"total_bytes":100,
+                                                              "limit": kwargs["limit"], "offset": kwargs["offset"],
+                                                              "seen": {k: str(v) for k, v in kwargs.items()}})
     monkeypatch.setattr(uploads, "_store", lambda: SimpleNamespace(db=db))
     monkeypatch.setenv("LLM_BAWT_PUBLIC_ORIGIN", "https://example.test")
     return TestClient(app)
@@ -82,7 +98,13 @@ def test_list_route_serializes_canonical_links_and_metadata(client):
     assert asset["created_at"].startswith("2026-09-23")
 
 
-@pytest.mark.parametrize("query", ["limit=101", "offset=-1", "kind=video", "source=unknown", "q=" + "x"*201])
+def test_list_route_passes_dates_as_utc(client):
+    body = client.get("/v1/uploads?since=2026-09-01T04:00:00Z&until=2026-10-01T00:00:00").json()
+    assert body["seen"]["since"] == "2026-09-01 04:00:00+00:00"
+    assert body["seen"]["until"] == "2026-10-01 00:00:00+00:00"
+
+
+@pytest.mark.parametrize("query", ["since=2026-10-01&until=2026-09-01", "since=not-a-date", "limit=101", "offset=-1", "kind=video", "source=unknown", "q=" + "x"*201])
 def test_list_route_validates_query(client, query):
     assert client.get("/v1/uploads?" + query).status_code == 422
 
