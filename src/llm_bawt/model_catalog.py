@@ -7,6 +7,20 @@ from typing import Any, Iterable, Mapping
 
 from sqlalchemy import Engine, text
 
+from . import claude_accounts
+
+
+def _without_extra_accounts(endpoints):
+    """Drop later Claude accounts' endpoints (TASK-3033).
+
+    Those are only reached by exact endpoint (a bot pins one). A bare model key
+    keeps resolving to what it did before the account was added.
+    """
+    return tuple(
+        endpoint for endpoint in endpoints
+        if not claude_accounts.is_extra_account_path(endpoint.access_path.key)
+    ) or tuple(endpoints)
+
 
 class ModelResolutionError(ValueError):
     """Base error for normalized model resolution."""
@@ -150,7 +164,10 @@ class ProtocolCompatibility:
             return (
                 access_path.vendor == "anthropic"
                 and access_path.protocol == "anthropic-messages"
-                and access_path.key in {"anthropic-api", "anthropic-oauth"}
+                and (
+                    access_path.key == "anthropic-api"
+                    or claude_accounts.is_claude_account_path(access_path.key)
+                )
             )
         if normalized == "claude-proxy":
             # Eligibility must use the same provider decision as dispatch:
@@ -245,6 +262,8 @@ class ModelCatalog:
                 f"Model reference {ref!r} has no endpoint compatible with harness={requested}"
             )
         if len(compatible) > 1:
+            compatible = _without_extra_accounts(compatible)
+        if len(compatible) > 1:
             refs = ", ".join(endpoint.ref for endpoint in compatible)
             raise AmbiguousModelError(
                 f"Model reference {ref!r} is ambiguous ({refs}); pass harness or endpoint ref"
@@ -263,7 +282,13 @@ class ModelCatalog:
         """Legacy alias map for iteration-only callers during the cutover."""
         result: dict[str, dict[str, Any]] = {}
         for key, endpoints in self._by_model.items():
-            if len(endpoints) == 1:
+            if len(endpoints) > 1 and len(_without_extra_accounts(endpoints)) == 1:
+                # A bare model key keeps meaning the first Claude account.
+                result[key] = self._dispatch_config(_without_extra_accounts(endpoints)[0], harness=None)
+                for endpoint in endpoints:
+                    if claude_accounts.is_extra_account_path(endpoint.access_path.key):
+                        result[endpoint.ref] = self._dispatch_config(endpoint, harness=None)
+            elif len(endpoints) == 1:
                 result[key] = self._dispatch_config(endpoints[0], harness=None)
             else:
                 for endpoint in endpoints:

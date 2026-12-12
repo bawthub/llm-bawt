@@ -5,6 +5,8 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from llm_bawt import claude_accounts
+
 from agent_bridge.prompt_cache_clock import prompt_cache_clock, sdk_session_ref
 
 from .context_env import PROMPT_CACHE_TTL_ENV
@@ -43,8 +45,9 @@ class TurnPromptCache:
         # This records the option we passed, not the subprocess's inherited
         # defaults, internal forced-TTL rules, or actual provider cache state.
         ttl = "not_applicable" if use_proxy else value if value in TTL_SECONDS else "unset"
-        route = "proxy" if use_proxy else "native" if access_path in _NATIVE_PATHS else "legacy_native"
-        relay = (route == "native" and access_path == "anthropic-oauth" and bool(oauth_gateway_url)
+        oauth = claude_accounts.is_claude_account_path(access_path)
+        route = "proxy" if use_proxy else "native" if (access_path in _NATIVE_PATHS or oauth) else "legacy_native"
+        relay = (route == "native" and oauth and bool(oauth_gateway_url)
                  and env.get("ANTHROPIC_BASE_URL") == oauth_gateway_url)
         return cls(ttl, route, access_path, model, _clock_ms(), resumed, _oauth_relay=relay)
 

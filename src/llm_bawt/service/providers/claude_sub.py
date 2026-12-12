@@ -336,7 +336,7 @@ class ClaudeSubAdapter(ProviderAdapter):
         self._cleanup_login_dir(session.config_dir)
         logger.info("Persisted Claude login credential")
         from ..usage import credential_events
-        credential_events.record("claude", credential_events.CONNECTED, actor_type="user", actor_id=None)
+        credential_events.record(self.id, credential_events.CONNECTED, actor_type="user", actor_id=None)
         return CliLoginResult(status="connected", record=record)
 
     def _build_record(

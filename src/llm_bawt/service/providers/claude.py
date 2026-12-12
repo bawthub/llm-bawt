@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ... import claude_accounts
 from ..usage.claude_oauth import bundle_status, claude_credentials_path
 from .base import (
     AUTH_CLI_OAUTH,
@@ -121,7 +122,7 @@ class ClaudeAdapter(ClaudeSubAdapter):
         exists, the deployment IS connected regardless of stored bookkeeping.
         """
         desc = super().descriptor()
-        status = bundle_status()
+        status = bundle_status(self.id)
         if status.get("present"):
             conn = desc["connection"]
             conn["connected"] = True
@@ -146,7 +147,7 @@ class ClaudeAdapter(ClaudeSubAdapter):
         runway while the access token is still valid — surface that window
         instead of waiting for the hard break.
         """
-        status = bundle_status()
+        status = bundle_status(self.id)
         if not status.get("present"):
             return health_block(
                 HEALTH_UNCONFIGURED,
@@ -161,7 +162,7 @@ class ClaudeAdapter(ClaudeSubAdapter):
 
             detail = (
                 "Access token expired — bots run on the long-lived token; usage needs Reconnect."
-                if setup_token()
+                if self.id == claude_accounts.DEFAULT_PROVIDER_ID and setup_token()
                 else "Access token expired — claude-code bots and usage are down."
             )
             if err:
@@ -226,7 +227,8 @@ class ClaudeAdapter(ClaudeSubAdapter):
         minted through the pre-TASK-635 flow is the same session, just filed
         under the old id.
         """
-        for pid in (self.id, *_LEGACY_IDS):
+        legacy = _LEGACY_IDS if self.id == claude_accounts.DEFAULT_PROVIDER_ID else ()
+        for pid in (self.id, *legacy):
             rec = self.store.load(pid)
             if not rec or not rec.connected_at:
                 continue
@@ -239,6 +241,8 @@ class ClaudeAdapter(ClaudeSubAdapter):
 
     def disconnect(self) -> bool:
         ok = self.store.delete(self.id)
+        if self.id != claude_accounts.DEFAULT_PROVIDER_ID:
+            return ok  # later accounts have no legacy records or file
         for legacy in _LEGACY_IDS:  # supersede old dual-flow records
             self.store.delete(legacy)
         target = claude_credentials_path()
@@ -248,3 +252,27 @@ class ClaudeAdapter(ClaudeSubAdapter):
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to clear Claude credential: %s", e)
         return ok
+
+
+_ACCOUNT_CLASSES: dict[int, type[ClaudeAdapter]] = {1: ClaudeAdapter}
+
+
+def claude_account_adapter(number: int) -> type[ClaudeAdapter]:
+    """The adapter class for Claude account ``number`` (TASK-3033).
+
+    Account 1 is :class:`ClaudeAdapter` itself. Later accounts are the same
+    login flow under their own provider id, row and access path.
+    """
+    cls = _ACCOUNT_CLASSES.get(number)
+    if cls is None:
+        cls = type(
+            f"ClaudeAccount{number}Adapter",
+            (ClaudeAdapter,),
+            {
+                "id": claude_accounts.provider_id(number),
+                "label": claude_accounts.label(number),
+                "access_path_keys": (claude_accounts.access_path(number),),
+            },
+        )
+        _ACCOUNT_CLASSES[number] = cls
+    return cls

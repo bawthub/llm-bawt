@@ -24,6 +24,8 @@ import hashlib
 from abc import ABC, abstractmethod
 from typing import Callable, ClassVar
 
+from llm_bawt import claude_accounts
+
 from ._bridge_helpers import _fetch_broker_token, _get_fresh_oauth_token
 from .provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled, fetch_provider_api_key
 
@@ -105,23 +107,37 @@ class LegacyNativeRoute(NativeAuthRoute):
 
 
 class AnthropicOAuthRoute(NativeAuthRoute):
-    """``anthropic-oauth``: the app-owned Claude subscription, broker only."""
+    """``anthropic-oauth[-N]``: an app-owned Claude subscription, broker only.
+
+    TASK-3033: ``anthropic-oauth`` is the first subscription; ``-N`` selects
+    account N, whose token the broker serves under ``account=N``.
+    """
 
     access_path = "anthropic-oauth"
     oauth_gateway_eligible = True
     claude_subscription = True
+
+    def __init__(self, account: int = 1) -> None:
+        self.account = account
+        self.access_path = claude_accounts.access_path(account)  # type: ignore[misc]
+
+    @property
+    def gateway_suffix(self) -> str:
+        """Gateway path selecting this account's bearer."""
+        return "" if self.account == 1 else f"/account/{self.account}"
 
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         # Broker only: the legacy credentials-file and env-token fallbacks may
         # belong to a different account than the connected subscription.
         token, _expires_at = _fetch_broker_token(
             force=force_refresh, rejected_token_sha256=self._rejected_digest(force_refresh),
+            **({"account": self.account} if self.account != 1 else {}),
         )
         if not token:
             raise NativeCredentialUnavailable(
-                "endpoint is anthropic-oauth but no Claude subscription is "
-                "connected (the app's Claude token broker returned nothing); "
-                "connect Claude in Settings → Providers"
+                f"endpoint is {self.access_path} but {claude_accounts.label(self.account)} "
+                "is not connected (the app's Claude token broker returned nothing); "
+                "connect it in Settings → Providers"
             )
         self._last_oauth_token = token
         env = self._cleared()
@@ -196,6 +212,9 @@ def resolve_native_route(
     if not access_path:
         raise EndpointRouteError("access_path is present but blank")
     native = NATIVE_ROUTES.get(access_path)
+    account = claude_accounts.account_number_for_access_path(access_path)
+    if native is None and account is not None:
+        native = lambda: AnthropicOAuthRoute(account)  # noqa: E731
     if proxy_provider:
         if native is not None:
             raise EndpointRouteError(

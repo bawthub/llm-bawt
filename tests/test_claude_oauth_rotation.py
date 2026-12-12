@@ -20,9 +20,9 @@ def digest(token):
 def owner(monkeypatch):
     state = {"accessToken": "a", "refreshToken": "refresh-a", "expiresAt": int(time.time() * 1000) + 3600000}
     rotations = []
-    monkeypatch.setattr(oauth, "_load", lambda: ({}, dict(state)))
+    monkeypatch.setattr(oauth, "_load", lambda **_: ({}, dict(state)))
     monkeypatch.setattr(oauth, "_save", lambda _raw, bundle, **_: state.update(bundle) or True)
-    monkeypatch.setattr(oauth, "_record_refresh_outcome", lambda _error: None)
+    monkeypatch.setattr(oauth, "_record_refresh_outcome", lambda _error, **_: None)
 
     def refresh(bundle):
         rotations.append(bundle["accessToken"])

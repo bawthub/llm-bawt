@@ -62,8 +62,8 @@ class Sources:
             raise self.api_key
         return self.api_key
 
-    def _fetch_oauth(self, *, force=False, rejected_token_sha256=None):
-        self.calls.append(("oauth", force))
+    def _fetch_oauth(self, *, force=False, rejected_token_sha256=None, account=1):
+        self.calls.append(("oauth", force) if account == 1 else ("oauth", force, account))
         return (self.oauth, 1.0) if self.oauth else (None, None)
 
     def _legacy(self, *, force_refresh=False, rejected_token_sha256=None):

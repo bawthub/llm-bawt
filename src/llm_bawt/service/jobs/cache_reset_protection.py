@@ -37,7 +37,7 @@ _RECENT_WRITE = text("""
                          AND w.proof->>'observed_ms' ~ '^[0-9]{1,15}$'
                THEN CAST(w.proof->>'observed_ms' AS bigint) END AS observed_ms
     ) p
-    WHERE u.cache->>'route'='native' AND u.cache->>'access_path'='anthropic-oauth'
+    WHERE u.cache->>'route'='native' AND u.cache->>'access_path' ~ '^anthropic-oauth(-[0-9]+)?$'
       AND u.cache->>'sdk_ttl'='1h' AND u.cache->>'sdk_session_ref'=:session_ref
       AND w.proof->>'source'='native_oauth_relay_1h_write' AND w.proof->>'clock_domain'=:domain
       AND jsonb_typeof(w.proof->'model')='string' AND w.proof->>'model' <> ''

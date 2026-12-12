@@ -67,13 +67,33 @@ def register(adapter: UsageAdapter) -> None:
         _ACCESS_PATH_ADAPTERS[key] = adapter
 
 
+def _ensure_claude_account(number: int | None) -> None:
+    """Register the usage card for a later Claude account on first sight (TASK-3033)."""
+    if number is None or number < 2:
+        return
+    from ... import claude_accounts  # noqa: PLC0415
+
+    if claude_accounts.provider_id(number) not in _REGISTRY:
+        register(ClaudeUsageAdapter(number))
+
+
+def _ensure_claude_provider(provider: str) -> None:
+    from ... import claude_accounts  # noqa: PLC0415
+
+    _ensure_claude_account(claude_accounts.account_number_for_provider(provider))
+
+
 def normalize_access_path(key: str | None) -> str:
     return str(key or "").strip().lower()
 
 
 def usage_adapter_for_access_path(key: str | None) -> UsageAdapter | None:
     """Exact report owner; unknown/local/API paths without reporting return None."""
-    return _ACCESS_PATH_ADAPTERS.get(normalize_access_path(key))
+    from ... import claude_accounts  # noqa: PLC0415
+
+    normalized = normalize_access_path(key)
+    _ensure_claude_account(claude_accounts.account_number_for_access_path(normalized))
+    return _ACCESS_PATH_ADAPTERS.get(normalized)
 
 
 def get_cached(provider: str) -> ProviderUsage | None:
@@ -124,6 +144,7 @@ def list_providers() -> list[str]:
 
 
 def has_provider(provider: str) -> bool:
+    _ensure_claude_provider(provider)
     return provider in _REGISTRY
 
 
@@ -201,6 +222,7 @@ def clear_balance(provider: str) -> bool:
 
 
 def get_adapter(provider: str) -> UsageAdapter | None:
+    _ensure_claude_provider(provider)
     return _REGISTRY.get(provider)
 
 
@@ -218,6 +240,7 @@ def _cached_copy(snap: ProviderUsage) -> ProviderUsage:
 
 async def get_usage(provider: str, *, force: bool = False) -> ProviderUsage | None:
     """Return a canonical snapshot for one provider, or None if unregistered."""
+    _ensure_claude_provider(provider)
     adapter = _REGISTRY.get(provider)
     if adapter is None:
         return None
@@ -306,7 +329,11 @@ def providers_with_models(catalog: Any) -> list[str]:
     """
     if catalog is None:
         return []
+    from ... import claude_accounts  # noqa: PLC0415
+
     served = {normalize_access_path(e.access_path.key) for e in catalog.endpoints()}
+    for key in served:
+        _ensure_claude_account(claude_accounts.account_number_for_access_path(key))
     return [
         provider
         for provider, adapter in _REGISTRY.items()

@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from .... import claude_accounts
 from ..base import UsageAdapter
 from ..canonical import (
     ProviderUsage,
@@ -180,8 +181,15 @@ class ClaudeUsageAdapter(UsageAdapter):
     backend = "claude-code"
     access_path_keys = ("anthropic-oauth",)
 
+    def __init__(self, number: int = 1) -> None:
+        # TASK-3033: one usage card per connected Claude subscription.
+        if number != 1:
+            self.provider = claude_accounts.provider_id(number)
+            self.display_name = claude_accounts.label(number)
+            self.access_path_keys = (claude_accounts.access_path(number),)
+
     async def fetch(self) -> ProviderUsage:
-        cred = await asyncio.to_thread(load_usage_token)
+        cred = await asyncio.to_thread(load_usage_token, self.provider)
         if cred.state == "missing":
             return self._base(
                 available=False,

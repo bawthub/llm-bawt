@@ -21,7 +21,8 @@ from .base import (
     BillingMode,
     ProviderAdapter,
 )
-from .claude import ClaudeAdapter
+from ... import claude_accounts
+from .claude import ClaudeAdapter, claude_account_adapter
 from .claude_setup_token import ClaudeSetupTokenAdapter
 from .codex import CodexAdapter
 from .chatgpt_app import ChatGPTAppAdapter
@@ -99,27 +100,46 @@ def _access_path_owners() -> dict[str, type[ProviderAdapter]]:
 _ACCESS_PATH_OWNERS = _access_path_owners()
 
 
+def _path_owner(access_path_key: str | None) -> type[ProviderAdapter] | None:
+    """Static owners, plus extra Claude accounts by name (TASK-3033)."""
+    key = str(access_path_key or "")
+    cls = _ACCESS_PATH_OWNERS.get(key)
+    if cls is None and claude_accounts.is_extra_account_path(key):
+        cls = claude_account_adapter(claude_accounts.account_number_for_access_path(key))
+    return cls
+
+
 def access_path_billing_mode(access_path_key: str | None) -> BillingMode:
     """Static owner metadata only; never constructs or probes an adapter."""
-    cls = _ACCESS_PATH_OWNERS.get(str(access_path_key or ""))
+    cls = _path_owner(access_path_key)
     return cls.billing_mode if cls is not None else "unknown"
 
 
 def access_path_adapter(config: Config, access_path_key: str | None) -> ProviderAdapter | None:
     """The adapter whose credential authorizes ``access_path_key``; None if none does."""
-    cls = _ACCESS_PATH_OWNERS.get(str(access_path_key or ""))
+    cls = _path_owner(access_path_key)
     return cls(config) if cls is not None else None
+
+
+def _extra_claude_classes(config: Config) -> list[type[ProviderAdapter]]:
+    """Adapters for the extra Claude accounts present in the catalog (TASK-3033)."""
+    return [claude_account_adapter(n) for n in claude_accounts.extra_account_numbers(config)]
 
 
 def get_adapter(config: Config, provider_id: str) -> ProviderAdapter | None:
     cls = _ADAPTER_CLASSES.get(provider_id)
+    if cls is None:
+        number = claude_accounts.account_number_for_provider(provider_id)
+        if number is not None and number in claude_accounts.extra_account_numbers(config):
+            cls = claude_account_adapter(number)
     if cls is None:
         return None
     return cls(config)
 
 
 def all_adapters(config: Config) -> list[ProviderAdapter]:
-    return [cls(config) for cls in _ADAPTER_CLASSES.values()]
+    classes = [*_ADAPTER_CLASSES.values(), *_extra_claude_classes(config)]
+    return [cls(config) for cls in classes]
 
 
 def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> dict[str, dict[str, Any] | None]:
@@ -136,7 +156,7 @@ def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> 
     health_by_provider: dict[str, dict[str, Any]] = {}
     result: dict[str, dict[str, Any] | None] = {}
     for key in access_path_keys:
-        cls = _ACCESS_PATH_OWNERS.get(key)
+        cls = _path_owner(key)
         if cls is None:
             result[key] = None
             continue

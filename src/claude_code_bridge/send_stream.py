@@ -139,7 +139,8 @@ class ClaudeStreamMixin:
     def _oauth_gateway_base_url(self, route: NativeAuthRoute) -> str | None:
         """The gateway URL when this bridge runs one and ``route`` may use it."""
         if route.oauth_gateway_eligible and self._uses_claude_oauth_gateway():
-            return f"{self._proxy_base_url}/claude-oauth"
+            # TASK-3033: a later Claude account has its own gateway path.
+            return f"{self._proxy_base_url}/claude-oauth{getattr(route, 'gateway_suffix', '')}"
         return None
 
     def _build_sdk_env(

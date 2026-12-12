@@ -207,7 +207,7 @@ def test_claude_credential_loading_is_not_on_event_loop(monkeypatch):
     from types import SimpleNamespace
     from llm_bawt.service.usage.adapters import claude
     main_thread = threading.get_ident()
-    def load():
+    def load(*_a, **_k):
         assert threading.get_ident() != main_thread
         return SimpleNamespace(state="missing")
     monkeypatch.setattr(claude, "load_usage_token", load)

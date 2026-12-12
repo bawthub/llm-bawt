@@ -403,6 +403,34 @@ async def disconnect(provider_id: str):
     return result if isinstance(result, dict) else {"disconnected": result}
 
 
+# --- More Claude subscriptions (TASK-3033) -----------------------------------
+@router.post("/v1/providers/claude/accounts", dependencies=_SERVICE)
+async def add_claude_account():
+    """Add another Claude subscription slot: its access path and endpoints.
+
+    The new account then connects like the first (``/v1/providers/claude-N/
+    login/start``) and bots move to it by pinning one of its endpoints.
+    """
+    from ... import claude_accounts  # noqa: PLC0415
+    from ..dependencies import get_model_catalog_engine  # noqa: PLC0415
+    from ..providers.claude_account_admin import add_claude_account as add  # noqa: PLC0415
+
+    engine = get_model_catalog_engine(get_service().config)
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Model catalog database unavailable")
+    try:
+        number = await run_in_threadpool(add, engine)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    await run_in_threadpool(_reload_catalog_after_endpoint_change)
+    publish(f"claude account added: {number}")
+    return {
+        "provider_id": claude_accounts.provider_id(number),
+        "access_path": claude_accounts.access_path(number),
+        "label": claude_accounts.label(number),
+    }
+
+
 # --- Claude token broker (TASK-635) -----------------------------------------
 @router.get("/v1/providers/claude/token")
 async def claude_access_token(
@@ -410,8 +438,12 @@ async def claude_access_token(
     response: Response,
     force: bool = False,
     rejected_token_sha256: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
+    account: int = Query(default=1, ge=1, le=99),
 ):
     """Internal: hand a reader the current app-owned Claude access token.
+
+    ``account`` selects which connected Claude subscription (TASK-3033): 1 is
+    the first (``anthropic-oauth``), N is ``anthropic-oauth-N``.
 
     The claude-code bridge reads this per native inference request. After a
     401 it supplies ``force=true`` and ``rejected_token_sha256`` so an already
@@ -419,6 +451,7 @@ async def claude_access_token(
     chain — readers never refresh. Same trust model as git credentials: internal
     network plus the ``X-Bridge-Token`` broker gate (``bridge_gate``).
     """
+    from ... import claude_accounts  # noqa: PLC0415
     from ..usage.claude_oauth import get_inference_token  # noqa: PLC0415
 
     bridge_gate.check(request, bridge_gate.BROKER)
@@ -429,10 +462,11 @@ async def claude_access_token(
     # login can't serve inference (TASK-2768); usage still reads the login.
     result = await run_in_threadpool(
         get_inference_token, force_refresh=force, rejected_token_sha256=rejected_token_sha256,
+        provider=claude_accounts.provider_id(account),
     )
     if result.token is None:
         raise HTTPException(
-            status_code=503, detail="no Claude credential installed",
+            status_code=503, detail=f"no credential installed for {claude_accounts.label(account)}",
             headers={"Cache-Control": "no-store"},
         )
     return {

@@ -78,6 +78,7 @@ PROTECTED = {
     ("POST", "/v1/providers/{provider_id}/connect/api-key"),
     ("POST", "/v1/providers/{provider_id}/connect/endpoint"),
     ("DELETE", "/v1/providers/{provider_id}"),
+    ("POST", "/v1/providers/claude/accounts"),
     ("PUT", "/v1/providers/github/app-config"),
     ("POST", "/v1/providers/github/repos"),
     ("GET", "/v1/guidance"),

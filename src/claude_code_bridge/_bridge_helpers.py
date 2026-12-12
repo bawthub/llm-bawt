@@ -410,7 +410,7 @@ def _token_expired_or_stale(expires_at: int | None) -> bool:
 
 
 def _fetch_broker_token(
-    *, force: bool = False, rejected_token_sha256: str | None = None,
+    *, force: bool = False, rejected_token_sha256: str | None = None, account: int = 1,
 ) -> tuple[str | None, int | None]:
     """Read the app-owned token; optionally recover a specific rejected token.
 
@@ -424,6 +424,8 @@ def _fetch_broker_token(
     params = {"force": "true"} if force else {}
     if force and rejected_token_sha256:
         params["rejected_token_sha256"] = rejected_token_sha256
+    if account != 1:
+        params["account"] = str(account)  # TASK-3033: a later Claude subscription
     try:
         resp = httpx.get(
             f"{api_url}/v1/providers/claude/token",

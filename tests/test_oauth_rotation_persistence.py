@@ -70,11 +70,16 @@ def claude(monkeypatch, outcomes):
         counter["n"] += 1
         return _claude_bundle(counter["n"], int(time.time() * 1000) + 3_600_000)
 
-    monkeypatch.setattr(claude_oauth, "_pending", None)
-    monkeypatch.setattr(claude_oauth, "_load_db", store.load)
-    monkeypatch.setattr(claude_oauth, "_save", store.save)
+    monkeypatch.setattr(claude_oauth, "_pending", {})
+    monkeypatch.setattr(claude_oauth, "_load_db", lambda **_: store.load())
+    monkeypatch.setattr(
+        claude_oauth, "_save",
+        lambda raw, bundle, *, expect_refresh_token=None, provider=None: store.save(
+            raw, bundle, expect_refresh_token=expect_refresh_token,
+        ),
+    )
     monkeypatch.setattr(claude_oauth, "_refresh_upstream", upstream)
-    monkeypatch.setattr(claude_oauth, "_record_refresh_outcome", outcomes.append)
+    monkeypatch.setattr(claude_oauth, "_record_refresh_outcome", lambda error, **_: outcomes.append(error))
     return store
 
 
@@ -99,7 +104,7 @@ def test_claude_pending_save_retries_and_recovers(claude, outcomes):
 
     assert claude.bundle["refreshToken"] == "r1"
     assert outcomes[-1] is None
-    assert claude_oauth._pending is None
+    assert claude_oauth._pending == {}
 
 
 def test_claude_next_refresh_uses_unsaved_rotation(claude, outcomes):
@@ -222,7 +227,7 @@ def test_claude_retry_does_not_overwrite_account_changed_mid_retry(claude, chang
     assert claude_oauth._retry_pending_save() is True
 
     assert claude.bundle == (fresh if change == "reconnect" else None)
-    assert claude_oauth._pending is None
+    assert claude_oauth._pending == {}
 
 
 @pytest.mark.parametrize("change", ["reconnect", "disconnect"])
@@ -254,7 +259,7 @@ def test_claude_stale_reader_keeps_newer_unsaved_rotation(claude):
     claude_oauth._load()
 
     assert claude_oauth._pending is not None
-    assert claude_oauth._pending[1]["refreshToken"] == "r2"
+    assert claude_oauth._pending["claude"][1]["refreshToken"] == "r2"
     assert claude_oauth._retry_pending_save() is True
     assert claude.bundle["refreshToken"] == "r2"
 

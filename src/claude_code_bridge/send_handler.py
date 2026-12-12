@@ -20,6 +20,7 @@ from agent_bridge.maintenance import is_compact_command
 from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.run_contract import UNATTEMPTED
 from claude_code_bridge.tool_policy import effective_disallowed_tools
+from llm_bawt import claude_accounts
 
 from ._bridge_helpers import (
     _is_cli_crash,
@@ -500,7 +501,8 @@ class ClaudeSendMixin(
                         getattr(options, "env", {}), use_proxy=use_proxy, access_path=attempt_access_path,
                         model=model, resumed=bool(resume_id),
                         oauth_gateway_url=(self._oauth_gateway_base_url(native_route)
-                                           if attempt_access_path == "anthropic-oauth" and native_route else None),
+                                           if claude_accounts.is_claude_account_path(attempt_access_path)
+                                           and native_route else None),
                     )
                     maintenance = is_compact_command(message)
                     if maintenance:

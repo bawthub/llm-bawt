@@ -51,7 +51,9 @@ class ClaudeOAuthGateway:
     async def close(self) -> None:
         await self.client.aclose()
 
-    async def forward(self, request: Request, path: str) -> StreamingResponse | JSONResponse:
+    async def forward(
+        self, request: Request, path: str, account: int = 1,
+    ) -> StreamingResponse | JSONResponse:
         body = await request.body()
         headers = _headers(request.headers)
         for key in ("authorization", "x-api-key", "content-length", bridge_token.HEADER.lower()):
@@ -61,7 +63,9 @@ class ClaudeOAuthGateway:
         url = httpx.URL(f"https://api.anthropic.com/v1/{path}").copy_with(
             query=request.url.query.encode(),
         )
-        token, _ = await asyncio.to_thread(_fetch_broker_token)
+        # Only a later account names itself; the first keeps the plain call.
+        which = {"account": account} if account != 1 else {}
+        token, _ = await asyncio.to_thread(lambda: _fetch_broker_token(**which))
         if not token:
             return JSONResponse(status_code=503, content={
                 "type": "error", "error": {
@@ -81,7 +85,9 @@ class ClaudeOAuthGateway:
                     break
                 rejected_hash = hashlib.sha256(token.encode()).hexdigest()
                 current, _ = await asyncio.to_thread(
-                    _fetch_broker_token, force=True, rejected_token_sha256=rejected_hash,
+                    lambda: _fetch_broker_token(
+                        force=True, rejected_token_sha256=rejected_hash, **which,
+                    ),
                 )
                 if not current or current == token:
                     break  # no new credential; preserve the real upstream 401
@@ -119,3 +125,27 @@ async def messages(request: Request):
 @router.post("/v1/messages/count_tokens")
 async def count_tokens(request: Request):
     return await request.app.state.claude_oauth_gateway.forward(request, "messages/count_tokens")
+
+
+# TASK-3033: a later Claude subscription. The account number only selects
+# which app-owned bearer is swapped in; the upstream stays fixed.
+@router.post("/account/{account}/v1/messages")
+async def account_messages(request: Request, account: int):
+    if account < 2:
+        return _bad_account()
+    return await request.app.state.claude_oauth_gateway.forward(request, "messages", account)
+
+
+@router.post("/account/{account}/v1/messages/count_tokens")
+async def account_count_tokens(request: Request, account: int):
+    if account < 2:
+        return _bad_account()
+    return await request.app.state.claude_oauth_gateway.forward(
+        request, "messages/count_tokens", account,
+    )
+
+
+def _bad_account() -> JSONResponse:
+    return JSONResponse(status_code=404, content={
+        "type": "error", "error": {"type": "not_found_error", "message": "unknown Claude account"},
+    })

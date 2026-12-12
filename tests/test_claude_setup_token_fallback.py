@@ -35,9 +35,9 @@ def login(monkeypatch):
         calls.append(bundle["refreshToken"])
         return outcome["refresh"](bundle)
 
-    monkeypatch.setattr(oauth, "_load", lambda: ({}, dict(state) if state else None))
+    monkeypatch.setattr(oauth, "_load", lambda **_: ({}, dict(state) if state else None))
     monkeypatch.setattr(oauth, "_save", lambda _raw, bundle, **_: state.update(bundle) or True)
-    monkeypatch.setattr(oauth, "_record_refresh_outcome", lambda _error: None)
+    monkeypatch.setattr(oauth, "_record_refresh_outcome", lambda _error, **_: None)
     monkeypatch.setattr(oauth, "_refresh_upstream", refresh)
     monkeypatch.setattr(oauth, "_rejected_access_sha256", None)
     stored = {"token": SETUP}
