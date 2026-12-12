@@ -593,7 +593,7 @@ def test_an_unreadable_policy_refuses_the_send(policy, monkeypatch):
     calls = _sends(monkeypatch)
     policy["down"] = True
 
-    result = _send("fixture-public")
+    result = _send("fixture-quiet")
 
     assert result["dispatched"] is False and result["error"] == "policy_unavailable"
     assert calls == []
