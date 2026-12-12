@@ -1,0 +1,100 @@
+"""POST /v1/llm/transcript-cleanup (TASK-3031): clean one spoken message.
+
+Always answers 200 with usable text: when cleanup is off, the model is slow or
+fails, or the reply isn't a plausible cleanup, ``text`` is the raw transcript
+and ``reason`` says why. ``drop`` marks a transcript that isn't a message at
+all (a lone filler word, or noise the model calls DROP); the caller shows it as
+discarded and lets the speaker send it anyway. The caller adds its own
+deadline on top.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Literal
+
+from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict, Field
+
+from ...utils.bounded_worker import BoundedWorker
+from ...runtime_setting_resolution import resolve_global_runtime_setting
+from ...stt_cleanup import (
+    DROP,
+    MAX_TRANSCRIPT_CHARS,
+    accept_cleanup,
+    cleanup_input,
+    is_filler,
+    resolve_cleanup_prompt,
+)
+from ..dependencies import get_service
+from ..schemas import RawCompletionRequest
+from ..utility_completion import complete_utility
+
+logger = logging.getLogger(__name__)
+
+TIMEOUT_SECONDS = 3.0
+
+router = APIRouter()
+_worker = BoundedWorker(4, "stt-cleanup")
+
+
+class RecentMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=20_000)
+
+
+class TranscriptCleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=MAX_TRANSCRIPT_CHARS)
+    recent: list[RecentMessage] = Field(default_factory=list, max_length=10)
+    usage_bot_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+
+
+def _clean(request: TranscriptCleanupRequest, model: str | None) -> str:
+    prompt = cleanup_input(request.text, [m.model_dump() for m in request.recent])
+    response = complete_utility(
+        RawCompletionRequest(
+            prompt=prompt,
+            system=resolve_cleanup_prompt(),
+            model=model,
+            max_tokens=min(800, len(request.text) // 2 + 64),
+            temperature=0.0,
+        ),
+        timeout_seconds=TIMEOUT_SECONDS,
+        caller="stt-cleanup",
+        bot_id=request.usage_bot_id,
+    )
+    return response.content
+
+
+@router.post("/v1/llm/transcript-cleanup", tags=["LLM"])
+async def transcript_cleanup(request: TranscriptCleanupRequest) -> dict:
+    start = time.perf_counter()
+
+    def answer(text: str, reason: str | None, *, drop: bool = False) -> dict:
+        elapsed_ms = round((time.perf_counter() - start) * 1000)
+        return {"text": text, "cleaned": reason is None, "drop": drop,
+                "reason": reason, "elapsed_ms": elapsed_ms}
+
+    config = get_service().config
+    if not resolve_global_runtime_setting(config, "stt_cleanup_enabled", True):
+        return answer(request.text, "off")
+    if is_filler(request.text):
+        return answer(request.text, "filler", drop=True)
+    model = resolve_global_runtime_setting(config, "stt_cleanup_model") or None
+    try:
+        cleaned = await asyncio.wait_for(_worker.run(_clean, request, model), TIMEOUT_SECONDS)
+    except TimeoutError:
+        return answer(request.text, "timeout")
+    except Exception as error:  # noqa: BLE001 - the raw text always goes through
+        logger.warning("stt cleanup failed: %s", type(error).__name__)
+        return answer(request.text, "unavailable")
+    text = accept_cleanup(request.text, cleaned)
+    if text is None:
+        logger.info("stt cleanup rejected an implausible rewrite")
+        return answer(request.text, "rejected")
+    if text == DROP:
+        return answer(request.text, "noise", drop=True)
+    return answer(text, None)

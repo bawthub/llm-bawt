@@ -6,9 +6,11 @@ from ..schemas import RawCompletionRequest, RawCompletionResponse
 # Preserve the existing import seam for in-process callers.
 from ..utility_completion import complete_utility as complete_utility
 from .recall_completion import router as recall_completion_router
+from .transcript_cleanup import router as transcript_cleanup_router
 
 router = APIRouter()
 router.include_router(recall_completion_router)
+router.include_router(transcript_cleanup_router)
 
 
 @router.post("/v1/llm/complete", response_model=RawCompletionResponse, tags=["LLM"])

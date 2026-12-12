@@ -794,6 +794,31 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "Default 4096 preserves prior behavior (old max_output_tokens double-duty)."
         ),
     ),
+    # TASK-3031: global only; read by /v1/llm/transcript-cleanup.
+    "stt_cleanup_enabled": SettingDefinition(
+        key="stt_cleanup_enabled",
+        type="bool",
+        default=True,
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Clean up speech before sending",
+        help=(
+            "A fast model fixes mishearings, cut-off small words and grammar in "
+            "each spoken message before it is sent. Off sends the raw transcript."
+        ),
+    ),
+    "stt_cleanup_model": SettingDefinition(
+        key="stt_cleanup_model",
+        type="str",
+        default=None,
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Speech cleanup model",
+        help=(
+            "Catalog model for the speech cleanup pass. Empty uses the "
+            "maintenance model. Pick a fast one: the caller waits for it."
+        ),
+    ),
     "question_answer_wait_seconds": SettingDefinition(
         key="question_answer_wait_seconds",
         type="int",

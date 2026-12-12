@@ -95,6 +95,7 @@ from .prompt_default_loaders import (
     load_refine_default_instruction,
     load_refine_system_guard,
     load_refine_user_frame,
+    load_stt_cleanup_system,
     load_setup_first_agent_prompt,
     load_setup_first_chat_prompt,
     load_setup_orientation_prompt,
@@ -741,6 +742,18 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "user prompt; body is used verbatim (never .format()-ed). Must keep the "
             "JSON findings contract — quotes are re-grounded against source bytes "
             "and ungrounded ones dropped. Bot-scoped overrides supported."
+        )},
+    ),
+    "voice.stt_cleanup.system": PromptDefinition(
+        key="voice.stt_cleanup.system",
+        title="Speech Transcript Cleanup",
+        category="agent_execution",
+        loader=load_stt_cleanup_system,
+        metadata={"notes": (
+            "System prompt for /v1/llm/transcript-cleanup (TASK-3031): one fast "
+            "utility call per spoken message before it is sent. The user prompt is "
+            "JSON {recent, transcript}; the reply must be only the corrected "
+            "transcript. Replies much longer than the transcript are discarded."
         )},
     ),
     "inter_bot.reply_channel.waited": PromptDefinition(

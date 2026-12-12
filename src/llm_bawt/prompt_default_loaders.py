@@ -81,6 +81,12 @@ def load_recall_synthesis_system() -> str:
     return DEFAULT_RECALL_SYSTEM_PROMPT
 
 
+def load_stt_cleanup_system() -> str:
+    from .stt_cleanup import DEFAULT_STT_CLEANUP_PROMPT
+
+    return DEFAULT_STT_CLEANUP_PROMPT
+
+
 def load_inter_bot_reply_channel_waited() -> str:
     from .inter_bot_reply_channel import DEFAULT_REPLY_CHANNEL_WAITED
 
