@@ -41,9 +41,21 @@ NEGATIONS = frozenset({
 })
 
 
-def negation_count(text: str) -> int:
-    words = [w.lower() for w in _WORD.findall(text)]
-    return sum(1 for w in words if w in NEGATIONS or w.endswith("n't"))
+# A cleanup may shift a word by a fix or two; a negation that travels further
+# has moved to another instruction.
+MAX_NEGATION_SHIFT = 2
+
+
+def negation_positions(text: str) -> list[int]:
+    words = [w.lower() for w in _WORD.findall(text.replace("\u2019", "'"))]
+    return [i for i, w in enumerate(words) if w in NEGATIONS or w.endswith("n't")]
+
+
+def negations_kept(raw: str, cleaned: str) -> bool:
+    before, after = negation_positions(raw), negation_positions(cleaned)
+    return len(before) == len(after) and all(
+        abs(a - b) <= MAX_NEGATION_SHIFT for a, b in zip(before, after)
+    )
 
 
 def resolve_cleanup_prompt() -> str:
@@ -100,6 +112,6 @@ def accept_cleanup(raw: str, cleaned: str) -> str | None:
         return None
     if "\n" in text and "\n" not in raw:
         return None
-    if negation_count(text) != negation_count(raw):
+    if not negations_kept(raw, text):
         return None
     return text

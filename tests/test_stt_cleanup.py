@@ -53,6 +53,11 @@ def test_input_carries_only_the_last_two_messages() -> None:
         ("Do not turn off the lights", "Turn off the lights."),
         ("don't close the blinds", "Close the blinds."),
         ("turn the fan on", "Don't turn the fan on."),
+        ("Don\u2019t turn off the lights", "Turn off the lights."),
+        (
+            "turn off the lights and do not turn on the fan",
+            "Do not turn off the lights and turn on the fan.",
+        ),
     ],
 )
 def test_a_cleanup_that_adds_or_removes_a_negation_falls_back(raw: str, cleaned: str) -> None:
