@@ -28,8 +28,9 @@ class LeaderSidePumps:
     def __init__(self, service: Any, store: Any, *, talk_replies: Any = None,
                  quiesce_control: Any = None, cancel_notices: Any = None,
                  approver_notices: Any = None, quiesce_escalation: Any = None,
-                 failure_notices: Any = None) -> None:
+                 failure_notices: Any = None, quiesce_aborts: Any = None) -> None:
         self.service = service
+        self.quiesce_aborts = quiesce_aborts
         self.store = store
         self.talk_replies = talk_replies
         self.quiesce_control = quiesce_control
@@ -47,7 +48,7 @@ class LeaderSidePumps:
         from .delivery_cancel_notice import CancelNoticePump
         from .delivery_failure_notice import FailureNoticePump
         from .quiesce_control import build_producer
-        from .quiesce_escalation import build_escalator
+        from .quiesce_escalation import build_aborter, build_escalator
         from .talk_reply_outbox import TalkReplyOutbox
 
         engine = store.engine
@@ -58,6 +59,8 @@ class LeaderSidePumps:
             quiesce_control=build_producer(store),
             # TASK-1748: interrupt a held run whose control sat behind a long tool.
             quiesce_escalation=build_escalator(store),
+            # TASK-3045: stop a holdout that never drains, so the op goes ahead.
+            quiesce_aborts=build_aborter(store),
             cancel_notices=CancelNoticePump(store) if engine is not None else None,
             failure_notices=FailureNoticePump(store) if engine is not None else None,
             approver_notices=ApprovalFanoutPump(store) if engine is not None else None,
@@ -78,6 +81,11 @@ class LeaderSidePumps:
             await self._produce_controls()
         if self.quiesce_escalation is not None:
             await self._escalate_controls()
+        if self.quiesce_aborts is not None:
+            try:
+                await self.quiesce_aborts.run_pass(self.service)
+            except Exception:
+                logger.exception("Quiesce holdout abort pass failed")
         if self.cancel_notices is not None:
             await self._send_notices(emit, self.cancel_notices)
         if self.failure_notices is not None:

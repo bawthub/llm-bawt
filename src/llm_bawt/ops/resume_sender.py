@@ -66,7 +66,8 @@ _DUE = """
 
 # One row per held bot: its latest ack across every generation of the job.
 # Held means the job actually stopped that turn: its control ask was sent
-# (steering/cancelled) or the bot acked "stopping". A turn that ended on its
+# (steering/cancelled), the bot acked "stopping", or the holdout abort
+# stopped it (TASK-3045). A turn that ended on its
 # own (not_needed), the job caller's own turn (self) and an unstarted turn the
 # hold requeued (revoked_unstarted: it gets its work back) are not held.
 _HELD = """
@@ -75,7 +76,9 @@ _HELD = """
     LEFT JOIN turn_logs t ON t.id = m.turn_id
     WHERE g.owner_kind = 'job' AND g.owner_id = :job
       AND m.disposition <> 'revoked_unstarted' AND m.control_state <> 'self'
-      AND (m.control_state IN ('steering', 'cancelled') OR m.ack_status = 'stopping')
+      AND (m.control_state IN ('steering', 'cancelled') OR m.ack_status = 'stopping'
+           OR EXISTS (SELECT 1 FROM gate_escalations e WHERE e.gate_id = m.gate_id
+                      AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)))
     ORDER BY m.bot_id, m.acked_at DESC NULLS LAST, m.id DESC
 """
 

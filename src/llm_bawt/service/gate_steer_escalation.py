@@ -32,7 +32,9 @@ from sqlalchemy import text as sa_text
 
 KIND_USER_SEND_NOW = "user_send_now"
 KIND_QUIESCE_ESCALATE = "quiesce_escalate"
-ESCALATION_KINDS = frozenset({KIND_USER_SEND_NOW, KIND_QUIESCE_ESCALATE})
+# TASK-3045: a holdout still running past the abort grace gets a system Stop.
+KIND_QUIESCE_ABORT = "quiesce_abort"
+ESCALATION_KINDS = frozenset({KIND_USER_SEND_NOW, KIND_QUIESCE_ESCALATE, KIND_QUIESCE_ABORT})
 SEND_NOW_KEY = "send_now"
 
 
