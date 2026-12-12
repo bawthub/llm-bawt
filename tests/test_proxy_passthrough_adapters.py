@@ -484,3 +484,18 @@ def test_local_catalog_base_url_wins_over_env(monkeypatch):
     assert f"{LOCAL_BASE_URL_HEADER}: http://ollama.lan:11434" in custom_header_env(context)
     for bad in ("ftp://x", "http://x/a b", "http://x\nX-Evil: 1", "http://x?q=1", None, 5):
         assert normalize_local_base_url(bad) is None
+
+
+def test_init_bot_threads_the_local_access_path_base_url(monkeypatch):
+    """TASK-3052: the catalog base_url reaches the bot config the dispatch reads."""
+    from types import SimpleNamespace as NS
+
+    from tests.test_model_consolidation import _run_init_bot
+
+    bot = NS(agent_backend="claude-code", agent_backend_config={}, default_model="oss")
+    model = {"type": "claude-code", "model_id": "local/gpt-oss:20b", "access_path": "ollama-anthropic",
+             "access_path_provider": "local", "base_url": "http://ollama.lan:11434"}
+    service = _run_init_bot(monkeypatch, bot, {"oss": model})
+    assert service.client._bot_config["base_url"] == "http://ollama.lan:11434"
+    without = _run_init_bot(monkeypatch, bot, {"oss": {**model, "base_url": None}})
+    assert "base_url" not in without.client._bot_config

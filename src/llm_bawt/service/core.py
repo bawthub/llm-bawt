@@ -130,10 +130,15 @@ class ServiceLLMBawt(BaseLLMBawt):
                 # catalog-issued pair (claude_code_bridge.native_auth). Only the
                 # catalog writes the provider, and always with its own path.
                 self.client._bot_config.pop("access_path_provider", None)
+                self.client._bot_config.pop("base_url", None)
                 if model_def.get("access_path") is not None:
                     self.client._bot_config["access_path"] = model_def["access_path"]
                     if model_def.get("access_path_provider") is not None:
                         self.client._bot_config["access_path_provider"] = model_def["access_path_provider"]
+                    # TASK-3052: the dispatch sends a local path's base_url
+                    # (e.g. the connected Ollama server) to the proxy.
+                    if model_def.get("base_url"):
+                        self.client._bot_config["base_url"] = model_def["base_url"]
                 # Per-endpoint reasoning policy belongs to the normalized model
                 # catalog, not provider/model-name branches in bridge transport.
                 # Preserve an explicit per-bot override when present; otherwise
