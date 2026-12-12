@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 AUTH_ENDPOINT = "endpoint"
 
 ACCESS_PATH_KEY = "ollama"
+#: Native Anthropic surface for agent bots (TASK-3052); base_url is the root.
+AGENT_ACCESS_PATH_KEY = "ollama-anthropic"
 _SECRET_FIELD = "api_key"
 _PROBE_TIMEOUT = 5.0
 _HEALTH_TIMEOUT = 2.0
@@ -186,6 +188,11 @@ def _write_path_url(conn: Any, base_url: str | None) -> None:
     ).rowcount
     if updated != 1:
         raise RuntimeError("The ollama access path is missing from the model catalog")
+    root = base_url[: -len("/v1")] if base_url and base_url.endswith("/v1") else base_url
+    conn.execute(
+        text("UPDATE access_paths SET base_url = :url, updated_at = CURRENT_TIMESTAMP WHERE key = :key"),
+        {"url": root, "key": AGENT_ACCESS_PATH_KEY},
+    )
 
 
 def server_url(config: Any) -> str:
@@ -243,7 +250,9 @@ class OllamaAdapter(ProviderAdapter):
     id = "ollama"
     label = "Ollama"
     auth_methods = (AUTH_ENDPOINT,)
-    access_path_keys = ()
+    # The chat-completions ``ollama`` path stays unowned (always assignable);
+    # the agent path follows this connection's health (TASK-3052).
+    access_path_keys = (AGENT_ACCESS_PATH_KEY,)
 
     def descriptor(self) -> dict[str, Any]:
         base = super().descriptor()

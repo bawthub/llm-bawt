@@ -87,6 +87,7 @@ def transactional_adapter(monkeypatch):
                           "ON runtime_settings (scope_type, scope_id, key)"))
         conn.execute(text("CREATE TABLE access_paths (key TEXT PRIMARY KEY, base_url TEXT, updated_at TEXT)"))
         conn.execute(text("INSERT INTO access_paths (key, base_url) VALUES ('ollama', 'http://old:11434/v1')"))
+        conn.execute(text("INSERT INTO access_paths (key, base_url) VALUES ('ollama-anthropic', 'http://old:11434')"))
     monkeypatch.setattr(base.crypto, "encrypt", lambda value: value)
     monkeypatch.setattr(base.crypto, "decrypt", lambda value: value)
     monkeypatch.setattr("llm_bawt.service.health_changes.publish", lambda *_: None)
@@ -129,7 +130,7 @@ def test_connect_failure_rolls_back_url_and_key(monkeypatch, transactional_adapt
     with pytest.raises(RuntimeError, match="offline persistence failure"):
         adapter.connect_endpoint("http://new:11434", "new-key")
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT base_url FROM access_paths")).scalar_one() == "http://old:11434/v1"
+        assert conn.execute(text("SELECT base_url FROM access_paths WHERE key = 'ollama'")).scalar_one() == "http://old:11434/v1"
         record = adapter.store.load_in(conn, "ollama")
         assert record.secret == {"api_key": "old-key"}
         assert record.meta == {"base_url": "http://old:11434"}
@@ -143,7 +144,8 @@ def test_connect_commits_url_and_optional_key_together(transactional_adapter, ke
     adapter, engine = transactional_adapter
     assert adapter.connect_endpoint("http://new:11434", key).ok
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT base_url FROM access_paths")).scalar_one() == "http://new:11434/v1"
+        urls = dict(conn.execute(text("SELECT key, base_url FROM access_paths")).all())
+        assert urls == {"ollama": "http://new:11434/v1", "ollama-anthropic": "http://new:11434"}
         record = adapter.store.load_in(conn, "ollama")
         assert record.meta["base_url"] == "http://new:11434"
         assert record.secret == ({"api_key": key} if key else {})

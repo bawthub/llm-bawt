@@ -31,6 +31,8 @@ EXPECTED_OWNERS = {
     "zai-anthropic": "zai",
     "kimi-coding-chat": "kimi-coding",
     "moonshot-anthropic": "moonshot",
+    # TASK-3052: the agent route follows the Ollama connection.
+    "ollama-anthropic": "ollama",
 }
 
 

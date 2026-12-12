@@ -26,6 +26,7 @@ from agent_bridge.skill_selection import INJECTED_FIELD, SELECTION_FIELD
 
 from ._bridge_helpers import _bot_slug_from_session_key
 from .proxy.openrouter_routing import parse_openrouter_provider
+from .proxy.request_context import normalize_local_base_url
 from .proxy.strict_tools import parse_strict_tools
 from .proxy.apply_patch import parse_mode as parse_apply_patch_mode
 from .proxy.transport_policy import normalize_responses_transport
@@ -109,6 +110,8 @@ class SendRequest:
     reset_skills: dict | None = None
     # TASK-1915: catalog OpenRouter provider-routing preference (canonical).
     openrouter_provider: dict | None = None
+    # TASK-3052: the local access path's base URL for the LocalAdapter.
+    local_base_url: str | None = None
     # TASK-1966: catalog opt-in for per-tool strict Responses function schemas.
     strict_tools: bool = False
     # TASK-1976: catalog opt-in apply_patch mode ("freeform" | "function").
@@ -318,6 +321,7 @@ class SendRequest:
             prompt_cache_ttl=prompt_cache_ttl,
             responses_transport=responses_transport,
             openrouter_provider=openrouter_provider,
+            local_base_url=normalize_local_base_url(fields.get("local_base_url")),
             strict_tools=parse_strict_tools(fields.get("responses_strict_tools")),
             apply_patch=parse_apply_patch_mode(fields.get("responses_apply_patch")),
             mcp_tool_timeout_ms=mcp_tool_timeout_ms,

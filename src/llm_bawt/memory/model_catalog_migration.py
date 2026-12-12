@@ -59,6 +59,11 @@ STANDARD_ACCESS_PATHS = (
     AccessPathSeed("local-llamacpp", "local", "chat-completions", None, "none", "llama-cpp"),
     AccessPathSeed("local-vllm", "local", "chat-completions", None, "none", "vllm"),
     AccessPathSeed("ollama", "local", "chat-completions", None, "none", "ollama"),
+    # TASK-3052: Ollama's native Anthropic surface, so agent (claude-code)
+    # bots can run Ollama models through the proxy's LocalAdapter. Owned by
+    # the Ollama connection, so it is ready only once Ollama is connected;
+    # connecting writes its base_url (the server root).
+    AccessPathSeed("ollama-anthropic", "local", "anthropic-messages", None, "configured"),
     AccessPathSeed("openai-compatible", "custom", "chat-completions", None, "configured"),
 )
 

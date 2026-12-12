@@ -29,6 +29,9 @@ OPENROUTER_PROVIDER_HEADER = "X-LLM-Bawt-OpenRouter-Provider"
 SKILL_NAMES_HEADER = "X-LLM-Bawt-Skill-Names"
 #: TASK-1550: a deny-list selection's explicit disables, never callable.
 SKILL_DISABLED_HEADER = "X-LLM-Bawt-Skill-Disabled"
+#: TASK-3052: the local access path's base URL (Ollama / llama-server).
+LOCAL_BASE_URL_HEADER = "X-LLM-Bawt-Local-Base-URL"
+_LOCAL_BASE_URL_RE = re.compile(r"^https?://[^\s/?#]+(?:/[^\s?#]*)?$")
 
 _OPAQUE_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 _SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
@@ -54,6 +57,16 @@ class ProxyCancellationRegistry:
 
     def is_cancelled(self, request_id: str) -> bool:
         return request_id in self._cancelled
+
+
+def normalize_local_base_url(value: object) -> str | None:
+    """An http(s) base URL without query, fragment or whitespace, else None."""
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().rstrip("/")
+    if not candidate or len(candidate) > 512:
+        return None
+    return candidate if _LOCAL_BASE_URL_RE.fullmatch(candidate) else None
 
 
 def valid_skill_names(value: str | None) -> tuple[str, ...]:
@@ -107,6 +120,8 @@ class ProxyRequestContext:
     strict_tools: bool = False
     # TASK-1976: "freeform" | "function" apply_patch in place of Edit/Write.
     apply_patch: str | None = None
+    # TASK-3052: catalog base URL for the local adapter (None = env/default).
+    local_base_url: str | None = None
     # Latest CLI working directory, for relative patch paths (set per request).
     patch_cwd: str | None = None
     skill_names: tuple[str, ...] = ()
@@ -224,6 +239,9 @@ def custom_header_env(context: ProxyRequestContext) -> str:
         lines.append(f"{STRICT_TOOLS_HEADER}: 1")
     if context.apply_patch:
         lines.append(f"{APPLY_PATCH_HEADER}: {context.apply_patch}")
+    local_base_url = normalize_local_base_url(context.local_base_url)
+    if local_base_url:
+        lines.append(f"{LOCAL_BASE_URL_HEADER}: {local_base_url}")
     if context.skill_names:
         names = [name for name in context.skill_names if _SKILL_NAME_RE.fullmatch(name)]
         if names:

@@ -407,6 +407,7 @@ class ClaudeSendMixin(
                         compact_threshold=req.compact_threshold,
                         responses_transport=responses_transport,
                         openrouter_provider=req.openrouter_provider,
+                        local_base_url=req.local_base_url,
                         strict_tools=req.strict_tools,
                         apply_patch=req.apply_patch,
                         force_refresh=auth_retry.attempted,

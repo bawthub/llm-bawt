@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 from typing import ClassVar
 
+from ..request_context import ProxyRequestContext
 from .anthropic_passthrough import AnthropicPassthroughAdapter
 
 #: Sent when no real key is configured. Local servers don't validate it.
@@ -39,6 +40,11 @@ class LocalAdapter(AnthropicPassthroughAdapter):
     BASE_URL_ENV: ClassVar[str] = "LOCAL_ANTHROPIC_BASE_URL"
     API_KEY_ENVS: ClassVar[tuple[str, ...]] = ("LOCAL_ANTHROPIC_API_KEY",)
     SUPPORTS_TOOL_DEFERRAL: ClassVar[bool] = False
+
+    def _request_base_url(self, context: ProxyRequestContext | None) -> str:
+        """TASK-3052: the access path's catalog base URL wins over env."""
+        catalog_url = getattr(context, "local_base_url", None)
+        return catalog_url.rstrip("/") if catalog_url else self._base_url()
 
     def _api_key(self) -> str:
         """Key is optional for local servers — never raise on a missing one."""

@@ -33,6 +33,8 @@ from .heartbeat import _PING_FRAME, DEFAULT_INTERVAL, with_heartbeat
 from .tool_recovery import ToolArgumentGenerationError, carrier_allowed, recovery_frames
 from .observability import OBSERVABILITY
 from .request_context import (
+    LOCAL_BASE_URL_HEADER,
+    normalize_local_base_url,
     BOT_HEADER,
     CONVERSATION_HEADER,
     OPENROUTER_PROVIDER_HEADER,
@@ -685,6 +687,9 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
         ),
         strict_tools=parse_strict_tools(request_headers.get(STRICT_TOOLS_HEADER)),
         apply_patch=parse_apply_patch_mode(request_headers.get(APPLY_PATCH_HEADER)),
+        local_base_url=normalize_local_base_url(
+            request_headers.get(LOCAL_BASE_URL_HEADER)
+        ),
         # TASK-1550: an ambient run adds the skills the request advertises
         # (bundled/plugin); a managed catalog stays exactly as sent.
         skill_names=callable_skill_names(

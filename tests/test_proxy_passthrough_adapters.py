@@ -465,3 +465,22 @@ def test_local_round_trip_strips_tool_deferral(fake_upstream, monkeypatch):
     assert captured["body"]["tools"] == [{"name": "a", "input_schema": {"type": "object"}}]
     assert b'"model": "local/qwen3.8:27b"' in out
     assert b"message_stop" in out
+
+
+def test_local_catalog_base_url_wins_over_env(monkeypatch):
+    """TASK-3052: the access path's base_url, carried on the request context."""
+    from claude_code_bridge.proxy.request_context import (
+        LOCAL_BASE_URL_HEADER,
+        ProxyRequestContext,
+        custom_header_env,
+        normalize_local_base_url,
+    )
+
+    monkeypatch.setenv("LOCAL_ANTHROPIC_BASE_URL", "http://env-host:11434")
+    adapter = lookup("local")
+    assert adapter._request_base_url(None) == "http://env-host:11434"
+    context = ProxyRequestContext(request_id="r", provider="local", local_base_url="http://ollama.lan:11434/")
+    assert adapter._request_base_url(context) == "http://ollama.lan:11434"
+    assert f"{LOCAL_BASE_URL_HEADER}: http://ollama.lan:11434" in custom_header_env(context)
+    for bad in ("ftp://x", "http://x/a b", "http://x\nX-Evil: 1", "http://x?q=1", None, 5):
+        assert normalize_local_base_url(bad) is None

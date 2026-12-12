@@ -158,6 +158,10 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
     def _base_url(cls) -> str:
         return (os.getenv(cls.BASE_URL_ENV) or cls.DEFAULT_BASE_URL).rstrip("/")
 
+    def _request_base_url(self, context: ProxyRequestContext | None) -> str:
+        """Upstream for one request; adapters with a catalog URL override."""
+        return self._base_url()
+
     def _auth_headers(self, api_key: str) -> dict[str, str]:
         """Provider auth headers.
 
@@ -183,7 +187,7 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
     ) -> AsyncIterator[bytes]:
         """Stream the Anthropic request straight upstream, relay SSE back."""
         api_key = await asyncio.to_thread(self._api_key)
-        url = f"{self._base_url()}{self.MESSAGES_PATH}"
+        url = f"{self._request_base_url(context)}{self.MESSAGES_PATH}"
 
         # The SDK sent model="<provider>/<upstream>"; the upstream wants the
         # bare name.

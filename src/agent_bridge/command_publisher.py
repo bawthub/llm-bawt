@@ -65,6 +65,7 @@ class CommandPublisherMixin:
         compact_threshold: int | None = None,
         responses_transport: str | None = None,
         openrouter_provider: Mapping | None = None,
+        local_base_url: str | None = None,
         responses_strict_tools: bool = False,
         responses_apply_patch: str | None = None,
         codex_transport: str | None = None,
@@ -151,6 +152,8 @@ class CommandPublisherMixin:
             fields["openrouter_provider"] = json.dumps(
                 dict(openrouter_provider), separators=(",", ":"), sort_keys=True
             )
+        if local_base_url:  # TASK-3052: bridge re-validates
+            fields["local_base_url"] = local_base_url
         if responses_strict_tools:  # TASK-1966: per-tool strict schemas
             fields["responses_strict_tools"] = "1"
         if responses_apply_patch:  # TASK-1976: freeform | function

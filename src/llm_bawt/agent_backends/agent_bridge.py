@@ -443,6 +443,14 @@ class AgentBridgeBackend(AgentBackend):
                                 if isinstance(config.get("openrouter_provider"), dict)
                                 else None
                             ),
+                            # TASK-3052: only the local proxy adapter takes
+                            # its upstream from the catalog access path.
+                            local_base_url=(
+                                str(config.get("base_url")).strip()
+                                if config.get("access_path_provider") == "local"
+                                and config.get("base_url")
+                                else None
+                            ),
                             responses_strict_tools=(
                                 config.get("responses_strict_tools") is True
                             ),
