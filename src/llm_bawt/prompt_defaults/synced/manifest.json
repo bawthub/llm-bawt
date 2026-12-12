@@ -120,6 +120,12 @@
       "format": "plain_text",
       "required_vars": []
     },
+    "role.product": {
+      "title": "Bot tag: Product",
+      "category": "bot_tag",
+      "format": "plain_text",
+      "required_vars": []
+    },
     "role.reviewer": {
       "title": "role.reviewer",
       "category": "bot_tag",
