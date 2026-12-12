@@ -124,6 +124,7 @@ def classify_terminal_error(
     direct_anthropic: bool = True,
     proxy_provider: str | None = None,
     proxy_tool_error: str | None = None,
+    subscription_provider: str = "claude",
 ) -> tuple[str, dict | None]:
     """Build the stable bridge ERROR contract consumed by BawtHub.
 
@@ -131,6 +132,8 @@ def classify_terminal_error(
     ``openai_chatgpt``) when ``direct_anthropic`` is False, so credential
     failures get tagged with the provider whose token actually died instead
     of defaulting BawtHub's recovery UI to the Claude reconnect.
+    ``subscription_provider`` names the Claude account (``claude-N``) whose
+    subscription carried a direct turn, so recovery points at that account.
     """
     if not direct_anthropic and proxy_tool_error:
         return proxy_tool_error, {"error_code": "upstream_tool_arguments", "provider": proxy_provider}
@@ -141,8 +144,8 @@ def classify_terminal_error(
     if is_credential_failure:
         if direct_anthropic:
             return (
-                f"{CLAUDE_CREDENTIAL_ERROR_MARKER} {text}",
-                {"error_code": "credential_expired", "provider": "claude"},
+                f"[credential_expired:{subscription_provider}] {text}",
+                {"error_code": "credential_expired", "provider": subscription_provider},
             )
         contract = _PROXY_CREDENTIAL_CONTRACTS.get(proxy_provider or "")
         if contract:
@@ -157,5 +160,5 @@ def classify_terminal_error(
 
     if is_usage_exhausted(exc):
         return text, {"error_code": "usage_exhausted",
-                      "provider": "claude" if direct_anthropic else proxy_provider}
+                      "provider": subscription_provider if direct_anthropic else proxy_provider}
     return text, None

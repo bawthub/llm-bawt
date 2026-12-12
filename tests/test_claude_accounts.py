@@ -128,3 +128,34 @@ def test_bridge_routes_a_later_account_to_its_own_bearer(monkeypatch):
     with pytest.raises(native_auth.EndpointRouteError):
         native_auth.resolve_native_route("anthropic-oauth-2", proxy_provider="openrouter",
                                          access_path_provider="openrouter")
+
+
+def test_account_2_credential_failure_points_recovery_at_account_2():
+    from claude_code_bridge.send_errors import classify_terminal_error
+
+    _, raw = classify_terminal_error(
+        Exception("OAuth token has expired (401 authentication_error)"),
+        direct_anthropic=True, subscription_provider="claude-2",
+    )
+    assert raw == {"error_code": "credential_expired", "provider": "claude-2"}
+    _, raw = classify_terminal_error(Exception("OAuth token has expired (401 authentication_error)"))
+    assert raw["provider"] == "claude"
+
+
+def test_login_session_finishes_only_on_the_account_that_started_it():
+    from pathlib import Path
+
+    from llm_bawt.service.providers import claude_sub
+
+    session = claude_sub._LoginSession("s-1", pid=0, fd=-1, config_dir=Path("/nonexistent"))
+    session.provider_id = "claude-2"
+    claude_sub._SESSIONS["s-1"] = session
+    try:
+        from llm_bawt.service.providers.claude import ClaudeAdapter
+
+        first = object.__new__(ClaudeAdapter)
+        result = first.complete_cli_login("s-1", "code")
+        assert result.status == "error"
+        assert claude_sub._SESSIONS.get("s-1") is session  # untouched for its owner
+    finally:
+        claude_sub._SESSIONS.pop("s-1", None)

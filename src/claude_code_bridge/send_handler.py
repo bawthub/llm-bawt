@@ -196,6 +196,7 @@ class ClaudeSendMixin(
             # Credential failures map to the Claude reconnect only when the
             # turn actually authenticates with the Claude subscription.
             claude_subscription_auth = direct_anthropic
+            attempt_access_path = req.access_path
             try:
                 # TASK-1295: the endpoint's access path picks the native
                 # credential, once per turn so every retry uses the same route.
@@ -1206,6 +1207,9 @@ class ClaudeSendMixin(
                     direct_anthropic=claude_subscription_auth,
                     proxy_provider=proxy_provider,
                     proxy_tool_error=getattr(self, "_proxy_tool_errors", {}).get(request_id),
+                    subscription_provider=(
+                        claude_accounts.provider_for_access_path(attempt_access_path) or "claude"
+                    ),
                 )
                 seq += 1
                 self._publish_event(

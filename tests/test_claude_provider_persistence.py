@@ -31,6 +31,7 @@ def test_completed_login_preserves_recovery_until_save_succeeds(monkeypatch, tmp
     monkeypatch.setattr(claude_sub, "_SESSIONS", {session.session_id: session})
     monkeypatch.setattr(claude_sub.os, "write", lambda *args: submitted.append(args))
     adapter = object.__new__(adapter_type)
+    session.provider_id = adapter.id
     saved = []
     fail_save = True
 

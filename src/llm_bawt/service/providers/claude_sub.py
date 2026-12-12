@@ -133,6 +133,8 @@ class _LoginSession:
         # Completed OAuth exchanges can retry persistence without reusing the code.
         self.record: ConnectionRecord | None = None
         self.cleanup: Callable[[Path], None] | None = None
+        # TASK-3033: the account that started the login; only it may finish it.
+        self.provider_id: str | None = None
 
     def pump(self, timeout: float = 0.3) -> None:
         try:
@@ -231,6 +233,7 @@ class ClaudeSubAdapter(ProviderAdapter):
 
         session = _LoginSession(session_id, pid, fd, config_dir)
         session.cleanup = self._cleanup_login_dir
+        session.provider_id = self.id
         deadline = time.monotonic() + _URL_WAIT_S
         url: str | None = None
         while time.monotonic() < deadline:
@@ -255,7 +258,9 @@ class ClaudeSubAdapter(ProviderAdapter):
     def complete_cli_login(self, session_id: str, code: str) -> CliLoginResult:
         with _LOCK:
             session = _SESSIONS.get(session_id)
-        if session is None:
+        if session is None or session.provider_id != self.id:
+            # A session belongs to the account that started it; finishing it
+            # through another account's route would overwrite that account.
             return CliLoginResult(status="error", detail="unknown or expired login session")
 
         if session.record is not None:
