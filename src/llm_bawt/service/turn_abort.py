@@ -342,6 +342,11 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
         changed_files = None
     from .usage.balance import balance_update_for_turn
     balance_update = balance_update_for_turn(store.engine, row.token_usage_json)
+    # TASK-3198: carry the list row like the protocol terminal does.
+    from sqlmodel import Session as _Session
+    from .turn_terminal_protocol import _turn_log_summary
+    with _Session(store.engine) as summary_session:
+        turn_log = _turn_log_summary(summary_session, row)
     await subscriber.publish_tool_event(row.bot_id, row.user_id or default_user_id(), {
         "_type": "turn_complete", "turn_id": row.id,
         "trigger_message_id": row.trigger_message_id,
@@ -352,5 +357,5 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
         "status": {"aborted": "cancelled", "ok": "completed"}.get(row.status, row.status),
         "end_reason": row.end_reason or "aborted",
         "response_text": row.response_text, "changed_files": changed_files,
-        "balance_update": balance_update, "ts": time.time(),
+        "balance_update": balance_update, "turn_log": turn_log, "ts": time.time(),
     })
