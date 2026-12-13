@@ -384,6 +384,41 @@ class TurnLifecycleMixin:
             extracted.append(entry)
         return extracted
 
+    def _maybe_compact_history(self, llm_bawt, *, bot_id: str, user_id: str) -> None:
+        """Queue a compaction when this chat turn left raw history over the threshold (TASK-3189).
+
+        The window is set only on a chat bot's turn with a maintenance model
+        (``_compaction_window``), so agent bots and the fixed-window fallback
+        never get here. One compaction per bot and user is queued at a time.
+        """
+        history = getattr(llm_bawt, "history_manager", None)
+        window = getattr(history, "compaction", None)
+        if window is None or not user_id:
+            return
+        persistence = getattr(llm_bawt, "_persistence", None)
+        if callable(persistence) and getattr(persistence(), "private", False):
+            return
+        try:
+            from ..memory.session_compaction import select_compaction_ids
+            from .tasks import create_history_compaction_task
+
+            protected = int(self.config.resolve_summarization_job().get("protected_recent_turns") or 1)
+            ids = select_compaction_ids(history.messages, window, protected_recent_turns=protected)
+            if not ids:
+                return
+            pending = self.__dict__.setdefault("_compaction_pending", set())
+            if (bot_id, user_id) in pending:
+                return
+            pending.add((bot_id, user_id))
+            self.submit_task(create_history_compaction_task(bot_id, user_id, ids))
+            log.info(
+                "Raw history for %s/%s is over the compact threshold (%s tokens); "
+                "summarizing its %s oldest messages", bot_id, user_id, window.threshold, len(ids),
+            )
+        except Exception as e:  # noqa: BLE001 - compaction never fails the turn
+            self.__dict__.get("_compaction_pending", set()).discard((bot_id, user_id))
+            log.warning("Could not queue history compaction for %s: %s", bot_id, e)
+
     def _finalize_turn(
         self,
         *,
@@ -504,6 +539,7 @@ class TurnLifecycleMixin:
             token_usage=token_usage,
             end_reason=end_reason,
         )
+        self._maybe_compact_history(llm_bawt, bot_id=bot_id, user_id=user_id)
 
         if stream:
             log.llm_response(response_text, elapsed_ms=elapsed_ms)

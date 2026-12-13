@@ -675,6 +675,9 @@ class JobScheduler:
                 if model_alias:
                     # TASK-609: single Tier-2 budget authority
                     _, _, max_context_tokens = config.resolve_context_budget(model_alias)
+            # TASK-3189: same per-thread budget as _process_history_summarization.
+            from ..memory.session_compaction import job_thread_budget
+            max_context_tokens = job_thread_budget(config, bot_obj, resolver.resolve, max_context_tokens)
 
             summarizer = HistorySummarizer(
                 config,

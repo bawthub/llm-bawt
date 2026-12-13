@@ -35,6 +35,7 @@ class BackgroundTasksMixin:
         TaskType.PLAYGROUND_EXPIRY: "_process_playground_expiry",
         TaskType.THREAD_AUTO_ARCHIVE: "_process_thread_auto_archive",
         TaskType.GUIDANCE_RUN: "_process_guidance_run",
+        TaskType.HISTORY_COMPACTION: "_process_history_compaction",
     }
 
     async def process_task(self, task: Task) -> TaskResult:
@@ -206,6 +207,9 @@ class BackgroundTasksMixin:
             if model_alias:
                 # TASK-609: single Tier-2 budget authority
                 _, _, max_context_tokens = self.config.resolve_context_budget(model_alias)
+        # TASK-3189: a compacting chat bot's live conversation waits for its threshold.
+        from ..memory.session_compaction import job_thread_budget
+        max_context_tokens = job_thread_budget(self.config, bot_obj, resolver.resolve, max_context_tokens)
 
         summarizer = HistorySummarizer(
             self.config,
@@ -250,6 +254,48 @@ class BackgroundTasksMixin:
                 invalidate()
 
         return result
+
+    def _process_history_compaction(self, task: Task) -> dict:
+        """Summarize a chat bot's oldest raw turns at turn end (TASK-3189)."""
+        from ..memory.session_compaction import compact_messages
+        from ..memory.summarization import HistorySummarizer, summarize_session_with_client
+        from ..memory.summarization_limits import resolve_summarization_limits
+        from ..runtime_settings import resolve_job_model
+
+        bot_id, user_id = task.bot_id, task.user_id
+        try:
+            requested = self.config.resolve_summarization_job().get("model") or resolve_job_model(
+                self.config, "maintenance_model")
+            client, model_alias = self._get_background_client(
+                model_override=requested, job="history_summarization", allow_fallback=True,
+            )
+            if client is None:
+                log.info("Compaction skipped for %s: no usable maintenance model", bot_id)
+                return {"skipped": "no maintenance model"}
+            max_prompt_tokens, _ = resolve_summarization_limits(self.config, model_alias)
+            summarizer = HistorySummarizer(
+                self.config, bot_id=bot_id,
+                summarize_fn=lambda session: summarize_session_with_client(
+                    session, client, self.config, bot_id=bot_id,
+                    max_prompt_tokens=max_prompt_tokens,
+                ),
+            )
+            result = compact_messages(summarizer, task.payload.get("message_ids") or [], user_id)
+            log.info(
+                "Compaction for %s/%s: %s messages into %s summaries%s",
+                bot_id, user_id, result["messages_summarized"], result["summaries_created"],
+                f" ({len(result['errors'])} errors)" if result["errors"] else "",
+            )
+            if result["summaries_created"]:
+                for key, llm_bawt in list(self._llm_bawt_cache.items()):
+                    invalidate = getattr(llm_bawt, "invalidate_history_cache", None)
+                    if key[1] == bot_id and callable(invalidate):
+                        invalidate()
+            return result
+        finally:
+            pending = getattr(self, "_compaction_pending", None)
+            if pending is not None:
+                pending.discard((bot_id, user_id))
 
     def _roll_up_companion_digests(self, summarizer, client, bot_id: str, resolver) -> dict:
         from ..memory import companion_digests

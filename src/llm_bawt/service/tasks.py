@@ -20,6 +20,7 @@ class TaskType(Enum):
     PLAYGROUND_EXPIRY = "playground_expiry"
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
+    HISTORY_COMPACTION = "history_compaction"
 
 
 class TaskStatus(Enum):
@@ -139,6 +140,19 @@ def create_history_summarization_task(
             "max_tokens_per_chunk": max_tokens_per_chunk,
             "model": model,
         },
+    )
+
+
+def create_history_compaction_task(
+    bot_id: str, user_id: str, message_ids: list[str], priority: int = 5,
+) -> Task:
+    """Summarize these oldest raw rows of a chat bot's history now (TASK-3189)."""
+    return Task(
+        task_type=TaskType.HISTORY_COMPACTION,
+        bot_id=bot_id,
+        user_id=user_id,
+        priority=priority,
+        payload={"message_ids": list(message_ids)},
     )
 
 
