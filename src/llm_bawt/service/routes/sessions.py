@@ -568,6 +568,9 @@ async def create_session(
             await storage.update_session_metadata(
                 new_id, meta, bot_id=effective_bot,
             )
+        # TASK-3174: other windows refresh their cached list (new active
+        # thread, fork metadata) from the stream, after the metadata write.
+        await _publish_thread_switched(effective_bot, user_id, new_id)
         return CreateSessionResponse(
             session_id=new_id,
             bot_id=effective_bot,
