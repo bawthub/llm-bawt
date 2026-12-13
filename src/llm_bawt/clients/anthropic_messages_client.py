@@ -185,8 +185,12 @@ class AnthropicMessagesClient(LLMClient):
 
     @staticmethod
     def _rejected_field(error: BadRequestError, sent: dict[str, Any]) -> str | None:
+        """The sent field the 400 is about: the one named first. A message can
+        name others in passing ("`temperature` may only be set to 1 when
+        thinking is enabled"), so the earliest mention wins, not dict order."""
         message = str(error).lower()
-        return next((field for field in sent if field in message), None)
+        named = [(message.find(field), field) for field in sent if field in message]
+        return min(named)[1] if named else None
 
     def _create(self, sdk: Any, messages: List[Message], *, max_tokens: int, optional: dict[str, Any]) -> str:
         """Send with the optional fields (``temperature``, ``thinking``) this

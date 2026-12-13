@@ -177,3 +177,31 @@ def test_rejected_optional_field_is_dropped_and_retried_once():
     assert client.query([Message(role="user", content="hi")], temperature=0.2) == "ok"
     assert "temperature" in sent[0]
     assert "temperature" not in sent[1]
+
+
+def test_rejection_naming_thinking_in_passing_drops_only_temperature():
+    """Opus 5.5's real 400 names thinking while rejecting temperature; the
+    client must keep thinking (visible reasoning) and drop temperature."""
+    sent: list[dict] = []
+    replies = [
+        httpx2.Response(400, json={"type": "error", "error": {
+            "type": "invalid_request_error",
+            "message": "`temperature` may only be set to 1 when thinking is enabled or in adaptive mode.",
+        }}),
+        httpx2.Response(200, content=_reply([{"type": "text", "text": "ok"}], "end_turn"),
+                        headers={"content-type": "text/event-stream"}),
+    ]
+
+    def record(request):
+        sent.append(json.loads(request.content))
+        return replies.pop(0)
+
+    client = AnthropicChatClient("m", Config(), base_url="https://a.example", api_key="k")
+    client.client = anthropic.Anthropic(
+        api_key="k", base_url="https://a.example", max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(record)),
+    )
+    assert client.query([Message(role="user", content="hi")], temperature=0.2) == "ok"
+    assert "temperature" not in sent[1]
+    assert sent[1]["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert client._rejected_fields == {"temperature"}
