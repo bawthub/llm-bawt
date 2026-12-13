@@ -702,14 +702,25 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             ha_native_tools=ha_native_tools,
         )
         if has_mcp_discovery(self):
-            from ..tools.definitions import tool_search_tool
+            from ..tools.definitions import (
+                CHAT_CORE_MCP_TOOLS, mcp_tools_to_tool_definitions, tool_search_tool,
+            )
 
             # Name the BawtHub tools a search can load (TASK-2839); a local
             # tool keeps its own name, as in ToolExecutor._mcp_catalog.
+            # Memory/history tools are full definitions from turn one
+            # (TASK-3194), sorted so the array stays cache-stable.
             local = {tool.name for tool in tools}
             mcp = getattr(self, "bawthub_mcp", None)
-            names = [n for n in mcp.cached_names() if n not in local] if mcp is not None else []
-            tools.append(tool_search_tool(names))
+            catalog = [t for t in mcp.cached_catalog() if t.name not in local] if mcp is not None else []
+            core = sorted((t for t in catalog if t.name in CHAT_CORE_MCP_TOOLS), key=lambda t: t.name)
+            tools.extend(mcp_tools_to_tool_definitions(core))
+            searchable = sorted(t.name for t in catalog if t.name not in CHAT_CORE_MCP_TOOLS)
+            tools.append(tool_search_tool(searchable))
+        else:
+            searchable = []
+        # TASK-3194: the turn log records names only, never schemas.
+        self.advertised_tools = {"tools": [t.name for t in tools], "tool_search_lists": searchable}
         return tools
 
     def _persistence(self):

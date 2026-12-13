@@ -328,6 +328,7 @@ class TurnLifecycleMixin:
         token_usage: dict | None = None,
         end_reason: str | None = None,
         abort_cause: str | None = None,
+        advertised_tools: dict | None = None,
     ) -> None:
         """Update an existing turn log row with new data."""
         try:
@@ -336,6 +337,10 @@ class TurnLifecycleMixin:
                 request_payload = {
                     "messages": [_message_to_dict(msg) for msg in prepared_messages],
                 }
+                if advertised_tools:
+                    # TASK-3194: names only, so "which tools did this turn see?"
+                    # is answerable from the DB.
+                    request_payload["advertised_tools"] = advertised_tools
             self._turn_log_store.update_turn(**self._turn_persistence(turn_id).turn_log_fields(dict(
                 turn_id=turn_id,
                 status=status,
@@ -423,6 +428,7 @@ class TurnLifecycleMixin:
                 status=status,
                 latency_ms=elapsed_ms,
                 prepared_messages=prepared_messages,
+                advertised_tools=getattr(llm_bawt, "advertised_tools", None),
                 response_text="",
                 tool_calls=tool_call_details,
                 assistant_message_id=assistant_message_id,
@@ -497,6 +503,7 @@ class TurnLifecycleMixin:
             status=status,
             latency_ms=elapsed_ms,
             prepared_messages=prepared_messages,
+            advertised_tools=getattr(llm_bawt, "advertised_tools", None),
             response_text=response_text,
             tool_calls=tool_call_details,
             assistant_message_id=assistant_message_id,

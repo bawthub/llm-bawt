@@ -31,6 +31,9 @@ CATALOG = [
     mcp_types.Tool(name="messages_find", description="Find past messages", input_schema=_EMPTY),
     mcp_types.Tool(name="ops_run", description="Run a service operation", input_schema=_EMPTY),
 ]
+RECALL = mcp_client.McpToolDefinition(
+    name="context_recall", description="Recall past conversations",
+    input_schema={"type": "object", "properties": {"query": {"type": "string"}, "bot_id": {"type": "string"}}})
 
 
 @pytest.fixture
@@ -353,6 +356,35 @@ def test_tool_search_lists_the_bots_tool_names_once_the_catalog_is_warm(client):
     assert description() == warm  # byte-stable while the catalog holds
     warm_mcp_catalog(bot, "turn-token")
     assert [c[0] for c in client.calls] == ["list"]  # cached: one discovery
+
+
+def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
+    # TASK-3194: a chat bot sees context_recall itself, not only its name
+    # inside tool_search, calls it directly, and the turn log gets names only.
+    from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
+    from llm_bawt.tools.definitions import MEMORY_TOOLS_NOTE, get_tools_prompt
+
+    client._allowlist = frozenset({"memory_search", "messages_find", "context_recall"})
+    client.catalog("turn-token")
+    client._catalog.append(RECALL)
+    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+                          model_lifecycle=None, ha_native_client=None,
+                          memory=object(), bawthub_mcp=client)
+    warm_mcp_catalog(bot, "turn-token")
+    tools = BaseLLMBawt._get_tool_definitions(bot)
+    recall = next(t for t in tools if t.name == "context_recall")
+    assert "query" in recall.input_schema["properties"]
+    search = next(t for t in tools if t.name == "tool_search")
+    assert search.description.endswith("(load with select:): memory_search, messages_find.")
+    assert bot.advertised_tools == {"tools": [t.name for t in tools],
+                                    "tool_search_lists": ["memory_search", "messages_find"]}
+    assert [t.name for t in BaseLLMBawt._get_tool_definitions(bot)] == bot.advertised_tools["tools"]
+    assert MEMORY_TOOLS_NOTE in get_tools_prompt(tools=tools, tool_format="react")
+
+    # Callable without a tool_search, and bot_id defaults to the caller.
+    _executor(client).execute(ToolCall(name="context_recall", arguments={"query": "november"},
+                                       raw_text="", tool_use_id="toolu_1"))
+    assert client.calls[-1][3] == ("context_recall", {"query": "november", "bot_id": "fixture-bot"})
 
 
 def test_warm_catalog_failure_leaves_tool_search_without_names(client, monkeypatch):

@@ -375,7 +375,10 @@ class ToolExecutor:
         arguments = {k: v for k, v in (tool_call.arguments or {}).items() if v is not None}
         # Agents are told their slug in the prompt; a regular bot isn't, so
         # default an omitted bot_id to the caller. The server still authorizes.
-        loaded = self.mcp_loaded.get(tool_call.name)
+        # A core tool (TASK-3194) is callable without a tool_search load.
+        cached = getattr(self.bawthub_mcp, "cached_catalog", None)
+        loaded = self.mcp_loaded.get(tool_call.name) or next(
+            (t for t in (cached() if cached else []) if t.name == tool_call.name), None)
         if (self.bot_id and "bot_id" not in arguments and loaded is not None
                 and "bot_id" in (loaded.input_schema.get("properties") or {})):
             arguments["bot_id"] = self.bot_id
