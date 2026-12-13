@@ -57,6 +57,8 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         # the sessions table (the DB-derived single source of truth) on first
         # use, so every instance/worker for a (bot, user) converges on one row.
         self._session_id_cache: str | None = None
+        # TASK-3189: the thread the last add_message wrote to.
+        self.last_write_session_id: str | None = None
 
     def ensure_schema(self) -> None:
         """Promote a read-only manager before a mutating operation."""
@@ -739,6 +741,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             reasoning=reasoning,
             author=author,
         )
+        self.last_write_session_id = target_session
 
         # TASK-2064: chat turns write here, not through the MCP storage path,
         # so the generated-title hook must run here too. Cosmetic: never

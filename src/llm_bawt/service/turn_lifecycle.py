@@ -422,7 +422,7 @@ class TurnLifecycleMixin:
             thread = (getattr(llm_bawt, "_session_id_override", None) or "").strip() or None
             if thread is None:
                 backend = getattr(history, "_db_backend", None)
-                thread = str(getattr(backend, "_session_id_cache", None) or "").strip() or None
+                thread = str(getattr(backend, "last_write_session_id", None) or "").strip() or None
             self.submit_task(create_history_compaction_task(
                 bot_id, user_id, session_id=thread,
                 threshold=window.threshold, target=window.target,
