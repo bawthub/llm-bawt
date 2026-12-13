@@ -171,9 +171,14 @@ def trigger_sent_at(service: Any, request: Any) -> float | None:
     except Exception:  # noqa: BLE001 - advisory field only
         return None
     created = getattr(record, "created_at", None)
-    if created is None:
+    from datetime import datetime, timezone
+    if isinstance(created, str):
+        try:
+            created = datetime.fromisoformat(created)
+        except ValueError:
+            return None
+    if not isinstance(created, datetime):
         return None
     if created.tzinfo is None:
-        from datetime import timezone
         created = created.replace(tzinfo=timezone.utc)
     return created.timestamp()
