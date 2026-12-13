@@ -183,3 +183,26 @@ def test_auth_settings_changed_refuses_other_shapes(monkeypatch: pytest.MonkeyPa
 def test_auth_settings_changed_unavailable_stream(monkeypatch: pytest.MonkeyPatch, subscriber: object | None) -> None:
     response = _client(monkeypatch, subscriber).post(AUTH_URL, json={"_type": "auth_settings_changed"})
     assert response.status_code == 503
+
+
+def test_task_changed_carries_an_optional_blocked_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-3180: the BLOCKED total rides along so UIs skip a re-count."""
+    subscriber = _subscriber()
+    body = {"_type": "task_changed", "task_ids": IDS, "blocked_count": 4}
+
+    response = _client(monkeypatch, subscriber).post(TASK_URL, json=body)
+
+    assert response.status_code == 202
+    subscriber.publish_global_config_event.assert_awaited_once_with(body)
+
+
+@pytest.mark.parametrize("count", [-1, "3", 1.5, True])
+def test_a_bad_blocked_count_is_refused(monkeypatch: pytest.MonkeyPatch, count: object) -> None:
+    subscriber = _subscriber()
+
+    response = _client(monkeypatch, subscriber).post(
+        TASK_URL, json={"_type": "task_changed", "task_ids": IDS, "blocked_count": count}
+    )
+
+    assert response.status_code == 422
+    subscriber.publish_global_config_event.assert_not_awaited()

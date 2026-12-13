@@ -46,6 +46,9 @@ class TaskChangedEvent(BaseModel):
     type: Literal["task_changed"] = Field(alias="_type")
     # Required, but null is a valid value ("everything may have changed").
     task_ids: list[RowId] | None = Field(min_length=1, max_length=MAX_IDS)
+    # TASK-3180: optional BLOCKED total after the write, so open UIs update the
+    # Tasks badge in place instead of re-counting.
+    blocked_count: int | None = Field(default=None, ge=0)
 
     @field_validator("task_ids")
     @classmethod
@@ -53,7 +56,10 @@ class TaskChangedEvent(BaseModel):
         return _unique(value, "task_ids")
 
     def to_event(self) -> dict:
-        return {"_type": "task_changed", "task_ids": self.task_ids}
+        event: dict = {"_type": "task_changed", "task_ids": self.task_ids}
+        if self.blocked_count is not None:
+            event["blocked_count"] = self.blocked_count
+        return event
 
 
 class ProjectChangedEvent(BaseModel):
