@@ -45,7 +45,8 @@ def reconcile_files(files: list[dict[str, Any]]) -> None:
                 for descriptor in descriptors[offset:offset + 200]:
                     item = evidence.get(descriptor["id"], {})
                     state = item.get("state")
-                    if state not in {"committed", "pending", "unknown", "not_applicable"}:
+                    # "cleared": the edit's workspace is gone; nothing to commit.
+                    if state not in {"committed", "pending", "unknown", "not_applicable", "cleared"}:
                         continue
                     if state == "committed" and not all(item.get(key) for key in (
                         "commit_hash", "repo_id", "repo_path", "checked_head",
@@ -60,7 +61,8 @@ def reconcile_files(files: list[dict[str, Any]]) -> None:
 
 def pending_summary(summary: dict[str, Any]) -> dict[str, Any]:
     """Keep unknown actionable; requests do not prove commit completion."""
-    files = [file for file in summary["files"] if file.get("commit_state") != "committed"
+    files = [file for file in summary["files"]
+             if file.get("commit_state") not in {"committed", "cleared"}
              and not file.get("ignored")
              and not (file.get("in_repo") is False and file.get("commit_requested"))]
     return {**summary, "files": files,
