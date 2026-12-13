@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
@@ -54,6 +55,7 @@ logger = logging.getLogger(__name__)
 MAX_FILES_PER_TURN = 200
 MAX_BYTES_PER_SIDE = 1_048_576  # 1 MiB per side; larger is truncated + flagged
 
+_WORKTREE_SEGMENT = re.compile(r"/\.worktrees/([^/]+)/")
 _VALID_KINDS = {"added", "modified", "deleted", "renamed"}
 
 DEFAULT_DIFFBLOBS_FS_ROOT = "/var/lib/llm-bawt/turn-diffs"
@@ -897,10 +899,14 @@ class ChangedFilesStore:
         reconcile_files(history)
         evidence = {(f["turn_id"], f["repo_key"], f["path"]): f for f in history}
 
-        def canonical_key(file: dict[str, Any]) -> tuple[str, str]:
+        def canonical_key(file: dict[str, Any]) -> tuple[str, str, str]:
             proof = file.get("commit_evidence") or {}
+            # Separate task worktrees hold separate copies of a repo path; an
+            # edit committed in one must not hide a dirty edit in another.
+            worktree = _WORKTREE_SEGMENT.search(file["path"])
             return (proof.get("repo_id") or file["repo_key"],
-                    proof.get("repo_path") or file["path"])
+                    proof.get("repo_path") or file["path"],
+                    worktree.group(1) if worktree else "")
 
         def foreign_change_since(chain: list[TurnChangedFile]) -> bool:
             # Attribution is never inferred from equal content. Include unknown
@@ -939,15 +945,15 @@ class ChangedFilesStore:
                         file[key] = proof[key]
             # Capture paths may use ~/dev or the absolute mount spelling. Git's
             # tracked repo ID + exact relative path is the canonical identity.
-            canonical: dict[tuple[str, str], dict[str, Any]] = {}
-            path_keys: dict[tuple[str, str], tuple[str, str]] = {}
+            canonical: dict[tuple[str, str, str], dict[str, Any]] = {}
+            path_keys: dict[tuple[str, str], tuple[str, str, str]] = {}
             for file in summary["files"]:
                 key = canonical_key(file)
                 path_keys[(file["repo_key"], file["path"])] = key
                 previous = canonical.get(key)
                 if previous is None or file["created_at"] >= previous["created_at"]:
                     canonical[key] = file
-            chains: dict[tuple[str, str], list[TurnChangedFile]] = {}
+            chains: dict[tuple[str, str, str], list[TurnChangedFile]] = {}
             for row in selected:
                 # Evidence may be absent on older/budget-exceeded rows. Every
                 # row feeding a merged path must follow that path's final key,

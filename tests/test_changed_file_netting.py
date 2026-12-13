@@ -247,3 +247,20 @@ def test_partial_commit_evidence_still_nets_complete_revert(store, monkeypatch, 
     pending, _ = summary(store)
     assert pending["total_files"] == 0
     assert len(pending["history_files"]) == 2
+
+
+def test_commit_in_one_worktree_does_not_hide_dirty_edit_in_another(store, monkeypatch):
+    from llm_bawt.service import changed_file_commits
+
+    _conversation(store, session_id="s")
+    save(store, "older", "A", "B", path="/dev/.worktrees/.wt-repo-bot-TASK-1/file.txt")
+    save(store, "newer", "A", "C", path="/dev/.worktrees/.wt-repo-bot-TASK-2/file.txt")
+
+    def proof(files):
+        for file in files:
+            file["commit_evidence"] = {"repo_id": "registered", "repo_path": "file.txt"}
+            if file["turn_id"] == "newer":
+                file["commit_state"] = "committed"
+    monkeypatch.setattr(changed_file_commits, "reconcile_files", proof)
+    pending, _ = summary(store)
+    assert [f["turn_id"] for f in pending["files"]] == ["older"]
