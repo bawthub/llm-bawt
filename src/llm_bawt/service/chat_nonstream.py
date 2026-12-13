@@ -19,7 +19,7 @@ from ..bots import get_bot, strip_emotes
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from .chat_message_text import last_user_text, message_content_text
 from .http_errors import safe_error_text
-from .inter_bot_claims import continuation_author, turn_admission_claim, validate_inter_bot_claim
+from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
 from .turn_admission import turn_start_extensions
@@ -321,6 +321,7 @@ class ChatNonStreamMixin:
             author_presentations = EntityPresentationResolver(
                 self._turn_log_store.engine
             ).resolve_many_safe([user_author, assistant_author])
+            sent_at = await asyncio.to_thread(trigger_sent_at, self, request)
             await self._publish_nonstream_turn_event(
                 bot_id=bot_id,
                 user_id=user_id,
@@ -328,6 +329,9 @@ class ChatNonStreamMixin:
                     "_type": "turn_start",
                     "turn_id": turn_log_id,
                     "trigger_message_id": trigger_message_id,
+                    # TASK-3163: when a queued message was sent; voice lets a reply
+                    # that began after it finish reading aloud.
+                    "trigger_sent_at": sent_at,
                     "assistant_message_id": assistant_message_id,
                     "bot_id": bot_id,
                     "user_id": user_id,

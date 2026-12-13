@@ -152,3 +152,28 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
         allow_unowned_reservation=True, require_reservation=True,
         reservation_delivery_id=delivery_id,
     )
+
+
+def trigger_sent_at(service: Any, request: Any) -> float | None:
+    """Epoch seconds when a durably queued turn's message was sent (TASK-3163).
+
+    A message admitted through a delivery may start long after it was sent.
+    Voice consumers compare this to a speaking turn's start: a message sent
+    before that turn began does not interrupt its read-aloud. None for a
+    direct turn, which starts as it is sent.
+    """
+    delivery_id = getattr(request, "inter_bot_delivery_id", None)
+    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
+    if not delivery_id or store is None:
+        return None
+    try:
+        record = store.get(str(delivery_id))
+    except Exception:  # noqa: BLE001 - advisory field only
+        return None
+    created = getattr(record, "created_at", None)
+    if created is None:
+        return None
+    if created.tzinfo is None:
+        from datetime import timezone
+        created = created.replace(tzinfo=timezone.utc)
+    return created.timestamp()

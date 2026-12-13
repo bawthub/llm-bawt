@@ -21,7 +21,7 @@ from ..bots import (
     StreamingTTSScrubber,
     should_scrub_for_tts,
 )
-from .inter_bot_claims import continuation_author, turn_admission_claim, validate_inter_bot_claim
+from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import client_error_text, safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
@@ -670,10 +670,14 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             self._turn_log_store.engine
         ).resolve_many_safe([user_author, assistant_author])
 
+        sent_at = await asyncio.to_thread(trigger_sent_at, self, request)
         await _turn_worker._publish_unified({
             "_type": "turn_start",
             "turn_id": turn_log_id,
             "trigger_message_id": trigger_message_id,
+            # TASK-3163: when a queued message was sent; voice lets a reply
+            # that began after it finish reading aloud.
+            "trigger_sent_at": sent_at,
             # Canonical assistant row id (frontend-minted). Lets a non-originating
             # window key its assistant bubble on the SAME id the reload will carry,
             # so live→reload is a merge, not a duplicate.
