@@ -33,8 +33,10 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 EVENT_TYPE = "changed_files_changed"
-#: Larger bodies go out as ``reload: true``; the client re-reads that conversation.
+#: Larger bodies are cut into ordered chunk frames of at most this many
+#: characters of the event's JSON; clients assemble them. Nothing triggers a read.
 MAX_EVENT_BYTES = 512 * 1024
+CHUNK_CHARS = 256 * 1024
 #: Bounds the per-turn sweep (each conversation costs one commit-evidence read).
 #: Candidates rotate, so every watched conversation is checked within a few sweeps.
 MAX_SWEEP_CONVERSATIONS = 20
@@ -66,8 +68,8 @@ def build_event(
     The actionable files always travel. When the browsable ``history_files``
     make it too large, history is cut to its newest entries and marked
     ``history_truncated``; the client keeps the older history it already holds.
-    Only when the actionable files alone exceed the cap does it fall back to
-    ``reload`` (hundreds of pending files).
+    The actionable files are never cut; ``event_frames`` chunks a body that
+    is still too large.
     """
     for scope in (summary, other_summary):
         scope.update(bot_id=bot_id, user_id=user_id)
@@ -93,8 +95,27 @@ def build_event(
                            "history_truncated": True}
         if size() <= MAX_EVENT_BYTES:
             return event
-    return {key: value for key, value in event.items()
-            if key not in {"summary", "other_summary"}} | {"reload": True}
+    return event
+
+
+def event_frames(event: dict[str, Any]) -> list[dict[str, Any]]:
+    """One frame, or ordered chunks of the event's JSON (codex r2).
+
+    Chunks share an id and carry ``index``/``count``; one row stream keeps
+    their order. A window assembles them and applies the whole event, so even
+    hundreds of pending files reach every window over the stream, never by a
+    read. A window that misses a chunk (disconnect) re-reads on app:resync.
+    """
+    body = json.dumps(event, default=str)
+    if len(body) <= MAX_EVENT_BYTES:
+        return [event]
+    parts = [body[i:i + CHUNK_CHARS] for i in range(0, len(body), CHUNK_CHARS)]
+    chunk_id = hashlib.sha256(f"{event['session_id']}:{event['at']}:{body[:64]}".encode()).hexdigest()[:16]
+    return [{
+        "_type": EVENT_TYPE, "bot_id": event["bot_id"], "user_id": event["user_id"],
+        "session_id": event["session_id"], "at": event["at"],
+        "chunk": {"id": chunk_id, "index": index, "count": len(parts)}, "data": part,
+    } for index, part in enumerate(parts)]
 
 
 class ChangedFilesPublisher:
@@ -240,7 +261,11 @@ class ChangedFilesPublisher:
             return False
         event = build_event(bot_id=bot_id, user_id=user_id, session_id=session_id,
                             active=active, at=at, summary=summary, other_summary=other)
-        sent = await subscriber.publish_user_rows_event(user_id, event) is not None
+        sent = True
+        for frame in event_frames(event):
+            if await subscriber.publish_user_rows_event(user_id, frame) is None:
+                sent = False
+                break
         if sent:
             self._broadcasted(key, summary)
         return sent

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -112,10 +113,33 @@ def test_internal_users_and_oversized_bodies():
         subscriber.publish_user_rows_event.assert_not_awaited()
 
     asyncio.run(scenario())
-    big = {**_summary(1), "files": [{"path": "x" * 1000}] * 1000}
+
+
+def test_codex_r2_oversized_pending_rows_travel_as_chunks_never_a_reload():
+    big = {**_summary(1000), "files": [{"path": f"{i}-" + "x" * 1000} for i in range(1000)]}
     event = events.build_event(bot_id="b", user_id="u", session_id="s", active=False, at=1,
                                summary=big, other_summary=_summary(0))
-    assert event["reload"] is True and "summary" not in event
+    assert "reload" not in event and len(event["summary"]["files"]) == 1000
+    frames = events.event_frames(event)
+    assert len(frames) > 1
+    assert all(len(json.dumps(frame)) < events.MAX_EVENT_BYTES for frame in frames)
+    assert [frame["chunk"]["index"] for frame in frames] == list(range(len(frames)))
+    assert len({frame["chunk"]["id"] for frame in frames}) == 1
+    assert json.loads("".join(frame["data"] for frame in frames)) == event
+    assert all("reload" not in frame for frame in frames)
+
+
+def test_codex_r2_publisher_sends_every_chunk_in_order():
+    async def scenario():
+        big = {**_summary(1000), "files": [{"path": f"{i}-" + "x" * 1000} for i in range(1000)]}
+        publisher, subscriber = _publisher({"s1": big})
+        publisher.schedule(("bot-a", "user-a", "s1"))
+        await _run(publisher)
+        frames = [call.args[1] for call in subscriber.publish_user_rows_event.await_args_list]
+        assert len(frames) > 1 and all("chunk" in frame for frame in frames)
+        assert json.loads("".join(frame["data"] for frame in frames))["summary"]["total_files"] == 1000
+
+    asyncio.run(scenario())
 
 
 def test_codex_b4_large_history_is_cut_not_turned_into_a_reload():
