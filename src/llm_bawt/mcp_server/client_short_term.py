@@ -16,6 +16,8 @@ class _MCPShortTermManager:
 
     def __init__(self, memory_client: MemoryClient):
         self._memory_client = memory_client
+        # TASK-3189: the thread the last add_message wrote to (server-resolved).
+        self.last_write_session_id: str | None = None
 
     @property
     def bot_id(self) -> str:
@@ -55,6 +57,7 @@ class _MCPShortTermManager:
             author_entity_id=(author.entity_id if author and not system else None),
             **({"trusted_author": author} if system else {}),
         )
+        self.last_write_session_id = getattr(msg, "session_id", None) or session_id
         # TASK-2064: the app's chat writes land here; the MCP server process
         # cannot generate titles, so schedule from this side. Cosmetic: never
         # raises or slows the write.
