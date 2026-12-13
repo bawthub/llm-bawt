@@ -101,8 +101,10 @@ def test_each_writer_moves_only_its_topic_and_notifies(stores):
     assert check() == {"queue_hold"}
 
     assert check() == set()
-    assert [event["topics"] for event in sub.events] == [
+    assert [event["topics"] for event in sub.events if "topics" in event] == [
         ["media"], ["media"], ["gpu"], ["ops_releases"], ["approval_policies"], ["queue_hold"], ["queue_hold"]]
+    # TASK-3183: an ops_releases move also sends the live job list (a reload hint here: no ops store).
+    assert [event["_type"] for event in sub.events if "topics" not in event] == ["ops_jobs_live"]
 
 
 def test_rolled_back_write_does_not_notify(stores):
