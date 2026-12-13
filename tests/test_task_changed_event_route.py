@@ -163,6 +163,33 @@ def test_health_changed_refuses_other_shapes(monkeypatch: pytest.MonkeyPatch, bo
     subscriber.publish_global_config_event.assert_not_awaited()
 
 
+def test_health_changed_carries_the_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    subscriber = _subscriber()
+    health = {"status": "ok", "checkedAt": "2026-01-01T00:00:00Z", "summary": {"ok": 1, "degraded": 0, "down": 0}, "checks": []}
+    body = {"_type": "health_changed", "status": "ok", "health": health}
+    assert _client(monkeypatch, subscriber).post(HEALTH_URL, json=body).status_code == 202
+    subscriber.publish_global_config_event.assert_awaited_once_with(body)
+
+
+def test_services_changed_carries_the_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    subscriber = _subscriber()
+    services = {"inventoryObservedAt": "2026-01-01T00:00:00Z", "catalogFresh": True, "services": []}
+    body = {"_type": "services_changed", "services": services}
+    assert _client(monkeypatch, subscriber).post("/v1/events/services-changed", json=body).status_code == 202
+    subscriber.publish_global_config_event.assert_awaited_once_with(body)
+
+
+@pytest.mark.parametrize("body", [
+    {"_type": "services_changed"},
+    {"_type": "services_changed", "services": []},
+    {"_type": "services_changed", "services": {"x": "y" * 300_000}},
+])
+def test_services_changed_refuses_other_shapes(monkeypatch: pytest.MonkeyPatch, body: dict) -> None:
+    subscriber = _subscriber()
+    assert _client(monkeypatch, subscriber).post("/v1/events/services-changed", json=body).status_code == 422
+    subscriber.publish_global_config_event.assert_not_awaited()
+
+
 def test_auth_settings_changed_publishes_no_content(monkeypatch: pytest.MonkeyPatch) -> None:
     subscriber = _subscriber()
     response = _client(monkeypatch, subscriber).post(AUTH_URL, json={"_type": "auth_settings_changed"})

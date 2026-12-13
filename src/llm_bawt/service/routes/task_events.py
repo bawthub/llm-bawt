@@ -11,6 +11,7 @@ LAN/compose network boundary is the auth for ``/v1/*``
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Annotated, Literal
 
@@ -127,23 +128,75 @@ async def publish_project_changed(event: ProjectChangedEvent):
 class HealthChangedEvent(BaseModel):
     """``{"_type": "health_changed", "status": "ok"|"degraded"|"down"}`` (TASK-2105 S4).
 
-    BawtHub sends it when a health run's verdict differs from the last one;
-    open UIs refetch the cached verdict instead of polling it. Status only.
+    BawtHub sends it when a health run's verdict differs from the last one.
+    TASK-3210: ``health`` carries the whole verdict BawtHub's
+    ``/api/system/health`` returns, so open UIs write it into their cache
+    instead of refetching. BawtHub owns and validates its shape; this relay
+    only bounds its size.
     """
 
     model_config = _CLOSED
 
     type: Literal["health_changed"] = Field(alias="_type")
     status: Literal["ok", "degraded", "down"]
+    health: dict | None = None
+
+    @field_validator("health")
+    @classmethod
+    def _bounded(cls, value: dict | None) -> dict | None:
+        return _bounded_snapshot(value, "health")
 
     def to_event(self) -> dict:
-        return {"_type": "health_changed", "status": self.status}
+        event: dict = {"_type": "health_changed", "status": self.status}
+        if self.health is not None:
+            event["health"] = self.health
+        return event
 
 
 @router.post("/v1/events/health-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
 async def publish_health_changed(event: HealthChangedEvent):
     """Tell open UIs the system health verdict changed. Best-effort, like task-changed."""
     return await _publish(event.to_event(), "health")
+
+
+# A snapshot BawtHub reads (health verdict, service inventory) is small; the
+# cap keeps a runaway payload off every window's stream.
+MAX_SNAPSHOT_BYTES = 256 * 1024
+
+
+def _bounded_snapshot(value: dict | None, field: str) -> dict | None:
+    if value is not None and len(json.dumps(value, separators=(",", ":"))) > MAX_SNAPSHOT_BYTES:
+        raise ValueError(f"{field} exceeds {MAX_SNAPSHOT_BYTES} bytes")
+    return value
+
+
+class ServicesChangedEvent(BaseModel):
+    """``{"_type": "services_changed", "services": {...}}`` (TASK-3210).
+
+    BawtHub sends it when the first-party service inventory moves (an
+    instance added, replaced, or its state or health changed). ``services``
+    is exactly what ``/api/system/ops/services`` returns, so the Services view
+    replaces its rows from it without a refetch.
+    """
+
+    model_config = _CLOSED
+
+    type: Literal["services_changed"] = Field(alias="_type")
+    services: dict
+
+    @field_validator("services")
+    @classmethod
+    def _bounded(cls, value: dict) -> dict:
+        return _bounded_snapshot(value, "services")  # type: ignore[return-value]
+
+    def to_event(self) -> dict:
+        return {"_type": "services_changed", "services": self.services}
+
+
+@router.post("/v1/events/services-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_services_changed(event: ServicesChangedEvent):
+    """Send open UIs the changed service inventory. Best-effort, like task-changed."""
+    return await _publish(event.to_event(), "services")
 
 
 class AuthSettingsChangedEvent(BaseModel):
