@@ -257,3 +257,59 @@ def test_an_aborted_holdout_is_named_in_the_roster_and_resume_facts(rig):
     assert row["abort"] == "aborted:stopped" and row["aborted_at"]
     [h] = held
     assert QuiesceResumeSender._note(h)["abort"] == "aborted:stopped"
+
+
+# --- TASK-3176: a "stopping" ack whose turn keeps running (a subagent) -------
+
+def _acked(rig, member_id, status, seconds):
+    rig.sql("UPDATE gate_members SET ack_status=:s, acked_at = now() - (:sec * interval '1 second')"
+            " WHERE id=:id", s=status, sec=seconds, id=member_id)
+
+
+def test_a_stopping_ack_whose_turn_stays_open_is_stopped_after_the_short_grace(rig):
+    turn_id, member = _unsupported(rig)
+    calls = []
+
+    async def abort(service, turn, *, source, peer):
+        calls.append(turn["id"])
+        return "aborted:cancelled"
+
+    aborter = QuiesceHoldoutAborter(rig.deliveries)
+    _acked(rig, member["id"], "stopping", 5)
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0  # just acked
+    _acked(rig, member["id"], "stopping", 25)  # well inside the 180 s holdout grace
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 1
+    assert asyncio.run(aborter.run_pass(_Service(rig), abort)) == 0
+    assert calls == [turn_id]
+
+
+def test_a_finished_ack_is_never_stopped(rig):
+    turn_id, member = _unsupported(rig)
+    _enrolled_ago(rig, member["id"])
+    _acked(rig, member["id"], "finished", 600)
+
+    async def abort(*a, **k):
+        raise AssertionError("must not abort")
+
+    assert asyncio.run(QuiesceHoldoutAborter(rig.deliveries).run_pass(_Service(rig), abort)) == 0
+
+
+def test_a_refused_escalation_falls_through_to_the_stop(rig):
+    from llm_bawt.service.gate_steer_escalation import KIND_QUIESCE_ESCALATE, record_gate_escalation
+
+    turn_id, member = _unsupported(rig)
+    with rig.engine.begin() as conn:
+        record_gate_escalation(conn, gate_id=member["gate_id"], bot_id=member["bot_id"],
+                               kind=KIND_QUIESCE_ESCALATE, subject=str(member["id"]),
+                               actor="system:quiesce", turn_id=turn_id,
+                               outcome="refused:steer_already_started")
+    rig.sql("UPDATE gate_escalations SET created_at = now() - interval '30 seconds'"
+            " WHERE gate_id=:g AND kind=:k", g=member["gate_id"], k=KIND_QUIESCE_ESCALATE)
+    calls = []
+
+    async def abort(service, turn, *, source, peer):
+        calls.append(turn["id"])
+        return "aborted:cancelled"
+
+    assert asyncio.run(QuiesceHoldoutAborter(rig.deliveries).run_pass(_Service(rig), abort)) == 1
+    assert calls == [turn_id]
