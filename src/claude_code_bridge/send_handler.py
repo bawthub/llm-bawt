@@ -497,6 +497,7 @@ class ClaudeSendMixin(
                         task_turn_capability=task_turn_capability,
                         skill_selection=req.skill_selection,
                         remote_mcp=req.remote_mcp,
+                        run_id=request_id,
                     )
 
                     prompt_cache = TurnPromptCache.from_sdk_env(
@@ -1178,6 +1179,9 @@ class ClaudeSendMixin(
                             # session lock; a repeated cancel waits for it (PE1).
                             try:
                                 await teardown.run_owned()
+                                # TASK-3162: the CLI is gone; close its browser tabs.
+                                from .proxy import browser_sessions
+                                await browser_sessions.close_run(request_id)
                             finally:
                                 if active_run is not None:
                                     # TASK-1300: a held steer the run never

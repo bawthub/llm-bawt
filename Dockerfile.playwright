@@ -39,5 +39,9 @@ RUN mkdir -p /usr/share/vulkan/icd.d /usr/share/glvnd/egl_vendor.d
 COPY docker/nvidia_icd.json    /usr/share/vulkan/icd.d/nvidia_icd.json
 COPY docker/10_nvidia_egl.json /usr/share/glvnd/egl_vendor.d/10_nvidia.json
 
+# TASK-3162: close a session's browser context when the session ends.
+COPY docker/patch-playwright-mcp.js /tmp/patch-playwright-mcp.js
+RUN node /tmp/patch-playwright-mcp.js && rm /tmp/patch-playwright-mcp.js
+
 # Restore the base image's runtime user.
 USER node

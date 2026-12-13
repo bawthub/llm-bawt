@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .adapters import close_all, start_all
+from .browser_sessions import router as browser_router
 from .claude_oauth import ClaudeOAuthGateway, router as claude_oauth_router
 from .routes import router as messages_router
 from .errors import anthropic_http_exception_handler
@@ -69,6 +70,7 @@ def create_app(
     app.state.proxy_retry_budgets = RetryBudgetRegistry()
     app.include_router(messages_router)
     app.include_router(claude_oauth_router)
+    app.include_router(browser_router)
 
     @app.get("/healthz")
     async def healthz() -> dict:

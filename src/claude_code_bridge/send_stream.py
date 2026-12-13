@@ -312,6 +312,7 @@ class ClaudeStreamMixin:
         task_turn_capability: str | None = None,
         skill_selection: str | None = None,
         remote_mcp: tuple[str, ...] = (),
+        run_id: str | None = None,
     ) -> ClaudeAgentOptions:
         """Construct per-attempt options with isolated capability and MCP headers."""
         # Shell helpers resolve Git attribution using this opaque bearer. The SDK
@@ -320,6 +321,14 @@ class ClaudeStreamMixin:
         sdk_env = dict(sdk_env)
         sdk_env[MCP_TASK_TURN_CONTEXT_ENV] = task_turn_capability or ""
         mcp_servers = copy.deepcopy(self._mcp_servers) if self._mcp_servers else {}
+        # TASK-3162: route the browser through the local proxy so the run's
+        # Playwright session is closed at teardown (the CLI never closes it).
+        playwright = mcp_servers.get("playwright")
+        if run_id and self._proxy_base_url and isinstance(playwright, dict) and playwright.get("url"):
+            from .proxy import browser_sessions
+
+            browser_sessions.configure(str(playwright["url"]))
+            playwright["url"] = browser_sessions.run_url(self._proxy_base_url, run_id)
         if task_turn_capability:
             bawthub = mcp_servers.get("bawthub")
             if isinstance(bawthub, dict) and bawthub.get("type") == "http":
