@@ -75,7 +75,13 @@ def _catch_all_echo_sites(root: Path = SERVICE_ROOT) -> list[str]:
     """Catch-all scopes raising HTTPException(detail=<uses the exception's text>)."""
     sites = set()
     for path in sorted(root.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        # A site is a call whose name ends in HTTPException, so a file without
+        # that text has none. Skipping the parse and walk of the other ~3/4 of
+        # the service tree keeps this case well inside its budget (TASK-3202).
+        if "HTTPException" not in source:
+            continue
+        tree = ast.parse(source)
         for scope, name in _broad_scopes(tree):
             for node in _unnarrowed_nodes(scope, name):
                 if not (isinstance(node, ast.Call) and ast.unparse(node.func).endswith("HTTPException")):

@@ -35,12 +35,27 @@ _PROBE = textwrap.dedent(
     """
     import importlib, importlib.metadata as md, re, sys
 
-    allowed = set()
+    # Top-level modules the snapshot's distributions provide. Reading just these
+    # distributions' metadata takes ~0.06 s; packages_distributions() reads
+    # every installed one and took ~0.6 s of this case's wall time (TASK-3202).
+    allowed_tops = set()
     for line in open(sys.argv[1], encoding="utf-8"):
         line = line.split("#", 1)[0].strip()
-        if line:
-            allowed.add(re.split(r"[=<>!~;\\[ ]", line, 1)[0].lower().replace("_", "-"))
-    owners = md.packages_distributions()
+        if not line:
+            continue
+        try:
+            dist = md.distribution(re.split(r"[=<>!~;\\[ ]", line, 1)[0])
+        except md.PackageNotFoundError:
+            continue
+        tops = (dist.read_text("top_level.txt") or "").split()
+        if not tops:
+            for entry in (dist.read_text("RECORD") or "").splitlines():
+                first = entry.split(",", 1)[0].split("/", 1)[0]
+                if first.endswith(".py"):
+                    first = first[:-3]
+                if first and not first.endswith((".dist-info", ".data")) and first.isidentifier():
+                    tops.append(first)
+        allowed_tops.update(tops)
     project = {"llm_bawt", "agent_bridge", "claude_code_bridge", "codex_bridge",
                "local_model_bridge"}
 
@@ -59,8 +74,7 @@ _PROBE = textwrap.dedent(
             top = name.partition(".")[0]
             if top in sys.stdlib_module_names or top in project or top in sys.builtin_module_names:
                 return None
-            dists = {d.lower().replace("_", "-") for d in owners.get(top, ())}
-            if dists & allowed or in_stdlib(top):
+            if top in allowed_tops or in_stdlib(top):
                 return None
             raise ModuleNotFoundError(
                 f"{top!r} is not in the agent-bridge venv", name=top)
