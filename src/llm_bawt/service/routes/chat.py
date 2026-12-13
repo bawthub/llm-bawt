@@ -949,12 +949,13 @@ def list_pending_questions(
     if pq_store is None:
         return PendingQuestionList(data=[])
     capped = max(1, min(int(limit or 50), 200))
+    # TASK-3190: expire dead turns' open questions before either read, so the
+    # chat's includeResolved hydration sees them as abandoned (read-only).
+    _expire_dead_questions(service, pq_store, pq_store.list_awaiting(bot_id=bot_id, user_id=user_id, limit=200))
     rows = (
         pq_store.list_recent(bot_id=bot_id, user_id=user_id, limit=capped)
         if include_resolved
-        else _expire_dead_questions(
-            service, pq_store, pq_store.list_awaiting(bot_id=bot_id, user_id=user_id, limit=capped),
-        )
+        else pq_store.list_awaiting(bot_id=bot_id, user_id=user_id, limit=capped)
     )
     return PendingQuestionList(
         data=[PendingQuestionItem(**pq_store.row_to_dict(r)) for r in rows],

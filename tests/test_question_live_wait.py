@@ -563,6 +563,15 @@ def test_hydration_hides_questions_of_dead_turns(store, monkeypatch):
     assert store.get("t1").status == "abandoned"
 
 
+def test_resolved_hydration_returns_dead_live_question_as_abandoned(store, monkeypatch):
+    """Review cmxm96on: the chat mounts with include_resolved=true."""
+    add(store, live=True)
+    _with_turn(monkeypatch, store, SimpleNamespace(
+        ended_at=datetime.now(timezone.utc), status="ok", end_reason="aborted"))
+    rows = chat.list_pending_questions(bot_id="loopy", user_id="operator", include_resolved=True).data
+    assert [(r.tool_use_id, r.status) for r in rows] == [("t1", "abandoned")]
+
+
 def test_reask_supersedes_older_open_question_for_bot(store):
     """TASK-3190: a re-ask after a cut-off turn leaves only one open form."""
     add(store, live=False, question_id="old")
