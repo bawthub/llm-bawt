@@ -145,14 +145,15 @@ DECLARE
     endpoint_protocol TEXT;
     endpoint_vendor TEXT;
     endpoint_model_key TEXT;
+    endpoint_auth TEXT;
 BEGIN
     IF NEW.endpoint_id IS NULL THEN
         RAISE EXCEPTION 'bot %: harness % requires endpoint_id', NEW.slug, NEW.harness
         USING ERRCODE = 'not_null_violation';
     END IF;
 
-    SELECT a.protocol, a.vendor, m.key
-      INTO endpoint_protocol, endpoint_vendor, endpoint_model_key
+    SELECT a.protocol, a.vendor, m.key, a.auth_mechanism
+      INTO endpoint_protocol, endpoint_vendor, endpoint_model_key, endpoint_auth
       FROM model_endpoints e
       JOIN access_paths a ON a.id = e.access_path_id
       JOIN models m ON m.id = e.model_id
@@ -163,8 +164,12 @@ BEGIN
         USING ERRCODE = 'foreign_key_violation';
     END IF;
 
-    IF NEW.harness = 'chat' AND endpoint_protocol <> 'chat-completions' THEN
-        RAISE EXCEPTION 'bot %: chat harness requires chat-completions endpoint, got %',
+    -- Chat also runs Messages routes reached with a key or none (TASK-3175).
+    IF NEW.harness = 'chat' AND NOT (
+           endpoint_protocol = 'chat-completions'
+           OR (endpoint_protocol = 'anthropic-messages'
+               AND endpoint_auth IN ('api-key', 'none', 'configured'))) THEN
+        RAISE EXCEPTION 'bot %: chat harness requires a chat-completions or key-reached Messages endpoint, got %',
             NEW.slug, endpoint_protocol USING ERRCODE = 'check_violation';
     ELSIF NEW.harness = 'codex' AND endpoint_protocol <> 'responses' THEN
         RAISE EXCEPTION 'bot %: codex harness requires responses endpoint, got %',
@@ -231,9 +236,15 @@ _CATALOG_VERSION = "llm-bawt model catalog " + hashlib.sha256(json.dumps([
 _UNSTAMPED_BASELINE_VERSION = "llm-bawt model catalog 6ed183b73e9c1f15e3c88b38657270c3a74f39ab7328d91ad4a607caf3696be0"
 
 
-def _compatible(harness: str, vendor: str, protocol: str) -> bool:
+#: Auth on which a chat bot may run a Messages route (ProtocolCompatibility.BACKGROUND_AUTH).
+_CHAT_MESSAGES_AUTH = frozenset({"api-key", "none", "configured"})
+
+
+def _compatible(harness: str, vendor: str, protocol: str, auth: str | None = None) -> bool:
     if harness == "chat":
-        return protocol == "chat-completions"
+        return protocol == "chat-completions" or (
+            protocol == "anthropic-messages" and auth in _CHAT_MESSAGES_AUTH
+        )
     if harness == "codex":
         return protocol == "responses"
     if harness == "claude-code":
@@ -332,7 +343,8 @@ def _refuse_removed_harness(conn) -> None:
 def _valid_assignment(bot, endpoint) -> bool:
     return (
         endpoint is not None
-        and _compatible((bot["harness"] or "").strip().lower(), endpoint["vendor"], endpoint["protocol"])
+        and _compatible((bot["harness"] or "").strip().lower(), endpoint["vendor"],
+                        endpoint["protocol"], endpoint.get("auth"))
         and bot["default_model"] == endpoint["key"]
     )
 
@@ -357,7 +369,7 @@ def _repair_bot_assignments(conn) -> list[str]:
     conn.execute(text("DROP TRIGGER IF EXISTS bot_profiles_model_endpoint_check ON bot_profiles"))
 
     endpoint_rows = conn.execute(text("""
-        SELECT e.id, m.key, a.vendor, a.protocol
+        SELECT e.id, m.key, a.vendor, a.protocol, a.auth_mechanism AS auth
           FROM model_endpoints e
           JOIN models m ON m.id = e.model_id
           JOIN access_paths a ON a.id = e.access_path_id
@@ -432,7 +444,10 @@ def _repair_bot_assignments(conn) -> list[str]:
           LEFT JOIN model_endpoints e ON e.id = b.endpoint_id
           LEFT JOIN access_paths a ON a.id = e.access_path_id
          WHERE b.endpoint_id IS NULL
-            OR (b.harness = 'chat' AND a.protocol IS DISTINCT FROM 'chat-completions')
+            OR (b.harness = 'chat'
+                AND a.protocol IS DISTINCT FROM 'chat-completions'
+                AND NOT (a.protocol = 'anthropic-messages'
+                         AND a.auth_mechanism IN ('api-key', 'none', 'configured')))
             OR (b.harness = 'codex' AND a.protocol IS DISTINCT FROM 'responses')
             OR (b.harness = 'claude-code'
                 AND (a.vendor IS DISTINCT FROM 'anthropic'
@@ -514,7 +529,8 @@ def _catalog_ready(conn) -> bool:
     if not keys.issuperset(seed.key for seed in STANDARD_ACCESS_PATHS):
         return False
     rows = conn.execute(text("""
-        SELECT b.harness, b.agent_backend, b.default_model, m.key, a.vendor, a.protocol
+        SELECT b.harness, b.agent_backend, b.default_model, m.key, a.vendor, a.protocol,
+               a.auth_mechanism AS auth
           FROM bot_profiles b
           LEFT JOIN model_endpoints e ON e.id=b.endpoint_id
           LEFT JOIN models m ON m.id=e.model_id

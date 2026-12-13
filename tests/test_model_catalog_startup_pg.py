@@ -113,3 +113,46 @@ def test_seed_backfills_the_agent_ollama_path_from_an_earlier_connection(engine)
         again = conn.execute(text("SELECT base_url FROM access_paths WHERE key='ollama-anthropic'")).scalar()
         conn.execute(text("UPDATE access_paths SET base_url=NULL WHERE key IN ('ollama', 'ollama-anthropic')"))
     assert url == "http://box:11434" and again == url
+
+
+def test_chat_bot_may_ride_a_key_reached_messages_route_but_not_a_subscription(engine):
+    """TASK-3175: the DB trigger admits what ProtocolCompatibility admits for chat."""
+    insert = text("""
+        INSERT INTO bot_profiles (slug, name, description, system_prompt, harness, endpoint_id,
+            requires_memory, voice_optimized, uses_tools, uses_search, uses_home_assistant,
+            created_at, updated_at)
+        VALUES (:slug, 'Fixture', '', '', 'chat', :endpoint,
+            true, false, false, false, false, now(), now())
+    """)
+    with engine.begin() as conn:
+        model = conn.execute(text("""
+            INSERT INTO models (key, vendor, display_name, default_context_window)
+            VALUES ('fixture-messages-model', 'anthropic', 'Fixture', 1000) RETURNING id
+        """)).scalar_one()
+        endpoints = dict(conn.execute(text("""
+            INSERT INTO model_endpoints (model_id, access_path_id)
+            SELECT :model, id FROM access_paths WHERE key IN ('anthropic-api', 'anthropic-oauth')
+            RETURNING access_path_id, id
+        """), {"model": model}).all())
+        by_key = dict(conn.execute(text(
+            "SELECT key, id FROM access_paths WHERE key IN ('anthropic-api', 'anthropic-oauth')"
+        )).all())
+    api, oauth = endpoints[by_key["anthropic-api"]], endpoints[by_key["anthropic-oauth"]]
+    try:
+        with engine.begin() as conn:
+            conn.execute(insert, {"slug": "fixture-chat-key", "endpoint": api})
+            saved = conn.execute(text(
+                "SELECT default_model, agent_backend FROM bot_profiles WHERE slug='fixture-chat-key'"
+            )).one()
+        assert tuple(saved) == ("fixture-messages-model", None)
+        with pytest.raises(Exception, match="chat harness requires"):
+            with engine.begin() as conn:
+                conn.execute(insert, {"slug": "fixture-chat-oauth", "endpoint": oauth})
+        # A key-reached Messages chat bot is a valid assignment, so startup
+        # takes no repair for it.
+        assert catalog.prepare_model_catalog_on_startup(engine)["repaired_bots"] == []
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM bot_profiles WHERE slug LIKE 'fixture-chat-%'"))
+            conn.execute(text("DELETE FROM model_endpoints WHERE model_id=:m"), {"m": model})
+            conn.execute(text("DELETE FROM models WHERE id=:m"), {"m": model})
