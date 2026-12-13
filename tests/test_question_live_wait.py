@@ -470,21 +470,23 @@ def test_expired_deadline_cannot_claim_live(store, app):
     assert not app.sent
 
 
-def test_abort_cancels_future_and_preserves_deferred_answer(store, app):
+def test_abort_cancels_future_and_expires_the_question(store, app):
     bridge = FakeBridge(store)
 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=5)
         pending = asyncio.create_task(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
         await asyncio.sleep(0)
-        assert store.expire_live_for_turn("turn") == 1
+        assert store.abandon_for_turn("turn") == ["t1"]
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
             await pending
         assert not bridge._pending_question_futures
-        answer = await chat.answer_question("t1", chat.QuestionAnswerRequest(bot_id="loopy", user_id="operator", result="Later"))
-        assert not answer.live
-        assert answer.continuation_prompt == "Later"
+        # TASK-3190: the stopped turn's form is expired, not answerable.
+        with pytest.raises(chat.HTTPException) as err:
+            await chat.answer_question("t1", chat.QuestionAnswerRequest(bot_id="loopy", user_id="operator", result="Later"))
+        assert err.value.status_code == 409
+        assert not app.sent
 
     asyncio.run(scenario())
 
@@ -550,3 +552,20 @@ def test_reask_supersedes_older_open_question_for_bot(store):
     assert store.supersede_awaiting_for_scope("loopy", "operator", keep="new") == ["old"]
     assert store.get("old").status == "superseded"
     assert [r.tool_use_id for r in store.list_awaiting(bot_id="loopy", user_id="operator")] == ["new"]
+
+
+def test_supersede_never_overwrites_a_committed_answer(store):
+    """Review cmxm8ulj: the status predicate rides the UPDATE."""
+    add(store, live=False, question_id="old")
+    assert store.claim_deferred_answer("old", "Yes", None)
+    assert store.supersede_awaiting_for_scope("loopy", "operator", keep="new") == []
+    assert store.get("old").status == "answered"
+
+
+def test_abort_abandons_open_questions_for_turn(store):
+    """TASK-3190: a stopped turn's form expires, live or deferred."""
+    add(store, live=True, question_id="live")
+    add(store, live=False, question_id="deferred")
+    assert sorted(store.abandon_for_turn("turn")) == ["deferred", "live"]
+    assert store.list_awaiting(bot_id="loopy", user_id="operator") == []
+    assert not store.claim_deferred_answer("deferred", "Yes", None)

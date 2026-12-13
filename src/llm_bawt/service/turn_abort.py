@@ -90,11 +90,13 @@ async def abort_turn(
     # BEFORE an RPC can close the SDK stream and deliver EOF/ResultMessage.
     if not coordinator.request(turn.id, source=source, peer=peer, provenance=provenance):
         return "already_completed"
-    # The bridge cancels its pending Future with this run. Convert the still-
-    # live row to normal deferral so a later answer dispatches a continuation.
+    # TASK-3190: a stopped turn's open question form expires, so it can't be
+    # answered into a dead turn or sit beside the bot's re-ask. Every window
+    # drops it live; reload hydration no longer lists it.
     question_store = getattr(service, "_pending_question_store", None)
     if question_store is not None:
-        question_store.expire_live_for_turn(turn.id)
+        for question_id in question_store.abandon_for_turn(turn.id):
+            await _publish_question_abandoned(turn, question_id)
 
     from .turn_execution import turn_executions
     execution = turn_executions.get(turn.id)
@@ -191,6 +193,24 @@ async def _await_terminal(store, turn_id: str, bound_seconds: float) -> bool:
         if time.monotonic() >= deadline:
             return False
         await asyncio.sleep(_WORKER_POLL_SECONDS)
+
+
+async def _publish_question_abandoned(turn, question_id: str) -> None:
+    """Tell every open window the stopped turn's question form has expired."""
+    import json
+
+    from ..agent_backends.agent_bridge import get_agent_subscriber
+
+    try:
+        subscriber = get_agent_subscriber()
+        if subscriber is not None:
+            await subscriber.publish_user_event(turn.bot_id, turn.user_id, json.dumps({
+                "_type": "tool_await_resolved", "bot_id": turn.bot_id, "user_id": turn.user_id,
+                "tool_use_id": question_id, "turn_id": turn.id, "status": "abandoned",
+                "ts": time.time(),
+            }))
+    except Exception:
+        log.debug("failed to publish abandoned question %s", question_id, exc_info=True)
 
 
 async def _abort_bridge_run(service, turn, execution) -> dict:

@@ -332,6 +332,26 @@ class PendingQuestionStore:
             logger.exception("Failed to supersede questions for turn_id=%s", turn_id)
             return 0
 
+    def _close_returning(self, where: Any, statuses: tuple[str, ...], status: str) -> list[str]:
+        """Atomically close open rows; the status predicate rides the UPDATE so
+        a concurrently committed answer is never overwritten.  Returns ids."""
+        if self.engine is None:
+            return []
+        try:
+            with Session(self.engine) as session:
+                result = session.execute(
+                    update(PendingQuestion)
+                    .where(where, PendingQuestion.status.in_(statuses))
+                    .values(status=status, answered_at=datetime.now(timezone.utc), live_deadline=None)
+                    .returning(PendingQuestion.tool_use_id)
+                )
+                ids = [r[0] for r in result]
+                session.commit()
+                return ids
+        except Exception:
+            logger.exception("Failed to close questions as %s", status)
+            return []
+
     def supersede_awaiting_for_scope(
         self, bot_id: str, user_id: str, *, keep: str,
     ) -> list[str]:
@@ -342,30 +362,21 @@ class PendingQuestionStore:
         only one stays answerable.  Live (``awaiting_live``) rows belong to a
         running turn and are left alone.  Returns the superseded tool_use_ids.
         """
-        if self.engine is None or not bot_id or not user_id:
+        if not bot_id or not user_id:
             return []
-        try:
-            with Session(self.engine) as session:
-                rows = session.exec(
-                    select(PendingQuestion)
-                    .where(PendingQuestion.bot_id == bot_id)
-                    .where(PendingQuestion.user_id == user_id)
-                    .where(PendingQuestion.status == "awaiting")
-                    .where(PendingQuestion.tool_use_id != keep)
-                ).all()
-                now = datetime.now(timezone.utc)
-                ids: list[str] = []
-                for row in rows:
-                    row.status = "superseded"
-                    row.answered_at = now
-                    session.add(row)
-                    ids.append(row.tool_use_id)
-                if ids:
-                    session.commit()
-                return ids
-        except Exception:
-            logger.exception("Failed to supersede questions for bot=%s user=%s", bot_id, user_id)
+        return self._close_returning(
+            (PendingQuestion.bot_id == bot_id) & (PendingQuestion.user_id == user_id)
+            & (PendingQuestion.tool_use_id != keep),
+            ("awaiting",), "superseded",
+        )
+
+    def abandon_for_turn(self, turn_id: str) -> list[str]:
+        """A stopped turn's open questions expire: they can't be answered (TASK-3190)."""
+        if not turn_id:
             return []
+        return self._close_returning(
+            PendingQuestion.turn_id == turn_id, ("awaiting", "awaiting_live"), "abandoned",
+        )
 
     def set_answered_turn(self, tool_use_id: str, answered_turn_id: str) -> None:
         """Link the continuation turn that carried this answer back.
