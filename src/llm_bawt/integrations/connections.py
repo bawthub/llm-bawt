@@ -32,6 +32,19 @@ from llm_bawt.service.providers.base import ConnectionRecord, CredentialStore
 
 KEEP_SCOPE = "https://www.googleapis.com/auth/keep"
 IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
+# YouTube (TASK-3155): manage videos, playlists and comments; read analytics.
+YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+YOUTUBE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+
+
+def _youtube_channel(body: dict) -> tuple[str | None, str]:
+    """The connected channel's title, or a bounded error when the account has none."""
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+        return "youtube_no_channel", ""
+    snippet = items[0].get("snippet") if isinstance(items[0].get("snippet"), dict) else {}
+    title = snippet.get("title") if isinstance(snippet.get("title"), str) else ""
+    return None, title.strip()[:200] or str(items[0].get("id") or "")[:64]
 
 
 def callback_path(integration_id: str) -> str:
@@ -61,13 +74,36 @@ REGISTRY = {
         "admin_scopes": [KEEP_SCOPE, *IDENTITY_SCOPES],
         "setup_url": "https://developers.google.com/workspace/keep/api/guides",
     },
+    "youtube": {
+        "id": "youtube", "label": "YouTube", "auth_method": "oauth_redirect",
+        "supported_account_types": ["google", "google_workspace"],
+        "description": "Bots upload videos as private drafts, edit titles, descriptions and thumbnails, manage playlists, and read comments and analytics.",
+        "scopes": [YOUTUBE_SCOPE, YOUTUBE_ANALYTICS_SCOPE],
+        "capabilities": {"upload_private": True, "edit_metadata": True, "playlists": True,
+                         "read_comments": True, "read_analytics": True, "publish": False},
+        "limitations": "Bots never make a video public: every upload is sent as private, and publishing stays your click in YouTube Studio. YouTube allows 100 uploads a day and about 10,000 quota units a day for everything else; an edit costs about 50 units and a read 1. Uploads are limited to 100 MB.",
+        "requirements": "Sign in with the Google account that owns the channel, and pick the channel if Google asks.",
+        "setup_steps": [
+            "In the Google Cloud project that contains this OAuth client, enable YouTube Data API v3 and YouTube Analytics API.",
+            "Add the callback URL shown below to the OAuth client's authorized redirect URIs.",
+            "If the OAuth consent screen is External and in Testing, add the channel owner's Google account as a test user. Google then expires the sign-in after 7 days, so publish the consent screen or use an Internal (Workspace) one for a lasting connection.",
+        ],
+        "admin_scopes": [YOUTUBE_SCOPE, YOUTUBE_ANALYTICS_SCOPE, *IDENTITY_SCOPES],
+        "setup_url": "https://developers.google.com/youtube/v3/guides/uploading_a_video",
+    },
 }
 # Per-integration browser OAuth contract: the scope a grant must include, the
 # read that proves it works, and the prefix for bounded probe error codes.
 OAUTH = {
     "google-keep": {"required_scope": KEEP_SCOPE, "probe_url": "https://keep.googleapis.com/v1/notes",
                     "probe_params": {"pageSize": 1}, "error_prefix": "keep", "read_only": False},
+    # A brand-account channel may have no personal email, so the account label
+    # comes from the channel the probe finds.
+    "youtube": {"required_scope": YOUTUBE_SCOPE, "probe_url": "https://www.googleapis.com/youtube/v3/channels",
+                "probe_params": {"part": "id,snippet", "mine": "true"}, "error_prefix": "youtube",
+                "read_only": False, "probe_account": _youtube_channel},
 }
+REFRESH_MARGIN_S = 120
 
 
 class IntegrationError(Exception):
@@ -97,6 +133,10 @@ def keep_failure_code(response: httpx.Response, prefix: str = "keep") -> str:
         code = f"{prefix}_scope_insufficient"
     elif reasons & {"ORG_RESTRICTION_VIOLATION", "SECURITY_POLICY_VIOLATED", "ORG_POLICY_VIOLATION"}:
         code = f"{prefix}_organization_policy_denied"
+    elif reasons & {"quotaExceeded", "dailyLimitExceeded", "uploadLimitExceeded"}:
+        code = f"{prefix}_quota_exceeded"
+    elif reasons & {"youtubeSignupRequired"}:
+        code = f"{prefix}_no_channel"
     elif response.status_code == 401:
         code = f"{prefix}_token_rejected"
     elif response.status_code == 403 and (
@@ -503,8 +543,11 @@ class IntegrationConnections:
                 if identity.status_code != 200:
                     raise IntegrationError("account_verification_failed")
                 user = identity.json()
-                if not user.get("sub") or not user.get("email") or user.get("email_verified") is not True:
+                probe_account = oauth.get("probe_account")
+                has_email = bool(user.get("email")) and user.get("email_verified") is True
+                if not user.get("sub") or (not has_email and not probe_account):
                     raise IntegrationError("account_verification_failed")
+                account = user["email"] if has_email else ""
                 # Google may omit a refresh token on subsequent authorizations. Reuse
                 # only a token belonging to the same client, subject, and required grant.
                 refresh_token = token.get("refresh_token")
@@ -522,12 +565,16 @@ class IntegrationConnections:
                     probe = http.get(oauth["probe_url"], params=oauth["probe_params"], headers=headers)
                     if probe.status_code != 200:
                         failure = keep_failure_code(probe, oauth["error_prefix"])
+                    elif probe_account:
+                        failure, label = probe_account(probe.json())
+                        account = label or account
                 except httpx.HTTPError:
                     failure = "google_unavailable"
+                account = account or user["sub"]
                 if failure or not refresh_token:
                     self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
                         provider=integration_id, status="unverified", auth_method="oauth_redirect",
-                        account=user["email"],
+                        account=account,
                         meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
                               "client_id": pending["client_id"], "expires_at": time.time() + expires_in,
                               "verification_error": failure or "offline_access_required"},
@@ -539,7 +586,7 @@ class IntegrationConnections:
             raise IntegrationError("google_unavailable") from exc
         self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
             provider=integration_id, status="connected", auth_method="oauth_redirect",
-            account=user["email"],
+            account=account,
             meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
                   "client_id": pending["client_id"], "verified_at": time.time(),
                   "expires_at": time.time() + expires_in,
@@ -547,6 +594,57 @@ class IntegrationConnections:
             secret={"access_token": token["access_token"], "refresh_token": refresh_token},
         ))
         return pending["return_to"]
+
+    def access_token(self, integration_id: str) -> str:
+        """A current access token for a browser-OAuth connection; the app refreshes it.
+
+        Callers never see the refresh token. A refresh writes compare-and-set
+        under the integration's lifecycle lock, so concurrent callers and a
+        disconnect or reconnect can't resurrect or overwrite a newer record.
+        """
+        prefix = OAUTH[integration_id]["error_prefix"]
+        current = self.store.load(integration_id)
+        if not current or current.status != "connected" or current.auth_method != "oauth_redirect":
+            raise IntegrationError(f"{prefix}_not_connected")
+        if current.secret.get("access_token") and current.meta.get("expires_at", 0) > time.time() + REFRESH_MARGIN_S:
+            return current.secret["access_token"]
+        with self.store.lifecycle(integration_id):
+            row = self.store.snapshot(integration_id)
+            record = row.record
+            if not record or record.status != "connected" or record.auth_method != "oauth_redirect":
+                raise IntegrationError(f"{prefix}_not_connected")
+            if record.secret.get("access_token") and record.meta.get("expires_at", 0) > time.time() + REFRESH_MARGIN_S:
+                return record.secret["access_token"]  # another caller just refreshed
+            client = self.store.load(f"client:{integration_id}")
+            refresh = record.secret.get("refresh_token")
+            if not refresh or not client or client.meta.get("client_id") != record.meta.get("client_id"):
+                raise IntegrationError(f"{prefix}_reauthorization_required")
+            try:
+                with self.client_factory(timeout=20, follow_redirects=False) as http:
+                    response = http.post(TOKEN_URL, data={
+                        "client_id": client.meta["client_id"], "client_secret": client.secret.get("client_secret", ""),
+                        "refresh_token": refresh, "grant_type": "refresh_token",
+                    })
+                if response.status_code in (400, 401):
+                    # invalid_grant: revoked, expired (Testing consent screens expire
+                    # after 7 days) or the password changed. Only a new sign-in fixes it.
+                    raise IntegrationError(f"{prefix}_reauthorization_required")
+                if response.status_code != 200:
+                    raise IntegrationError("google_unavailable")
+                token = response.json()
+                access, lifetime = token["access_token"], int(token.get("expires_in", 3600))
+                if not isinstance(access, str) or not access or lifetime <= 0:
+                    raise ValueError("token")
+            except httpx.HTTPError as exc:
+                raise IntegrationError("google_unavailable") from exc
+            except (ValueError, KeyError, TypeError) as exc:
+                raise IntegrationError("google_unavailable") from exc
+            record.secret = {**record.secret, "access_token": access,
+                             **({"refresh_token": token["refresh_token"]} if token.get("refresh_token") else {})}
+            record.meta = {**record.meta, "expires_at": time.time() + lifetime}
+            if not self.store.replace(integration_id, row, record):
+                raise IntegrationError("connection_in_progress")
+            return access
 
     def disconnect(self, integration_id: str) -> bool:
         self.store.delete(f"pending:{integration_id}")

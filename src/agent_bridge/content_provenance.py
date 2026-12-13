@@ -15,6 +15,8 @@ MCP_EXTERNAL_TOOLS = frozenset({
     "media_queue", "media_history", "media_pipeline_status",
     # TASK-3038: mail anyone can send is untrusted content.
     "email_search", "email_read",
+    # TASK-3155: anyone can comment on a video.
+    "youtube_comments",
 })
 WORKING_MEMORY_MUTATORS = frozenset({"working_memory_create", "working_memory_update"})
 

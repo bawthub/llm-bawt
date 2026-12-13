@@ -37,6 +37,8 @@ NON_HISTORY_TOOLS = frozenset({
     "notify_user", "notifications_list", "schedule_wakeup", "playground_send", "ui_navigate",
     "x_search", "x_counts", "web_search", "bots_list_available",
     "email_search", "email_read", "email_draft", "email_send",
+    "youtube_channel", "youtube_videos", "youtube_upload", "youtube_update_video",
+    "youtube_comments", "youtube_analytics", "youtube_delete_video",
     "monitors_list", "monitors_upsert", "monitors_mute", "monitors_test",
     "ops_approvals_list", "ops_approvals_get", "ops_approval_resolve", "ops_approval_withdraw", "browser_check_session",
     "usage_utility_rollup",  # TASK-1538: aggregate counts, no bot or content

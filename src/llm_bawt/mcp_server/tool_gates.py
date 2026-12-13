@@ -68,9 +68,31 @@ def _bind_email(arguments: dict[str, Any]) -> dict[str, Any]:
     return bound
 
 
+def _youtube_delete_prompt(arguments: dict[str, Any]) -> str:
+    return (f"Delete this private YouTube video?\n\n{arguments.get('approved_title')}\n"
+            f"https://studio.youtube.com/video/{arguments.get('video_id')}/edit\n\n"
+            "This can't be undone.")
+
+
+def _bind_youtube_delete(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Refuse unless the video is private now, and show its real title on the card."""
+    from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError
+    from llm_bawt.integrations.youtube import YouTube
+    from llm_bawt.utils.config import config
+
+    try:
+        video = YouTube(IntegrationConnections(config)).get_video(str(arguments.get("video_id") or ""))
+    except IntegrationError as exc:
+        raise GateRefused(str(exc)) from None
+    if video.get("status", {}).get("privacyStatus") != "private":
+        raise GateRefused("youtube_delete_not_private: only private videos can be deleted")
+    return {"video_id": video["id"], "approved_title": video.get("snippet", {}).get("title") or "(untitled)"}
+
+
 # tool name -> (label, severity, prompt builder, argument binder)
 GATED_TOOLS: dict[str, tuple[str, str, Any, Any]] = {
     "email_send": ("Send email", "high", _email_prompt, _bind_email),
+    "youtube_delete_video": ("Delete YouTube video", "high", _youtube_delete_prompt, _bind_youtube_delete),
 }
 
 

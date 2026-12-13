@@ -555,6 +555,7 @@ from . import monitor_tools as _monitor_tools  # noqa: F401, E402
 
 from . import search_tools as _search_tools  # noqa: F401, E402
 from . import email_tools as _email_tools  # noqa: F401, E402
+from . import youtube_tools as _youtube_tools  # noqa: F401, E402
 
 # ---------------------------------------------------------------------------
 # Run helpers
