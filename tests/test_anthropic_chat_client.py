@@ -1,0 +1,179 @@
+"""AnthropicChatClient: chat bots on key-reached Messages routes (TASK-3175).
+
+Runs the real anthropic SDK against an in-memory SSE transport, so stream
+parsing, request shape and tool-loop replay are checked end to end.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+anthropic = pytest.importorskip("anthropic")
+httpx2 = pytest.importorskip("httpx2")
+
+from llm_bawt.clients.anthropic_chat_client import AnthropicChatClient  # noqa: E402
+from llm_bawt.models.message import Message  # noqa: E402
+from llm_bawt.utils.config import Config  # noqa: E402
+
+TOOLS = [{
+    "type": "function",
+    "function": {
+        "name": "lookup",
+        "description": "Look a thing up",
+        "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+    },
+}]
+
+
+def _sse(events: list[dict]) -> bytes:
+    return "".join(
+        f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+    ).encode()
+
+
+def _reply(blocks: list[dict], stop_reason: str) -> bytes:
+    """A streamed message whose content is ``blocks``, delta by delta."""
+    events: list[dict] = [{
+        "type": "message_start",
+        "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+            "content": [], "stop_reason": None, "stop_sequence": None,
+            "usage": {"input_tokens": 5, "output_tokens": 0},
+        },
+    }]
+    for i, block in enumerate(blocks):
+        kind = block["type"]
+        if kind == "thinking":
+            start = {"type": "thinking", "thinking": "", "signature": ""}
+            deltas = [
+                {"type": "thinking_delta", "thinking": block["thinking"]},
+                {"type": "signature_delta", "signature": block["signature"]},
+            ]
+        elif kind == "text":
+            start = {"type": "text", "text": ""}
+            deltas = [{"type": "text_delta", "text": block["text"]}]
+        else:
+            start = {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}
+            deltas = [{"type": "input_json_delta", "partial_json": json.dumps(block["input"])}]
+        events.append({"type": "content_block_start", "index": i, "content_block": start})
+        events += [{"type": "content_block_delta", "index": i, "delta": d} for d in deltas]
+        events.append({"type": "content_block_stop", "index": i})
+    events.append({
+        "type": "message_delta",
+        "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+        "usage": {"output_tokens": 7},
+    })
+    events.append({"type": "message_stop"})
+    return _sse(events)
+
+
+def _client(*bodies: bytes) -> tuple[AnthropicChatClient, list[dict]]:
+    sent: list[dict] = []
+    queue = list(bodies)
+
+    def record(request):
+        sent.append(json.loads(request.content))
+        return httpx2.Response(
+            200, content=queue.pop(0), headers={"content-type": "text/event-stream"},
+        )
+
+    client = AnthropicChatClient("m", Config(), base_url="https://a.example", api_key="k")
+    client.client = anthropic.Anthropic(
+        api_key="k", base_url="https://a.example", max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(record)),
+    )
+    return client, sent
+
+
+THINK = {"type": "thinking", "thinking": "need data", "signature": "sig-1"}
+CALL = {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": "x"}}
+
+
+def test_streams_reasoning_then_tool_call_with_messages_request_shape():
+    client, sent = _client(_reply([THINK, {"type": "text", "text": "Checking."}, CALL], "tool_use"))
+    out = list(client.stream_with_tools(
+        [Message(role="system", content="be brief"), Message(role="user", content="hi")],
+        tools_schema=TOOLS, temperature=0.4,
+    ))
+
+    assert out[0] == {"event": "reasoning", "text": "need data"}
+    assert out[1] == "Checking."
+    assert out[2] == {
+        "tool_calls": [{
+            "id": "toolu_1", "type": "function",
+            "function": {"name": "lookup", "arguments": json.dumps({"q": "x"})},
+        }],
+        "content": "Checking.",
+    }
+    body = sent[0]
+    assert body["stream"] is True
+    assert body["system"] == "be brief"
+    assert body["messages"] == [{"role": "user", "content": "hi"}]
+    assert body["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert body["max_tokens"] >= 16000
+    assert body["tools"] == [{
+        "name": "lookup", "description": "Look a thing up",
+        "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}},
+    }]
+    assert body["tool_choice"] == {"type": "auto"}
+    assert body["temperature"] == 0.4
+
+
+def test_tool_loop_replays_thinking_blocks_and_sends_results_as_user_turn():
+    client, sent = _client(
+        _reply([THINK, CALL], "tool_use"),
+        _reply([{"type": "text", "text": "Done."}], "end_turn"),
+    )
+    history = [Message(role="user", content="hi")]
+    first = list(client.stream_with_tools(history, tools_schema=TOOLS))
+    calls = first[-1]["tool_calls"]
+
+    history += [
+        Message(
+            role="assistant", content="",
+            tool_calls=[{"id": c["id"], "name": c["function"]["name"],
+                         "arguments": c["function"]["arguments"]} for c in calls],
+        ),
+        Message(role="tool", content="found it", tool_call_id="toolu_1"),
+        Message(role="system", content="use the result"),
+    ]
+    second = list(client.stream_with_tools(history, tools_schema=TOOLS))
+
+    assert second == ["Done."]
+    turns = sent[1]["messages"]
+    assert turns[1] == {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "need data", "signature": "sig-1"},
+        {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": "x"}},
+    ]}
+    assert turns[2] == {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_1", "content": "found it"},
+        {"type": "text", "text": "[System note]\nuse the result"},
+    ]}
+    assert "system" not in sent[1]
+
+
+def test_rejected_optional_field_is_dropped_and_retried_once():
+    sent: list[dict] = []
+    replies = [
+        httpx2.Response(400, json={"type": "error", "error": {
+            "type": "invalid_request_error",
+            "message": "temperature is not supported for this model",
+        }}),
+        httpx2.Response(200, content=_reply([{"type": "text", "text": "ok"}], "end_turn"),
+                        headers={"content-type": "text/event-stream"}),
+    ]
+
+    def record(request):
+        sent.append(json.loads(request.content))
+        return replies.pop(0)
+
+    client = AnthropicChatClient("m", Config(), base_url="https://a.example", api_key="k")
+    client.client = anthropic.Anthropic(
+        api_key="k", base_url="https://a.example", max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(record)),
+    )
+    assert client.query([Message(role="user", content="hi")], temperature=0.2) == "ok"
+    assert "temperature" in sent[0]
+    assert "temperature" not in sent[1]

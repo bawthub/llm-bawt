@@ -51,6 +51,9 @@ class ModelInfo(BaseModel):
     endpoint_id: int | None = None
     access_path: str | None = None
     eligibility: RouteEligibility | None = None
+    # Bot runtimes (chat, claude-code, …) this alias's route can serve, from
+    # ProtocolCompatibility, so pickers apply the bot save's own rule.
+    harnesses: list[str] | None = None
 
 class ModelsResponse(BaseModel):
     """Response for /v1/models endpoint."""

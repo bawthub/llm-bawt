@@ -608,6 +608,33 @@ class ServiceLLMBawt(BaseLLMBawt):
             slog.model_loaded(self.resolved_model_alias, model_type, load_time_ms)
             return client
 
+        elif model_type == "anthropic-messages":
+            # TASK-3175: chat bot on an Anthropic Messages route reached with an
+            # API key (Anthropic, Z.AI, Moonshot, OpenRouter, local). The key
+            # comes from the route's provider connection, as for background jobs.
+            from ..clients.anthropic_chat_client import AnthropicChatClient
+            from .background_clients import UnsupportedBackgroundModel, endpoint_api_key
+
+            base_url = self.model_definition.get("base_url")
+            if not model_id or not base_url:
+                raise ValueError(
+                    f"Anthropic Messages route for '{self.resolved_model_alias}' needs model_id and base_url"
+                )
+            try:
+                api_key = endpoint_api_key(self.config, self.model_definition)
+            except UnsupportedBackgroundModel as exc:
+                raise ValueError(str(exc)) from exc
+            client = AnthropicChatClient(
+                model_id,
+                self.config,
+                base_url=base_url,
+                api_key=api_key,
+                model_definition=self.model_definition,
+            )
+            load_time_ms = (time.perf_counter() - start_time) * 1000
+            slog.model_loaded(self.resolved_model_alias, model_type, load_time_ms)
+            return client
+
         elif model_type in ("agent_backend", "claude-code"):
             from ..bot_types import agent_backend_for_model_def
             from ..clients.agent_backend_client import AgentBackendClient

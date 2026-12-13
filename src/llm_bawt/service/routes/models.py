@@ -85,6 +85,7 @@ def list_models():
         service.config,
         sorted({info["access_path"] for info in infos.values() if info.get("access_path")}),
     )
+    catalog = service.config.ensure_model_catalog()
     models = []
     for alias, info in infos.items():
         path_key = info.get("access_path")
@@ -101,8 +102,22 @@ def list_models():
                 route_eligibility(path_key, info.get("auth_mechanism"), connections[path_key])
                 if path_key else None
             ),
+            harnesses=_bot_harnesses(catalog, info.get("endpoint_id")),
         ))
     return ModelsResponse(data=models)
+
+
+def _bot_harnesses(catalog, endpoint_id) -> list[str] | None:
+    """Bot runtimes the alias's endpoint serves; None when it has no endpoint."""
+    from ...model_catalog import ModelResolutionError, ProtocolCompatibility
+
+    if catalog is None or not isinstance(endpoint_id, int):
+        return None
+    try:
+        endpoint = catalog.resolve_endpoint(endpoint_id)
+    except ModelResolutionError:
+        return None
+    return ProtocolCompatibility.bot_harnesses(endpoint.access_path)
 
 
 @router.get("/v1/models/upstream", tags=["Models"])

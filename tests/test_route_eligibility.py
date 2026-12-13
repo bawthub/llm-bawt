@@ -130,7 +130,9 @@ def test_v1_models_labels_each_alias_with_its_route_and_eligibility(monkeypatch)
     ])
     defined = {**catalog.compatibility_mapping(), "legacy": {"type": "openai", "model_id": "old"}}
     service = SimpleNamespace(
-        config=SimpleNamespace(defined_models={"models": defined}),
+        config=SimpleNamespace(
+            defined_models={"models": defined}, ensure_model_catalog=lambda: catalog,
+        ),
         _available_models=list(defined),
     )
     connections = {
@@ -157,6 +159,12 @@ def test_v1_models_labels_each_alias_with_its_route_and_eligibility(monkeypatch)
     assert rows["qwen"]["endpoint_id"] == 102
     legacy = rows["legacy"]
     assert (legacy["endpoint_id"], legacy["access_path"], legacy["eligibility"]) == (None, None, None)
+    # TASK-3175: each row names the bot runtimes its route serves, so a chat
+    # bot's picker offers the API-key route but not the subscription.
+    assert api_row["harnesses"] == ["chat", "claude-code"]
+    assert oauth_row["harnesses"] == ["claude-code"]
+    assert rows["qwen"]["harnesses"] == ["chat"]
+    assert legacy["harnesses"] is None
 
 
 def test_python_validation_stays_the_harness_authority_over_the_coarse_trigger(monkeypatch):

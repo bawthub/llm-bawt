@@ -24,6 +24,7 @@ PROVIDER_HF = "huggingface"
 PROVIDER_VLLM = "vllm"
 PROVIDER_GROK = "grok"
 PROVIDER_AGENT_BACKEND = "agent_backend"
+PROVIDER_ANTHROPIC_MESSAGES = "anthropic-messages"  # chat bots on a Messages API key (TASK-3175)
 PROVIDER_UNKNOWN = "Unknown"
 
 # BawtHub production frontend's stable service name on the shared llm-bawt
@@ -577,6 +578,8 @@ class Config(RuntimeTunables, BaseSettings):
             return "native"
         if model_type == PROVIDER_GROK:
             return "native"  # Grok supports native tool calling
+        if model_type == PROVIDER_ANTHROPIC_MESSAGES:
+            return "native"
         if model_type == PROVIDER_VLLM:
             return "native"  # tools passed via chat template, parsed from output
         if model_type == PROVIDER_AGENT_BACKEND:

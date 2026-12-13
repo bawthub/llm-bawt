@@ -178,6 +178,10 @@ class NativeToolStream:
                         emitted_text = emitted_text or bool(item.strip())
                         turn_streamed = turn_streamed or emitted_text
                         yield item
+                    elif isinstance(item, dict) and item.get("event") == "reasoning":
+                        # Model thinking (TASK-3175): the interceptor publishes
+                        # it as reasoning, never as answer text.
+                        yield item
                     elif isinstance(item, dict) and "tool_calls" in item:
                         tool_calls = item["tool_calls"]
 

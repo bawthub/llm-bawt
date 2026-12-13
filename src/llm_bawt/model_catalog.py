@@ -144,6 +144,10 @@ class ProtocolCompatibility:
         {"anthropic-messages", "chat-completions", "responses"}
     )
     BACKGROUND_AUTH = frozenset({"api-key", "none", "configured"})
+    # TASK-3175: chat bots also run on Messages paths reached with a key (or
+    # none): Anthropic API, Z.AI, Moonshot, OpenRouter, local. Subscription
+    # OAuth stays agent-bridge only.
+    CHAT_EXTRA_PROTOCOLS = frozenset({"anthropic-messages"})
     PROXY_TARGETS = frozenset(
         {"anthropic-messages", "chat-completions", "responses"}
     )
@@ -187,7 +191,18 @@ class ProtocolCompatibility:
             # Responses providers (including OpenAI platform API keys) run
             # through the Claude bridge's provider proxy instead.
             return access_path.key == "openai-oauth"
+        if normalized == "chat" and access_path.protocol in cls.CHAT_EXTRA_PROTOCOLS:
+            return access_path.auth_mechanism in cls.BACKGROUND_AUTH
         return cls.HARNESS_PROTOCOLS[normalized] == access_path.protocol
+
+    @classmethod
+    def bot_harnesses(cls, access_path: AccessPath) -> list[str]:
+        """Bot runtimes this route can serve, so pickers use the same rule."""
+        return [
+            harness for harness in cls.HARNESS_PROTOCOLS
+            if harness not in cls.NON_BOT_RUNTIME_HARNESSES
+            and cls.is_compatible(harness, access_path)
+        ]
 
 
 class ModelCatalog:
@@ -263,6 +278,11 @@ class ModelCatalog:
             )
         if len(compatible) > 1:
             compatible = _without_extra_accounts(compatible)
+        if len(compatible) > 1 and ProtocolCompatibility.normalize_harness(harness) == "chat":
+            # A bare model key served both ways keeps meaning its
+            # chat-completions route, as before Messages paths joined chat.
+            primary = tuple(e for e in compatible if e.access_path.protocol == "chat-completions")
+            compatible = primary or compatible
         if len(compatible) > 1:
             refs = ", ".join(endpoint.ref for endpoint in compatible)
             raise AmbiguousModelError(
@@ -373,6 +393,8 @@ class ModelCatalog:
                 model_type = "grok"
             elif endpoint.access_path.vendor == "openai":
                 model_type = "openai"
+            if endpoint.access_path.protocol == "anthropic-messages":
+                model_type = "anthropic-messages"
         elif normalized_harness == "background":
             if endpoint.access_path.protocol == "anthropic-messages":
                 model_type = "anthropic-messages"

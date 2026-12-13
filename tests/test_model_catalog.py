@@ -22,6 +22,7 @@ def _endpoint(
     engine_kind: str | None = None,
     serving_config=None,
     system_prompt_overrides=None,
+    auth: str = "test",
 ):
     return ModelEndpoint(
         id=endpoint_id,
@@ -32,7 +33,7 @@ def _endpoint(
             vendor,
             protocol,
             None,
-            "test",
+            auth,
             engine_kind=engine_kind,
             system_prompt_overrides=system_prompt_overrides or {},
         ),
@@ -325,3 +326,47 @@ def test_model_pricing_threshold_is_independent_of_window_and_compaction():
     # 0 -> disabled: no threshold reaches the UI.
     off = replace(endpoint, model=replace(endpoint.model, pricing_threshold=0))
     assert "pricing_threshold" not in ModelCatalog([off]).resolve("opus")
+
+
+def test_chat_bots_run_messages_paths_reached_with_a_key():
+    key = _endpoint(
+        1, "claude-opus", "anthropic-api", "anthropic", "anthropic-messages",
+        "claude-opus-5-5", auth="api-key",
+    )
+    oauth = _endpoint(
+        2, "claude-opus", "anthropic-oauth", "anthropic", "anthropic-messages",
+        "opus", auth="oauth",
+    )
+    local = _endpoint(
+        3, "qwen", "local-anthropic", "local", "anthropic-messages", "qwen",
+        auth="none",
+    )
+
+    assert ProtocolCompatibility.is_compatible("chat", key.access_path)
+    assert ProtocolCompatibility.is_compatible("chat", local.access_path)
+    assert not ProtocolCompatibility.is_compatible("chat", oauth.access_path)
+    assert ProtocolCompatibility.bot_harnesses(key.access_path) == ["chat", "claude-code"]
+    assert ProtocolCompatibility.bot_harnesses(oauth.access_path) == ["claude-code"]
+
+    catalog = ModelCatalog([key, oauth, local])
+    chat = catalog.resolve(1, harness="chat")
+    assert chat["type"] == "anthropic-messages"
+    assert chat["model_id"] == "claude-opus-5-5"
+    assert catalog.resolve(1, harness="claude-code")["type"] == "claude-code"
+    with pytest.raises(IncompatibleModelError):
+        catalog.resolve(2, harness="chat")
+
+
+def test_bare_key_on_both_protocols_keeps_chat_completions_for_chat():
+    completions = _endpoint(
+        1, "same", "router-chat", "openrouter", "chat-completions", "v/same",
+        auth="api-key",
+    )
+    messages = _endpoint(
+        2, "same", "router-anthropic", "openrouter", "anthropic-messages",
+        "v/same", auth="api-key",
+    )
+    catalog = ModelCatalog([completions, messages])
+
+    assert catalog.resolve("same", harness="chat")["endpoint_id"] == 1
+    assert catalog.resolve("same@router-anthropic", harness="chat")["endpoint_id"] == 2

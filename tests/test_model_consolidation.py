@@ -20,7 +20,6 @@ from llm_bawt.model_catalog import (
     ModelEndpoint,
     ModelIdentity,
     ModelNotFoundError,
-    IncompatibleModelError,
     bot_model_ref,
 )
 from llm_bawt.service.core import ServiceLLMBawt
@@ -618,9 +617,9 @@ def test_resolve_chat_bot_uses_pinned_endpoint_when_model_has_two_paths(monkeypa
     bot.endpoint_id = 9999
     with pytest.raises(ModelNotFoundError):
         mgr._resolve_request_model(None, "nova", local_mode=False)
+    # TASK-3175: a no-auth Messages path now serves chat bots too.
     bot.endpoint_id = 2142
-    with pytest.raises(IncompatibleModelError):
-        mgr._resolve_request_model(None, "nova", local_mode=False)
+    assert mgr._resolve_request_model(None, "nova", local_mode=False)[0] == "qwen-local@local-anthropic"
 
 
 def test_resolve_chat_bot_pinned_single_endpoint_need_not_be_compatibility_key(monkeypatch):
