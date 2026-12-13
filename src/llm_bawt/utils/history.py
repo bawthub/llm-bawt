@@ -189,6 +189,9 @@ class HistoryManager:
         self._file_owner = [bot_id, user_id] if user_id else None
         # Set when the on-disk file belongs to someone else; blocks writes.
         self._file_owner_mismatch = False
+        # TASK-3189: a CompactionWindow while turn-end compaction is on for
+        # this chat bot (set per turn by the chat path), else None.
+        self.compaction = None
 
         # Use per-bot history files for local mode
         if config.HISTORY_FILE:
@@ -630,6 +633,7 @@ class HistoryManager:
                     content=enhanced_content,
                     timestamp=msg.timestamp,
                     db_id=msg.db_id,
+                    session_id=getattr(msg, "session_id", None),
                 ))
             else:
                 raw_stream.append(msg)
@@ -701,6 +705,16 @@ class HistoryManager:
         # history_tokens should always be a positive bound (TASK-602 killed the
         # 0=whole-window footgun); defensively treat <=0 as "use all headroom".
         raw_cap = physical_headroom if history_tokens <= 0 else min(history_tokens, physical_headroom)
+        # (TASK-3189) Turn-end compaction is on for this chat bot: raw grows
+        # unchanged up to the compact threshold (the turn-end compaction keeps
+        # it there), instead of sliding at history_tokens every turn.
+        compaction = getattr(self, "compaction", None)
+        expand_cap = raw_cap
+        if compaction is not None:
+            raw_cap = min(max(history_tokens, compaction.threshold), physical_headroom)
+            # Re-expanding summaries only up to the compaction target keeps a
+            # fresh compaction from being undone on the next turn.
+            expand_cap = min(compaction.target, raw_cap)
 
         # (TASK-2999) Older full messages before summaries: when unsummarized
         # history leaves room under the raw cap, swap the newest summaries for
@@ -710,7 +724,7 @@ class HistoryManager:
         self._expand_stop: str | None = None
         if want_history and history_tokens > 0 and max_age_hours <= 0 and summary_messages:
             raw_stream, summary_messages, expanded = self._expand_summaries(
-                raw_stream, summary_messages, raw_cap
+                raw_stream, summary_messages, expand_cap
             )
 
         included_raw: list[Message] = []
@@ -803,6 +817,15 @@ class HistoryManager:
             if (want_summaries and max_summaries > 0)
             else []
         )
+        if want_summaries and max_summaries > 0 and compaction is not None:
+            # (TASK-3189) Summaries of the conversation still carried raw are
+            # its compacted start: only the budget drops them, never the count.
+            current = {m.session_id for m in included_raw if getattr(m, "session_id", None)}
+            kept = {id(s) for s in candidate_summaries}
+            candidate_summaries = [
+                s for s in summary_messages
+                if id(s) in kept or (s.session_id and s.session_id in current)
+            ]
         included_summaries: list[Message] = []
         summary_used = 0
         for s in reversed(candidate_summaries):  # newest summary first under pressure
@@ -839,6 +862,8 @@ class HistoryManager:
             "summaries_available": len(summary_messages),
             "summary_count": max_summaries,
             "summary_tokens": summary_used,
+            "compact_threshold": compaction.threshold if compaction is not None else None,
+            "compact_target": compaction.target if compaction is not None else None,
         }
         return plain_system_messages + included_summaries + included_raw
 

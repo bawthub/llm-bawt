@@ -1,0 +1,170 @@
+"""TASK-3189: chat raw history grows to a compact threshold, then compacts at turn end."""
+
+from types import SimpleNamespace
+
+from llm_bawt.memory.session_compaction import (
+    CompactionWindow,
+    compaction_window,
+    job_thread_budget,
+    raw_conversation_tokens,
+    select_compaction_ids,
+)
+from llm_bawt.models.message import Message
+from llm_bawt.service.tasks import TaskType
+from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
+from llm_bawt.utils.history import HistoryManager
+from llm_bawt.utils.token_estimate import estimate_message_tokens
+
+
+class _Client:
+    console = SimpleNamespace(print=lambda *a, **k: None)
+
+
+def _history(settings: dict) -> HistoryManager:
+    config = SimpleNamespace(HISTORY_FILE=None, SYSTEM_MESSAGE="system", MAX_CONTEXT_MESSAGES=0)
+    return HistoryManager(
+        client=_Client(), config=config, bot_id="sample",
+        settings_getter=lambda key, fallback: settings.get(key, fallback),
+    )
+
+
+def _turns(n: int, *, session: str = "t1", start: float = 100.0, words: int = 40) -> list:
+    out = []
+    for i in range(n):
+        body = " ".join(["word"] * words)
+        out.append(Message("user", f"q{i} {body}", timestamp=start + 2 * i, db_id=f"u{i}",
+                           session_id=session))
+        out.append(Message("assistant", f"a{i} {body}", timestamp=start + 2 * i + 1,
+                           db_id=f"a{i}", session_id=session))
+    return out
+
+
+def _settings(threshold=70, target=40):
+    values = {"session_compact_threshold_pct": threshold, "session_compact_target_pct": target}
+    return lambda key, fallback: values.get(key, fallback)
+
+
+def test_window_is_a_share_of_the_budget_and_off_at_zero():
+    assert compaction_window(100_000, _settings()) == CompactionWindow(70_000, 40_000)
+    assert compaction_window(100_000, _settings(threshold=0)) is None
+    assert compaction_window(0, _settings()) is None
+    # The target always sits below the threshold.
+    window = compaction_window(1000, _settings(threshold=50, target=80))
+    assert window.target < window.threshold
+
+
+def test_compaction_lets_raw_grow_past_history_tokens_unchanged():
+    pool = _turns(20)
+    raw_tokens = raw_conversation_tokens(pool)
+    hm = _history({"history_tokens": 200})
+    hm.messages = list(pool)
+
+    sliding = hm.get_context_messages(max_tokens=100_000)
+    assert sliding[1].content != pool[0].content  # fixed window drops the start
+
+    hm.compaction = CompactionWindow(threshold=raw_tokens + 100, target=raw_tokens // 2)
+    grown = hm.get_context_messages(max_tokens=100_000)
+    raw = [m for m in grown if m.role in ("user", "assistant")]
+    assert raw[0].content == pool[0].content and len(raw) == len(pool)
+    assert hm.last_assembly["compact_threshold"] == raw_tokens + 100
+
+
+def test_nothing_selected_under_the_threshold():
+    pool = _turns(6)
+    window = CompactionWindow(threshold=raw_conversation_tokens(pool), target=10)
+    assert select_compaction_ids(pool, window) == []
+
+
+def test_over_threshold_folds_oldest_whole_turns_down_to_target():
+    pool = _turns(10)
+    total = raw_conversation_tokens(pool)
+    window = CompactionWindow(threshold=total - 1, target=total // 2)
+
+    ids = select_compaction_ids(pool, window, protected_recent_turns=2)
+
+    assert ids[0] == "u0"
+    assert ids[-1].startswith("a")  # never ends mid-turn
+    kept = [m for m in pool if m.db_id not in ids]
+    assert sum(estimate_message_tokens(m.content) for m in kept) <= window.target
+    assert {"u9", "a9", "u8", "a8"}.isdisjoint(ids)
+
+
+def test_recent_turns_stay_raw_even_when_target_is_tiny():
+    pool = _turns(4)
+    window = CompactionWindow(threshold=1, target=1)
+    ids = select_compaction_ids(pool, window, protected_recent_turns=1)
+    assert ids == ["u0", "a0", "u1", "a1", "u2", "a2"]
+
+
+def test_current_thread_summaries_are_not_capped_by_count():
+    summaries = [
+        Message("summary", f"[HISTORICAL SUMMARY]\nold {i}", timestamp=10 + i, db_id=f"o{i}",
+                session_id="old")
+        for i in range(3)
+    ] + [
+        Message("summary", f"[HISTORICAL SUMMARY]\ncurrent {i}", timestamp=50 + i, db_id=f"c{i}",
+                session_id="t1")
+        for i in range(4)
+    ]
+    hm = _history({"history_tokens": 100_000, "summary_count": 2})
+    hm.messages = summaries + _turns(3)
+
+    capped = [m for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]
+    assert len(capped) == 2
+
+    hm.compaction = CompactionWindow(threshold=50_000, target=20_000)
+    kept = [m.content for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]
+    assert sum("current" in c for c in kept) == 4
+    assert sum("old" in c for c in kept) == 0  # older threads keep the count cap
+
+
+class _Service(TurnLifecycleMixin):
+    def __init__(self):
+        self.config = SimpleNamespace(resolve_summarization_job=lambda: {"protected_recent_turns": 1})
+        self.submitted = []
+
+    def submit_task(self, task):
+        self.submitted.append(task)
+        return task.task_id
+
+
+def _turn(window):
+    hm = _history({})
+    hm.messages = _turns(8)
+    hm.compaction = window
+    return SimpleNamespace(history_manager=hm, _persistence=lambda: SimpleNamespace(private=False))
+
+
+def test_turn_end_queues_one_compaction_per_user():
+    service = _Service()
+    llm = _turn(CompactionWindow(threshold=10, target=5))
+
+    service._maybe_compact_history(llm, bot_id="sample", user_id="person")
+    service._maybe_compact_history(llm, bot_id="sample", user_id="person")
+
+    assert len(service.submitted) == 1
+    task = service.submitted[0]
+    assert task.task_type is TaskType.HISTORY_COMPACTION
+    assert task.payload["message_ids"][0] == "u0"
+    assert "u7" not in task.payload["message_ids"]
+
+
+def test_turn_end_does_nothing_without_a_window():
+    service = _Service()
+    service._maybe_compact_history(_turn(None), bot_id="sample", user_id="person")
+    assert service.submitted == []
+
+
+def test_job_waits_for_threshold_only_for_compacting_chat_bots(monkeypatch):
+    import llm_bawt.memory.session_compaction as sc
+
+    config = SimpleNamespace(resolve_context_budget=lambda ref: (0, 0, 100_000))
+    monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: True)
+    chat = SimpleNamespace(bot_type="chat", endpoint_id=None, default_model="m")
+    agent = SimpleNamespace(bot_type="agent", endpoint_id=None, default_model="m")
+
+    assert job_thread_budget(config, chat, _settings(), 12_000) == 70_000
+    assert job_thread_budget(config, agent, _settings(), 12_000) == 12_000
+    assert job_thread_budget(config, chat, _settings(threshold=0), 12_000) == 12_000
+    monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: False)
+    assert job_thread_budget(config, chat, _settings(), 12_000) == 12_000

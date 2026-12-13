@@ -226,6 +226,33 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             return fallback
         return self.config_resolver.resolve_scalar_value(key=key, fallback=fallback)
 
+    def _compaction_window(self, budget: int):
+        """This chat turn's compaction window, or None for the fixed window (TASK-3189).
+
+        Agent bots compact their own sessions and never get here. Without a
+        maintenance model there is nothing to summarize with, so the bot keeps
+        the history_tokens sliding window and the log says so once.
+        """
+        from ..memory.session_compaction import compaction_model_configured, compaction_window
+
+        try:
+            window = compaction_window(int(budget or 0), self._resolve_setting)
+        except Exception as e:  # noqa: BLE001 - a lookup failure keeps today's window
+            logger.debug("Compaction window lookup failed for %s: %s", self.bot_id, e)
+            return None
+        if window is None:
+            return None
+        if not compaction_model_configured(self.config):
+            if not getattr(self, "_compaction_unavailable_logged", False):
+                self._compaction_unavailable_logged = True
+                logger.info(
+                    "Session compaction is off for bot %s: no maintenance model is "
+                    "set, so raw history keeps the fixed history_tokens window.",
+                    self.bot_id,
+                )
+            return None
+        return window
+
     def _get_generation_kwargs(self) -> dict[str, Any]:
         """Resolve per-bot generation parameters for LLM client calls."""
         return {
@@ -615,6 +642,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             include_history, include_summaries = scope_flags(scope)
             include_history = include_history and continuity
             include_summaries = include_summaries and continuity and self._include_summaries
+            self.history_manager.compaction = self._compaction_window(max_context_tokens)
             payload = self.history_manager.build_context_payload(
                 include_history=include_history,
                 include_summaries=include_summaries,

@@ -162,6 +162,35 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         ),
         legacy_keys=("summarization_max_in_context",),
     ),
+    # TASK-3189: chat bots grow raw history to a compact threshold, then
+    # summarize the oldest turns at turn end down to the target.
+    "session_compact_threshold_pct": SettingDefinition(
+        key="session_compact_threshold_pct",
+        type="int",
+        default=70,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Compact at (% of prompt budget)",
+        help=(
+            "Raw conversation grows unchanged until it reaches this share of "
+            "the model's prompt budget; when a turn ends above it, the oldest "
+            "turns are summarized right away. Needs a maintenance model; "
+            "without one the bot keeps the fixed history_tokens window. "
+            "0 = off (always the history_tokens window)."
+        ),
+    ),
+    "session_compact_target_pct": SettingDefinition(
+        key="session_compact_target_pct",
+        type="int",
+        default=40,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Compact down to (% of prompt budget)",
+        help=(
+            "After a compaction, this share of the prompt budget stays as raw "
+            "conversation; the older turns become summaries."
+        ),
+    ),
     "seed_message_max_chars": SettingDefinition(
         key="seed_message_max_chars",
         type="int",
