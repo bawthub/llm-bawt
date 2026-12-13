@@ -1,9 +1,11 @@
-"""Turn-end compaction of a chat bot's raw history (TASK-3189).
+"""Turn-end compaction of a chat bot's current conversation (TASK-3189).
 
 A chat bot's raw history grows append-only (so the prompt prefix stays
 cacheable) up to a compact threshold, a share of the model's prompt budget.
-When a turn ends over that threshold, the oldest raw turns are summarized right
-away until what stays raw fits the lower target, the way Claude Code compacts.
+When a turn ends with the current thread over that threshold, the thread's
+oldest raw turns are summarized right away until what stays raw fits the lower
+target, the way Claude Code compacts. Older threads keep the scheduled
+summarization job's trigger.
 
 Compaction needs a maintenance (summarization) model. Without one, the bot
 keeps the fixed ``history_tokens`` sliding window it had before.
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from ..setting_definitions import setting_default
@@ -71,27 +74,49 @@ def compaction_model_configured(config: Any) -> bool:
         return False
 
 
-def job_thread_budget(config: Any, bot: Any, setting: Callable[[str, Any], Any],
-                      trigger_tokens: int) -> int:
-    """Per-thread raw budget for the scheduled summarization job.
-
-    The job folds a thread's raw rows beyond ``trigger_tokens``. For a chat bot
-    that compacts at turn end, that would cut the live conversation at the
-    trigger, so the job waits for the compact threshold instead.
-    """
-    if trigger_tokens <= 0 or bot is None or getattr(bot, "bot_type", "chat") == "agent":
-        return trigger_tokens
+def bot_compacts(config: Any, bot: Any, setting: Callable[[str, Any], Any]) -> bool:
+    """Whether this bot compacts its live threads at turn end (chat bot, window, model)."""
+    if bot is None or getattr(bot, "bot_type", "chat") == "agent":
+        return False
     try:
         from ..model_catalog import bot_model_ref
 
         _, _, budget = config.resolve_context_budget(bot_model_ref(config, bot))
-        window = compaction_window(int(budget or 0), setting)
-    except Exception as e:  # noqa: BLE001 - keep the job's own trigger
+        if compaction_window(int(budget or 0), setting) is None:
+            return False
+    except Exception as e:  # noqa: BLE001 - unknown means the job keeps every thread
         logger.debug("Compaction budget lookup failed: %s", e)
-        return trigger_tokens
-    if window is None or not compaction_model_configured(config):
-        return trigger_tokens
-    return max(trigger_tokens, window.threshold)
+        return False
+    return compaction_model_configured(config)
+
+
+def live_thread_ids(engine: Any, bot_id: str) -> set[str]:
+    """Active threads of ``bot_id``: turn-end compaction owns these, not the job."""
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT id FROM sessions WHERE bot_id = :bot AND status = 'active'"
+                 " AND ended_at IS NULL"),
+            {"bot": bot_id},
+        ).fetchall()
+    return {str(r.id) for r in rows}
+
+
+def job_skipped_threads(config: Any, bot: Any, setting: Callable[[str, Any], Any],
+                        summarizer: Any) -> set[str]:
+    """Threads the scheduled job leaves to turn-end compaction (empty when the bot doesn't compact).
+
+    Only live threads: once a thread is closed the job's own trigger applies
+    to it again, so nothing waits indefinitely.
+    """
+    if not bot_compacts(config, bot, setting):
+        return set()
+    try:
+        return live_thread_ids(summarizer._backend.engine, summarizer.bot_id)
+    except Exception as e:  # noqa: BLE001 - keep the job's normal behavior
+        logger.debug("Live thread lookup failed: %s", e)
+        return set()
 
 
 def _is_conversation(msg: Any) -> bool:
@@ -110,11 +135,10 @@ def select_compaction_ids(
 ) -> list[str]:
     """Ids of the oldest raw rows to summarize, or [] when under the threshold.
 
-    ``messages`` is the bot's history pool (summary rows and raw rows,
-    chronological). Only user/assistant rows count and get folded: tool
-    evidence and persona rows are never summarized. The newest
-    ``protected_recent_turns`` user turns always stay raw. Folding stops at a
-    user row so a summary never splits a question from its answer.
+    ``messages`` is one thread's rows, chronological. Only user/assistant rows
+    count and get folded: tool evidence and persona rows are never summarized.
+    The newest ``protected_recent_turns`` user turns always stay raw. Folding
+    stops at a user row so a summary never splits a question from its answer.
     """
     convo = [m for m in messages if _is_conversation(m) and getattr(m, "db_id", None)]
     total = sum(estimate_message_tokens(m.content) for m in convo)
@@ -141,47 +165,66 @@ def select_compaction_ids(
     return [str(m.db_id) for m in picked]
 
 
-def compact_messages(
-    summarizer: Any, message_ids: list[str], user_id: str, max_tokens_per_chunk: int = 4000,
-) -> dict:
-    """Summarize the given raw rows, one thread at a time.
+def current_thread_id(engine: Any, bot_id: str, user_id: str) -> str | None:
+    """The user's active thread with this bot (the one a continuous turn writes to)."""
+    from sqlalchemy import text
 
-    Rows are re-read so only this user's still-unsummarized rows are folded:
-    a row another run already summarized, or a stale id, is skipped. No
-    heuristic fallback: a failed model call leaves the rows raw, and the
-    assembler's threshold cap keeps the prompt in budget until the next try.
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT id FROM sessions WHERE bot_id = :bot AND user_id = :user"
+                 " AND status = 'active' AND ended_at IS NULL"
+                 " ORDER BY started_at DESC LIMIT 1"),
+            {"bot": bot_id, "user": user_id},
+        ).fetchone()
+    return str(row.id) if row else None
+
+
+def compact_thread(
+    summarizer: Any, user_id: str, session_id: str | None, window: CompactionWindow,
+    protected_recent_turns: int, max_tokens_per_chunk: int = 4000,
+) -> dict:
+    """Compact one of ``user_id``'s threads when it is over the threshold.
+
+    ``session_id`` is the turn's explicit thread, else the user's active one.
+    Rows are read here, owner-scoped and unsummarized only, so a stale turn-end
+    view never folds another thread or another user's rows. No heuristic
+    fallback: a failed model call leaves the rows raw, and the next turn tries
+    again. ``summarize_session`` refuses a chunk whose sources another run
+    folded first.
     """
     from sqlalchemy import text
 
     from .short_term_message_reads import history_owner_clause
 
-    if not message_ids:
-        return {"summaries_created": 0, "messages_summarized": 0, "errors": []}
-    table = summarizer._backend._messages_table_name
-    params: dict = {"ids": list(message_ids)}
+    engine = summarizer._backend.engine
+    thread = session_id or current_thread_id(engine, summarizer.bot_id, user_id)
+    empty = {"session_id": thread, "summaries_created": 0, "messages_summarized": 0, "errors": []}
+    if not thread:
+        return empty
+    params: dict = {"sid": thread}
     owner = history_owner_clause(params, bot_id=summarizer.bot_id, user_id=user_id)
-    with summarizer._backend.engine.connect() as conn:
+    with engine.connect() as conn:
         rows = conn.execute(
             text(f"""
-                SELECT id, session_id FROM {table}
-                WHERE id = ANY(:ids) AND role IN ('user', 'assistant')
-                  AND COALESCE(summarized, FALSE) = FALSE AND {owner}
+                SELECT id, role, content FROM {summarizer._backend._messages_table_name}
+                WHERE session_id = :sid AND role IN ('user', 'assistant')
+                  AND COALESCE(summarized, FALSE) = FALSE
+                  AND COALESCE(recalled_history, FALSE) = FALSE AND {owner}
                 ORDER BY timestamp ASC, id ASC
             """),
             params,
         ).fetchall()
-    by_thread: dict[str, list[str]] = {}
-    for row in rows:
-        by_thread.setdefault(str(row.session_id), []).append(str(row.id))
-
-    created = folded = 0
-    errors: list[str] = []
-    for session_id, ids in by_thread.items():
-        result = summarizer.summarize_thread(
-            session_id, message_ids=ids, use_heuristic_fallback=False,
-            min_messages=1, max_tokens_per_chunk=max_tokens_per_chunk,
-        )
-        created += int(result.get("summaries_created", 0))
-        folded += int(result.get("messages_summarized", 0))
-        errors.extend(result.get("errors", []))
-    return {"summaries_created": created, "messages_summarized": folded, "errors": errors}
+    messages = [SimpleNamespace(db_id=r.id, role=r.role, content=r.content) for r in rows]
+    ids = select_compaction_ids(messages, window, protected_recent_turns)
+    if not ids:
+        return empty
+    result = summarizer.summarize_thread(
+        thread, message_ids=ids, use_heuristic_fallback=False,
+        min_messages=1, max_tokens_per_chunk=max_tokens_per_chunk,
+    )
+    return {
+        "session_id": thread,
+        "summaries_created": int(result.get("summaries_created", 0)),
+        "messages_summarized": int(result.get("messages_summarized", 0)),
+        "errors": list(result.get("errors", [])),
+    }

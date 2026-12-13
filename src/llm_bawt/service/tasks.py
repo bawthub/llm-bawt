@@ -144,15 +144,20 @@ def create_history_summarization_task(
 
 
 def create_history_compaction_task(
-    bot_id: str, user_id: str, message_ids: list[str], priority: int = 5,
+    bot_id: str, user_id: str, *, session_id: str | None, threshold: int, target: int,
+    priority: int = 5,
 ) -> Task:
-    """Summarize these oldest raw rows of a chat bot's history now (TASK-3189)."""
+    """Compact the user's current thread with this chat bot now (TASK-3189).
+
+    ``session_id`` is the turn's explicit thread; None means the active one.
+    ``threshold``/``target`` are the turn's window in tokens.
+    """
     return Task(
         task_type=TaskType.HISTORY_COMPACTION,
         bot_id=bot_id,
         user_id=user_id,
         priority=priority,
-        payload={"message_ids": list(message_ids)},
+        payload={"session_id": session_id, "threshold": int(threshold), "target": int(target)},
     )
 
 

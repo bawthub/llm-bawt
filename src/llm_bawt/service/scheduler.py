@@ -675,10 +675,6 @@ class JobScheduler:
                 if model_alias:
                     # TASK-609: single Tier-2 budget authority
                     _, _, max_context_tokens = config.resolve_context_budget(model_alias)
-            # TASK-3189: same per-thread budget as _process_history_summarization.
-            from ..memory.session_compaction import job_thread_budget
-            max_context_tokens = job_thread_budget(config, bot_obj, resolver.resolve, max_context_tokens)
-
             summarizer = HistorySummarizer(
                 config,
                 bot_id=bot_id,
@@ -689,6 +685,9 @@ class JobScheduler:
                     "protected_recent_turns", "trigger_tokens",
                 )) else {}),
             )
+            # TASK-3189: same live-thread exclusion as _process_history_summarization.
+            from ..memory.session_compaction import job_skipped_threads
+            summarizer.skip_session_ids = job_skipped_threads(config, bot_obj, resolver.resolve, summarizer)
             eligible_sessions = summarizer.preview_summarizable_sessions()
             count = len(eligible_sessions)
             return count > 0, count

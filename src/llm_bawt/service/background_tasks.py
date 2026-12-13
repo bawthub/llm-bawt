@@ -207,10 +207,6 @@ class BackgroundTasksMixin:
             if model_alias:
                 # TASK-609: single Tier-2 budget authority
                 _, _, max_context_tokens = self.config.resolve_context_budget(model_alias)
-        # TASK-3189: a compacting chat bot's live conversation waits for its threshold.
-        from ..memory.session_compaction import job_thread_budget
-        max_context_tokens = job_thread_budget(self.config, bot_obj, resolver.resolve, max_context_tokens)
-
         summarizer = HistorySummarizer(
             self.config,
             bot_id=bot_id,
@@ -222,6 +218,9 @@ class BackgroundTasksMixin:
                 "protected_recent_turns", "trigger_tokens",
             )) else {}),
         )
+        # TASK-3189: a compacting chat bot's live threads compact at turn end.
+        from ..memory.session_compaction import job_skipped_threads
+        summarizer.skip_session_ids = job_skipped_threads(self.config, bot_obj, resolver.resolve, summarizer)
 
         # Remote API call — already on the bounded bg pool via process_task
         # (TASK-283), kept off the default interactive pool (TASK-274).
@@ -257,7 +256,7 @@ class BackgroundTasksMixin:
 
     def _process_history_compaction(self, task: Task) -> dict:
         """Summarize a chat bot's oldest raw turns at turn end (TASK-3189)."""
-        from ..memory.session_compaction import compact_messages
+        from ..memory.session_compaction import CompactionWindow, compact_thread
         from ..memory.summarization import HistorySummarizer, summarize_session_with_client
         from ..memory.summarization_limits import resolve_summarization_limits
         from ..runtime_settings import resolve_job_model
@@ -280,12 +279,19 @@ class BackgroundTasksMixin:
                     max_prompt_tokens=max_prompt_tokens,
                 ),
             )
-            result = compact_messages(summarizer, task.payload.get("message_ids") or [], user_id)
-            log.info(
-                "Compaction for %s/%s: %s messages into %s summaries%s",
-                bot_id, user_id, result["messages_summarized"], result["summaries_created"],
-                f" ({len(result['errors'])} errors)" if result["errors"] else "",
+            payload = task.payload
+            result = compact_thread(
+                summarizer, user_id, payload.get("session_id"),
+                CompactionWindow(int(payload["threshold"]), int(payload["target"])),
+                protected_recent_turns=summarizer.protected_recent_turns,
             )
+            if result["summaries_created"] or result["errors"]:
+                log.info(
+                    "Compacted thread %s for %s/%s: %s messages into %s summaries%s",
+                    result["session_id"], bot_id, user_id, result["messages_summarized"],
+                    result["summaries_created"],
+                    f" ({len(result['errors'])} errors)" if result["errors"] else "",
+                )
             if result["summaries_created"]:
                 for key, llm_bawt in list(self._llm_bawt_cache.items()):
                     invalidate = getattr(llm_bawt, "invalidate_history_cache", None)

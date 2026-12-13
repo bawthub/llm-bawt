@@ -385,11 +385,14 @@ class TurnLifecycleMixin:
         return extracted
 
     def _maybe_compact_history(self, llm_bawt, *, bot_id: str, user_id: str) -> None:
-        """Queue a compaction when this chat turn left raw history over the threshold (TASK-3189).
+        """Queue a compaction when this chat turn may have left its thread over the threshold (TASK-3189).
 
         The window is set only on a chat bot's turn with a maintenance model
         (``_compaction_window``), so agent bots and the fixed-window fallback
-        never get here. One compaction per bot and user is queued at a time.
+        never get here. The loaded pool spans the user's threads, so it only
+        gates the queueing: the task measures and folds the current thread
+        alone, read fresh from the DB. One compaction per bot and user is
+        queued at a time.
         """
         history = getattr(llm_bawt, "history_manager", None)
         window = getattr(history, "compaction", None)
@@ -399,22 +402,20 @@ class TurnLifecycleMixin:
         if callable(persistence) and getattr(persistence(), "private", False):
             return
         try:
-            from ..memory.session_compaction import select_compaction_ids
+            from ..memory.session_compaction import raw_conversation_tokens
             from .tasks import create_history_compaction_task
 
-            protected = int(self.config.resolve_summarization_job().get("protected_recent_turns") or 1)
-            ids = select_compaction_ids(history.messages, window, protected_recent_turns=protected)
-            if not ids:
+            if raw_conversation_tokens(history.messages) <= window.threshold:
                 return
             pending = self.__dict__.setdefault("_compaction_pending", set())
             if (bot_id, user_id) in pending:
                 return
             pending.add((bot_id, user_id))
-            self.submit_task(create_history_compaction_task(bot_id, user_id, ids))
-            log.info(
-                "Raw history for %s/%s is over the compact threshold (%s tokens); "
-                "summarizing its %s oldest messages", bot_id, user_id, window.threshold, len(ids),
-            )
+            thread = (getattr(llm_bawt, "_session_id_override", None) or "").strip() or None
+            self.submit_task(create_history_compaction_task(
+                bot_id, user_id, session_id=thread,
+                threshold=window.threshold, target=window.target,
+            ))
         except Exception as e:  # noqa: BLE001 - compaction never fails the turn
             self.__dict__.get("_compaction_pending", set()).discard((bot_id, user_id))
             log.warning("Could not queue history compaction for %s: %s", bot_id, e)
