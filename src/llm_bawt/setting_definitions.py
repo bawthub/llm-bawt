@@ -91,11 +91,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Carry prior conversation into context",
         help=(
-            "Coarse master gate — a MIRROR of history_scope (TASK-518): true iff "
-            "history_scope != 'none' (i.e. at least one of inline history / "
-            "summaries is on). Kept as its own key so legacy readers (bridge seed "
-            "gate, migrations) need no change. UI writes it derived; history_scope "
-            "is the real source of truth for what gets carried."
+            "Whether earlier conversation is carried into the prompt at all. Follows History scope."
         ),
         legacy_keys=("include_summaries", "seed_summary_on_new_session"),
     ),
@@ -114,11 +110,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="History scope",
         help=(
-            "What prior context is carried, as two independent bits: "
-            "'inline+summaries' (recent messages + rolling summaries), "
-            "'inline' (recent messages only), "
-            "'summaries' (dense summary-only, no raw messages), or "
-            "'none' (carry nothing). Absorbs the legacy include_summaries flag."
+            "What earlier conversation goes into the prompt: recent messages, summaries, both, or nothing."
         ),
         legacy_keys=("include_summaries",),
     ),
@@ -138,13 +130,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Raw history token budget",
         help=(
-            "Tokens of recent raw conversation to carry (the inline-history "
-            "bucket). Bounded on purpose — NEVER 0=fill-the-window (the footgun "
-            "TASK-602 exists to kill). A lean agent can set this small (raw-only "
-            "recent window, summaries off via history_scope) while a chat bot "
-            "carries more. Absorbs the positive-valued legacy max_context_tokens "
-            "bot overrides; the old 0=auto total-budget meaning is gone (Tier-2 "
-            "resolve_context_budget owns the total budget now)."
+            "How much recent conversation, in tokens, goes into the prompt word for word."
         ),
         legacy_keys=("max_context_tokens",),
     ),
@@ -157,13 +143,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Raw history max age (hours)",
         help=(
-            "Age bound on the raw inline-history bucket (TASK-647): messages "
-            "older than this many hours are excluded from context regardless of "
-            "the history_tokens budget. 0 = no age limit (default). Bounds raw "
-            "history ONLY — summaries are unaffected (they carry their own "
-            "temporal framing and are capped by summary_count). A stale-enough "
-            "conversation therefore seeds summary-first instead of replaying "
-            "day-old raw messages."
+            "Leave out recent messages older than this many hours. 0 means no age limit."
         ),
     ),
     "summary_count": SettingDefinition(
@@ -175,9 +155,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Summaries in context",
         help=(
-            "Max rolling summaries injected into the prompt. 0 = carry no "
-            "summaries (a raw-only bot, same effect as history_scope without "
-            "'summaries'). Absorbs the legacy summarization_max_in_context."
+            "How many conversation summaries go into the prompt. 0 means none."
         ),
         legacy_keys=("summarization_max_in_context",),
     ),
@@ -192,11 +170,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Compact at (% of prompt budget)",
         help=(
-            "Raw conversation grows unchanged until it reaches this share of "
-            "the model's prompt budget; when a turn ends above it, the oldest "
-            "turns are summarized right away. Needs a maintenance model; "
-            "without one the bot keeps the fixed history_tokens window. "
-            "0 = off (always the history_tokens window)."
+            "When the conversation fills this share of the prompt, the oldest turns are summarized. 0 turns it off."
         ),
     ),
     "session_compact_target_pct": SettingDefinition(
@@ -208,8 +182,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Compact down to (% of prompt budget)",
         help=(
-            "After a compaction, this share of the prompt budget stays as raw "
-            "conversation; the older turns become summaries."
+            "How much of the prompt stays as word-for-word conversation after a summary is made."
         ),
     ),
     "seed_message_max_chars": SettingDefinition(
@@ -221,12 +194,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Seed per-message char cap",
         help=(
-            "Max characters any single message may occupy in a fresh-session "
-            "continuity seed (TASK-785). Oversized messages (typically inter-bot "
-            "task-report deliveries, 12-16k chars each) are truncated with a "
-            "marker pointing at full chat history instead of being seeded "
-            "verbatim. Applies to the SEED delivery only — inline chat context "
-            "and rolling summaries are untouched. 0 = no cap (pre-785 behavior)."
+            "Longest a single earlier message can be when a new session starts; longer ones are cut. 0 means no limit."
         ),
     ),
     "compact_context": SettingDefinition(
@@ -238,8 +206,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Compact summary form",
         help=(
-            "Use the shorter/compressed summary representation in the prompt to "
-            "save tokens. Absorbs the legacy summarization_compact_context."
+            "Use a shorter form of conversation summaries to save space in the prompt."
         ),
         legacy_keys=("summarization_compact_context",),
     ),
@@ -256,10 +223,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Fresh-conversation gap (hours)",
         help=(
-            "Chat bots only: when the previous message is older than this many "
-            "hours, the prompt tells the bot how long it has been and to open a "
-            "fresh conversation (chat.conversation_gap_note and "
-            "chat.conversation_opener). 0 turns it off."
+            "After this many hours of quiet, the bot is told time has passed and starts fresh. 0 turns it off."
         ),
     ),
     "working_memory_enabled": SettingDefinition(
@@ -271,10 +235,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Working memory",
         help=(
-            "Bot scope only (TASK-1281): enables the working_memory_* tools for "
-            "this bot. A global value is refused, and true is refused for a "
-            "protected bot or one that is neither on the claude-code backend nor a plain chat bot. "
-            "See docs/WORKING_MEMORY.md."
+            "Give this bot a short to-do list it keeps between turns."
         ),
     ),
     # TASK-1309: global only. llm_bawt.skills reads them with
@@ -288,9 +249,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Injected skill token cap (per skill)",
         help=(
-            "Global only: the largest SKILL.md body (estimated tokens) that may be "
-            "injected into an agent bot's system prompt. A larger skill stays "
-            "assigned but is skipped as over_cap."
+            "Largest skill, in tokens, that can be added to an agent's prompt; bigger ones are skipped."
         ),
     ),
     # TASK-1609: global only; read live by bot_tags.grants. No default: unset
@@ -304,10 +263,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Grant manager capability",
         help=(
-            "Global only: a role-tag capability. Bots holding a role with it may "
-            "grant or revoke grant tags (such as approve_ops) on other bots, and "
-            "bots_profile_patch refuses to add or remove those roles. Unset: only "
-            "a signed-in person manages grants."
+            "Bots with this capability can grant or remove approval roles on other bots. Empty means only a person can."
         ),
     ),
     # TASK-1818: global only; read live by mcp_server.bot_profile_tools. No
@@ -321,10 +277,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Model switch capability",
         help=(
-            "Global only: a role-tag capability. Bots holding a role with it may "
-            "switch a bot's model (endpoint) with bots_profile_patch, and that tool "
-            "refuses to add or remove those roles. Unset: only a signed-in person "
-            "switches models, in the UI."
+            "Bots with this capability can change another bot's model. Empty means only a person can."
         ),
     ),
     # TASK-1798: global only; read live by ops.resume_sender. No default: unset
@@ -338,9 +291,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Ops resume coordinator capability",
         help=(
-            "Global only: a role-tag capability. When a quiesce ops job runs and "
-            "fails, bots holding a role with it are told which bots it held, instead "
-            "of those bots being told to resume. Unset: nobody is told; the app logs it."
+            "Bots with this capability are told which bots to wake when a paused operation fails."
         ),
     ),
     # TASK-1702: global only. The voice a bot speaks with when it has no own
@@ -356,8 +307,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_VOICE,
         label="Default voice",
         help=(
-            "Global only: the TTS voice id used by any bot that has no voice of "
-            "its own. Unset: those bots have no voice."
+            "Voice used by any bot that doesn't have its own."
         ),
         ui_widget="voice",
     ),
@@ -370,9 +320,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Injected skills token cap (per bot)",
         help=(
-            "Global only: the most estimated tokens of injected skill bodies one "
-            "agent bot carries. Skills are admitted in assignment order; a write "
-            "that would push a skill over this cap is refused."
+            "Most skill text, in tokens, one agent can carry in its prompt."
         ),
     ),
     # TASK-2700: which succeeded ops operations count as the event a WAITING
@@ -386,9 +334,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Chain check: release operations",
         help=(
-            "Global only: operation slug patterns (fnmatch). When an ops job of a "
-            "matching operation succeeds, the owner of every card WAITING RELEASE is "
-            "woken to check it. Empty: only POST /v1/task-chain/events fires releases."
+            "Operations that count as a release, waking cards that are waiting on one."
         ),
     ),
     # TASK-2946: global only; read by remote_mail.identity. Unset: the first
@@ -402,9 +348,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Install name",
         help=(
-            "Global only: this install's name in bot addresses on other connected "
-            "installs (a bot here is reached as bot@name). Lowercase letters, digits, "
-            "'-' and '_'. Unset: derived from the public origin."
+            "This install's name when its bots are reached from another install (bot@name)."
         ),
     ),
     "task_chain_restart_operations": SettingDefinition(
@@ -416,9 +360,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Chain check: restart operations",
         help=(
-            "Global only: operation slug patterns (fnmatch). When an ops job of a "
-            "matching operation succeeds, the owner of every card WAITING RESTART is "
-            "woken to check it. Empty: only POST /v1/task-chain/events fires restarts."
+            "Operations that count as a restart, waking cards that are waiting on one."
         ),
     ),
     "claude_code_disallowed_tools": SettingDefinition(
@@ -435,9 +377,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Claude Code disabled SDK tools",
         help=(
-            "Global Claude Code harness policy: tool names withheld from every "
-            "Claude Agent SDK turn. Changes are delivered with the next command; "
-            "proxy turns additionally disable WebSearch and WebFetch."
+            "Built-in Claude Code tools that no agent may use."
         ),
     ),
     "mcp_always_loaded_tools": SettingDefinition(
@@ -454,11 +394,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Claude Code preloaded BawtHub tools",
         help=(
-            "TASK-2972: BawtHub MCP tools whose schemas Claude Code loads up front "
-            "instead of behind ToolSearch. {\"default\": [...], \"<tag>\": [...]}: "
-            "a bot gets the union of its tags' lists, else default (max 20). "
-            "Each edit resets the prompt cache once for every affected bot, so "
-            "change it deliberately."
+            "BawtHub tools agents have ready from the start instead of looking up. Each change resets their prompt cache once."
         ),
     ),
     "inbox_batch": SettingDefinition(
@@ -470,9 +406,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Batch idle inbox",
         help=(
-            "TASK-1252: when this agent is idle, plain inter-bot messages queued "
-            "behind the next one start a single turn together instead of one "
-            "turn each. Waited, reset, scheduled and control messages still run alone."
+            "When the agent is idle, handle several waiting messages from other bots in one turn."
         ),
     ),
     "agent_context_warning_percent": SettingDefinition(
@@ -483,7 +417,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Agent context warning (%)",
-        help="Resident prompt percentage that marks context health as warning.",
+        help="How full an agent's context can get before it shows a warning.",
     ),
     "agent_context_critical_percent": SettingDefinition(
         key="agent_context_critical_percent",
@@ -493,7 +427,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Agent context critical (%)",
-        help="Resident prompt percentage that triggers preventive maintenance before autonomous delivery.",
+        help="How full an agent's context can get before it is cleaned up before new work.",
     ),
     "agent_context_critical_policy": SettingDefinition(
         key="agent_context_critical_policy",
@@ -504,9 +438,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Agent critical-context action",
         help=(
-            "Preventive action for a critical agent context before durable delivery. "
-            "Capability-gated per backend; unsupported retained reset falls back to "
-            "reset_without_history only when that backend supports it."
+            "What to do when an agent's context is critically full before new work arrives."
         ),
     ),
     "bot_send_wait_seconds": SettingDefinition(
@@ -518,8 +450,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Synchronous bot reply wait (s)",
         help=(
-            "Global maximum wait for bots_send_message(wait_for_reply=true). "
-            "Claude MCP calls receive 30 seconds of extra client-side headroom."
+            "Longest a bot waits for another bot's reply when it asks to wait."
         ),
     ),
     "user_stop_queue_hold_seconds": SettingDefinition(
@@ -531,9 +462,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Queue hold after Stop (s)",
         help=(
-            "After a user Stop, the bot's queued deliveries wait this long (or until "
-            "Resume / Cancel all) instead of starting the next turn. The user's own "
-            "chat still runs. 0 disables the hold."
+            "After you press Stop, how long the bot holds its queued messages before going on. 0 means no hold."
         ),
     ),
     "turn_terminal_protocol_enabled": SettingDefinition(
@@ -545,9 +474,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Durable terminal commit for new turns",
         help=(
-            "Opt eligible new turns into fenced terminal recovery. Requires global "
-            "terminal_recovery_mode=recover. Existing legacy rows stay legacy; "
-            "reset/receipt-rewriting turns remain on their existing lifecycle."
+            "Let new turns use the safer way of recording how they ended."
         ),
     ),
     "terminal_recovery_mode": SettingDefinition(
@@ -559,9 +486,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Durable turn terminal recovery",
         help=(
-            "report discovers expired protocol followers without writes; recover observes "
-            "and projects bounded durable outcomes; off disables discovery. Unknown values "
-            "report only. This does not enable new protocol admissions."
+            "How the app finds and repairs turns that stopped without recording an ending."
         ),
     ),
     "delivery_cancel_notice_mode": SettingDefinition(
@@ -573,9 +498,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Cancelled-delivery notices",
         help=(
-            "When a bot's message to another bot is cancelled before it runs, tell the "
-            "sending agent bot once. notify sends the notice; report only logs how many "
-            "are pending; off does neither. An unknown value acts as report."
+            "Whether a bot is told when a message it sent to another bot was cancelled."
         ),
     ),
     "approver_fanout_mode": SettingDefinition(
@@ -587,9 +510,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Approver notices",
         help=(
-            "When another bot's ops approval is pending, tell each bot that may decide "
-            "it, and tell them when it is decided. notify sends the notices; report only "
-            "logs how many are pending; off does neither. An unknown value acts as report."
+            "Whether bots that can approve an operation are told when one is waiting and when it is decided."
         ),
     ),
     "timeout_seconds": SettingDefinition(
@@ -600,7 +521,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Agent turn timeout (s)",
-        help="Agent bots only: max seconds for a single agent turn before timeout.",
+        help="Longest a single agent turn may run before it is stopped.",
         legacy_keys=("timeout_seconds",),
     ),
     # --- identity: keep in the blob/column, but typed so the UI knows it ------
@@ -612,7 +533,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_AGENT_BACKEND_CONFIG,
         group=GROUP_AGENTS,
         label="Session key",
-        help="Agent bots only: stable session identity. Not a tunable — do not edit casually.",
+        help="Identifies the agent's session. Leave it alone unless you know why.",
         legacy_keys=("session_key",),
     ),
     # --- chat-only legacy flag (kept for compat; superseded by continuity) ----
@@ -624,8 +545,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_REQUEST_FLAG,
         group=GROUP_CONVERSATION,
         label="Include summaries",
-        help="Chat bots only: include summary rows when assembling history. "
-             "Superseded by session_memory_continuity.",
+        help="Older setting for including summaries; History scope replaces it.",
         legacy_keys=("include_summaries",),
     ),
     # --- background-job models (TASK-522): global-only, data-driven ----------
@@ -650,12 +570,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Default job model (all jobs)",
-        help="Default model for every background job. Each job (summarization, "
-             "profile maintenance) inherits this unless it has its "
-             "own model set below. Background jobs need an API-key or local "
-             "model; subscription logins can't run them. When unset, the first "
-             "bot model that qualifies is filled in automatically; with none, "
-             "summaries, titles and recall stay off and System health flags it.",
+        help="Model used for background jobs such as summaries and titles. Needs an API key or local model.",
         legacy_keys=("MAINTENANCE_MODEL",),
         ui_widget="model",
     ),
@@ -670,8 +585,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Summarization model",
-        help="Model the history-summarization and profile jobs run. Unset = "
-             "inherit the default job model (maintenance_model).",
+        help="Model that writes conversation summaries. Empty uses the background job model.",
         legacy_keys=("EXTRACTION_MODEL",),
         ui_widget="model",
     ),
@@ -684,8 +598,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
         label="Companion memory",
-        help="Talk like a companion and recall significant moments and digests "
-             "of past conversations on every turn.",
+        help="Talk like a companion and remember significant moments from past conversations.",
     ),
     # TASK-893: feed the user's approved guidance into this bot's prompt.
     # Dormant by default; enabling is a separate activation decision.
@@ -697,8 +610,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
         label="Approved guidance in prompt",
-        help="Add the user's approved guidance (standing instructions and active "
-             "preferences) to this bot's prompt. Protected bots never receive it.",
+        help="Add your approved standing instructions and preferences to this bot's prompt.",
     ),
     "profile_maintenance_model": SettingDefinition(
         key="profile_maintenance_model",
@@ -708,8 +620,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Profile maintenance model",
-        help="Model the profile-maintenance job runs. Unset = inherit the "
-             "default job model (maintenance_model).",
+        help="Model that keeps user and bot profiles up to date. Empty uses the background job model.",
         legacy_keys=("PROFILE_MAINTENANCE_MODEL",),
         ui_widget="model",
     ),
@@ -724,12 +635,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Backup job model (spending limit or unreachable)",
-        help="Used when a background job's provider reports a spending limit "
-             "or can't be reached; jobs return to the primary once it is "
-             "available again. Rate limits and other errors never switch. While it is in "
-             "use, maintenance data (memories, summaries, profile facts) is sent "
-             "to this model's provider. Pick a model on a different provider. "
-             "Unset = no backup; the failure only raises an alert.",
+        help="Model background jobs switch to when the main one is out of credit or unreachable. Best on another provider.",
         ui_widget="model",
     ),
     "maintenance_reasoning_effort": SettingDefinition(
@@ -740,10 +646,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Background job reasoning effort",
-        help="Reasoning effort sent with background job calls (summaries, "
-             "profiles) on models that accept one, e.g. none, low, "
-             "medium, high. Unset = the provider's default. Other models "
-             "ignore it.",
+        help="How hard background jobs think, on models that support it (for example low or high).",
     ),
     "maintenance_fallback_cooldown_seconds": SettingDefinition(
         key="maintenance_fallback_cooldown_seconds",
@@ -753,8 +656,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Backup job model cooldown (seconds)",
-        help="How long jobs stay on the backup before one call retries the "
-             "primary, when the provider gives no reset time of its own.",
+        help="How long background jobs stay on the backup model before trying the main one again.",
     ),
     # --- subagent/small-fast model (TASK-546): proxy-compatible override -------
     # When the claude-code bridge routes through the Anthropic-compat proxy
@@ -775,11 +677,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_MODELS,
         label="Subagent / background model",
         help=(
-            "Agent bots only: model used for Claude Code's internal subagents "
-            "and background tasks (title generation, tool-use summaries, etc.) "
-            "when running through the proxy. Unset = inherit the bot's main "
-            "model. Must be a provider-qualified model the proxy accepts "
-            "(e.g. openai_chatgpt/gpt-5.4-mini)."
+            "Model an agent uses for its helpers and small background tasks. Empty uses its main model."
         ),
         legacy_keys=("subagent_model",),
         ui_widget="model",
@@ -798,12 +696,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_MODELS,
         label="Default model context window",
         help=(
-            "Fallback context window (tokens) used ONLY when a model has no "
-            "per-model window in the catalog (models.default_context_window / "
-            "model_endpoints.context_window_override). The catalog is the source "
-            "of truth for per-model windows; this global default just catches "
-            "NULLs. Not a per-model or per-bot value — set the window on the "
-            "model in the catalog instead."
+            "Context window used for a model that has none set in the model list."
         ),
     ),
     "agent_compact_threshold": SettingDefinition(
@@ -816,11 +709,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Agent compact threshold",
         help=(
-            "Claude Code auto-compact window (tokens) for agent bots, used when "
-            "the model has no compact threshold in the catalog. Sent as "
-            "CLAUDE_CODE_AUTO_COMPACT_WINDOW; the CLI floors it at 100k, caps it "
-            "at the model's context window, and compacts a little before it "
-            "(~33k early on Claude models, for the output reserve and buffer)."
+            "How large an agent's context, in tokens, gets before Claude Code compacts it, when the model sets no limit."
         ),
     ),
     # Constrained str (no registry enum type yet): agent_bridge.prompt_cache
@@ -834,10 +723,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Prompt cache TTL",
         help=(
-            "Claude Code prompt-cache lifetime on the native Anthropic path: "
-            "'5m' or '1h'. Sent as CLAUDE_CODE_PROMPT_CACHE_TTL. Bot override "
-            "beats the global value; unset (or any other value) leaves the "
-            "CLI default. Read every turn, so a change applies on the next turn."
+            "How long Claude Code keeps the prompt cached: 5m or 1h."
         ),
     ),
     "default_bot": SettingDefinition(
@@ -849,9 +735,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_SYSTEM,
         label="Default bot",
         help=(
-            "Bot slug used when a request names no bot (TASK-2404). The "
-            "LLM_BAWT_DEFAULT_BOT env value wins when set; first-run setup "
-            "records the first bot here when neither is configured."
+            "Bot that answers when a request doesn't name one."
         ),
     ),
     "max_output_tokens": SettingDefinition(
@@ -863,11 +747,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_MODELS,
         label="Max output tokens",
         help=(
-            "Model output CAPABILITY — the max tokens the model may generate per "
-            "reply, sent as the API request's output cap. Catalog per-model "
-            "max_tokens overrides this global default. NOTE (TASK-609): this is "
-            "no longer what the prompt budget subtracts — that is the separate "
-            "'request_output_reserve' policy knob. Retires LLM_BAWT_MAX_OUTPUT_TOKENS."
+            "Longest reply, in tokens, a model may write, when the model list sets no limit."
         ),
         legacy_keys=("max_output_tokens",),
     ),
@@ -882,11 +762,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_MODELS,
         label="Request output reserve",
         help=(
-            "Tokens held back from the context window for the model's reply. "
-            "prompt_budget = context_window - min(reserve, model max-output capability). "
-            "Global-only infrastructure policy (Tier 2 is not bot-aware); distinct "
-            "from max_output_tokens, which is the model's per-request output cap. "
-            "Default 4096 preserves prior behavior (old max_output_tokens double-duty)."
+            "Tokens kept free in the context window for the model's reply."
         ),
     ),
     # TASK-3031: global only; read by /v1/llm/transcript-cleanup.
@@ -899,8 +775,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_VOICE,
         label="Clean up speech before sending",
         help=(
-            "A fast model fixes mishearings, cut-off small words and grammar in "
-            "each spoken message before it is sent. Off sends the raw transcript."
+            "Fix mishearings and grammar in each spoken message before it is sent."
         ),
     ),
     "stt_cleanup_model": SettingDefinition(
@@ -912,8 +787,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_VOICE,
         label="Speech cleanup model",
         help=(
-            "Catalog model for the speech cleanup pass. Empty uses the "
-            "maintenance model. Pick a fast one: the caller waits for it."
+            "Fast model that cleans up spoken messages. Empty uses the background job model."
         ),
     ),
     "question_answer_wait_seconds": SettingDefinition(
@@ -924,7 +798,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,
         label="Question answer live wait (seconds)",
-        help="Seconds to hold a Claude Code AskUserQuestion in the current turn. 0 disables the live wait and uses a continuation turn.",
+        help="How long an agent's question waits for your answer within the same turn. 0 means it continues in a new turn.",
     ),
     "summarization_job": SettingDefinition(
         key="summarization_job",
@@ -936,14 +810,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Summarization job parameters",
         help=(
-            "Tier-1 offline-summarization job settings as ONE global dict: "
-            "session_gap_seconds, min_messages_per_session, protected_recent_turns, "
-            "trigger_tokens, and model (None = inherit maintenance_model). "
-            "Global-only job scheduling policy — NOT bot-aware and NOT model-catalog "
-            "physical limits (those are Tier-2 resolve_context_budget). Absorbs the "
-            "legacy summarization_session_gap_seconds / summarization_min_messages / "
-            "memory_protected_recent_turns / summarization_trigger_tokens / "
-            "summarization_model keys."
+            "When and how background summaries of conversations are made."
         ),
         legacy_keys=(
             "summarization_session_gap_seconds",
@@ -963,7 +830,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_SYSTEM,
         label="Playground trash retention (days)",
-        help="A Playground artifact in Trash is deleted forever this many days after it was trashed.",
+        help="Days a Playground item stays in Trash before it is deleted for good.",
     ),
 }
 
