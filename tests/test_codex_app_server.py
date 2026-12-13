@@ -364,6 +364,36 @@ def test_reasoning_summaries_become_reasoning_deltas_not_tool_cards():
     assert adapter.adapt({"method": "item/completed", "params": {"item": item}}) is None
 
 
+def test_commentary_messages_go_to_the_reasoning_lane_and_answers_stay_text():
+    adapter = AppServerEventAdapter()
+
+    def note(method, **params):
+        return adapter.adapt({"method": method, "params": params})
+
+    narr = {"type": "agentMessage", "id": "c1", "text": "", "phase": "commentary"}
+    assert note("item/started", item=narr) is None
+    first = note("item/agentMessage/delta", itemId="c1", delta="Checking the ")
+    assert (first.type, first.text) == ("reasoning.delta", "Checking the ")
+    assert note("item/agentMessage/delta", itemId="c1", delta="diff.").text == "diff."
+    done = note("item/completed", item={**narr, "text": "Checking the diff. Then tests."})
+    assert done.text == " Then tests."
+
+    # Completed-only commentary (no deltas) still lands in reasoning, as a new part.
+    late = note("item/completed", item={**narr, "id": "c2", "text": "Next step."})
+    assert late.text == "\n\nNext step."
+
+    answer = {"type": "agentMessage", "id": "a1", "text": "", "phase": "final_answer"}
+    assert note("item/started", item=answer).type == "item.started"
+    assert note("item/agentMessage/delta", itemId="a1", delta="Done.").type == "item.updated"
+
+    # Phase revealed only at completion after streaming as text: no duplicate.
+    unknown = {"type": "agentMessage", "id": "u1", "text": ""}
+    note("item/started", item=unknown)
+    note("item/agentMessage/delta", itemId="u1", delta="Hi")
+    kept = note("item/completed", item={**unknown, "text": "Hi", "phase": "commentary"})
+    assert kept.type == "item.completed"
+
+
 def test_turn_completed_carries_the_latest_thread_total():
     adapter = AppServerEventAdapter()
     for total in (5, 13):

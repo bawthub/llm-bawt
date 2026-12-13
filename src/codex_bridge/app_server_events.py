@@ -73,6 +73,14 @@ class AppServerEventAdapter:
         self._agent_text: dict[str, str] = {}
         self._usage: dict | None = None
         self._reasoning_key: tuple[str, Any] | None = None
+        # Commentary agent messages -> text streamed so far.
+        self._commentary: dict[str, str] = {}
+
+    def _reasoning(self, key: tuple[str, Any], text: str) -> SimpleNamespace:
+        """A reasoning delta, with a blank line wherever a new part starts."""
+        separator = "\n\n" if self._reasoning_key is not None and self._reasoning_key != key else ""
+        self._reasoning_key = key
+        return SimpleNamespace(type=REASONING, text=separator + text)
 
     def adapt(self, note: Mapping[str, Any]) -> SimpleNamespace | None:
         """The exec-style event for one notification, or ``None`` to skip it."""
@@ -87,10 +95,7 @@ class AppServerEventAdapter:
                 return None
             item_id = str(params.get("itemId") or "")
             index = params.get("summaryIndex", params.get("contentIndex"))
-            key = (item_id, index)
-            separator = "\n\n" if self._reasoning_key is not None and self._reasoning_key != key else ""
-            self._reasoning_key = key
-            return SimpleNamespace(type=REASONING, text=separator + delta)
+            return self._reasoning((item_id, index), delta)
         if method in ("item/started", "item/completed"):
             item = params.get("item")
             if not isinstance(item, Mapping):
@@ -98,6 +103,23 @@ class AppServerEventAdapter:
             if item.get("type") == "reasoning":
                 # Its text arrives as deltas; it is not a tool card.
                 return None
+            item_id = str(item.get("id") or "")
+            if item.get("type") == "agentMessage" and (
+                item_id in self._commentary
+                # Phase learned only at completion: if its text already
+                # streamed as reply text, it stays there (no duplicate).
+                or (item.get("phase") == "commentary" and item_id not in self._agent_text)
+            ):
+                # TASK-3138: mid-turn narration ("I'm checking...") is the
+                # thinking lane, as it was under the proxy harness, not the reply.
+                streamed = self._commentary.get(item_id, "")
+                if method == "item/started":
+                    self._commentary.setdefault(item_id, "")
+                    return None
+                self._commentary.pop(item_id, None)
+                full = str(item.get("text") or "")
+                rest = full[len(streamed):] if full.startswith(streamed) else ""
+                return self._reasoning((item_id, None), rest) if rest else None
             converted = self._item(item)
             if method == "item/completed" and converted.type == "agent_message":
                 self._agent_text.pop(converted.id, None)
@@ -105,6 +127,10 @@ class AppServerEventAdapter:
             return SimpleNamespace(type=phase, item=converted)
         if method == "item/agentMessage/delta":
             item_id = str(params.get("itemId") or "")
+            if item_id in self._commentary:
+                delta = str(params.get("delta") or "")
+                self._commentary[item_id] += delta
+                return self._reasoning((item_id, None), delta) if delta else None
             text = self._agent_text.get(item_id, "") + str(params.get("delta") or "")
             self._agent_text[item_id] = text
             return SimpleNamespace(
