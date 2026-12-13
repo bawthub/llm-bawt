@@ -188,7 +188,7 @@ def test_auth_settings_changed_unavailable_stream(monkeypatch: pytest.MonkeyPatc
 def test_task_changed_carries_an_optional_blocked_count(monkeypatch: pytest.MonkeyPatch) -> None:
     """TASK-3180: the BLOCKED total rides along so UIs skip a re-count."""
     subscriber = _subscriber()
-    body = {"_type": "task_changed", "task_ids": IDS, "blocked_count": 4}
+    body = {"_type": "task_changed", "task_ids": IDS, "blocked_count": 4, "blocked_count_at": 1797185985289.5}
 
     response = _client(monkeypatch, subscriber).post(TASK_URL, json=body)
 
@@ -196,12 +196,32 @@ def test_task_changed_carries_an_optional_blocked_count(monkeypatch: pytest.Monk
     subscriber.publish_global_config_event.assert_awaited_once_with(body)
 
 
-@pytest.mark.parametrize("count", [-1, "3", 1.5, True])
-def test_a_bad_blocked_count_is_refused(monkeypatch: pytest.MonkeyPatch, count: object) -> None:
+def test_a_whole_millisecond_stamp_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    subscriber = _subscriber()
+    body = {"_type": "task_changed", "task_ids": IDS, "blocked_count": 0, "blocked_count_at": 1797185985289}
+
+    response = _client(monkeypatch, subscriber).post(TASK_URL, json=body)
+
+    assert response.status_code == 202
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"blocked_count": -1, "blocked_count_at": 5.0},
+        {"blocked_count": "3", "blocked_count_at": 5.0},
+        {"blocked_count": 1.5, "blocked_count_at": 5.0},
+        {"blocked_count": True, "blocked_count_at": 5.0},
+        {"blocked_count": 2},
+        {"blocked_count_at": 5.0},
+        {"blocked_count": 2, "blocked_count_at": 0},
+    ],
+)
+def test_a_bad_blocked_count_is_refused(monkeypatch: pytest.MonkeyPatch, extra: dict) -> None:
     subscriber = _subscriber()
 
     response = _client(monkeypatch, subscriber).post(
-        TASK_URL, json={"_type": "task_changed", "task_ids": IDS, "blocked_count": count}
+        TASK_URL, json={"_type": "task_changed", "task_ids": IDS, **extra}
     )
 
     assert response.status_code == 422

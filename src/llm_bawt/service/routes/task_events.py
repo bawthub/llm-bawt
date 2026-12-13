@@ -15,7 +15,7 @@ import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from ..dependencies import get_service
 
@@ -49,6 +49,16 @@ class TaskChangedEvent(BaseModel):
     # TASK-3180: optional BLOCKED total after the write, so open UIs update the
     # Tasks badge in place instead of re-counting.
     blocked_count: int | None = Field(default=None, ge=0)
+    # Its read stamp (database clock, epoch ms): counts can be published out
+    # of order, and UIs drop one older than a count they already applied.
+    # Not strict: a whole-millisecond stamp arrives as a JSON integer.
+    blocked_count_at: float | None = Field(default=None, gt=0, strict=False)
+
+    @model_validator(mode="after")
+    def _count_and_stamp_together(self) -> "TaskChangedEvent":
+        if (self.blocked_count is None) != (self.blocked_count_at is None):
+            raise ValueError("blocked_count and blocked_count_at go together")
+        return self
 
     @field_validator("task_ids")
     @classmethod
@@ -59,6 +69,7 @@ class TaskChangedEvent(BaseModel):
         event: dict = {"_type": "task_changed", "task_ids": self.task_ids}
         if self.blocked_count is not None:
             event["blocked_count"] = self.blocked_count
+            event["blocked_count_at"] = self.blocked_count_at
         return event
 
 
