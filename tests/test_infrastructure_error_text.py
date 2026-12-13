@@ -216,7 +216,7 @@ def test_event_stream_error_frame_hides_driver_text(monkeypatch):
 
         def ui_stream(self, *_args, **_kwargs):
             class Reader:
-                async def claim(self, resume=None):
+                async def claim(self, resume=None, **_kwargs):
                     raise _driver_error()
 
             return Reader()
