@@ -995,6 +995,8 @@ class HistorySummarizer:
         # Custom summarization function (provided by API to avoid HTTP self-call)
         self._summarize_fn = summarize_fn
         self._summarize_batch_fn = summarize_batch_fn
+        # TASK-3189: live threads a compacting chat bot folds at turn end.
+        self.skip_session_ids: set[str] = set()
 
         # Budget-driven summarization settings — TASK-610: the ONE global-only
         # Tier-1 job dict (was three per-bot _setting reads with legacy env
@@ -1196,6 +1198,9 @@ class HistorySummarizer:
             protected_recent_turns=self.protected_recent_turns,
             min_messages_per_session=self.min_messages_per_session,
         )
+        skip = getattr(self, "skip_session_ids", None)
+        if skip:
+            eligible = [s for s in eligible if s.session_id not in skip]
         return prioritize_summarizable_sessions(eligible)
 
     def summarize_session(
@@ -1313,6 +1318,38 @@ class HistorySummarizer:
                             ),
                             {"ids": sorted(uncovered)},
                         )
+
+            # TASK-3189: the scheduled job and turn-end compaction can pick
+            # overlapping rows before either commits. Lock the sources and
+            # refuse the chunk if another run already folded any of them, so
+            # two summaries never cover the same row. (A rebuild replaces
+            # summaries of already-folded rows on purpose.)
+            if session.message_ids and not replace_existing:
+                locked = conn.execute(
+                    text(
+                        f"""
+                        SELECT id, COALESCE(summarized, FALSE) AS folded
+                        FROM {self._backend._messages_table_name}
+                        WHERE id = ANY(:ids) ORDER BY id FOR UPDATE
+                        """
+                    ),
+                    {"ids": session.message_ids},
+                ).fetchall()
+                if any(row.folded for row in locked):
+                    conn.rollback()
+                    logger.info(
+                        "Skipped a summary of %d messages: another run folded some first",
+                        session.message_count,
+                    )
+                    return {
+                        "success": True,
+                        "summary_id": None,
+                        "summary_text": None,
+                        "method": "already-folded",
+                        "message_count": session.message_count,
+                        "created": False,
+                        "replaced_existing": 0,
+                    }
 
             # Mark source messages as summarized, but keep them in place.
             if session.message_ids:

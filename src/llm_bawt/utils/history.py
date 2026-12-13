@@ -707,11 +707,13 @@ class HistoryManager:
         raw_cap = physical_headroom if history_tokens <= 0 else min(history_tokens, physical_headroom)
         # (TASK-3189) Turn-end compaction is on for this chat bot: raw grows
         # unchanged up to the compact threshold (the turn-end compaction keeps
-        # it there), instead of sliding at history_tokens every turn.
+        # it there), instead of sliding at history_tokens every turn. The
+        # threshold replaces history_tokens: that window applies only when
+        # compaction is off. The newest-turn floor below still applies.
         compaction = getattr(self, "compaction", None)
         expand_cap = raw_cap
         if compaction is not None:
-            raw_cap = min(max(history_tokens, compaction.threshold), physical_headroom)
+            raw_cap = min(compaction.threshold, physical_headroom)
             # Re-expanding summaries only up to the compaction target keeps a
             # fresh compaction from being undone on the next turn.
             expand_cap = min(compaction.target, raw_cap)

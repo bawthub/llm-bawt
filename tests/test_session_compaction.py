@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 from llm_bawt.memory.session_compaction import (
     CompactionWindow,
+    bot_compacts,
     compaction_window,
-    job_thread_budget,
+    job_skipped_threads,
     raw_conversation_tokens,
     select_compaction_ids,
 )
@@ -145,8 +146,22 @@ def test_turn_end_queues_one_compaction_per_user():
     assert len(service.submitted) == 1
     task = service.submitted[0]
     assert task.task_type is TaskType.HISTORY_COMPACTION
-    assert task.payload["message_ids"][0] == "u0"
-    assert "u7" not in task.payload["message_ids"]
+    assert task.payload == {"session_id": None, "threshold": 10, "target": 5}
+
+
+def test_turn_end_names_the_turns_explicit_thread():
+    service = _Service()
+    llm = _turn(CompactionWindow(threshold=10, target=5))
+    llm._session_id_override = "thread-9"
+    service._maybe_compact_history(llm, bot_id="sample", user_id="person")
+    assert service.submitted[0].payload["session_id"] == "thread-9"
+
+
+def test_turn_end_skips_a_pool_under_the_threshold():
+    service = _Service()
+    service._maybe_compact_history(_turn(CompactionWindow(10**9, 10)), bot_id="sample",
+                                   user_id="person")
+    assert service.submitted == []
 
 
 def test_turn_end_does_nothing_without_a_window():
@@ -155,16 +170,43 @@ def test_turn_end_does_nothing_without_a_window():
     assert service.submitted == []
 
 
-def test_job_waits_for_threshold_only_for_compacting_chat_bots(monkeypatch):
+def test_raw_cap_is_the_threshold_even_when_history_tokens_is_larger():
+    pool = _turns(20)
+    raw_tokens = raw_conversation_tokens(pool)
+    hm = _history({"history_tokens": raw_tokens * 10})
+    hm.messages = list(pool)
+    hm.compaction = CompactionWindow(threshold=raw_tokens // 2, target=raw_tokens // 4)
+
+    raw = [m for m in hm.get_context_messages(max_tokens=100_000)
+           if m.role in ("user", "assistant")]
+
+    assert sum(estimate_message_tokens(m.content) for m in raw) <= raw_tokens // 2
+    assert raw[-1].content == pool[-1].content
+
+
+def test_newest_turn_survives_a_tiny_threshold():
+    pool = _turns(3, words=400)
+    hm = _history({})
+    hm.messages = list(pool)
+    hm.compaction = CompactionWindow(threshold=5, target=2)
+    raw = [m.content for m in hm.get_context_messages(max_tokens=100_000)
+           if m.role in ("user", "assistant")]
+    assert pool[-1].content in raw
+
+
+def test_only_compacting_chat_bots_leave_live_threads_to_turn_end(monkeypatch):
     import llm_bawt.memory.session_compaction as sc
 
     config = SimpleNamespace(resolve_context_budget=lambda ref: (0, 0, 100_000))
     monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: True)
+    monkeypatch.setattr(sc, "live_thread_ids", lambda engine, bot: {"live"})
+    summarizer = SimpleNamespace(_backend=SimpleNamespace(engine=None), bot_id="sample")
     chat = SimpleNamespace(bot_type="chat", endpoint_id=None, default_model="m")
     agent = SimpleNamespace(bot_type="agent", endpoint_id=None, default_model="m")
 
-    assert job_thread_budget(config, chat, _settings(), 12_000) == 70_000
-    assert job_thread_budget(config, agent, _settings(), 12_000) == 12_000
-    assert job_thread_budget(config, chat, _settings(threshold=0), 12_000) == 12_000
+    assert bot_compacts(config, chat, _settings())
+    assert job_skipped_threads(config, chat, _settings(), summarizer) == {"live"}
+    assert job_skipped_threads(config, agent, _settings(), summarizer) == set()
+    assert job_skipped_threads(config, chat, _settings(threshold=0), summarizer) == set()
     monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: False)
-    assert job_thread_budget(config, chat, _settings(), 12_000) == 12_000
+    assert job_skipped_threads(config, chat, _settings(), summarizer) == set()
