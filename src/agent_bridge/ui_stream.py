@@ -87,6 +87,7 @@ def unified_stream_keys(
     *,
     include_global: bool = False,
     include_system: bool = False,
+    include_user_rows: bool = False,
 ) -> dict[str, str]:
     """Map window streams; durable system events use a separate namespace."""
     keys = {f"{UNIFIED_EVENTS_PREFIX}{bid}:{user_id}": bid for bid in bot_ids}
@@ -94,6 +95,9 @@ def unified_stream_keys(
         keys[GLOBAL_CONFIG_STREAM] = "system"
     if include_system and user_id:
         keys[f"{SYSTEM_EVENTS_PREFIX}{user_id}"] = "system_event"
+    # TASK-3183: row events carry entry text, so only a window whose user the
+    # caller proved (BawtHub's proxy sets ``rows`` only for a bound user) reads them.
+    if include_user_rows and user_id:
         keys[f"{USER_ROWS_PREFIX}{user_id}"] = "user_rows"
     return keys
 

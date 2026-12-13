@@ -551,6 +551,7 @@ class RedisSubscriber(CommandPublisherMixin):
         *,
         include_global: bool = False,
         include_system: bool = False,
+        include_user_rows: bool = False,
     ) -> UiStreamReader:
         """Cursor reader for one SSE connection of a UI window (TASK-1582).
 
@@ -559,7 +560,8 @@ class RedisSubscriber(CommandPublisherMixin):
         """
         bot_ids = [bot_id] if isinstance(bot_id, str) else list(bot_id)
         keys = unified_stream_keys(bot_ids, user_id, include_global=include_global,
-                                   include_system=include_system)
+                                   include_system=include_system,
+                                   include_user_rows=include_user_rows)
         return UiStreamReader(self._redis, consumer_id, keys)
 
     async def publish_user_event(

@@ -46,7 +46,14 @@ def test_notification_rows_go_only_to_the_owning_users_stream(monkeypatch):
     subscriber.publish_global_config_event.assert_not_awaited()
     user_id, event = subscriber.publish_user_rows_event.await_args.args
     assert user_id == "user-a"
-    assert event == {**NOTIFICATION, "read": None}
+    assert event == {**NOTIFICATION, "read": None, "reload": False}
+
+
+def test_a_row_too_long_to_carry_is_sent_as_a_reload(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="3-2"))
+    body = {**NOTIFICATION, "items": [], "reload": True}
+    assert _client(monkeypatch, subscriber).post("/v1/events/notification-changed", json=body).status_code == 202
+    assert subscriber.publish_user_rows_event.await_args.args[1]["reload"] is True
 
 
 def test_a_mark_read_carries_its_scope(monkeypatch):
@@ -81,9 +88,11 @@ def test_stream_down_is_a_503(monkeypatch):
 
 
 def test_the_user_row_stream_is_read_by_that_users_windows_only():
-    mine = unified_stream_keys(["bot-a"], "user-a", include_global=True, include_system=True)
-    theirs = unified_stream_keys(["bot-a"], "guest", include_global=True, include_system=True)
-    config_only = unified_stream_keys([], "", include_global=True, include_system=True)
+    mine = unified_stream_keys(["bot-a"], "user-a", include_global=True, include_system=True, include_user_rows=True)
+    theirs = unified_stream_keys(["bot-a"], "guest", include_global=True, include_system=True, include_user_rows=True)
+    config_only = unified_stream_keys([], "", include_global=True, include_system=True, include_user_rows=True)
+    unbound = unified_stream_keys(["bot-a"], "user-a", include_global=True, include_system=True)
+    assert not any(key.startswith(USER_ROWS_PREFIX) for key in unbound)
     assert f"{USER_ROWS_PREFIX}user-a" in mine
     assert f"{USER_ROWS_PREFIX}user-a" not in theirs
     assert not any(key.startswith(USER_ROWS_PREFIX) for key in config_only)

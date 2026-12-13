@@ -24,6 +24,7 @@ class _FakeSubscriber:
     groups_scope = None
     subscription_scope = None
     include_system = False
+    include_user_rows = False
 
     def __init__(self, _url: str) -> None:
         self.closed = False
@@ -36,6 +37,7 @@ class _FakeSubscriber:
         cls.groups_scope = args[:2]
         cls.groups_include_global = kwargs.get("include_global", False)
         cls.include_system = kwargs.get("include_system", False)
+        cls.include_user_rows = kwargs.get("include_user_rows", False)
         bot_ids = args[0]
 
         class _Reader:
@@ -155,3 +157,21 @@ def test_user_without_bots_still_gets_system_events(monkeypatch):
     assert '"mode": "unified"' in response.text
     assert _FakeSubscriber.groups_scope == ([], "operator")
     assert _FakeSubscriber.include_system is True
+
+
+def test_user_rows_are_read_only_when_the_proxy_bound_the_user(monkeypatch):
+    """TASK-3183: row events carry entry text; an unbound window naming a user
+    gets that user's ws scope but never their rows (BawtHub sets rows=true only
+    for a bound user)."""
+    monkeypatch.setattr(event_stream, "RedisSubscriber", _FakeSubscriber)
+    monkeypatch.setattr(event_stream, "get_service", lambda: SimpleNamespace(
+        _redis_subscriber=SimpleNamespace(_redis_url="redis://unused"),
+    ))
+    app = FastAPI()
+    app.include_router(event_stream.router)
+    client = TestClient(app)
+
+    assert client.get("/v1/ws?user_id=operator&consumer_id=w1").status_code == 200
+    assert _FakeSubscriber.include_user_rows is False
+    assert client.get("/v1/ws?user_id=operator&consumer_id=w2&rows=true").status_code == 200
+    assert _FakeSubscriber.include_user_rows is True

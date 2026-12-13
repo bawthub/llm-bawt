@@ -39,6 +39,7 @@ async def event_stream(
     config_only: bool = Query(False, description="Subscribe only to global configuration changes"),
     resume: str = Query(None, description="JSON {stream: last received id} from the client (TASK-2029)"),
     since: int = Query(None, description="Page load time (ms epoch) on a page's first connect (TASK-3181)"),
+    rows: bool = Query(False, description="Also read user_id's row events; BawtHub sets this only for a bound user (TASK-3183)"),
 ):
     """Expose agent events as SSE via the Redis subscriber.
 
@@ -77,6 +78,7 @@ async def event_stream(
         _unified_event_stream(
             redis_url, bot_id, user_id, consumer_id, _parse_resume(resume),
             _accept_since(since) if user_id else None,
+            include_user_rows=rows and bool(user_id),
         ),
         media_type="text/event-stream",
         headers={
@@ -122,6 +124,8 @@ async def _unified_event_stream(
     redis_url: str, bot_ids: list[str], user_id: str, consumer_id: str,
     resume: dict[str, str] | None = None,
     since_ms: int | None = None,
+    *,
+    include_user_rows: bool = False,
 ):
     """Resumable event stream for one UI window, over one or more bots.
 
@@ -155,7 +159,7 @@ async def _unified_event_stream(
         # an error frame and the subscriber closed; the client reconnects and
         # the next claim retries the migration.
         reader = sub.ui_stream(bot_ids, user_id, consumer_id, include_global=True,
-                               include_system=bool(user_id))
+                               include_system=bool(user_id), include_user_rows=include_user_rows)
         # ``since_ms`` replays everything published after the page loaded, so
         # the page's first fetches plus this stream miss nothing (TASK-3181).
         # Hello's ``since_applied`` only says the replay was set up; a later

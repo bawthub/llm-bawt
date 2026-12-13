@@ -222,6 +222,9 @@ class NotificationChangedEvent(BaseModel):
     read: NotificationReadScope | None = None
     # {botId: {INFO|WARNING|CRITICAL: count}}: the full unread aggregate.
     unread_by_bot: dict[str, dict[str, int]]
+    # A changed row this event can't carry (BawtHub stores longer text than the
+    # caps above): windows reload the bell instead of losing it.
+    reload: bool = False
 
     def to_event(self) -> dict:
         event = self.model_dump(mode="json", by_alias=True)
