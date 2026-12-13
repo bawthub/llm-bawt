@@ -201,14 +201,27 @@ class QuiesceEscalator:
 
 ABORT_AFTER_SECONDS = 180
 ABORT_SOURCE = "quiesce_abort"
+# TASK-3176: a member that acked "stopping" (or whose escalation the bridge
+# refused) has said its turn should end; a subagent or background task can
+# still hold the turn open for minutes. Past this grace it gets the same Stop,
+# which tears down the CLI and its recorded descendants. "finished" is left
+# alone: that turn ends on its own.
+STOPPING_ABORT_AFTER_SECONDS = 20
 
 _ABORT_DUE_SQL = (
     "m.control_state NOT IN ('self', 'not_needed', 'cancelled')"
     " AND m.disposition <> 'revoked_unstarted'"
-    " AND m.ack_status IS NULL"
+    " AND ("
+    "   (m.ack_status IS NULL"
+    "    AND m.created_at <= clock_timestamp() - (:grace * interval '1 second'))"
+    "   OR (m.ack_status = 'stopping'"
+    "    AND m.acked_at <= clock_timestamp() - (:stop_grace * interval '1 second'))"
+    "   OR (m.ack_status IS NULL AND EXISTS (SELECT 1 FROM gate_escalations r"
+    "     WHERE r.gate_id = m.gate_id AND r.kind = 'quiesce_escalate'"
+    "       AND r.subject = CAST(m.id AS TEXT) AND r.outcome LIKE 'refused%'"
+    "       AND r.created_at <= clock_timestamp() - (:stop_grace * interval '1 second'))))"
     " AND (j.caller_turn_id IS NULL OR m.turn_id <> j.caller_turn_id)"
     " AND t.id IS NOT NULL AND t.ended_at IS NULL"
-    " AND m.created_at <= clock_timestamp() - (:grace * interval '1 second')"
     " AND NOT EXISTS (SELECT 1 FROM gate_escalations e WHERE e.gate_id = m.gate_id"
     "   AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT))"
 )
@@ -227,16 +240,21 @@ class QuiesceHoldoutAborter:
 
     BATCH = 16
 
-    def __init__(self, store, *, grace_seconds: int = ABORT_AFTER_SECONDS):
+    def __init__(self, store, *, grace_seconds: int = ABORT_AFTER_SECONDS,
+                 stopping_grace_seconds: int = STOPPING_ABORT_AFTER_SECONDS):
         self.store = store
         self.engine = store.engine
         self.grace_seconds = grace_seconds
+        self.stopping_grace_seconds = stopping_grace_seconds
+
+    def _graces(self) -> dict[str, float]:
+        return {"grace": float(self.grace_seconds), "stop_grace": float(self.stopping_grace_seconds)}
 
     def due(self) -> list[tuple[int, str]]:
         with self.engine.connect() as conn:
             rows = conn.execute(sa_text(
                 LIVE_MEMBER_SQL.format(where=_ABORT_DUE_SQL) + " ORDER BY m.id LIMIT :limit"
-            ), {"grace": float(self.grace_seconds), "limit": self.BATCH}).mappings().all()
+            ), {**self._graces(), "limit": self.BATCH}).mappings().all()
         return [(int(row["id"]), row["bot_id"]) for row in rows]
 
     def claim(self, member_id: int, bot_id: str) -> AbortAsk | None:
@@ -246,7 +264,7 @@ class QuiesceHoldoutAborter:
             row = conn.execute(sa_text(
                 LIVE_MEMBER_SQL.format(where=f"m.id = :id AND m.bot_id = :bot AND {_ABORT_DUE_SQL}")
                 + " FOR UPDATE OF m SKIP LOCKED"
-            ), {"id": member_id, "bot": bot_id, "grace": float(self.grace_seconds)}).mappings().first()
+            ), {"id": member_id, "bot": bot_id, **self._graces()}).mappings().first()
             if row is None or not record_gate_escalation(
                 conn, gate_id=int(row["gate_id"]), bot_id=row["bot_id"], kind=KIND_QUIESCE_ABORT,
                 subject=str(row["id"]), actor="system:quiesce", turn_id=row["turn_id"],
@@ -304,7 +322,7 @@ def build_escalator(store) -> QuiesceEscalator | None:
 
 
 __all__ = [
-    "ABORT_AFTER_SECONDS", "ABORT_SOURCE", "AbortAsk", "ESCALATED", "ESCALATE_AFTER_SECONDS",
+    "ABORT_AFTER_SECONDS", "ABORT_SOURCE", "STOPPING_ABORT_AFTER_SECONDS", "AbortAsk", "ESCALATED", "ESCALATE_AFTER_SECONDS",
     "EscalationAsk", "EscalationPass", "QuiesceEscalator", "QuiesceHoldoutAborter",
     "REFUSED", "UNCERTAIN", "build_aborter", "build_escalator",
 ]
