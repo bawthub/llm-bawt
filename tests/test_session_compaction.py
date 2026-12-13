@@ -157,6 +157,15 @@ def test_turn_end_names_the_turns_explicit_thread():
     assert service.submitted[0].payload["session_id"] == "thread-9"
 
 
+def test_turn_end_pins_the_thread_the_turn_wrote_to():
+    # A /new between queueing and running must not retarget the task.
+    service = _Service()
+    llm = _turn(CompactionWindow(threshold=10, target=5))
+    llm.history_manager._db_backend = SimpleNamespace(_session_id_cache="written-thread")
+    service._maybe_compact_history(llm, bot_id="sample", user_id="person")
+    assert service.submitted[0].payload["session_id"] == "written-thread"
+
+
 def test_turn_end_skips_a_pool_under_the_threshold():
     service = _Service()
     service._maybe_compact_history(_turn(CompactionWindow(10**9, 10)), bot_id="sample",
