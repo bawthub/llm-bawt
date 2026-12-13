@@ -362,6 +362,11 @@ class BotProfileStore:
             previous_searchable = row.include_in_global_search if row is not None else None
             # Under the lock, before any write: a stale read refuses here (TASK-1521).
             profile_changes.check_preconditions(row, payload)
+            # TASK-3185: an edit may not newly break "no model only for an
+            # external+inactive bot"; checked again after the writes below.
+            from .bot_tags.catalog import modelless_without_identity
+            model_rule_held = row is not None and not modelless_without_identity(
+                session.connection(), slug)
             before = profile_changes.snapshot(session.connection(), row)
             payload_agent_backend = payload.get("agent_backend") if "agent_backend" in payload else None
             if isinstance(payload_agent_backend, str):
@@ -492,6 +497,14 @@ class BotProfileStore:
 
             session.add(row)
             session.flush()
+            if (model_rule_held
+                    and modelless_without_identity(session.connection(), slug)):
+                # Under lock_bot, after this save's tag write (TASK-3185): an edit
+                # can't clear a model or drop the tags that let a bot have none
+                # unless it stays external+inactive. The route gate covers
+                # creates; "bot <slug>:" lifts to a 400.
+                raise ValueError(f"bot {slug}: a model is required unless the bot is "
+                                 "tagged external and inactive")
             if previous is None:
                 from .memory.ownership_migration import mark_new_bot
                 mark_new_bot(session.connection(), slug)

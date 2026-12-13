@@ -363,6 +363,9 @@ class BotTagStore:
         grants.refuse_grant_tag(bot, tag)  # revoked only through the grant route (TASK-1609)
         with self.engine.begin() as conn:
             catalog.lock_bot(conn, bot)
+            # TASK-3185: removing external/inactive may not leave a bot with no model.
+            guards_model = (tag in (BehaviorTag.EXTERNAL, BehaviorTag.INACTIVE)
+                            and not catalog.modelless_without_identity(conn, bot))
             removed = conn.execute(text("""
                 DELETE FROM bot_profile_tags WHERE bot_slug = :bot AND tag_slug = :tag
                 RETURNING tag_slug
@@ -373,6 +376,9 @@ class BotTagStore:
             has_profile = bool(conn.execute(text(
                 "SELECT EXISTS (SELECT 1 FROM bot_profiles WHERE slug = :bot)"
             ), {"bot": bot}).scalar_one())
+            if guards_model and catalog.modelless_without_identity(conn, bot):
+                raise TagConflict(f"bot {bot!r} has no model; assign one before removing "
+                                  f"the {tag!r} tag")
             if has_profile and tag == BehaviorTag.PRIVATE:
                 conn.execute(text("""
                     UPDATE bot_profiles SET include_in_global_search = TRUE, updated_at = now()

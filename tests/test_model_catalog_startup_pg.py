@@ -184,3 +184,64 @@ def test_a_modelless_outside_agent_saves_and_needs_no_startup_repair(engine):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM bot_profiles WHERE slug='fixture-outside'"))
+
+
+def test_repair_accepts_a_key_reached_messages_candidate_for_a_legacy_chat_bot(engine):
+    """TASK-3185 review: repair passes the candidate's auth to the compatibility check."""
+    with engine.begin() as conn:
+        model = conn.execute(text("""
+            INSERT INTO models (key, vendor, display_name, default_context_window)
+            VALUES ('fixture-repair-model', 'anthropic', 'Fixture', 1000) RETURNING id
+        """)).scalar_one()
+        endpoint = conn.execute(text("""
+            INSERT INTO model_endpoints (model_id, access_path_id)
+            SELECT :model, id FROM access_paths WHERE key = 'anthropic-api' RETURNING id
+        """), {"model": model}).scalar_one()
+        conn.execute(text("ALTER TABLE bot_profiles DISABLE TRIGGER bot_profiles_model_endpoint_check"))
+        conn.execute(text("""
+            INSERT INTO bot_profiles (slug, name, description, system_prompt, harness,
+                endpoint_id, default_model, requires_memory, voice_optimized, uses_tools,
+                uses_search, uses_home_assistant, created_at, updated_at)
+            VALUES ('fixture-legacy-chat', 'Fixture', '', '', 'chat', NULL, 'fixture-repair-model',
+                true, false, false, false, false, now(), now())
+        """))
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE bot_profiles ENABLE TRIGGER bot_profiles_model_endpoint_check"))
+    try:
+        result = catalog.prepare_model_catalog_on_startup(engine)
+        assert "fixture-legacy-chat" in result["repaired_bots"]
+        with engine.connect() as conn:
+            row = conn.execute(text(
+                "SELECT harness, endpoint_id FROM bot_profiles WHERE slug='fixture-legacy-chat'"
+            )).one()
+        assert tuple(row) == ("chat", endpoint)
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM bot_profiles WHERE slug='fixture-legacy-chat'"))
+            conn.execute(text("DELETE FROM model_endpoints WHERE model_id=:m"), {"m": model})
+            conn.execute(text("DELETE FROM models WHERE id=:m"), {"m": model})
+
+
+def test_a_modelless_bot_keeps_its_outside_agent_tags(engine, private_app_pg):
+    """TASK-3185 review: neither a tag removal nor a profile save can leave a
+    bot without a model unless it stays tagged external and inactive."""
+    from llm_bawt.bot_tags.errors import TagConflict
+    from llm_bawt.bot_tags.store import BotTagStore
+
+    store = BotProfileStore(private_app_pg)
+    store.upsert({"slug": "fixture-outside-tags", "name": "Fixture", "harness": "claude-code",
+                  "endpoint_id": None, "tags": ["external", "inactive"]})
+    try:
+        with pytest.raises(TagConflict, match="has no model"):
+            BotTagStore(engine).unassign("inactive", "fixture-outside-tags")
+        with pytest.raises(ValueError, match="a model is required"):
+            store.upsert({"slug": "fixture-outside-tags", "tags": ["external"]})
+        with engine.connect() as conn:
+            tags = sorted(conn.execute(text(
+                "SELECT tag_slug FROM bot_profile_tags WHERE bot_slug='fixture-outside-tags'"
+            )).scalars())
+        assert tags == ["external", "inactive"]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM bot_profile_tags WHERE bot_slug LIKE 'fixture-%'"))
+            conn.execute(text("DELETE FROM bot_profiles WHERE slug LIKE 'fixture-%'"))

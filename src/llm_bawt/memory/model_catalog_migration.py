@@ -421,7 +421,8 @@ def _repair_bot_assignments(conn) -> list[str]:
             endpoint["vendor"],
             endpoint["protocol"],
         )
-        if not _compatible(repaired_harness, endpoint["vendor"], endpoint["protocol"]):
+        if not _compatible(repaired_harness, endpoint["vendor"], endpoint["protocol"],
+                           endpoint.get("auth")):
             raise RuntimeError(
                 f"bot {slug}: no endpoint compatible with backend={backend or 'chat'}"
             )

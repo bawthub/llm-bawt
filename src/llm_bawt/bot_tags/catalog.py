@@ -298,6 +298,23 @@ def lock_bot(conn, bot_slug: str) -> None:
                  {"bot": bot_slug})
 
 
+def modelless_without_identity(conn, bot_slug: str) -> bool:
+    """True when the bot's profile has no model but isn't an outside-agent identity.
+
+    Only a bot tagged both external and inactive may have no model (TASK-3185).
+    Callers hold :func:`lock_bot` and check after their own writes, so a tag
+    removal and a profile save can't each pass against the other's old state.
+    """
+    return bool(conn.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM bot_profiles p
+             WHERE p.slug = :bot AND p.endpoint_id IS NULL
+               AND (SELECT count(DISTINCT t.tag_slug) FROM bot_profile_tags t
+                     WHERE t.bot_slug = p.slug AND t.tag_slug IN (:external, :inactive)) < 2)
+    """), {"bot": bot_slug, "external": str(BehaviorTag.EXTERNAL),
+           "inactive": str(BehaviorTag.INACTIVE)}).scalar_one())
+
+
 def validate_assignment_set(conn, tags: object) -> frozenset[str]:
     """Exact catalog slugs, deduplicated; anything else raises TagValidationError.
 
