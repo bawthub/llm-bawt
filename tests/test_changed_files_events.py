@@ -83,7 +83,7 @@ def test_unchanged_aggregates_are_not_republished_but_a_commit_is():
 def test_watched_conversations_include_ones_a_client_read_with_pending_files():
     async def scenario():
         publisher, subscriber = _publisher({"s9": _summary(0)})
-        publisher.remember(("bot-b", "user-a", "s9"), _summary(3))  # a window read 3 pending
+        publisher.watch(("bot-b", "user-a", "s9"), _summary(3))  # a window read 3 pending
         publisher.schedule(None, sweep=True)  # some other bot merged the worktree
         await _run(publisher)
         event = subscriber.publish_user_rows_event.await_args.args[1]
@@ -96,7 +96,7 @@ def test_forced_write_publishes_even_when_a_reader_already_saw_it():
     async def scenario():
         publisher, subscriber = _publisher({"s1": _summary(1)})
         key = ("bot-a", "user-a", "s1")
-        publisher.remember(key, {**_summary(1), "bot_id": "bot-a", "user_id": "user-a"})
+        publisher._broadcasted(key, _summary(1))
         publisher.schedule(key, force=True)
         await _run(publisher)
         subscriber.publish_user_rows_event.assert_awaited_once()
@@ -116,6 +116,48 @@ def test_internal_users_and_oversized_bodies():
     event = events.build_event(bot_id="b", user_id="u", session_id="s", active=False, at=1,
                                summary=big, other_summary=_summary(0))
     assert event["reload"] is True and "summary" not in event
+
+
+def test_codex_b4_large_history_is_cut_not_turned_into_a_reload():
+    history = [{"path": f"f{i}.py", "pad": "x" * 1000} for i in range(2000)]
+    summary = {**_summary(1), "history_files": history}
+    event = events.build_event(bot_id="b", user_id="u", session_id="s", active=True, at=1,
+                               summary=summary, other_summary={**_summary(0), "history_files": history})
+    assert "reload" not in event
+    assert event["summary"]["total_files"] == 1 and event["summary"]["history_truncated"] is True
+    kept = event["summary"]["history_files"]
+    assert kept and kept[-1]["path"] == "f1999.py", "keeps the newest history"
+
+
+def test_codex_b1_one_tabs_read_does_not_suppress_the_broadcast():
+    async def scenario():
+        publisher, subscriber = _publisher({"s1": _summary(2)})
+        key = ("bot-a", "user-a", "s1")
+        publisher.schedule(key)
+        await _run(publisher)  # both tabs got 2 pending
+        publisher.service._turn_log_store.summaries["s1"] = _summary(0)
+        events_read = publisher.service._turn_log_store.summaries["s1"]
+        publisher.watch(key, events_read)  # tab A reloads and already sees the commit
+        publisher.schedule(None, sweep=True)
+        await _run(publisher)
+        assert subscriber.publish_user_rows_event.await_count == 2, "tab B still needs the cleared rows"
+
+    asyncio.run(scenario())
+
+
+def test_codex_b2_sweeps_rotate_so_no_watched_chat_is_skipped_forever():
+    async def scenario():
+        summaries = {f"s{i}": _summary(1) for i in range(25)}
+        publisher, subscriber = _publisher(summaries)
+        for i in range(25):
+            publisher.watch(("bot-a", "user-a", f"s{i}"), _summary(1))
+        for _ in range(2):
+            publisher.schedule(None, sweep=True)
+            await _run(publisher)
+        sessions = {call.args[1]["session_id"] for call in subscriber.publish_user_rows_event.await_args_list}
+        assert sessions == set(summaries)
+
+    asyncio.run(scenario())
 
 
 def test_after_turn_without_a_service_is_a_no_op(monkeypatch):

@@ -36,7 +36,9 @@ EVENT_TYPE = "changed_files_changed"
 #: Larger bodies go out as ``reload: true``; the client re-reads that conversation.
 MAX_EVENT_BYTES = 512 * 1024
 #: Bounds the per-turn sweep (each conversation costs one commit-evidence read).
+#: Candidates rotate, so every watched conversation is checked within a few sweeps.
 MAX_SWEEP_CONVERSATIONS = 20
+MAX_ACTIVE_CANDIDATES = 100
 RECENT_ACTIVITY_DAYS = 14
 MAX_WATCHED = 200
 
@@ -59,7 +61,14 @@ def build_event(
     *, bot_id: str, user_id: str, session_id: str, active: bool, at: int,
     summary: dict[str, Any], other_summary: dict[str, Any],
 ) -> dict[str, Any]:
-    """The event body; ``reload`` replaces the rows when they're too large."""
+    """The event body.
+
+    The actionable files always travel. When the browsable ``history_files``
+    make it too large, history is cut to its newest entries and marked
+    ``history_truncated``; the client keeps the older history it already holds.
+    Only when the actionable files alone exceed the cap does it fall back to
+    ``reload`` (hundreds of pending files).
+    """
     for scope in (summary, other_summary):
         scope.update(bot_id=bot_id, user_id=user_id)
     event = {
@@ -68,10 +77,24 @@ def build_event(
         "anchor_turn_id": summary.get("turn_id") or None,
         "summary": summary, "other_summary": other_summary,
     }
-    if len(json.dumps(event, default=str)) > MAX_EVENT_BYTES:
-        return {key: value for key, value in event.items()
-                if key not in {"summary", "other_summary"}} | {"reload": True}
-    return event
+
+    def size() -> int:
+        return len(json.dumps(event, default=str))
+
+    if size() <= MAX_EVENT_BYTES:
+        return event
+    history = {name: list(scope.get("history_files") or [])
+               for name, scope in (("summary", summary), ("other_summary", other_summary))}
+    keep = max(len(h) for h in history.values())
+    while keep > 0:
+        keep //= 2
+        for name, files in history.items():
+            event[name] = {**event[name], "history_files": files[-keep:] if keep else [],
+                           "history_truncated": True}
+        if size() <= MAX_EVENT_BYTES:
+            return event
+    return {key: value for key, value in event.items()
+            if key not in {"summary", "other_summary"}} | {"reload": True}
 
 
 class ChangedFilesPublisher:
@@ -79,8 +102,14 @@ class ChangedFilesPublisher:
 
     def __init__(self, service: Any):
         self.service = service
-        # Last published (or read) fingerprint and whether it had pending files.
-        self._seen: OrderedDict[Key, tuple[str, bool]] = OrderedDict()
+        # Last *broadcast* fingerprint per conversation. Reads never write it:
+        # one tab's read must not suppress the event another tab still needs.
+        self._broadcast: dict[Key, str] = {}
+        # Conversations some window may show with pending files. A read or a
+        # broadcast with pending files adds one; only a broadcast with none
+        # (which every window receives) removes it.
+        self._watched: OrderedDict[Key, None] = OrderedDict()
+        self._cursor = 0
         self._priority: set[Key] = set()
         # Explicit writes publish even when a reader already saw the rows:
         # the writer's own tab re-reads, but its other tabs need the event.
@@ -90,16 +119,25 @@ class ChangedFilesPublisher:
 
     # -- bookkeeping ---------------------------------------------------------
 
-    def remember(self, key: Key, summary: dict[str, Any]) -> None:
-        """Record what a client now holds (after a read or a publication)."""
-        self._seen[key] = (fingerprint(summary), bool(summary.get("total_files")))
-        self._seen.move_to_end(key)
-        while len(self._seen) > MAX_WATCHED:
-            self._seen.popitem(last=False)
+    def watch(self, key: Key, summary: dict[str, Any]) -> None:
+        """A window read this conversation: check it on later sweeps."""
+        if summary.get("total_files"):
+            self._watched[key] = None
+            self._watched.move_to_end(key)
+            while len(self._watched) > MAX_WATCHED:
+                self._watched.popitem(last=False)
+
+    def _broadcasted(self, key: Key, summary: dict[str, Any]) -> None:
+        self._broadcast[key] = fingerprint(summary)
+        if summary.get("total_files"):
+            self.watch(key, summary)
+        else:
+            self._watched.pop(key, None)
+        while len(self._broadcast) > MAX_WATCHED * 2:
+            self._broadcast.pop(next(iter(self._broadcast)))
 
     def _changed(self, key: Key, summary: dict[str, Any]) -> bool:
-        previous = self._seen.get(key)
-        return previous is None or previous[0] != fingerprint(summary)
+        return self._broadcast.get(key) != fingerprint(summary)
 
     # -- scheduling ----------------------------------------------------------
 
@@ -136,7 +174,8 @@ class ChangedFilesPublisher:
                         await self._publish(key, force=False)
 
     def _watched_candidates(self) -> list[Key]:
-        keys: list[Key] = [key for key, (_, pending) in reversed(self._seen.items()) if pending]
+        """The next rotating window of watched and active conversations."""
+        keys: list[Key] = list(self._watched)
         engine = getattr(getattr(self.service, "_turn_log_store", None), "engine", None)
         if engine is not None:
             from sqlalchemy import text as sa_text
@@ -154,9 +193,16 @@ class ChangedFilesPublisher:
                     "  AND changed.bot_id IS NOT NULL AND changed.user_id IS NOT NULL "
                     "GROUP BY changed.bot_id, changed.user_id, message.session_id "
                     "ORDER BY latest DESC LIMIT :limit"
-                ), {"days": RECENT_ACTIVITY_DAYS, "limit": MAX_SWEEP_CONVERSATIONS}).all()
+                ), {"days": RECENT_ACTIVITY_DAYS, "limit": MAX_ACTIVE_CANDIDATES}).all()
             keys.extend((row[0], row[1], row[2]) for row in rows)
-        return list(dict.fromkeys(keys))[:MAX_SWEEP_CONVERSATIONS]
+        return self._rotate(list(dict.fromkeys(keys)))
+
+    def _rotate(self, keys: list[Key]) -> list[Key]:
+        if len(keys) <= MAX_SWEEP_CONVERSATIONS:
+            return keys
+        start = self._cursor % len(keys)
+        self._cursor = start + MAX_SWEEP_CONVERSATIONS
+        return (keys[start:] + keys[:start])[:MAX_SWEEP_CONVERSATIONS]
 
     # -- publication ---------------------------------------------------------
 
@@ -184,11 +230,9 @@ class ChangedFilesPublisher:
         at = now_ms()
         try:
             read = await asyncio.to_thread(self._read, key)
-        except Exception:  # noqa: BLE001 - the client re-reads on resync
-            log.warning("changed-files read for %s failed; sending reload", key, exc_info=True)
-            event = {"_type": EVENT_TYPE, "bot_id": bot_id, "user_id": user_id,
-                     "session_id": session_id, "at": at, "reload": True}
-            return await subscriber.publish_user_rows_event(user_id, event) is not None
+        except Exception:  # noqa: BLE001 - stays watched; the next sweep retries
+            log.warning("changed-files read for %s failed", key, exc_info=True)
+            return False
         if read is None:
             return False
         active, summary, other = read
@@ -198,7 +242,7 @@ class ChangedFilesPublisher:
                             active=active, at=at, summary=summary, other_summary=other)
         sent = await subscriber.publish_user_rows_event(user_id, event) is not None
         if sent:
-            self.remember(key, summary)
+            self._broadcasted(key, summary)
         return sent
 
 
@@ -250,6 +294,6 @@ def remember_read(bot_id: str, user_id: str, session_id: str | None, summary: di
     try:
         publisher = publisher_of(_current_service())
         if publisher is not None and session_id:
-            publisher.remember((bot_id, user_id, session_id), summary)
+            publisher.watch((bot_id, user_id, session_id), summary)
     except Exception:  # noqa: BLE001
         log.debug("changed-files read bookkeeping failed", exc_info=True)
