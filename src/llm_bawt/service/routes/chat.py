@@ -720,6 +720,17 @@ def _format_continuation_prompt(
     return body or "(no answer provided)"
 
 
+def _question_turn_running(service: Any, turn_id: str) -> bool:
+    """True unless the turn log says the asking turn has ended."""
+    store = getattr(service, "_turn_log_store", None)
+    if store is None or not turn_id:
+        return True
+    turn = store.get_turn(turn_id)
+    if turn is None:
+        return True
+    return turn.ended_at is None and turn.status in ("streaming", "pending")
+
+
 @router.post("/v1/chat/questions/{question_id}/answer", tags=["Agent Backends"])
 async def answer_question(question_id: str, request: QuestionAnswerRequest) -> QuestionAnswerResponse:
     """Record the answer and atomically choose live delivery or continuation.
@@ -825,6 +836,13 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
         question_args, request.responses, request.free_text, request.result,
     )
     responses_json = [r.model_dump() for r in (request.responses or [])]
+    # TASK-3190: a restart or quiesce can end the asking turn while its live
+    # window is still open. Delivery is fire-and-forget, so a live claim there
+    # would drop the answer into a dead SDK call; answer it as a continuation.
+    if row.status == "awaiting_live" and not await asyncio.to_thread(
+        _question_turn_running, service, row.turn_id,
+    ):
+        row.status = "awaiting"
     live = row.status == "awaiting_live" and await asyncio.to_thread(pq_store.claim_live_answer,
         question_id, prompt, responses_json or None,
     )

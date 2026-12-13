@@ -267,7 +267,13 @@ class TurnStreamPublishMixin:
         # Set BEFORE the persist so the turn ends as a question regardless of
         # a transient store failure (matches the prior inline semantics).
         question_id_holder[0] = tool_use_id
+        stale_ids: list[str] = []
         try:
+            # A re-ask after a cut-off turn (restart, quiesce, abort) replaces
+            # the bot's older open form, so the user never sees two (TASK-3190).
+            stale_ids = self._pending_question_store.supersede_awaiting_for_scope(
+                bot_id, user_id, keep=tool_use_id,
+            )
             # A turn that re-asks supersedes its earlier pending question so
             # only the latest stays answerable.
             self._pending_question_store.supersede_awaiting_for_turn(
@@ -290,6 +296,16 @@ class TurnStreamPublishMixin:
                 "Failed to persist pending question tool_use_id=%s: %s",
                 tool_use_id, _persist_err,
             )
+        for stale_id in stale_ids:
+            # Every open window drops the replaced form live.
+            _publish_event_direct({
+                "_type": "tool_await_resolved",
+                "bot_id": bot_id,
+                "user_id": user_id,
+                "tool_use_id": stale_id,
+                "status": "superseded",
+                "ts": time.time(),
+            })
         _publish_event_direct({
             "_type": "tool_await_result",
             "turn_id": turn_log_id,

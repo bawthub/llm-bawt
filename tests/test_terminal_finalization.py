@@ -279,7 +279,7 @@ def test_unbound_stream_failure_never_prepares_cached_usage_or_invents_history(p
 def test_normal_nonstream_metadata_reuses_deduplicated_approval_and_question_effects():
     svc = SimpleNamespace(
         _tool_approval_policy_store=Mock(),
-        _pending_question_store=Mock(),
+        _pending_question_store=Mock(**{"supersede_awaiting_for_scope.return_value": []}),
     )
     metadata = NonstreamTerminalMetadata(
         svc, SimpleNamespace(session_id="old"), turn_id="turn", trigger_message_id="user",

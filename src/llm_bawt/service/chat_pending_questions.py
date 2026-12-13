@@ -332,6 +332,41 @@ class PendingQuestionStore:
             logger.exception("Failed to supersede questions for turn_id=%s", turn_id)
             return 0
 
+    def supersede_awaiting_for_scope(
+        self, bot_id: str, user_id: str, *, keep: str,
+    ) -> list[str]:
+        """Supersede every deferred question this bot still has open for this user.
+
+        A bot asks again after its earlier turn was cut off (restart, quiesce,
+        abort), so the older form is stale: the new question replaces it and
+        only one stays answerable.  Live (``awaiting_live``) rows belong to a
+        running turn and are left alone.  Returns the superseded tool_use_ids.
+        """
+        if self.engine is None or not bot_id or not user_id:
+            return []
+        try:
+            with Session(self.engine) as session:
+                rows = session.exec(
+                    select(PendingQuestion)
+                    .where(PendingQuestion.bot_id == bot_id)
+                    .where(PendingQuestion.user_id == user_id)
+                    .where(PendingQuestion.status == "awaiting")
+                    .where(PendingQuestion.tool_use_id != keep)
+                ).all()
+                now = datetime.now(timezone.utc)
+                ids: list[str] = []
+                for row in rows:
+                    row.status = "superseded"
+                    row.answered_at = now
+                    session.add(row)
+                    ids.append(row.tool_use_id)
+                if ids:
+                    session.commit()
+                return ids
+        except Exception:
+            logger.exception("Failed to supersede questions for bot=%s user=%s", bot_id, user_id)
+            return []
+
     def set_answered_turn(self, tool_use_id: str, answered_turn_id: str) -> None:
         """Link the continuation turn that carried this answer back.
 

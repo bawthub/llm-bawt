@@ -522,3 +522,31 @@ def test_live_dismiss_resolves_future(store, app):
         assert not bridge._pending_question_futures
 
     asyncio.run(scenario())
+
+
+def test_live_answer_to_ended_turn_becomes_continuation(store, app, monkeypatch):
+    """TASK-3190: a restart ended the asking turn inside its live window."""
+    add(store, live=True)
+    ended = SimpleNamespace(ended_at=datetime.now(timezone.utc), status="ok")
+    monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(
+        _pending_question_store=store,
+        _turn_log_store=SimpleNamespace(get_turn=lambda _tid: ended),
+    ))
+    response = asyncio.run(chat.answer_question("t1", chat.QuestionAnswerRequest(
+        bot_id="loopy", user_id="operator", result="Yes")))
+    assert response.live is False
+    assert response.continuation_prompt
+    assert app.sent == []
+    assert store.get("t1").status == "answered"
+
+
+def test_reask_supersedes_older_open_question_for_bot(store):
+    """TASK-3190: a re-ask after a cut-off turn leaves only one open form."""
+    add(store, live=False, question_id="old")
+    store.upsert_awaiting(
+        tool_use_id="new", bot_id="loopy", user_id="operator", turn_id="turn2",
+        arguments={"questions": []},
+    )
+    assert store.supersede_awaiting_for_scope("loopy", "operator", keep="new") == ["old"]
+    assert store.get("old").status == "superseded"
+    assert [r.tool_use_id for r in store.list_awaiting(bot_id="loopy", user_id="operator")] == ["new"]
