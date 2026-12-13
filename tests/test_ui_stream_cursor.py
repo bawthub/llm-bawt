@@ -66,6 +66,10 @@ class FakeRedis:
             ids.append(await self.xadd(key, {"payload": json.dumps({"seq": seq})}))
         return ids
 
+    async def xrange(self, key: str, count: int | None = None):
+        entries = list(self.streams.get(key, []))
+        return entries[:count] if count else entries
+
     async def xrevrange(self, key: str, count: int | None = None):
         entries = list(reversed(self.streams.get(key, [])))
         return entries[:count] if count else entries
@@ -353,6 +357,34 @@ def test_since_replays_events_published_after_page_load_on_first_connect():
     assert all(ev["_replayed"] for ev in caught_up)
     assert _seqs(live) == [6]
     assert stored_seed != ""  # the persisted start point is still the tail seed
+
+
+def test_since_is_not_confirmed_when_the_stream_trimmed_inside_the_window():
+    """Codex review: a trimmed window must keep the client's first-connect resync."""
+
+    async def scenario():
+        redis = FakeRedis()
+        await redis.publish(1)
+        page_loaded = 1_700_000_000_000 + redis._seq + 1
+        await redis.publish(5)
+        del redis.streams[STREAM][:3]  # MAXLEN trimmed the oldest, incl. two after page load
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(since_ms=page_loaded)
+        return reader, await _take(reader.events(timeout_s=60), 3)
+
+    reader, got = virtual_clock.run(scenario())
+    assert reader.since_applied is False
+    assert _seqs(got) == [4, 5, 6]
+
+
+def test_since_on_a_missing_stream_is_covered():
+    async def scenario():
+        redis = FakeRedis()
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(since_ms=1_700_000_000_000)
+        return reader
+
+    assert virtual_clock.run(scenario()).since_applied is True
 
 
 def test_since_never_moves_a_cursor_forward():

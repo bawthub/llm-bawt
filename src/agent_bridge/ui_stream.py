@@ -191,10 +191,14 @@ class UiStreamReader:
             for sk, seed in seeds.items():
                 self._cursors[sk] = current.get(sk, seed)
         if floor is not None:
+            covered = True
             for sk, cursor in self._cursors.items():
                 if stream_id_key(floor) < stream_id_key(cursor):
                     self._cursors[sk] = floor
-            self.since_applied = True
+                covered = covered and await self._retains_after(sk, floor)
+            # Only claim coverage when no stream trimmed anything after the
+            # floor; otherwise the client keeps its first-connect resync.
+            self.since_applied = covered
         for sk in migrated:
             try:
                 await self._redis.xgroup_destroy(sk, self._legacy_group)
@@ -293,6 +297,16 @@ class UiStreamReader:
                 self._cursors[stream_name] = msg_id
                 if not await self._advance({stream_name: msg_id}):
                     return
+
+    async def _retains_after(self, stream_key: str, floor: str) -> bool:
+        """True when every entry after ``floor`` is still in the stream.
+
+        MAXLEN trims from the oldest end, so an oldest retained entry at or
+        before ``floor`` proves nothing newer was trimmed. A missing or empty
+        stream has nothing to replay. Anything else is unproven.
+        """
+        first = await self._redis.xrange(stream_key, count=1)
+        return not first or stream_id_key(first[0][0]) <= stream_id_key(floor)
 
     async def _tail(self, stream_key: str) -> str:
         last = await self._redis.xrevrange(stream_key, count=1)
