@@ -147,9 +147,18 @@ DECLARE
     endpoint_model_key TEXT;
     endpoint_auth TEXT;
 BEGIN
+    -- No model (TASK-3185): only an outside-agent identity, which never runs.
+    -- The API decides who may (tagged external and inactive); tags live in
+    -- another table and are written after the profile on create.
     IF NEW.endpoint_id IS NULL THEN
-        RAISE EXCEPTION 'bot %: harness % requires endpoint_id', NEW.slug, NEW.harness
-        USING ERRCODE = 'not_null_violation';
+        NEW.default_model := NULL;
+        NEW.secondary_endpoint_id := NULL;
+        NEW.agent_backend := CASE NEW.harness
+            WHEN 'chat' THEN NULL
+            WHEN 'claude-proxy' THEN 'claude-code'
+            ELSE NEW.harness
+        END;
+        RETURN NEW;
     END IF;
 
     SELECT a.protocol, a.vendor, m.key, a.auth_mechanism
@@ -341,6 +350,8 @@ def _refuse_removed_harness(conn) -> None:
 
 
 def _valid_assignment(bot, endpoint) -> bool:
+    if bot["default_model"] is None and endpoint is None:
+        return True  # a modelless outside-agent identity (TASK-3185)
     return (
         endpoint is not None
         and _compatible((bot["harness"] or "").strip().lower(), endpoint["vendor"],
@@ -443,16 +454,16 @@ def _repair_bot_assignments(conn) -> list[str]:
           FROM bot_profiles b
           LEFT JOIN model_endpoints e ON e.id = b.endpoint_id
           LEFT JOIN access_paths a ON a.id = e.access_path_id
-         WHERE b.endpoint_id IS NULL
-            OR (b.harness = 'chat'
+         WHERE (b.endpoint_id IS NULL AND b.default_model IS NOT NULL)
+            OR (b.endpoint_id IS NOT NULL AND b.harness = 'chat'
                 AND a.protocol IS DISTINCT FROM 'chat-completions'
                 AND NOT (a.protocol = 'anthropic-messages'
                          AND a.auth_mechanism IN ('api-key', 'none', 'configured')))
-            OR (b.harness = 'codex' AND a.protocol IS DISTINCT FROM 'responses')
-            OR (b.harness = 'claude-code'
+            OR (b.endpoint_id IS NOT NULL AND b.harness = 'codex' AND a.protocol IS DISTINCT FROM 'responses')
+            OR (b.endpoint_id IS NOT NULL AND b.harness = 'claude-code'
                 AND (a.vendor IS DISTINCT FROM 'anthropic'
                      OR a.protocol IS DISTINCT FROM 'anthropic-messages'))
-            OR (b.harness = 'claude-proxy'
+            OR (b.endpoint_id IS NOT NULL AND b.harness = 'claude-proxy'
                 AND (a.vendor IS NULL OR a.vendor = 'anthropic'
                      OR a.protocol NOT IN ('anthropic-messages','responses','chat-completions')))
     """)).scalars().all()

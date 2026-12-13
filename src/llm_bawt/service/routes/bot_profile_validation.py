@@ -162,6 +162,22 @@ _CLAUDE_HARNESS_SIBLING = {
 }
 
 
+def _is_outside_agent_identity(payload: dict[str, object]) -> bool:
+    """Tagged both external and inactive, by the tags being saved or else the stored ones."""
+    from ...bot_tags import BehaviorTag, BotTags
+
+    needed = {str(BehaviorTag.EXTERNAL), str(BehaviorTag.INACTIVE)}
+    if "tags" in payload and payload["tags"] is not None:
+        return needed <= {str(tag) for tag in payload["tags"]}  # type: ignore[union-attr]
+    slug = str(payload.get("slug") or "").strip().lower()
+    if not slug:
+        return False
+    snapshot = BotTags().snapshot()
+    # An unavailable snapshot answers behaviour tags as present; don't let
+    # that waive the model requirement.
+    return snapshot.available and all(snapshot.has(slug, tag) for tag in needed)
+
+
 def _validate_model_endpoint(payload: dict[str, object]) -> None:
     """Validate and canonicalize the bot's normalized model assignment."""
     from ...model_catalog import (
@@ -176,6 +192,12 @@ def _validate_model_endpoint(payload: dict[str, object]) -> None:
         payload["harness"] = harness
 
     endpoint_id = payload.get("endpoint_id")
+    if endpoint_id is None and _is_outside_agent_identity(payload):
+        # TASK-3185: an outside-agent bot is only a sender identity; it never
+        # runs, so it needs no model.
+        payload["default_model"] = None
+        payload["secondary_endpoint_id"] = None
+        return
     if not isinstance(endpoint_id, int):
         raise HTTPException(
             status_code=422,

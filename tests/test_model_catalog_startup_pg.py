@@ -156,3 +156,31 @@ def test_chat_bot_may_ride_a_key_reached_messages_route_but_not_a_subscription(e
             conn.execute(text("DELETE FROM bot_profiles WHERE slug LIKE 'fixture-chat-%'"))
             conn.execute(text("DELETE FROM model_endpoints WHERE model_id=:m"), {"m": model})
             conn.execute(text("DELETE FROM models WHERE id=:m"), {"m": model})
+
+
+def test_a_modelless_outside_agent_saves_and_needs_no_startup_repair(engine):
+    """TASK-3185: an outside-agent identity has no endpoint; the API decides who may."""
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO bot_profiles (slug, name, description, system_prompt, harness,
+                    endpoint_id, default_model, requires_memory, voice_optimized, uses_tools,
+                    uses_search, uses_home_assistant, created_at, updated_at)
+                VALUES ('fixture-outside', 'Fixture', '', '', 'claude-code', NULL, 'stale',
+                    true, false, false, false, false, now(), now())
+            """))
+            saved = conn.execute(text(
+                "SELECT default_model, agent_backend FROM bot_profiles WHERE slug='fixture-outside'"
+            )).one()
+        assert tuple(saved) == (None, "claude-code")
+        version = catalog._CATALOG_VERSION
+        with engine.begin() as conn:
+            conn.execute(text("COMMENT ON FUNCTION public.bot_profiles_check_model_endpoint() IS 'old'"))
+        result = catalog.prepare_model_catalog_on_startup(engine)
+        assert result["startup_path"] == "repair" and result["repaired_bots"] == []
+        with engine.connect() as conn:
+            assert conn.execute(text(_STAMP)).scalar_one() == version
+        assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "read-only"
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM bot_profiles WHERE slug='fixture-outside'"))

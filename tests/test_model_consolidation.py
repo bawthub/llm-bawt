@@ -487,7 +487,52 @@ def test_normalize_non_catalog_backend_untouched():
     assert payload["agent_backend_config"] == {"model": "anything"}
 
 
-def test_validate_missing_endpoint_id_422():
+class _Tags:
+    def __init__(self, tags, available=True):
+        self.available, self._tags = available, set(tags)
+
+    def has(self, _bot, tag):
+        return True if not self.available else str(tag) in self._tags
+
+
+def _stored_tags(monkeypatch, tags, available=True):
+    import llm_bawt.bot_tags as bot_tags
+
+    snapshot = _Tags(tags, available)
+    monkeypatch.setattr(bot_tags, "BotTags", lambda *a, **k: SimpleNamespace(snapshot=lambda: snapshot))
+
+
+def test_outside_agent_identity_saves_with_no_model(monkeypatch):
+    """TASK-3185: external + inactive bots are sender identities that never run."""
+    _stored_tags(monkeypatch, {"external", "inactive"})
+    payload = {"slug": "outside", "harness": "claude-code", "endpoint_id": None,
+               "default_model": "stale", "secondary_endpoint_id": 7}
+    validation._validate_model_endpoint(payload)
+    assert (payload["default_model"], payload["secondary_endpoint_id"]) == (None, None)
+
+    created = {"slug": "new-outside", "endpoint_id": None, "tags": ["external", "inactive"]}
+    validation._validate_model_endpoint(created)
+    assert created["default_model"] is None
+
+
+@pytest.mark.parametrize("tags, available, sent", [
+    ({"external"}, True, None),                # active outside agent still needs one
+    ({"inactive"}, True, None),
+    ({"external", "inactive"}, False, None),   # unreadable tags never waive it
+    (set(), True, ["external"]),               # the tags being saved decide on create
+])
+def test_other_bots_still_need_a_model(monkeypatch, tags, available, sent):
+    _stored_tags(monkeypatch, tags, available)
+    payload = {"slug": "someone", "harness": "chat", "endpoint_id": None}
+    if sent is not None:
+        payload["tags"] = sent
+    with pytest.raises(HTTPException) as exc:
+        validation._validate_model_endpoint(payload)
+    assert exc.value.status_code == 422
+
+
+def test_validate_missing_endpoint_id_422(monkeypatch):
+    _stored_tags(monkeypatch, set())
     with pytest.raises(HTTPException) as exc:
         validation._validate_model_endpoint(
             {"slug": "loopy", "harness": "claude-code"}
