@@ -409,8 +409,19 @@ def _repair_bot_assignments(conn) -> list[str]:
             raise RuntimeError(
                 f"bot {slug}: model {bot['default_model']!r} has no normalized endpoint"
             )
+        # Rank only candidates the derived harness can actually use, so an
+        # equally ranked subscription route can't shadow a key-reached one.
+        usable = [
+            row for row in candidates
+            if _compatible(_derive_harness(backend or None, row["vendor"], row["protocol"]),
+                           row["vendor"], row["protocol"], row.get("auth"))
+        ]
+        if not usable:
+            raise RuntimeError(
+                f"bot {slug}: no endpoint compatible with backend={backend or 'chat'}"
+            )
         endpoint = min(
-            candidates,
+            usable,
             key=lambda row: (
                 _endpoint_preference(backend or None, row["vendor"], row["protocol"]),
                 int(row["id"]),
@@ -421,11 +432,6 @@ def _repair_bot_assignments(conn) -> list[str]:
             endpoint["vendor"],
             endpoint["protocol"],
         )
-        if not _compatible(repaired_harness, endpoint["vendor"], endpoint["protocol"],
-                           endpoint.get("auth")):
-            raise RuntimeError(
-                f"bot {slug}: no endpoint compatible with backend={backend or 'chat'}"
-            )
         conn.execute(
             text("""
                 UPDATE bot_profiles

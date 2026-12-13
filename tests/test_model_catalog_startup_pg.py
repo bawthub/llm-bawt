@@ -187,12 +187,17 @@ def test_a_modelless_outside_agent_saves_and_needs_no_startup_repair(engine):
 
 
 def test_repair_accepts_a_key_reached_messages_candidate_for_a_legacy_chat_bot(engine):
-    """TASK-3185 review: repair passes the candidate's auth to the compatibility check."""
+    """TASK-3185 review: repair ranks only routes the bot can use, by their auth,
+    so the subscription route (inserted first, lower id) can't shadow the key one."""
     with engine.begin() as conn:
         model = conn.execute(text("""
             INSERT INTO models (key, vendor, display_name, default_context_window)
             VALUES ('fixture-repair-model', 'anthropic', 'Fixture', 1000) RETURNING id
         """)).scalar_one()
+        conn.execute(text("""
+            INSERT INTO model_endpoints (model_id, access_path_id)
+            SELECT :model, id FROM access_paths WHERE key = 'anthropic-oauth'
+        """), {"model": model})
         endpoint = conn.execute(text("""
             INSERT INTO model_endpoints (model_id, access_path_id)
             SELECT :model, id FROM access_paths WHERE key = 'anthropic-api' RETURNING id
