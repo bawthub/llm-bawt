@@ -335,6 +335,21 @@ def test_reconnect_before_first_event_still_covers_the_gap():
     assert _seqs(virtual_clock.run(scenario())) == [4, 5, 6, 7]
 
 
+async def _take_since(gen, n: int, *, verdict: bool = True) -> tuple[list[dict], list[bool]]:
+    """``n`` events plus the since_replay verdicts, reading on to the verdict."""
+    events, verdicts = [], []
+    async for ev in gen:
+        if ev is None:
+            continue
+        if ev.get("_type") == ui_stream.SINCE_REPLAY_TYPE:
+            verdicts.append(ev["covered"])
+        else:
+            events.append(ev)
+        if len(events) == n and (verdicts or not verdict):
+            break
+    return events, verdicts
+
+
 def test_since_replays_events_published_after_page_load_on_first_connect():
     """TASK-3181: a page's first connect replays from its load time, so it can skip a resync."""
 
@@ -346,21 +361,21 @@ def test_since_replays_events_published_after_page_load_on_first_connect():
         reader = UiStreamReader(redis, "window-1", [STREAM])
         await reader.claim(since_ms=page_loaded)
         gen = reader.events(timeout_s=60)
-        caught_up = await _take(gen, 3)
+        caught_up, verdicts = await _take_since(gen, 3)
         await redis.publish(1)
-        live = await _take(gen, 1)
-        return reader, caught_up, live, redis.hashes["ui:cursor:window-1"][STREAM]
+        live, later = await _take_since(gen, 1, verdict=False)
+        return reader, caught_up, verdicts + later, live
 
-    reader, caught_up, live, stored_seed = virtual_clock.run(scenario())
+    reader, caught_up, verdicts, live = virtual_clock.run(scenario())
     assert reader.since_applied is True
     assert _seqs(caught_up) == [3, 4, 5]
     assert all(ev["_replayed"] for ev in caught_up)
+    assert verdicts == [True]  # once, after the replay
     assert _seqs(live) == [6]
-    assert stored_seed != ""  # the persisted start point is still the tail seed
 
 
-def test_since_is_not_confirmed_when_the_stream_trimmed_inside_the_window():
-    """Codex review: a trimmed window must keep the client's first-connect resync."""
+def test_since_trimmed_before_claim_reports_not_covered():
+    """Codex review round 1: a trimmed window keeps the client's first-connect resync."""
 
     async def scenario():
         redis = FakeRedis()
@@ -370,21 +385,81 @@ def test_since_is_not_confirmed_when_the_stream_trimmed_inside_the_window():
         del redis.streams[STREAM][:3]  # MAXLEN trimmed the oldest, incl. two after page load
         reader = UiStreamReader(redis, "window-1", [STREAM])
         await reader.claim(since_ms=page_loaded)
-        return reader, await _take(reader.events(timeout_s=60), 3)
+        gen = reader.events(timeout_s=60)
+        got, verdicts = await _take_since(gen, 3)
+        await redis.publish(1)
+        _, later = await _take_since(gen, 1, verdict=False)
+        return got, verdicts + later
 
-    reader, got = virtual_clock.run(scenario())
-    assert reader.since_applied is False
+    got, verdicts = virtual_clock.run(scenario())
     assert _seqs(got) == [4, 5, 6]
+    assert verdicts == [False]
 
 
-def test_since_on_a_missing_stream_is_covered():
+def test_since_trimmed_after_claim_before_the_read_reports_not_covered():
+    """Codex review round 2: retention is proven at read time, not at claim."""
+
+    async def scenario():
+        redis = FakeRedis()
+        await redis.publish(1)
+        page_loaded = 1_700_000_000_000 + redis._seq + 1
+        await redis.publish(5)
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(since_ms=page_loaded)
+        assert reader.since_applied is True  # set up, not yet proven
+        del redis.streams[STREAM][:3]  # trimmed between hello and the first XREAD
+        gen = reader.events(timeout_s=60)
+        got, verdicts = await _take_since(gen, 3)
+        await redis.publish(1)
+        _, later = await _take_since(gen, 1, verdict=False)
+        return got, verdicts + later
+
+    got, verdicts = virtual_clock.run(scenario())
+    assert _seqs(got) == [4, 5, 6]
+    assert verdicts == [False]
+
+
+def test_since_replay_split_over_reads_stays_covered(monkeypatch):
+    monkeypatch.setattr(ui_stream, "READ_COUNT", 2)
+
+    async def scenario():
+        redis = FakeRedis()
+        await redis.publish(1)
+        page_loaded = 1_700_000_000_000 + redis._seq + 1
+        await redis.publish(5)
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(since_ms=page_loaded)
+        return await _take_since(reader.events(timeout_s=60), 5)
+
+    got, verdicts = virtual_clock.run(scenario())
+    assert _seqs(got) == [2, 3, 4, 5, 6]
+    assert verdicts == [True]
+
+
+def test_since_on_a_stream_born_after_page_load_is_unproven():
+    """No entry at or before the floor survives, so a trim can't be ruled out."""
+
+    async def scenario():
+        redis = FakeRedis()
+        page_loaded = 1_700_000_000_000
+        await redis.publish(2)
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(since_ms=page_loaded)
+        return await _take_since(reader.events(timeout_s=60), 2)
+
+    got, verdicts = virtual_clock.run(scenario())
+    assert _seqs(got) == [1, 2]
+    assert verdicts == [False]
+
+
+def test_since_with_nothing_to_replay_is_covered_at_once():
     async def scenario():
         redis = FakeRedis()
         reader = UiStreamReader(redis, "window-1", [STREAM])
         await reader.claim(since_ms=1_700_000_000_000)
-        return reader
+        return await reader.events(timeout_s=60).__anext__()
 
-    assert virtual_clock.run(scenario()).since_applied is True
+    assert virtual_clock.run(scenario()) == {"_type": ui_stream.SINCE_REPLAY_TYPE, "covered": True}
 
 
 def test_since_never_moves_a_cursor_forward():
@@ -395,11 +470,48 @@ def test_since_never_moves_a_cursor_forward():
         await redis.publish(4)  # nobody read these
         second = UiStreamReader(redis, "window-1", [STREAM])
         await second.claim(since_ms=1_700_000_000_000 + redis._seq + 50)
-        return second, await _take(second.events(timeout_s=60), 4)
+        return await _take_since(second.events(timeout_s=60), 4)
 
-    second, got = virtual_clock.run(scenario())
+    got, verdicts = virtual_clock.run(scenario())
     assert _seqs(got) == [1, 2, 3, 4]
-    assert second.since_applied is True
+    assert verdicts == [True]
+
+
+def test_route_forwards_the_since_verdict_as_its_own_frame(monkeypatch):
+    from llm_bawt.service.routes import event_stream
+
+    redis = FakeRedis()
+
+    class Sub:
+        def __init__(self, _url):
+            self._redis = redis
+
+        async def connect(self):
+            return None
+
+        ui_stream = RedisSubscriber.ui_stream
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(event_stream, "RedisSubscriber", Sub)
+
+    async def scenario():
+        await redis.publish(1, key="events:probe-bot:probe-user")  # before load
+        page_loaded = 1_700_000_000_000 + redis._seq + 1
+        await redis.publish(1, key="events:probe-bot:probe-user")
+        gen = event_stream._unified_event_stream(
+            "redis://unused", ["probe-bot"], "probe-user", "window-1", None, page_loaded,
+        )
+        frames = [await gen.__anext__() for _ in range(3)]
+        await gen.aclose()
+        return frames
+
+    hello, event, verdict = virtual_clock.run(scenario())
+    assert json.loads(hello.split("data: ", 1)[1])["since_applied"] is True
+    assert event.startswith("event: event")
+    assert verdict.startswith("event: since_replay")
+    assert json.loads(verdict.split("data: ", 1)[1]) == {"covered": True}
 
 
 def test_route_accepts_only_a_recent_since():

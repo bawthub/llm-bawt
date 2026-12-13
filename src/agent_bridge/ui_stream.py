@@ -113,6 +113,10 @@ def stream_id_before(stream_id: str) -> str:
     return _EMPTY_STREAM_ID
 
 
+# Reader item (TASK-3181) reporting whether a ``since`` replay was gapless.
+SINCE_REPLAY_TYPE = "_since_replay"
+
+
 class UiStreamReader:
     """One SSE connection's read of its window's unified streams."""
 
@@ -137,6 +141,11 @@ class UiStreamReader:
         self._catchup_until: dict[str, tuple[int, int]] = {}
         self.superseded = False
         self.since_applied = False
+        # TASK-3181: streams still replaying the window after ``since``, the
+        # floor itself, and whether every read so far was gapless.
+        self._since_open: set[str] = set()
+        self._since_floor: str | None = None
+        self._since_covered = True
 
     async def claim(self, resume: dict[str, str] | None = None, *, since_ms: int | None = None) -> None:
         """Take the cursor from any older connection and load the resume point.
@@ -191,14 +200,15 @@ class UiStreamReader:
             for sk, seed in seeds.items():
                 self._cursors[sk] = current.get(sk, seed)
         if floor is not None:
-            covered = True
             for sk, cursor in self._cursors.items():
                 if stream_id_key(floor) < stream_id_key(cursor):
                     self._cursors[sk] = floor
-                covered = covered and await self._retains_after(sk, floor)
-            # Only claim coverage when no stream trimmed anything after the
-            # floor; otherwise the client keeps its first-connect resync.
-            self.since_applied = covered
+                if stream_id_key(self._cursors[sk]) < self._catchup_until[sk]:
+                    self._since_open.add(sk)
+            # Coverage is only proven while reading (events() reports it in a
+            # ``_since_replay`` item): MAXLEN can trim at any moment until then.
+            self._since_floor = floor
+            self.since_applied = True
         for sk in migrated:
             try:
                 await self._redis.xgroup_destroy(sk, self._legacy_group)
@@ -247,10 +257,15 @@ class UiStreamReader:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_s
         next_owner_check = loop.time() + self._owner_check_s
+        since_pending = self.since_applied
+        if since_pending and not self._since_open:
+            since_pending = False
+            yield {"_type": SINCE_REPLAY_TYPE, "covered": True}
         while not self.superseded:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 return
+            read_from = dict(self._cursors)
             try:
                 results = await self._redis.xread(
                     dict(self._cursors),
@@ -262,7 +277,14 @@ class UiStreamReader:
                 await asyncio.sleep(1)
                 continue
 
+            if since_pending:
+                returned = {stream_name for stream_name, messages in results or [] if messages}
+                await self._check_since_read(read_from, returned)
+
             if not results:
+                if since_pending and not self._since_open:
+                    since_pending = False
+                    yield {"_type": SINCE_REPLAY_TYPE, "covered": self._since_covered}
                 if loop.time() >= next_owner_check:
                     next_owner_check = loop.time() + self._owner_check_s
                     if not await self._advance({}):
@@ -297,16 +319,30 @@ class UiStreamReader:
                 self._cursors[stream_name] = msg_id
                 if not await self._advance({stream_name: msg_id}):
                     return
+            if since_pending:
+                for sk in list(self._since_open):
+                    if stream_id_key(self._cursors[sk]) >= self._catchup_until[sk]:
+                        self._since_open.discard(sk)
+                if not self._since_open:
+                    since_pending = False
+                    yield {"_type": SINCE_REPLAY_TYPE, "covered": self._since_covered}
 
-    async def _retains_after(self, stream_key: str, floor: str) -> bool:
-        """True when every entry after ``floor`` is still in the stream.
+    async def _check_since_read(self, read_from: dict[str, str], returned: set[str]) -> None:
+        """Prove the XREAD just done saw every entry after its start point.
 
-        MAXLEN trims from the oldest end, so an oldest retained entry at or
-        before ``floor`` proves nothing newer was trimmed. A missing or empty
-        stream has nothing to replay. Anything else is unproven.
+        MAXLEN trims only the oldest end, so the oldest entry still at or
+        before the read's start point *after* the read proves nothing after it
+        was trimmed before the read. Entries before the page-load floor don't
+        count. A stream that returned nothing has been read to its end.
         """
-        first = await self._redis.xrange(stream_key, count=1)
-        return not first or stream_id_key(first[0][0]) <= stream_id_key(floor)
+        floor = self._since_floor or _EMPTY_STREAM_ID
+        for sk in list(self._since_open):
+            start = max(read_from[sk], floor, key=stream_id_key)
+            first = await self._redis.xrange(sk, count=1)
+            if first and stream_id_key(first[0][0]) > stream_id_key(start):
+                self._since_covered = False
+            if sk not in returned:
+                self._since_open.discard(sk)
 
     async def _tail(self, stream_key: str) -> str:
         last = await self._redis.xrevrange(stream_key, count=1)

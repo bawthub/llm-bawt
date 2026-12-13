@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from typing import List
 
 from agent_bridge.subscriber import RedisSubscriber
+from agent_bridge.ui_stream import SINCE_REPLAY_TYPE
 
 from ...campus_events import CAMPUS_FRAME_TYPES, redact_for_delivery
 from ...campus_events import visibility as campus_visibility
@@ -156,8 +157,10 @@ async def _unified_event_stream(
         reader = sub.ui_stream(bot_ids, user_id, consumer_id, include_global=True,
                                include_system=bool(user_id))
         # ``since_ms`` replays everything published after the page loaded, so
-        # the page's first fetches plus this stream miss nothing and the client
-        # can skip its first-connect resync (TASK-3181).
+        # the page's first fetches plus this stream miss nothing (TASK-3181).
+        # Hello's ``since_applied`` only says the replay was set up; a later
+        # ``since_replay`` frame says whether it was gapless, and only then may
+        # the client skip its first-connect resync.
         await reader.claim(resume, since_ms=since_ms)
         yield _sse(
             "hello",
@@ -178,6 +181,9 @@ async def _unified_event_stream(
         # that keeps the client socket open after the upstream died).
         last_ping = asyncio.get_running_loop().time()
         async for event_data in reader.events(timeout_s=86400):
+            if event_data is not None and event_data.get("_type") == SINCE_REPLAY_TYPE:
+                yield _sse("since_replay", {"covered": bool(event_data.get("covered"))})
+                continue
             if event_data is not None:
                 replayed = event_data.pop("_replayed", False)
                 cursor = event_data.pop("_cursor", None)
