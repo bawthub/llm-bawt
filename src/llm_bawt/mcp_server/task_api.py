@@ -176,7 +176,23 @@ def get_client() -> httpx.AsyncClient:
     return _client
 
 
+def _turn_bot_id() -> str | None:
+    """The calling bot from the signed current-turn capability, if this call carries one."""
+    from .task_association import current_task_turn_capability, open_task_turn_context
+
+    try:
+        raw = current_task_turn_capability()
+        return open_task_turn_context(raw).bot_id or None if raw else None
+    except Exception:
+        return None
+
+
 def headers(bot_id: str | None = None) -> dict[str, str]:
+    # TASK-3170: a bot that omits bot_id is still the actor. Without this its
+    # writes were attributed to an anonymous user, so the board treated a bot
+    # moving its own card back to IN_PROGRESS as a handoff and re-sent it the
+    # "assigned to you" notice.
+    bot_id = bot_id or _turn_bot_id()
     return {"X-Agent-Bot-Id": bot_id} if bot_id else {}
 
 
