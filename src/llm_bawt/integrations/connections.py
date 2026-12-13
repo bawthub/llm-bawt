@@ -35,6 +35,9 @@ IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 # YouTube (TASK-3155): manage videos, playlists and comments; read analytics.
 YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
 YOUTUBE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+# Analytics reports.query needs youtube.readonly alongside yt-analytics.readonly.
+YOUTUBE_READONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+YOUTUBE_SCOPES = [YOUTUBE_SCOPE, YOUTUBE_READONLY_SCOPE, YOUTUBE_ANALYTICS_SCOPE]
 
 
 def _youtube_channel(body: dict) -> tuple[str | None, str]:
@@ -78,7 +81,7 @@ REGISTRY = {
         "id": "youtube", "label": "YouTube", "auth_method": "oauth_redirect",
         "supported_account_types": ["google", "google_workspace"],
         "description": "Bots upload videos as private drafts, edit titles, descriptions and thumbnails, manage playlists, and read comments and analytics.",
-        "scopes": [YOUTUBE_SCOPE, YOUTUBE_ANALYTICS_SCOPE],
+        "scopes": YOUTUBE_SCOPES,
         "capabilities": {"upload_private": True, "edit_metadata": True, "playlists": True,
                          "read_comments": True, "read_analytics": True, "publish": False},
         "limitations": "Bots never make a video public: every upload is sent as private, and publishing stays your click in YouTube Studio. YouTube allows 100 uploads a day and about 10,000 quota units a day for everything else; an edit costs about 50 units and a read 1. Uploads are limited to 100 MB.",
@@ -88,7 +91,7 @@ REGISTRY = {
             "Add the callback URL shown below to the OAuth client's authorized redirect URIs.",
             "If the OAuth consent screen is External and in Testing, add the channel owner's Google account as a test user. Google then expires the sign-in after 7 days, so publish the consent screen or use an Internal (Workspace) one for a lasting connection.",
         ],
-        "admin_scopes": [YOUTUBE_SCOPE, YOUTUBE_ANALYTICS_SCOPE, *IDENTITY_SCOPES],
+        "admin_scopes": [*YOUTUBE_SCOPES, *IDENTITY_SCOPES],
         "setup_url": "https://developers.google.com/youtube/v3/guides/uploading_a_video",
     },
 }
@@ -101,9 +104,16 @@ OAUTH = {
     # comes from the channel the probe finds.
     "youtube": {"required_scope": YOUTUBE_SCOPE, "probe_url": "https://www.googleapis.com/youtube/v3/channels",
                 "probe_params": {"part": "id,snippet", "mine": "true"}, "error_prefix": "youtube",
-                "read_only": False, "probe_account": _youtube_channel},
+                "read_only": False, "probe_account": _youtube_channel,
+                "also_required": [YOUTUBE_READONLY_SCOPE, YOUTUBE_ANALYTICS_SCOPE]},
 }
 REFRESH_MARGIN_S = 120
+
+
+def granted_all(integration_id: str, scopes) -> bool:
+    """Whether a grant holds every scope the integration's features need."""
+    oauth = OAUTH.get(integration_id, {"required_scope": KEEP_SCOPE})
+    return all(s in scopes for s in [oauth["required_scope"], *oauth.get("also_required", [])])
 
 
 class IntegrationError(Exception):
@@ -361,8 +371,7 @@ class IntegrationConnections:
             ] if "service_account_delegation" in definition.get("auth_methods", []) else [],
             "has_unverified_credentials": self.store.load(f"unverified:{integration_id}") is not None,
             "reauthorization_required": bool(connection and connection.status == "connected"
-                and OAUTH.get(integration_id, {"required_scope": KEEP_SCOPE})["required_scope"]
-                not in connection.meta.get("scopes", [])),
+                and not granted_all(integration_id, connection.meta.get("scopes", []))),
             "client": {
                 "client_id": client.meta.get("client_id", "") if client else "",
                 "redirect_uri": client.meta.get("redirect_uri", "") if client else "",
@@ -512,7 +521,6 @@ class IntegrationConnections:
 
     def finish(self, integration_id: str, state: str, browser: str, code: str, error: str) -> str:
         oauth = OAUTH[integration_id]
-        required = oauth["required_scope"]
         pending = self.store.consume_state(integration_id, state, browser)
         if error:
             raise IntegrationError("google_scope_not_authorized" if error == "invalid_scope" else "authorization_denied")
@@ -534,7 +542,7 @@ class IntegrationConnections:
                 expires_in = int(token.get("expires_in", 3600))
                 if expires_in <= 0:
                     raise IntegrationError("token_exchange_failed")
-                if required not in token.get("scope", "").split():
+                if not granted_all(integration_id, token.get("scope", "").split()):
                     raise IntegrationError(f"missing_{oauth['error_prefix']}_scope")
                 if not token.get("access_token"):
                     raise IntegrationError("token_exchange_failed")
@@ -549,15 +557,11 @@ class IntegrationConnections:
                     raise IntegrationError("account_verification_failed")
                 account = user["email"] if has_email else ""
                 # Google may omit a refresh token on subsequent authorizations. Reuse
-                # only a token belonging to the same client, subject, and required grant.
-                refresh_token = token.get("refresh_token")
-                for key in (f"unverified:{integration_id}", integration_id):
-                    previous = self.store.load(key)
-                    if (not refresh_token and previous
-                            and previous.meta.get("client_id") == pending["client_id"]
-                            and previous.meta.get("google_subject") == user["sub"]
-                            and required in previous.meta.get("scopes", [])):
-                        refresh_token = previous.secret.get("refresh_token")
+                # only a token belonging to the same client, subject, and full grant;
+                # it is re-read under the lifecycle lock at commit (see _reusable_refresh).
+                borrowed = not token.get("refresh_token")
+                refresh_token = token.get("refresh_token") or self._reusable_refresh(
+                    integration_id, pending["client_id"], user["sub"])
                 # Probe even without offline access: don't hide the original denial.
                 # Retain OAuth credentials separately if verification fails, never as connected.
                 failure = None
@@ -572,28 +576,53 @@ class IntegrationConnections:
                     failure = "google_unavailable"
                 account = account or user["sub"]
                 if failure or not refresh_token:
-                    self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
-                        provider=integration_id, status="unverified", auth_method="oauth_redirect",
-                        account=account,
-                        meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
-                              "client_id": pending["client_id"], "expires_at": time.time() + expires_in,
-                              "verification_error": failure or "offline_access_required"},
-                        secret={"access_token": token["access_token"],
-                                **({"refresh_token": refresh_token} if refresh_token else {})},
-                    ), provisional=True)
+                    with self.store.lifecycle(integration_id):
+                        if borrowed:
+                            refresh_token = self._reusable_refresh(integration_id, pending["client_id"], user["sub"])
+                        self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
+                            provider=integration_id, status="unverified", auth_method="oauth_redirect",
+                            account=account,
+                            meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
+                                  "client_id": pending["client_id"], "expires_at": time.time() + expires_in,
+                                  "verification_error": failure or "offline_access_required"},
+                            secret={"access_token": token["access_token"],
+                                    **({"refresh_token": refresh_token} if refresh_token else {})},
+                        ), provisional=True)
                     raise IntegrationError(failure or "offline_access_required")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise IntegrationError("google_unavailable") from exc
-        self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
-            provider=integration_id, status="connected", auth_method="oauth_redirect",
-            account=account,
-            meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
-                  "client_id": pending["client_id"], "verified_at": time.time(),
-                  "expires_at": time.time() + expires_in,
-                  "read_only": oauth["read_only"]},
-            secret={"access_token": token["access_token"], "refresh_token": refresh_token},
-        ))
+        # A refresh on use may have rotated the borrowed token while the probe ran;
+        # resolve it again under the same lock that refresh writes under.
+        with self.store.lifecycle(integration_id):
+            if borrowed:
+                refresh_token = self._reusable_refresh(integration_id, pending["client_id"], user["sub"])
+                if not refresh_token:
+                    raise IntegrationError("offline_access_required")
+            self.store.commit_connection(integration_id, pending["claim"], ConnectionRecord(
+                provider=integration_id, status="connected", auth_method="oauth_redirect",
+                account=account,
+                meta={"google_subject": user["sub"], "scopes": token["scope"].split(),
+                      "client_id": pending["client_id"], "verified_at": time.time(),
+                      "expires_at": time.time() + expires_in,
+                      "read_only": oauth["read_only"]},
+                secret={"access_token": token["access_token"], "refresh_token": refresh_token},
+            ))
         return pending["return_to"]
+
+    def _reusable_refresh(self, integration_id: str, client_id: str, subject: str) -> str | None:
+        """The newest stored refresh token for the same client, subject and full grant.
+
+        The connected record wins over a provisional one: it is the one a
+        refresh on use rotates.
+        """
+        for key in (integration_id, f"unverified:{integration_id}"):
+            previous = self.store.load(key)
+            if (previous and previous.meta.get("client_id") == client_id
+                    and previous.meta.get("google_subject") == subject
+                    and granted_all(integration_id, previous.meta.get("scopes", []))
+                    and previous.secret.get("refresh_token")):
+                return previous.secret["refresh_token"]
+        return None
 
     def access_token(self, integration_id: str) -> str:
         """A current access token for a browser-OAuth connection; the app refreshes it.

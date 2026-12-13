@@ -16,6 +16,7 @@ Upstream bodies are never surfaced; failures map to bounded
 from __future__ import annotations
 
 import io
+import logging
 import re
 from datetime import date
 
@@ -24,6 +25,21 @@ import httpx
 from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError, keep_failure_code
 
 INTEGRATION_ID = "youtube"
+_UPLOAD_SESSION = re.compile(r"(upload_id=)[^&\s\"']+")
+
+
+class _RedactUploadSession(logging.Filter):
+    """httpx logs request URLs at INFO; a resumable upload URL carries its session id."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.args and isinstance(record.args, tuple):
+            record.args = tuple(_UPLOAD_SESSION.sub(r"\1[redacted]", str(a)) if "upload_id=" in str(a) else a
+                                for a in record.args)
+        return True
+
+
+if not any(isinstance(f, _RedactUploadSession) for f in logging.getLogger("httpx").filters):
+    logging.getLogger("httpx").addFilter(_RedactUploadSession())
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_API = "https://www.googleapis.com/upload/youtube/v3"
 ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2/reports"
@@ -321,5 +337,15 @@ class YouTube:
         video = self.get_video(video_id)
         if video.get("status", {}).get("privacyStatus") != "private":
             raise IntegrationError("youtube_delete_not_private")
-        self._request("DELETE", f"{API}/videos", params={"id": video["id"]})
+        etag = video.get("etag")
+        if not isinstance(etag, str) or not etag:
+            raise IntegrationError("youtube_invalid_response")
+        # Bind the delete to the version just checked: if it was published in
+        # Studio since, the ETag no longer matches and YouTube refuses (412).
+        try:
+            self._request("DELETE", f"{API}/videos", params={"id": video["id"]}, headers={"If-Match": etag})
+        except IntegrationError:
+            if self.get_video(video_id).get("status", {}).get("privacyStatus") != "private":
+                raise IntegrationError("youtube_delete_not_private") from None
+            raise
         return {"deleted": video["id"], "title": video.get("snippet", {}).get("title", "")}

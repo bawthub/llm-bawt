@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.integrations.connections import (
-    KEEP_SCOPE, YOUTUBE_ANALYTICS_SCOPE, YOUTUBE_SCOPE, IntegrationConnections, IntegrationError, IntegrationStore,
+    KEEP_SCOPE, YOUTUBE_ANALYTICS_SCOPE, YOUTUBE_READONLY_SCOPE, YOUTUBE_SCOPE, IntegrationConnections, IntegrationError, IntegrationStore,
     callback_path, keep_failure_code,
 )
 from llm_bawt.integrations.youtube import YouTube, snippet_fields, thumbnail_bytes
@@ -40,7 +40,11 @@ def manager(monkeypatch):
     return manager
 
 
-def google(manager, *, user=None, channels=None, token_status=200, refresh_token="refresh-1", log=None):
+GRANT = f"openid email {YOUTUBE_SCOPE} {YOUTUBE_READONLY_SCOPE} {YOUTUBE_ANALYTICS_SCOPE} {KEEP_SCOPE}"
+
+
+def google(manager, *, user=None, channels=None, token_status=200, refresh_token="refresh-1", log=None,
+           grant=GRANT, on_probe=None):
     log = log if log is not None else []
 
     def handle(request: httpx.Request):
@@ -52,11 +56,13 @@ def google(manager, *, user=None, channels=None, token_status=200, refresh_token
                     return httpx.Response(token_status, json={"error": "invalid_grant"})
                 return httpx.Response(200, json={"access_token": f"access-{len(log)}", "expires_in": 3600})
             return httpx.Response(200, json={
-                "scope": f"openid email {YOUTUBE_SCOPE} {YOUTUBE_ANALYTICS_SCOPE} {KEEP_SCOPE}", "access_token": "access-0",
+                "scope": grant, "access_token": "access-0",
                 "expires_in": 3600, **({"refresh_token": refresh_token} if refresh_token else {})})
         if request.url.path == "/v1/userinfo":
             return httpx.Response(200, json=user if user is not None else {"sub": "g-1"})
         if request.url.path == "/youtube/v3/channels":
+            if on_probe:
+                on_probe()
             return httpx.Response(200, json=channels if channels is not None else {
                 "items": [{"id": "UC123", "snippet": {"title": "Sample Channel"}}]})
         return httpx.Response(404)
@@ -144,9 +150,10 @@ def test_quota_errors_are_named():
 class FakeApi:
     """A YouTube API double recording every request."""
 
-    def __init__(self, privacy="private"):
+    def __init__(self, privacy="private", publish_before_delete=False):
         self.requests: list[httpx.Request] = []
         self.privacy = privacy
+        self.publish_before_delete = publish_before_delete
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -159,10 +166,14 @@ class FakeApi:
         if path == "/youtube/v3/videos" and request.method == "GET":
             return httpx.Response(200, json={"items": [{"id": "vid123456", "snippet": {
                 "title": "Old", "description": "D", "categoryId": "28", "tags": ["a"]},
-                "status": {"privacyStatus": self.privacy}}]})
+                "status": {"privacyStatus": self.privacy}, "etag": f"etag-{self.privacy}"}]})
         if path == "/youtube/v3/videos" and request.method == "PUT":
             return httpx.Response(200, json=json.loads(request.content))
         if path == "/youtube/v3/videos" and request.method == "DELETE":
+            if self.publish_before_delete:  # published in Studio after the privacy check
+                self.privacy, self.publish_before_delete = "public", False
+            if request.headers.get("if-match") != f"etag-{self.privacy}":
+                return httpx.Response(412, json={"error": {"errors": [{"reason": "conditionNotMet"}]}})
             return httpx.Response(204)
         return httpx.Response(404)
 
@@ -226,6 +237,65 @@ def test_delete_private_video(api):
     yt, fake = api
     assert yt.delete_private_video("vid123456") == {"deleted": "vid123456", "title": "Old"}
     assert fake.requests[-1].method == "DELETE"
+    assert fake.requests[-1].headers["if-match"] == "etag-private"
+
+
+def test_delete_refuses_a_video_published_after_the_check(manager):
+    google(manager)
+    connect(manager)
+    fake = FakeApi(publish_before_delete=True)
+    transport = httpx.MockTransport(fake)
+    yt = YouTube(manager, client_factory=lambda **kwargs: httpx.Client(transport=transport, **kwargs))
+    with pytest.raises(IntegrationError, match="youtube_delete_not_private"):
+        yt.delete_private_video("vid123456")
+    assert fake.privacy == "public"
+
+
+def test_grant_without_analytics_scopes_is_not_connected(manager):
+    google(manager, grant=f"openid email {YOUTUBE_SCOPE}")
+    with pytest.raises(IntegrationError, match="missing_youtube_scope"):
+        connect(manager)
+    assert manager.store.load("youtube") is None
+
+
+def test_connect_requests_youtube_readonly_for_analytics(manager):
+    google(manager)
+    scopes = connect(manager)["scope"][0].split()
+    assert YOUTUBE_READONLY_SCOPE in scopes
+
+
+def test_reconnect_keeps_a_refresh_token_rotated_during_the_probe(manager):
+    google(manager)
+    connect(manager)
+
+    def rotate():  # an agent call refreshes and Google rotates the refresh token
+        record = manager.store.load("youtube")
+        record.secret["refresh_token"] = "refresh-2"
+        manager.store.save(record)
+
+    google(manager, refresh_token=None, on_probe=rotate)
+    connect(manager)
+    assert manager.store.load("youtube").secret["refresh_token"] == "refresh-2"
+
+
+def test_reconnect_does_not_borrow_a_token_with_a_narrower_grant(manager):
+    google(manager)
+    connect(manager)
+    record = manager.store.load("youtube")
+    record.meta["scopes"] = ["openid", YOUTUBE_SCOPE]
+    manager.store.save(record)
+    google(manager, refresh_token=None)
+    with pytest.raises(IntegrationError, match="offline_access_required"):
+        connect(manager)
+
+
+def test_upload_session_id_is_redacted_from_http_logs(api, caplog):
+    import logging
+    yt, _ = api
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        yt.upload(b"\x00" * 10, "video/mp4", title="Draft")
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "upload_id=abc" not in text
 
 
 @pytest.mark.parametrize("kwargs,code", [
