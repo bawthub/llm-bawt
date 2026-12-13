@@ -526,20 +526,41 @@ def test_live_dismiss_resolves_future(store, app):
     asyncio.run(scenario())
 
 
-def test_live_answer_to_ended_turn_becomes_continuation(store, app, monkeypatch):
-    """TASK-3190: a restart ended the asking turn inside its live window."""
-    add(store, live=True)
-    ended = SimpleNamespace(ended_at=datetime.now(timezone.utc), status="ok")
+def _with_turn(monkeypatch, store, turn):
     monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(
         _pending_question_store=store,
-        _turn_log_store=SimpleNamespace(get_turn=lambda _tid: ended),
+        _turn_log_store=SimpleNamespace(get_turn=lambda _tid: turn),
     ))
+
+
+def test_answer_to_a_dead_turn_says_expired(store, app, monkeypatch):
+    """TASK-3190: a restart/Stop ended the asking turn: refuse, don't eat it."""
+    add(store, live=True)
+    _with_turn(monkeypatch, store, SimpleNamespace(
+        ended_at=datetime.now(timezone.utc), status="ok", end_reason="aborted"))
+    with pytest.raises(chat.HTTPException) as err:
+        asyncio.run(chat.answer_question("t1", chat.QuestionAnswerRequest(
+            bot_id="loopy", user_id="operator", result="Yes")))
+    assert err.value.status_code == 409
+    assert app.sent == []
+    assert store.get("t1").status == "abandoned"
+    assert chat.list_pending_questions(bot_id="loopy", user_id="operator").data == []
+
+
+def test_parked_question_stays_answerable_after_its_turn(store, app, monkeypatch):
+    add(store, live=False)
+    _with_turn(monkeypatch, store, SimpleNamespace(
+        ended_at=datetime.now(timezone.utc), status="ok", end_reason="question"))
     response = asyncio.run(chat.answer_question("t1", chat.QuestionAnswerRequest(
         bot_id="loopy", user_id="operator", result="Yes")))
-    assert response.live is False
-    assert response.continuation_prompt
-    assert app.sent == []
-    assert store.get("t1").status == "answered"
+    assert response.continuation_prompt == "Yes"
+
+
+def test_hydration_hides_questions_of_dead_turns(store, monkeypatch):
+    add(store, live=False)
+    _with_turn(monkeypatch, store, SimpleNamespace(ended_at=None, status="error", end_reason="error"))
+    assert chat.list_pending_questions(bot_id="loopy", user_id="operator").data == []
+    assert store.get("t1").status == "abandoned"
 
 
 def test_reask_supersedes_older_open_question_for_bot(store):

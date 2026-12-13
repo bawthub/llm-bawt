@@ -720,15 +720,33 @@ def _format_continuation_prompt(
     return body or "(no answer provided)"
 
 
-def _question_turn_running(service: Any, turn_id: str) -> bool:
-    """True unless the turn log says the asking turn has ended."""
+def _question_turn_dead(service: Any, turn_id: str) -> bool:
+    """TASK-3190: the asking turn ended without parking the question.
+
+    A turn that ends with ``end_reason="question"`` deliberately leaves its
+    question answerable as a continuation. Any other end (Stop, restart,
+    orphan settlement, error) leaves the form expired: answering it must not
+    be delivered into the dead SDK call or start a reply from nowhere.
+    """
     store = getattr(service, "_turn_log_store", None)
     if store is None or not turn_id:
-        return True
+        return False
     turn = store.get_turn(turn_id)
     if turn is None:
-        return True
-    return turn.ended_at is None and turn.status in ("streaming", "pending")
+        return False
+    ended = turn.ended_at is not None or turn.status not in ("streaming", "pending")
+    return ended and getattr(turn, "end_reason", None) != "question"
+
+
+def _expire_dead_questions(service: Any, pq_store: Any, rows: list) -> list:
+    """Abandon open rows whose turn is dead; return the still-open rows."""
+    open_rows = []
+    for row in rows:
+        if row.status in ("awaiting", "awaiting_live") and _question_turn_dead(service, row.turn_id):
+            pq_store.abandon_for_turn(row.turn_id)
+        else:
+            open_rows.append(row)
+    return open_rows
 
 
 @router.post("/v1/chat/questions/{question_id}/answer", tags=["Agent Backends"])
@@ -788,6 +806,11 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
         except Exception:
             log.debug("failed to publish question_answered for id=%s", question_id, exc_info=True)
 
+    if not await asyncio.to_thread(_expire_dead_questions, service, pq_store, [row]):
+        # TASK-3190: say expired instead of silently eating the reply.
+        await _fanout_resolved("")
+        raise HTTPException(status_code=409, detail="Question expired: its turn ended")
+
     already = row.status == "answered"
     if already:
         return QuestionAnswerResponse(
@@ -836,13 +859,6 @@ async def answer_question(question_id: str, request: QuestionAnswerRequest) -> Q
         question_args, request.responses, request.free_text, request.result,
     )
     responses_json = [r.model_dump() for r in (request.responses or [])]
-    # TASK-3190: a restart or quiesce can end the asking turn while its live
-    # window is still open. Delivery is fire-and-forget, so a live claim there
-    # would drop the answer into a dead SDK call; answer it as a continuation.
-    if row.status == "awaiting_live" and not await asyncio.to_thread(
-        _question_turn_running, service, row.turn_id,
-    ):
-        row.status = "awaiting"
     live = row.status == "awaiting_live" and await asyncio.to_thread(pq_store.claim_live_answer,
         question_id, prompt, responses_json or None,
     )
@@ -936,7 +952,9 @@ def list_pending_questions(
     rows = (
         pq_store.list_recent(bot_id=bot_id, user_id=user_id, limit=capped)
         if include_resolved
-        else pq_store.list_awaiting(bot_id=bot_id, user_id=user_id, limit=capped)
+        else _expire_dead_questions(
+            service, pq_store, pq_store.list_awaiting(bot_id=bot_id, user_id=user_id, limit=capped),
+        )
     )
     return PendingQuestionList(
         data=[PendingQuestionItem(**pq_store.row_to_dict(r)) for r in rows],

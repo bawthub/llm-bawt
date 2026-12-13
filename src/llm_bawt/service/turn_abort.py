@@ -123,6 +123,11 @@ async def abort_turn(
     stop["source"] = source
     coordinator.record_outcome(turn.id, stop["bridge_state"])
     coordinator.settle(turn.id, stop)
+    if question_store is not None:
+        # A question the run emitted while the stop was in flight lands after
+        # the first sweep; expire it now that the run is gone (review r2).
+        for question_id in question_store.abandon_for_turn(turn.id):
+            await _publish_question_abandoned(turn, question_id)
     _wake_dispatcher(service)
     await publish_abort_snapshot(service, turn.id)
     return f"aborted:{stop['bridge_state']}"
