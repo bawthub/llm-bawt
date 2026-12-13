@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 from typing import Any
 import uuid
 
@@ -18,6 +19,8 @@ from sqlmodel import Session, select
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
 
 from .turn_log_schema import TERMINAL_TURN_STATUSES, TurnLog
+
+logger = logging.getLogger(__name__)
 
 LEASE_SECONDS = 60
 RENEW_SECONDS = 20
@@ -90,6 +93,37 @@ def consume_protocol_reservation(connection, *, turn_id: str, bot_id: str, user_
     connection.execute(TurnLog.__table__.update().where(TurnLog.id == turn_id).values(**fields))
     return FollowerLease(turn_id, fields["follower_owner"], fields["follower_lease_until"],
                          fields["assistant_message_id"])
+
+
+def _turn_log_summary(session: Session, row: TurnLog) -> dict | None:
+    """TASK-3198: the turn-log list row this terminal produces, so live views
+    (the Tasks timeline) merge it from the event instead of re-reading
+    /turn-logs. Same fields and derivations as the list route."""
+    from sqlalchemy import func
+    from .routes.turn_logs import _response_tail
+    from .tool_call_store import ToolCallRecord
+    tool_calls: int | None = None
+    try:
+        # A savepoint, so a failed count can't abort the terminal commit.
+        with session.begin_nested():
+            tool_calls = int(session.exec(
+                select(func.count()).select_from(ToolCallRecord).where(ToolCallRecord.turn_id == row.id)
+            ).one() or 0)
+    except Exception:
+        logger.warning("turn_log tool-call count failed for %s", row.id, exc_info=True)
+    try:
+        text_ = row.response_text or ""
+        return {
+            "id": row.id, "created_at": _aware(row.created_at).isoformat(),
+            "model": row.model, "status": row.status, "latency_ms": row.latency_ms,
+            "user_prompt": row.user_prompt, "response_preview": text_[:300] or None,
+            "response_tail": _response_tail(text_),
+            "tool_call_count": tool_calls,
+            "token_usage": json.loads(row.token_usage_json) if row.token_usage_json else None,
+        }
+    except Exception:
+        logger.warning("turn_log summary failed for %s", row.id, exc_info=True)
+        return None  # clients fall back to one per-bot re-read
 
 
 def _aware(value: datetime) -> datetime:
@@ -329,6 +363,7 @@ class TurnTerminalProtocol:
                 "animation": row.animation, "question_id": row.question_id,
                 "attachments": attachments, "balance_update": balance,
                 "model": row.model, "ts": now.timestamp(),
+                "turn_log": _turn_log_summary(session, row),
             }
             tail = None
             if tts_tail is not None and status not in {"cancelled", "aborted"}:

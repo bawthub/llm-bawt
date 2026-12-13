@@ -338,6 +338,12 @@ def test_commit_freezes_full_winner_before_any_projection_and_revokes_owner(prot
     assert completion["changed_files"] == {"files": [{"path": "frozen.py"}]}
     assert completion["balance_update"] == {"frozen": "balance-after-charge"}
     assert completion["text_offset"] == 17 and completion["tts_text"] == "frozen speech"
+    # TASK-3198: the list row rides the event, so live views need no re-read.
+    summary = completion["turn_log"]
+    assert summary["id"] == turn and summary["status"] == "ok"
+    assert summary["response_preview"] == "the winning answer"
+    assert summary["tool_call_count"] in (0, None)  # None: this fixture has no tool table
+    assert summary["token_usage"]["output_tokens"] == 9 and summary["latency_ms"] >= 0
     assert snapshot["tts_tail"]["delta"] == "tail"
     assert snapshot["tts_tail"]["turn_id"] == turn
     protocol.effects.assert_called_once()
