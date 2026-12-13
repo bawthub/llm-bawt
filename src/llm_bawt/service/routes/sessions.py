@@ -297,6 +297,23 @@ async def _first_messages(rows: list[dict]) -> dict[str, dict]:
         return {}
 
 
+# Internal bookkeeping that list clients never read; together it made a
+# 200-row list about 2.5 MB (TASK-3174). The single-session read keeps it.
+_LIST_OMITTED_METADATA = frozenset({
+    "continuity", "context_stats", "system_prompt_pin", "system_prompt_stale",
+    "reset_injected_skills", "working_memory",
+})
+
+
+def _to_list_info(row: dict, first: dict | None = None) -> SessionInfo:
+    info = _to_info(row, first)
+    if info.session_metadata:
+        info.session_metadata = {
+            k: v for k, v in info.session_metadata.items() if k not in _LIST_OMITTED_METADATA
+        }
+    return info
+
+
 def _to_info(row: dict, first: dict | None = None) -> SessionInfo:
     return SessionInfo(
         **(first or {}),
@@ -379,7 +396,7 @@ async def list_sessions(
     return SessionListResponse(
         bot_id=effective_bot,
         user_id=user_id,
-        sessions=[_to_info(r, first.get(str(r.get("id")))) for r in rows],
+        sessions=[_to_list_info(r, first.get(str(r.get("id")))) for r in rows],
         total_count=len(rows),
     )
 
