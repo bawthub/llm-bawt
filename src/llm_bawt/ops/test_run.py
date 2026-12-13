@@ -287,6 +287,29 @@ def deps_body(spec: dict, commit: str, volume: str, job_id: str) -> dict:
             "HostConfig": host}
 
 
+def deps_hold_body(spec: dict, volume: str, job_id: str) -> dict:
+    """A container that is never started and only references the deps volume.
+    It exists from just after the volume is created until the run's cleanup,
+    so Docker refuses another run's prune of the volume for the whole run,
+    including admission waits when no test container references it yet."""
+    return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/true"], "Cmd": [],
+            "Labels": _labels(job_id, "deps-hold"),
+            "HostConfig": {"NetworkMode": "none", "RestartPolicy": {"Name": "no"},
+                           "Mounts": [{"Type": "volume", "Source": volume, "Target": "/deps", "ReadOnly": True}]}}
+
+
+def deps_volume_prefix(repo: str) -> str:
+    return f"llm-bawt-ops-deps-{repo}-"
+
+
+_DEPS_DIGEST = re.compile(r"[0-9a-f]{20}")
+
+
+#: A suite whose deps volume lacks the ready marker stops with this message
+#: instead of running on an empty volume (Docker auto-creates a missing one).
+DEPS_NOT_READY = "test_run: the shared deps volume is not ready (/deps/.ready missing)"
+
+
 #: The stock postgres entrypoint starts as root, chowns the data and socket
 #: directories, then drops to the postgres user (gosu). Exactly these three
 #: capabilities make that work (proven on the Docker host with the pinned
@@ -377,7 +400,9 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     make_vars = " ".join(quote_sh(v) for v in deps.get("make_vars", [])) if deps_volume else ""
     if job.get("tests_var") and tests:
         make_vars = (make_vars + " " + quote_sh(f"{job['tests_var']}={' '.join(tests)}")).strip()
-    script = ("set -eu; commit=$1; shift; mkdir -p /work/home /work/cache; "
+    ready = (f"if [ ! -e /deps/.ready ]; then echo {quote_sh(DEPS_NOT_READY)} >&2; exit 97; fi; "
+             if deps_volume else "")
+    script = ("set -eu; commit=$1; shift; " + ready + "mkdir -p /work/home /work/cache; "
               + checkout_script("/work/src").replace('"$1"', '"$commit"') +
               "cd /work/src; " + write_binding + setup +
               "unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES MAKEFILES; "
@@ -636,7 +661,9 @@ def job_alive(api, job_id: str) -> bool:
             {"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})) or []
     except (OSError, RuntimeError, ValueError):
         return True
-    return any(row.get("State") not in ("exited", "dead") for row in rows)
+    # The deps hold is never started and uses nothing, so it doesn't count.
+    return any(row.get("State") not in ("exited", "dead")
+               and (row.get("Labels") or {}).get(RUN_LABEL) != "deps-hold" for row in rows)
 
 
 def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=time.monotonic,
@@ -914,8 +941,13 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
 
 def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, raw_api, sleep=time.sleep) -> str:
     """Build the shared deps volume unless it is ready; prune this repo's other
-    deps volumes (one in use by another run refuses removal and stays)."""
+    deps volumes. Every run holds its own volume with a never-started container
+    (:func:`deps_hold_body`) until its cleanup, so a volume another run still
+    needs refuses removal and stays (TASK-3206)."""
     api.request("POST", "/volumes/create", body={"Name": volume, "Labels": {DEPS_LABEL: spec["repo"]}})
+    # If another run's prune lands between these two calls, the hold makes
+    # Docker create the volume empty; the build below then fills it.
+    _create(api, f"llm-bawt-ops-deps-hold-{names(job_id)['tag']}", deps_hold_body(spec, volume, job_id), created)
     unit = f"{job_id}:deps"
     ledger.reserve(unit, job_id, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
                    alive=lambda other: job_alive(raw_api, other), sleep=sleep)
@@ -929,15 +961,18 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
     if status != 0:
         raise RuntimeError(f"test_run could not prepare dependencies: exit {status}\n{output[-4000:]}")
     state = "built" if "deps-built" in output else "reused"
+    # By name, not label: a volume Docker auto-created for a mount has no label.
+    prefix = deps_volume_prefix(spec["repo"])
     try:
         rows = (api.request("GET", "/volumes?" + urlencode({"filters": json.dumps(
-            {"label": [f"{DEPS_LABEL}={spec['repo']}"]})})) or {}).get("Volumes") or []
+            {"name": [prefix]})})) or {}).get("Volumes") or []
     except (OSError, RuntimeError, ValueError, AttributeError):
         rows = []
     for row in rows:
-        if row.get("Name") and row["Name"] != volume:
+        name = row.get("Name") or ""
+        if name != volume and name.startswith(prefix) and _DEPS_DIGEST.fullmatch(name[len(prefix):]):
             try:
-                api.request("DELETE", f"/volumes/{quote(row['Name'], safe='')}")
+                api.request("DELETE", f"/volumes/{quote(name, safe='')}")
             except (OSError, RuntimeError):
                 pass  # in use by a run still going; the next build prunes it
     return state

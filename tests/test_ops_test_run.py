@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 
 import pytest
 
@@ -784,6 +785,93 @@ def test_deps_are_built_once_into_a_shared_read_only_volume():
         assert "(link-deps); " in script and "'DEV_ENV=env PATH=/work/venv/bin'" in script
     assert not any(m == "DELETE" and p == f"/volumes/{vol}" for m, p in api.calls)
     assert api.removed == set(api.created)
+
+
+class VolumeDocker:
+    """Docker's volume rules: removing a volume any container references is
+    refused, and a container naming a missing volume auto-creates it empty
+    and unlabeled. ``.ready`` stands for a finished deps build."""
+
+    def __init__(self):
+        self.volumes, self.containers, self.n = {}, {}, 0
+
+    def request(self, method, path, body=None):
+        if path.startswith("/volumes/create"):
+            self.volumes.setdefault(body["Name"], {"labels": body.get("Labels") or {}, "ready": False})
+            return {}
+        if method == "GET" and path.startswith("/volumes"):
+            return {"Volumes": [{"Name": n, "Labels": v["labels"]} for n, v in self.volumes.items()]}
+        if method == "DELETE" and path.startswith("/volumes/"):
+            name = urllib.parse.unquote(path.split("/")[2])
+            if any(m.get("Source") == name for c in self.containers.values()
+                   for m in c["HostConfig"].get("Mounts", [])):
+                raise RuntimeError("Docker HTTP 409: volume is in use")
+            self.volumes.pop(name, None)
+            return None
+        if path.startswith("/containers/create"):
+            for m in body["HostConfig"].get("Mounts", []):
+                if m.get("Type") == "volume":
+                    self.volumes.setdefault(m["Source"], {"labels": {}, "ready": False})
+            self.n += 1
+            cid = f"c{self.n}"
+            self.containers[cid] = body
+            return {"Id": cid}
+        if path.startswith("/containers/json"):
+            return []
+        if method == "DELETE" and path.startswith("/containers/"):
+            self.containers.pop(path.split("/")[2].split("?")[0], None)
+            return None
+        if path.endswith("/wait"):
+            return {"StatusCode": 0}
+        return {}
+
+    def attach_stream(self, cid, idle_timeout=...):
+        body = self.containers[cid]
+        vol = [m["Source"] for m in body["HostConfig"]["Mounts"] if m["Target"] == "/deps"][0]
+        built = not self.volumes[vol]["ready"]
+        self.volumes[vol]["ready"] = True
+        return FakeStream(b"deps-built\n" if built else b"deps-ready\n")
+
+
+def test_overlapping_runs_with_different_lockfiles_keep_each_others_deps(tmp_path):
+    """TASK-3206: run B (a new lockfile) prunes while run A sits between its
+    deps build and its test containers. A's volume must survive, ready."""
+    docker, spec = VolumeDocker(), _spec(deps=_DEPS)
+    ledger = test_run.AdmissionLedger(tmp_path / "ledger")
+    vol_a = test_run.deps_volume(spec, "sha256:a", {"uv.lock": "a"})
+    vol_b = test_run.deps_volume(spec, "sha256:a", {"uv.lock": "b"})
+    stale = test_run.deps_volume(spec, "sha256:a", {"uv.lock": "old"})
+    docker.volumes[stale] = {"labels": {}, "ready": False}  # auto-created, unlabeled
+    docker.volumes["llm-bawt-ops-deps-sample-extra-0123456789abcdef0123"] = {"labels": {}, "ready": False}
+    made_a, made_b = [], []
+    assert test_run._ensure_deps(docker, spec, SHA, vol_a, "jobA", made_a, 16, ledger, docker) == "built"
+    assert test_run._ensure_deps(docker, spec, SHA, vol_b, "jobB", made_b, 16, ledger, docker) == "built"
+    assert docker.volumes[vol_a] == {"labels": {test_run.DEPS_LABEL: "sample"}, "ready": True}
+    assert stale not in docker.volumes  # unlabeled leftovers are pruned by name
+    assert "llm-bawt-ops-deps-sample-extra-0123456789abcdef0123" in docker.volumes  # another repo's
+    holds = [c for c in docker.containers.values() if c["Labels"][test_run.RUN_LABEL] == "deps-hold"]
+    assert len(holds) == 2 and all(c["Labels"][test_run.JOB_LABEL] in ("jobA", "jobB") for c in holds)
+    # A's cleanup drops its hold; B's next run may then prune A's volume.
+    assert test_run._cleanup(docker, "jobA", made_a, [], None) == []
+    test_run._ensure_deps(docker, spec, SHA, vol_b, "jobC", [], 16, ledger, docker)
+    assert vol_a not in docker.volumes and docker.volumes[vol_b]["ready"]
+
+
+def test_suite_stops_clearly_when_its_deps_volume_is_not_ready():
+    body = test_run.suite_body(_spec(deps=_DEPS), {"name": "u", "targets": ["a"]}, "j", "n", None, SHA,
+                               deps_volume="vol")
+    script = body["Entrypoint"][-2]
+    assert script.index("/deps/.ready") < script.index("link-deps") and "exit 97" in script
+    plain = test_run.suite_body(_spec(), {"name": "u", "targets": ["a"]}, "j", "n", None, SHA)
+    assert "/deps/.ready" not in plain["Entrypoint"][-2]
+
+
+def test_deps_hold_does_not_keep_a_job_alive():
+    class Api:
+        def request(self, method, path, body=None):
+            return [{"State": "created", "Labels": {test_run.RUN_LABEL: "deps-hold"}}]
+
+    assert test_run.job_alive(Api(), "j") is False
 
 
 def test_deps_key_changes_with_lockfile_image_or_recipe():
