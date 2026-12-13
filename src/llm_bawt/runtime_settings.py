@@ -1086,4 +1086,9 @@ def resolve_job_model(config: Config, key: str) -> str | None:
     default = definition.default if definition is not None else None
     resolver = RuntimeSettingsResolver(config=config, bot=None)
     value = resolver.resolve(key, fallback=default)
+    if not value and key == "maintenance_model":
+        # TASK-3161: an unset default job model is filled from the first bot
+        # whose model background jobs can serve (API key or no auth).
+        from .service.maintenance_default import ensure_default_maintenance_model
+        value = ensure_default_maintenance_model(config)
     return value or None

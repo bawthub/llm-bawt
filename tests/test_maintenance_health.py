@@ -137,7 +137,7 @@ def test_raw_error_text_never_reaches_reason_or_log(caplog):
     assert secret not in str(health.checks_payload()) and secret not in caplog.text
 
 
-def test_unset_utility_model_is_shown_but_not_a_failure(monkeypatch):
+def test_unset_utility_model_needs_attention_but_is_not_a_failure(monkeypatch):
     from fastapi import HTTPException
     from llm_bawt.service import utility_completion as uc
 
@@ -148,8 +148,9 @@ def test_unset_utility_model_is_shown_but_not_a_failure(monkeypatch):
     with pytest.raises(HTTPException):
         uc.complete_utility(SimpleNamespace(model=None))
     assert _only(health) == [{
-        "name": "utility_completion", "status": "ok",
-        "reason": "not configured (maintenance_model is not set); off until a model is set",
+        "name": "utility_completion", "status": "degraded",
+        "reason": "not configured (maintenance_model is not set); off until a model is set. "
+                  "Add an API-key or local model connection",
     }]
 
 
@@ -175,8 +176,9 @@ def unconfigured_jobs(monkeypatch):
 def _assert_unconfigured(health, job, fallback):
     row = next(row for row in _only(health) if row["name"] == job)
     effect = "using the built-in fallback" if fallback else "off until a model is set"
-    assert row == {"name": job, "status": "ok",
-                   "reason": f"not configured (maintenance_model is not set); {effect}"}
+    assert row == {"name": job, "status": "degraded",
+                   "reason": f"not configured (maintenance_model is not set); {effect}. "
+                             "Add an API-key or local model connection"}
 
 
 @pytest.mark.parametrize("fallback", [False, True])

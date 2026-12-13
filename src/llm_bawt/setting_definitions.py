@@ -573,8 +573,10 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="Default job model (all jobs)",
         help="Default model for every background job. Each job (summarization, "
              "profile maintenance) inherits this unless it has its "
-             "own model set below. This is the last resort, so it always has a "
-             "value — an all-unset instance runs on it.",
+             "own model set below. Background jobs need an API-key or local "
+             "model; subscription logins can't run them. When unset, the first "
+             "bot model that qualifies is filled in automatically; with none, "
+             "summaries, titles and recall stay off and System health flags it.",
         legacy_keys=("MAINTENANCE_MODEL",),
         ui_widget="model",
     ),

@@ -111,6 +111,8 @@ class JobState:
     since: str | None = None
     last_at: str | None = None
     note: str | None = None
+    # TASK-3161: not failing, but needs the operator (no usable model at all).
+    attention: bool = False
 
 
 def _publish(reason: str) -> None:
@@ -139,15 +141,17 @@ class MaintenanceHealth:
             _publish(f"maintenance {job} ok")
 
     def record_unconfigured(self, job: str, note: str) -> None:
-        """No model is set for ``job``: an operator choice, not a failure (TASK-2522).
+        """No usable model for ``job``: not a failure, but needs attention.
 
-        The row stays ``ok`` with ``note`` as its reason, so it shows what the
-        job does without raising the bell. A configured model that can't serve
-        is still a failure (``record_failure``).
+        Recorded only after an unset ``maintenance_model`` could not be filled
+        from any API-key or local bot model (TASK-3161), so the row reports
+        ``degraded`` with ``note`` as its reason and raises the bell instead
+        of a silent ok. A configured model that can't serve is still a
+        failure (``record_failure``).
         """
         with self._lock:
             previous = self._jobs.get(job)
-            self._jobs[job] = JobState(job=job, ok=True, note=note, last_at=_now())
+            self._jobs[job] = JobState(job=job, ok=True, note=note, last_at=_now(), attention=True)
         if previous is None or not previous.ok or previous.note != note:
             _publish(f"maintenance {job} not configured")
 
@@ -177,7 +181,8 @@ class MaintenanceHealth:
         checks = []
         for state in sorted(self.snapshot(), key=lambda s: s.job):
             if state.ok:
-                checks.append({"name": state.job, "status": "ok", "reason": state.note})
+                status = "degraded" if state.attention else "ok"
+                checks.append({"name": state.job, "status": status, "reason": state.note})
                 continue
             served = "/".join(p for p in (state.provider, state.credential) if p) or "no client"
             times = f"{state.failures}x since {state.since}" if state.failures > 1 else f"at {state.since}"
@@ -190,13 +195,15 @@ class MaintenanceHealth:
 
 
 def record_unconfigured(job: str, setting: str, *, fallback: bool) -> None:
-    """A job whose model setting is unset: visible, but not a failure (TASK-2522).
+    """A job with no usable model: needs attention, not a failure (TASK-2522, TASK-3161).
 
     ``fallback`` says whether the job still runs on its built-in heuristics;
     without one, the feature is simply off until a model is set.
     """
     effect = "using the built-in fallback" if fallback else "off until a model is set"
-    _registry.record_unconfigured(job, f"not configured ({setting} is not set); {effect}")
+    _registry.record_unconfigured(
+        job, f"not configured ({setting} is not set); {effect}. "
+             "Add an API-key or local model connection")
 
 
 _registry = MaintenanceHealth()
