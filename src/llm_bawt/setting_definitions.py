@@ -44,6 +44,17 @@ SUMMARIZATION_JOB_DEFAULTS = {
 }
 
 
+# Tuning page topic groups (TASK-3195), in display order.
+GROUP_CONVERSATION = "Conversation & memory"
+GROUP_AGENTS = "Claude Code agents"
+GROUP_MODELS = "Models"
+GROUP_VOICE = "Voice"
+GROUP_SYSTEM = "System & URLs"
+SETTING_GROUPS: tuple[str, ...] = (
+    GROUP_CONVERSATION, GROUP_AGENTS, GROUP_MODELS, GROUP_VOICE, GROUP_SYSTEM,
+)
+
+
 @dataclass(frozen=True)
 class SettingDefinition:
     """One typed setting."""
@@ -62,6 +73,9 @@ class SettingDefinition:
     # the UI to render a model-alias picker (dropdown of /v1/models) instead of
     # a free-text box. Surfaced verbatim in /v1/config/schema (TASK-522).
     ui_widget: str = ""
+    # Topic the Tuning page groups this setting under (TASK-3195): one of
+    # SETTING_GROUPS. Every definition declares one.
+    group: str = ""
 
 
 # Canonical typed settings. Keyed by setting key.
@@ -74,6 +88,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=True,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Carry prior conversation into context",
         help=(
             "Coarse master gate — a MIRROR of history_scope (TASK-518): true iff "
@@ -96,6 +111,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="inline+summaries",
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="History scope",
         help=(
             "What prior context is carried, as two independent bits: "
@@ -119,6 +135,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=12000,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Raw history token budget",
         help=(
             "Tokens of recent raw conversation to carry (the inline-history "
@@ -137,6 +154,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=0,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Raw history max age (hours)",
         help=(
             "Age bound on the raw inline-history bucket (TASK-647): messages "
@@ -154,6 +172,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=5,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Summaries in context",
         help=(
             "Max rolling summaries injected into the prompt. 0 = carry no "
@@ -168,6 +187,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=3000,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Seed per-message char cap",
         help=(
             "Max characters any single message may occupy in a fresh-session "
@@ -184,6 +204,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=True,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Compact summary form",
         help=(
             "Use the shorter/compressed summary representation in the prompt to "
@@ -201,6 +222,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=0.5,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Fresh-conversation gap (hours)",
         help=(
             "Chat bots only: when the previous message is older than this many "
@@ -215,6 +237,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=False,
         applies_to=("agent", "chat"),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Working memory",
         help=(
             "Bot scope only (TASK-1281): enables the working_memory_* tools for "
@@ -231,6 +254,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=12000,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Injected skill token cap (per skill)",
         help=(
             "Global only: the largest SKILL.md body (estimated tokens) that may be "
@@ -246,6 +270,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Grant manager capability",
         help=(
             "Global only: a role-tag capability. Bots holding a role with it may "
@@ -262,6 +287,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Model switch capability",
         help=(
             "Global only: a role-tag capability. Bots holding a role with it may "
@@ -278,6 +304,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Ops resume coordinator capability",
         help=(
             "Global only: a role-tag capability. When a quiesce ops job runs and "
@@ -295,6 +322,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: the per-bot voice is the bot_profiles column.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
         label="Default voice",
         help=(
             "Global only: the TTS voice id used by any bot that has no voice of "
@@ -308,6 +336,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=25000,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Injected skills token cap (per bot)",
         help=(
             "Global only: the most estimated tokens of injected skill bodies one "
@@ -323,6 +352,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=["*.release-*"],
         applies_to=(),  # GLOBAL-ONLY
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Chain check: release operations",
         help=(
             "Global only: operation slug patterns (fnmatch). When an ops job of a "
@@ -338,6 +368,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Install name",
         help=(
             "Global only: this install's name in bot addresses on other connected "
@@ -351,6 +382,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=["*.restart-*", "container.restart", "*.deploy-*-image"],
         applies_to=(),  # GLOBAL-ONLY
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Chain check: restart operations",
         help=(
             "Global only: operation slug patterns (fnmatch). When an ops job of a "
@@ -369,6 +401,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         ],
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Claude Code disabled SDK tools",
         help=(
             "Global Claude Code harness policy: tool names withheld from every "
@@ -387,6 +420,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         ]},
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Claude Code preloaded BawtHub tools",
         help=(
             "TASK-2972: BawtHub MCP tools whose schemas Claude Code loads up front "
@@ -402,6 +436,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=False,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Batch idle inbox",
         help=(
             "TASK-1252: when this agent is idle, plain inter-bot messages queued "
@@ -415,6 +450,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=75,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Agent context warning (%)",
         help="Resident prompt percentage that marks context health as warning.",
     ),
@@ -424,6 +460,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=90,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Agent context critical (%)",
         help="Resident prompt percentage that triggers preventive maintenance before autonomous delivery.",
     ),
@@ -433,6 +470,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="reset_retain_history",
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Agent critical-context action",
         help=(
             "Preventive action for a critical agent context before durable delivery. "
@@ -446,6 +484,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=300,
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Synchronous bot reply wait (s)",
         help=(
             "Global maximum wait for bots_send_message(wait_for_reply=true). "
@@ -458,6 +497,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=600,
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Queue hold after Stop (s)",
         help=(
             "After a user Stop, the bot's queued deliveries wait this long (or until "
@@ -471,6 +511,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=False,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Durable terminal commit for new turns",
         help=(
             "Opt eligible new turns into fenced terminal recovery. Requires global "
@@ -484,6 +525,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="report",
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Durable turn terminal recovery",
         help=(
             "report discovers expired protocol followers without writes; recover observes "
@@ -497,6 +539,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="notify",
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Cancelled-delivery notices",
         help=(
             "When a bot's message to another bot is cancelled before it runs, tell the "
@@ -510,6 +553,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="notify",
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Approver notices",
         help=(
             "When another bot's ops approval is pending, tell each bot that may decide "
@@ -523,6 +567,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Agent turn timeout (s)",
         help="Agent bots only: max seconds for a single agent turn before timeout.",
         legacy_keys=("timeout_seconds",),
@@ -534,6 +579,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=("agent",),
         storage=STORAGE_AGENT_BACKEND_CONFIG,
+        group=GROUP_AGENTS,
         label="Session key",
         help="Agent bots only: stable session identity. Not a tunable — do not edit casually.",
         legacy_keys=("session_key",),
@@ -545,6 +591,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=True,
         applies_to=("chat",),
         storage=STORAGE_REQUEST_FLAG,
+        group=GROUP_CONVERSATION,
         label="Include summaries",
         help="Chat bots only: include summary rows when assembling history. "
              "Superseded by session_memory_continuity.",
@@ -570,6 +617,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="",
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Default job model (all jobs)",
         help="Default model for every background job. Each job (summarization, "
              "profile maintenance) inherits this unless it has its "
@@ -589,6 +637,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Summarization model",
         help="Model the history-summarization and profile jobs run. Unset = "
              "inherit the default job model (maintenance_model).",
@@ -602,6 +651,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=False,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Companion memory",
         help="Talk like a companion and recall significant moments and digests "
              "of past conversations on every turn.",
@@ -614,6 +664,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=False,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Approved guidance in prompt",
         help="Add the user's approved guidance (standing instructions and active "
              "preferences) to this bot's prompt. Protected bots never receive it.",
@@ -624,6 +675,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Profile maintenance model",
         help="Model the profile-maintenance job runs. Unset = inherit the "
              "default job model (maintenance_model).",
@@ -639,6 +691,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Backup job model (spending limit or unreachable)",
         help="Used when a background job's provider reports a spending limit "
              "or can't be reached; jobs return to the primary once it is "
@@ -654,6 +707,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Background job reasoning effort",
         help="Reasoning effort sent with background job calls (summaries, "
              "profiles) on models that accept one, e.g. none, low, "
@@ -666,6 +720,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=3600,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Backup job model cooldown (seconds)",
         help="How long jobs stay on the backup before one call retries the "
              "primary, when the provider gives no reset time of its own.",
@@ -686,6 +741,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=("agent",),
         storage=STORAGE_AGENT_BACKEND_CONFIG,
+        group=GROUP_MODELS,
         label="Subagent / background model",
         help=(
             "Agent bots only: model used for Claude Code's internal subagents "
@@ -708,6 +764,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=128000,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Default model context window",
         help=(
             "Fallback context window (tokens) used ONLY when a model has no "
@@ -725,6 +782,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         applies_to=(),  # GLOBAL-ONLY: per-model overrides live in the catalog
                         # (models.compact_threshold), not on bots.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Agent compact threshold",
         help=(
             "Claude Code auto-compact window (tokens) for agent bots, used when "
@@ -742,6 +800,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=("agent",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Prompt cache TTL",
         help=(
             "Claude Code prompt-cache lifetime on the native Anthropic path: "
@@ -756,6 +815,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="",
         applies_to=(),  # GLOBAL-ONLY
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Default bot",
         help=(
             "Bot slug used when a request names no bot (TASK-2404). The "
@@ -769,6 +829,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=4096,
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Max output tokens",
         help=(
             "Model output CAPABILITY — the max tokens the model may generate per "
@@ -787,6 +848,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
                         # bot overrides impossible. Resolved via
                         # resolve_global_runtime_setting(), which ignores bot rows.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_MODELS,
         label="Request output reserve",
         help=(
             "Tokens held back from the context window for the model's reply. "
@@ -803,6 +865,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=True,
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
         label="Clean up speech before sending",
         help=(
             "A fast model fixes mishearings, cut-off small words and grammar in "
@@ -815,6 +878,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
         label="Speech cleanup model",
         help=(
             "Catalog model for the speech cleanup pass. Empty uses the "
@@ -827,6 +891,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=60,
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
         label="Question answer live wait (seconds)",
         help="Seconds to hold a Claude Code AskUserQuestion in the current turn. 0 disables the live wait and uses a continuation turn.",
     ),
@@ -837,6 +902,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         applies_to=(),  # GLOBAL-ONLY (TASK-602 Tier 1): no per-bot override.
                         # Resolved via resolve_global_runtime_setting(); bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Summarization job parameters",
         help=(
             "Tier-1 offline-summarization job settings as ONE global dict: "
@@ -864,6 +930,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=30,
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_SYSTEM,
         label="Playground trash retention (days)",
         help="A Playground artifact in Trash is deleted forever this many days after it was trashed.",
     ),
