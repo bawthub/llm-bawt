@@ -189,6 +189,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=70,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Compact at (% of prompt budget)",
         help=(
             "Raw conversation grows unchanged until it reaches this share of "
@@ -204,6 +205,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=40,
         applies_to=("chat",),
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
         label="Compact down to (% of prompt budget)",
         help=(
             "After a compaction, this share of the prompt budget stays as raw "
