@@ -275,6 +275,17 @@ class CodexEventMixin(ToolImageMixin):
             item_buffers["__done_emitted__"] = True
             return seq, False, None
 
+        if et == "reasoning.delta":
+            text = getattr(event, "text", "") or ""
+            if text:
+                seq += 1
+                self._publish_event(
+                    request_id, session_key, seq,
+                    kind=AgentEventKind.REASONING_DELTA,
+                    text=text,
+                )
+            return seq, False, None
+
         # ---- item events: started / updated / completed --------------------
         item = getattr(event, "item", None) or self._dig(event, "item")
 

@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 # exec reports a stopped turn this way; the send treats it as an abort.
 ABORTED = "aborted"
+REASONING = "reasoning.delta"
 
 _CAMEL = re.compile(r"(?<!^)(?=[A-Z])")
 
@@ -71,6 +72,7 @@ class AppServerEventAdapter:
     def __init__(self) -> None:
         self._agent_text: dict[str, str] = {}
         self._usage: dict | None = None
+        self._reasoning_key: tuple[str, Any] | None = None
 
     def adapt(self, note: Mapping[str, Any]) -> SimpleNamespace | None:
         """The exec-style event for one notification, or ``None`` to skip it."""
@@ -78,9 +80,23 @@ class AppServerEventAdapter:
         params = note.get("params") or {}
         if not isinstance(params, Mapping):
             return None
+        if method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
+            # TASK-3138: reasoning summaries stream into the reasoning lane.
+            delta = str(params.get("delta") or "")
+            if not delta:
+                return None
+            item_id = str(params.get("itemId") or "")
+            index = params.get("summaryIndex", params.get("contentIndex"))
+            key = (item_id, index)
+            separator = "\n\n" if self._reasoning_key is not None and self._reasoning_key != key else ""
+            self._reasoning_key = key
+            return SimpleNamespace(type=REASONING, text=separator + delta)
         if method in ("item/started", "item/completed"):
             item = params.get("item")
             if not isinstance(item, Mapping):
+                return None
+            if item.get("type") == "reasoning":
+                # Its text arrives as deltas; it is not a tool card.
                 return None
             converted = self._item(item)
             if method == "item/completed" and converted.type == "agent_message":

@@ -159,7 +159,11 @@ class CodexAppServerMixin:
             # thread open/resume failures before this boundary are replay-safe.
             item_buffers["__replay_unsafe__"] = True
             started = await client.request(
-                "turn/start", {"threadId": thread_id, "input": app_server_input(prompt_input)},
+                "turn/start", {
+                    "threadId": thread_id, "input": app_server_input(prompt_input),
+                    # TASK-3138: ask for reasoning summaries to stream.
+                    "summary": "auto",
+                },
                 timeout=self._request_timeout,
             )
             turn_id = str(((started or {}).get("turn") or {}).get("id") or "")

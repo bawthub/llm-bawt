@@ -345,6 +345,25 @@ def test_agent_message_deltas_accumulate_per_item():
     assert again.item.text == "!"  # a completed item's text is not carried over
 
 
+def test_reasoning_summaries_become_reasoning_deltas_not_tool_cards():
+    adapter = AppServerEventAdapter()
+    item = {"type": "reasoning", "id": "r1", "summary": [], "content": []}
+    assert adapter.adapt({"method": "item/started", "params": {"item": item}}) is None
+
+    def delta(text, index, item_id="r1"):
+        note = {"method": "item/reasoning/summaryTextDelta",
+                "params": {"itemId": item_id, "summaryIndex": index, "delta": text}}
+        return adapter.adapt(note)
+
+    first = delta("Checking ", 0)
+    assert (first.type, first.text) == ("reasoning.delta", "Checking ")
+    assert delta("the diff.", 0).text == "the diff."
+    assert delta("Next part.", 1).text == "\n\nNext part."
+    assert delta("Another item.", 0, "r2").text == "\n\nAnother item."
+    assert delta("", 0, "r2") is None
+    assert adapter.adapt({"method": "item/completed", "params": {"item": item}}) is None
+
+
 def test_turn_completed_carries_the_latest_thread_total():
     adapter = AppServerEventAdapter()
     for total in (5, 13):
