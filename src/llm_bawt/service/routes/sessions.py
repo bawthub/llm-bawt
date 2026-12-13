@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from ...mcp_server.storage import get_storage
 from ...sessions.first_message import fetch_first_messages
+from ...sessions.session_events import publish_session_updated
 from ...working_memory.session_state import mode_from_flag
 from ..dependencies import get_effective_bot_id, get_service
 from ..logging import get_service_logger
@@ -312,6 +313,20 @@ def _to_list_info(row: dict, first: dict | None = None) -> SessionInfo:
             k: v for k, v in info.session_metadata.items() if k not in _LIST_OMITTED_METADATA
         }
     return info
+
+
+async def _publish_thread_switched(bot_id: str, user_id: str | None, session_id: str) -> None:
+    if not user_id:
+        return
+    try:
+        from ..runtime_switch_rotation import thread_switched_event
+
+        subscriber = getattr(get_service(), "_redis_subscriber", None)
+        if subscriber is not None:
+            await subscriber.publish_tool_event(
+                bot_id, user_id, thread_switched_event(bot_id, user_id, session_id, "activate"))
+    except Exception:
+        log.warning("thread_switched publish failed for %s/%s", bot_id, user_id, exc_info=True)
 
 
 def _to_info(row: dict, first: dict | None = None) -> SessionInfo:
@@ -631,7 +646,12 @@ async def update_session(
 
     row = await storage.get_session(session_id, bot_id=effective_bot)
     first = await _first_messages([row])
-    return _to_info(row, first.get(str(row.get("id"))))
+    info = _to_info(row, first.get(str(row.get("id"))))
+    # TASK-3174: other windows keep the list from the stream, not a refetch.
+    await publish_session_updated(
+        effective_bot, user_id,
+        _to_list_info(row, first.get(str(row.get("id")))).model_dump(mode="json"))
+    return info
 
 
 @router.delete("/v1/sessions/{session_id}", tags=["Sessions"])
@@ -664,6 +684,8 @@ async def delete_session(
         )
         if not ok:
             raise HTTPException(status_code=500, detail="Delete failed")
+        await publish_session_updated(
+            effective_bot, user_id, {"id": session_id, "status": "deleted"})
     return {"session_id": session_id, "status": "deleted", "deleted": True}
 
 
@@ -753,6 +775,9 @@ async def activate_session(
     )
     if not ok:
         raise HTTPException(status_code=404, detail="Session not found")
+    # TASK-3174: activation archives the previous active thread; other
+    # windows refresh their list from the existing thread_switched event.
+    await _publish_thread_switched(effective_bot, user_id, session_id)
     # TASK-638: the scalar agent_backend_config.session_key is retired.
     # The bridge now resolves per-thread SDK keys directly from the thread's
     # agent_session_keys. Thread activation just switches which thread is

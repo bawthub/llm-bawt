@@ -102,8 +102,12 @@ def _first_message(conn, session_id: str, bot_id: str, user_id: str | None):
 
 
 def store_generated_title(conn, session_id: str, bot_id: str, user_id: str | None,
-                          title: str) -> bool:
-    """Fill the title only when nobody has named the session. True if stored."""
+                          title: str) -> str | bool:
+    """Fill the title only when nobody has named the session.
+
+    Truthy if stored: the session's owner id (for its stream event), or True
+    for an ownerless row. False when the session is already named.
+    """
     import json
 
     from sqlalchemy import text
@@ -123,11 +127,13 @@ def store_generated_title(conn, session_id: str, bot_id: str, user_id: str | Non
           )
           AND COALESCE(s.session_metadata->>'title_source', '')
               IN ('', 'auto', 'default', 'generated')
-        RETURNING s.id
+        RETURNING s.id, s.user_id
     """), {"id": session_id, "bot": bot_id, "user": user_id,
            "patch": json.dumps({"title": title, "title_source": TITLE_SOURCE}),
            **first_message_params()}).first()
-    return row is not None
+    if row is None:
+        return False
+    return row[1] or True
 
 
 NO_ELIGIBLE = object()
@@ -175,6 +181,10 @@ def generate_session_title(engine, session_id: str, bot_id: str, user_id: str | 
     with engine.begin() as conn:
         stored = store_generated_title(conn, session_id, bot_id, user_id, title)
     logger.info("session title %s for %s", "stored" if stored else "skipped (named)", session_id)
+    if stored:
+        from .session_events import publish_title_sync
+        owner = stored if isinstance(stored, str) else user_id
+        publish_title_sync(bot_id, owner, session_id, title, TITLE_SOURCE)
     return title if stored else None
 
 

@@ -222,3 +222,18 @@ def test_unrelated_first_message_is_skipped_by_generator(engine):
     assert generate_session_title(engine, "s14", "bot-a", "operator", model,
                                   trigger_ids={"other"}) is gt.NOT_TRIGGERED
     assert model.calls == []
+
+
+def test_stored_title_publishes_to_the_session_owner(engine, monkeypatch):
+    """TASK-3174: open windows get the title from the stream, not a refetch."""
+    from llm_bawt.sessions import session_events
+
+    sent = []
+    monkeypatch.setattr(session_events, "publish_title_sync",
+                        lambda *args: sent.append(args))
+    _session(engine, "s20", {}, [("m1", "user", "plan a trip to the coast")])
+    assert generate_session_title(engine, "s20", "bot-a", None, Model("Coast trip")) == "Coast trip"
+    assert sent == [("bot-a", "operator", "s20", "Coast trip", gt.TITLE_SOURCE)]
+    _session(engine, "s21", {"title": "Mine", "title_source": "user"}, [("m2", "user", "hi")])
+    generate_session_title(engine, "s21", "bot-a", None, Model("Other"))
+    assert len(sent) == 1
