@@ -184,7 +184,7 @@ def test_services_changed_carries_the_inventory(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize("body", [
     {"_type": "services_changed"},
     {"_type": "services_changed", "services": []},
-    {"_type": "services_changed", "services": {"x": "y" * 300_000}},
+    {"_type": "services_changed", "services": {"x": "y" * 4_300_000}},
 ])
 def test_services_changed_refuses_other_shapes(monkeypatch: pytest.MonkeyPatch, body: dict) -> None:
     subscriber = _subscriber()

@@ -159,9 +159,11 @@ async def publish_health_changed(event: HealthChangedEvent):
     return await _publish(event.to_event(), "health")
 
 
-# A snapshot BawtHub reads (health verdict, service inventory) is small; the
-# cap keeps a runaway payload off every window's stream.
-MAX_SNAPSHOT_BYTES = 256 * 1024
+# A snapshot BawtHub reads (health verdict, service inventory) is usually a
+# few KB; the supported inventory bounds (16 services x 2,048 instances) reach
+# ~300 KB. The cap sits well above that and only keeps a runaway payload off
+# every window's stream.
+MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
 
 def _bounded_snapshot(value: dict | None, field: str) -> dict | None:
