@@ -439,16 +439,21 @@ def balance_update_for_turn(engine, token_usage_json: Any, *, connection=None) -
 
     ``None`` means the turn's committed usage names no balance path, so it moved
     no balance. Never raises: a balance read that fails degrades to the
-    ``refresh`` form (readers refetch once) instead of dropping turn_complete.
+    ``refresh`` form instead of dropping turn_complete. Every finished turn on a
+    reported path also asks for a ``provider_usage`` push (TASK-3179), which is
+    how windows learn a provider-reported credit or new subscription windows.
     """
     path = _frozen_path(_usage(token_usage_json))
+    from .usage_push import request_usage_push
+
+    request_usage_push(path)
     adapter = balance_adapter_for_path(path)
     if adapter is None:
         return None
     update: dict[str, Any] = {"provider": adapter.provider, "access_path_key": path}
     refresh = {**update, "balance": None, "updated_at": time.time(), "refresh": True}
     if adapter.balance_mode == BALANCE_PROVIDER:
-        return refresh  # only the provider knows what is left
+        return refresh  # only the provider knows what is left: the push carries it
     try:
         if connection is None:
             row = ApiBalanceStore(engine).read(adapter.provider)

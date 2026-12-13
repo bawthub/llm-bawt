@@ -153,11 +153,20 @@ async def set_balance_endpoint(provider: str, request: BalanceAnchorRequest) -> 
             or amount < 0 or amount >= MAX_BALANCE_USD:
         raise HTTPException(status_code=400, detail="API balance must be a non-negative USD amount")
     await asyncio.to_thread(set_balance, provider, amount)
-    return await _provider_report(provider)
+    return await _published_report(provider)
 
 
 @router.delete("/v1/usage/{provider}/balance", tags=["Usage"])
 async def clear_balance_endpoint(provider: str) -> ProviderUsage:
     _anchored_provider(provider)
     await asyncio.to_thread(clear_balance, provider)
-    return await _provider_report(provider)
+    return await _published_report(provider)
+
+
+async def _published_report(provider: str) -> ProviderUsage:
+    """The post-write report, also pushed to every open window (TASK-3179)."""
+    from ..usage.usage_push import publish_report
+
+    report = await _provider_report(provider)
+    await publish_report(report)
+    return report

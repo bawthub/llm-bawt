@@ -188,6 +188,11 @@ class BackgroundSpendRecorder:
                 created_at=datetime.now(timezone.utc), cost=cost, source=SOURCE_MAINTENANCE,
                 usage_json=json.dumps(entry, default=str),
             )
+        # No turn event carries this charge; open windows get the new balance
+        # pushed instead of refetching it (TASK-3179).
+        from .usage_push import request_usage_push
+
+        request_usage_push(self.path)
         if cost is None:
             logger.warning("Unpriced background call on %s (%s): no reported cost or catalog pricing",
                            self.path, self.model)

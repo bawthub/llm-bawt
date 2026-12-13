@@ -250,6 +250,11 @@ async def lifespan(app):
             # Make subscriber available to every Redis-backed agent backend.
             set_agent_subscriber(redis_subscriber)
 
+            # TASK-3179: usage reports are pushed to windows from this loop.
+            from .usage.usage_push import bind_loop as bind_usage_push
+
+            bind_usage_push(asyncio.get_running_loop())
+
             # DEACTIVATED: passive history drain causes duplicates with
             # finalize_response().  The active chat.send path persists via
             # finalize_response() and does not need this consumer.
