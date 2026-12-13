@@ -37,6 +37,7 @@ async def event_stream(
     consumer_id: str = Query(None, description="Consumer ID for the window's durable cursor"),
     config_only: bool = Query(False, description="Subscribe only to global configuration changes"),
     resume: str = Query(None, description="JSON {stream: last received id} from the client (TASK-2029)"),
+    since: int = Query(None, description="Page load time (ms epoch) on a page's first connect (TASK-3181)"),
 ):
     """Expose agent events as SSE via the Redis subscriber.
 
@@ -72,7 +73,10 @@ async def event_stream(
     bot_id = list(bot_id or [])
 
     return StreamingResponse(
-        _unified_event_stream(redis_url, bot_id, user_id, consumer_id, _parse_resume(resume)),
+        _unified_event_stream(
+            redis_url, bot_id, user_id, consumer_id, _parse_resume(resume),
+            _accept_since(since) if user_id else None,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -95,9 +99,28 @@ def _parse_resume(raw: str | None) -> dict[str, str]:
     return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
 
 
+# How far back a page's ``since`` may reach. A page connects within a second or
+# two of loading; anything older is a stale or bogus value, and the client
+# falls back to a full resync when ``since_applied`` is false.
+SINCE_MAX_AGE_MS = 120_000
+SINCE_MAX_FUTURE_MS = 5_000
+
+
+def _accept_since(since: int | None, now_ms: int | None = None) -> int | None:
+    """The page load time to replay from, or ``None`` when out of range."""
+    if since is None:
+        return None
+    if now_ms is None:
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    if now_ms - SINCE_MAX_AGE_MS <= since <= now_ms + SINCE_MAX_FUTURE_MS:
+        return min(since, now_ms)
+    return None
+
+
 async def _unified_event_stream(
     redis_url: str, bot_ids: list[str], user_id: str, consumer_id: str,
     resume: dict[str, str] | None = None,
+    since_ms: int | None = None,
 ):
     """Resumable event stream for one UI window, over one or more bots.
 
@@ -132,7 +155,10 @@ async def _unified_event_stream(
         # the next claim retries the migration.
         reader = sub.ui_stream(bot_ids, user_id, consumer_id, include_global=True,
                                include_system=bool(user_id))
-        await reader.claim(resume)
+        # ``since_ms`` replays everything published after the page loaded, so
+        # the page's first fetches plus this stream miss nothing and the client
+        # can skip its first-connect resync (TASK-3181).
+        await reader.claim(resume, since_ms=since_ms)
         yield _sse(
             "hello",
             {
@@ -141,6 +167,7 @@ async def _unified_event_stream(
                 "consumer_id": consumer_id,
                 "mode": "unified" if user_id else "config-only",
                 "connected": True,
+                "since_applied": bool(getattr(reader, "since_applied", False)),
                 "ts": datetime.now(timezone.utc).isoformat(),
             },
         )

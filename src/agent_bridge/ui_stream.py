@@ -136,8 +136,9 @@ class UiStreamReader:
         self._cursors: dict[str, str] = {}
         self._catchup_until: dict[str, tuple[int, int]] = {}
         self.superseded = False
+        self.since_applied = False
 
-    async def claim(self, resume: dict[str, str] | None = None) -> None:
+    async def claim(self, resume: dict[str, str] | None = None, *, since_ms: int | None = None) -> None:
         """Take the cursor from any older connection and load the resume point.
 
         A stream with no stored cursor resumes from the window's retired
@@ -151,7 +152,14 @@ class UiStreamReader:
         frozen mobile page whose old connection stayed open loses everything the
         server wrote into buffers it never read. A client resume id earlier than
         the stored cursor rewinds this connection to it; it never moves forward.
+
+        ``since_ms`` (TASK-3181) is a page's load time on its first connect. Every
+        stream is also read from just before it, so events published between
+        the page's initial fetches and this subscription are replayed instead of
+        needing a second round of fetches. Like ``resume`` it only rewinds this
+        connection; the persisted start point stays as above.
         """
+        floor = stream_id_before(f"{since_ms}-0") if since_ms is not None and since_ms > 0 else None
         resume = {sk: v for sk, v in (resume or {}).items() if _valid_stream_id(v)}
         raw = await self._redis.eval(CLAIM_SCRIPT, 1, self.cursor_key, self.token, self._ttl_s)
         stored = dict(zip(raw[::2], raw[1::2])) if raw else {}
@@ -182,6 +190,11 @@ class UiStreamReader:
             current = dict(zip(raw[::2], raw[1::2]))
             for sk, seed in seeds.items():
                 self._cursors[sk] = current.get(sk, seed)
+        if floor is not None:
+            for sk, cursor in self._cursors.items():
+                if stream_id_key(floor) < stream_id_key(cursor):
+                    self._cursors[sk] = floor
+            self.since_applied = True
         for sk in migrated:
             try:
                 await self._redis.xgroup_destroy(sk, self._legacy_group)

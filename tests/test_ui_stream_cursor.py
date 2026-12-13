@@ -331,6 +331,56 @@ def test_reconnect_before_first_event_still_covers_the_gap():
     assert _seqs(virtual_clock.run(scenario())) == [4, 5, 6, 7]
 
 
+def test_since_replays_events_published_after_page_load_on_first_connect():
+    """TASK-3181: a page's first connect replays from its load time, so it can skip a resync."""
+
+    async def scenario():
+        redis = FakeRedis()
+        await redis.publish(2)  # before the page loaded: never replayed
+        page_loaded = 1_700_000_000_000 + redis._seq + 1
+        await redis.publish(3)  # between the page's first fetches and subscribing
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(since_ms=page_loaded)
+        gen = reader.events(timeout_s=60)
+        caught_up = await _take(gen, 3)
+        await redis.publish(1)
+        live = await _take(gen, 1)
+        return reader, caught_up, live, redis.hashes["ui:cursor:window-1"][STREAM]
+
+    reader, caught_up, live, stored_seed = virtual_clock.run(scenario())
+    assert reader.since_applied is True
+    assert _seqs(caught_up) == [3, 4, 5]
+    assert all(ev["_replayed"] for ev in caught_up)
+    assert _seqs(live) == [6]
+    assert stored_seed != ""  # the persisted start point is still the tail seed
+
+
+def test_since_never_moves_a_cursor_forward():
+    async def scenario():
+        redis = FakeRedis()
+        first = UiStreamReader(redis, "window-1", [STREAM])
+        await first.claim()
+        await redis.publish(4)  # nobody read these
+        second = UiStreamReader(redis, "window-1", [STREAM])
+        await second.claim(since_ms=1_700_000_000_000 + redis._seq + 50)
+        return second, await _take(second.events(timeout_s=60), 4)
+
+    second, got = virtual_clock.run(scenario())
+    assert _seqs(got) == [1, 2, 3, 4]
+    assert second.since_applied is True
+
+
+def test_route_accepts_only_a_recent_since():
+    from llm_bawt.service.routes import event_stream
+
+    now = 1_700_000_100_000
+    assert event_stream._accept_since(None, now) is None
+    assert event_stream._accept_since(now - 1_000, now) == now - 1_000
+    assert event_stream._accept_since(now + 2_000, now) == now
+    assert event_stream._accept_since(now - event_stream.SINCE_MAX_AGE_MS - 1, now) is None
+    assert event_stream._accept_since(now + event_stream.SINCE_MAX_FUTURE_MS + 1, now) is None
+
+
 def test_events_from_several_streams_interleave_in_id_order():
     other = "events:other-bot:probe-user"
 
@@ -420,6 +470,7 @@ def test_route_claims_before_hello_and_streams_from_the_cursor_reader(monkeypatc
 
     hello, frame = virtual_clock.run(scenario())
     assert hello.startswith("event: hello")
+    assert json.loads(hello.split("data: ", 1)[1])["since_applied"] is False
     assert frame.startswith("event: event")
     data = json.loads(frame.split("data: ", 1)[1])
     assert data["seq"] == 1 and data["replayed"] is False
