@@ -37,3 +37,49 @@ def test_run_sessions_are_recorded_and_deleted(monkeypatch):
 
 def test_run_url_is_scoped_to_the_run():
     assert browser_sessions.run_url("http://127.0.0.1:9", "req-7") == "http://127.0.0.1:9/browser/req-7/mcp"
+
+
+def _setup(monkeypatch, upstream):
+    monkeypatch.setattr(browser_sessions, "_client", httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    monkeypatch.setattr(browser_sessions, "_sessions", {})
+    monkeypatch.setattr(browser_sessions, "_closed", browser_sessions.OrderedDict())
+    monkeypatch.setattr(browser_sessions, "_RETRY_BASE_S", 0)
+    browser_sessions.configure(UPSTREAM)
+    app = FastAPI()
+    app.include_router(browser_sessions.router)
+    return app
+
+
+def test_session_arriving_after_teardown_is_deleted(monkeypatch):
+    seen: list[tuple[str, str | None]] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.headers.get("mcp-session-id")))
+        return httpx.Response(200, headers={"mcp-session-id": "late"}, stream=httpx.ByteStream(b"ok"))
+
+    app = _setup(monkeypatch, upstream)
+
+    async def run():
+        assert await browser_sessions.close_run("run-2") == 0
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bridge") as client:
+            await client.post("/browser/run-2/mcp", content=b"{}")
+        await asyncio.gather(*list(browser_sessions._tasks))
+        assert browser_sessions._sessions == {}
+
+    asyncio.run(run())
+    assert seen == [("POST", None), ("DELETE", "late")]
+
+
+def test_transient_delete_failure_is_retried_and_not_counted(monkeypatch):
+    codes = iter([503, 503, 200])
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(next(codes))
+
+    _setup(monkeypatch, upstream)
+    browser_sessions._sessions["run-3"] = {"s"}
+    assert asyncio.run(browser_sessions.close_run("run-3")) == 1
+
+    monkeypatch.setattr(browser_sessions, "_client", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))))
+    browser_sessions._sessions["run-4"] = {"s"}
+    assert asyncio.run(browser_sessions.close_run("run-4")) == 0

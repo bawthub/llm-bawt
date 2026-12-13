@@ -1179,10 +1179,11 @@ class ClaudeSendMixin(
                             # session lock; a repeated cancel waits for it (PE1).
                             try:
                                 await teardown.run_owned()
-                                # TASK-3162: the CLI is gone; close its browser tabs.
-                                from .proxy import browser_sessions
-                                await browser_sessions.close_run(request_id)
                             finally:
+                                # TASK-3162: the CLI is gone; close its browser
+                                # tabs in an owned task so cancellation can't skip it.
+                                from .proxy import browser_sessions
+                                browser_sessions.schedule_close(request_id)
                                 if active_run is not None:
                                     # TASK-1300: a held steer the run never
                                     # settled is published uncertain, before

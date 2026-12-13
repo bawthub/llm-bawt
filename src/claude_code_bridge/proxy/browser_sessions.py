@@ -14,7 +14,9 @@ are passed through unchanged, streaming in both directions.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 
 import httpx
@@ -31,6 +33,13 @@ _DROP = {"host", "content-length", "transfer-encoding", "connection", "keep-aliv
 _upstream_url: str | None = None
 _sessions: dict[str, set[str]] = {}
 _client: httpx.AsyncClient | None = None
+# Runs already torn down: a session that arrives late (an initialize still in
+# flight when the CLI died) is deleted at once instead of registered.
+_closed: OrderedDict[str, None] = OrderedDict()
+_CLOSED_LIMIT = 1000
+_tasks: set[asyncio.Task] = set()
+_DELETE_ATTEMPTS = 4
+_RETRY_BASE_S = 0.5
 
 
 def configure(upstream_url: str | None) -> None:
@@ -68,33 +77,73 @@ async def browser_mcp(run_id: str, request: Request) -> StreamingResponse:
     if session:
         if request.method == "DELETE":
             _sessions.get(run_id, set()).discard(session)
+        elif run_id in _closed:
+            _spawn(_delete_session(run_id, session))
         else:
             _sessions.setdefault(run_id, set()).add(session)
 
     async def _body() -> AsyncIterator[bytes]:
-        async for chunk in upstream.aiter_raw():
-            yield chunk
+        try:
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+        finally:
+            await upstream.aclose()
 
     return StreamingResponse(
         _body(),
         status_code=upstream.status_code,
         headers={k: v for k, v in upstream.headers.items() if k.lower() not in _DROP},
+        # Covers a client that disconnects before the body iterator starts.
         background=BackgroundTask(upstream.aclose),
     )
 
 
-async def close_run(run_id: str) -> int:
-    """DELETE every session this run opened; returns how many were closed."""
-    sessions = _sessions.pop(run_id, set())
-    if not sessions or not _upstream_url:
-        return 0
-    closed = 0
-    for session in sessions:
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.get_running_loop().create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return task
+
+
+async def _delete_session(run_id: str, session: str) -> bool:
+    """DELETE one session, retrying transient failures; 404 means already gone."""
+    if not _upstream_url:
+        return False
+    for attempt in range(_DELETE_ATTEMPTS):
         try:
-            await _http().delete(_upstream_url, headers={SESSION_HEADER: session}, timeout=5.0)
-            closed += 1
+            response = await _http().delete(_upstream_url, headers={SESSION_HEADER: session}, timeout=5.0)
+            if response.status_code < 400 or response.status_code == 404:
+                return True
+            if response.status_code < 500 and response.status_code != 429:
+                logger.warning("browser session close rejected run=%s status=%s", run_id, response.status_code)
+                return False
+            error = f"status {response.status_code}"
         except httpx.HTTPError as exc:
-            logger.warning("browser session close failed run=%s: %s", run_id, exc)
+            error = str(exc)
+        if attempt + 1 < _DELETE_ATTEMPTS:
+            await asyncio.sleep(_RETRY_BASE_S * 2**attempt)
+    logger.warning("browser session close failed run=%s: %s", run_id, error)
+    return False
+
+
+async def close_run(run_id: str) -> int:
+    """DELETE every session this run opened; returns how many were closed.
+
+    Marks the run closed first so a late-arriving session is deleted too.
+    """
+    _closed[run_id] = None
+    while len(_closed) > _CLOSED_LIMIT:
+        _closed.popitem(last=False)
+    sessions = _sessions.pop(run_id, set())
+    if not sessions:
+        return 0
+    results = await asyncio.gather(*(_delete_session(run_id, s) for s in sessions))
+    closed = sum(results)
     if closed:
         logger.info("Closed %d browser session(s) for run %s", closed, run_id)
     return closed
+
+
+def schedule_close(run_id: str) -> asyncio.Task:
+    """Run ``close_run`` as an owned task that a cancelled caller cannot skip."""
+    return _spawn(close_run(run_id))
