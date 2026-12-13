@@ -130,6 +130,8 @@ def test_there_is_no_generic_publish_route() -> None:
         TASK_URL, PROJECT_URL, HEALTH_URL, AUTH_URL,
         # TASK-3183: closed row-carrying events (tests/test_row_events_route.py).
         "/v1/events/notification-changed", "/v1/events/bot-colors-changed",
+        # TASK-3210: the Services inventory snapshot.
+        "/v1/events/services-changed",
     }
 
 
