@@ -126,7 +126,11 @@ def test_any_other_shape_is_refused_and_nothing_is_published(
 
 def test_there_is_no_generic_publish_route() -> None:
     paths = {route.path for router in all_routers for route in router.routes}
-    assert {path for path in paths if path.startswith("/v1/events")} == {TASK_URL, PROJECT_URL, HEALTH_URL, AUTH_URL}
+    assert {path for path in paths if path.startswith("/v1/events")} == {
+        TASK_URL, PROJECT_URL, HEALTH_URL, AUTH_URL,
+        # TASK-3183: closed row-carrying events (tests/test_row_events_route.py).
+        "/v1/events/notification-changed", "/v1/events/bot-colors-changed",
+    }
 
 
 @pytest.mark.parametrize(("url", "kind", "field", "model", "noun"), ROUTES)

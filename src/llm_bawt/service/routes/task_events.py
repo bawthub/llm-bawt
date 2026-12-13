@@ -161,3 +161,121 @@ class AuthSettingsChangedEvent(BaseModel):
 async def publish_auth_settings_changed(event: AuthSettingsChangedEvent):
     """Relay a committed sign-in configuration change on the existing stream."""
     return await _publish(event.to_event(), "auth settings")
+
+
+# ── TASK-3183: events that carry the changed rows ───────────────────────────
+#
+# Open UIs patch their caches from these instead of refetching. Rows are
+# exactly what the matching BawtHub read returns, so a patch and a reload
+# converge. ``at`` is BawtHub's clock when it read the rows: a client keeps
+# whichever of a reload or an event is newer (replays after a reconnect may
+# arrive after the reload).
+
+UserId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$")]
+_ROWS = ConfigDict(extra="forbid", strict=True)
+MAX_NOTIFICATION_ITEMS = 100
+
+
+class NotificationRow(BaseModel):
+    """One bell entry, shaped like BawtHub's GET /api/notifications item."""
+
+    model_config = _ROWS
+
+    id: RowId
+    botId: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    turnId: Annotated[str, StringConstraints(min_length=1, max_length=512)]
+    title: Annotated[str, StringConstraints(max_length=2000)]
+    body: Annotated[str, StringConstraints(max_length=20000)] | None
+    severity: Literal["INFO", "WARNING", "CRITICAL"]
+    kind: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    createdAt: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    readAt: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None
+    metadata: dict | None
+
+
+class NotificationReadScope(BaseModel):
+    """A committed mark-read: which unread entries it stamped, and when."""
+
+    model_config = _ROWS
+
+    read_at: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    all: bool = False
+    ids: list[RowId] = Field(default_factory=list, max_length=MAX_NOTIFICATION_ITEMS)
+    bot_id: Annotated[str, StringConstraints(max_length=128)] | None = None
+    approval_request_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=256)]] = Field(
+        default_factory=list, max_length=MAX_NOTIFICATION_ITEMS)
+
+
+class NotificationChangedEvent(BaseModel):
+    """``{"_type": "notification_changed", user_id, at, items, read, unread_by_bot}``.
+
+    Goes only to ``user_id``'s windows (``user_rows:{user_id}``), never the
+    global stream: it carries entry text.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["notification_changed"] = Field(alias="_type")
+    user_id: UserId
+    at: int = Field(ge=0)
+    items: list[NotificationRow] = Field(default_factory=list, max_length=MAX_NOTIFICATION_ITEMS)
+    read: NotificationReadScope | None = None
+    # {botId: {INFO|WARNING|CRITICAL: count}}: the full unread aggregate.
+    unread_by_bot: dict[str, dict[str, int]]
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True)
+        event["_type"] = "notification_changed"
+        return event
+
+
+@router.post("/v1/events/notification-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_notification_changed(event: NotificationChangedEvent):
+    """Tell one user's open windows which bell entries changed, with the rows.
+
+    Best-effort, like task-changed: the write already committed, and the bell
+    reloads on the next resync.
+    """
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    if subscriber is None:
+        raise HTTPException(status_code=503, detail="notification event stream unavailable")
+    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
+    if stream_id is None:
+        raise HTTPException(status_code=503, detail="notification event stream unavailable")
+    return {"stream_id": stream_id}
+
+
+MAX_BOT_COLORS = 500
+
+
+class BotColorRow(BaseModel):
+    """One palette entry, shaped like BawtHub's GET /api/bot-colors row."""
+
+    model_config = ConfigDict(extra="allow", strict=True)
+
+    richName: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    hex: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+
+
+class BotColorsChangedEvent(BaseModel):
+    """``{"_type": "bot_colors_changed", at, colors: [...]}``: the whole palette.
+
+    Bot colors are tenant-wide display settings every window already reads.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["bot_colors_changed"] = Field(alias="_type")
+    at: int = Field(ge=0)
+    colors: list[BotColorRow] = Field(max_length=MAX_BOT_COLORS)
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True)
+        event["_type"] = "bot_colors_changed"
+        return event
+
+
+@router.post("/v1/events/bot-colors-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_bot_colors_changed(event: BotColorsChangedEvent):
+    """Relay a committed bot-color edit, with the full palette. Best-effort."""
+    return await _publish(event.to_event(), "bot colors")

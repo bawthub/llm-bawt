@@ -49,6 +49,9 @@ NOTIFICATIONS = "notifications"
 FREEZE = "freeze"
 #: TASK-1184: an operation-catalog row was created, edited, disabled or deleted.
 OPS_CATALOG = "ops_catalog"
+#: TASK-3183: a bot proposed a catalog edit batch, or one was decided or went
+#: stale. Topic only: the batches carry full diffs, an admin-only read.
+OPS_CATALOG_PROPOSALS = "ops_catalog_proposals"
 #: TASK-1184: a Playground artifact arrived or its mailbox state moved (any
 #: client, bot send or purge).
 PLAYGROUND = "playground"
@@ -71,7 +74,8 @@ RELEASE_UPDATES = "release_updates"
 
 #: Every topic a browser may receive. Closed: the client ignores anything else.
 TOPICS = frozenset({OPS_JOBS, OPS_RELEASES, GPU, QUEUE_HOLD, APPROVAL_POLICIES, MEDIA, SCHEDULES,
-                    MAINTENANCE_JOBS, DELIVERIES, NOTIFICATIONS, FREEZE, OPS_CATALOG, PLAYGROUND,
+                    MAINTENANCE_JOBS, DELIVERIES, NOTIFICATIONS, FREEZE, OPS_CATALOG,
+                    OPS_CATALOG_PROPOSALS, PLAYGROUND,
                     UTILITY_USAGE, NEXTCLOUD_TALK, GUIDANCE, PROFILE_SUMMARY,
                     VOICE_CLONING, RELEASE_UPDATES})
 
@@ -107,6 +111,10 @@ _FINGERPRINTS: dict[str, str] = {
     ),
     # Edits bump version; create and hard delete move the count.
     OPS_CATALOG: "SELECT count(*), coalesce(sum(version), 0), max(updated_at) FROM ops_operations",
+    OPS_CATALOG_PROPOSALS: (
+        "SELECT count(*), md5(coalesce(string_agg(id || ':' || status, ',' ORDER BY id), ''))"
+        " FROM ops_catalog_proposals"
+    ),
     PLAYGROUND: (
         "SELECT count(*), md5(coalesce(string_agg(id || ':' || coalesce(opened_at::text, '')"
         "  || ':' || coalesce(archived_at::text, '') || ':' || coalesce(trashed_at::text, '')"
@@ -141,6 +149,52 @@ async def publish_state_changed(service: Any, topics: Iterable[str]) -> bool:
         return await subscriber.publish_global_config_event(event) is not None
     except Exception:  # noqa: BLE001 - UIs reconcile on reconnect and on their slow timer
         log.warning("state_changed publish failed for %s", event["topics"], exc_info=True)
+        return False
+
+
+#: TASK-3183: topics that move the live ops-job list (release status is attached to job rows).
+LIVE_JOB_TOPICS = frozenset({OPS_JOBS, OPS_RELEASES})
+LIVE_JOBS_EVENT_TYPE = "ops_jobs_live"
+#: A larger live list goes out as ``jobs: null``: clients reload it instead.
+MAX_LIVE_JOBS_IN_EVENT = 300
+
+
+def _read_live_jobs(service: Any) -> list[dict] | None:
+    from ..ops.live_jobs import live_jobs_snapshot
+    from .dependencies import get_ops_store
+
+    store = get_ops_store(service.config)
+    if store.engine is None:
+        return None
+    return live_jobs_snapshot(store)
+
+
+def live_jobs_event(jobs: list[dict] | None, as_of: int) -> dict:
+    """``{"_type": "ops_jobs_live", "as_of": ms, "jobs": [...] | null}``.
+
+    The same rows ``GET /v1/ops/jobs/live`` returns, which every client may
+    already read; null means "too many or unreadable, reload".
+    """
+    if jobs is not None and len(jobs) > MAX_LIVE_JOBS_IN_EVENT:
+        jobs = None
+    return {"_type": LIVE_JOBS_EVENT_TYPE, "as_of": as_of, "jobs": jobs}
+
+
+async def publish_live_jobs(service: Any) -> bool:
+    """Publish the live job list on the global stream. Never raises."""
+    subscriber = getattr(service, "_redis_subscriber", None)
+    if subscriber is None:
+        return False
+    as_of = int(time.time() * 1000)
+    try:
+        jobs = await asyncio.to_thread(_read_live_jobs, service)
+    except Exception:  # noqa: BLE001 - clients reload on null
+        log.warning("live ops jobs read failed; sending a reload hint", exc_info=True)
+        jobs = None
+    try:
+        return await subscriber.publish_global_config_event(live_jobs_event(jobs, as_of)) is not None
+    except Exception:  # noqa: BLE001 - clients reconcile on resync
+        log.warning("ops_jobs_live publish failed", exc_info=True)
         return False
 
 
@@ -243,6 +297,9 @@ class StateWatcher:
             # Keep them for the next pass rather than losing the change.
             with self._lock:
                 self._marked |= changed
+            return changed
+        if changed & LIVE_JOB_TOPICS:
+            await publish_live_jobs(self.service)
         return changed
 
 
@@ -271,6 +328,6 @@ async def run_state_watcher(service: Any, engine: Any) -> None:
     await watcher.run()
 
 
-__all__ = ["APPROVAL_POLICIES", "EVENT_TYPE", "FREEZE", "GPU", "MAINTENANCE_JOBS", "MEDIA", "NOTIFICATIONS", "OPS_CATALOG", "OPS_JOBS",
+__all__ = ["APPROVAL_POLICIES", "EVENT_TYPE", "LIVE_JOBS_EVENT_TYPE", "LIVE_JOB_TOPICS", "FREEZE", "GPU", "MAINTENANCE_JOBS", "MEDIA", "NOTIFICATIONS", "OPS_CATALOG", "OPS_CATALOG_PROPOSALS", "OPS_JOBS",
            "OPS_RELEASES", "PLAYGROUND", "QUEUE_HOLD", "SCHEDULES", "UTILITY_USAGE", "NEXTCLOUD_TALK", "StateWatcher", "TOPICS", "mark", "nudge", "publish_state_changed",
            "read_fingerprints", "run_state_watcher", "state_changed_event", "watcher_of"]

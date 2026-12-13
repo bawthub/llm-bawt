@@ -71,6 +71,10 @@ UNIFIED_EVENTS_PREFIX = "events:"
 SYSTEM_EVENTS_PREFIX = "system_events:"
 # Shared bot-configuration notifications (no user-specific data in payloads).
 GLOBAL_CONFIG_STREAM = f"{UNIFIED_EVENTS_PREFIX}system:__config__"
+# TASK-3183: one user's changed rows (bell entries), read only by that user's
+# windows. Its own namespace, so no bot slug or user id can collide with it.
+USER_ROWS_PREFIX = "user_rows:"
+USER_ROWS_MAXLEN = 1_000
 
 # Unified event streams are smaller — tool events + lifecycle only
 UNIFIED_STREAM_MAXLEN = 5_000

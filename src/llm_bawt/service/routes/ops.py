@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+import time
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -299,16 +299,14 @@ def list_jobs(operation: str | None = None, state: str | None = None,
 def live_jobs():
     """All nonterminal jobs plus fresh outcomes, in one unpaginated ledger read.
 
-    Global banners poll this while a job runs; recent outcomes make completion
-    visible without a per-job status fanout or stale page-1 assumptions.
+    Clients load this once and on resync; between those, the state watcher's
+    ``ops_jobs_live`` event carries the same rows (TASK-3183). ``as_of`` (ms)
+    lets a client keep the newer of a reload and a replayed event.
     """
-    store = _store()
-    # Keep outcomes beyond an idle poll interval so short bot-initiated jobs
-    # cannot finish and disappear between two global banner reads.
-    since = datetime.now(timezone.utc) - timedelta(seconds=60)
-    rows = store.find_active_jobs(limit=None, recent_terminal_since=since)
-    return {"jobs": attach_members(store.engine, attach_release_status(
-        store.engine, [r.to_api(include_output=False) for r in rows]))}
+    from ...ops.live_jobs import live_jobs_snapshot
+
+    as_of = int(time.time() * 1000)
+    return {"jobs": live_jobs_snapshot(_store()), "as_of": as_of}
 
 
 @router.get("/v1/ops/jobs/{job_id}", tags=["Ops"])

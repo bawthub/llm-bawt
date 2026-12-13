@@ -208,3 +208,53 @@ def test_bawthub_marks_release_updates_and_the_bell(monkeypatch):
     assert state_changed_event(["release_updates"]) == {
         "_type": "state_changed", "topics": ["release_updates"],
     }
+
+
+def test_ops_job_change_also_publishes_the_live_rows(monkeypatch):
+    """TASK-3183: clients patch the live job list from the event, not a reload."""
+    sub = _Subscriber()
+    watcher = _watcher([{"ops_jobs": (1,)}, {"ops_jobs": (2,)}, {"media": (1,), "ops_jobs": (2,)}], sub)
+    rows = [{"id": "job-1", "state": "running"}]
+    monkeypatch.setattr(state_events, "_read_live_jobs", lambda service: rows)
+
+    async def main():
+        watcher._last = watcher._read()
+        assert await watcher.check() == {"ops_jobs"}
+
+    asyncio.run(main())
+    assert sub.events[0] == {"_type": "state_changed", "topics": ["ops_jobs"]}
+    assert sub.events[1]["_type"] == "ops_jobs_live"
+    assert sub.events[1]["jobs"] == rows
+    assert isinstance(sub.events[1]["as_of"], int)
+
+
+def test_release_change_publishes_live_rows_and_other_topics_do_not(monkeypatch):
+    sub = _Subscriber()
+    watcher = _watcher([{"gpu": (1,), "ops_releases": (1,)}, {"gpu": (2,), "ops_releases": (1,)},
+                        {"gpu": (2,), "ops_releases": (2,)}], sub)
+    monkeypatch.setattr(state_events, "_read_live_jobs", lambda service: [])
+
+    async def main():
+        watcher._last = watcher._read()
+        await watcher.check()
+        await watcher.check()
+
+    asyncio.run(main())
+    assert [event["_type"] for event in sub.events] == ["state_changed", "state_changed", "ops_jobs_live"]
+
+
+def test_unreadable_or_oversized_live_rows_go_out_as_a_reload_hint(monkeypatch):
+    def boom(service):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(state_events, "_read_live_jobs", boom)
+    sub = _Subscriber()
+    assert asyncio.run(state_events.publish_live_jobs(SimpleNamespace(_redis_subscriber=sub)))
+    assert sub.events[0]["jobs"] is None
+    many = [{"id": str(i)} for i in range(state_events.MAX_LIVE_JOBS_IN_EVENT + 1)]
+    assert state_events.live_jobs_event(many, 1)["jobs"] is None
+
+
+def test_catalog_proposals_topic_is_watched_and_closed():
+    assert "ops_catalog_proposals" in state_events.TOPICS
+    assert "ops_catalog_proposals" in state_events._FINGERPRINTS

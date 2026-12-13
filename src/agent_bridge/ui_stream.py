@@ -29,7 +29,7 @@ from typing import Any, AsyncIterator, Iterable
 from redis.exceptions import ResponseError
 
 from .consumer_group import is_missing_group
-from .publisher import GLOBAL_CONFIG_STREAM, SYSTEM_EVENTS_PREFIX, UNIFIED_EVENTS_PREFIX
+from .publisher import GLOBAL_CONFIG_STREAM, SYSTEM_EVENTS_PREFIX, UNIFIED_EVENTS_PREFIX, USER_ROWS_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ def unified_stream_keys(
         keys[GLOBAL_CONFIG_STREAM] = "system"
     if include_system and user_id:
         keys[f"{SYSTEM_EVENTS_PREFIX}{user_id}"] = "system_event"
+        keys[f"{USER_ROWS_PREFIX}{user_id}"] = "user_rows"
     return keys
 
 
