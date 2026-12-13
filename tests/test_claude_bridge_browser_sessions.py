@@ -83,3 +83,39 @@ def test_transient_delete_failure_is_retried_and_not_counted(monkeypatch):
     monkeypatch.setattr(browser_sessions, "_client", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))))
     browser_sessions._sessions["run-4"] = {"s"}
     assert asyncio.run(browser_sessions.close_run("run-4")) == 0
+
+
+def test_upstream_closed_when_client_send_fails(monkeypatch):
+    closed = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"a"
+            yield b"b"
+
+        async def aclose(self):
+            closed.append(True)
+
+    app = _setup(monkeypatch, lambda r: httpx.Response(200, stream=Stream()))
+
+    async def run():
+        messages = [{"type": "http.request", "body": b"", "more_body": False}]
+
+        async def receive():
+            if messages:
+                return messages.pop()
+            await asyncio.sleep(10)
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                raise OSError("client gone")
+
+        scope = {"type": "http", "method": "GET", "path": "/browser/r/mcp", "headers": [],
+                 "query_string": b"", "root_path": "", "scheme": "http", "server": ("t", 80), "http_version": "1.1"}
+        try:
+            await app(scope, receive, send)
+        except Exception:
+            pass
+
+    asyncio.run(run())
+    assert closed

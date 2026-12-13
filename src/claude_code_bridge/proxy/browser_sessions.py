@@ -21,7 +21,6 @@ from collections.abc import AsyncIterator
 
 import httpx
 from fastapi import APIRouter, Request
-from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
@@ -89,13 +88,26 @@ async def browser_mcp(run_id: str, request: Request) -> StreamingResponse:
         finally:
             await upstream.aclose()
 
-    return StreamingResponse(
+    return _UpstreamResponse(
+        upstream,
         _body(),
         status_code=upstream.status_code,
         headers={k: v for k, v in upstream.headers.items() if k.lower() not in _DROP},
-        # Covers a client that disconnects before the body iterator starts.
-        background=BackgroundTask(upstream.aclose),
     )
+
+
+class _UpstreamResponse(StreamingResponse):
+    """Closes the upstream stream however the response ends, send failures included."""
+
+    def __init__(self, upstream: httpx.Response, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._upstream = upstream
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._upstream.aclose()
 
 
 def _spawn(coro) -> asyncio.Task:

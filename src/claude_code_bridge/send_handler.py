@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from pathlib import Path
 
 from claude_agent_sdk import ClaudeSDKClient, StreamEvent
@@ -307,6 +308,9 @@ class ClaudeSendMixin(
                 )
                 while True:
                     interrupted_usage = None
+                    # TASK-3162: one browser key per CLI attempt, so a failed
+                    # attempt's cleanup never closes its retry's session.
+                    browser_key = f"{request_id}-{uuid.uuid4().hex[:8]}"
                     attempt_content = user_content
                     flipped_now = False
                     if pending_flip is not None:
@@ -497,7 +501,7 @@ class ClaudeSendMixin(
                         task_turn_capability=task_turn_capability,
                         skill_selection=req.skill_selection,
                         remote_mcp=req.remote_mcp,
-                        run_id=request_id,
+                        run_id=browser_key,
                     )
 
                     prompt_cache = TurnPromptCache.from_sdk_env(
@@ -1183,7 +1187,7 @@ class ClaudeSendMixin(
                                 # TASK-3162: the CLI is gone; close its browser
                                 # tabs in an owned task so cancellation can't skip it.
                                 from .proxy import browser_sessions
-                                browser_sessions.schedule_close(request_id)
+                                browser_sessions.schedule_close(browser_key)
                                 if active_run is not None:
                                     # TASK-1300: a held steer the run never
                                     # settled is published uncertain, before
