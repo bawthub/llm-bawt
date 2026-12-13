@@ -359,3 +359,7 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
         "response_text": row.response_text, "changed_files": changed_files,
         "balance_update": balance_update, "turn_log": turn_log, "ts": time.time(),
     })
+    # TASK-3207: an aborted turn may still have edited or committed files.
+    from .changed_files_events import after_turn
+    after_turn({"bot_id": row.bot_id, "user_id": row.user_id,
+                "session_id": str(session_id) if session_id else None})

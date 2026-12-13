@@ -4,7 +4,7 @@ import json
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -1127,10 +1127,17 @@ def get_uncommitted_changed_files(
     session_id: str | None = Query(None),
     anchor_turn_id: str | None = Query(None),
 ):
-    """Aggregate unacknowledged changed files inside one canonical session."""
+    """Aggregate unacknowledged changed files inside one canonical session.
+
+    ``as_of`` orders this read against ``changed_files_changed`` events
+    (TASK-3207): clients keep whichever is newer.
+    """
+    from ..changed_files_events import now_ms, remember_read
+
     store = get_turn_log_store()
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
+    as_of = now_ms()
     resolved, summary, other_summary = store.uncommitted_changed_files_summaries(
         session_id=session_id,
         anchor_turn_id=anchor_turn_id,
@@ -1141,15 +1148,24 @@ def get_uncommitted_changed_files(
         raise HTTPException(status_code=404, detail="Conversation not found")
     for scope in (summary, other_summary):
         scope.update(bot_id=bot_id.strip().lower(), user_id=user_id.strip().lower())
+    remember_read(bot_id.strip().lower(), user_id.strip().lower(), resolved, summary)
     return {
         "session_id": resolved,
         "summary": summary,
         "other_summary": other_summary,
+        "as_of": as_of,
     }
 
 
+async def _publish_changed_files(bot_id: str, user_id: str, session_id: str | None) -> None:
+    """TASK-3207: every open window of this conversation gets the new rows."""
+    from ..changed_files_events import after_write
+
+    after_write(bot_id, user_id, session_id)
+
+
 @router.post("/v1/turn-changed-files/commit-requested", tags=["History"])
-def mark_changed_files_commit_requested(payload: CommitChangedFilesRequest):
+def mark_changed_files_commit_requested(payload: CommitChangedFilesRequest, background: BackgroundTasks):
     """Advance the durable uncommitted boundary for selected conversation turns."""
     store = get_turn_log_store()
     if store.engine is None:
@@ -1162,6 +1178,8 @@ def mark_changed_files_commit_requested(payload: CommitChangedFilesRequest):
     )
     if payload.session_id and not resolved:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    background.add_task(_publish_changed_files, payload.bot_id.strip().lower(),
+                        payload.user_id.strip().lower(), resolved)
     return {"session_id": resolved, "marked_files": marked}
 
 
@@ -1181,7 +1199,7 @@ class ChangedFileDecisionRequest(BaseModel):
 
 
 @router.post("/v1/turn-changed-files/decision", tags=["History"])
-def set_changed_file_decision(payload: ChangedFileDecisionRequest):
+def set_changed_file_decision(payload: ChangedFileDecisionRequest, background: BackgroundTasks):
     from ..changed_file_decisions import ChangedFileDecisionConflict, ChangedFileDecisionsStore
 
     engine = get_turn_log_store().engine
@@ -1201,6 +1219,8 @@ def set_changed_file_decision(payload: ChangedFileDecisionRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not resolved:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    background.add_task(_publish_changed_files, payload.bot_id.strip().lower(),
+                        payload.user_id.strip().lower(), resolved)
     return {"session_id": resolved, "marked_files": marked}
 
 

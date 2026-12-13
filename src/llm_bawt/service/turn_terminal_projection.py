@@ -58,4 +58,7 @@ async def project_committed_terminal(
         completion=completion, tts_tail=snapshot.get("tts_tail"),
     )
     await asyncio.to_thread(protocol.record_publication, lease, result=result)
+    # TASK-3207: open chats get the changed-file list as rows, not a refetch.
+    from .changed_files_events import after_turn
+    after_turn(completion)
     return result
