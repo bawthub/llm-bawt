@@ -304,7 +304,7 @@ def test_tenant_pool_previews_on_ports_of_one_http_origin():
     ]}
     houses = validate_houses(tenant)
     assert [h["origin"] for h in houses] == ["http://10.0.0.20:3101", "http://10.0.0.20:3102"]
-    with pytest.raises(ValueError, match="image"):
+    with pytest.raises(ValueError, match="preview_network"):
         validate_pool(tenant)  # the echo renderers still need their deployment keys
     tenant["houses"][1]["origin"] = "http://10.0.0.20:3101"
     with pytest.raises(ValueError, match="unique"):
