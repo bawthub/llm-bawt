@@ -635,6 +635,12 @@ class HistoryManager:
                     db_id=msg.db_id,
                     session_id=getattr(msg, "session_id", None),
                 ))
+            elif (msg.role == "user" and not (msg.content or "").strip()
+                  and msg is not self.messages[-1]):
+                # TASK-3212: a stored image-only user row has no text to send,
+                # and providers reject an empty earlier message. The in-flight
+                # message (last) keeps its slot for this turn's image bytes.
+                continue
             else:
                 raw_stream.append(msg)
 

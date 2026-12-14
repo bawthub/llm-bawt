@@ -380,7 +380,10 @@ class MessageRowStore:
                 # A constrained write must not silently skip its fresh predicate.
                 # Native blank service invocations instead use guard DB fallback.
                 raise NativeSelectedOwnerDenied()
-        if not content or content.isspace():
+        if (not content or content.isspace()) and not (role == "user" and attachments):
+            # TASK-3212: an image-only user message is real conversation. It is
+            # the turn's trigger row, which session ownership (steer readiness,
+            # history) joins on, so it must persist with its attachment refs.
             logger.warning("Skipping empty content for message ID: %s", message_id)
             return
 

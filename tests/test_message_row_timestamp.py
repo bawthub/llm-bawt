@@ -63,3 +63,14 @@ def test_assistant_partial_to_final_still_refreshes_timestamp(rows):
         ("other", AL_REPLY, "next"),
         ("asst-1", RETRY, "final answer"),
     ]
+
+
+def test_image_only_user_row_persists_but_blank_text_row_does_not(rows):
+    # TASK-3212: the image-only row is the turn's trigger; steer readiness and
+    # history join on it. A blank row without attachments is still skipped.
+    refs = [{"asset_id": "ma_1", "kind": "image"}]
+    rows.upsert(message_id="img", role="user", content="", timestamp=ORIGINAL, attachments=refs)
+    rows.upsert(message_id="blank", role="user", content="  ", timestamp=AL_REPLY)
+    rows.upsert(message_id="asst", role="assistant", content="", timestamp=RETRY, attachments=refs)
+
+    assert _timeline(rows) == [("img", ORIGINAL, "")]

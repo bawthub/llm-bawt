@@ -490,3 +490,20 @@ def test_inline_history_is_byte_stable_between_turns() -> None:
     history.messages.append(Message("user", "u2", timestamp=1_700_000_200.0))
     second = snapshot()
     assert second[: len(first)] == first
+
+
+def test_stored_image_only_user_row_is_skipped_but_in_flight_one_kept() -> None:
+    # TASK-3212: an earlier image-only user row has no text for the provider;
+    # the in-flight (last) one carries this turn's image bytes.
+    history = _history()
+    history.messages = [
+        Message("user", "", timestamp=1.0),
+        Message("assistant", "nice screenshot", timestamp=2.0),
+        Message("user", "", timestamp=3.0),
+    ]
+
+    contents = [(m.role, m.content) for m in history.get_context_messages()]
+
+    assert ("assistant", "nice screenshot") in contents
+    assert [c for c in contents if c[0] == "user"] == [("user", "")]
+    assert contents[-1] == ("user", "")
