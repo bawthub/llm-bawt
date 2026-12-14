@@ -436,6 +436,25 @@ def test_voice_receipt_and_claim_fail_closed_for_unsafe_targets(rig, case):
 
 
 @pytest.mark.integration
+def test_voice_receipt_without_steer_stays_its_own_turn_when_target_readies(rig):
+    # TASK-3212: the call waits for this delivery's own reply, so a target
+    # that becomes steer-ready before the claim must not convert it to a steer.
+    turns, deliveries, queue = _voice_queue(rig)
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id=NULL WHERE id=:id"), {"id": rig.turn_id})
+    _, decision = _voice_send(rig, queue, voice_input=True, session_id=rig.session_id)
+    assert decision.receipt()["busy"] is True and decision.receipt()["steer_capable"] is False
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-active' WHERE id=:id"), {"id": rig.turn_id})
+    assert deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True) is None
+    assert deliveries.get(decision.delivery_id).delivery_mode != "steer"
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok',ended_at=now() WHERE bot_id=:bot"), {"bot": rig.bot})
+    claimed = deliveries.claim_next(rig.bot, claim_owner="voice-fallback", steer_capable=True)
+    assert claimed.id == decision.delivery_id and claimed.delivery_mode == "turn"
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("mode,gate", [("hold", "quiesce"), ("deny", "freeze")])
 def test_voice_system_hold_receipt_does_not_promise_steering(rig, mode, gate):
     from llm_bawt.service.turn_admission import activate_hold

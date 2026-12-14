@@ -238,6 +238,18 @@ class OrdinaryTurnQueue:
                     and voice_steer_target_ready(conn, state.executing, bot_id=bot_id,
                                                user_id=user_id, session_id=payload.get("session_id"))
                 )
+                hold = bool(reason and reason["kind"] == "system_hold")
+                if record.status == "QUEUED" and payload["prefer_steer"] and (
+                        hold or (busy and not capable)):
+                    # TASK-3212: this receipt promises the call its own turn's
+                    # exact reply. Pin that under the same lock, so a target that
+                    # becomes steer-ready before the claim cannot turn the row
+                    # into a steer whose reply is another turn's whole answer.
+                    conn.execute(text("""
+                        UPDATE inter_bot_deliveries
+                        SET payload_json = jsonb_set(payload_json, '{prefer_steer}', 'false')
+                        WHERE id=:id AND status='QUEUED'
+                    """), {"id": record.id})
             # TASK-1692: the user's own chat (never a bot-authored ordinary
             # start) passes an "in the room" freeze. Read under this lock.
             rooms = frozenset()
