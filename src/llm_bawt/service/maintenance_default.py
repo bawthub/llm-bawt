@@ -3,8 +3,9 @@
 First-run setup creates a bot but never picks a background job model, so a
 fresh install ran with summaries, titles and recall off. When the global
 ``maintenance_model`` is empty, the first bot whose model resolves to an
-API-key (with a connected key) or no-auth endpoint becomes the default and is
-written to the global setting. Subscription (OAuth) endpoints never qualify:
+API-key (with a connected key) or no-auth endpoint picks the default: that
+connection's small model (Haiku, a "mini", Flash...) when it lists one, else
+the bot's own model. It is written to the global setting. Subscription (OAuth) endpoints never qualify:
 background jobs do not run on subscription logins.
 
 The lookup runs lazily from :func:`runtime_settings.resolve_job_model`, so it
@@ -16,6 +17,7 @@ the bot list on every job call.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -50,32 +52,80 @@ def _candidate_bots(config: Any) -> list[Any]:
     return bots
 
 
-def background_ref_for_bot(config: Any, bot: Any) -> str | None:
-    """The bot's model ref if background jobs can actually serve it, else None."""
-    from ..model_catalog import bot_model_ref
+def _usable(config: Any, ref: str, label: str) -> bool:
+    """True when background jobs can actually serve ``ref``."""
     from .background_clients import endpoint_api_key, factory_for, resolve_background_model
 
-    try:
-        ref = bot_model_ref(config, bot)
-    except Exception:
-        ref = getattr(bot, "default_model", None)
-    if not ref:
-        return None
     try:
         model_def = resolve_background_model(config, ref)
         if not model_def or factory_for(model_def) is None:
             return None
         endpoint_api_key(config, model_def)  # raises when an api-key path has no key
     except Exception as error:
-        log.debug("maintenance default: %s (%s) not usable: %s", getattr(bot, "slug", "?"), ref, error)
+        log.debug("maintenance default: %s (%s) not usable: %s", label, ref, error)
+        return False
+    return True
+
+
+def background_ref_for_bot(config: Any, bot: Any) -> str | None:
+    """The bot's model ref if background jobs can actually serve it, else None."""
+    from ..model_catalog import bot_model_ref
+
+    try:
+        ref = bot_model_ref(config, bot)
+    except Exception:
+        ref = getattr(bot, "default_model", None)
+    if not ref or not _usable(config, ref, getattr(bot, "slug", "?")):
         return None
     return ref
 
 
+# Name markers of a provider's small, cheap tier, best first. Matched against
+# the models the connection actually lists, so no model IDs are hardcoded.
+_SMALL_MARKERS = ("haiku", "mini", "flash-lite", "flash", "nano", "small", "lite")
+_NOT_SMALL = re.compile(r"(realtime|audio|transcribe|tts|image|search|embed|vision)")
+
+
+def _version_key(key: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", key) if len(n) < 8)  # skip date stamps
+
+
+def small_siblings(config: Any, ref: str) -> list[str]:
+    """Small-tier models on the same connection as ``ref``, best (newest) first."""
+    ensure_catalog = getattr(config, "ensure_model_catalog", None)
+    catalog = ensure_catalog() if callable(ensure_catalog) else None
+    if catalog is None:
+        return []
+    try:
+        endpoint = catalog.resolve_endpoint(ref, harness="background")
+    except Exception:
+        return []
+    path_key = endpoint.access_path.key
+    ranked = []
+    for other in catalog.endpoints():
+        if other.access_path.key != path_key:
+            continue
+        name = other.model.key.lower()
+        if _NOT_SMALL.search(name):
+            continue
+        tokens = re.split(r"[^a-z0-9]+", name)
+        joined = "-".join(tokens)
+        for rank, marker in enumerate(_SMALL_MARKERS):
+            if marker in tokens or f"-{marker}-" in f"-{joined}-":
+                ranked.append((rank, tuple(-v for v in _version_key(name)), other.ref))
+                break
+    ranked.sort()
+    return [r for *_x, r in ranked]
+
+
 def find_background_model(config: Any) -> str | None:
+    """Prefer the small model on the first usable bot's connection, else that bot's model."""
     for bot in _candidate_bots(config):
         ref = background_ref_for_bot(config, bot)
         if ref:
+            for small in small_siblings(config, ref):
+                if small == ref or _usable(config, small, "small sibling"):
+                    return small
             return ref
     return None
 

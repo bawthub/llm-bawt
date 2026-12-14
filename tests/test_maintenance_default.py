@@ -96,3 +96,42 @@ def test_resolve_job_model_fills_only_maintenance_model(monkeypatch):
     monkeypatch.setattr(md, "ensure_default_maintenance_model", lambda _c: "m@openrouter")
     assert rs.resolve_job_model(None, "maintenance_model") == "m@openrouter"
     assert rs.resolve_job_model(None, "extraction_model") is None
+
+
+def _catalog_config(endpoints):
+    from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
+
+    paths, rows = {}, []
+    for i, ref in enumerate(endpoints, 1):
+        model_key, path_key = ref.split("@")
+        path = paths.setdefault(path_key, AccessPath(
+            id=len(paths) + 1, key=path_key, vendor="v", protocol="chat-completions",
+            base_url=None, auth_mechanism="api-key"))
+        rows.append(ModelEndpoint(id=i, model=ModelIdentity(id=i, key=model_key, vendor="v", display_name=model_key,
+                                                             description=None, default_context_window=None,
+                                                             default_tool_support=None, compact_threshold=None),
+                                  access_path=path, upstream_model_id=None))
+    catalog = ModelCatalog(rows)
+    return SimpleNamespace(ensure_model_catalog=lambda: catalog)
+
+
+def test_prefers_newest_small_model_on_the_same_connection(monkeypatch):
+    refs = ["claude-opus-4-1@anthropic-api", "claude-3-5-haiku@anthropic-api",
+            "claude-haiku-4-5@anthropic-api", "gpt-5-mini@openai-api"]
+    usable = {r: {"auth_mechanism": "api-key", "access_path": r.split("@")[1]} for r in refs}
+    _setup(monkeypatch, [_bot("a", "claude-opus-4-1@anthropic-api")], usable, keys={"anthropic-api": "k"})
+    assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "claude-haiku-4-5@anthropic-api"
+
+
+def test_mini_sibling_and_gemini_is_not_mini(monkeypatch):
+    refs = ["gpt-5@openai-api", "gpt-4o-mini@openai-api", "gpt-5-mini@openai-api", "gemini-pro@openai-api"]
+    config = _catalog_config(refs)
+    assert md.small_siblings(config, "gpt-5@openai-api") == ["gpt-5-mini@openai-api", "gpt-4o-mini@openai-api"]
+
+
+def test_falls_back_to_bot_model_without_a_usable_small_sibling(monkeypatch):
+    refs = ["big-model@local", "tiny-mini@local"]
+    _setup(monkeypatch, [_bot("a", "big-model@local")],
+           {"big-model@local": {"auth_mechanism": "none", "access_path": "local"},
+            "tiny-mini@local": ValueError("not servable")})
+    assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "big-model@local"
