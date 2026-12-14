@@ -6,7 +6,11 @@ fresh install ran with summaries, titles and recall off. When the global
 API-key (with a connected key) or no-auth endpoint picks the default: that
 connection's small model (Haiku, a "mini", Flash...) when it lists one, else
 the bot's own model. When no bot qualifies, a usable small model on any other
-connection (e.g. an API key added during setup) is used. It is written to the global setting. Subscription (OAuth) endpoints never qualify:
+connection (e.g. an API key added during setup) is used. When that key's
+connection has no models registered yet (a fresh install: setup's Add key only
+saves the credential), its live model list is fetched with the normal
+provider discovery, the best small model is registered with the setup
+wizard's ``TenantSeeder.register_model`` and used. It is written to the global setting. Subscription (OAuth) endpoints never qualify:
 background jobs do not run on subscription logins.
 
 The lookup runs lazily from :func:`runtime_settings.resolve_job_model`, so it
@@ -21,6 +25,7 @@ import logging
 import re
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -156,6 +161,87 @@ def find_background_model(config: Any) -> str | None:
     for small in small_models_anywhere(config):
         if _usable(config, small, "other connection"):
             return small
+    return register_small_model_on_empty_connection(config)
+
+
+# access_paths.vendor -> discovery provider alias (service.model_discovery).
+_DISCOVERY_ALIAS = {"openrouter": "openrouter", "openai": "openai", "anthropic": "anthropic",
+                    "xai": "grok", "kimi": "kimi"}
+_DEFAULT_CONTEXT_WINDOW = 128_000  # only when discovery omits a context length
+
+
+def _empty_keyed_paths(config: Any) -> list[tuple[str, str]]:
+    """(access path key, vendor) of api-key routes with discovery and no endpoints, chat-completions first."""
+    from sqlalchemy import text
+
+    from .dependencies import get_model_catalog_engine
+
+    engine = get_model_catalog_engine(config)
+    if engine is None:
+        return []
+    with engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT a.key, a.vendor FROM access_paths a
+            WHERE a.auth_mechanism = 'api-key'
+              AND NOT EXISTS (SELECT 1 FROM model_endpoints e WHERE e.access_path_id = a.id)
+            ORDER BY (a.protocol = 'chat-completions') DESC, a.key
+        """)).all()
+    return [(r[0], r[1]) for r in rows if r[1] in _DISCOVERY_ALIAS]
+
+
+def _connected(config: Any, path_key: str) -> bool:
+    from .providers.registry import access_path_connections
+
+    connection = access_path_connections(config, [path_key]).get(path_key)
+    return bool(connection and connection.get("connected"))
+
+
+def _reload_catalog(config: Any) -> None:
+    try:
+        from .routes.models import reload_models_catalog
+
+        reload_models_catalog()  # also refreshes the running service's model list
+    except Exception:
+        from ..model_catalog import ModelCatalogStore
+        from .dependencies import get_model_catalog_engine
+
+        config.install_model_catalog(ModelCatalogStore(get_model_catalog_engine(config)).load())
+
+
+def register_small_model_on_empty_connection(config: Any) -> str | None:
+    """Register and return the best small model on a connected key route that has no models yet."""
+    from .model_discovery import discover_models
+
+    try:
+        paths = _empty_keyed_paths(config)
+    except Exception as error:
+        log.debug("maintenance default: access path lookup failed: %s", error)
+        return None
+    for path_key, vendor in paths:
+        if not _connected(config, path_key):
+            continue
+        try:
+            listed = discover_models(_DISCOVERY_ALIAS[vendor], config)
+        except Exception as error:
+            log.info("maintenance default: could not list %s models: %s", path_key, error)
+            continue
+        # Skip variant ids (":free", ":beta"...): rate-limited or preview tiers.
+        rows = {r["id"]: r for r in listed if r.get("id") and ":" not in r["id"]}
+        candidates = [SimpleNamespace(ref=model_id, model=SimpleNamespace(key=model_id)) for model_id in rows]
+        for model_id in _rank_small(candidates)[:1]:
+            row = rows[model_id]
+            from ..seeding.engine import TenantSeeder
+
+            TenantSeeder(config).register_model(
+                vendor=vendor, model_id=model_id, access_path_key=path_key,
+                display_name=row.get("description") or model_id,
+                context_window=int(row.get("context_length") or _DEFAULT_CONTEXT_WINDOW),
+            )
+            _reload_catalog(config)
+            ref = f"{model_id}@{path_key}"
+            log.info("maintenance default: registered %s from the live model list", ref)
+            if _usable(config, ref, "registered small model"):
+                return ref
     return None
 
 

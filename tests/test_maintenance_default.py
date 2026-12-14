@@ -159,3 +159,43 @@ def test_same_major_newer_minor_wins():
     refs = ["model-5-mini@api", "model-5.4-mini@api", "model-4-mini@api", "model-5@api"]
     assert md.small_siblings(_catalog_config(refs), "model-5@api") == [
         "model-5.4-mini@api", "model-5-mini@api", "model-4-mini@api"]
+
+
+def test_fresh_install_keyed_connection_without_models_registers_its_small_model(monkeypatch):
+    """Codex probe: subscription bot + connected key route with no model rows."""
+    refs = ["big-model@sub-login"]
+    defs = {"big-model@sub-login": ValueError("oauth access path")}
+    _setup(monkeypatch, [_bot("a", "big-model@sub-login")], defs, keys={"keyed-chat": "k"})
+    config = _catalog_config(refs)
+    registered = []
+
+    def usable_after_register(_c, ref):
+        if ref in registered:
+            return {"auth_mechanism": "api-key", "access_path": "keyed-chat"}
+        return defs.get(ref)
+
+    monkeypatch.setattr("llm_bawt.service.background_clients.resolve_background_model",
+                        lambda _c, ref: (lambda d: (_ for _ in ()).throw(d) if isinstance(d, Exception) else d)(
+                            usable_after_register(_c, ref)))
+    monkeypatch.setattr(md, "_empty_keyed_paths", lambda _c: [("unkeyed-chat", "openrouter"),
+                                                             ("keyed-chat", "openrouter")])
+    monkeypatch.setattr(md, "_connected", lambda _c, key: key == "keyed-chat")
+    monkeypatch.setattr(md, "_reload_catalog", lambda _c: None)
+    listed = [{"id": "acme/big-model", "context_length": 200000},
+              {"id": "acme/tiny-2-mini", "context_length": 64000},
+              {"id": "acme/tiny-2-mini:free"},
+              {"id": "acme/tiny-1-mini", "context_length": 32000}]
+    monkeypatch.setattr("llm_bawt.service.model_discovery.discover_models", lambda alias, _c: listed)
+
+    class Seeder:
+        def __init__(self, _config):
+            pass
+
+        def register_model(self, **kw):
+            registered.append(f"{kw['model_id']}@{kw['access_path_key']}")
+            assert kw["context_window"] == 64000
+
+    monkeypatch.setattr("llm_bawt.seeding.engine.TenantSeeder", Seeder)
+    assert md.ensure_default_maintenance_model(config) == "acme/tiny-2-mini@keyed-chat"
+    assert registered == ["acme/tiny-2-mini@keyed-chat"]
+    assert _Store.writes == [("global", "*", "maintenance_model", "acme/tiny-2-mini@keyed-chat")]

@@ -301,7 +301,27 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
         "status": "connected",
         "account": result.account,
         "connection": record.public() if record else None,
+        "background_model": await run_in_threadpool(_background_model_after_connect),
     }
+
+
+def _background_model_after_connect() -> str | None:
+    """The background job model once a new key is saved (TASK-3161).
+
+    A fresh install has no model rows on the new route, so an unset
+    ``maintenance_model`` is filled now (registering the key's small model
+    from its live list) instead of on the next job, so setup can tell whether
+    background jobs are really on.
+    """
+    from ...runtime_settings import resolve_job_model
+    from ..maintenance_default import reset_cache
+
+    try:
+        reset_cache()  # an earlier miss predates this key
+        return resolve_job_model(get_service().config, "maintenance_model")
+    except Exception as error:  # noqa: BLE001 — the key is saved either way
+        logger.warning("background model default after connect failed: %s", error)
+        return None
 
 
 # --- Server-URL connect (Ollama, any future AUTH_ENDPOINT adapter) ----------
