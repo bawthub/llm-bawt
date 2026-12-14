@@ -24,6 +24,7 @@ class HouseDocker(BridgeDocker):
     def __init__(self, *, fail_house=None, **kwargs):
         super().__init__(**kwargs)
         self.fail_house = fail_house
+        self.house_ids = {}
         base = self.by_name(APP_NAME)
         for index, name in enumerate(HOUSES):
             house = copy.deepcopy(base)
@@ -31,6 +32,7 @@ class HouseDocker(BridgeDocker):
             house["Name"] = f"/{name}"
             house["Config"]["Labels"]["com.docker.compose.service"] = name.rpartition("llm-bawt-")[2]
             self.containers[house["Id"]] = house
+            self.house_ids[name] = house["Id"]
         # An ops job container of the same project is never a house.
         job = copy.deepcopy(self.containers["1" * 64])
         job["Id"], job["Name"] = "9" * 64, "/llm-bawt-house-h9"
@@ -47,11 +49,11 @@ class HouseDocker(BridgeDocker):
                         for c in self.containers.values()
                         if (c.get("State") or {}).get("Running") and not c.get("_render")
                         and (c["Config"].get("Labels") or {}).get("com.docker.compose.project") == "llm-bawt"]
-        if (method == "POST" and path.endswith("/start") and self.fail_house
-                and (path.split("/")[2] not in {c["Id"] for c in self.containers.values()
-                                                 if c["Name"] == f"/{self.fail_house}"})):
+        if method == "POST" and path.endswith("/start") and self.fail_house:
+            # The clone is renamed to the house's name before it starts; only
+            # the original house container may start under that name.
             target = self.containers.get(path.split("/")[2]) or {}
-            if target.get("Name", "").startswith(f"/{self.fail_house}-next-"):
+            if target.get("Name") == f"/{self.fail_house}" and target.get("Id") != self.house_ids[self.fail_house]:
                 raise RuntimeError("Docker HTTP 500: cannot start")
         return super().request(method, path, body=body, headers=headers, raw=raw)
 
