@@ -264,9 +264,20 @@ Claude Code and Codex turns first, since a house can run either harness. An imag
 without the `llm-bawt.house-tests=1` label (built before houses shared the bridge
 image) is never given to a house: houses keep their current image.
 
-Overlays generated before TASK-3216 name a separate house image. Regenerate the
-overlay before the first bridge deploy, or a later `compose up` of a house can
-recreate it on that old image.
+Upgrading an installation from before TASK-3216, once:
+
+- Regenerate the house overlay before the first bridge deploy, keeping a copy of
+  the old one. An old overlay names a separate house image, so a later
+  `compose up` of a house could recreate it on that image.
+- Existing catalog rows are not reseeded. Update the
+  `llm-bawt.deploy-claude-code-bridge-image` and
+  `llm-bawt.rollback-claude-code-bridge-image` rows through the catalog edit
+  operation: add `"houses_follow": true` to the command spec and set the quiesce
+  scope backends to `["claude-code", "codex"]`. Confirm both rows before use.
+- Rolling the bridge back to an image from before the upgrade also moves the
+  Compose tag the houses now share onto an image without `/opt/house-tests`.
+  Running houses keep their image, but restore the old overlay (and its house
+  image) with that rollback, so a recreated house gets the test environment.
 
 ## Verification and removal
 
