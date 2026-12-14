@@ -5,7 +5,8 @@ fresh install ran with summaries, titles and recall off. When the global
 ``maintenance_model`` is empty, the first bot whose model resolves to an
 API-key (with a connected key) or no-auth endpoint picks the default: that
 connection's small model (Haiku, a "mini", Flash...) when it lists one, else
-the bot's own model. It is written to the global setting. Subscription (OAuth) endpoints never qualify:
+the bot's own model. When no bot qualifies, a usable small model on any other
+connection (e.g. an API key added during setup) is used. It is written to the global setting. Subscription (OAuth) endpoints never qualify:
 background jobs do not run on subscription logins.
 
 The lookup runs lazily from :func:`runtime_settings.resolve_job_model`, so it
@@ -59,7 +60,7 @@ def _usable(config: Any, ref: str, label: str) -> bool:
     try:
         model_def = resolve_background_model(config, ref)
         if not model_def or factory_for(model_def) is None:
-            return None
+            return False
         endpoint_api_key(config, model_def)  # raises when an api-key path has no key
     except Exception as error:
         log.debug("maintenance default: %s (%s) not usable: %s", label, ref, error)
@@ -90,21 +91,15 @@ def _version_key(key: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", key) if len(n) < 8)  # skip date stamps
 
 
-def small_siblings(config: Any, ref: str) -> list[str]:
-    """Small-tier models on the same connection as ``ref``, best (newest) first."""
+def _catalog(config: Any) -> Any:
     ensure_catalog = getattr(config, "ensure_model_catalog", None)
-    catalog = ensure_catalog() if callable(ensure_catalog) else None
-    if catalog is None:
-        return []
-    try:
-        endpoint = catalog.resolve_endpoint(ref, harness="background")
-    except Exception:
-        return []
-    path_key = endpoint.access_path.key
+    return ensure_catalog() if callable(ensure_catalog) else None
+
+
+def _rank_small(endpoints: Any) -> list[str]:
+    """Small-tier refs among ``endpoints``: best marker first, newest version first within a marker."""
     ranked = []
-    for other in catalog.endpoints():
-        if other.access_path.key != path_key:
-            continue
+    for other in endpoints:
         name = other.model.key.lower()
         if _NOT_SMALL.search(name):
             continue
@@ -112,14 +107,45 @@ def small_siblings(config: Any, ref: str) -> list[str]:
         joined = "-".join(tokens)
         for rank, marker in enumerate(_SMALL_MARKERS):
             if marker in tokens or f"-{marker}-" in f"-{joined}-":
-                ranked.append((rank, tuple(-v for v in _version_key(name)), other.ref))
+                ranked.append((rank, _version_key(name), other.ref))
                 break
-    ranked.sort()
+    # Newest first: (5, 4) beats (5,); negating then ascending would put (5,) first.
+    ranked.sort(key=lambda r: r[1], reverse=True)
+    ranked.sort(key=lambda r: r[0])  # stable: marker rank wins, version order kept within it
     return [r for *_x, r in ranked]
 
 
+def small_siblings(config: Any, ref: str) -> list[str]:
+    """Small-tier models on the same connection as ``ref``, best (newest) first."""
+    catalog = _catalog(config)
+    if catalog is None:
+        return []
+    try:
+        endpoint = catalog.resolve_endpoint(ref, harness="background")
+    except Exception:
+        return []
+    path_key = endpoint.access_path.key
+    return _rank_small(e for e in catalog.endpoints() if e.access_path.key == path_key)
+
+
+def small_models_anywhere(config: Any) -> list[str]:
+    """Small-tier models on any connection, best first (for when no bot's connection can serve jobs)."""
+    catalog = _catalog(config)
+    if catalog is None:
+        return []
+    try:
+        return _rank_small(catalog.endpoints())
+    except Exception:
+        return []
+
+
 def find_background_model(config: Any) -> str | None:
-    """Prefer the small model on the first usable bot's connection, else that bot's model."""
+    """Prefer the small model on the first usable bot's connection, else that bot's model.
+
+    When no bot's connection can serve background jobs (every bot is on a
+    subscription login, say, and an API key was added separately), fall back to
+    a usable small model on any other connection.
+    """
     for bot in _candidate_bots(config):
         ref = background_ref_for_bot(config, bot)
         if ref:
@@ -127,6 +153,9 @@ def find_background_model(config: Any) -> str | None:
                 if small == ref or _usable(config, small, "small sibling"):
                     return small
             return ref
+    for small in small_models_anywhere(config):
+        if _usable(config, small, "other connection"):
+            return small
     return None
 
 

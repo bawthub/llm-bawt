@@ -135,3 +135,27 @@ def test_falls_back_to_bot_model_without_a_usable_small_sibling(monkeypatch):
            {"big-model@local": {"auth_mechanism": "none", "access_path": "local"},
             "tiny-mini@local": ValueError("not servable")})
     assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "big-model@local"
+
+
+def test_subscription_bot_falls_back_to_small_model_on_another_keyed_connection(monkeypatch):
+    refs = ["big-model@sub-login", "big-model@keyed-api", "tiny-mini@keyed-api", "tiny-mini@unkeyed-api"]
+    defs = {"big-model@sub-login": ValueError("oauth access path"),
+            "big-model@keyed-api": {"auth_mechanism": "api-key", "access_path": "keyed-api"},
+            "tiny-mini@keyed-api": {"auth_mechanism": "api-key", "access_path": "keyed-api"},
+            "tiny-mini@unkeyed-api": {"auth_mechanism": "api-key", "access_path": "unkeyed-api"}}
+    _setup(monkeypatch, [_bot("a", "big-model@sub-login")], defs, keys={"keyed-api": "k"})
+    assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "tiny-mini@keyed-api"
+
+
+def test_nothing_usable_anywhere_stays_unset(monkeypatch):
+    refs = ["big-model@sub-login", "tiny-mini@unkeyed-api"]
+    defs = {"big-model@sub-login": ValueError("oauth access path"),
+            "tiny-mini@unkeyed-api": {"auth_mechanism": "api-key", "access_path": "unkeyed-api"}}
+    _setup(monkeypatch, [_bot("a", "big-model@sub-login")], defs)
+    assert md.ensure_default_maintenance_model(_catalog_config(refs)) is None
+
+
+def test_same_major_newer_minor_wins():
+    refs = ["model-5-mini@api", "model-5.4-mini@api", "model-4-mini@api", "model-5@api"]
+    assert md.small_siblings(_catalog_config(refs), "model-5@api") == [
+        "model-5.4-mini@api", "model-5-mini@api", "model-4-mini@api"]
