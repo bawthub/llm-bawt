@@ -37,6 +37,8 @@ HOUSE_TMPFS = (
     f"/home/bridge/.npm:size=256m,{_BRIDGE_OWNED},mode=0755",
 )
 POOL_KEYS = {
+    # TASK-3216: image/base_image are accepted from older pool files but
+    # unused; houses inherit the mansion bridge's image.
     "image", "base_image", "memory", "cgroup_parent", "preview_network",
     "service_token_volume", "frontend_env_file", "houses", "preview_aliases",
     # Optional: the shared dev site the mansion serves, linked from Campus.
@@ -143,8 +145,7 @@ def validate_pool(config: object, *, renderer: bool = True) -> dict:
     # With zero houses nothing else is required and no resources are produced.
     if houses and renderer:
         for key in (
-            "image", "base_image", "preview_network", "service_token_volume",
-            "frontend_env_file",
+            "preview_network", "service_token_volume", "frontend_env_file",
         ):
             _text(config.get(key), key)
         if not Path(config["frontend_env_file"]).is_absolute():
@@ -169,12 +170,9 @@ def render_compose(config: object, base_compose: Path) -> dict:
             "extends": {
                 "file": str(base_compose.resolve()), "service": "claude-code-bridge",
             },
-            "image": pool["image"],
-            "build": {
-                "context": str(base_compose.resolve().parent),
-                "dockerfile": "Dockerfile.house",
-                "args": {"AGENT_BRIDGE_IMAGE": pool["base_image"]},
-            },
+            # TASK-3216: no image or build override. A house runs the mansion
+            # bridge's own image (which carries /opt/house-tests), so a bridge
+            # image deploy moves houses with it and they never drift behind.
             # Override the mansion's fixed container name when extending it.
             "container_name": f"${{COMPOSE_PROJECT_NAME:-llm-bawt}}-house-{house_id}",
             "command": ["python", "-m", HARNESSES[house["harness"]]],

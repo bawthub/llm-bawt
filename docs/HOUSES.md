@@ -67,8 +67,6 @@ settings outside product source control:
     "route_template_file": "/deployment/bawthub/deploy/traefik/dynamic/routes.yml",
     "origin_template": "https://{id}.preview.example.test",
     "pool": {
-      "image": "example-house:pinned",
-      "base_image": "example-bridge:pinned",
       "memory": "4g",
       "preview_network": "tenant-frontend",
       "service_token_volume": "tenant-service-token",
@@ -186,8 +184,9 @@ python -m agent_bridge.house_pool routes /private/houses.json \
 ```
 
 Review the rendered files; they are JSON, also valid YAML. Use the Compose output
-as a final overlay after the deployment's existing files. Pin `base_image` to
-the running mansion bridge image for builds. Build only `house-h1`; start only
+as a final overlay after the deployment's existing files. A house runs the
+mansion bridge's own image (TASK-3216), so there is no house image to build or
+pin; `image`/`base_image` in older pool files are ignored. Start only
 that service with `scripts/compose-secrets -- up -d --no-deps`, never recreate the mansion to start a house.
 `CODEX_MODEL` is intentionally empty: bot/endpoint configuration supplies models.
 Houses do not allocate themselves or write bot profiles/Redis leases. Do not
@@ -258,9 +257,9 @@ collisions before reserving dev1..N. Do not overwrite another tenant's hostname.
 
 ## Verification and removal
 
-`pytest` uses `/opt/house-tests`, separate from the pinned bridge Python. It holds
-the app with its `dev,service,mcp,search` extras, installed from `pyproject.toml`
-rather than the frozen lock, which is enough for focused tests. It is not a
+`pytest` uses `/opt/house-tests`, separate from the pinned bridge Python. The
+agent-bridge image builds it (TASK-3216): the app with its `dev,service,mcp,search`
+extras, frozen to `uv.lock`, which is enough for focused tests. It is not a
 full-unit or full-gate environment: no memory extra, offline tokenizer cache,
 local Redis or private PostgreSQL. The house also inherits Node/pnpm/git/uv/dev
 tools. Use task-local mutable test environments where a project requires its own

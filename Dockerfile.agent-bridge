@@ -140,13 +140,24 @@ RUN uv pip install -e . --no-deps
 # skips project dependencies, so bridge-only imports must be verified here.
 RUN .venv/bin/python -c "import tomlkit, yaml, llm_bawt.api_auth.outbound"
 
+# TASK-3216: the focused-test environment houses use (formerly Dockerfile.house),
+# so houses run this same image and a bridge image deploy moves them too. It is
+# separate from the lean harness venv above and never changes its pinned SDKs:
+# pytest and the app's dev/service/mcp/search extras, frozen to uv.lock. Not a
+# full-unit or full-gate environment (see docs/HEAVY_QUEUE.md).
+COPY uv.lock README.md LICENSE /app/
+RUN UV_PROJECT_ENVIRONMENT=/opt/house-tests uv sync --frozen --no-dev \
+        --extra dev --extra service --extra mcp --extra search \
+    && ln -s /opt/house-tests/bin/pytest /usr/local/bin/pytest \
+    && /opt/house-tests/bin/pytest --version
+
 # Host deployments can match the bridge user to the account owning the
 # bind-mounted checkouts (TASK-1985); default stays 1000.
 ARG BRIDGE_UID=1000
 ARG BRIDGE_GID=1000
 RUN groupadd -g "${BRIDGE_GID}" bridge \
     && useradd -m -s /bin/bash -u "${BRIDGE_UID}" -g "${BRIDGE_GID}" bridge \
-    && chown -R bridge:bridge /app
+    && chown -R bridge:bridge /app /opt/house-tests
 # Pre-create the bridge-owned dirs the compose files mount over, so both
 # mount kinds inherit correct ownership:
 #   ~/.codex  - bind mounts inherit the parent dir's ownership; without this the
@@ -177,7 +188,6 @@ COPY docker/git-credential-bawthub /usr/local/bin/git-credential-bawthub
 RUN chmod 0755 /usr/local/bin/git-credential-bawthub
 # TASK-2129: a self-hosted tenant runs its houses on this same image (no
 # separate house image to pin), so the preview launcher ships here too.
-# Dockerfile.house still copies it, for house builds on an older base.
 COPY docker/house-preview /usr/local/bin/house-preview
 RUN chmod 0755 /usr/local/bin/house-preview
 # TASK-2130: the general-use product skills (exported from agent-skills; see

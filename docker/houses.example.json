@@ -1,6 +1,4 @@
 {
-  "image": "llm-bawt-house:local",
-  "base_image": "llm-bawt-agent-bridge",
   "memory": "4g",
   "cgroup_parent": "",
   "preview_network": "bawthub_default",

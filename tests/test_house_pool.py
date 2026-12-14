@@ -147,8 +147,9 @@ def test_one_definition_supports_either_command(config):
         assert service["environment"]["CODEX_MODEL"] == ""
         assert service["environment"]["CODEX_BIN"].endswith("/codex}")
         assert service["environment"]["CODEX_BRIDGE_HEALTH_PORT"] == "8681"
-        assert service["image"] == "example-house:test"
-        assert service["build"]["args"]["AGENT_BRIDGE_IMAGE"] == config["base_image"]
+        # TASK-3216: a house runs the mansion bridge's own image.
+        assert "image" not in service
+        assert "build" not in service
         assert service["init"] is True
         assert service["mem_limit"] == "4g"
         assert "cgroup_parent" not in service
@@ -361,16 +362,17 @@ def test_tenant_bridge_image_ships_the_preview_launcher():
     assert "COPY docker/house-preview /usr/local/bin/house-preview" in dockerfile
 
 
-def test_image_keeps_tests_separate_from_harness_environment():
-    dockerfile = (ROOT / "Dockerfile.house").read_text()
-    assert "FROM ${AGENT_BRIDGE_IMAGE}" in dockerfile
-    assert "COPY pyproject.toml setup.cfg uv.lock README.md LICENSE /app/" in dockerfile
+def test_bridge_image_keeps_house_tests_separate_from_harness_environment():
+    # TASK-3216: houses run the bridge image, which carries the test env.
+    assert not (ROOT / "Dockerfile.house").exists()
+    dockerfile = (ROOT / "Dockerfile.agent-bridge").read_text()
+    assert "COPY uv.lock README.md LICENSE /app/" in dockerfile
     assert "UV_PROJECT_ENVIRONMENT=/opt/house-tests uv sync --frozen --no-dev" in dockerfile
     assert "--extra dev --extra service --extra mcp --extra search" in dockerfile
-    assert dockerfile.index("rm -rf /app/src/llm_bawt.egg-info") < dockerfile.index("uv sync")
-    assert "uv pip install" not in dockerfile
-    assert "gpt-" not in dockerfile
-    assert "USER bridge" in dockerfile
+    assert "ln -s /opt/house-tests/bin/pytest /usr/local/bin/pytest" in dockerfile
+    assert "chown -R bridge:bridge /app /opt/house-tests" in dockerfile
+    # The harness venv stays the constraints-pinned one.
+    assert dockerfile.index("agent-bridge-constraints.txt") < dockerfile.index("uv sync")
 
 
 def test_house_build_context_includes_required_package_readme():
