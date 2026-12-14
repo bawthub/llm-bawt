@@ -589,7 +589,9 @@ class AppConfigReconciler(SourceGuardedReconciler):
             follower = HouseFollower(self.api, name, self.spec, self.job_id, lock_root=self.lock_root,
                                      sleep=self.sleep, clock=self.clock)
             try:
-                results[name] = follower.follow(target, self.snapshot["config"]["image_tag"])
+                # By ID, like the bridge swap: the tag could move between the
+                # bridge and the houses, and every house must run this image.
+                results[name] = follower.follow(target, target["Id"])
             except Exception as exc:  # noqa: BLE001 - per-house outcome; the bridge swap stands
                 outcome = getattr(exc, "outcome_known", None)
                 results[name] = {"moved": False, "previous_image_id": follower.detail["previous"] and
