@@ -69,6 +69,8 @@ def test_fleet_line_shows_ops_jobs_and_never_idle_with_one():
     line = acn.fleet_line(ROWS, {"al": "idle", "vex": "idle"}, jobs=jobs)
     assert line == "al ops-job TASK-2 W1 job test-run TASK-9 6m, restart-bridge queued 0m; vex idle TASK-7 W1"
     assert acn.fleet_line(ROWS, {"al": "busy"}, jobs=jobs).startswith("al busy TASK-2 W1 job test-run")
+    gate = {"op": [{"operation": "bawthub.test-run", "state": "running", "age_seconds": 61, "task": None}]}
+    assert acn.fleet_line([], {"op": "idle"}, jobs=gate) == "op ops-job — W0 job test-run 1m"
 
 
 def test_fleet_jobs_unreadable_is_empty():

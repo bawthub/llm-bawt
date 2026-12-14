@@ -94,7 +94,7 @@ def fleet_line(rows: list[dict], activity: dict[str, str],
     """
     roster = roster or {}
     jobs = jobs or {}
-    bots: dict[str, dict[str, Any]] = {bot: {"active": [], "waiting": 0} for bot in roster}
+    bots: dict[str, dict[str, Any]] = {bot: {"active": [], "waiting": 0} for bot in {*roster, *jobs}}
     for r in _fleet_rows(rows):
         bot = r["agentBotId"]
         entry = bots.setdefault(bot, {"active": [], "waiting": 0})
