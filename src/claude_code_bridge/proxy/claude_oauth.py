@@ -112,7 +112,10 @@ class ClaudeOAuthGateway:
 
         assert response is not None
 
-        idle_limit = self.stream_idle_timeout
+        # Only SSE gets the idle cut; JSON (count_tokens, errors, non-streaming)
+        # keeps the client's ordinary read timeout.
+        is_sse = response.headers.get("content-type", "").startswith("text/event-stream")
+        idle_limit = self.stream_idle_timeout if is_sse else None
 
         async def stream() -> AsyncIterator[bytes]:
             chunks = response.aiter_raw()
@@ -125,9 +128,11 @@ class ClaudeOAuthGateway:
                     except StopAsyncIteration:
                         break
                     except TimeoutError:
-                        # TASK-3226: Anthropic pings an open stream every few
-                        # seconds, and no tool runs while the model streams, so
-                        # this much silence is a dead upstream. Dropping the
+                        # TASK-3226: a heuristic. Anthropic may send pings (no
+                        # promised cadence) and no tool runs while the model
+                        # streams, so 75 s of silence is treated as a dead
+                        # upstream. A live but silent stream would be resent,
+                        # which the CLI handles cleanly. Dropping the
                         # downstream connection makes the CLI resend the same
                         # request at once instead of waiting out its own
                         # 5-minute idle limit. The proxy still never replays.

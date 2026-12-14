@@ -202,6 +202,33 @@ def test_silent_upstream_stream_is_cut_without_retry(monkeypatch):
     assert stall.closed
 
 
+class SlowJson(BytesStream):
+    async def __aiter__(self):
+        yield b'{"input_'
+        await asyncio.sleep(0.2)
+        yield b'tokens":1}'
+
+
+def test_slow_json_response_is_not_cut(monkeypatch):
+    """The idle cut applies only to SSE; JSON keeps the ordinary read timeout."""
+    proxy, sent, _, _ = setup(monkeypatch, [200])
+
+    async def upstream(req):
+        sent.append(req)
+        return httpx.Response(200, stream=SlowJson(), headers={"content-type": "application/json"})
+
+    proxy.client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    proxy.stream_idle_timeout = 0.05
+
+    async def run():
+        result = await proxy.forward(request(path="messages/count_tokens"), "messages/count_tokens")
+        body = b"".join([chunk async for chunk in result.body_iterator])
+        await proxy.close()
+        return body
+
+    assert asyncio.run(run()) == b'{"input_tokens":1}'
+
+
 def test_missing_broker_never_uses_bootstrap_token(monkeypatch):
     proxy, sent, _, _ = setup(monkeypatch, [], tokens=(None,))
 
