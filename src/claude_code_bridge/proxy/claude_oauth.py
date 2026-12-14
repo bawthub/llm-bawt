@@ -40,8 +40,18 @@ def _headers(headers: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in items.items() if k.lower() not in _HOP_HEADERS | connection}
 
 
+# Seconds without a single upstream byte before a started stream is dropped.
+STREAM_IDLE_TIMEOUT = 75.0
+
+
+class UpstreamStreamIdle(Exception):
+    """A started upstream stream went silent; the downstream connection is cut."""
+
+
 class ClaudeOAuthGateway:
     """Own upstream connections; leave the SDK's native agent loop untouched."""
+
+    stream_idle_timeout: float = STREAM_IDLE_TIMEOUT
 
     def __init__(self, client: httpx.AsyncClient | None = None) -> None:
         self.client = client or httpx.AsyncClient(
@@ -102,11 +112,30 @@ class ClaudeOAuthGateway:
 
         assert response is not None
 
+        idle_limit = self.stream_idle_timeout
+
         async def stream() -> AsyncIterator[bytes]:
+            chunks = response.aiter_raw()
             try:
                 # No parsing/splicing/retry after a response has started. This
                 # preserves signed thinking, tools and all native SSE semantics.
-                async for chunk in response.aiter_raw():
+                while True:
+                    try:
+                        chunk = await asyncio.wait_for(anext(chunks), idle_limit)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        # TASK-3226: Anthropic pings an open stream every few
+                        # seconds, and no tool runs while the model streams, so
+                        # this much silence is a dead upstream. Dropping the
+                        # downstream connection makes the CLI resend the same
+                        # request at once instead of waiting out its own
+                        # 5-minute idle limit. The proxy still never replays.
+                        logger.warning(
+                            "Claude upstream stream silent for %.0fs; dropping it so the SDK retries (request-id=%s)",
+                            idle_limit, response.headers.get("request-id", "?"),
+                        )
+                        raise UpstreamStreamIdle(idle_limit) from None
                     yield chunk
             finally:
                 await response.aclose()

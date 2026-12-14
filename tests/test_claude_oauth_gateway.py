@@ -170,6 +170,38 @@ def test_disconnect_closes_upstream_without_retry(monkeypatch):
     assert streams[0].closed
 
 
+class StallingStream(BytesStream):
+    async def __aiter__(self):
+        yield self.data
+        await asyncio.sleep(3600)
+
+
+def test_silent_upstream_stream_is_cut_without_retry(monkeypatch):
+    """TASK-3226: a started stream that goes silent drops so the SDK resends."""
+    proxy, sent, streams, broker = setup(monkeypatch, [200], data=b"partial")
+    stall = StallingStream(b"partial")
+
+    async def upstream(req):
+        sent.append(req)
+        streams.append(stall)
+        return httpx.Response(200, stream=stall, headers={"content-type": "text/event-stream"})
+
+    proxy.client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    proxy.stream_idle_timeout = 0.05
+
+    async def run():
+        result = await proxy.forward(request(), "messages")
+        iterator = result.body_iterator
+        assert await anext(iterator) == b"partial"
+        with pytest.raises(gateway.UpstreamStreamIdle):
+            await asyncio.wait_for(anext(iterator), 5)
+        await proxy.close()
+
+    asyncio.run(run())
+    assert len(sent) == len(broker) == 1
+    assert stall.closed
+
+
 def test_missing_broker_never_uses_bootstrap_token(monkeypatch):
     proxy, sent, _, _ = setup(monkeypatch, [], tokens=(None,))
 
