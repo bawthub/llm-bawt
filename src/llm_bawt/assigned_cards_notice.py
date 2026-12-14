@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any
@@ -71,15 +72,28 @@ def _fleet_rows(rows: list[dict]):
             and not r.get("archivedAt") and r.get("status") in STATUS_ORDER)
 
 
+def job_label(job: dict) -> str:
+    """``test-run TASK-3227 6m``: the operation without its repo prefix, its card, its age."""
+    name = str(job.get("operation") or "job").rsplit(".", 1)[-1]
+    minutes = int(job.get("age_seconds") or 0) // 60
+    state = "" if job.get("state") == "running" else f" {job.get('state')}"
+    card = f" {job['task']}" if job.get("task") else ""
+    return f"{name}{card}{state} {minutes}m"
+
+
 def fleet_line(rows: list[dict], activity: dict[str, str],
-               roster: dict[str, frozenset[str]] | None = None) -> str:
+               roster: dict[str, frozenset[str]] | None = None,
+               jobs: dict[str, list[dict]] | None = None) -> str:
     """Every roster bot (with its tags) plus any other card holder.
 
     ``roster`` is the active, non-private agent bots and their tags, so an
     idle bot with no cards still shows and an untagged one is visibly
     untagged. A card holder outside the roster is listed without tags.
+    ``jobs`` are each bot's unfinished ops jobs: a bot with one is never
+    shown idle (TASK-3232).
     """
     roster = roster or {}
+    jobs = jobs or {}
     bots: dict[str, dict[str, Any]] = {bot: {"active": [], "waiting": 0} for bot in roster}
     for r in _fleet_rows(rows):
         bot = r["agentBotId"]
@@ -93,18 +107,24 @@ def fleet_line(rows: list[dict], activity: dict[str, str],
         entry = bots[bot]
         cards = "+".join(sorted(entry["active"])) or "—"
         label = f"{bot}[{','.join(sorted(roster[bot])) or 'untagged'}]" if bot in roster else bot
-        parts.append(f"{label} {activity.get(bot, 'unknown')} {cards} W{entry['waiting']}")
+        state = activity.get(bot, "unknown")
+        own_jobs = jobs.get(bot) or []
+        if own_jobs and state == "idle":
+            state = "ops-job"
+        job_text = f" job {', '.join(job_label(j) for j in own_jobs)}" if own_jobs else ""
+        parts.append(f"{label} {state} {cards} W{entry['waiting']}{job_text}")
     return "; ".join(parts) if parts else "no agent bots or open assigned cards"
 
 
 def render(rows: list[dict], bot_id: str, coordinator: bool, *,
            activity: dict[str, str] | None = None,
-           roster: dict[str, frozenset[str]] | None = None) -> tuple[str, str]:
+           roster: dict[str, frozenset[str]] | None = None,
+           jobs: dict[str, list[dict]] | None = None) -> tuple[str, str]:
     """``(cards, fleet)`` placeholder values; fleet is empty for non-coordinators."""
     lines = card_lines(rows, bot_id)
     cards = "\n".join(lines) if lines else "- none"
-    fleet = (f"\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting): "
-             f"{fleet_line(rows, activity or {}, roster)}"
+    fleet = (f"\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting, running ops job card age): "
+             f"{fleet_line(rows, activity or {}, roster, jobs)}"
              if coordinator else "")
     return cards, fleet
 
@@ -183,6 +203,39 @@ def fleet_activity(engine, rows: list[dict], roster: dict[str, frozenset[str]] |
         return {}
 
 
+_TASK_REF = re.compile(r"TASK-\d+", re.IGNORECASE)
+
+
+def fleet_jobs(engine) -> dict[str, list[dict]]:
+    """Each bot's unfinished ops jobs with their card: the card the requesting
+    turn worked on, else a ``TASK-N`` in the idempotency key. Empty when unreadable."""
+    from sqlalchemy import text
+
+    from .ops.models import JOB_TERMINAL_STATES
+    from .turn_task import resolve_turn_tasks
+
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text(
+                "SELECT caller_bot_id, caller_turn_id, operation_slug, state, idempotency_key,"
+                " EXTRACT(EPOCH FROM now() - COALESCE(started_at, submitted_at)) AS age"
+                " FROM ops_jobs WHERE NOT (state = ANY(:terminal)) AND caller_bot_id IS NOT NULL"
+                " ORDER BY submitted_at"), {"terminal": list(JOB_TERMINAL_STATES)}).mappings().all()
+            turns = [r["caller_turn_id"] for r in rows if r["caller_turn_id"]]
+            cards = {t.turn_id: t.task_ref for t in resolve_turn_tasks(conn, turn_ids=turns)} if turns else {}
+    except Exception:
+        logger.warning("Fleet ops jobs unavailable; listing turns only", exc_info=True)
+        return {}
+    jobs: dict[str, list[dict]] = {}
+    for r in rows:
+        key = _TASK_REF.search(str(r["idempotency_key"] or ""))
+        jobs.setdefault(r["caller_bot_id"], []).append({
+            "operation": r["operation_slug"], "state": r["state"], "age_seconds": float(r["age"] or 0),
+            "task": cards.get(r["caller_turn_id"]) or (key.group(0).upper() if key else None),
+        })
+    return jobs
+
+
 def render_block(bot_id: str, cards: str, fleet: str) -> str:
     from .prompt_registry import PromptResolver, get_prompt_resolver, render_template
 
@@ -215,7 +268,8 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         coordinator = is_coordinator(engine, bot_id)
         roster = fleet_roster(engine) if coordinator else None
         activity = fleet_activity(engine, rows, roster) if coordinator else None
-        cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster)
+        jobs = fleet_jobs(engine) if coordinator else None
+        cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster, jobs=jobs)
         return render_block(bot_id, cards, fleet)
     except Exception:
         logger.warning("assigned cards block failed for %s session %s; the turn continues without it",

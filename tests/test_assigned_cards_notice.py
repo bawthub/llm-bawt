@@ -62,6 +62,19 @@ def test_fleet_line_lists_idle_roster_bots_with_tags():
                     "plain[untagged] unknown — W0; vex unknown TASK-7 W1")
 
 
+def test_fleet_line_shows_ops_jobs_and_never_idle_with_one():
+    """TASK-3232: a bot running a gate isn't idle; its job, card and age show."""
+    jobs = {"al": [{"operation": "bawthub.test-run", "state": "running", "age_seconds": 400, "task": "TASK-9"},
+                   {"operation": "llm-bawt.restart-bridge", "state": "queued", "age_seconds": 30, "task": None}]}
+    line = acn.fleet_line(ROWS, {"al": "idle", "vex": "idle"}, jobs=jobs)
+    assert line == "al ops-job TASK-2 W1 job test-run TASK-9 6m, restart-bridge queued 0m; vex idle TASK-7 W1"
+    assert acn.fleet_line(ROWS, {"al": "busy"}, jobs=jobs).startswith("al busy TASK-2 W1 job test-run")
+
+
+def test_fleet_jobs_unreadable_is_empty():
+    assert acn.fleet_jobs(object()) == {}
+
+
 class _Conn:
     def __init__(self, profiles):
         self.profiles = profiles
@@ -110,7 +123,7 @@ def test_render_default_body_coordinator_and_not():
     assert "- TASK-7 IN_PROGRESS" in text and "Fleet" not in text
     cards, fleet = acn.render([], "snark", coordinator=True)
     text = render_template(ASSIGNED_CARDS, {"cards": cards, "fleet": fleet})
-    assert "- none\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting): no agent bots or open assigned cards\n" in text
+    assert "- none\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting, running ops job card age): no agent bots or open assigned cards\n" in text
 
 
 @pytest.mark.parametrize("unavailable", [False, True])
