@@ -41,13 +41,12 @@ class HouseDocker(BridgeDocker):
         url = urlsplit(path)
         if url.path == "/containers/json":
             filters = json.loads(parse_qs(url.query)["filters"][0])
-            if not any(v.startswith("com.docker.compose.service=") for v in filters.get("label", [])) \
-                    and filters.get("status") == ["running"] and "llm-bawt.ops.job" not in json.dumps(filters):
-                if all(not c.get("_render") for c in self.containers.values()) and self._houses_query(filters):
-                    self.calls.append((method, path))
-                    return [{"Id": c["Id"], "Names": [c["Name"]], "Labels": c["Config"]["Labels"]}
-                            for c in self.containers.values()
-                            if (c.get("State") or {}).get("Running")]
+            if self._houses_query(filters):
+                self.calls.append((method, path))
+                return [{"Id": c["Id"], "Names": [c["Name"]], "Labels": c["Config"]["Labels"]}
+                        for c in self.containers.values()
+                        if (c.get("State") or {}).get("Running") and not c.get("_render")
+                        and (c["Config"].get("Labels") or {}).get("com.docker.compose.project") == "llm-bawt"]
         if (method == "POST" and path.endswith("/start") and self.fail_house
                 and (path.split("/")[2] not in {c["Id"] for c in self.containers.values()
                                                  if c["Name"] == f"/{self.fail_house}"})):
@@ -57,7 +56,8 @@ class HouseDocker(BridgeDocker):
         return super().request(method, path, body=body, headers=headers, raw=raw)
 
     def _houses_query(self, filters):
-        return filters.get("label") == ["com.docker.compose.project=llm-bawt"]
+        return (filters.get("label") == ["com.docker.compose.project=llm-bawt"]
+                and filters.get("status") == ["running"])
 
 
 def _images(api):
@@ -80,7 +80,7 @@ def test_deploy_moves_every_house_onto_the_bridge_image(tmp_path, preflight):
     api = HouseDocker()
     result = json.loads(reconciler(api, tmp_path, swap_snapshot(api, FOLLOW_SPEC)).run())
     assert result["phase"] == "done"
-    assert _images(api) == {APP_NAME: NEW_ID, HOUSES[0]: NEW_ID, HOUSES[1]: NEW_ID}
+    assert _images(api) == {APP_NAME: NEW_ID, HOUSES[0]: NEW_ID, HOUSES[1]: NEW_ID}, result.get("warnings")
     for name in HOUSES:
         assert result["houses"][name] == {"moved": True, "previous_image_id": APP_ID, "image_id": NEW_ID,
                                           "warnings": []}
