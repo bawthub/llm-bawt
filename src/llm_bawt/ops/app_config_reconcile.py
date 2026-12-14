@@ -207,8 +207,9 @@ def validate_app_spec(spec: dict) -> dict:
         raise ValueError("gpu must be true when present")
     if "image_swap" in spec and spec["image_swap"] not in IMAGE_SWAP_MODES:
         raise ValueError("image_swap must be deploy or rollback")
-    if "houses_follow" in spec and (spec["houses_follow"] is not True or "image_swap" not in spec):
-        raise ValueError("houses_follow must be true and only on an image swap")  # TASK-3216
+    if "houses_follow" in spec and (spec["houses_follow"] is not True or "image_swap" not in spec
+                                    or "gpu" in spec):
+        raise ValueError("houses_follow must be true and only on a non-GPU image swap")  # TASK-3216
     if spec["action"] != ACTION:
         raise ValueError("not an app config reconcile spec")
     validate_target_fields(spec, _PATTERNS)
@@ -585,6 +586,13 @@ class AppConfigReconciler(SourceGuardedReconciler):
         except Exception as exc:  # noqa: BLE001 - the bridge swap stands
             self.detail["warnings"].append(f"houses not listed ({type(exc).__name__}); move them by hand")
             return
+        labels = (target.get("Config") or {}).get("Labels") or {}
+        if houses and labels.get(HOUSE_TESTS_LABEL) != "1":
+            # e.g. a rollback to a bridge image from before houses shared it:
+            # houses keep their own image rather than lose /opt/house-tests.
+            self.detail["warnings"].append(
+                f"houses not moved: image lacks {HOUSE_TESTS_LABEL}=1; they keep their current image")
+            return
         for name in houses:
             follower = HouseFollower(self.api, name, self.spec, self.job_id, lock_root=self.lock_root,
                                      sleep=self.sleep, clock=self.clock)
@@ -725,6 +733,10 @@ def house_containers(api, project: str) -> list[str]:
         names.append((row.get("Names") or ["/"])[0].lstrip("/"))
     return sorted(n for n in names if n)
 
+
+# TASK-3216: houses run the claude-code-bridge image, and only an image built
+# with the house test environment (labelled below) may be given to a house.
+HOUSE_TESTS_LABEL = "llm-bawt.house-tests"
 
 _HOUSE_SERVICE = re.compile(r"house-[a-z0-9][a-z0-9-]{0,30}")
 

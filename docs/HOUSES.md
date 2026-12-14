@@ -255,6 +255,19 @@ Traefik with the original Host and WebSocket upgrade headers. Keep previews
 LAN/VPN-only at the edge; DNS alone is not access control. Check hostname
 collisions before reserving dev1..N. Do not overwrite another tenant's hostname.
 
+## Image updates
+
+Houses run the `claude-code-bridge` image. The bridge image deploy and rollback
+operations move every running house onto the bridge's new image by ID, after the
+bridge is healthy; a house that fails keeps its previous container. They hold
+Claude Code and Codex turns first, since a house can run either harness. An image
+without the `llm-bawt.house-tests=1` label (built before houses shared the bridge
+image) is never given to a house: houses keep their current image.
+
+Overlays generated before TASK-3216 name a separate house image. Regenerate the
+overlay before the first bridge deploy, or a later `compose up` of a house can
+recreate it on that old image.
+
 ## Verification and removal
 
 `pytest` uses `/opt/house-tests`, separate from the pinned bridge Python. The

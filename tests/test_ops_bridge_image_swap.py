@@ -79,11 +79,11 @@ def test_rows_are_the_bridge_reconcile_plus_one_argument_and_quiesce():
         assert spec == {**base, "image_swap": mode, "houses_follow": True} and not is_gpu_reconcile(spec)
         assert "import_preflight" in spec and spec["container_name"] == "llm-bawt-claude-code-bridge"
         assert row["risk_level"] == "critical" and row["max_concurrent"] == 1 and not row["enabled"]
-        assert json.loads(row["quiesce_scope_json"]) == {"backends": ["claude-code"]}
+        assert json.loads(row["quiesce_scope_json"]) == {"backends": ["claude-code", "codex"]}
         assert row["quiesce_enabled"] is True
         binding = quiesce_binding(row, {arg: good})
         assert binding["enabled"] and binding["timeout_seconds"] == 600
-        assert binding["scope"]["backends"] == ["claude-code"]
+        assert binding["scope"]["backends"] == ["claude-code", "codex"]
         assert "KILLS ACTIVE AGENTS" in row["approval_prompt_prefix"]
         assert validate_args({arg: good}, row["args_schema_json"], row["args_defaults_json"]) == {arg: good}
         for args in ({}, {arg: bad}):

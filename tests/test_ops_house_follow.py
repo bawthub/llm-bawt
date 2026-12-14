@@ -21,8 +21,10 @@ HOUSES = ("llm-bawt-house-h1", "llm-bawt-house-h2")
 class HouseDocker(BridgeDocker):
     """The bridge plus two running houses on the bridge's current image."""
 
-    def __init__(self, *, fail_house=None, **kwargs):
+    def __init__(self, *, fail_house=None, house_tests=True, **kwargs):
         super().__init__(**kwargs)
+        if house_tests:  # the bridge image built with /opt/house-tests
+            self.images[NEW_ID]["Config"]["Labels"]["llm-bawt.house-tests"] = "1"
         self.fail_house = fail_house
         self.house_ids = {}
         base = self.by_name(APP_NAME)
@@ -68,7 +70,8 @@ def _images(api):
 
 def test_flag_is_only_valid_true_on_an_image_swap():
     assert validate_app_spec(dict(FOLLOW_SPEC))["houses_follow"] is True
-    for bad in ({**SPEC, "houses_follow": True}, {**FOLLOW_SPEC, "houses_follow": 1}):
+    for bad in ({**SPEC, "houses_follow": True}, {**FOLLOW_SPEC, "houses_follow": 1},
+                {**FOLLOW_SPEC, "gpu": True}):
         with pytest.raises(ValueError):
             validate_app_spec(bad)
 
@@ -98,6 +101,15 @@ def test_a_failed_house_keeps_its_old_container_and_never_reverts_the_bridge(tmp
     assert _images(api) == {APP_NAME: NEW_ID, HOUSES[0]: APP_ID, HOUSES[1]: NEW_ID}
     assert result["houses"][HOUSES[0]]["moved"] is False and result["houses"][HOUSES[0]]["restored"] is True
     assert any(w.startswith(f"house {HOUSES[0]} not moved") for w in result["warnings"])
+
+
+def test_houses_stay_on_an_image_without_the_house_test_environment(tmp_path, preflight):
+    """E.g. the first rollback to a bridge image from before houses shared it."""
+    api = HouseDocker(house_tests=False)
+    result = json.loads(reconciler(api, tmp_path, swap_snapshot(api, FOLLOW_SPEC)).run())
+    assert result["phase"] == "done"
+    assert _images(api) == {APP_NAME: NEW_ID, HOUSES[0]: APP_ID, HOUSES[1]: APP_ID}
+    assert any("llm-bawt.house-tests" in w for w in result["warnings"])
 
 
 def test_without_the_flag_houses_stay(tmp_path, preflight):

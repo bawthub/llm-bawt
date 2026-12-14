@@ -150,6 +150,8 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/house-tests uv sync --frozen --no-dev \
         --extra dev --extra service --extra mcp --extra search \
     && ln -s /opt/house-tests/bin/pytest /usr/local/bin/pytest \
     && /opt/house-tests/bin/pytest --version
+# TASK-3216: marks an image a house may run (a bridge deploy moves houses only onto it).
+LABEL llm-bawt.house-tests="1"
 
 # Host deployments can match the bridge user to the account owning the
 # bind-mounted checkouts (TASK-1985); default stays 1000.

@@ -689,7 +689,8 @@ def _bridge_image_swap_seed(mode: str, slug: str, title: str, arg: dict, descrip
             # Off until an operator enables it; holds the bridge's agent turns
             # and resumes them durably, like the live bridge reconcile row.
             "quiesce_enabled": True, "quiesce_timeout_seconds": 600,
-            "quiesce_scope_json": json.dumps({"backends": ["claude-code"]}, sort_keys=True)}
+            # TASK-3216: houses follow, and a house may run a native Codex agent.
+            "quiesce_scope_json": json.dumps({"backends": ["claude-code", "codex"]}, sort_keys=True)}
 
 
 _CONFIG_SEEDS += [
