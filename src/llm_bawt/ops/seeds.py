@@ -642,8 +642,6 @@ def _gpu_image_swap_seed(mode: str, slug: str, title: str, arg: dict, descriptio
     base = next(s for s in _CONFIG_SEEDS if s["slug"] == "llm-bawt.reconcile-local-model-bridge-config")
     spec = json.loads(base["command_script"])
     spec["image_swap"] = mode
-    # TASK-3216: houses run this bridge's image; move them with it.
-    spec["houses_follow"] = True
     name = next(iter(arg))
     return {**base, "slug": slug, "title": title, "description": description,
             "command_script": json.dumps(spec, ensure_ascii=False),
@@ -681,6 +679,8 @@ def _bridge_image_swap_seed(mode: str, slug: str, title: str, arg: dict, descrip
     base = next(s for s in _CONFIG_SEEDS if s["slug"] == "llm-bawt.reconcile-claude-code-bridge-config")
     spec = json.loads(base["command_script"])
     spec["image_swap"] = mode
+    # TASK-3216: houses run this bridge's image; move them with it.
+    spec["houses_follow"] = True
     name = next(iter(arg))
     return {**base, "slug": slug, "title": title, "description": description,
             "command_script": json.dumps(spec, ensure_ascii=False),
