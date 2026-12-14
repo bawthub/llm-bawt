@@ -278,6 +278,15 @@ Upgrading an installation from before TASK-3216, once:
   Compose tag the houses now share onto an image without `/opt/house-tests`.
   Running houses keep their image, but restore the old overlay (and its house
   image) with that rollback, so a recreated house gets the test environment.
+- The reconciler and the ops worker run ops code baked into their own images, so
+  an app restart does not load it. Rebuild and repin both
+  (`LLM_BAWT_OPS_RECONCILER_IMAGE`, `LLM_BAWT_OPS_WORKER_IMAGE`; see
+  `OPERATIONS_RUNNER.md`) before the first deploy, or the catalog refuses
+  `houses_follow` and the job refuses its approval binding.
+- Build the bridge image with the Compose build args (`BRIDGE_UID`,
+  `BRIDGE_GID`, `BW_SERVER_URL`). A plain `docker build` defaults to UID 1000;
+  where the bridge user is another UID it cannot read its mounts, fails health,
+  and the deploy restores the previous container.
 
 ## Verification and removal
 
