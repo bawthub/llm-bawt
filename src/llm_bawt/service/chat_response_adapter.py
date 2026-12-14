@@ -270,7 +270,11 @@ async def completion_stream(
                     # existing UI. OpenAI clients ignore comments and observe the
                     # same admitted turn through the normal completion stream.
                     yield f": llm-bawt-admission {json.dumps(payload)}\n\n"
-                if request.voice_input:
+                wait = payload.get("wait_reason")
+                hold = isinstance(wait, dict) and wait.get("kind") == "system_hold"
+                busy_queued = hold or (payload.get("busy") is True
+                                       and payload.get("steer_capable") is not True)
+                if request.voice_input and not busy_queued:
                     # Route on the durable outcome, not just the advisory busy
                     # snapshot: another admission can start before this claim.
                     reply = None
@@ -349,6 +353,8 @@ async def completion_stream(
                         ):
                             yield frame
                 else:
+                    # TASK-3212: a voice turn queued behind a busy or held bot
+                    # waits for its exact reply here too, so the call speaks it.
                     async for reply_event in _wait_stream_reply(
                         service, request, payload, extensions=extensions,
                     ):

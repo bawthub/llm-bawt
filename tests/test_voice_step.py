@@ -527,7 +527,9 @@ def test_adapter_waits_for_cursor_claim_to_finish_before_admitting(monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["none", "comment", "data"])
-@pytest.mark.parametrize("steer_capable", [False, True])
+# TASK-3212: a busy non-steerable receipt waits for the exact reply instead
+# (test_chat_response_adapter::test_busy_voice_receipt_waits_for_the_exact_reply).
+@pytest.mark.parametrize("steer_capable", [True])
 def test_adapter_unavailable_busy_voice_warns_then_ends_without_whole_turn(
     monkeypatch, mode, steer_capable,
 ):

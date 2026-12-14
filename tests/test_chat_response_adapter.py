@@ -352,3 +352,35 @@ def test_mixed_chunk_splits_standard_fields_from_extensions(monkeypatch, headers
     with client:
         response = client.post(path, json={**BODY, "stream": True}, headers=headers)
     assert response.text == "".join([*expected, STOP, "data: [DONE]\n\n"])
+
+
+@pytest.mark.parametrize("extra", [
+    {"busy": True, "steer_capable": False, "wait_reason": {"kind": "turn_running"}},
+    {"busy": True, "wait_reason": {"kind": "system_hold"}},
+    {"busy": False, "steer_capable": False, "wait_reason": {"kind": "system_hold"}},
+])
+def test_busy_voice_receipt_waits_for_the_exact_reply(monkeypatch, extra):
+    # TASK-3212: a voice turn queued behind a busy or held bot is observed to
+    # its exact reply, never ended with voice_step_unavailable.
+    receipt = {**RECEIPT, **extra}
+    events = [f"data: {json.dumps(receipt)}\n\n", "data: [DONE]\n\n"]
+    observer = AsyncMock(return_value={"status": "DELIVERED", "response_text": "late answer"})
+    monkeypatch.setattr(adapter, "observe_receipt", observer)
+    from llm_bawt.service import voice_step
+
+    step = AsyncMock(return_value=None)
+    monkeypatch.setattr(voice_step, "observe_voice_step", step)
+    client, service, path = _client(monkeypatch, stream_events=events)
+    with client:
+        response = client.post(
+            path, json={**BODY, "stream": True, "voice_input": True},
+            headers={"X-LLM-Bawt-Admission-Events": "comment"},
+        )
+    assert response.status_code == 200
+    assert "voice_step_unavailable" not in response.text
+    chunks = [line[6:] for line in response.text.split("\n\n") if line.startswith("data: ")]
+    assert json.loads(chunks[0])["choices"][0]["delta"]["content"] == "late answer"
+    assert chunks[-1] == "[DONE]"
+    observer.assert_awaited_once()
+    step.assert_not_awaited()
+    service.chat_completion.assert_not_awaited()
