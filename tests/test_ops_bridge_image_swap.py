@@ -76,7 +76,7 @@ def test_rows_are_the_bridge_reconcile_plus_one_argument_and_quiesce():
             ("llm-bawt.rollback-claude-code-bridge-image", "rollback", "deploy_job_id", DEPLOY_JOB, "x" * 32)):
         row = _seed(slug)
         spec = validate_spec(row["command_script"])
-        assert spec == {**base, "image_swap": mode} and not is_gpu_reconcile(spec)
+        assert spec == {**base, "image_swap": mode, "houses_follow": True} and not is_gpu_reconcile(spec)
         assert "import_preflight" in spec and spec["container_name"] == "llm-bawt-claude-code-bridge"
         assert row["risk_level"] == "critical" and row["max_concurrent"] == 1 and not row["enabled"]
         assert json.loads(row["quiesce_scope_json"]) == {"backends": ["claude-code"]}

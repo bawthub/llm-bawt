@@ -43,8 +43,9 @@ if __package__:
     from .config_reconcile import (CONTAINER_NAME_PATTERN, ConfigReconciler, check_compose_identity,
                                    current_config_hash, valid_hashes, validate_renderer_image,
                                    validate_target_fields)
-    from .image_deploy import StepError
-    from .service_identity import SPEC_PATTERNS, ComposeServiceRef
+    from .health_probe import DOCKER_HEALTH
+    from .image_deploy import ImageDeployer, StepError
+    from .service_identity import PROJECT_LABEL, SERVICE_LABEL, SPEC_PATTERNS, ComposeServiceRef
     from .source_state import (SOURCE_FIELDS, SourceChecker, SourceStateError, source_commit, source_plan,
                                valid_classification, valid_source_commit, validate_source_spec)
 else:  # standalone immutable worker
@@ -57,8 +58,9 @@ else:  # standalone immutable worker
     from config_reconcile import (CONTAINER_NAME_PATTERN, ConfigReconciler, check_compose_identity,
                                   current_config_hash, valid_hashes, validate_renderer_image,
                                   validate_target_fields)
-    from image_deploy import StepError
-    from service_identity import SPEC_PATTERNS, ComposeServiceRef
+    from health_probe import DOCKER_HEALTH
+    from image_deploy import ImageDeployer, StepError
+    from service_identity import PROJECT_LABEL, SERVICE_LABEL, SPEC_PATTERNS, ComposeServiceRef
     from source_state import (SOURCE_FIELDS, SourceChecker, SourceStateError, source_commit, source_plan,
                               valid_classification, valid_source_commit, validate_source_spec)
 
@@ -195,7 +197,7 @@ def valid_image_swap(snapshot: dict) -> bool:
 
 
 def validate_app_spec(spec: dict) -> dict:
-    if not isinstance(spec, dict) or set(spec) - {"gpu", "image_swap", "import_preflight"} != _SPEC_KEYS:
+    if not isinstance(spec, dict) or set(spec) - {"gpu", "image_swap", "import_preflight", "houses_follow"} != _SPEC_KEYS:
         raise ValueError("app config reconcile spec has missing or unsupported fields")
     if "import_preflight" in spec:  # TASK-2403
         import_preflight.validate(spec["import_preflight"])
@@ -205,6 +207,8 @@ def validate_app_spec(spec: dict) -> dict:
         raise ValueError("gpu must be true when present")
     if "image_swap" in spec and spec["image_swap"] not in IMAGE_SWAP_MODES:
         raise ValueError("image_swap must be deploy or rollback")
+    if "houses_follow" in spec and (spec["houses_follow"] is not True or "image_swap" not in spec):
+        raise ValueError("houses_follow must be true and only on an image swap")  # TASK-3216
     if spec["action"] != ACTION:
         raise ValueError("not an app config reconcile spec")
     validate_target_fields(spec, _PATTERNS)
@@ -394,7 +398,10 @@ def approval_text(spec: dict, binding: dict, prefix: str | None, *, operation: d
                + (f" (restores the image before deploy job {image_swap['deploy_job_id']})"
                   if image_swap["deploy_job_id"] else "")
                + f"\nCompose tag {binding['image_tag']} moves to it after a healthy swap; "
-                 "local image only, never pulled.\n")
+                 "local image only, never pulled.\n"
+               + ("Then every running house (house-*) moves onto the same image, one at a time; a house "
+                  "that fails keeps its previous container and is reported.\n"
+                  if spec.get("houses_follow") is True else ""))
             +
             f"Source: github.com/{commit['repository']} {commit['branch']} @ {commit['head']} "
             "(published, clean)\n"
@@ -560,6 +567,35 @@ class AppConfigReconciler(SourceGuardedReconciler):
         self._before_swap()
         self._replace(old, image, target, target["Id"], None)
         self._move_compose_tag(target["Id"])
+        if self.spec.get("houses_follow") is True:
+            self._follow_houses(target)
+
+    def _follow_houses(self, target):
+        """TASK-3216: houses run the bridge's own image, so after a healthy
+        bridge swap each running house of this Compose project is moved onto
+        the same image by ID, keeping its own configuration. The bridge swap
+        already stands: a house failure restores that house's previous
+        container and is reported as a warning; it never reverts the bridge.
+        The deploy's quiesce already holds every agent turn, houses included."""
+        self._phase("houses")
+        results = {}
+        self.detail["houses"] = results
+        try:
+            houses = house_containers(self.api, self.spec["compose_project"])
+        except Exception as exc:  # noqa: BLE001 - the bridge swap stands
+            self.detail["warnings"].append(f"houses not listed ({type(exc).__name__}); move them by hand")
+            return
+        for name in houses:
+            follower = HouseFollower(self.api, name, self.spec, self.job_id, lock_root=self.lock_root,
+                                     sleep=self.sleep, clock=self.clock)
+            try:
+                results[name] = follower.follow(target, self.snapshot["config"]["image_tag"])
+            except Exception as exc:  # noqa: BLE001 - per-house outcome; the bridge swap stands
+                outcome = getattr(exc, "outcome_known", None)
+                results[name] = {"moved": False, "previous_image_id": follower.detail["previous"] and
+                                 follower.detail["previous"]["image_id"],
+                                 "restored": follower.detail["restored"], "outcome_known": outcome}
+                self.detail["warnings"].append(f"house {name} not moved: {str(exc)[:200]}")
 
     def _move_compose_tag(self, image_id):
         """TASK-2422: point the service's Compose tag at the image now running,
@@ -674,7 +710,51 @@ class AppConfigReconciler(SourceGuardedReconciler):
             raise StepError(f"gpu_config_mismatch ({', '.join(mismatch)})")
 
 
-__all__ = ["ACTION", "BUILT_PROFILE_LABEL", "HEALTH_PATTERNS", "IMAGE_SWAP_ARGS", "IMAGE_SWAP_DEPLOY",
+def house_containers(api, project: str) -> list[str]:
+    """Names of this project's running house containers (``house-<id>``
+    services), never an ops job's own container. Sorted for a stable order."""
+    filters = {"label": [f"{PROJECT_LABEL}={project}"], "status": ["running"]}
+    rows = api.request("GET", "/containers/json?" + urlencode({"filters": json.dumps(filters)})) or []
+    names = []
+    for row in rows:
+        labels = row.get("Labels") or {}
+        if OPS_JOB_LABEL in labels or not _HOUSE_SERVICE.fullmatch(labels.get(SERVICE_LABEL) or ""):
+            continue
+        names.append((row.get("Names") or ["/"])[0].lstrip("/"))
+    return sorted(n for n in names if n)
+
+
+_HOUSE_SERVICE = re.compile(r"house-[a-z0-9][a-z0-9-]{0,30}")
+
+
+class HouseFollower(ImageDeployer):
+    """TASK-3216: one house moved onto the bridge's new image by ID. The
+    container is cloned with only the image swapped (same create, stop,
+    rename, health and restore path as every image deploy) and verified by
+    its own Docker healthcheck running the approved image."""
+
+    def __init__(self, api, name: str, bridge_spec: dict, job_id: str, **kwargs):
+        service = name.rpartition("-house-")[2]
+        spec = {"action": "house_follow", "container_name": name,
+                "compose_project": bridge_spec["compose_project"], "compose_service": f"house-{service}",
+                "health_probe": {"type": DOCKER_HEALTH},
+                "health_timeout_seconds": bridge_spec["health_timeout_seconds"],
+                "stop_grace_seconds": bridge_spec.get("stop_grace_seconds", 10)}
+        super().__init__(api, {"spec": spec}, job_id, **kwargs)
+
+    def follow(self, target: dict, ref: str) -> dict:
+        with self._target_lock():
+            self._phase("inspect")
+            old = self.api.request("GET", f"/containers/{self.name}/json")
+            if old["Image"] == target["Id"]:
+                return {"moved": False, "unchanged": True, "image_id": target["Id"]}
+            old, old_image = self._target(expected_image_id=old["Image"])
+            self._replace(old, old_image, target, ref, None)
+        return {"moved": True, "previous_image_id": self.detail["previous"]["image_id"],
+                "image_id": target["Id"], "warnings": self.detail["warnings"]}
+
+
+__all__ = ["HouseFollower", "house_containers", "ACTION", "BUILT_PROFILE_LABEL", "HEALTH_PATTERNS", "IMAGE_SWAP_ARGS", "IMAGE_SWAP_DEPLOY",
            "IMAGE_SWAP_LABEL", "IMAGE_SWAP_MODES", "IMAGE_SWAP_ROLLBACK", "PROCESS_PROFILE_LABEL", "SCHEMA",
            "SOURCE_GUARD_LABEL", "WORKER_CAPABILITY_LABEL",
            "AppConfigReconciler", "ServiceConfigReconciler", "SourceGuardedReconciler",
