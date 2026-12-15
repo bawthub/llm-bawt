@@ -18,6 +18,13 @@ PRIMARY, PRIMARY_PROVIDER = "primary-model", "prov-a"
 BACKUP, BACKUP_PROVIDER = "backup-model", "prov-b"
 
 
+@pytest.fixture(autouse=True)
+def _no_strikes():
+    mf._strikes.clear()
+    yield
+    mf._strikes.clear()
+
+
 class _StatusError(Exception):
     def __init__(self, status: int, text: str = "", headers: dict | None = None):
         super().__init__(text or f"Error code: {status}")
@@ -250,26 +257,26 @@ def _recover(rig):
 
 def test_poll_rows_are_stable_never_ok_and_episode_outlives_recovery():
     rig = Rig()
-    assert fallback_checks(rig.store) == []
+    assert fallback_checks(rig.store, now=rig.clock.now) == []
     _exhaust(rig)
-    first = fallback_checks(rig.store)
+    first = fallback_checks(rig.store, now=rig.clock.now)
     assert [(r["name"], r["status"]) for r in first] == [(f"maintenance_fallback:{PRIMARY_PROVIDER}", "degraded")]
-    assert fallback_checks(rig.store) == first == fallback_checks(rig.store)
+    assert fallback_checks(rig.store, now=rig.clock.now) == first == fallback_checks(rig.store, now=rig.clock.now)
     _recover(rig)
-    back = fallback_checks(rig.store)
+    back = fallback_checks(rig.store, now=rig.clock.now)
     assert len(back) == 1 and back[0]["status"] == "degraded"
     # A different row name, so the bell's incident id changes and the recovery is a new notice.
     assert back[0]["name"] == f"maintenance_fallback_recovered:{PRIMARY_PROVIDER}" != first[0]["name"]
     assert "1 episode)" in back[0]["reason"] and "back on primary" in back[0]["reason"]
-    assert fallback_checks(rig.store) == back
+    assert fallback_checks(rig.store, now=rig.clock.now) == back
     _exhaust(rig)  # re-exhaustion: the live record wins, still one row
-    again = fallback_checks(rig.store)
+    again = fallback_checks(rig.store, now=rig.clock.now)
     assert len(again) == 1 and again[0]["name"] == first[0]["name"]
     _recover(rig)
-    merged = fallback_checks(rig.store)
+    merged = fallback_checks(rig.store, now=rig.clock.now)
     assert len(merged) == 1 and "2 episodes" in merged[0]["reason"]
     rig.clock.now += mf.RECOVERED_ROW_SECONDS + 1
-    assert fallback_checks(rig.store) == []
+    assert fallback_checks(rig.store, now=rig.clock.now) == []
     assert all(r["status"] != "ok" for r in first + back + again + merged)
 
 
@@ -277,7 +284,7 @@ def test_switch_and_recover_between_polls_is_still_shown():
     rig = Rig()
     _exhaust(rig)
     _recover(rig)  # no poll happened in between
-    rows = fallback_checks(rig.store)
+    rows = fallback_checks(rig.store, now=rig.clock.now)
     assert len(rows) == 1 and rows[0]["status"] == "degraded"
 
 
@@ -308,7 +315,7 @@ def test_concurrent_edge_crossing_marks_once():
         t.start()
     for t in threads:
         t.join()
-    assert len(rig.store.all()) == 1 and len(fallback_checks(rig.store)) == 1
+    assert len(rig.store.all()) == 1 and len(fallback_checks(rig.store, now=rig.clock.now)) == 1
 
 
 def test_explicit_model_disables_fallback_at_call_sites():
@@ -338,15 +345,15 @@ def test_no_model_literals_in_module():
 def test_each_edge_row_carries_a_distinct_episode_stable_across_polls():
     rig = Rig()
     _exhaust(rig)
-    first = fallback_checks(rig.store)
-    assert first[0]["episode"] and fallback_checks(rig.store) == first
+    first = fallback_checks(rig.store, now=rig.clock.now)
+    assert first[0]["episode"] and fallback_checks(rig.store, now=rig.clock.now) == first
     _recover(rig)
-    back = fallback_checks(rig.store)
+    back = fallback_checks(rig.store, now=rig.clock.now)
     rig.clock.now += 60
     _exhaust(rig)
-    again = fallback_checks(rig.store)
+    again = fallback_checks(rig.store, now=rig.clock.now)
     _recover(rig)
-    merged = fallback_checks(rig.store)
+    merged = fallback_checks(rig.store, now=rig.clock.now)
     episodes = [r[0]["episode"] for r in (first, back, again, merged)]
     assert len(set(episodes)) == 4  # every edge is a new bell incident (Loopy r1 B1)
 
@@ -359,10 +366,10 @@ def test_edges_within_one_instant_still_get_distinct_episodes():
     for _ in range(2):
         assert store.mark(Exhaustion(provider=PRIMARY_PROVIDER, since=rig.clock.now,
                                      until=rig.clock.now, hint_source="hint"))
-        seen.append(fallback_checks(store)[0]["episode"])
+        seen.append(fallback_checks(store, now=rig.clock.now)[0]["episode"])
         record = store.get(PRIMARY_PROVIDER)
         assert store.clear(PRIMARY_PROVIDER, record.since, store.claim_probe(PRIMARY_PROVIDER, 30))
-        seen.append(fallback_checks(store)[0]["episode"])
+        seen.append(fallback_checks(store, now=rig.clock.now)[0]["episode"])
     assert len(set(seen)) == 4  # the clock never moved
 
 
@@ -372,7 +379,7 @@ def test_lost_edge_counter_never_reuses_a_dismissed_episode():
     store = rig.store
     assert store.mark(Exhaustion(provider=PRIMARY_PROVIDER, since=rig.clock.now,
                                  until=rig.clock.now, hint_source="hint"))
-    first = int(fallback_checks(store)[0]["episode"])
+    first = int(fallback_checks(store, now=rig.clock.now)[0]["episode"])
     store._edges.clear()  # counter evicted
     record = store.get(PRIMARY_PROVIDER)
     assert store.clear(PRIMARY_PROVIDER, record.since, store.claim_probe(PRIMARY_PROVIDER, 30))
@@ -380,7 +387,7 @@ def test_lost_edge_counter_never_reuses_a_dismissed_episode():
     store._edges.clear()
     assert store.mark(Exhaustion(provider=PRIMARY_PROVIDER, since=rig.clock.now,
                                  until=rig.clock.now, hint_source="hint"))
-    assert int(fallback_checks(store)[0]["episode"]) > first
+    assert int(fallback_checks(store, now=rig.clock.now)[0]["episode"]) > first
 
 
 class _ClaimDownStore(MemoryExhaustionStore):
@@ -429,11 +436,14 @@ def test_unreachable_primary_switches_with_cause(error):
     rig.primary_inner.query.side_effect = error
     rig.backup_inner.query.return_value = "from backup"
     client = rig.client()
+    for _ in range(mf.TIMEOUT_STRIKES - 1 if mf._is_timeout(error) else 0):
+        assert client.query(messages=[]) == "from backup"
+        assert rig.store.get(PRIMARY_PROVIDER) is None
     assert client.query(messages=[]) == "from backup"
     record = rig.store.get(PRIMARY_PROVIDER)
     assert record is not None and record.cause == mf.UNREACHABLE
     assert record.until == rig.clock.now + 600
-    [row] = fallback_checks(rig.store)
+    [row] = fallback_checks(rig.store, now=rig.clock.now)
     assert "prov-a unreachable since" in row["reason"]
 
 
@@ -443,7 +453,8 @@ def test_unreachable_error_string_also_triggers(reply):
     rig = Rig()
     rig.primary_inner.query.return_value = reply
     rig.backup_inner.query.return_value = "ok"
-    assert rig.client().query(messages=[]) == "ok"
+    for _ in range(mf.TIMEOUT_STRIKES if mf._is_timeout(reply) else 1):
+        assert rig.client().query(messages=[]) == "ok"
     assert rig.store.get(PRIMARY_PROVIDER).cause == mf.UNREACHABLE
 
 
@@ -471,7 +482,7 @@ def test_announce_brings_probe_forward_and_real_call_switches_back():
     rig.primary_inner.query.return_value = "primary"
     assert client.query(messages=[]) == "primary"
     assert rig.store.get(PRIMARY_PROVIDER) is None
-    [row] = fallback_checks(rig.store)
+    [row] = fallback_checks(rig.store, now=rig.clock.now)
     assert row["name"].startswith("maintenance_fallback_recovered:")
     assert "prov-a unreachable: maintenance was on the backup" in row["reason"]
 
@@ -596,3 +607,47 @@ def test_responses_client_gateway_5xx_never_unreachable(status, body):
     reply = _responses_reply(status, body)
     assert reply.startswith("ERROR: Responses API Error -"), reply
     assert mf.switch_cause(reply) is None
+
+
+def test_one_slow_reply_falls_back_for_that_call_only():
+    """TASK-3285: a 3 s caller's timeout must not move every caller for an hour."""
+    rig = Rig()
+    rig.primary_inner.query_bounded.side_effect = [TimeoutError("read timed out"), "primary"]
+    rig.backup_inner.query_bounded.return_value = "backup"
+    client = rig.client()
+    assert client.query_bounded(messages=[], timeout_seconds=3) == "backup"
+    assert rig.store.get(PRIMARY_PROVIDER) is None
+    assert fallback_checks(rig.store, now=rig.clock.now) == []
+    assert client.query_bounded(messages=[], timeout_seconds=3) == "primary"
+    assert mf._strikes == {}
+
+
+def test_strikes_reset_on_success_and_expire_outside_window():
+    rig = Rig()
+    rig.backup_inner.query.return_value = "backup"
+    client = rig.client()
+    rig.primary_inner.query.side_effect = TimeoutError("t")
+    for _ in range(mf.TIMEOUT_STRIKES - 1):
+        client.query(messages=[])
+    rig.clock.now += mf.TIMEOUT_STRIKE_WINDOW_SECONDS + 1
+    client.query(messages=[])
+    assert rig.store.get(PRIMARY_PROVIDER) is None
+    rig.primary_inner.query.side_effect = None
+    rig.primary_inner.query.return_value = "primary"
+    assert client.query(messages=[]) == "primary"
+    rig.primary_inner.query.side_effect = TimeoutError("t")
+    for _ in range(mf.TIMEOUT_STRIKES - 1):
+        client.query(messages=[])
+    assert rig.store.get(PRIMARY_PROVIDER) is None
+
+
+def test_health_row_drops_once_cooldown_has_passed():
+    """TASK-3285: no probe has run yet, but the next call goes to the primary."""
+    rig = Rig()
+    rig.primary_inner.query.side_effect = ConnectionRefusedError(111, "refused")
+    rig.backup_inner.query.return_value = "backup"
+    rig.client().query(messages=[])
+    assert len(fallback_checks(rig.store, now=rig.clock.now)) == 1
+    rig.clock.now += rig.cooldown + 1
+    assert rig.store.get(PRIMARY_PROVIDER) is not None
+    assert fallback_checks(rig.store, now=rig.clock.now) == []

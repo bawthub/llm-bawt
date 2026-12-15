@@ -82,7 +82,7 @@ def complete_utility(
     model: str | None = None
     with utility_usage.capture() as box:
         try:
-            response = _complete_utility(request, timeout_seconds, box)
+            response = _complete_utility(request, timeout_seconds, box, caller)
             model = response.model
             return response
         except BaseException as error:
@@ -109,6 +109,7 @@ def complete_utility(
 
 def _complete_utility(
     request: RawCompletionRequest, timeout_seconds: float | None, box: dict,
+    caller: str | None = None,
 ) -> RawCompletionResponse:
     """Complete explicit input without a bot, transcript, tools or agent fallback.
 
@@ -122,7 +123,14 @@ def _complete_utility(
 
     service = get_service()
     requested_model = request.model or resolve_job_model(service.config, "maintenance_model")
-    job = "recall_completion" if timeout_seconds is not None else "utility_completion"
+    # Health rows and logs name the real caller: a 3 s dictation cleanup is
+    # not recall (TASK-3285). Recall keeps its established job name.
+    if timeout_seconds is None:
+        job = "utility_completion"
+    elif caller in (None, "recall"):
+        job = "recall_completion"
+    else:
+        job = f"{caller}_completion".replace("-", "_")
     if not requested_model:
         from .maintenance_health import record_unconfigured
         record_unconfigured(job, "maintenance_model", fallback=False)

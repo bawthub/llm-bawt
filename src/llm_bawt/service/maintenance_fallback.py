@@ -78,6 +78,42 @@ _EDGE = "maintenance:fallback:{provider}:edge"
 PROBE_CLAIM_SECONDS = 300
 # How long the "back on primary" row stays visible after recovery.
 RECOVERED_ROW_SECONDS = 24 * 3600
+# A timeout only proves the provider was slower than this caller's budget (a
+# 3 s dictation cleanup, say), not that it is down: it switches every caller
+# for the cooldown only after this many consecutive timeouts on the provider
+# within TIMEOUT_STRIKE_WINDOW_SECONDS. Earlier ones fall back for that call only.
+TIMEOUT_STRIKES = 3
+TIMEOUT_STRIKE_WINDOW_SECONDS = 120.0
+_strikes: dict[str, tuple[int, float]] = {}
+_strikes_lock = threading.Lock()
+
+
+def _is_timeout(error: Any) -> bool:
+    """The no-reply failure is a timeout, not a refused/failed connect or DNS error."""
+    if isinstance(error, BaseException):
+        seen: set[int] = set()
+        current: Any = error
+        while isinstance(current, BaseException) and id(current) not in seen:
+            seen.add(id(current))
+            if "timeout" in type(current).__name__.lower():
+                return True
+            current = current.__cause__
+        return False
+    return "timed out" in str(error).lower()
+
+
+def _timeout_strike(provider: str, now: float) -> bool:
+    """Count one timeout; True once the provider has TIMEOUT_STRIKES in a row."""
+    with _strikes_lock:
+        count, last = _strikes.get(provider, (0, now))
+        count = count + 1 if now - last <= TIMEOUT_STRIKE_WINDOW_SECONDS else 1
+        _strikes[provider] = (count, now)
+        return count >= TIMEOUT_STRIKES
+
+
+def _clear_strikes(provider: str) -> None:
+    with _strikes_lock:
+        _strikes.pop(provider, None)
 
 
 class StateUnavailable(RuntimeError):
@@ -612,6 +648,7 @@ class FallbackClient:
                 and (cause := switch_cause(result)) is not None:
             return self._switch(result, cause, probing, stateful, method, args, kwargs)
         self._served(self._model, self._provider, False)
+        _clear_strikes(self._provider)
         if isinstance(result, str) and (not result.strip() or result.lstrip().startswith("ERROR:")):
             self._defer_failed_probe(probing)
             return result
@@ -634,6 +671,12 @@ class FallbackClient:
     def _switch(self, error: Any, cause: str, probing: tuple[Exhaustion, str] | None,
                 stateful: bool, method: str, args: tuple, kwargs: dict) -> Any:
         until, source = self._until(error)
+        if cause == UNREACHABLE and probing is None and stateful and _is_timeout(error) \
+                and not _timeout_strike(self._provider, self._clock()):
+            # Slow, not proven down: this call only (TIMEOUT_STRIKES).
+            stateful = False
+        elif probing is None and stateful:
+            _clear_strikes(self._provider)
         if probing is not None:
             self._state_op(lambda: self._store.rearm(
                 self._provider, probing[0].since, probing[1], until, cause), False)
@@ -673,7 +716,7 @@ def served_model(client: Any, default: str | None) -> str | None:
     return value or default
 
 
-def fallback_checks(store: ExhaustionStore) -> list[dict[str, Any]]:
+def fallback_checks(store: ExhaustionStore, *, now: float | None = None) -> list[dict[str, Any]]:
     """Bell rows from durable state, one per provider, never ``ok``.
 
     The bell only shows non-ok rows, so both "on backup" and "was on backup"
@@ -695,7 +738,12 @@ def fallback_checks(store: ExhaustionStore) -> list[dict[str, Any]]:
                       f"from {_iso(episode.first_since)} to {_iso(episode.recovered_at)} "
                       f"({count}); back on primary",
         }
+    at = now if now is not None else time.time()
     for record in sorted(store.all(), key=lambda r: r.provider):
+        if record.until < at:
+            # Cooldown over: the next maintenance call goes to the primary, so
+            # nothing is on the backup now. Its probe clears or re-arms the record.
+            continue
         rows[record.provider] = {
             "name": f"maintenance_fallback:{record.provider}", "status": "degraded",
             "episode": str(record.edge),
