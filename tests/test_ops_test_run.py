@@ -1173,3 +1173,42 @@ def test_wait_notice_text_names_holders_and_tmpfs():
                         "held_mb": 4096, "waited_s": 360, "shmem_mb": 5200,
                         "holders": [{"job": "gavel-gate", "mb": 4096}]})
     assert "6 min" in text and "gavel-gate 4096 MB" in text and "5200 MB" in text
+
+
+def test_wait_notice_retries_a_failed_recipient_and_skips_cpu_waits():
+    from types import SimpleNamespace
+
+    from llm_bawt.ops import wait_notice
+
+    waits = {"waits": [{"reason": "memory", "waited_s": 400, "need_mb": 1, "headroom_mb": 1,
+                        "available_mb": 1, "held_mb": 0}]}
+    rows = [("job-m", "caller", json.dumps(waits)),
+            ("job-c", "caller", json.dumps({"waits": [{"reason": "cpu", "waited_s": 900}]}))]
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, *_a, **_k):
+            return SimpleNamespace(all=lambda: rows)
+
+    calls, fail = [], {"caller"}
+
+    class Deliveries:
+        def enqueue(self, **kw):
+            calls.append((kw["target_bot_id"], kw["metadata"]["ops_job_id"]))
+            if kw["target_bot_id"] in fail:
+                fail.discard(kw["target_bot_id"])
+                raise RuntimeError("store down")
+            return SimpleNamespace(id=kw["idempotency_key"]), False
+
+    sender = wait_notice.WaitNoticeSender(SimpleNamespace(connect=Conn), Deliveries(),
+                                          coordinators=lambda: ["coord"])
+    sender.deliver_due()
+    sender.deliver_due()
+    assert calls == [("caller", "job-m"), ("coord", "job-m"), ("caller", "job-m"), ("coord", "job-m")]
+    sender.deliver_due()
+    assert len(calls) == 4  # complete: no more passes; the CPU wait never notified

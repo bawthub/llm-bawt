@@ -54,18 +54,23 @@ class WaitNoticeSender:
                 waits = (json.loads(raw) or {}).get("waits") or []
             except ValueError:
                 continue
-            due = [w for w in waits if (w.get("waited_s") or 0) >= NOTICE_AFTER_SECONDS]
+            # Only memory waits: a CPU or queue wait gets no memory-cleanup advice.
+            due = [w for w in waits if w.get("reason") == "memory"
+                   and (w.get("waited_s") or 0) >= NOTICE_AFTER_SECONDS]
             if not due:
                 continue
             wait = max(due, key=lambda w: w.get("waited_s") or 0)
             message = notice_text(wait)
             targets = [b for b in [caller, *self.coordinators()[:1]] if b]
+            complete = True
             for bot_id in dict.fromkeys(targets):
                 try:
                     sent.append(self._send(job_id, bot_id, message))
-                except Exception:
+                except Exception:  # retried next pass; the durable key stops repeats
+                    complete = False
                     logger.exception("ops wait notice failed for job %s -> %s", job_id, bot_id)
-            self._sent.add(job_id)
+            if complete:
+                self._sent.add(job_id)
         return sent
 
     def _send(self, job_id: str, bot_id: str, message: str) -> str:

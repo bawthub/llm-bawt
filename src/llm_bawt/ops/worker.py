@@ -464,14 +464,24 @@ def run(request_path: Path, expected_hash: str, *, api_factory=DockerAPI, sleep=
                     atomic_json(status_path, receipt)
 
                 write_lock = threading.Lock()
+                open_for_progress = [True]
 
                 def progress_checkpoint():  # TASK-3262: mid-run progress (admission waits)
                     with write_lock:
-                        atomic_json(status_path, receipt)
+                        if open_for_progress[0]:
+                            atomic_json(status_path, receipt)
 
-                output = execute_action(api, snapshot, job_id, lock_root=lock_root,
-                                        receipt=receipt, before_submit=before_runtime_submit,
-                                        checkpoint=progress_checkpoint)
+                try:
+                    output = execute_action(api, snapshot, job_id, lock_root=lock_root,
+                                            receipt=receipt, before_submit=before_runtime_submit,
+                                            checkpoint=progress_checkpoint)
+                finally:
+                    # Close progress writes before any terminal write: an
+                    # admission thread left running after a cancel or deadline
+                    # must never race the final receipt (same temp path).
+                    with write_lock:
+                        open_for_progress[0] = False
+                        receipt.pop("progress", None)
                 receipt.update(state="succeeded", exit_code=0, output_tail=output)
         except TimeoutError as exc:
             receipt.update(state="timed_out", exit_code=None, error=str(exc),
