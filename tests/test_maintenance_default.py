@@ -167,6 +167,11 @@ def test_same_major_newer_minor_wins():
         "model-5.4-mini@api", "model-5-mini@api", "model-4-mini@api"]
 
 
+def test_bracketed_context_alias_is_not_the_small_model():
+    refs = ["claude-haiku-5-5[1m]@api", "claude-haiku-5-5@api", "claude-opus-5-5@api"]
+    assert md.small_siblings(_catalog_config(refs), "claude-opus-5-5@api") == ["claude-haiku-5-5@api"]
+
+
 def test_fresh_install_keyed_connection_without_models_registers_its_small_model(monkeypatch):
     """Codex probe: subscription bot + connected key route with no model rows."""
     refs = ["big-model@sub-login"]
