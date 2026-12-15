@@ -121,14 +121,25 @@ def test_registered_and_profileless_raw_alias_evidence_is_not_target_owned(db, t
     assert 'so-urce' not in json.dumps(result)  # roster fingerprint, not identity disclosure
 
 
-def test_profileless_preview_is_supported_but_partition_attribution_unproven(db):
+def test_profileless_bot_named_only_by_its_own_evidence_is_owned(db):
+    """TASK-3278: after a profile-only delete, its sessions/settings still prove ownership."""
     with db.begin() as conn:
         conn.exec_driver_sql("DELETE FROM bot_profiles WHERE slug='source'")
     result = snapshot(db)
     assert result['profile_version'] == {'state': 'absent', 'fingerprint': None}
+    assert result['storage_ownership']['status'] == 'observed_unique'
+    assert entries(result)['messages']['count'] is not None
+    assert entries(result)['sessions']['count'] == 1
+
+
+def test_profileless_with_no_owner_evidence_stays_unproven(db):
+    with db.begin() as conn:
+        for table, column in (('bot_profiles', 'slug'), ('sessions', 'bot_id'),
+                              ('runtime_settings', 'scope_id'), ('entity_profiles', 'entity_id')):
+            conn.exec_driver_sql(f"DELETE FROM {table} WHERE {column}='source'")
+    result = snapshot(db)
     assert result['storage_ownership']['status'] == 'unproven_profileless'
     assert entries(result)['messages']['count'] is None
-    assert entries(result)['sessions']['count'] == 1
 
 
 @pytest.mark.parametrize('table', ['sessions', 'bot_profile_tags', 'tool_call_result_payloads', 'scheduled_jobs'])

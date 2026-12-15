@@ -90,7 +90,11 @@ def collect_preview(conn, slug: str, *, delete_profile: bool = False) -> dict:
     aliases = owners - {slug}
     ownership = {
         "status": ("ambiguous" if aliases else "incomplete" if missing_owner_sources
-                   else "unproven_profileless" if profile_version["state"] != "present" else "observed_unique"),
+                   # A deleted bot's own leftover evidence (sessions, settings)
+                   # still names only it; any live bot sharing the storage id
+                   # would have a profile and make this ambiguous (TASK-3278).
+                   else "unproven_profileless" if profile_version["state"] != "present" and owners != {slug}
+                   else "observed_unique"),
         "candidate_count": len(owners),
         "candidate_fingerprint": fingerprint(sorted(owners)),
         "missing_sources": sorted(missing_owner_sources),
