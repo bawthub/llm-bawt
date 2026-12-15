@@ -199,3 +199,36 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
     assert md.ensure_default_maintenance_model(config) == "acme/tiny-2-mini@keyed-chat"
     assert registered == ["acme/tiny-2-mini@keyed-chat"]
     assert _Store.writes == [("global", "*", "maintenance_model", "acme/tiny-2-mini@keyed-chat")]
+
+
+def _probe(monkeypatch, reachable):
+    import httpx
+
+    def get(url, timeout):
+        assert timeout <= 2.0
+        if url not in reachable:
+            raise httpx.ConnectError("refused")
+        return SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(httpx, "get", get)
+
+
+def _down_ollama_and_keyed_mini():
+    refs = ["llama@ollama", "gpt-mini@openai-api"]
+    defs = {"llama@ollama": {"auth_mechanism": "none", "access_path": "ollama", "base_url": "http://ollama:11434/v1"},
+            "gpt-mini@openai-api": {"auth_mechanism": "api-key", "access_path": "openai-api"}}
+    return refs, defs
+
+
+def test_unreachable_no_auth_bot_model_falls_through_to_connected_key(monkeypatch):
+    refs, defs = _down_ollama_and_keyed_mini()
+    _setup(monkeypatch, [_bot("a", "llama@ollama")], defs, keys={"openai-api": "k"})
+    _probe(monkeypatch, reachable=set())
+    assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "gpt-mini@openai-api"
+
+
+def test_reachable_no_auth_bot_model_is_still_chosen(monkeypatch):
+    refs, defs = _down_ollama_and_keyed_mini()
+    _setup(monkeypatch, [_bot("a", "llama@ollama")], defs, keys={"openai-api": "k"})
+    _probe(monkeypatch, reachable={"http://ollama:11434/v1/models"})
+    assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "llama@ollama"

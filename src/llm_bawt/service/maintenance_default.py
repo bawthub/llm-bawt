@@ -70,6 +70,39 @@ def _usable(config: Any, ref: str, label: str) -> bool:
     except Exception as error:
         log.debug("maintenance default: %s (%s) not usable: %s", label, ref, error)
         return False
+    if model_def.get("auth_mechanism") != "api-key" and not _answers(config, model_def):
+        # A no-auth endpoint (local Ollama, say) that is down would leave jobs
+        # silently failing; fall through to a connected keyed provider instead.
+        log.info("maintenance default: %s (%s) does not answer; skipped", label, ref)
+        return False
+    return True
+
+
+_PROBE_TIMEOUT_SECONDS = 2.0
+
+
+def _probe_url(config: Any, model_def: dict) -> str | None:
+    base = model_def.get("base_url")
+    if not base and model_def.get("type") == "ollama":
+        base = f"{str(getattr(config, 'OLLAMA_URL', '') or '').rstrip('/')}/v1"
+    return f"{str(base).rstrip('/')}/models" if base and str(base).startswith("http") else None
+
+
+def _answers(config: Any, model_def: dict) -> bool:
+    """True when a no-auth endpoint answers HTTP at all (any status) within a short timeout.
+
+    Runs only while choosing a default, never per job call. An endpoint with no
+    probeable URL is assumed reachable, as before.
+    """
+    import httpx
+
+    url = _probe_url(config, model_def)
+    if url is None:
+        return True
+    try:
+        httpx.get(url, timeout=_PROBE_TIMEOUT_SECONDS)
+    except httpx.HTTPError:
+        return False
     return True
 
 
