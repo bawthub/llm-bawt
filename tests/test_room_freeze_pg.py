@@ -54,15 +54,18 @@ def test_admit_user_is_only_for_an_operator_deny_gate():
 
 
 @pytest.mark.integration
-def test_plain_freeze_still_refuses_the_users_chat_and_bot_sends(gated):
+def test_plain_freeze_queues_the_users_chat_and_refuses_bot_sends(gated):
     bot = gated.bot()
     _actor, frozen = _freeze(gated, bot, admit_user=False)
     assert frozen.admit_user is False and frozen.to_api()["admit_user"] is False
     with gated.store.engine.connect() as conn:
         assert room_gate_ids(conn, bot) == frozenset()
     deliveries = InterBotDeliveryStore(gated.store.config)
-    with pytest.raises(SystemGateRefused):
-        _user_says(gated, deliveries, bot)
+    # TASK-3295: the user's own message queues, held at the claim; no stamp.
+    decision = _user_says(gated, deliveries, bot)
+    assert _row(deliveries, decision.delivery_id)["status"] == "QUEUED"
+    assert "send_now" not in (deliveries.get(decision.delivery_id).metadata or {})
+    assert _claim(deliveries, bot) is None
     with pytest.raises(SystemGateRefused):
         _enqueue(gated, bot, "bot to bot")
 
@@ -188,8 +191,10 @@ def test_send_anyway_passes_a_plain_freeze_for_one_user_message(gated):
     assert claimed is not None and claimed.id == decision.delivery_id
     with pytest.raises(SystemGateRefused):  # everyone else is still frozen
         _enqueue(gated, bot, "bot to bot")
-    with pytest.raises(SystemGateRefused):  # and the next plain message too
-        _user_says(gated, deliveries, bot)
+    # TASK-3295: the next plain message queues and stays held.
+    plain = _user_says(gated, deliveries, bot)
+    assert _row(deliveries, plain.delivery_id)["status"] == "QUEUED"
+    assert _claim(deliveries, bot) is None
 
 
 @pytest.mark.integration
