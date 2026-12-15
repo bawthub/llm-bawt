@@ -186,10 +186,18 @@ def claude_skill_settings(selection: ManagedSelection | None,
     Only the overrides go inline: the settings file can hold secrets (env)
     and argv is visible in process listings. The file still loads as the
     CLI's user settings source (every run keeps "user" in its sources), so
-    its hooks and permissions are unchanged; ``settings_path`` is unused.
+    its hooks and permissions are unchanged. A skill the file already
+    overrides gets no name-only default, so the file's choice stands.
     """
-    del settings_path
-    overrides = {name: "name-only" for name in CLAUDE_BUNDLED_SKILLS}
+    own: dict = {}
+    if settings_path:
+        try:
+            loaded = json.loads(Path(settings_path).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            loaded = None
+        if isinstance(loaded, dict) and isinstance(loaded.get("skillOverrides"), dict):
+            own = loaded["skillOverrides"]
+    overrides = {name: "name-only" for name in CLAUDE_BUNDLED_SKILLS if name not in own}
     if selection is not None and selection.disabled:
         overrides.update({ref: "off" for ref in selection.disabled})
     return json.dumps({"skillOverrides": overrides}, separators=(",", ":"))

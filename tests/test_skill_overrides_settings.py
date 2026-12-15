@@ -28,6 +28,14 @@ def test_disables_become_off(tmp_path) -> None:
     assert overrides["init"] == "name-only"
 
 
+def test_the_files_own_overrides_stand(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"skillOverrides": {"dataviz": "off", "simplify": "off"}}))
+    overrides = json.loads(claude_skill_settings(_deny(("murmur",)), str(path)))["skillOverrides"]
+    assert "dataviz" not in overrides and "simplify" not in overrides
+    assert overrides["murmur"] == "off" and overrides["init"] == "name-only"
+
+
 def test_settings_file_contents_stay_out_of_argv(tmp_path) -> None:
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"env": {"PROVIDER_KEY": "marker-secret"}}))
