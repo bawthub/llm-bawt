@@ -7,8 +7,8 @@
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:docker-compose.gpu.yml
 #
 # WHAT IT DOES: swaps in the derived image (Dockerfile.playwright — stock image
-# + Vulkan/EGL loaders + NVIDIA vendor manifests), grants the GPU via the nvidia
-# runtime, and points Chromium at the ANGLE/Vulkan launch flags. Result: WebGL
+# + Vulkan/EGL loaders + NVIDIA vendor manifests), grants the GPU through CDI
+# (needs an NVIDIA CDI spec: `nvidia-ctk cdi list`), and points Chromium at the ANGLE/Vulkan launch flags. Result: WebGL
 # renders on the real GPU instead of SwiftShader (verify: WEBGL_debug_renderer_info
 # UNMASKED_RENDERER shows the GPU, not "SwiftShader").
 #
@@ -25,13 +25,12 @@ services:
     # GPU via the host NVIDIA runtime. Watch VRAM if the GPU is shared with
     # other workloads (e.g. a voice pipeline) — a headless Chrome GPU context
     # needs ~1-2GB.
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    # TASK-3298: CDI like local-model-bridge (TASK-915), not the legacy
+    # `driver: nvidia` reservation, whose hook grant a systemd daemon-reload
+    # drops: new Chromium processes then fall back to SwiftShader.
+    runtime: runc
+    devices:
+      - nvidia.com/gpu=all
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       # `all` includes the `graphics` cap — mandatory for WebGL/Vulkan
