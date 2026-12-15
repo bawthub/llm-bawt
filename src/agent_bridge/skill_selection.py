@@ -181,22 +181,18 @@ def claude_skill_settings(selection: ManagedSelection | None,
     call, so every disabled skill's description was still sent (TASK-3280).
     Skills bundled with the Claude CLI are listed by name only: bots rarely
     use them and their descriptions cost ~2.4k tokens per session, but they
-    stay invocable. A settings-file entry for one wins over that default.
+    stay invocable.
+
+    Only the overrides go inline: the settings file can hold secrets (env)
+    and argv is visible in process listings. The file still loads as the
+    CLI's user settings source (every run keeps "user" in its sources), so
+    its hooks and permissions are unchanged; ``settings_path`` is unused.
     """
-    settings: dict = {}
-    if settings_path:
-        try:
-            loaded = json.loads(Path(settings_path).read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError) as exc:
-            raise SkillSelectionError(f"cannot read settings {settings_path}") from exc
-        if isinstance(loaded, dict):
-            settings = loaded
+    del settings_path
     overrides = {name: "name-only" for name in CLAUDE_BUNDLED_SKILLS}
-    overrides.update(settings.get("skillOverrides") or {})
     if selection is not None and selection.disabled:
         overrides.update({ref: "off" for ref in selection.disabled})
-    settings["skillOverrides"] = overrides
-    return json.dumps(settings, separators=(",", ":"))
+    return json.dumps({"skillOverrides": overrides}, separators=(",", ":"))
 
 
 def claude_skill_denials(selection: ManagedSelection | None = None) -> list[str]:
