@@ -26,10 +26,14 @@ x-agent-bridge-image: &agent-bridge-image
 
 services:
   app:
-    # TASK-3270: the live app (and redis below) get 4x the default CPU weight,
-    # so a release build or test gate on the same host can't starve the event
-    # loop. Weight only matters under contention; idle hosts see no change.
-    cpu_shares: 4096
+    # TASK-3270: no cpu_shares here. The ops config reconcile models no CPU
+    # weight key and refuses a service that declares one; the release runner's
+    # slice is weighted down on the host instead (host-monitoring skill).
+    # No swap: build page-cache churn otherwise pages idle parts of the live
+    # app out, and paging them back in stalls requests. The cap is far above
+    # normal use (about 2 GB); with memswap_limit equal it only disables swap.
+    mem_limit: 16g
+    memswap_limit: 16g
     build:
       context: .
       dockerfile: Dockerfile.app-cpu
@@ -335,7 +339,12 @@ services:
   redis:
     image: redis:7-alpine
     container_name: llm-bawt-redis
-    cpu_shares: 4096  # TASK-3270: live transport, see app
+    # TASK-3270: live transport gets 4x the default CPU weight (only matters
+    # under contention). Redis has no enabled config reconcile; one would need
+    # a cpu_shares-aware profile first, see app.
+    cpu_shares: 4096
+    mem_limit: 4g  # no swap, see app; redis caps itself at 1 GB of data
+    memswap_limit: 4g
     # TASK-3002: no persistence. Redis is transport only (PG owns delivery
     # state); stream content, private sessions included, never reaches disk.
     # TASK-2379: LLM_BAWT_REDIS_PASSWORD (when set) turns on requirepass; every
