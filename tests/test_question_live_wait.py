@@ -599,3 +599,31 @@ def test_abort_abandons_open_questions_for_turn(store):
     assert sorted(store.abandon_for_turn("turn")) == ["deferred", "live"]
     assert store.list_awaiting(bot_id="loopy", user_id="operator") == []
     assert not store.claim_deferred_answer("deferred", "Yes", None)
+
+
+def _add_form(store, question_id, questions):
+    store.upsert_awaiting(tool_use_id=question_id, bot_id="loopy", user_id="operator", turn_id="turn",
+                          session_key="loopy:operator", arguments={"questions": questions},
+                          origin_harness="claude-code", live_deadline=None)
+
+
+SHIP_FORM = [{"question": "Ship it now?", "header": "Ship", "options": [{"label": "Yes"}, {"label": "No"}]}]
+
+
+def test_a_spoken_option_answers_the_open_question(store, app):
+    """TASK-3268: one matcher for chat and calls, on the server."""
+    _add_form(store, "t1", SHIP_FORM)
+    miss = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
+        bot_id="loopy", user_id="operator", text="what about the tests?")))
+    assert not miss.answered and store.get("t1").status != "answered"
+    hit = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
+        bot_id="loopy", user_id="operator", text="the second one")))
+    assert hit.answered and hit.label == "No" and hit.result.ok
+    assert store.get("t1").status == "answered"
+    assert json.loads(store.get("t1").answer_json) == [{"question_id": "Ship", "selected": ["No"], "other": None}]
+
+
+def test_a_multi_question_form_says_it_needs_a_tap(store, app):
+    _add_form(store, "t2", SHIP_FORM * 2)
+    out = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(bot_id="loopy", user_id="operator", text="yes")))
+    assert not out.answered and out.needs_tap

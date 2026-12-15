@@ -962,6 +962,53 @@ def list_pending_questions(
     )
 
 
+class SpokenAnswerRequest(BaseModel):
+    """A short reply that may name an option of the bot's open question (TASK-3268)."""
+    bot_id: str
+    user_id: str = Field(default_factory=default_user_id)
+    text: str = Field(..., max_length=2000)
+
+
+class SpokenAnswerResponse(BaseModel):
+    answered: bool
+    label: str | None = None
+    question_id: str | None = None
+    #: The open question can't be answered by voice (several questions or multi-select).
+    needs_tap: bool = False
+    result: QuestionAnswerResponse | None = None
+
+
+@router.post("/v1/chat/questions/answer-spoken", tags=["Agent Backends"])
+async def answer_spoken(request: SpokenAnswerRequest) -> SpokenAnswerResponse:
+    """Answer the bot's oldest open question if ``text`` names one of its
+    options; otherwise answered=false and the caller sends ``text`` as an
+    ordinary message. Chat and calls share this one matcher."""
+    from ...spoken_answer import answerable_by_voice, match_spoken_option, parse_questions, question_key
+
+    service = get_service()
+    pq_store = getattr(service, "_pending_question_store", None)
+    if pq_store is None:
+        return SpokenAnswerResponse(answered=False)
+    rows = await asyncio.to_thread(pq_store.list_awaiting, bot_id=request.bot_id, user_id=request.user_id, limit=50)
+    if not rows:
+        return SpokenAnswerResponse(answered=False)
+    oldest = min(rows, key=lambda r: (str(getattr(r, "created_at", "") or ""), r.tool_use_id))
+    questions = parse_questions(oldest.arguments_json)
+    label = match_spoken_option(request.text, questions)
+    if label is None:
+        return SpokenAnswerResponse(answered=False, question_id=oldest.tool_use_id,
+                                    needs_tap=bool(questions) and not answerable_by_voice(questions))
+    try:
+        result = await answer_question(oldest.tool_use_id, QuestionAnswerRequest(
+            bot_id=request.bot_id, user_id=request.user_id,
+            responses=[QuestionResponseItem(question_id=question_key(questions), selected=[label])]))
+    except HTTPException as exc:
+        log.info("Spoken answer not recorded for %s: %s", oldest.tool_use_id, exc.detail)
+        return SpokenAnswerResponse(answered=False, question_id=oldest.tool_use_id)
+    log.info("Question answered by voice: id=%s bot=%s label=%r", oldest.tool_use_id, request.bot_id, label)
+    return SpokenAnswerResponse(answered=True, label=label, question_id=oldest.tool_use_id, result=result)
+
+
 class SessionResetRequest(BaseModel):
     """Request to reset an agent backend session."""
     bot_id: str = Field(..., description="Bot slug to reset session for")
