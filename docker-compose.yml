@@ -26,6 +26,10 @@ x-agent-bridge-image: &agent-bridge-image
 
 services:
   app:
+    # TASK-3270: the live app (and redis below) get 4x the default CPU weight,
+    # so a release build or test gate on the same host can't starve the event
+    # loop. Weight only matters under contention; idle hosts see no change.
+    cpu_shares: 4096
     build:
       context: .
       dockerfile: Dockerfile.app-cpu
@@ -331,6 +335,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: llm-bawt-redis
+    cpu_shares: 4096  # TASK-3270: live transport, see app
     # TASK-3002: no persistence. Redis is transport only (PG owns delivery
     # state); stream content, private sessions included, never reaches disk.
     # TASK-2379: LLM_BAWT_REDIS_PASSWORD (when set) turns on requirepass; every
