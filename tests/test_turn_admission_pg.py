@@ -466,12 +466,7 @@ def test_voice_system_hold_receipt_does_not_promise_steering(rig, mode, gate):
         with rig.engine.begin() as conn:
             activate_hold(conn, GateSpec(owner_kind="operator", owner_id=owner, mode=mode,
                                         scope=GateScope.for_bots(rig.bot), ttl_seconds=60, reason="test"))
-        if mode == "deny":
-            from llm_bawt.service.turn_admission import SystemGateRefused
-
-            with pytest.raises(SystemGateRefused, match="system_frozen"):
-                _voice_send(rig, queue, voice_input=True)
-            return  # Preserve the existing global freeze's refusal, not a new admission policy.
+        # TASK-3295: the user's own message queues under a freeze too.
         _, decision = _voice_send(rig, queue, voice_input=True)
         assert decision.receipt()["busy"] is True and decision.receipt()["steer_capable"] is False
         assert decision.receipt()["wait_reason"] == {"kind": "system_hold", "gate": gate}
