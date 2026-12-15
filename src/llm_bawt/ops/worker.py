@@ -286,6 +286,19 @@ def fence_expired(request: dict, now: datetime) -> bool:
 
 
 @contextmanager
+#: TASK-3250: a restart's "dispatching" row must reach browsers (state watcher
+#: coalesces for 1 s, then the app stream) before the restart can cut the
+#: stream that would carry it.
+RESTART_ANNOUNCE_SECONDS = 3
+
+
+def start_delay(snapshot: dict) -> float:
+    delay = snapshot["execution"]["start_delay_seconds"]
+    if (snapshot.get("operation") or {}).get("category") == "restart":
+        return max(delay, RESTART_ANNOUNCE_SECONDS)
+    return delay
+
+
 def target_lock(root: Path, name: str):
     """Same lock namespace as config reconciliation, also held by plain restarts."""
     root.mkdir(mode=0o700, exist_ok=True)
@@ -424,7 +437,7 @@ def run(request_path: Path, expected_hash: str, *, api_factory=DockerAPI, sleep=
             receipt["sequence"] = sequence.initial_ledger(snapshot)
         atomic_json(status_path, receipt)
         # Delay is owned by this container, not by an app daemon thread.
-        sleep(execution["start_delay_seconds"])
+        sleep(start_delay(snapshot))
         if fence_expired(request, clock()):
             # Nothing was handed to Docker: a known, visible refusal.
             receipt.update(state="failed", exit_code=None, side_effect_unknown=False,
