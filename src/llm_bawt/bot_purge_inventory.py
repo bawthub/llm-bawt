@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/4"
+SCOPE_VERSION = "bot-purge/5"
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,14 @@ DELETED = (
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
     owned("session_resumption_receipts"), owned("companion_digests"), owned("companion_moments"),
     owned("companion_moment_cursors"),
+    # Content provenance (TASK-3307): the bot's turn records, the lineage
+    # edges touching them, and its tool-write decisions.
+    InventorySpec("agent_content_lineage", "agent_content_lineage", ("source_id", "target_id"),
+                  "source_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:slug) "
+                  "OR target_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:slug)", "deleted",
+                  "Edges touching this bot's provenance turns.",
+                  (("agent_content_turns", ("id", "bot_id")),)),
+    owned("agent_content_turns"), owned("agent_content_write_decisions"),
 )
 
 _RETAINED_REASON = "Not deleted by the existing standalone purge; operational records can survive."

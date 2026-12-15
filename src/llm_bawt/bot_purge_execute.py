@@ -108,7 +108,45 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
     if "worker_lifecycle_records" in prompt_purge.tables:
         run("worker_lifecycle_records", "DELETE FROM worker_lifecycle_records WHERE bot_id=:s")
     run("turn_logs", "DELETE FROM turn_logs WHERE bot_id=:s")
+    # Content provenance (TASK-3307): edges first, they reference turn ids.
+    if {"agent_content_lineage", "agent_content_turns"} <= prompt_purge.tables:
+        run("agent_content_lineage", "DELETE FROM agent_content_lineage WHERE "
+            "source_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s) "
+            "OR target_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s)")
+    for table in ("agent_content_turns", "agent_content_write_decisions"):
+        if table in prompt_purge.tables:
+            run(table, f"DELETE FROM {table} WHERE bot_id=:s")
     return deleted
+
+
+def drop_empty_partitions(engine, slug: str) -> list[str]:
+    """Drop a profile-less bot's message partitions once they are empty (TASK-3307).
+
+    Runs after the purge commits, in its own short transaction: a live bot (a
+    profile exists, or any row is left) keeps its partitions, and a lock that
+    can't be had quickly leaves them in place for the next purge. Returns the
+    dropped table names.
+    """
+    from .memory.postgresql import partition_name
+
+    dropped: list[str] = []
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+            if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:s"), {"s": slug}).first():
+                return []
+            names = [partition_name(p, slug) for p in PARTITION_PARENTS]
+            present = [n for n in names if conn.execute(text("SELECT to_regclass(:n)"), {"n": n}).scalar()]
+            for name in present:
+                if conn.execute(text(f'SELECT 1 FROM "{name}" LIMIT 1')).first():
+                    return []
+            for name in present:
+                conn.execute(text(f'DROP TABLE "{name}"'))
+                dropped.append(name)
+    except SQLAlchemyError:
+        return []
+    evict_partition_caches(slug)
+    return dropped
 
 
 def evict_partition_caches(slug: str) -> None:
@@ -280,12 +318,14 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
         raise PurgeUnavailable("PostgreSQL is unavailable") from exc
 
     evict_partition_caches(slug)
+    dropped = drop_empty_partitions(engine, slug)
     return {
         "slug": slug,
         "action": current["scope"],
         "manifest_digest": manifest_digest,
         "profile_deleted": bool(delete_profile),
         "deleted_rows": deleted,
+        "dropped_partitions": dropped,
         "retained": [
             {k: e.get(k) for k in ("key", "store", "count", "reason")}
             for e in current["inventory"] if e["disposition"] != "deleted"

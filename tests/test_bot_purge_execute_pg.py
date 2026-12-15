@@ -277,6 +277,54 @@ def test_profile_deleted_first_then_purge_removes_its_leftovers(db):
     assert count(db, "SELECT count(*) FROM messages WHERE bot_id='dash'") == 1
 
 
+def _provenance_and_partitions(engine):
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE agent_content_turns (id TEXT PRIMARY KEY, bot_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE agent_content_lineage (source_id TEXT, target_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE agent_content_write_decisions (id TEXT, bot_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO agent_content_turns VALUES ('t-src','source'),('t-dash','dash')")
+        conn.exec_driver_sql("INSERT INTO agent_content_lineage VALUES ('m1','t-src'),('m2','t-dash')")
+        conn.exec_driver_sql("INSERT INTO agent_content_write_decisions VALUES ('w1','source'),('w2','dash')")
+        for bot in ("source", "dash"):
+            for parent in ("messages", "forgotten_messages"):
+                conn.exec_driver_sql(f"CREATE TABLE {parent}_p_{bot} (id TEXT)")
+
+
+def regclass(engine, name):
+    with engine.connect() as conn:
+        return conn.exec_driver_sql(f"SELECT to_regclass('{name}')").scalar()
+
+
+def test_delete_and_purge_removes_provenance_and_drops_empty_partitions(db):
+    """TASK-3307: nothing of a deleted bot is left, not even empty partitions."""
+    _provenance_and_partitions(db)
+    result = run(db)
+    assert result["deleted_rows"]["agent_content_turns"] == 1
+    assert result["deleted_rows"]["agent_content_lineage"] == 1
+    assert result["deleted_rows"]["agent_content_write_decisions"] == 1
+    assert sorted(result["dropped_partitions"]) == ["forgotten_messages_p_source", "messages_p_source"]
+    assert regclass(db, "messages_p_source") is None
+    # Another bot keeps its provenance and partitions.
+    assert count(db, "SELECT count(*) FROM agent_content_turns WHERE bot_id='dash'") == 1
+    assert count(db, "SELECT count(*) FROM agent_content_lineage") == 1
+    assert regclass(db, "messages_p_dash") is not None
+
+
+def test_purge_keeps_partitions_of_a_bot_that_still_has_a_profile(db):
+    _provenance_and_partitions(db)
+    result = run(db, delete_profile=False)
+    assert result["dropped_partitions"] == []
+    assert regclass(db, "messages_p_source") is not None
+
+
+def test_partitions_with_rows_are_never_dropped(db):
+    _provenance_and_partitions(db)
+    with db.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO forgotten_messages_p_source VALUES ('x')")
+    assert run(db)["dropped_partitions"] == []
+    assert regclass(db, "messages_p_source") is not None
+
+
 def test_profileless_alias_still_refuses_purge(db):
     with db.begin() as conn:
         conn.exec_driver_sql("DELETE FROM bot_profiles WHERE slug='source'")
