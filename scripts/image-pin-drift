@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -25,8 +26,9 @@ import urllib.request
 from pathlib import Path
 
 
-def _run(argv: list[str], cwd: str | None = None) -> str:
-    return subprocess.run(argv, cwd=cwd, check=True, capture_output=True, text=True, timeout=60).stdout
+def _run(argv: list[str], cwd: str | None = None, stderr: bool = False) -> str:
+    done = subprocess.run(argv, cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+    return done.stdout + done.stderr if stderr else done.stdout
 
 
 def _image_id(ref: str) -> str | None:
@@ -57,15 +59,24 @@ def _running(project: str) -> list[dict]:
     return rows
 
 
-def _render(base: list[str], project_dir: str, files: str) -> tuple[dict, dict]:
-    """(services, config hashes) rendered with exactly the Compose files the
-    container was created from (its config_files label), so extra files such
-    as house or overlay files are covered too (TASK-3283)."""
+def _render(base: list[str], project_dir: str, files: str, running: list[str]) -> tuple[dict, set]:
+    """(services, containers `up` would recreate) rendered with exactly the
+    Compose files the container was created from (its config_files label), so
+    extra files such as house or overlay files are covered too (TASK-3283).
+
+    Config drift is Compose's own `up --dry-run` verdict, not `config --hash`:
+    for some services (the house previews) `config --hash` differs from the
+    hash `up` stamps on the container, so it flagged freshly recreated
+    containers."""
     argv = base + [arg for f in files.split(",") if f for arg in ("-f", f)]
     services = json.loads(_run(argv + ["config", "--format", "json"], cwd=project_dir))["services"]
-    out = _run(argv + ["config", "--hash", "*"], cwd=project_dir)
-    hashes = dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2)
-    return services, hashes
+    wanted = [s for s in running if s in services]
+    recreate = set()
+    if wanted:
+        out = _run(argv + ["up", "--dry-run", "--no-deps", "--no-build", "--no-start", *wanted], cwd=project_dir,
+                   stderr=True)  # Compose prints its progress on stderr
+        recreate = {m.group(1) for m in re.finditer(r"Container (\S+)\s+Recreate\b", out)}
+    return services, recreate
 
 
 def check(project_dir: str) -> list[tuple[str, str]]:
@@ -73,27 +84,27 @@ def check(project_dir: str) -> list[tuple[str, str]]:
     wrapper = Path(project_dir, "scripts", "compose-secrets")
     base = [str(wrapper), "--"] if wrapper.exists() else ["docker", "compose"]
     project = json.loads(_run(base + ["config", "--format", "json"], cwd=project_dir))["name"]
-    renders: dict = {}
+    rows = sorted(_running(project), key=lambda r: (r["service"], r["name"]))
+    renders = {files: _render(base, project_dir, files, sorted({r["service"] for r in rows if r["files"] == files}))
+               for files in {r["files"] for r in rows}}
     drift = []
-    for row in sorted(_running(project), key=lambda r: (r["service"], r["name"])):
-        if row["files"] not in renders:
-            renders[row["files"]] = _render(base, project_dir, row["files"])
-        services, hashes = renders[row["files"]]
+    for row in rows:
+        services, recreate = renders[row["files"]]
         service, name, have = row["service"], row["name"], row["image"]
         spec = services.get(service)
         if spec is None:
             drift.append((f"{project}.{service}/{name}/orphan", f"{project}.{service} ({name}): running but"
                                                                f" no longer in its Compose files"))
             continue
-        want_hash = hashes.get(service)
-        if want_hash and row["hash"] and row["hash"] != want_hash:
-            # Config changed (command, env, mounts...) without a recreate:
-            # the next unrelated `up` silently applies it.
-            drift.append((f"{project}.{service}/{name}/config/{row['hash']}/{want_hash}",
-                          f"{project}.{service} ({name}): running config {row['hash'][:12]} but Compose now"
-                          f" renders {want_hash[:12]}: config changed without a recreate"))
         declared = spec.get("image") or f"{project}-{service}"
         want = _image_id(declared)
+        if name in recreate and have == want:
+            # Config changed (command, env, mounts...) without a recreate:
+            # the next unrelated `up` silently applies it. (An image change
+            # also makes `up` recreate; that is reported below instead.)
+            drift.append((f"{project}.{service}/{name}/config/{row['hash']}",
+                          f"{project}.{service} ({name}): config changed without a recreate;"
+                          f" the next `up` of it would recreate it"))
         key = f"{project}.{service}/{name}/{have}/{declared}"
         if want is None:
             # A release repins before pulling and recreating; not drift unless it lasts.
