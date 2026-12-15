@@ -139,6 +139,10 @@ def _rank_small(endpoints: Any) -> list[str]:
     ranked = []
     for other in endpoints:
         name = other.model.key.lower()
+        if "[" in name:
+            # A bracketed variant ("claude-haiku-5-5[1m]") is a context alias of
+            # the same model; its "1" read as a newer version and won (TASK-3161).
+            continue
         if _NOT_SMALL.search(name):
             continue
         tokens = re.split(r"[^a-z0-9]+", name)
