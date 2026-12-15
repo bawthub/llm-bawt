@@ -274,7 +274,8 @@ class NewSessionExecution:
             return False
         if record is None:
             return False
-        return (record.metadata or {}).get("_request_identity_producer") == "ordinary"
+        metadata = getattr(record, "metadata", None) or {}
+        return metadata.get("_request_identity_producer") == "ordinary"
 
     @staticmethod
     def working_memory_mode(service: Any, delivery_id: str | None) -> str:

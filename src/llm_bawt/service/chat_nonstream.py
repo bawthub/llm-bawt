@@ -368,7 +368,8 @@ class ChatNonStreamMixin:
             llm_start_time = time.time()
             cancelled = False
             direct_token_usage_holder: list[dict | None] = [None]
-            auto_new_decision = None
+            # [decision, stamped usage]: set inside the worker closure.
+            auto_new_holder: list = [None, None]
             terminal_snapshot = None
             terminal_finalizing = False
             from .turn_terminal_finalize import NonstreamTerminalMetadata
@@ -638,7 +639,7 @@ class ChatNonStreamMixin:
                 )
                 inject_seed_messages = prepared_reset.seed_messages
                 thread_binding = prepared_reset.thread_binding
-                auto_new_decision = prepared_reset.auto_new
+                auto_new_holder[0] = prepared_reset.auto_new
 
                 # TASK-709 F4: refresh the outer ``resolved_session_id`` from
                 # the post-rotation binding so ``turn_complete`` emits point at
@@ -801,6 +802,17 @@ class ChatNonStreamMixin:
                 # Reset preparation may have rebound the session. Use ONLY
                 # the final binding's verified owner and final agent proof;
                 # never carry the initial history authority across rotation.
+                stamped_usage = None
+                if auto_new_holder[0] is not None:
+                    from .session_lifecycle.auto_new import stamp_auto_new
+
+                    stamped_usage = stamp_auto_new(
+                        self._resolve_turn_token_usage(llm_bawt, terminal_metadata.token_usage),
+                        auto_new_holder[0],
+                    )
+                    if isinstance(stamped_usage, dict):
+                        terminal_metadata.token_usage = stamped_usage
+                        auto_new_holder[1] = stamped_usage
                 if terminal_scope.follower is not None:
                     terminal_finalizing = True
                     return commit_protocol_terminal(
@@ -823,6 +835,7 @@ class ChatNonStreamMixin:
                         elapsed_ms=(time.time() - llm_start_time) * 1000,
                         stream=False,
                         assistant_message_id=assistant_message_id,
+                        **({"token_usage": stamped_usage} if isinstance(stamped_usage, dict) else {}),
                     )
 
                 return response
@@ -969,10 +982,8 @@ class ChatNonStreamMixin:
                 get_token_usage = getattr(llm_bawt.client, "get_token_usage", None)
                 if is_agent_backend and callable(get_token_usage):
                     token_usage = get_token_usage()
-                if auto_new_decision is not None and isinstance(token_usage, dict):
-                    from .session_lifecycle.auto_new import stamp_auto_new
-
-                    token_usage = stamp_auto_new(dict(token_usage), auto_new_decision)
+                if auto_new_holder[1] is not None:
+                    token_usage = auto_new_holder[1]
                 if response_text:
                     await self._publish_nonstream_turn_event(
                         bot_id=bot_id,

@@ -234,7 +234,8 @@ def test_claimed_nonstream_delivery_gets_outbound_only_reply_note(_isolate, mode
     assert prepare.call_args.args[0] == "do the task"  # stored prompt stays clean
     if model_type == "claude-code":
         assert prepare.call_args.kwargs["context_suffix"] == delivery_reply_channel_note(record)
-        assert lookups == ["delivery-test"]
+        # The reply note and the auto /new provenance check read the same row.
+        assert set(lookups) == {"delivery-test"}
     else:
         assert prepare.call_args.kwargs["context_suffix"] is None
 
