@@ -75,6 +75,38 @@ def check(project_dir: str) -> list[tuple[str, str]]:
     return drift
 
 
+def _env(project_dir: str) -> dict:
+    values = {}
+    try:
+        for line in Path(project_dir, ".env").read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, _, value = line.partition("=")
+                values[key.strip()] = value.strip().strip('"')
+    except OSError:
+        pass
+    return values
+
+
+def worker_skew(project_dir: str) -> list[tuple[str, str]]:
+    """The ops worker image runs every ops job's code (both execution modes), so
+    it must be built from the same source as the reconciler. Its rebuild is a
+    manual step (docs/OPERATIONS_RUNNER.md), which is how it fell behind."""
+    env = _env(project_dir)
+    worker, source = env.get("LLM_BAWT_OPS_WORKER_IMAGE"), env.get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA")
+    if not worker or not source:
+        return []
+    try:
+        built = _run(["docker", "image", "inspect", "-f",
+                      '{{index .Config.Labels "org.opencontainers.image.revision"}}', worker]).strip()
+    except subprocess.CalledProcessError:
+        return [(f"worker/{worker}", f"ops worker image {worker[:19]} is not present locally")]
+    if built and built != source:
+        return [(f"worker/{built}/{source}", f"ops worker image built from {built[:8]} but the reconciler"
+                                             f" runs {source[:8]}: rebuild docker/Dockerfile.ops-worker at"
+                                             f" {source[:8]} and repin LLM_BAWT_OPS_WORKER_IMAGE")]
+    return []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--ping-url")
@@ -87,7 +119,7 @@ def main() -> int:
     drift: list[tuple[str, str]] = []
     try:
         for directory in args.project_dirs:
-            drift += check(directory)
+            drift += check(directory) + worker_skew(directory)
     except Exception as exc:  # a broken check must not look clean
         print(f"image-pin-drift: could not check: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
