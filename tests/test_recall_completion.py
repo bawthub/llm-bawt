@@ -42,6 +42,7 @@ def test_bounded_utility_uses_only_explicit_input_and_maintenance_model(utility)
     resolver.assert_called_once_with(service.config, "maintenance_model")
     service._get_background_client.assert_called_once_with(
         model_override="configured-maintenance", job="recall_completion", allow_fallback=True,
+        use_backup=True,
     )
     client.query.assert_not_called()
     kwargs = client.query_bounded.call_args.kwargs
