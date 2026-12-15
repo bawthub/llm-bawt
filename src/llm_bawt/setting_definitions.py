@@ -791,6 +791,20 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         ),
     ),
     # TASK-3252: global only; read by /v1/llm/speech-vocabulary.
+    "stt_final_pass_enabled": SettingDefinition(
+        key="stt_final_pass_enabled",
+        type="bool",
+        default=True,
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
+        label="Re-read speech with known names",
+        help=(
+            "When you stop talking, a second recognizer re-reads what you said using "
+            "bot, model and your own names. Needs the GPU speech service; without it "
+            "nothing changes."
+        ),
+    ),
     "stt_vocabulary": SettingDefinition(
         key="stt_vocabulary",
         type="str",

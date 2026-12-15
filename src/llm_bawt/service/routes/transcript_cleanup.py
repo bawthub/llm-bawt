@@ -73,8 +73,10 @@ def _clean(request: TranscriptCleanupRequest, model: str | None) -> str:
 
 @router.get("/v1/llm/speech-vocabulary", tags=["LLM"])
 def speech_vocabulary() -> dict:
-    """TASK-3252: names and terms the voice backend primes recognition with."""
+    """TASK-3252: the voice backend's final speech pass: on/off and the names
+    and terms it primes recognition with."""
     service = get_service()
+    enabled = bool(resolve_global_runtime_setting(service.config, "stt_final_pass_enabled", True))
     try:
         bot_names = [bot.name for bot in BotManager(service.config).list_bots()]
     except Exception as error:  # noqa: BLE001 - a partial list still helps
@@ -85,7 +87,7 @@ def speech_vocabulary() -> dict:
         bot_names,
         list(getattr(service, "_available_models", None) or []),
     )
-    return {"words": words}
+    return {"enabled": enabled, "words": words}
 
 
 @router.post("/v1/llm/transcript-cleanup", tags=["LLM"])
