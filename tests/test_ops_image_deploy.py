@@ -1103,3 +1103,43 @@ def test_deploy_fails_when_compose_still_resolves_another_image(tmp_path):
     api.attach_stream = stale_after_write
     with pytest.raises(DeployFailed, match="Compose still resolves BAWTHUB_FRONTEND_IMAGE"):
         _deployer(api, tmp_path).run()
+
+
+def test_rollback_never_pins_a_mutable_tag(tmp_path):
+    # review cmxp89ioh #2: a still-resolving mutable tag keeps the image ID.
+    api = FakeDocker(local_new=True)
+    _deployer(api, tmp_path).run()
+    api.images[OLD_ID]["_refs"] = ["bawthub-frontend-prod:latest"]
+    snapshot = {"spec": {**SPEC, "action": "rollback_image"},
+                "rollback": {"deploy_job_id": JOB_ID, "from_image_id": NEW_ID, "from_image_ref": f"{REPO}@{DIGEST}",
+                             "to_image_id": OLD_ID, "to_image_ref": "bawthub-frontend-prod:latest",
+                             "to_release": None}}
+    ImageDeployer(api, snapshot, "0" * 32, lock_root=tmp_path / "locks", sleep=lambda _s: None).run()
+    assert api.env_pin == OLD_ID
+
+
+def test_pin_script_is_private_and_unpredictable():
+    from llm_bawt.ops.compose_render import _PIN_SCRIPT
+    assert "umask 077" in _PIN_SCRIPT and "mktemp" in _PIN_SCRIPT and "trap" in _PIN_SCRIPT
+    assert "$$" not in _PIN_SCRIPT
+
+
+def test_pin_write_and_check_hold_the_project_lock(tmp_path):
+    # review cmxp89ioh #1: services sharing one .env serialize their pin.
+    api = FakeDocker()
+    real = api.attach_stream
+    held = []
+
+    def probe(container_id):
+        if api.containers[container_id]["Config"]["Entrypoint"] == ["sh"]:
+            locks = list((tmp_path / "locks").glob("env-pin-*.lock"))
+            with locks[0].open("a") as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+        return real(container_id)
+    api.attach_stream = probe
+    _deployer(api, tmp_path).run()
+    assert held == [True]

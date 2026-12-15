@@ -778,6 +778,12 @@ class ReleaseCoordinator:
                 return self._end(row, token, RELEASE_DEPLOY_FAILED_RESTORED, "deploy_restored",
                                  record.get("error") or job.error_text or "deploy failed",
                                  detail={"deploy_job_id": job.id, "restored": True})
+            if record.get("phase") == "persist-pin" and record.get("deployed"):
+                # TASK-3292: the new image is live and verified; only the .env
+                # pin failed. Keep the worker's repair instruction visible.
+                return self._end(row, token, RELEASE_LOST, "deploy_pin_not_persisted",
+                                 record.get("error") or job.error_text or "deployed, but the .env pin was not updated",
+                                 detail={"deploy_job_id": job.id, "restored": False, "deployed_live": True})
             if record.get("phase") not in {"init", "inspect", "verify-image", "create"}:
                 return self._end(row, token, RELEASE_LOST, "deploy_outcome_unknown",
                                  "deploy failed after production may have changed without verified restoration")

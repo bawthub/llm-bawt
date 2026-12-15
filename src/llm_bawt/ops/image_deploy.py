@@ -26,6 +26,7 @@ verified restore is a known outcome (``failed``); anything else is uncertain
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import re
 import struct
@@ -283,7 +284,9 @@ class ImageDeployer:
             self._fail("last-known-good image is no longer present locally (rollback never pulls)", known=True)
         ref = binding["to_image_id"]
         pinned = binding.get("to_image_ref") or ""
-        if pinned and pinned != ref:
+        # TASK-3292: only an immutable digest ref is reused (it becomes the
+        # .env pin); a mutable tag keeps the image ID.
+        if pinned and pinned != ref and "@sha256:" in pinned:
             by_ref = self._image(pinned)
             if by_ref is not None and by_ref["Id"] == target["Id"]:
                 ref = pinned  # Keep a digest reference when it still resolves identically.
@@ -321,8 +324,14 @@ class ImageDeployer:
         try:
             source = self._source or compose_source(self.spec, old)
             renderer = self._renderer()
-            renderer.write_pin(source, ref)
-            declared = renderer.declared_image(source)
+            # Services of one project share its .env, under separate target
+            # locks: serialize edit and verification per project directory.
+            key = hashlib.sha256(source["project_dir"].encode()).hexdigest()[:16]
+            self.lock_root.mkdir(mode=0o700, exist_ok=True)
+            with (self.lock_root / f"env-pin-{key}.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                renderer.write_pin(source, ref)
+                declared = renderer.declared_image(source)
         except (ComposeError, ValueError) as exc:
             self._fail(f"deployed and verified, but the {config['image_variable']} pin in .env was not "
                        f"updated ({exc}); set it to {ref} before any compose recreate", known=True)

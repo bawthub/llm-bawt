@@ -55,12 +55,14 @@ PIN_VALUE = re.compile(r"(?:[a-z0-9][a-z0-9._/:-]{0,254}@)?sha256:[0-9a-f]{64}")
 # Replace every ``VAR=`` line (append one if none), keep every other line
 # byte for byte, then rename the copy over .env. A symlinked .env is refused.
 _PIN_SCRIPT = (
-    'set -eu; k="$1"; v="$2"; f=.env; t=".env.ops-pin.$$"; '
+    'set -eu; umask 077; k="$1"; v="$2"; f=.env; t=""; '
+    'trap \'[ -n "$t" ] && rm -f "$t"\' EXIT HUP INT TERM; '
     '[ -f "$f" ] && [ ! -L "$f" ] || exit 3; '
     'mode="$(stat -c %a "$f")"; '
+    't="$(mktemp .env.ops-pin.XXXXXX)"; '
     'awk -v k="$k" -v v="$v" \'index($0, k "=") == 1 { print k "=" v; n++; next } { print } '
-    'END { if (!n) print k "=" v }\' "$f" > "$t" || { rm -f "$t"; exit 4; }; '
-    'chmod "$mode" "$t" && mv -f "$t" "$f" || { rm -f "$t"; exit 5; }'
+    'END { if (!n) print k "=" v }\' "$f" > "$t" || exit 4; '
+    'chmod "$mode" "$t" && mv -f "$t" "$f" || exit 5; t=""'
 )
 _PROJECT = "com.docker.compose.project"
 _WORKING_DIR = "com.docker.compose.project.working_dir"
