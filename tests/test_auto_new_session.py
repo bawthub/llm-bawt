@@ -1,0 +1,143 @@
+"""TASK-3279: a turn that ended near the compact threshold starts the next fresh."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from llm_bawt.service.session_lifecycle import auto_new
+from llm_bawt.service.session_lifecycle.auto_new import (
+    AutoNewDecision,
+    auto_new_due,
+    stamp_auto_new,
+    trigger_ratio_reached,
+)
+from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+
+
+def test_settings_are_a_per_bot_switch_and_a_global_percent():
+    switch = SETTING_DEFINITIONS["agent_auto_new"]
+    assert switch.type == "bool" and switch.default is True and switch.applies_to == ("agent",)
+    percent = SETTING_DEFINITIONS["agent_auto_new_percent"]
+    assert percent.type == "int" and percent.default == 80 and percent.applies_to == ()
+
+
+@pytest.mark.parametrize(("resident", "threshold", "percent", "due"), [
+    (80_000, 100_000, 80, True),
+    (79_999, 100_000, 80, False),
+    (90_000, 100_000, 0, False),
+    (None, 100_000, 80, False),
+    (90_000, 0, 80, False),
+])
+def test_trigger_ratio(resident, threshold, percent, due):
+    assert trigger_ratio_reached(resident, threshold, percent) is due
+
+
+def _fixture(monkeypatch, *, enabled=True, percent=80, resident=85_000, session="s1"):
+    settings = {"agent_auto_new": enabled, "agent_auto_new_percent": percent}
+    monkeypatch.setattr(
+        "llm_bawt.runtime_setting_resolution.resolve_bot_runtime_setting",
+        lambda _config, _bot, key, fallback=None: settings[key],
+    )
+    monkeypatch.setattr(
+        "llm_bawt.runtime_setting_resolution.resolve_global_runtime_setting",
+        lambda _config, key, fallback=None: settings[key],
+    )
+    health = Mock(return_value={"session_id": session, "resident_prompt_tokens": resident,
+                                "usage_turn_id": "t1"})
+    monkeypatch.setattr("llm_bawt.agent_context.AgentContextStore",
+                        lambda _config: SimpleNamespace(health=health))
+    service = SimpleNamespace(config=object())
+    llm_bawt = SimpleNamespace(client=SimpleNamespace(_bot_config={"compact_threshold": 100_000}))
+    return service, llm_bawt, health
+
+
+def _due(service, llm_bawt, **kw):
+    return auto_new_due(service, llm_bawt, bot_id="fixture", user_id="user",
+                        backend_name=kw.pop("backend", "claude-code"),
+                        thread_binding=kw.pop("binding", {"thread_session_id": "s1"}))
+
+
+def test_due_above_the_percent(monkeypatch):
+    service, llm_bawt, health = _fixture(monkeypatch)
+    decision = _due(service, llm_bawt)
+    assert decision == AutoNewDecision(percent_used=85, trigger_percent=80,
+                                       resident_tokens=85_000, compact_threshold=100_000,
+                                       usage_turn_id="t1")
+    assert health.call_args.kwargs["configured_ceiling"] == 100_000
+
+
+@pytest.mark.parametrize("change", [
+    {"enabled": False}, {"percent": 0}, {"resident": 70_000}, {"session": "other"},
+])
+def test_not_due(monkeypatch, change):
+    service, llm_bawt, _ = _fixture(monkeypatch, **change)
+    assert _due(service, llm_bawt) is None
+
+
+def test_explicit_thread_and_other_backends_never_rotate(monkeypatch):
+    service, llm_bawt, health = _fixture(monkeypatch)
+    assert _due(service, llm_bawt, binding={"thread_session_id": "s1", "explicit_thread": True}) is None
+    assert _due(service, llm_bawt, backend="openai") is None
+    health.assert_not_called()
+
+
+def test_a_failed_check_keeps_the_session(monkeypatch):
+    service, llm_bawt, _ = _fixture(monkeypatch)
+    monkeypatch.setattr("llm_bawt.agent_context.AgentContextStore",
+                        Mock(side_effect=RuntimeError("db down")))
+    assert _due(service, llm_bawt) is None
+
+
+def test_stamp_records_the_action_but_keeps_a_compaction():
+    decision = AutoNewDecision(85, 80, 85_000, 100_000, "t1")
+    stamped = stamp_auto_new({"input_tokens": 5}, decision)
+    assert stamped["context_action"] == "auto_new"
+    assert stamped["context_action_percent"] == 85
+    compacted = {"context_action": "compact", "context_action_outcome": "success"}
+    assert stamp_auto_new(compacted, decision) is compacted
+    assert stamp_auto_new({"input_tokens": 5}, None) == {"input_tokens": 5}
+
+
+def test_due_turn_runs_as_configured_new_with_the_message_unchanged(monkeypatch):
+    events = []
+    decision = AutoNewDecision(85, 80, 85_000, 100_000, "t1")
+    monkeypatch.setattr(auto_new, "auto_new_due", lambda *_a, **_kw: decision)
+    service = SimpleNamespace(
+        _maybe_summarize_on_new=Mock(side_effect=lambda *_a, **kw: events.append(
+            ("summary", kw["thread_binding"]["thread_session_id"]))),
+        _maybe_rotate_agent_session=Mock(side_effect=lambda *_a, **kw: (
+            events.append(("rotate", kw.get("force"))) or "new-thread")),
+        _resolve_active_thread_binding=Mock(return_value={"thread_session_id": "new-thread"}),
+    )
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
+                        lambda *_a, **_kw: events.append(("seed",)) or ["seed"])
+    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    result = NewSessionExecution.prepare_agent(
+        service, SimpleNamespace(config_resolver=None), SimpleNamespace(),
+        bot_id="fixture", model_alias="model", user_prompt="What next?",
+        thread_binding={"thread_session_id": "old-thread"}, delivery_id=None,
+        backend_name="codex",
+    )
+    assert events == [("summary", "old-thread"), ("seed",), ("rotate", True)]
+    assert result.bridge_reset_action == "reset_follow_up"
+    assert result.bridge_prompt is None
+    assert result.thread_binding == {"thread_session_id": "new-thread"}
+    assert result.auto_new is decision
+
+
+@pytest.mark.parametrize("prompt", ["/compact", "/new"])
+def test_commands_and_deliveries_skip_the_check(monkeypatch, prompt):
+    check = Mock(return_value=None)
+    monkeypatch.setattr(auto_new, "auto_new_due", check)
+    service = SimpleNamespace(_maybe_summarize_on_new=Mock(), _maybe_rotate_agent_session=Mock(return_value=None),
+                              _resolve_active_thread_binding=Mock(return_value=None))
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
+                        lambda *_a, **_kw: None)
+    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    NewSessionExecution.prepare_agent(
+        service, SimpleNamespace(config_resolver=None), SimpleNamespace(),
+        bot_id="fixture", model_alias="model", user_prompt=prompt,
+        thread_binding={"thread_session_id": "old"}, delivery_id=None, backend_name="codex",
+    )
+    check.assert_not_called()

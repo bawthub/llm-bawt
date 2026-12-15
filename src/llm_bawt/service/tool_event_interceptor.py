@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator
 
 from .logging import get_service_logger
+from .session_lifecycle.auto_new import stamp_auto_new
 from .turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
 from .upstream_status import upstream_status_sse_payload
 
@@ -262,7 +263,7 @@ class ToolEventInterceptor:
                     # input/cache/output + context window in the bubble pill.
                     tu = item.get("token_usage")
                     if isinstance(tu, dict):
-                        ctx.token_usage_holder[0] = tu
+                        ctx.token_usage_holder[0] = stamp_auto_new(tu, getattr(ctx, "auto_new", None))
                     continue
                 if evt == "attachments":
                     refs = item.get("attachments")
@@ -426,6 +427,7 @@ class ToolEventInterceptor:
             token_usage=item.get("token_usage"),
         )
         if usage_event is not None:
+            usage_event["token_usage"] = stamp_auto_new(usage_event["token_usage"], getattr(self.ctx, "auto_new", None))
             self.ctx.token_usage_holder[0] = usage_event["token_usage"]
             self.publish(usage_event)
             yield {"_type": "turn_usage", **self.turn_usage.http_chunk(usage_event)}

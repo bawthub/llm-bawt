@@ -23,6 +23,9 @@ class AgentResetPlan:
     continuity: Continuity
     predecessor_session_id: str | None
     rotate_here: bool
+    # TASK-3279: set when the previous turn ended near the compact threshold;
+    # the turn then runs as a configured /new carrying the message unchanged.
+    auto: Any = None
 
     @classmethod
     def from_request(cls, request: Any, user_prompt: str,
@@ -57,6 +60,8 @@ class PreparedNewSession:
     # TASK-851: False when this reset deliberately carries no history (clean
     # reset or a prompt-owned seed), so an empty seed is not a starved one.
     report_empty_seed: bool = True
+    # TASK-3279: the automatic fresh-session decision this turn executed.
+    auto_new: Any = None
 
 
 @dataclass(frozen=True)
@@ -333,6 +338,24 @@ class NewSessionExecution:
         prompt_record: Any = None, is_agent: bool = True,
     ) -> PreparedNewSession:
         plan = AgentResetPlan.from_request(request, user_prompt, thread_binding)
+        if (plan is None and is_agent and not prompt_record and not delivery_id
+                and not user_prompt.lstrip().startswith("/")):
+            from .auto_new import auto_new_due
+
+            decision = auto_new_due(
+                service, llm_bawt, bot_id=bot_id,
+                user_id=getattr(llm_bawt, "user_id", None) or getattr(request, "user", None) or "",
+                backend_name=backend_name, thread_binding=thread_binding,
+            )
+            if decision is not None:
+                plan = AgentResetPlan(
+                    Continuity.CONFIGURED,
+                    (thread_binding or {}).get("thread_session_id"), True, auto=decision,
+                )
+                logging.getLogger(__name__).info(
+                    "auto /new for bot=%s: last turn ended at %s%% of compact threshold %s",
+                    bot_id, decision.percent_used, decision.compact_threshold,
+                )
         typed_task = (
             NewSessionExecution.typed_follow_up(user_prompt)
             if delivery_id and getattr(request, "inter_bot_typed_follow_up", False)
@@ -417,6 +440,7 @@ class NewSessionExecution:
             rotated = service._maybe_rotate_agent_session(
                 llm_bawt, bot_id, user_prompt, thread_binding=thread_binding,
                 **({"delivery_id": delivery_id} if delivery_id else {}),
+                **({"force": True} if plan is not None and plan.auto else {}),
             )
         if is_agent and plan and plan.rotate_here:
             from ..agent_new_rotation import bind_new_successor
@@ -442,7 +466,8 @@ class NewSessionExecution:
                 # A standalone reset always states its seed: [] is a clean start.
                 if seed is None:
                     seed = []
-            elif (typed_task is not None or not plan.rotate_here) and backend_name in {"claude-code", "codex"}:
+            elif ((typed_task is not None or not plan.rotate_here or plan.auto)
+                  and backend_name in {"claude-code", "codex"}):
                 bridge_action = "reset_follow_up"
         if is_agent and plan:
             # TASK-2080: a new session ends the house tenancy unless kept or
@@ -456,7 +481,8 @@ class NewSessionExecution:
         return PreparedNewSession(seed, thread_binding, rotated, bridge_action, typed_task,
                                   reset_scope,
                                   report_empty_seed=not (prompt_record or (
-                                      plan and plan.continuity is Continuity.CLEAN)))
+                                      plan and plan.continuity is Continuity.CLEAN)),
+                                  auto_new=plan.auto if plan else None)
 
     @staticmethod
     def record_seed(service: Any, delivery_id: str | None, seed: list | None) -> None:

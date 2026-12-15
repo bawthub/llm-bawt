@@ -443,6 +443,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         task_turn_capability: str | None = None
         bridge_reset_action: str | None = None
         bridge_prompt: str | None = None
+        auto_new = None
         session_id: str = ""
         session_resumption = None
         if is_agent_backend:
@@ -473,6 +474,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 thread_binding = prepared_reset.thread_binding
                 bridge_reset_action = prepared_reset.bridge_reset_action
                 bridge_prompt = prepared_reset.bridge_prompt
+                auto_new = prepared_reset.auto_new
                 session_id = (
                     str(thread_binding.get("thread_session_id") or "").strip()
                     if thread_binding else ""
@@ -481,16 +483,16 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 # archives, advance the bot-wide pointer before inference.
                 # Reset commands need a first-transition stamp at the rotation
                 # boundary; never advance this pointer on a keyed replay.
+                reset_turn = is_new_command(user_prompt) or prepared_reset.auto_new is not None
                 if (
                     session_id and not getattr(request, "inter_bot_session_policy", None)
-                    and ((thread_binding or {}).get("explicit_thread")
-                         or not is_new_command(user_prompt))
+                    and ((thread_binding or {}).get("explicit_thread") or not reset_turn)
                 ):
                     session_resumption = await run_in_thread(
                         self._turn_log_store.accept_session_binding,
                         turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,
                         session_id=session_id, admission_claim=admission_claim,
-                        record_resumption=not is_new_command(user_prompt),
+                        record_resumption=not reset_turn,
                     )
                 from .session_continuity import record_session_continuity
                 # Config reads and the DB commit block; keep them off the loop
@@ -586,6 +588,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             inject_seed_messages=inject_seed_messages,
             thread_binding=thread_binding,
             bridge_reset_action=bridge_reset_action,
+            auto_new=auto_new,
             bridge_prompt=bridge_prompt,
             chat_reset=chat_reset,
             selected_history=selected_history,
