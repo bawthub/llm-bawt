@@ -1109,6 +1109,29 @@ def test_a_wait_reports_its_reason_and_numbers(tmp_path):
     assert test_run.describe_wait(info).startswith("waiting for memory: needs 9216 MB + 8192 MB headroom")
 
 
+@pytest.mark.parametrize(("content", "headroom"), [
+    ("100000", 100000), (" 0\n", 0), ("junk", 8192), ("-5", 8192), ("999999", 8192), (None, 8192),
+])
+def test_headroom_override_file(tmp_path, content, headroom):
+    """TASK-3262: a waiting job can be forced without squeezing host memory."""
+    ledger = _ledger(tmp_path)
+    if content is not None:
+        (ledger.dir).mkdir(parents=True, exist_ok=True)
+        (ledger.dir / test_run.HEADROOM_OVERRIDE_FILE).write_text(content)
+    assert ledger.headroom_mb() == headroom
+
+
+def test_headroom_override_makes_a_fitting_unit_wait_and_removal_admits_it(tmp_path):
+    ledger = _ledger(tmp_path)
+    ledger.dir.mkdir(parents=True, exist_ok=True)
+    override = ledger.dir / test_run.HEADROOM_OVERRIDE_FILE
+    override.write_text("200000")
+    info = _park(ledger, "u", "j", 1024, free=32000)
+    assert info["reason"] == "memory" and info["headroom_mb"] == 200000
+    override.unlink()
+    assert ledger.reserve("u", "j", memory_mb=1024, cpus=1, host_cpus=16, available=lambda: 32000) == 0
+
+
 def test_a_small_unit_passes_a_waiter_short_of_memory(tmp_path):
     """TASK-3262: a 9 GB waiter that can't fit no longer holds a 4 GB unit that does."""
     ledger = _ledger(tmp_path)

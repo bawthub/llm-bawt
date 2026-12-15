@@ -468,6 +468,11 @@ def completed(status: int, output: str) -> bool:
 
 #: Free memory left for the live services after a test job's hard limit.
 MEMORY_HEADROOM_MB = 8192
+#: Optional operator override of the headroom, read on every admission attempt
+#: from this file in the ledger directory (one integer, MB). It lets a test or
+#: an operator make admission wait without squeezing the host's real memory;
+#: delete the file to return to MEMORY_HEADROOM_MB (TASK-3262).
+HEADROOM_OVERRIDE_FILE = "headroom-mb"
 #: Cores never handed to test jobs, so the live app's event loop keeps running.
 APP_RESERVED_CPUS = 4
 #: Docker's default weight is 1024; tests yield to every live service under load.
@@ -559,10 +564,10 @@ DEFAULT_LEDGER_DIR = "/tmp/llm-bawt-test-run-admission"
 BACKFILL_SECONDS = 600.0
 
 
-def _may_backfill(ahead: list, free_mb: int, now: float) -> bool:
+def _may_backfill(ahead: list, free_mb: int, now: float, headroom_mb: int = MEMORY_HEADROOM_MB) -> bool:
     """Whether a unit that fits may pass every earlier waiter: each of them
     is short of memory right now and none has queued BACKFILL_SECONDS yet."""
-    return all(free_mb < e["mb"] + MEMORY_HEADROOM_MB
+    return all(free_mb < e["mb"] + headroom_mb
                and now - e.get("queued_at", e["seen"]) < BACKFILL_SECONDS for e in ahead)
 
 
@@ -627,6 +632,15 @@ class AdmissionLedger:
             os.replace(temp, path)
             return result
 
+    def headroom_mb(self) -> int:
+        """MEMORY_HEADROOM_MB, or the ledger directory's override file when it
+        holds one integer in 0..262144. Anything else is ignored."""
+        try:
+            value = int((self.dir / HEADROOM_OVERRIDE_FILE).read_text().strip())
+        except (OSError, ValueError):
+            return MEMORY_HEADROOM_MB
+        return value if 0 <= value <= 262144 else MEMORY_HEADROOM_MB
+
     def _prune(self, state, alive, now):
         for unit, entry in list(state["units"].items()):
             if job_finished(self.jobs_root, entry["job"]):
@@ -678,9 +692,10 @@ class AdmissionLedger:
             held = [e for e in units.values() if e["granted"]]
             held_mb = sum(e["mb"] for e in held)
             free = available()
+            headroom = self.headroom_mb()
             info.clear()
             info.update(unit=unit, ticket=mine["ticket"], need_mb=memory_mb,
-                        headroom_mb=MEMORY_HEADROOM_MB, available_mb=free, held_mb=held_mb,
+                        headroom_mb=headroom, available_mb=free, held_mb=held_mb,
                         cpus=cpus, held_cpus=sum(e["cpus"] for e in held), cpu_budget=budget,
                         queued_at=mine.get("queued_at", now),
                         holders=sorted(({"job": e["job"], "mb": e["mb"]} for e in held),
@@ -692,12 +707,12 @@ class AdmissionLedger:
             # Every granted unit is charged its full hard limit, started or
             # not: a pre-start grant is not yet in MemAvailable at all.
             # (Conservative once running, since its use is then counted twice.)
-            fits_memory = free - held_mb >= memory_mb + MEMORY_HEADROOM_MB
+            fits_memory = free - held_mb >= memory_mb + headroom
             if ahead:
                 head = ahead[0]
                 info.update(behind_job=head["job"], behind_ticket=head["ticket"],
                             behind_need_mb=head["mb"])
-                if not (fits_cpu and fits_memory and _may_backfill(ahead, free - held_mb, now)):
+                if not (fits_cpu and fits_memory and _may_backfill(ahead, free - held_mb, now, headroom)):
                     info["reason"] = "queue"
                     return False
             if fits_cpu and fits_memory:
