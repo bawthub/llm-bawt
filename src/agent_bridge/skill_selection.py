@@ -163,6 +163,15 @@ def proxy_skill_scope(selection: ManagedSelection | None) -> tuple[bool, tuple[s
     return False, ()
 
 
+#: Skills the Claude CLI bundles (TASK-3280); names that no longer exist are
+#: ignored by the CLI.
+CLAUDE_BUNDLED_SKILLS = (
+    "claude-api", "code-review", "dataviz", "fewer-permission-prompts", "init",
+    "keybindings-help", "loop", "plugin-authoring", "run", "schedule",
+    "security-review", "simplify", "update-config", "workflow-authoring",
+)
+
+
 def claude_skill_settings(selection: ManagedSelection | None,
                           settings_path: str | None) -> str | None:
     """The CLI ``--settings`` value: the settings file plus ``skillOverrides``.
@@ -170,10 +179,10 @@ def claude_skill_settings(selection: ManagedSelection | None,
     A deny-list's disables become ``"off"`` overrides, which remove the skill
     from the model's listing; the ``Skill(ref)`` denials alone only refuse the
     call, so every disabled skill's description was still sent (TASK-3280).
-    Without disables the file path passes through unchanged.
+    Skills bundled with the Claude CLI are listed by name only: bots rarely
+    use them and their descriptions cost ~2.4k tokens per session, but they
+    stay invocable. A settings-file entry for one wins over that default.
     """
-    if selection is None or not selection.disabled:
-        return settings_path
     settings: dict = {}
     if settings_path:
         try:
@@ -182,8 +191,10 @@ def claude_skill_settings(selection: ManagedSelection | None,
             raise SkillSelectionError(f"cannot read settings {settings_path}") from exc
         if isinstance(loaded, dict):
             settings = loaded
-    overrides = dict(settings.get("skillOverrides") or {})
-    overrides.update({ref: "off" for ref in selection.disabled})
+    overrides = {name: "name-only" for name in CLAUDE_BUNDLED_SKILLS}
+    overrides.update(settings.get("skillOverrides") or {})
+    if selection is not None and selection.disabled:
+        overrides.update({ref: "off" for ref in selection.disabled})
     settings["skillOverrides"] = overrides
     return json.dumps(settings, separators=(",", ":"))
 
