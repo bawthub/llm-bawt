@@ -42,8 +42,12 @@ def _running(project: str, service: str) -> list[tuple[str, str]]:
                 "--filter", f"label=com.docker.compose.service={service}"])
     rows = []
     for cid in out.split():
-        name, image = _run(["docker", "inspect", "-f", "{{.Name}} {{.Image}}", cid]).split()
-        rows.append((name.lstrip("/"), image))
+        fields = _run(["docker", "inspect", "-f",
+                       '{{.Name}} {{.Image}} {{index .Config.Labels "llm-bawt.ops.dev-target"}}', cid]).split()
+        name, image, dev = (fields + [""])[:3]
+        # The dev reconcile deploys its own build by image ID; Compose's tag is not its pin.
+        if dev != "1":
+            rows.append((name.lstrip("/"), image))
     return rows
 
 
