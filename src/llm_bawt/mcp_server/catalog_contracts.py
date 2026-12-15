@@ -91,7 +91,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "projects_update": "Patch provided project fields by project ID (cuid); omitted fields remain unchanged.",
     "projects_delete": "Permanently delete a project; its tasks remain but become unassigned.",
     "activity_get": "Read task/project change history; next_cursor pages, limit ≤100.",
-    "bots_list_available": "List inter-bot message targets with tags, model/endpoint_id and live state (busy/idle turn, queue, gate, approvals, session, last_error when its last turn failed); tag filters. Private and inactive bots are hidden.",
+    "bots_list_available": "List inter-bot message targets with tags, model/endpoint_id and live state (busy/idle turn, queue, gate, approvals, session, last_error when its last turn failed); tag filters; recent_work=N adds each bot's last N cards with session, turns, context size and its main session. Private and inactive bots are hidden.",
     "bots_profile_patch": "Edit a bot's profile/tags (full set)/model/backend/house with a reason; compare-and-set, 409 writes nothing. Private bots and own tags refused. Returns diff + rollback. Omit changes to read profile, switchable endpoints and tag catalog.",
     "bots_grant_set": "Grant or revoke a grant tag (approve_ops) on another bot with a reason; grant managers only. Own and private bots refused. Audited, idempotent.",
     "ops_approvals_list": "approve_ops holders: other bots' pending ops approvals you may decide; sensitive args masked.",

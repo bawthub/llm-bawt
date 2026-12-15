@@ -115,7 +115,7 @@ def test_discovery_lists_only_public_and_quiet_bots_with_their_tags(policy):
     assert policy["order"] == ["policy", "capabilities", "profiles", "routes"]
     assert policy["state_reads"] == []
     assert policy["caller_args"] == {"tag": None, "capability": None, "include_state": False,
-                                     "location": None, "detail": "full"}
+                                     "location": None, "detail": "full", "recent_work": 0}
 
 
 def test_full_discovery_preserves_the_existing_description_reader(policy):

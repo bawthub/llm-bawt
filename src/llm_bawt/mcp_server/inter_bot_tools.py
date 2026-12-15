@@ -1059,6 +1059,37 @@ def _last_errors(slugs: list[str]) -> dict[str, dict]:
         for slug, code, error, ended in rows}
 
 
+async def _recent_work(slugs: list[str], limit: int) -> dict[str, dict]:
+    """Each bot's recent cards and sessions (TASK-3261), refs as short ids; {} if unreadable."""
+    from llm_bawt.bot_recent_work import merge_cards, recent_work as read_recent
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    from .task_api import api_get
+
+    def read() -> dict[str, dict]:
+        with get_shared_engine(Config()).connect() as conn:
+            return read_recent(conn, slugs, limit)
+
+    try:
+        work = await asyncio.to_thread(read)
+    except Exception:
+        logger.warning("bot discovery: recent work unavailable", exc_info=True)
+        return {}
+    refs = sorted({card["task"] for entry in work.values() for card in entry["cards"]})
+    aliases: dict[str, str] = {}
+    if refs:
+        try:
+            payload = await api_get("/refs", {"ref": refs})
+            found = payload.get("tasks", {}) if isinstance(payload, dict) else {}
+            aliases = {ref: match["shortId"] for ref, match in found.items()
+                       if isinstance(match, dict) and match.get("shortId")}
+        except Exception:
+            logger.warning("bot discovery: recent work refs unresolved", exc_info=True)
+    merge_cards(work, aliases, limit)
+    return work
+
+
 def _task_ref(turn: Any) -> str | None:
     task = turn.get("task") if isinstance(turn, dict) else None
     return task.get("task_ref") if isinstance(task, dict) else None
@@ -1129,6 +1160,10 @@ async def list_available_bots(
     detail: Annotated[Literal["compact", "full"], Field(
         description='"compact" (default): one short row per bot. "full": every route and state field.'
     )] = "compact",
+    recent_work: Annotated[int, Field(
+        ge=0, le=10,
+        description="Add each bot's last N cards (0 = off): session, last progress, turns, resident context, compactions, and its main session.",
+    )] = 0,
 ) -> list[dict]:
     """List bots available as inter-bot message targets, each with its tags.
 
@@ -1168,12 +1203,17 @@ async def list_available_bots(
     location, prompt_stale, steerable only when not true, unavailable); empty
     and null fields are left out, except ``steerable: null`` (unknown).
     "full" returns every field above.
+
+    ``recent_work`` (TASK-3261): with N > 0 each row gains ``recent_work``:
+    ``main`` (the bot's active chat session) and ``cards``, its last N cards
+    newest first as ``{task, session, last, turns, resident_k, compactions}``
+    over the last 72 hours; see ``llm_bawt.bot_recent_work``. Off by default.
     """
     from llm_bawt.bot_location import location_runtimes, read_locations
 
     caller, turn_id = _discovery_caller(
         {"tag": tag, "capability": capability, "include_state": include_state,
-         "location": location, "detail": detail})
+         "location": location, "detail": detail, "recent_work": recent_work})
     # Policy first: a profile created after the snapshot is unknown, so hidden.
     access = await _policy_resolver().resolve()
     wanted = None
@@ -1212,6 +1252,7 @@ async def list_available_bots(
     errors = (await asyncio.to_thread(_last_errors, [row.slug for row in profiles])
               if include_state and profiles else {})
     await _add_task_titles(states)
+    work = await _recent_work([row.slug for row in profiles], recent_work) if recent_work else {}
     listed = []
     for row in profiles:
         route = facts[row.slug]
@@ -1234,5 +1275,8 @@ async def list_available_bots(
                               "steerable": steerable.get(row.slug)}
             if errors.get(row.slug):
                 entry["last_error"] = errors[row.slug]
-        listed.append(entry if detail == "full" else _compact_bot(entry))
+        row_out = entry if detail == "full" else _compact_bot(entry)
+        if row.slug in work:
+            row_out["recent_work"] = work[row.slug]
+        listed.append(row_out)
     return listed
