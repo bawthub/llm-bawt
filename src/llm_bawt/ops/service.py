@@ -16,6 +16,7 @@ from .config_reconcile import ACTION as CONFIG_ACTION, valid_config_binding
 from .dev_config_reconcile import ACTION as DEV_CONFIG_ACTION, valid_dev_binding
 from .tagged_config_reconcile import ACTION as TAGGED_CONFIG_ACTION, valid_tagged_binding
 from .plan_reconcile import ACTION as PLAN_ACTION, valid_plan_snapshot
+from .restart_announce import is_restart, redis_announcer
 from .container_remove import ACTION as REMOVE_ACTION, valid_remove_binding  # TASK-1439 T2c
 from .runtime_source import valid_runtime_binding
 from . import compose_secrets, host_key, sequence
@@ -166,7 +167,8 @@ class OpsService:
     def __init__(self, store: OpsStore, *, executor: Executor | None = None,
                  release_verifier: ReleaseVerifier | None = None,
                  release_store: ReleaseStore | None = None, quiesce_driver=None,
-                 admission_only: bool = False, preparer=None, house_occupancy=None):
+                 admission_only: bool = False, preparer=None, house_occupancy=None,
+                 restart_announcer=None):
         """``admission_only`` (the app, TASK-1169 S3): this service admits and
         reads jobs and never reaches an executor. ``preparer.prepare(slug,
         args)`` builds snapshots in the ops process, and the ops reconciler
@@ -181,6 +183,8 @@ class OpsService:
         self.admission_only = admission_only
         # TASK-2100: ``house -> occupancy reasons``; tests inject one.
         self._house_occupancy = house_occupancy
+        # TASK-3250: ``() -> published``, awaited before restart work dispatches.
+        self._restart_announcer = restart_announcer
         if admission_only:
             if executor is not None or preparer is None:
                 raise ValueError("an admission-only OpsService takes a preparer and no executor")
@@ -1077,6 +1081,9 @@ class OpsService:
 
     def _submit(self, job, snapshot, executor, fence=None):
         """Submit a job already moved to DISPATCHING (claim or quiesce CAS)."""
+        if is_restart(snapshot):
+            # TASK-3250: browsers learn of the restart before it can cut their stream.
+            (self._restart_announcer or redis_announcer(getattr(self.store, "config", None), self.store))()
         try:
             # No available() against *current* executor config here: execution
             # settings come exclusively from the persisted snapshot.
