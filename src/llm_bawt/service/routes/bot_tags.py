@@ -60,7 +60,21 @@ async def _run(fn, *args):
 async def list_bot_tags():
     """Every catalog tag with the bots that carry it (profile-less ones included)."""
     store = bot_tag_store()
-    return BotTagCatalogResponse(data=[_response(t) for t in await _run(store.catalog)])
+    tags = [_response(t) for t in await _run(store.catalog)]
+    return BotTagCatalogResponse(data=tags, capabilities=await asyncio.to_thread(_capabilities))
+
+
+def _capabilities() -> list[dict]:
+    """The capability registry with the setting-named ones resolved; code-only when settings fail."""
+    from ...bot_tags.capabilities import registry
+    try:
+        from ..dependencies import get_runtime_settings_store
+        settings = get_runtime_settings_store(get_service().config).get_scope_settings("global", "*")
+    except Exception:  # noqa: BLE001 - the picker still lists the code-read ones
+        logger.warning("bot-tags: runtime settings unreadable; capability registry without them",
+                       exc_info=True)
+        settings = {}
+    return registry(settings)
 
 
 @router.post("/v1/bot-tags", response_model=BotTagResponse, status_code=201, tags=["System"])

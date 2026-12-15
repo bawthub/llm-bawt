@@ -279,9 +279,17 @@ class BotTagResponse(BaseModel):
     updated_at: datetime | None = None
 
 
+class BotTagCapability(BaseModel):
+    """A capability code reads, and what holding it does (TASK-3235)."""
+    slug: str
+    description: str
+    settings: list[str] = Field(default_factory=list)  # runtime settings naming it
+
+
 class BotTagCatalogResponse(BaseModel):
     object: str = "list"
     data: list[BotTagResponse]
+    capabilities: list[BotTagCapability] = Field(default_factory=list)
 
 
 class BotTagCreateRequest(BaseModel):
