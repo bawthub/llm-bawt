@@ -1147,10 +1147,11 @@ def test_no_backfill_past_a_waiter_short_of_cpu(tmp_path):
     assert seen[-1]["reason"] == "queue"
 
 
-def test_run_worker_publishes_the_wait_then_clears_it(tmp_path):
+def test_run_worker_publishes_the_wait_then_clears_it(tmp_path, monkeypatch):
     """The worker's receipt carries the wait while it lasts and nothing once admitted."""
     api, receipt, writes = FakeAPI({}), {}, []
-    api.fenced_sleep = lambda _seconds: None  # the 5 s admission poll, without the wait
+    # run_worker wraps the API in FencedApi, whose admission poll sleeps 5 s.
+    monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _seconds: None)
     ledger_dir = tmp_path / "ledger"
     # A foreign waiter holding the head would make every unit queue; instead,
     # starve memory for the first two probes.
