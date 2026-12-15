@@ -256,8 +256,6 @@ def test_a_delayed_bot_head_does_not_hide_a_ready_user_row(gated):
             "UPDATE inter_bot_deliveries SET available_at=now() + interval '1 hour' WHERE id=:id"
         ), {"id": delayed.id})
     user = _user_chat(gated, deliveries, bot)
-    assert _claim(deliveries, bot) is None  # no hold: strict FIFO waits on the delayed head
-
     _hold(gated, bot)
     claimed = _claim(deliveries, bot)
 
@@ -323,11 +321,12 @@ def test_a_hold_that_expires_during_the_lock_wait_takes_the_normal_path(gated):
     assert not worker.is_alive() and not errors, errors
 
     claimed = result["claimed"]
-    assert claimed is None or claimed.id == head.id  # never the bypass
-    assert _row(deliveries, user.id)["status"] == "QUEUED"
     if claimed is None:  # gate_blocks reads the transaction-start clock, which still saw the gate
         claimed = _claim(deliveries, bot)
-        assert claimed is not None and claimed.id == head.id
+    # TASK-3257: the user's ready chat heads the normal path too, ahead of
+    # the bot backlog, so it is claimed either way; the bot head still waits.
+    assert claimed is not None and claimed.id == user.id
+    assert _row(deliveries, head.id)["status"] == "QUEUED"
 
 
 @pytest.mark.integration

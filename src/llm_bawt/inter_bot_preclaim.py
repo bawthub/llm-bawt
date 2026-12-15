@@ -311,10 +311,12 @@ def load_steer_jumper(conn, held_head, config):
                 -- prompt or delayed row of the author still fences. So does a
                 -- typed /new (TASK-1412): it resets the session, so a later
                 -- steer must not land in the turn before it.
-                -- A user's newer message never passes their older one
-                -- (TASK-3257): their messages are answered in order.
+                -- A user's newer typed message never passes their older one
+                -- (TASK-3257): their messages are answered in order. Spoken
+                -- input still steers now (a live interjection in a call).
                 AND NOT (
-                    w.author_entity_type IS DISTINCT FROM 'user'
+                    (w.author_entity_type IS DISTINCT FROM 'user'
+                     OR COALESCE(d.payload_json->>'voice_input', 'false') = 'true')
                     AND COALESCE(w.payload_json->>'prefer_steer', 'true') = 'false'
                     AND COALESCE(w.session_policy, 'continue') = 'continue'
                     AND w.metadata_json->'prompt_schedule' IS NULL

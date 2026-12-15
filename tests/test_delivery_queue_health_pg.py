@@ -169,8 +169,9 @@ def test_a_user_chat_row_past_a_user_stop_hold_is_judged_as_the_claim_judges_it(
 
     items = _rows(rig)
     assert (items[user.id]["wait"], items[user.id]["degraded"]) == ("idle", True)
-    assert items[backlog]["wait"] == "held"
-    assert items[backlog]["detail"] == f"held by hold gate (operator user_stop:{target})"
+    # TASK-3257: the user's chat heads the queue, so the backlog waits behind it.
+    assert items[backlog]["wait"] == "idle"
+    assert items[backlog]["detail"].startswith(f"behind {user.id[:17]}")
 
     claimed = rig.deliveries.claim_next(target, claim_owner="health-test", steer_capable=False)
     assert claimed is not None and claimed.id == user.id
