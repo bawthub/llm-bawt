@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Build the ops reconciler and ops worker images from ONE published commit
+# (TASK-3286). Ops jobs run /ops/ code from the worker image, so building only
+# the reconciler left the worker on old code for weeks. Both come from
+# `git archive <sha>` (never the working tree) and carry the SHA as
+# org.opencontainers.image.revision, which scripts/image-pin-drift compares.
+#
+#   scripts/build-ops-images <sha> [--python-base TAG] [--write-env FILE]
+#
+# Prints the three .env pins. --write-env rewrites them in FILE (a .bak copy is
+# kept); nothing is recreated: apply the pins with one app + ops-reconciler
+# recreate.
+set -euo pipefail
+
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || usage
+ref=$1; shift
+base=python:3.12-slim
+env_file=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --python-base) base=$2; shift 2 ;;
+    --write-env) env_file=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+
+sha=$(git rev-parse --verify "${ref}^{commit}")
+if ! git branch -r --contains "$sha" | grep -q .; then
+  echo "build-ops-images: $sha is on no remote branch; build only a landed tip" >&2
+  exit 1
+fi
+base_id=$(docker image inspect --format '{{.Id}}' "$base")
+echo "build-ops-images: $sha, worker base $base ($base_id)" >&2
+
+build() {  # dockerfile, extra args...
+  local file=$1; shift
+  git archive "$sha" | docker build -q --build-arg SOURCE_SHA="$sha" "$@" -f "$file" -
+}
+worker=$(build docker/Dockerfile.ops-worker --build-arg OPS_PYTHON_BASE="$base")
+reconciler=$(build Dockerfile.app-cpu)
+
+for image in "$worker" "$reconciler"; do
+  got=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+  [ "$got" = "$sha" ] || { echo "build-ops-images: $image has revision '$got', not $sha" >&2; exit 1; }
+done
+
+pins="LLM_BAWT_OPS_WORKER_IMAGE=$worker
+LLM_BAWT_OPS_RECONCILER_IMAGE=$reconciler
+LLM_BAWT_OPS_RECONCILER_SOURCE_SHA=$sha"
+echo "$pins"
+
+if [ -n "$env_file" ]; then
+  cp -p "$env_file" "$env_file.bak"
+  tmp=$(mktemp "$env_file.XXXXXX")
+  grep -vE '^(LLM_BAWT_OPS_WORKER_IMAGE|LLM_BAWT_OPS_RECONCILER_IMAGE|LLM_BAWT_OPS_RECONCILER_SOURCE_SHA)=' "$env_file" > "$tmp" || true
+  printf '%s\n' "$pins" >> "$tmp"
+  chmod --reference="$env_file" "$tmp"
+  mv "$tmp" "$env_file"
+  echo "build-ops-images: wrote the pins to $env_file (previous in $env_file.bak); recreate app + ops-reconciler to apply" >&2
+fi

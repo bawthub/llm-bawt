@@ -761,7 +761,10 @@ An operator setting up a new installation must:
    `LLM_BAWT_OPS_RECONCILER_SOURCE_SHA` to that full SHA. Preserve historical
    images/volumes while jobs are active. When a release changes reconciler code
    or the Alembic graph, rebuild and repin the reconciler; restarting it will
-   not load changes from the checkout.
+   not load changes from the checkout. `make ops-images SHA=<landed sha>`
+   (`scripts/build-ops-images`) builds the worker and reconciler together from
+   one commit and prints the three pins (`WRITE_ENV=.env` writes them), so the
+   worker never lags the reconciler; apply them with one app + reconciler recreate.
 4. Append `docker-compose.ops.yml` **last** to the existing compose configuration
    (preserve any dev/prod overlays). Review merged config before applying. The
    override mounts the volume at `/var/lib/llm-bawt-ops` in app and reconciler,

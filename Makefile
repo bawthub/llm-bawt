@@ -146,7 +146,7 @@ dev-vllm: check-uv ## [uv] Add vLLM to .venv (requires NVIDIA GPU + CUDA)
 # DOCKER (works identically on Linux / macOS / Windows)
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-.PHONY: run up docker-dev down restart restart-app rebuild logs docker-status docker-shell docker-exec secret-guard
+.PHONY: run up docker-dev down restart restart-app ops-images rebuild logs docker-status docker-shell docker-exec secret-guard
 
 secret-guard: ## Refuse secret values in .env/compose files (names only; TASK-2386)
 	@python3 -I src/llm_bawt/secret_guard.py .
@@ -173,6 +173,10 @@ down: ## Docker compose down
 restart: ## Restart containers
 	scripts/compose-secrets -- restart
 	@echo "$(GREEN)✓ Containers restarted$(NC)"
+
+ops-images: ## Build ops reconciler + worker from one landed SHA (SHA=..., WRITE_ENV=.env to pin)
+	@test -n "$(SHA)" || { echo "usage: make ops-images SHA=<landed sha> [WRITE_ENV=.env]"; exit 2; }
+	scripts/build-ops-images $(SHA) $(if $(WRITE_ENV),--write-env $(WRITE_ENV))
 
 restart-app: ## Restart ONLY the app (leaves bridges/agents alive)
 	$(DEV_COMPOSE) restart app
