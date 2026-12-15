@@ -163,6 +163,31 @@ def proxy_skill_scope(selection: ManagedSelection | None) -> tuple[bool, tuple[s
     return False, ()
 
 
+def claude_skill_settings(selection: ManagedSelection | None,
+                          settings_path: str | None) -> str | None:
+    """The CLI ``--settings`` value: the settings file plus ``skillOverrides``.
+
+    A deny-list's disables become ``"off"`` overrides, which remove the skill
+    from the model's listing; the ``Skill(ref)`` denials alone only refuse the
+    call, so every disabled skill's description was still sent (TASK-3280).
+    Without disables the file path passes through unchanged.
+    """
+    if selection is None or not selection.disabled:
+        return settings_path
+    settings: dict = {}
+    if settings_path:
+        try:
+            loaded = json.loads(Path(settings_path).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise SkillSelectionError(f"cannot read settings {settings_path}") from exc
+        if isinstance(loaded, dict):
+            settings = loaded
+    overrides = dict(settings.get("skillOverrides") or {})
+    overrides.update({ref: "off" for ref in selection.disabled})
+    settings["skillOverrides"] = overrides
+    return json.dumps(settings, separators=(",", ":"))
+
+
 def claude_skill_denials(selection: ManagedSelection | None = None) -> list[str]:
     """``disallowed_tools`` rules refusing a deny-list selection's disables."""
     if selection is None or not selection.disabled:

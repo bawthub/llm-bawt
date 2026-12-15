@@ -344,6 +344,7 @@ class ClaudeStreamMixin:
             ManagedSelection,
             claude_skill_denials,
             claude_skill_options,
+            claude_skill_settings,
         )
 
         selection = ManagedSelection.from_field(skill_selection)
@@ -368,7 +369,7 @@ class ClaudeStreamMixin:
             add_dirs=self._add_dirs if self._add_dirs else [],
             stderr=stderr,
             env=sdk_env,
-            settings=settings_path,
+            settings=claude_skill_settings(selection, settings_path),
             effort=bot_effort,
             # Opt into summarized reasoning text. On Opus 4.7+ the
             # thinking display defaults to "omitted" — the model
