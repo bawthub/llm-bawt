@@ -364,7 +364,13 @@ async def completion_stream(
                 failures = [str(item) for item in payload.get("warnings", [])
                             if str(item).startswith(("request_failed:", "stream_interrupted:"))]
                 if failures:
-                    yield _stream_error("; ".join(failures))
+                    # TASK-3295: a gate refusal keeps its typed status (503
+                    # frozen, 409 held) so the client shows the refusal card,
+                    # not a bare 502.
+                    joined = "; ".join(failures)
+                    status = (503 if "system_frozen" in joined
+                              else 409 if "system_held" in joined else 502)
+                    yield _stream_error(joined, status)
                     return  # A failed turn must never emit a successful stop/DONE.
             for frame in _openai_frames(event, payload, extensions):
                 yield frame

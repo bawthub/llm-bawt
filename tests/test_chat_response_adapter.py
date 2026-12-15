@@ -176,6 +176,20 @@ def test_stream_failure_never_emits_success_trailer(monkeypatch, warning):
     service.chat_completion.assert_not_awaited()
 
 
+@pytest.mark.parametrize(("warning", "status"), [
+    ("request_failed: system_frozen: maintenance", 503),
+    ("request_failed: system_held: restart", 409),
+])
+def test_gate_refusal_keeps_its_typed_status(monkeypatch, warning, status):
+    # TASK-3295: a freeze refusal was a bare 502, so no refusal card showed.
+    events = ["data: " + json.dumps({"object": "service.warning", "warnings": [warning]}) + "\n\n"]
+    client, _service, path = _client(monkeypatch, stream_events=events)
+    with client:
+        response = client.post(path, json={**BODY, "stream": True})
+    assert response.status_code == status
+    assert response.json()["detail"] == warning
+
+
 @pytest.mark.parametrize("warning", ["request_failed: denied", "stream_interrupted: dropped"])
 def test_stream_failure_after_output_stays_in_band(monkeypatch, warning):
     events = ['data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n',

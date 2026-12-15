@@ -433,6 +433,14 @@ class ApprovalAwareFastMCP(MCPServer):
 
     @staticmethod
     def _approval_required_reply(name: str, outcome: dict[str, Any]) -> dict[str, Any]:
+        from ..service.approver_eligibility import USER_ONLY_OPERATIONS
+
+        operation = ((outcome.get("card") or {}).get("arguments") or {}).get("operation")
+        # TASK-3295: say who can decide it, so a requester doesn't wait on a bot
+        # approver who is never sent a user-only request.
+        who = (" Only the user can approve this operation; no bot approver is asked. "
+               "Withdraw it (ops_approval_withdraw) if you stop needing it."
+               if operation in USER_ONLY_OPERATIONS else "")
         return {
             "status": "approval_required",
             "approval_request_id": outcome["approval_request_id"],
@@ -441,7 +449,7 @@ class ApprovalAwareFastMCP(MCPServer):
             "continuation_capable": outcome["continuation_capable"],
             "message": (
                 "Approval is required. The call was not executed. Do not retry or "
-                "re-issue this tool; wait for the persisted approval result."
+                "re-issue this tool; wait for the persisted approval result." + who
             ),
         }
 
