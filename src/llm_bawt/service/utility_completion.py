@@ -25,6 +25,9 @@ class EmptyCompletion(ValueError):
     """The model answered with no text, e.g. its reasoning spent the output cap."""
 
 
+# TASK-3291: a bounded caller that opted out of the backup, while the primary is down.
+PRIMARY_DOWN_DETAIL = "maintenance_primary_down"
+
 def validate_model_budget(request: RawCompletionRequest, config, model_ref: str) -> None:
     """Catalog-driven preflight with conservative provider-framing headroom.
 
@@ -67,7 +70,7 @@ def _outcome(error: BaseException | None) -> str:
 
 def complete_utility(
     request: RawCompletionRequest, *, timeout_seconds: float | None = None,
-    caller: str | None = None, bot_id: str | None = None,
+    caller: str | None = None, bot_id: str | None = None, use_backup: bool = True,
 ) -> RawCompletionResponse:
     """Run one utility completion and record its token usage (TASK-1538).
 
@@ -82,7 +85,7 @@ def complete_utility(
     model: str | None = None
     with utility_usage.capture() as box:
         try:
-            response = _complete_utility(request, timeout_seconds, box, caller)
+            response = _complete_utility(request, timeout_seconds, box, caller, use_backup)
             model = response.model
             return response
         except BaseException as error:
@@ -109,7 +112,7 @@ def complete_utility(
 
 def _complete_utility(
     request: RawCompletionRequest, timeout_seconds: float | None, box: dict,
-    caller: str | None = None,
+    caller: str | None = None, use_backup: bool = True,
 ) -> RawCompletionResponse:
     """Complete explicit input without a bot, transcript, tools or agent fallback.
 
@@ -137,6 +140,7 @@ def _complete_utility(
         raise HTTPException(status_code=503, detail="No maintenance model configured")
     client, model_alias = service._get_background_client(
         model_override=requested_model, job=job, allow_fallback=not request.model,
+        use_backup=use_backup,
     )
     if client is None or model_alias is None:
         raise HTTPException(status_code=422, detail="Configured model has no direct API client")
@@ -208,6 +212,9 @@ def _complete_utility(
         )
     except Exception as error:
         if timeout_seconds is not None:
+            from .maintenance_fallback import PrimaryDown
+            if isinstance(error, PrimaryDown):
+                raise HTTPException(status_code=503, detail=PRIMARY_DOWN_DETAIL) from None
             log.warning("Bounded utility completion failed (%s)", type(error).__name__)
             if isinstance(error, EmptyCompletion):
                 from ..recall.contracts import EMPTY_COMPLETION_DETAIL

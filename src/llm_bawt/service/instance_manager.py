@@ -523,7 +523,7 @@ class InstanceManagerMixin:
 
     def _get_background_client(
         self, model_override: str | None = None, *, job: str = "background",
-        allow_fallback: bool = False, heuristic_fallback: bool = False,
+        allow_fallback: bool = False, heuristic_fallback: bool = False, use_backup: bool = True,
     ) -> tuple[Any | None, str | None]:
         """Background client wrapped so every call's outcome is recorded for ``job``.
 
@@ -533,6 +533,8 @@ class InstanceManagerMixin:
         ``allow_fallback`` is set only by callers whose model came from settings
         (not one a caller named): then a provider spending limit replays the
         call on ``maintenance_model_fallback``. See ``maintenance_fallback``.
+        ``use_backup=False`` keeps that switch state but fails the call with
+        ``PrimaryDown`` instead of using the backup (TASK-3291).
         """
         from .maintenance_health import (
             UNAVAILABLE, MonitoredClient, maintenance_health, record_unconfigured,
@@ -555,10 +557,11 @@ class InstanceManagerMixin:
                                     reasoning_effort=self._maintenance_reasoning_effort)
         if not allow_fallback or not provider:
             return monitored, model_alias
-        return self._with_maintenance_fallback(monitored, job, model_alias, provider), model_alias
+        return self._with_maintenance_fallback(monitored, job, model_alias, provider,
+                                               use_backup=use_backup), model_alias
 
     def _with_maintenance_fallback(self, primary: Any, job: str, model_alias: str,
-                                   provider: str) -> Any:
+                                   provider: str, *, use_backup: bool = True) -> Any:
         """Wrap ``primary`` so a spending limit reaches the configured backup (slice B)."""
         from ..runtime_settings import resolve_job_model
         from .maintenance_fallback import (
@@ -601,7 +604,7 @@ class InstanceManagerMixin:
         return FallbackClient(primary, job=job, model=model_alias, provider=provider,
                               open_backup=open_backup, store=default_store(self.config),
                               cooldown_seconds=cooldown, state_health=default_state_health(),
-                              on_incompatible=incompatible)
+                              on_incompatible=incompatible, use_backup=use_backup)
 
     def _background_credential_labels(
         self, model_alias: str | None, model_def: dict | None = None,

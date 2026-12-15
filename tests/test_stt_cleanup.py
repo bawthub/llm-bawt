@@ -71,3 +71,38 @@ def test_a_negated_transcript_keeps_its_words() -> None:
     assert accept_cleanup("dont turn off the lights", "Don't turn off the lights.") == (
         "Don't turn off the lights."
     )
+
+
+
+# ── TASK-3291: no doomed backup call while the primary is down ────────────
+
+
+def test_primary_down_sends_raw_text_at_once(monkeypatch) -> None:
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from llm_bawt.service.routes import transcript_cleanup as route
+    from llm_bawt.service.utility_completion import PRIMARY_DOWN_DETAIL
+
+    seen = {}
+    settings = {"stt_cleanup_enabled": True, "stt_cleanup_model": None, "stt_cleanup_use_backup": None}
+
+    def fake_complete(request, **kwargs):
+        seen.update(kwargs)
+        raise HTTPException(status_code=503, detail=PRIMARY_DOWN_DETAIL)
+
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(route, "resolve_global_runtime_setting",
+                        lambda _c, key, default=None: settings[key] if settings[key] is not None else default)
+    monkeypatch.setattr(route, "complete_utility", fake_complete)
+    start = time.perf_counter()
+    out = asyncio.run(route.transcript_cleanup(route.TranscriptCleanupRequest(text="i think its fine")))
+    assert time.perf_counter() - start < 1.0
+    assert out["text"] == "i think its fine" and out["reason"] == "primary_down" and not out["cleaned"]
+    assert seen["use_backup"] is False
+    settings["stt_cleanup_use_backup"] = True
+    asyncio.run(route.transcript_cleanup(route.TranscriptCleanupRequest(text="i think its fine")))
+    assert seen["use_backup"] is True
