@@ -162,6 +162,9 @@ class GateBlock:
     owner_id: str
     reason: str | None
     expires_at: datetime
+    # TASK-3295: the bots a bot-scoped gate names; empty for a fleet or
+    # backend-wide gate, so wording can say "<bot> is held", not "system frozen".
+    held_bots: frozenset[str] = frozenset()
 
     @property
     def refusal(self) -> str:
@@ -439,9 +442,12 @@ def _jsonb(raw: Any) -> Any:
 
 
 def _block(row: Mapping[str, Any]) -> GateBlock:
+    raw_scope = row.get("scope")
+    held = GateScope.from_json(raw_scope).bots if raw_scope is not None else frozenset()
     return GateBlock(
         id=int(row["id"]), mode=row["mode"], owner_kind=row["owner_kind"],
         owner_id=row["owner_id"], reason=row["reason"], expires_at=row["expires_at"],
+        held_bots=held,
     )
 
 

@@ -53,7 +53,12 @@ def refusal_detail(refused: SystemGateRefused, *, owner: str | None = None) -> d
     """The HTTP ``detail`` for a gate refusal: typed fields plus the legacy string."""
     block = refused.block
     who = owner or block.owner_id or "unknown"
-    if refused.code == "system_frozen":
+    if refused.code == "system_frozen" and block.held_bots:
+        # A gate on named bots only: the rest of the system is running.
+        advice = (f"{', '.join(sorted(block.held_bots))} is held by {who} until {_clock(block)}; "
+                  "the rest of the system is running. Your message was not sent and nothing "
+                  f"was queued; send it again after {_clock(block)} or once the hold is lifted.")
+    elif refused.code == "system_frozen":
         advice = (f"System frozen by {who} until {_clock(block)}. Your message was not sent "
                   f"and nothing was queued; send it again after {_clock(block)} or once the "
                   "freeze is thawed.")

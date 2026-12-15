@@ -39,6 +39,14 @@ def test_freeze_detail_is_typed_and_keeps_the_legacy_string():
     assert "not sent" in detail["message"] and "send it again after 12:00 UTC" in detail["message"]
 
 
+def test_bot_scoped_freeze_names_the_bot_not_the_system():
+    block = GateBlock(id=416, mode="deny", owner_kind="operator", owner_id="sample-user",
+                      reason="probe", expires_at=UNTIL, held_bots=frozenset({"probe"}))
+    message = refusal_detail(SystemGateRefused(block))["message"]
+    assert message.startswith("probe is held by sample-user until 12:00 UTC")
+    assert "System frozen" not in message and "rest of the system is running" in message
+
+
 def test_hold_detail_says_try_again_shortly():
     detail = refusal_detail(SystemGateRefused(_block(mode="hold", owner_kind="job", owner_id="q1")))
     assert detail["error"] == "system_held" and "try again shortly" in detail["message"]
