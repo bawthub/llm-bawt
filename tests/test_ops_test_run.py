@@ -424,6 +424,34 @@ def test_cleanup_sweeps_a_labelled_container_that_was_never_recorded():
     assert api.live == set()
 
 
+def test_cleanup_and_liveness_never_touch_the_isolated_worker_itself():
+    # The worker image's capability label has RUN_LABEL's key with value "1",
+    # and the isolated worker carries this job's JOB_LABEL (TASK-3286).
+    worker = {"Id": "worker", "State": "running",
+              "Labels": {test_run.JOB_LABEL: "job-1", test_run.RUN_LABEL: "1"}}
+
+    class Api:
+        def __init__(self):
+            self.rows = {"worker": worker, "pg": {"Id": "pg", "State": "running",
+                                                  "Labels": test_run._labels("job-1", "pg-focused")}}
+            self.deleted = []
+
+        def request(self, method, path, body=None):
+            if method == "GET" and path.startswith("/containers/json"):
+                return list(self.rows.values())
+            if method == "DELETE" and path.startswith("/containers/"):
+                cid = path.split("/")[2].split("?")[0]
+                self.deleted.append(cid)
+                self.rows.pop(cid, None)
+            return None
+
+    api = Api()
+    assert test_run.job_alive(api, "job-1") is True
+    assert test_run._cleanup(api, "job-1", [], [], None) == []
+    assert api.deleted == ["pg"]
+    assert test_run.job_alive(api, "job-1") is False
+
+
 def _ledger(tmp_path, now=None):
     clock = now or (lambda: 1000.0)
     return test_run.AdmissionLedger(tmp_path / "ledger", clock=clock)
