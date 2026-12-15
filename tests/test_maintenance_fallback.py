@@ -66,14 +66,14 @@ class Rig:
                                              health=self.health),
                       model=BACKUP, provider=BACKUP_PROVIDER)
 
-    def client(self) -> FallbackClient:
+    def client(self, use_backup: bool = True) -> FallbackClient:
         primary = MonitoredClient(self.primary_inner, job="job", model=PRIMARY,
                                   provider=PRIMARY_PROVIDER, credential=None, health=self.health)
         return FallbackClient(primary, job="job", model=PRIMARY, provider=PRIMARY_PROVIDER,
                               open_backup=self.open_backup, store=self.store,
                               cooldown_seconds=lambda: self.cooldown, state_health=self.state,
                               on_incompatible=lambda a, w: self.incompatible.append((a, w)),
-                              clock=self.clock)
+                              clock=self.clock, use_backup=use_backup)
 
 
 def test_spending_limit_serves_backup_and_marks_provider():
@@ -651,3 +651,33 @@ def test_health_row_drops_once_cooldown_has_passed():
     rig.clock.now += rig.cooldown + 1
     assert rig.store.get(PRIMARY_PROVIDER) is not None
     assert fallback_checks(rig.store, now=rig.clock.now) == []
+
+
+# ── TASK-3291: a caller whose budget no backup can meet skips it ──────────
+
+
+def test_opted_out_caller_fails_at_once_while_primary_is_down():
+    rig = Rig()
+    rig.primary_inner.query_bounded.side_effect = _spend()
+    rig.backup_inner.query_bounded.return_value = "b"
+    rig.client().query_bounded(messages=[], timeout_seconds=3)  # marks the provider
+    rig.primary_inner.query_bounded.reset_mock()
+    with pytest.raises(mf.PrimaryDown):
+        rig.client(use_backup=False).query_bounded(messages=[], timeout_seconds=3)
+    rig.primary_inner.query_bounded.assert_not_called()
+    assert rig.backup_inner.query_bounded.call_count == 1  # only the first caller's
+
+
+def test_opted_out_caller_still_marks_the_switch_for_everyone():
+    rig = Rig()
+    rig.primary_inner.query.side_effect = _spend()
+    with pytest.raises(mf.PrimaryDown):
+        rig.client(use_backup=False).query(messages=[])
+    rig.backup_inner.query.assert_not_called()
+    assert rig.store.get(PRIMARY_PROVIDER) is not None
+
+
+def test_opted_out_caller_uses_a_healthy_primary():
+    rig = Rig()
+    rig.primary_inner.query.return_value = "p"
+    assert rig.client(use_backup=False).query(messages=[]) == "p"

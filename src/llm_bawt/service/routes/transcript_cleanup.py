@@ -14,7 +14,7 @@ import logging
 import time
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...bots import BotManager
@@ -31,7 +31,7 @@ from ...stt_cleanup import (
 )
 from ..dependencies import get_service
 from ..schemas import RawCompletionRequest
-from ..utility_completion import complete_utility
+from ..utility_completion import PRIMARY_DOWN_DETAIL, complete_utility
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ class TranscriptCleanupRequest(BaseModel):
     usage_bot_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
 
-def _clean(request: TranscriptCleanupRequest, model: str | None) -> str:
+def _clean(request: TranscriptCleanupRequest, model: str | None, use_backup: bool) -> str:
     prompt = cleanup_input(request.text, [m.model_dump() for m in request.recent])
     response = complete_utility(
         RawCompletionRequest(
@@ -67,6 +67,7 @@ def _clean(request: TranscriptCleanupRequest, model: str | None) -> str:
         timeout_seconds=TIMEOUT_SECONDS,
         caller="stt-cleanup",
         bot_id=request.usage_bot_id,
+        use_backup=use_backup,
     )
     return response.content
 
@@ -105,10 +106,19 @@ async def transcript_cleanup(request: TranscriptCleanupRequest) -> dict:
     if is_filler(request.text):
         return answer(request.text, "filler", drop=True)
     model = resolve_global_runtime_setting(config, "stt_cleanup_model") or None
+    # TASK-3291: the background backup is usually too slow for this budget, so
+    # by default a down primary sends the raw text at once instead of a
+    # doomed backup call (it would cost every dictation the full timeout).
+    use_backup = bool(resolve_global_runtime_setting(config, "stt_cleanup_use_backup", False))
     try:
-        cleaned = await asyncio.wait_for(_worker.run(_clean, request, model), TIMEOUT_SECONDS)
+        cleaned = await asyncio.wait_for(_worker.run(_clean, request, model, use_backup), TIMEOUT_SECONDS)
     except TimeoutError:
         return answer(request.text, "timeout")
+    except HTTPException as error:
+        if error.detail == PRIMARY_DOWN_DETAIL:
+            return answer(request.text, "primary_down")
+        logger.warning("stt cleanup failed: HTTP %s", error.status_code)
+        return answer(request.text, "unavailable")
     except Exception as error:  # noqa: BLE001 - the raw text always goes through
         logger.warning("stt cleanup failed: %s", type(error).__name__)
         return answer(request.text, "unavailable")

@@ -816,6 +816,20 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "Fast model that cleans up spoken messages. Empty uses the background job model."
         ),
     ),
+    # TASK-3291: global only; read by /v1/llm/transcript-cleanup.
+    "stt_cleanup_use_backup": SettingDefinition(
+        key="stt_cleanup_use_backup",
+        type="bool",
+        default=False,
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
+        label="Clean up speech on the backup model",
+        help=(
+            "While the background model is down, clean up speech with its backup. Off sends "
+            "your words as heard right away, since most backups are too slow for cleanup."
+        ),
+    ),
     # TASK-3252: global only; read by /v1/llm/speech-vocabulary.
     "stt_final_pass_enabled": SettingDefinition(
         key="stt_final_pass_enabled",

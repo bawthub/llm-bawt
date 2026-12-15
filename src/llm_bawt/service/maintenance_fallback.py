@@ -562,6 +562,11 @@ class Backup:
     provider: str
 
 
+class PrimaryDown(RuntimeError):
+    """The primary is unusable and this caller opted out of the backup
+    (TASK-3291): fail now instead of waiting on a backup too slow for it."""
+
+
 class FallbackClient:
     """Wraps the primary ``MonitoredClient``; only a spending limit or an unreachable primary reaches the backup.
 
@@ -573,7 +578,7 @@ class FallbackClient:
                  open_backup: Callable[[str], Backup | None], store: ExhaustionStore,
                  cooldown_seconds: Callable[[], float], state_health: StateHealth,
                  on_incompatible: Callable[[str | None, str], None] | None = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time, use_backup: bool = True) -> None:
         self._primary = primary
         self._job = job
         self._model = model
@@ -584,6 +589,7 @@ class FallbackClient:
         self._state = state_health
         self._on_incompatible = on_incompatible or (lambda _alias, _why: None)
         self._clock = clock
+        self._use_backup = use_backup
         self.last_served_model: str | None = model
         self.last_served_provider: str | None = provider
         self.last_via_fallback = False
@@ -690,6 +696,9 @@ class FallbackClient:
         return self._via_backup(method, error, args, kwargs)
 
     def _via_backup(self, method: str, primary_error: Any, args: tuple, kwargs: dict) -> Any:
+        if not self._use_backup:
+            # The switch state is still recorded; only this caller skips the backup.
+            raise PrimaryDown(f"{self._provider} is unavailable; backup disabled for {self._job}")
         backup = self._open_backup(self._provider)
         if backup is not None and not callable(getattr(backup.client.wrapped, method, None)):
             self._on_incompatible(backup.model, f"cannot serve {method}")
