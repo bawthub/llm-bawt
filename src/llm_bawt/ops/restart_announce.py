@@ -40,7 +40,10 @@ def redis_announcer(config: Any, store: Any) -> Callable[[], bool]:
             from ..service.state_events import live_jobs_event
             from .live_jobs import live_jobs_snapshot
 
-            event = live_jobs_event(live_jobs_snapshot(store), int(time.time() * 1000))
+            # Stamp before the read (as the watcher and GET do): a later-stamped
+            # older read could otherwise resurrect a row that already finished.
+            as_of = int(time.time() * 1000)
+            event = live_jobs_event(live_jobs_snapshot(store), as_of)
             client = redis.Redis.from_url(url, socket_timeout=PUBLISH_TIMEOUT_SECONDS,
                                           socket_connect_timeout=PUBLISH_TIMEOUT_SECONDS)
             try:
