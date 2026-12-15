@@ -108,7 +108,11 @@ def auto_new_source_allowed(service: Any, request: Any) -> bool:
         return False
     if record is None:
         return False
-    producer = (getattr(record, "metadata", None) or {}).get("_request_identity_producer")
+    metadata = getattr(record, "metadata", None) or {}
+    if metadata.get("_session_policy_explicit"):
+        # The sender chose this session's policy itself, "continue" included.
+        return False
+    producer = metadata.get("_request_identity_producer")
     return bool(producer) and producer not in NO_AUTO_NEW_PRODUCERS
 
 

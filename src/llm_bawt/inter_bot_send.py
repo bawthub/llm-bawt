@@ -552,6 +552,10 @@ class DeliverySender:
                     body.retain_history,
                 )
             )
+            # TASK-3303: an explicit "continue" keeps the session even when an
+            # automatic fresh session would be due. Server-owned: always
+            # overwritten, so caller metadata cannot claim or hide it.
+            metadata["_session_policy_explicit"] = policy_was_explicit
             # A pinned thread is not the active one, so active-thread health must
             # not reset anything on its behalf; and an automatic reset would drop
             # a caller's pinned trigger UUID. A steer_only send never starts a

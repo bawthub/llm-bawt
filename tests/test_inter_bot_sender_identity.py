@@ -462,3 +462,26 @@ def test_send_to_yourself_is_refused_without_side_effect(monkeypatch, recipient)
     assert result["dispatched"] is False
     assert "can't message yourself" in result["error"]
     assert calls == []
+
+
+@pytest.mark.parametrize(("fields", "explicit"), [
+    ({"session_policy": "continue"}, True),
+    # A pinned trigger UUID skips the admission health check, not the stamp.
+    ({"user_message_id": "00000000-0000-4000-8000-000000003303", "prefer_steer": False}, False),
+    ({"user_message_id": "00000000-0000-4000-8000-000000003304", "prefer_steer": False,
+      "metadata": {"_session_policy_explicit": True}}, False),
+])
+def test_explicit_continue_survives_admission_and_keeps_the_session(
+        delivery_route, fields, explicit) -> None:
+    """TASK-3303: only a sender's own policy stops an automatic fresh session."""
+    from llm_bawt.service.session_lifecycle.auto_new import auto_new_source_allowed
+
+    body = route.DeliveryCreate(target_bot_id="snark", message="hello", sender_bot_id="al", **fields)
+    asyncio.run(route.create_delivery(body))
+    metadata = delivery_route.enqueue.call_args.kwargs["metadata"]
+    assert metadata["_session_policy_explicit"] is explicit
+    record = SimpleNamespace(metadata={**metadata, "_request_identity_producer": "bot"})
+    service = SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(
+        store=SimpleNamespace(get=lambda _id: record)))
+    request = SimpleNamespace(inter_bot_delivery_id="fixture-delivery", inter_bot_session_policy=None)
+    assert auto_new_source_allowed(service, request) is (not explicit)
