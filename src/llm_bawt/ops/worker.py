@@ -15,6 +15,7 @@ from pathlib import Path
 import signal
 import socket
 import sys
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
@@ -304,13 +305,14 @@ def action_handler(action):
 
 
 def execute_action(api, snapshot, job_id, *, lock_root, receipt, before_submit=None,
-                   expected_target=None, prelocked=False):
+                   expected_target=None, prelocked=False, checkpoint=None):
     """The single source of execution semantics for singles and sequence steps."""
     action = snapshot["spec"]["action"]
     if action == wake_on_lan.ACTION:
         return wake_on_lan.run_worker(api, snapshot, job_id, receipt)
     if action == test_run.ACTION:
-        return test_run.run_worker(api, snapshot, job_id, receipt, lock_root=lock_root)
+        return test_run.run_worker(api, snapshot, job_id, receipt, lock_root=lock_root,
+                                   checkpoint=checkpoint)
     if action == compose_secrets.ACTION:
         return compose_secrets.run_worker(api, snapshot, job_id, receipt)
     if action == host_key.ACTION:
@@ -461,8 +463,15 @@ def run(request_path: Path, expected_hash: str, *, api_factory=DockerAPI, sleep=
                         raise RuntimeError("protected interval expired during runtime check; no action submitted")
                     atomic_json(status_path, receipt)
 
+                write_lock = threading.Lock()
+
+                def progress_checkpoint():  # TASK-3262: mid-run progress (admission waits)
+                    with write_lock:
+                        atomic_json(status_path, receipt)
+
                 output = execute_action(api, snapshot, job_id, lock_root=lock_root,
-                                        receipt=receipt, before_submit=before_runtime_submit)
+                                        receipt=receipt, before_submit=before_runtime_submit,
+                                        checkpoint=progress_checkpoint)
                 receipt.update(state="succeeded", exit_code=0, output_tail=output)
         except TimeoutError as exc:
             receipt.update(state="timed_out", exit_code=None, error=str(exc),

@@ -1198,7 +1198,9 @@ class DockerExecutor(Executor):
                 return lost("worker exited without terminal receipt; side effects unknown",
                             self._diagnostics(snapshot, directory, output_tail_bytes))
             if receipt and receipt.get("state") == "running":
+                progress = receipt.get("progress")
                 return ReconcileResult("running", started_at=receipt.get("started_at"),
+                                       progress=progress if isinstance(progress, dict) else None,
                                        sequence=sequence.read_ledger(
                                            receipt.get("sequence"), snapshot if is_sequence else None))
             return ReconcileResult("accepted")

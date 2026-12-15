@@ -527,6 +527,19 @@ def host_memory_available_mb(path: str = "/proc/meminfo") -> int:
     raise RuntimeError("host MemAvailable is unavailable")
 
 
+def host_shmem_mb(path: str = "/proc/meminfo") -> int | None:
+    """RAM held by tmpfs and shared memory (``Shmem``): on a host whose /tmp
+    is tmpfs, forgotten scratch files show up here (TASK-3262)."""
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith("Shmem:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
 class AdmissionRefused(RuntimeError):
     """The container can never fit this host's test budget."""
 
@@ -540,6 +553,33 @@ WAITING_STALE_SECONDS = 120.0
 GRANT_GRACE_SECONDS = 120.0
 #: Where the ledger lives when the worker passes no lock directory (tests).
 DEFAULT_LEDGER_DIR = "/tmp/llm-bawt-test-run-admission"
+
+
+#: How long a unit short of memory may be passed by smaller units that fit.
+BACKFILL_SECONDS = 600.0
+
+
+def _may_backfill(ahead: list, free_mb: int, now: float) -> bool:
+    """Whether a unit that fits may pass every earlier waiter: each of them
+    is short of memory right now and none has queued BACKFILL_SECONDS yet."""
+    return all(free_mb < e["mb"] + MEMORY_HEADROOM_MB
+               and now - e.get("queued_at", e["seen"]) < BACKFILL_SECONDS for e in ahead)
+
+
+def describe_wait(info: dict) -> str:
+    """One line saying why a test-run unit is not running yet."""
+    minutes = int(info.get("waited_s") or 0) // 60
+    since = f" for {minutes} min" if minutes else ""
+    if info.get("reason") == "queue":
+        return (f"queued{since}: behind ticket {info.get('behind_ticket')} (job {info.get('behind_job')},"
+                f" needs {info.get('behind_need_mb')} MB + {info.get('headroom_mb')} MB headroom);"
+                f" host has {info.get('available_mb')} MB available, {info.get('held_mb')} MB held")
+    if info.get("reason") == "cpu":
+        return (f"waiting for CPU{since}: needs {info.get('cpus')} of {info.get('cpu_budget')},"
+                f" {info.get('held_cpus')} held")
+    return (f"waiting for memory{since}: needs {info.get('need_mb')} MB + {info.get('headroom_mb')} MB"
+            f" headroom, host has {info.get('available_mb')} MB available with"
+            f" {info.get('held_mb')} MB held by running tests")
 
 
 class AdmissionLedger:
@@ -598,16 +638,29 @@ class AdmissionLedger:
                 del state["units"][unit]
 
     def reserve(self, unit: str, job_id: str, *, memory_mb: int, cpus: int, host_cpus: int,
-                alive=lambda _job: True, available=None, sleep=time.sleep, poll: float = 5.0) -> float:
+                alive=lambda _job: True, available=None, sleep=time.sleep, poll: float = 5.0,
+                on_wait=None) -> float:
         """Block until the whole unit fits, then hold it. A unit larger than
         the host's test CPU budget can never fit and is refused at once.
-        Returns seconds waited; the job deadline bounds the wait."""
+        Returns seconds waited; the job deadline bounds the wait.
+
+        ``on_wait(info)`` is called after every refused attempt with why the
+        unit waits (``reason`` memory, cpu or queue) and the numbers behind it,
+        so the job can say so instead of looking like it runs (TASK-3262).
+
+        Ordering (TASK-3262): tickets are served in arrival order, except that
+        a unit may pass earlier waiters that are all short of *memory* when it
+        fits itself, so one large waiter on a tight host does not hold every
+        small job behind it. That backfill stops once any earlier waiter has
+        queued for :data:`BACKFILL_SECONDS`; from then on order is strict, so
+        the large waiter gets the memory as it frees and is never starved."""
         available = available or host_memory_available_mb
         budget = cpu_budget(host_cpus)
         if cpus > budget:
             raise AdmissionRefused(f"test_run unit {unit} needs {cpus} CPUs (suite plus its database); "
                                    f"this host's test budget is {budget}")
         waited = 0.0
+        info: dict = {}
 
         def attempt(state):
             now = self.clock()
@@ -617,24 +670,49 @@ class AdmissionLedger:
             if mine is None:
                 state["seq"] += 1
                 mine = units[unit] = {"job": job_id, "mb": memory_mb, "cpus": cpus,
-                                      "ticket": state["seq"], "granted": False, "seen": now}
+                                      "ticket": state["seq"], "granted": False, "seen": now,
+                                      "queued_at": now}
             mine["seen"] = now
             if mine["granted"]:
                 return True
-            if any(not e["granted"] and e["ticket"] < mine["ticket"] for e in units.values()):
-                return False  # strictly first come, first served
             held = [e for e in units.values() if e["granted"]]
+            held_mb = sum(e["mb"] for e in held)
+            free = available()
+            info.clear()
+            info.update(unit=unit, ticket=mine["ticket"], need_mb=memory_mb,
+                        headroom_mb=MEMORY_HEADROOM_MB, available_mb=free, held_mb=held_mb,
+                        cpus=cpus, held_cpus=sum(e["cpus"] for e in held), cpu_budget=budget,
+                        queued_at=mine.get("queued_at", now),
+                        holders=sorted(({"job": e["job"], "mb": e["mb"]} for e in held),
+                                       key=lambda h: -h["mb"])[:5])
+            ahead = sorted((e for e in units.values()
+                            if not e["granted"] and e["ticket"] < mine["ticket"]),
+                           key=lambda e: e["ticket"])
             fits_cpu = sum(e["cpus"] for e in held) + cpus <= budget
             # Every granted unit is charged its full hard limit, started or
             # not: a pre-start grant is not yet in MemAvailable at all.
             # (Conservative once running, since its use is then counted twice.)
-            fits_memory = (available() - sum(e["mb"] for e in held)) >= memory_mb + MEMORY_HEADROOM_MB
+            fits_memory = free - held_mb >= memory_mb + MEMORY_HEADROOM_MB
+            if ahead:
+                head = ahead[0]
+                info.update(behind_job=head["job"], behind_ticket=head["ticket"],
+                            behind_need_mb=head["mb"])
+                if not (fits_cpu and fits_memory and _may_backfill(ahead, free - held_mb, now)):
+                    info["reason"] = "queue"
+                    return False
             if fits_cpu and fits_memory:
                 mine.update(granted=True, granted_at=now)
                 return True
+            info["reason"] = "memory" if not fits_memory else "cpu"
             return False
 
         while not self._locked(attempt):
+            if on_wait is not None:
+                try:
+                    on_wait({**info, "shmem_mb": host_shmem_mb(),
+                             "waited_s": round(self.clock() - info.get("queued_at", self.clock()))})
+                except Exception:  # reporting a wait never breaks admission
+                    pass
             sleep(poll)
             waited += poll
         return waited
@@ -887,7 +965,7 @@ def _release_unit(api, ledger, unit: str, cids: list) -> None:
 
 
 def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger, deps_vol=None,
-             tests=None) -> dict:
+             tests=None, report=None) -> dict:
     started = time.monotonic()
     url = None
     memory, cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
@@ -896,8 +974,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
     # The suite and its database are one unit: reserved together, before
     # either container exists, and freed together after both are removed.
     unit = f"{job_id}:{job['name']}"
-    queued = ledger.reserve(unit, job_id, memory_mb=memory, cpus=cpus, host_cpus=host_cpus,
-                            alive=lambda other: job_alive(api, other), sleep=api.fenced_sleep)
+    queued = _reserve(ledger, unit, job_id, report, memory_mb=memory, cpus=cpus, host_cpus=host_cpus,
+                      alive=lambda other: job_alive(api, other), sleep=api.fenced_sleep)
     mine: list = []
     try:
         binding = socket_volume = scratch_volume = None
@@ -939,7 +1017,18 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             "seconds": round(time.monotonic() - started, 1), "output_tail": output}
 
 
-def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, raw_api, sleep=time.sleep) -> str:
+def _reserve(ledger, unit, job_id, report, **kwargs) -> float:
+    """Reserve ``unit``, telling ``report`` (if any) while it waits and once it is admitted."""
+    if report is None:
+        return ledger.reserve(unit, job_id, **kwargs)
+    try:
+        return ledger.reserve(unit, job_id, on_wait=lambda info: report(unit, info), **kwargs)
+    finally:
+        report(unit, None)
+
+
+def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, raw_api, sleep=time.sleep,
+                 report=None) -> str:
     """Build the shared deps volume unless it is ready; prune this repo's other
     deps volumes. Every run holds its own volume with a never-started container
     (:func:`deps_hold_body`) until its cleanup, so a volume another run still
@@ -949,8 +1038,8 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
     # Docker create the volume empty; the build below then fills it.
     _create(api, f"llm-bawt-ops-deps-hold-{names(job_id)['tag']}", deps_hold_body(spec, volume, job_id), created)
     unit = f"{job_id}:deps"
-    ledger.reserve(unit, job_id, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
-                   alive=lambda other: job_alive(raw_api, other), sleep=sleep)
+    _reserve(ledger, unit, job_id, report, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
+             alive=lambda other: job_alive(raw_api, other), sleep=sleep)
     mine: list = []
     try:
         mine.append(_create(api, f"llm-bawt-ops-deps-{names(job_id)['tag']}", deps_body(spec, commit, volume, job_id),
@@ -990,7 +1079,7 @@ def failure_output(jobs: list) -> str:
 
 
 def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
-               lock_root=None) -> str:
+               lock_root=None, checkpoint=None) -> str:
     """Export the commit once, then run the suite's jobs in parallel, each
     admitted by free memory/CPU. PASSED needs every job to have run to its
     completion marker, and verified cleanup. On a deadline or any interrupt
@@ -1021,6 +1110,27 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             note = request.get("reason") if isinstance(request, dict) else None
             result.update(verdict="CANCELLED", cancelled_by=by)
             raise Cancelled(f"test_run cancelled by {by or 'its submitter'}" + (f": {note}" if note else ""))
+
+    waits: dict = {}
+    report_lock = threading.Lock()
+
+    def report(unit, info):
+        """Keep ``receipt["progress"]`` saying which units wait and why
+        (TASK-3262); ``checkpoint`` writes the receipt so status shows it."""
+        with report_lock:
+            if info is None:
+                if waits.pop(unit, None) is None:
+                    return
+            else:
+                waits[unit] = {**info, "message": describe_wait(info)}
+            receipt["progress"] = ({"state": "waiting", "updated_at": time.time(),
+                                    "message": "; ".join(w["message"] for w in waits.values()),
+                                    "waits": list(waits.values())} if waits else None)
+            if checkpoint is not None:
+                try:
+                    checkpoint()
+                except Exception:
+                    pass
 
     def admission_wait(seconds):  # main-thread admission waits end on a cancel
         check_cancel()
@@ -1058,8 +1168,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             result.update(verdict="ERROR", error="toolchain_unavailable", detail=str(exc))
             raise
         unit = f"{job_id}:export"
-        ledger.reserve(unit, job_id, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS, host_cpus=host_cpus,
-                       alive=lambda other: job_alive(raw_api, other), sleep=admission_wait)
+        _reserve(ledger, unit, job_id, report, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS,
+                 host_cpus=host_cpus, alive=lambda other: job_alive(raw_api, other), sleep=admission_wait)
         mine: list = []
         try:
             mine.append(_create(api, f"{n['volume']}-export",
@@ -1079,7 +1189,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             deps_vol = deps_volume(spec, image_id, locks)
             result["deps_volume"] = deps_vol
             result["deps"] = _ensure_deps(api, spec, commit, deps_vol, job_id, created, host_cpus, ledger, raw_api,
-                                          sleep=admission_wait)
+                                          sleep=admission_wait, report=report)
         check_cancel()
         api.request("POST", "/networks/create", body={"Name": n["network"], "Driver": "bridge",
                                                       "Labels": _labels(job_id, "network")})
@@ -1090,7 +1200,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
         def one(job):
             try:
                 entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit,
-                                                ledger, deps_vol, args.get("tests"))
+                                                ledger, deps_vol, args.get("tests"), report=report)
             except Exception as exc:  # recorded; the job counts as not passed
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}

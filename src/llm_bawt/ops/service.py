@@ -1161,6 +1161,8 @@ class OpsService:
                             self.store.mark_accepted(job.id)
                         elif rec.state == JOB_RUNNING:
                             self.store.mark_running(job.id, started_at=_timestamp(rec.started_at))
+                            if (json.loads(job.progress_json) if job.progress_json else None) != rec.progress:
+                                self.store.mark_progress(job.id, rec.progress)
                         elif rec.state in JOB_TERMINAL_STATES:
                             self.store.mark_terminal(job.id, state=rec.state, exit_code=rec.exit_code,
                                 output_tail=rec.output_tail, error_text=rec.error,

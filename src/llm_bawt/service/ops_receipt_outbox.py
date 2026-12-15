@@ -71,7 +71,7 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
     """
     from .commit_wake import backstop, subscribe, wait_for_wake
 
-    sender = resumes = decisions = None
+    sender = resumes = decisions = waits = None
     wake = subscribe(service)
     interval = backstop(service, idle_seconds)
     while True:
@@ -87,6 +87,13 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
             decisions = decisions or CatalogDecisionSender(
                 sender.engine, sender.deliveries, on_enqueued=sender.on_enqueued)
             await asyncio.to_thread(decisions.deliver_due)
+            # TASK-3262: one notice when a test run waits long for memory.
+            if waits is None:
+                from ..ops.wait_notice import WaitNoticeSender
+                waits = WaitNoticeSender(sender.engine, sender.deliveries,
+                                         coordinators=resumes._coordinators,
+                                         on_enqueued=sender.on_enqueued)
+            await asyncio.to_thread(waits.deliver_due)
         except asyncio.CancelledError:
             raise
         except Exception:

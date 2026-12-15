@@ -425,6 +425,8 @@ class OpsJob(SQLModel, table=True):
     # TASK-2699: test_run pin (toolchain image ID + reuse), written once by
     # the reconciler before dispatch; the app never resolves images.
     test_run_pin_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    #: A running job's latest worker progress, e.g. why a test run waits (TASK-3262).
+    progress_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     error_text: str | None = Field(
         default=None, sa_column=Column(Text, nullable=True)
     )
@@ -529,6 +531,8 @@ class OpsJob(SQLModel, table=True):
             from .sequence import read_ledger
 
             row["sequence"] = read_ledger(json.loads(self.sequence_json))
+        if self.progress_json:
+            row["progress"] = json.loads(self.progress_json)
         if include_output:
             row["output_tail"] = self.output_tail
             row["status_file_path"] = self.status_file_path

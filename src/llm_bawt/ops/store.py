@@ -267,7 +267,7 @@ class OpsStore:
             ("ops_jobs", (("invocation_snapshot_json", "TEXT"), ("request_payload_json", "TEXT"),
                           ("caller_actor", "VARCHAR(128)"), *_JOB_QUIESCE_COLUMNS,
                           *_JOB_WORKER_SLOT_COLUMNS, ("sequence_json", "TEXT"),
-                          ("test_run_pin_json", "TEXT"))),
+                          ("test_run_pin_json", "TEXT"), ("progress_json", "TEXT"))),
             ("ops_operations", (*_OP_QUIESCE_COLUMNS, ("execution_tag", "VARCHAR(64)"),
                                 ("notify_bell", "BOOLEAN NOT NULL DEFAULT false"),
                                 ("approval_required", "BOOLEAN NOT NULL DEFAULT true"))),
@@ -744,12 +744,17 @@ class OpsStore:
     def mark_sequence(self, job_id, ledger):
         return self._transition(job_id, _OPEN_STATES, {"sequence_json": canonical_json(read_ledger(ledger))})
 
+    def mark_progress(self, job_id, progress):
+        """Record a running job's latest progress (TASK-3262); None clears it."""
+        value = canonical_json(progress) if progress else None
+        return self._transition(job_id, _OPEN_STATES, {"progress_json": value})
+
     def mark_terminal(self, job_id, *, state, exit_code=None, output_tail=None, error_text=None, started_at=None,
                       finished_at=None, sequence=None):
         if state not in JOB_TERMINAL_STATES:
             raise ValueError(f"not a terminal state: {state!r}")
         values = dict(state=state, exit_code=exit_code, output_tail=output_tail,
-                      error_text=error_text, finished_at=finished_at or _utcnow())
+                      error_text=error_text, finished_at=finished_at or _utcnow(), progress_json=None)
         if started_at is not None:
             values["started_at"] = started_at
         if sequence is not None:

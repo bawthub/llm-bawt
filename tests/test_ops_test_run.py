@@ -1090,3 +1090,86 @@ def test_service_cancel_routes_by_state_and_submitter(tmp_path):
                                (_cancel_job(tmp_path, state="failed"), "integrator", "already"),
                                (None, "integrator", "missing")):
         assert _service(_CancelStore(job)).cancel_test_run("job-9", bot_id=bot)[0] == expected
+
+
+def _park(ledger, unit, job, mb, *, free, now=None):
+    """Queue ``unit`` without granting it: the first refused attempt stops the wait."""
+    seen = []
+    with pytest.raises(StopIteration):
+        ledger.reserve(unit, job, memory_mb=mb, cpus=1, host_cpus=16, available=lambda: free,
+                       on_wait=seen.append, sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
+    return seen[-1]
+
+
+def test_a_wait_reports_its_reason_and_numbers(tmp_path):
+    """TASK-3262: a refused unit says it waits for memory, with the numbers."""
+    info = _park(_ledger(tmp_path), "big", "j-big", 9216, free=9600)
+    assert info["reason"] == "memory" and info["need_mb"] == 9216 and info["available_mb"] == 9600
+    assert info["headroom_mb"] == test_run.MEMORY_HEADROOM_MB
+    assert test_run.describe_wait(info).startswith("waiting for memory: needs 9216 MB + 8192 MB headroom")
+
+
+def test_a_small_unit_passes_a_waiter_short_of_memory(tmp_path):
+    """TASK-3262: a 9 GB waiter that can't fit no longer holds a 4 GB unit that does."""
+    ledger = _ledger(tmp_path)
+    free = 4096 + test_run.MEMORY_HEADROOM_MB + 100
+    _park(ledger, "big", "j-big", 9216, free=free)
+    assert ledger.reserve("small", "j-small", memory_mb=4096, cpus=1, host_cpus=16,
+                          available=lambda: free) == 0
+    assert ledger.units()["small"]["granted"] and not ledger.units()["big"]["granted"]
+
+
+def test_backfill_stops_once_the_waiter_has_queued_long_enough(tmp_path):
+    now = [1000.0]
+    ledger = _ledger(tmp_path, now=lambda: now[0])
+    free = 4096 + test_run.MEMORY_HEADROOM_MB + 100
+    _park(ledger, "big", "j-big", 9216, free=free)
+    now[0] += test_run.BACKFILL_SECONDS + 1
+    # Keep the waiter fresh (it still polls), then a small arrival must queue behind it.
+    ledger._locked(lambda s: s["units"]["big"].update(seen=now[0]))
+    info = _park(ledger, "small", "j-small", 4096, free=free)
+    assert info["reason"] == "queue" and info["behind_job"] == "j-big"
+    assert not ledger.units()["small"]["granted"]
+
+
+def test_no_backfill_past_a_waiter_short_of_cpu(tmp_path):
+    """Only memory waits may be passed; a CPU-bound earlier waiter keeps strict order."""
+    ledger = _ledger(tmp_path)
+    ledger.reserve("hold", "j0", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20)
+    with pytest.raises(StopIteration):
+        ledger.reserve("cpu-waiter", "j1", memory_mb=1024, cpus=4, host_cpus=4, available=lambda: 1 << 20,
+                       sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
+    ledger.release("hold")
+    seen = []
+    with pytest.raises(StopIteration):
+        ledger.reserve("small", "j2", memory_mb=1024, cpus=1, host_cpus=4, available=lambda: 1 << 20,
+                       on_wait=seen.append, sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
+    assert seen[-1]["reason"] == "queue"
+
+
+def test_run_worker_publishes_the_wait_then_clears_it(tmp_path):
+    """The worker's receipt carries the wait while it lasts and nothing once admitted."""
+    api, receipt, writes = FakeAPI({}), {}, []
+    ledger_dir = tmp_path / "ledger"
+    # A foreign waiter holding the head would make every unit queue; instead,
+    # starve memory for the first two probes.
+    probes = iter([0, 0])
+    real = test_run.host_memory_available_mb
+    test_run.host_memory_available_mb = lambda: next(probes, 1 << 20)
+    try:
+        test_run.run_worker(api, _snapshot(), "job-w", receipt, host_cpus=16, lock_root=ledger_dir,
+                            checkpoint=lambda: writes.append(json.loads(json.dumps(receipt.get("progress")))))
+    finally:
+        test_run.host_memory_available_mb = real
+    waiting = [w for w in writes if w]
+    assert waiting and waiting[0]["state"] == "waiting" and "waiting for memory" in waiting[0]["message"]
+    assert receipt.get("progress") is None
+
+
+def test_wait_notice_text_names_holders_and_tmpfs():
+    from llm_bawt.ops.wait_notice import notice_text
+
+    text = notice_text({"reason": "memory", "need_mb": 9216, "headroom_mb": 8192, "available_mb": 9600,
+                        "held_mb": 4096, "waited_s": 360, "shmem_mb": 5200,
+                        "holders": [{"job": "gavel-gate", "mb": 4096}]})
+    assert "6 min" in text and "gavel-gate 4096 MB" in text and "5200 MB" in text

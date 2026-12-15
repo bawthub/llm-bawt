@@ -12,6 +12,7 @@ failure is logged and the turn continues without the list.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -80,7 +81,24 @@ def job_label(job: dict) -> str:
     minutes = int(job.get("age_seconds") or 0) // 60
     state = "" if job.get("state") == "running" else f" {job.get('state')}"
     card = f" {job['task']}" if job.get("task") else ""
-    return f"{name}{card}{state} {minutes}m"
+    return f"{name}{card}{state} {minutes}m{_wait_label(job.get('progress'))}"
+
+
+def _wait_label(progress) -> str:
+    """`` (waiting memory 9216+8192MB, host 9600MB, 29m)``: why a running test job isn't running yet."""
+    waits = progress.get("waits") if isinstance(progress, dict) else None
+    if not waits:
+        return ""
+    w = max(waits, key=lambda x: x.get("waited_s") or 0)
+    minutes = int(w.get("waited_s") or 0) // 60
+    if w.get("reason") == "queue":
+        why = f"queued behind {w.get('behind_job')}"
+    elif w.get("reason") == "cpu":
+        why = "waiting CPU"
+    else:
+        why = (f"waiting memory {w.get('need_mb')}+{w.get('headroom_mb')}MB,"
+               f" host {w.get('available_mb')}MB")
+    return f" ({why}, {minutes}m)"
 
 
 def fleet_line(rows: list[dict], activity: dict[str, str],
@@ -219,7 +237,7 @@ def fleet_jobs(engine) -> dict[str, list[dict]]:
     try:
         with engine.connect() as conn:
             rows = conn.execute(text(
-                "SELECT caller_bot_id, caller_turn_id, operation_slug, state, idempotency_key,"
+                "SELECT caller_bot_id, caller_turn_id, operation_slug, state, idempotency_key, progress_json,"
                 " EXTRACT(EPOCH FROM now() - COALESCE(started_at, submitted_at)) AS age"
                 " FROM ops_jobs WHERE NOT (state = ANY(:terminal)) AND caller_bot_id IS NOT NULL"
                 " ORDER BY submitted_at"), {"terminal": list(JOB_TERMINAL_STATES)}).mappings().all()
@@ -234,8 +252,16 @@ def fleet_jobs(engine) -> dict[str, list[dict]]:
         jobs.setdefault(r["caller_bot_id"], []).append({
             "operation": r["operation_slug"], "state": r["state"], "age_seconds": float(r["age"] or 0),
             "task": cards.get(r["caller_turn_id"]) or (key.group(0).upper() if key else None),
+            "progress": _json_or_none(r["progress_json"]),
         })
     return jobs
+
+
+def _json_or_none(raw):
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
 
 
 def now_line(now: datetime | None = None, tz_name: str | None = None) -> str:

@@ -56,3 +56,5 @@ class ReconcileResult:
     started_at: str | None = None
     finished_at: str | None = None
     sequence: dict | None = None
+    #: Mid-run progress a worker published (TASK-3262: test-run admission waits).
+    progress: dict | None = None
