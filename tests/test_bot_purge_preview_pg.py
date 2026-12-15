@@ -65,9 +65,10 @@ def test_profile_absent_and_native_enum_case_are_truthful(preview_db):
     result = preview.preview_bot_purge(preview_db, 'source')
     assert result['profile_version']['state'] == 'absent'
     assert by_key(result)['entity_profiles']['count'] == 2
-    assert by_key(result)['messages']['disposition'] == 'unknown'
-    assert by_key(result)['messages']['count'] is None
-    assert by_key(result)['messages']['observed_storage_count'] == 1
+    # TASK-3278: its own leftover evidence names only 'source', so it owns its storage.
+    assert result['storage_ownership']['status'] == 'observed_unique'
+    assert by_key(result)['messages']['disposition'] == 'deleted'
+    assert by_key(result)['messages']['count'] == 1
 
 
 def test_durable_profileless_alias_evidence_blocks_partition_attribution(preview_db):
