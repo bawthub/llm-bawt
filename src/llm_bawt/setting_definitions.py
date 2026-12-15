@@ -441,6 +441,32 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "What to do when an agent's context is critically full before new work arrives."
         ),
     ),
+    # TASK-3279: a turn that ends close to the compact threshold starts the
+    # next turn on a fresh session (the same path as a typed /new <message>).
+    "agent_auto_new": SettingDefinition(
+        key="agent_auto_new",
+        type="bool",
+        default=True,
+        applies_to=("agent",),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Start fresh before compacting",
+        help=(
+            "When a turn ends close to the model's compact size, the next message starts a new session with the usual recap instead."
+        ),
+    ),
+    "agent_auto_new_percent": SettingDefinition(
+        key="agent_auto_new_percent",
+        type="int",
+        default=80,
+        applies_to=(),  # GLOBAL-ONLY; the per-bot switch is agent_auto_new.
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Start fresh at (% of compact size)",
+        help=(
+            "How close to the model's compact size a turn must end before the next message starts a new session. 0 turns it off."
+        ),
+    ),
     "bot_send_wait_seconds": SettingDefinition(
         key="bot_send_wait_seconds",
         type="int",

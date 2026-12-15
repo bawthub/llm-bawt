@@ -657,7 +657,8 @@ class ChatNonStreamMixin:
                         if (
                             not reset_policy
                             and (_final_binding.get("explicit_thread")
-                                 or not is_new_command(user_prompt))
+                                 or not (is_new_command(user_prompt)
+                                         or prepared_reset.auto_new is not None))
                         ):
                             resumption = self._turn_log_store.accept_session_binding(
                                 turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,

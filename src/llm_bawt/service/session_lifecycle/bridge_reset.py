@@ -478,9 +478,12 @@ class BridgeSessionResetMixin:
 
     def _maybe_rotate_agent_session(
         self, llm_bawt, bot_id: str, user_prompt: str, thread_binding: dict | None = None,
-        *, delivery_id: str | None = None,
+        *, delivery_id: str | None = None, force: bool = False,
     ) -> str | None | bool:
         """TASK-284 step 15: rotate the durable DB thread on an agent ``/new``.
+
+        ``force`` is the automatic fresh session (TASK-3279): the message is
+        not a /new command, but the turn rotates exactly as one would.
 
         Agent ``/new`` reset+seed stays bridge-owned (provider hydration is
         untouched); this coordinates the DURABLE side so the fresh provider
@@ -496,7 +499,7 @@ class BridgeSessionResetMixin:
         try:
             from agent_bridge.maintenance import is_new_command
 
-            if not is_new_command(user_prompt):
+            if not force and not is_new_command(user_prompt):
                 return False
             # A turn explicitly bound to a user-selected thread never rotates —
             # "/new" inside an opened old thread is treated as plain text.
