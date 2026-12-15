@@ -967,11 +967,16 @@ class SpokenAnswerRequest(BaseModel):
     bot_id: str
     user_id: str = Field(default_factory=default_user_id)
     text: str = Field(..., max_length=2000)
+    #: The form the user was shown or heard; the answer applies to it alone.
+    question_id: str = Field(..., min_length=1, max_length=256)
 
 
 class SpokenAnswerResponse(BaseModel):
     answered: bool
+    #: The option recorded: the spoken one, or a tap's if the tap won.
     label: str | None = None
+    #: A tap (or another client) answered the form first; ``label`` is unknown.
+    already_answered: bool = False
     question_id: str | None = None
     #: The open question can't be answered by voice (several questions or multi-select).
     needs_tap: bool = False
@@ -980,9 +985,9 @@ class SpokenAnswerResponse(BaseModel):
 
 @router.post("/v1/chat/questions/answer-spoken", tags=["Agent Backends"])
 async def answer_spoken(request: SpokenAnswerRequest) -> SpokenAnswerResponse:
-    """Answer the bot's oldest open question if ``text`` names one of its
-    options; otherwise answered=false and the caller sends ``text`` as an
-    ordinary message. Chat and calls share this one matcher."""
+    """Answer the presented question if ``text`` names one of its options;
+    otherwise answered=false and the caller sends ``text`` as an ordinary
+    message. Chat and calls share this one matcher."""
     from ...spoken_answer import answerable_by_voice, match_spoken_option, parse_questions, question_key
 
     service = get_service()
@@ -990,9 +995,10 @@ async def answer_spoken(request: SpokenAnswerRequest) -> SpokenAnswerResponse:
     if pq_store is None:
         return SpokenAnswerResponse(answered=False)
     rows = await asyncio.to_thread(pq_store.list_awaiting, bot_id=request.bot_id, user_id=request.user_id, limit=50)
-    if not rows:
-        return SpokenAnswerResponse(answered=False)
-    oldest = min(rows, key=lambda r: (str(getattr(r, "created_at", "") or ""), r.tool_use_id))
+    oldest = next((r for r in rows if r.tool_use_id == request.question_id), None)
+    if oldest is None:
+        # Answered, expired or never this bot's: the words are a normal message.
+        return SpokenAnswerResponse(answered=False, question_id=request.question_id)
     questions = parse_questions(oldest.arguments_json)
     label = match_spoken_option(request.text, questions)
     if label is None:
@@ -1005,6 +1011,10 @@ async def answer_spoken(request: SpokenAnswerRequest) -> SpokenAnswerResponse:
     except HTTPException as exc:
         log.info("Spoken answer not recorded for %s: %s", oldest.tool_use_id, exc.detail)
         return SpokenAnswerResponse(answered=False, question_id=oldest.tool_use_id)
+    if result.already_answered:
+        # A tap won the race; this spoken label was not recorded.
+        return SpokenAnswerResponse(answered=True, already_answered=True,
+                                    question_id=oldest.tool_use_id, result=result)
     log.info("Question answered by voice: id=%s bot=%s label=%r", oldest.tool_use_id, request.bot_id, label)
     return SpokenAnswerResponse(answered=True, label=label, question_id=oldest.tool_use_id, result=result)
 

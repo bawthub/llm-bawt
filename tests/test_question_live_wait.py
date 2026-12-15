@@ -614,10 +614,10 @@ def test_a_spoken_option_answers_the_open_question(store, app):
     """TASK-3268: one matcher for chat and calls, on the server."""
     _add_form(store, "t1", SHIP_FORM)
     miss = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
-        bot_id="loopy", user_id="operator", text="what about the tests?")))
+        bot_id="loopy", user_id="operator", text="what about the tests?", question_id="t1")))
     assert not miss.answered and store.get("t1").status != "answered"
     hit = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
-        bot_id="loopy", user_id="operator", text="the second one")))
+        bot_id="loopy", user_id="operator", text="the second one", question_id="t1")))
     assert hit.answered and hit.label == "No" and hit.result.ok
     assert store.get("t1").status == "answered"
     assert json.loads(store.get("t1").answer_json) == [{"question_id": "Ship", "selected": ["No"], "other": None}]
@@ -625,5 +625,33 @@ def test_a_spoken_option_answers_the_open_question(store, app):
 
 def test_a_multi_question_form_says_it_needs_a_tap(store, app):
     _add_form(store, "t2", SHIP_FORM * 2)
-    out = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(bot_id="loopy", user_id="operator", text="yes")))
+    out = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(bot_id="loopy", user_id="operator", text="yes", question_id="t2")))
     assert not out.answered and out.needs_tap
+
+
+def test_a_spoken_answer_only_applies_to_the_presented_form(store, app):
+    """Codex r1: another open form offering the same option is never answered."""
+    _add_form(store, "a", SHIP_FORM)
+    _add_form(store, "b", SHIP_FORM)
+    asyncio.run(chat.answer_question("a", chat.QuestionAnswerRequest(
+        bot_id="loopy", user_id="operator",
+        responses=[chat.QuestionResponseItem(question_id="Ship", selected=["No"])])))
+    out = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
+        bot_id="loopy", user_id="operator", text="yes", question_id="a")))
+    assert not out.answered and store.get("b").status != "answered"
+
+
+def test_losing_to_a_tap_reports_the_race_not_the_spoken_label(store, app, monkeypatch):
+    _add_form(store, "r", SHIP_FORM)
+    real = chat.answer_question
+
+    async def tap_first(question_id, request):
+        await real(question_id, chat.QuestionAnswerRequest(
+            bot_id="loopy", user_id="operator",
+            responses=[chat.QuestionResponseItem(question_id="Ship", selected=["No"])]))
+        return await real(question_id, request)
+
+    monkeypatch.setattr(chat, "answer_question", tap_first)
+    out = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
+        bot_id="loopy", user_id="operator", text="yes", question_id="r")))
+    assert out.answered and out.already_answered and out.label is None

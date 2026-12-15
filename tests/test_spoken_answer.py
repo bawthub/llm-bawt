@@ -26,3 +26,9 @@ def test_question_key_prefers_the_header():
     assert question_key(parse_questions({"questions": [{"question": "First?", "header": "First",
                                                           "options": [{"label": "Sure"}]}]})) == "First"
     assert question_key(SHIP) == "Ship it now?"
+
+
+def test_non_ascii_digits_are_no_match() -> None:
+    from llm_bawt.spoken_answer import match_spoken_option
+    qs = [{"question": "Q", "header": "Q", "options": ["A", "B"], "multi": False}]
+    assert match_spoken_option("²", qs) is None

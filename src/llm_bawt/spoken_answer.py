@@ -62,7 +62,7 @@ def match_spoken_option(text: str, questions: list[dict]) -> str | None:
     numbered = re.sub(r"^(?:go with |pick |choose )", "", said)
     numbered = re.sub(r"^(?:option |number |the )", "", numbered)
     numbered = re.sub(r" (?:one|option|please)$", "", numbered)
-    n = int(numbered) if numbered.isdigit() else _ORDINALS.get(numbered)
+    n = int(numbered) if re.fullmatch(r"[0-9]+", numbered) else _ORDINALS.get(numbered)
     if n and 1 <= n <= len(options):
         return options[n - 1]
     starts = [i for i, label in enumerate(labels) if label.split(" ")[0] == said]
