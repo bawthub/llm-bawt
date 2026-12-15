@@ -220,9 +220,9 @@ class OrdinaryTurnQueue:
                 metadata=metadata,
                 producer="ordinary",
                 allow_media_only=payload_has_media(payload),
-                # TASK-2853: Send anyway admits the user's own row past a
-                # freeze; it then waits at the claim until stamped below.
-                on_gate="hold" if force else "deny",
+                # TASK-3295: the operator's own message queues under a gate
+                # (held at the claim); Send anyway stamps it below.
+                on_gate="hold" if sender is None else "deny",
             )
             reason = read_wait_reason(conn, bot_id) if record.status == "QUEUED" else None
             capable = busy = None
