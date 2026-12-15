@@ -55,7 +55,8 @@ def demux_streams(raw: bytes) -> tuple[bytes, bytes]:
 
 def sealed_body(image: str, *, entrypoint: list[str], cmd: list[str], env: list[str], directory: str,
                 labels: dict, role: str, tmpfs: bool = False, empty_dirs: tuple = (),
-                ro_volume_files: tuple = (), ro_bind_files: tuple = ()) -> dict:
+                ro_volume_files: tuple = (), ro_bind_files: tuple = (), writable_dir: bool = False,
+                user: str = "") -> dict:
     """Create body of the hardened container. ``labels`` adds the caller's own
     marker; ``role`` names it as the Compose service it pretends to be.
     ``empty_dirs`` are extra small ``noexec`` tmpfs mounts that start empty, so
@@ -63,10 +64,12 @@ def sealed_body(image: str, *, entrypoint: list[str], cmd: list[str], env: list[
     ``ro_volume_files`` are ``(volume name, file in it, container path)``
     triples, each mounting ONE file of the volume read-only (a volume
     subpath), so nothing else in that volume is visible to anything the
-    container runs, Compose's own file readers included (TASK-2386)."""
+    container runs, Compose's own file readers included (TASK-2386).
+    ``writable_dir`` binds ``directory`` read-write and ``user`` runs as that
+    ``uid:gid``: only the deploy's .env pin writer uses them (TASK-3292)."""
     host = {
         "NetworkMode": "none",
-        "Binds": [f"{directory}:{directory}:ro"],
+        "Binds": [f"{directory}:{directory}:{'rw' if writable_dir else 'ro'}"],
         "ReadonlyRootfs": True,
         "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges:true"], "LogConfig": {"Type": "none", "Config": {}},
         "RestartPolicy": {"Name": "no"}, "AutoRemove": False, "Memory": 256 * 1024 * 1024, "PidsLimit": 64,
@@ -88,7 +91,7 @@ def sealed_body(image: str, *, entrypoint: list[str], cmd: list[str], env: list[
                    for path in ro_bind_files]
     if mounts_api:
         host["Mounts"] = mounts_api
-    return {
+    body = {
         "Image": image, "Entrypoint": entrypoint, "Cmd": cmd, "Env": env, "WorkingDir": directory,
         "AttachStdout": True, "AttachStderr": True, "AttachStdin": False, "OpenStdin": False, "Tty": False,
         "NetworkDisabled": True,
@@ -98,6 +101,9 @@ def sealed_body(image: str, *, entrypoint: list[str], cmd: list[str], env: list[
                    "com.docker.compose.service": role},
         "HostConfig": host,
     }
+    if user:
+        body["User"] = user
+    return body
 
 
 class SealedContainer:
@@ -136,19 +142,21 @@ class SealedContainer:
             pass
 
     def _body(self, *, entrypoint, cmd, env, directory, tmpfs, empty_dirs=(), ro_volume_files=(),
-              ro_bind_files=()) -> dict:
+              ro_bind_files=(), writable_dir=False, user="") -> dict:
         return sealed_body(self.image, entrypoint=entrypoint, cmd=cmd, env=env, directory=directory,
                            labels=self.labels, role=self.role, tmpfs=tmpfs, empty_dirs=empty_dirs,
-                           ro_volume_files=ro_volume_files, ro_bind_files=ro_bind_files)
+                           ro_volume_files=ro_volume_files, ro_bind_files=ro_bind_files,
+                           writable_dir=writable_dir, user=user)
 
     # ── one-shot: attach, start, wait ───────────────────────────────────
     def run(self, *, entrypoint: list[str], cmd: list[str], env: list[str], directory: str,
             max_bytes: int, empty_dirs: tuple = (), ro_volume_files: tuple = (),
-            ro_bind_files: tuple = ()) -> tuple[int | None, bytes]:
+            ro_bind_files: tuple = (), writable_dir: bool = False, user: str = "") -> tuple[int | None, bytes]:
         """``(exit status, raw multiplexed output)``; the output is never longer than ``max_bytes``."""
         container_id = self._create(self._body(entrypoint=entrypoint, cmd=cmd, env=env,
                                                directory=directory, tmpfs=False, empty_dirs=empty_dirs,
-                                               ro_volume_files=ro_volume_files, ro_bind_files=ro_bind_files))
+                                               ro_volume_files=ro_volume_files, ro_bind_files=ro_bind_files,
+                                               writable_dir=writable_dir, user=user))
         try:
             try:
                 stream = self.api.attach_stream(container_id)

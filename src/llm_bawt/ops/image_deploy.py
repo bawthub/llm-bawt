@@ -37,12 +37,12 @@ from urllib.parse import quote, urlencode
 
 if __package__:
     from .compose_config import CONFIG_HASH_LABEL, evaluate, selected_profile
-    from .compose_render import ComposeRenderer
+    from .compose_render import ComposeError, ComposeRenderer, compose_source
     from .health_probe import DOCKER_HEALTH, HTTP_EXEC, http_exec_argv, validate_health_probe
     from .service_identity import ComposeServiceRef
 else:  # standalone immutable worker
     from compose_config import CONFIG_HASH_LABEL, evaluate, selected_profile
-    from compose_render import ComposeRenderer
+    from compose_render import ComposeError, ComposeRenderer, compose_source
     from health_probe import DOCKER_HEALTH, HTTP_EXEC, http_exec_argv, validate_health_probe
     from service_identity import ComposeServiceRef
 
@@ -304,7 +304,32 @@ class ImageDeployer:
         return old, old_image
 
     def _replace(self, old, old_image, new_image, ref, expect_release):
-        self._commit_swap(self._swap(old, old_image, new_image, ref, expect_release))
+        swap = self._swap(old, old_image, new_image, ref, expect_release)
+        self._commit_swap(swap)
+        self._persist_pin(old, ref)
+
+    def _persist_pin(self, old, ref):
+        """TASK-3292: the deployed (or restored) image becomes the project's
+        .env pin, and Compose must now resolve the service to exactly it;
+        otherwise a later plain ``compose up`` would quietly roll the target
+        back. The target is already live and verified, so a failure here fails
+        the job loudly but never touches the running container."""
+        config = self.spec.get("compose_config") or {}
+        if not config.get("image_variable"):
+            return
+        self._phase("persist-pin")
+        try:
+            source = self._source or compose_source(self.spec, old)
+            renderer = self._renderer()
+            renderer.write_pin(source, ref)
+            declared = renderer.declared_image(source)
+        except (ComposeError, ValueError) as exc:
+            self._fail(f"deployed and verified, but the {config['image_variable']} pin in .env was not "
+                       f"updated ({exc}); set it to {ref} before any compose recreate", known=True)
+        if declared != ref:
+            self._fail(f"deployed and verified, but Compose still resolves {config['image_variable']} to "
+                       f"another image; set it to {ref} in .env before any compose recreate", known=True)
+        self.detail["pin"] = {"variable": config["image_variable"], "image_ref": ref}
 
     def _swap(self, old, old_image, new_image, ref, expect_release) -> "Swap":
         """Create, stop, rename to -prev, rename, start, health and verify.
