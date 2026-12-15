@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import text
+
 logger = logging.getLogger(__name__)
 
 ASSIGNED_CARDS_KEY = "agents.assigned_cards"
@@ -319,11 +321,39 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         activity = fleet_activity(engine, rows, roster) if coordinator else None
         jobs = fleet_jobs(engine) if coordinator else None
         cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster, jobs=jobs)
-        return f"{now_line()}\n{render_block(bot_id, cards, fleet)}"
+        waiting = user_queue_line(engine, bot_id)
+        return f"{now_line()}\n{waiting}{render_block(bot_id, cards, fleet)}"
     except Exception:
         logger.warning("assigned cards block failed for %s session %s; the turn continues without it",
                        bot_id, session_id, exc_info=True)
         return None
+
+
+def user_queue_line(engine, bot_id: str) -> str:
+    """``[User messages queued for you: N, oldest Xs ...]`` or empty (TASK-3257).
+
+    After a restart the user's messages waited minutes behind bot deliveries
+    while the bot, on a delivery turn, couldn't see anyone was waiting.
+    """
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT count(*) AS n, min(created_at) AS oldest FROM inter_bot_deliveries
+                WHERE target_bot_id=:bot AND lane='normal' AND status='QUEUED'
+                  AND author_entity_type='user'
+                  AND metadata_json->'ordinary_chat' IS NOT NULL
+            """), {"bot": bot_id}).mappings().first()
+    except Exception:
+        logger.debug("user queue count failed for %s", bot_id, exc_info=True)
+        return ""
+    if not row or not row["n"]:
+        return ""
+    oldest = row["oldest"]
+    if oldest.tzinfo is None:
+        oldest = oldest.replace(tzinfo=timezone.utc)
+    age = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds()))
+    return (f"[User messages queued for you: {row['n']}, oldest {age}s. "
+            "Wrap up this turn so they're answered next.]\n")
 
 
 def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:

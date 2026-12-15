@@ -238,3 +238,36 @@ def test_now_line_falls_back_to_utc():
     now = datetime(2026, 12, 15, 2, 25, tzinfo=timezone.utc)
     for name in ("", "UTC", "Not/AZone"):
         assert now_line(now, name) == "[Now: Tue Dec 15 2026 02:25 UTC]"
+
+
+class _QueueConn:
+    def __init__(self, row):
+        self.row = row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: self.row))
+
+
+def test_user_queue_line_counts_waiting_user_messages():
+    """TASK-3257: a bot on a delivery turn sees the user is waiting."""
+    from datetime import datetime, timedelta, timezone
+
+    oldest = datetime.now(timezone.utc) - timedelta(seconds=90)
+    engine = SimpleNamespace(connect=lambda: _QueueConn({"n": 2, "oldest": oldest}))
+    line = acn.user_queue_line(engine, "coder-a")
+    assert line.startswith("[User messages queued for you: 2, oldest ")
+    assert "s." in line and line.endswith("]\n")
+
+    empty = SimpleNamespace(connect=lambda: _QueueConn({"n": 0, "oldest": None}))
+    assert acn.user_queue_line(empty, "coder-a") == ""
+
+    def broken():
+        raise RuntimeError("db down")
+
+    assert acn.user_queue_line(SimpleNamespace(connect=broken), "coder-a") == ""
