@@ -109,6 +109,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_delivery_steer_past_held_head_pg.py::",
     "test_delivery_auto_pg.py::",
     "test_steer_order_pg.py::",
+    "test_user_first_queue_pg.py::",
     "test_delivery_cancel_notice_pg.py::",
     "test_delivery_failure_notice_pg.py::",
     "test_execution_exit_pg.py::",
