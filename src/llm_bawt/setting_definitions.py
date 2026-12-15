@@ -790,6 +790,20 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "Fast model that cleans up spoken messages. Empty uses the background job model."
         ),
     ),
+    # TASK-3252: global only; read by /v1/llm/speech-vocabulary.
+    "stt_vocabulary": SettingDefinition(
+        key="stt_vocabulary",
+        type="str",
+        default=None,
+        applies_to=(),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
+        label="Words speech recognition should know",
+        help=(
+            "Names and terms you say that get misheard, separated by commas "
+            "(device names, apps, places). Bot and model names are added automatically."
+        ),
+    ),
     "question_answer_wait_seconds": SettingDefinition(
         key="question_answer_wait_seconds",
         type="int",

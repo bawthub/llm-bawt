@@ -17,6 +17,8 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...bots import BotManager
+from ...speech_vocabulary import build_vocabulary
 from ...utils.bounded_worker import BoundedWorker
 from ...runtime_setting_resolution import resolve_global_runtime_setting
 from ...stt_cleanup import (
@@ -67,6 +69,23 @@ def _clean(request: TranscriptCleanupRequest, model: str | None) -> str:
         bot_id=request.usage_bot_id,
     )
     return response.content
+
+
+@router.get("/v1/llm/speech-vocabulary", tags=["LLM"])
+def speech_vocabulary() -> dict:
+    """TASK-3252: names and terms the voice backend primes recognition with."""
+    service = get_service()
+    try:
+        bot_names = [bot.name for bot in BotManager(service.config).list_bots()]
+    except Exception as error:  # noqa: BLE001 - a partial list still helps
+        logger.warning("speech vocabulary: bot list failed: %s", type(error).__name__)
+        bot_names = []
+    words = build_vocabulary(
+        resolve_global_runtime_setting(service.config, "stt_vocabulary") or "",
+        bot_names,
+        list(getattr(service, "_available_models", None) or []),
+    )
+    return {"words": words}
 
 
 @router.post("/v1/llm/transcript-cleanup", tags=["LLM"])
