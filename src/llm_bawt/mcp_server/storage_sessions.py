@@ -10,6 +10,7 @@ import asyncio
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access.context import current_bot_access
 from llm_bawt.bot_access.service import SERVICE_SELF_STORAGE_OPS, is_service_self
+from llm_bawt.utils.off_loop import off_loop
 
 
 class StorageSessionsMixin:
@@ -31,7 +32,8 @@ class StorageSessionsMixin:
                 raise BotAccessError("caller_unavailable")
         return {"bot_id": target, "user_id": user}
 
-    async def close_session(
+    @off_loop
+    def close_session(
         self,
         session_id: str,
         bot_id: str = "default",
@@ -45,7 +47,8 @@ class StorageSessionsMixin:
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.close_session(session_id, **owner)
 
-    async def get_session(
+    @off_loop
+    def get_session(
         self,
         session_id: str,
         bot_id: str = "default",
@@ -110,7 +113,8 @@ class StorageSessionsMixin:
 
         return await asyncio.to_thread(read_sessions)
 
-    async def get_active_session(
+    @off_loop
+    def get_active_session(
         self,
         bot_id: str = "default",
         user_id: str | None = None,
@@ -123,7 +127,8 @@ class StorageSessionsMixin:
         manager = self.get_short_term_manager(bot_id)
         return manager.get_active_session(bot_id=bot_id, user_id=user_id)
 
-    async def rotate_session(
+    @off_loop
+    def rotate_session(
         self,
         bot_id: str = "default",
         user_id: str | None = None,
@@ -145,7 +150,8 @@ class StorageSessionsMixin:
             **({"idempotency_key": idempotency_key} if idempotency_key else {}),
         )
 
-    async def create_inactive_session(
+    @off_loop
+    def create_inactive_session(
         self,
         bot_id: str = "default",
         user_id: str | None = None,
@@ -168,7 +174,8 @@ class StorageSessionsMixin:
             is_private=is_private,
         )
 
-    async def activate_session(
+    @off_loop
+    def activate_session(
         self,
         session_id: str,
         bot_id: str = "default",
@@ -182,7 +189,8 @@ class StorageSessionsMixin:
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.activate_session(session_id, bot_id=bot_id, user_id=user_id)
 
-    async def get_or_create_active_session(
+    @off_loop
+    def get_or_create_active_session(
         self,
         bot_id: str = "default",
         user_id: str | None = None,
@@ -195,7 +203,8 @@ class StorageSessionsMixin:
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.get_or_create_active_session(bot_id=bot_id, user_id=user_id)
 
-    async def set_session_status(
+    @off_loop
+    def set_session_status(
         self,
         session_id: str,
         status: str,
@@ -210,7 +219,8 @@ class StorageSessionsMixin:
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.set_session_status(session_id, status)
 
-    async def update_session_metadata(
+    @off_loop
+    def update_session_metadata(
         self,
         session_id: str,
         patch: dict,

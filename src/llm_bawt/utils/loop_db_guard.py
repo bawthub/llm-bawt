@@ -43,8 +43,22 @@ def _call_site(skip: int = 2) -> list[str]:
     return out
 
 
+# Threads whose loop is shared: the app's main loop and the in-process MCP
+# server (background_service names its thread). Other threads run private
+# loops (a turn worker's asyncio.run, _run_async), where a sync checkout only
+# delays that one caller, so they are not reported (TASK-3313).
+SHARED_LOOP_THREAD_NAMES = frozenset({"llm-bawt-mcp"})
+
+
+def _on_shared_loop_thread() -> bool:
+    thread = threading.current_thread()
+    return thread is threading.main_thread() or thread.name in SHARED_LOOP_THREAD_NAMES
+
+
 def on_checkout(dbapi_connection, connection_record, connection_proxy) -> None:
     if asyncio._get_running_loop() is None:  # C-fast, no exception path
+        return
+    if not _on_shared_loop_thread():
         return
     frames = _call_site()
     site = frames[0] if frames else "unknown"
@@ -52,7 +66,8 @@ def on_checkout(dbapi_connection, connection_record, connection_proxy) -> None:
         if site in _reported or len(_reported) >= _MAX_SITES:
             return
         _reported.add(site)
-    logger.warning("sync_db_on_loop site=%s stack=%s", site, " < ".join(frames))
+    logger.warning("sync_db_on_loop site=%s thread=%s stack=%s",
+                   site, threading.current_thread().name, " < ".join(frames))
 
 
 def install(engine: Engine) -> None:

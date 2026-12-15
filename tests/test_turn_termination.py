@@ -22,7 +22,9 @@ from llm_bawt.service.routes.turn_logs import _records_to_calls
 
 @pytest.fixture
 def store():
-    engine = create_engine("sqlite://")
+    # One shared in-memory DB: storage and Stop now read it from worker threads (TASK-3313).
+    from sqlalchemy.pool import StaticPool
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[TurnLog.__table__, ToolCallRecord.__table__, ToolCallResultPayloadRecord.__table__])
     store = TurnLogStore.__new__(TurnLogStore)
     store.engine = engine

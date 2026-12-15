@@ -291,7 +291,9 @@ def test_blank_mint_does_not_ignore_bad_bound_turn_proof(signer, capability):
 
 @pytest.fixture
 def store():
-    engine = create_engine("sqlite://")
+    # One shared in-memory DB: storage and Stop now read it from worker threads (TASK-3313).
+    from sqlalchemy.pool import StaticPool
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     metadata = MetaData()
     table = Table("messages_constraint_test", metadata,
                   Column("id", String, primary_key=True), Column("role", String),

@@ -69,14 +69,14 @@ async def abort_turn(
     or ``contended`` (a reservation whose producer kept changing: nothing
     written, so a retried Stop takes the revoke path again; TASK-1259)."""
     store = service._turn_log_store
-    current = store.get_turn(turn.id)
+    current = await asyncio.to_thread(store.get_turn, turn.id)
     if current is not None and current.status == "reserved" and current.ended_at is None:
         stopped = await _stop_reservation(service, turn, source=source, peer=peer, provenance=provenance)
         if stopped is not None:
             return stopped
         # Consumed between our read and the target lock (review B1): it is a
         # started turn now, so stop it as one instead of reporting completion.
-        current = store.get_turn(turn.id)
+        current = await asyncio.to_thread(store.get_turn, turn.id)
         if current is None or current.ended_at is not None:
             return "already_completed"
         turn.agent_session_key = current.agent_session_key
@@ -88,14 +88,16 @@ async def abort_turn(
     coordinator = TurnAbortCoordinator(store)
     # This transaction is the cancellation linearization point. It must happen
     # BEFORE an RPC can close the SDK stream and deliver EOF/ResultMessage.
-    if not coordinator.request(turn.id, source=source, peer=peer, provenance=provenance):
+    if not await asyncio.to_thread(
+        coordinator.request, turn.id, source=source, peer=peer, provenance=provenance,
+    ):
         return "already_completed"
     # TASK-3190: a stopped turn's open question form expires, so it can't be
     # answered into a dead turn or sit beside the bot's re-ask. Every window
     # drops it live; reload hydration no longer lists it.
     question_store = getattr(service, "_pending_question_store", None)
     if question_store is not None:
-        for question_id in question_store.abandon_for_turn(turn.id):
+        for question_id in await asyncio.to_thread(question_store.abandon_for_turn, turn.id):
             await _publish_question_abandoned(turn, question_id)
 
     from .turn_execution import turn_executions
@@ -121,12 +123,15 @@ async def abort_turn(
         # so the next turn can overlap it on the same session (review S1).
         stop["admission_released_unconfirmed"] = True
     stop["source"] = source
-    coordinator.record_outcome(turn.id, stop["bridge_state"])
-    coordinator.settle(turn.id, stop)
+    def record_and_settle():
+        coordinator.record_outcome(turn.id, stop["bridge_state"])
+        coordinator.settle(turn.id, stop)
+
+    await asyncio.to_thread(record_and_settle)
     if question_store is not None:
         # A question the run emitted while the stop was in flight lands after
         # the first sweep; expire it now that the run is gone (review r2).
-        for question_id in question_store.abandon_for_turn(turn.id):
+        for question_id in await asyncio.to_thread(question_store.abandon_for_turn, turn.id):
             await _publish_question_abandoned(turn, question_id)
     _wake_dispatcher(service)
     await publish_abort_snapshot(service, turn.id)
@@ -192,7 +197,7 @@ async def _hold_queue(service, bot_id: str | None, source: str) -> None:
 async def _await_terminal(store, turn_id: str, bound_seconds: float) -> bool:
     deadline = time.monotonic() + max(0.0, bound_seconds)
     while True:
-        row = store.get_turn(turn_id)
+        row = await asyncio.to_thread(store.get_turn, turn_id)
         if row is None or row.ended_at is not None:
             return True
         if time.monotonic() >= deadline:
@@ -316,20 +321,8 @@ async def publish_abort_snapshot(service, turn_id: str) -> None:
         log.exception("Abort snapshot publish failed for turn %s", turn_id)
 
 
-async def _publish_abort_snapshot(service, turn_id: str) -> None:
-    store = service._turn_log_store
-    row = store.get_turn(turn_id)
-    subscriber = getattr(service, "_redis_subscriber", None)
-    if row is None or subscriber is None or not row.bot_id:
-        return
-    if row.terminal_protocol_state is not None:
-        # Stop can beat the worker's finalizer, including during unbound setup.
-        # Never emit a mutable direct completion ahead of immutable history.
-        from .turn_terminal_finalize import project_execution_terminal
-        from .turn_terminal_protocol import TurnTerminalProtocol
-
-        await project_execution_terminal(TurnTerminalProtocol(store), turn_id, subscriber)
-        return
+def _abort_snapshot_reads(store, row) -> tuple:
+    """The snapshot's DB reads, run off the shared loop (TASK-3313)."""
     session_id = None
     if row.trigger_message_id:
         with store.engine.connect() as conn:
@@ -347,6 +340,25 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
     from .turn_terminal_protocol import _turn_log_summary
     with _Session(store.engine) as summary_session:
         turn_log = _turn_log_summary(summary_session, row)
+    return session_id, changed_files, balance_update, turn_log
+
+
+async def _publish_abort_snapshot(service, turn_id: str) -> None:
+    store = service._turn_log_store
+    row = await asyncio.to_thread(store.get_turn, turn_id)
+    subscriber = getattr(service, "_redis_subscriber", None)
+    if row is None or subscriber is None or not row.bot_id:
+        return
+    if row.terminal_protocol_state is not None:
+        # Stop can beat the worker's finalizer, including during unbound setup.
+        # Never emit a mutable direct completion ahead of immutable history.
+        from .turn_terminal_finalize import project_execution_terminal
+        from .turn_terminal_protocol import TurnTerminalProtocol
+
+        await project_execution_terminal(TurnTerminalProtocol(store), turn_id, subscriber)
+        return
+    session_id, changed_files, balance_update, turn_log = await asyncio.to_thread(
+        _abort_snapshot_reads, store, row)
     await subscriber.publish_tool_event(row.bot_id, row.user_id or default_user_id(), {
         "_type": "turn_complete", "turn_id": row.id,
         "trigger_message_id": row.trigger_message_id,

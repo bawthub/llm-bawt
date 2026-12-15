@@ -619,9 +619,10 @@ async def send_message_to_bot(
                       else bool(receipt.get("delivery_id")))
         return compact_send_receipt({**receipt, "mode": mode.label, "dispatched": dispatched})
 
-    ceiling = _compat_hook(
+    # A cold resolver cache reads settings from the DB (TASK-3313).
+    ceiling = await asyncio.to_thread(_compat_hook(
         "_bot_send_wait_ceiling_seconds", _bot_send_wait_ceiling_seconds
-    )()
+    ))
     wait_seconds = min(timeout_seconds, ceiling)
     clamp = (
         {

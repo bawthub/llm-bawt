@@ -8,6 +8,7 @@ original row with ``duplicate=true`` and never a second row or turn.
 """
 from __future__ import annotations
 
+import asyncio
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
@@ -125,7 +126,9 @@ class FanoutBatch:
                 raise DeliveryRefused(status_code=429, detail={
                     "error": "fanout_rate_limited", "detail": str(exc),
                 }) from exc
-        expansion = self._sender.expand_targets(
+        # The tag snapshot read is sync DB work: keep it off the loop (TASK-3313).
+        expansion = await asyncio.to_thread(
+            self._sender.expand_targets,
             selector, sender=sender, exclude=body.exclude,
             include_self=body.include_self, bot_caller=principal.kind == "bot",
         )

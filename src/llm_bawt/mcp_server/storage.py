@@ -30,6 +30,7 @@ from llm_bawt.message_authorship import (
 )
 from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
+from llm_bawt.utils.off_loop import off_loop
 
 from .storage_admin import StorageAdminMixin
 from .storage_search import StorageSearchMixin
@@ -176,7 +177,8 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
     # Message Operations
     # =========================================================================
 
-    async def add_message(
+    @off_loop
+    def add_message(
         self,
         role: str,
         content: str,
@@ -289,7 +291,8 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             author=author,
         )
 
-    async def get_recent_messages(
+    @off_loop
+    def get_recent_messages(
         self,
         bot_id: str = "default",
         max_messages: int = 20,
@@ -576,14 +579,16 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             logger.error("Failed to get summary husks: %s", e)
             return []
 
-    async def clear_messages(self, bot_id: str = "default", user_id: str | None = None) -> int:
+    @off_loop
+    def clear_messages(self, bot_id: str = "default", user_id: str | None = None) -> int:
         """Delete one user's conversation rows."""
         if not isinstance(user_id, str) or not user_id.strip():
             raise ValueError("History mutation requires user_id")
         manager = self.get_short_term_manager(bot_id, provision_schema=True)
         return manager.clear_messages(user_id=user_id)
 
-    async def clear_all_messages(self, bot_id: str = "default") -> int:
+    @off_loop
+    def clear_all_messages(self, bot_id: str = "default") -> int:
         """Internal operator clear-all; not an ordinary caller-facing tool."""
         backend = self._get_backend(bot_id, provision_schema=True)
         from sqlalchemy import text
@@ -597,7 +602,8 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             logger.error("Failed to clear messages: %s", e)
             raise
 
-    async def remove_last_message_if_partial(
+    @off_loop
+    def remove_last_message_if_partial(
         self, bot_id: str = "default", role: str = "assistant", user_id: str | None = None,
     ) -> bool:
         """Remove the user's newest message only if its role matches."""
