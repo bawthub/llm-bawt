@@ -49,6 +49,19 @@ else:  # standalone immutable worker
 RENDER_LABEL = "llm-bawt.ops.compose-render"
 RENDER_ROLE = "compose-render"
 MAX_RENDER_BYTES = 4 * 1024 * 1024
+# TASK-3292: an image pin written into .env is a digest reference or a bare
+# image ID (a rollback to an untagged image), nothing a shell could misread.
+PIN_VALUE = re.compile(r"(?:[a-z0-9][a-z0-9._/:-]{0,254}@)?sha256:[0-9a-f]{64}")
+# Replace every ``VAR=`` line (append one if none), keep every other line
+# byte for byte, then rename the copy over .env. A symlinked .env is refused.
+_PIN_SCRIPT = (
+    'set -eu; k="$1"; v="$2"; f=.env; t=".env.ops-pin.$$"; '
+    '[ -f "$f" ] && [ ! -L "$f" ] || exit 3; '
+    'mode="$(stat -c %a "$f")"; '
+    'awk -v k="$k" -v v="$v" \'index($0, k "=") == 1 { print k "=" v; n++; next } { print } '
+    'END { if (!n) print k "=" v }\' "$f" > "$t" || { rm -f "$t"; exit 4; }; '
+    'chmod "$mode" "$t" && mv -f "$t" "$f" || { rm -f "$t"; exit 5; }'
+)
 _PROJECT = "com.docker.compose.project"
 _WORKING_DIR = "com.docker.compose.project.working_dir"
 _CONFIG_FILES = "com.docker.compose.project.config_files"
@@ -526,6 +539,49 @@ class ComposeRenderer:
             raise ComposeError("renderer_output_invalid")
         return config
 
+    def write_pin(self, source: dict, image_ref: str) -> None:
+        """TASK-3292: persist ``image_ref`` as the image variable's line in the
+        project's ``.env``, so a later plain ``compose up`` or reconcile keeps
+        the deployed image instead of an older pin. Atomic: the edited copy is
+        written beside it as the file's owner, given its mode, then renamed
+        over it. Values are never read back into the worker."""
+        variable = (self.spec.get("compose_config") or {}).get("image_variable")
+        if not variable:
+            return
+        if not PIN_VALUE.fullmatch(image_ref or ""):
+            raise ComposeError("pin_value_invalid")
+        project_dir = source["project_dir"]
+        if not working_dir_valid(project_dir):
+            raise ComposeError("compose_source_invalid", detail="working directory")
+        sealed = SealedContainer(self.api, self.spec["compose_config"]["renderer_image"], role=RENDER_ROLE,
+                                 tag=self.tag, labels={RENDER_LABEL: "1"})
+        try:
+            status, raw = sealed.run(entrypoint=["stat"], cmd=["-c", "%u:%g", ".env"],
+                                     env=[f"PATH={RENDER_PATH}"], directory=project_dir, max_bytes=256)
+        except SealedRunError as exc:
+            raise ComposeError(f"pin_{exc.kind}") from None
+        owner = demux_streams(raw)[0].strip()
+        if status != 0 or not re.fullmatch(r"[0-9]{1,10}:[0-9]{1,10}", owner) or owner.startswith("0:"):
+            raise ComposeError("pin_env_unreadable", detail="no .env owned by a regular user")
+        try:
+            status, raw = sealed.run(entrypoint=["sh"], cmd=["-c", _PIN_SCRIPT, "pin", variable, image_ref],
+                                     env=[f"PATH={RENDER_PATH}"], directory=project_dir, max_bytes=4096,
+                                     writable_dir=True, user=owner)
+        except SealedRunError as exc:
+            raise ComposeError(f"pin_{exc.kind}") from None
+        if status != 0:
+            raise ComposeError("pin_write_failed", detail=f"exit {status}")
+
+    def declared_image(self, source: dict) -> str:
+        """The service's image as Compose resolves it from the project's own
+        files and ``.env``, with no injected image variable (TASK-3292)."""
+        raw = self._run(source, "", renderer_argv(self.spec, source, hash_only=False), inject_image=False)
+        try:
+            image = json.loads(raw)["services"][self.spec["compose_service"]]["image"]
+        except (ValueError, KeyError, TypeError):
+            raise ComposeError("renderer_output_invalid") from None
+        return image if isinstance(image, str) else ""
+
     def _check_overlay_files(self, sealed, source: dict, overlay: tuple) -> None:
         """Every overlay bind must be a regular file as the daemon mounted it:
         a bind source that is (or links to) a directory would expose its whole
@@ -542,11 +598,14 @@ class ComposeRenderer:
         if status != 0 or stdout.splitlines() != list(overlay):
             raise ComposeError("compose_source_invalid", detail="an overlay file is not a regular file")
 
-    def _run(self, source: dict, image_ref: str, argv: list[str]) -> str:
+    def _run(self, source: dict, image_ref: str, argv: list[str], *, inject_image: bool = True) -> str:
         sealed = SealedContainer(self.api, self.spec["compose_config"]["renderer_image"], role=RENDER_ROLE,
                                  tag=self.tag, labels={RENDER_LABEL: "1"})
         # A Compose-built target (TASK-1474) has no image overlay to inject.
         env = renderer_env(self.spec["compose_config"], image_ref, source["project_dir"])
+        if not inject_image:
+            variable = self.spec["compose_config"].get("image_variable")
+            env = [e for e in env if not (variable and e.startswith(variable + "="))]
         secrets = validate_compose_secrets(self.spec["compose_config"])
         try:
             overlay = overlay_mounts(self.spec["compose_config"], source["project_dir"])

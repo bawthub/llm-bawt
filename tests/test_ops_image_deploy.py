@@ -148,6 +148,8 @@ class FakeDocker:
         # TASK-1995: checkouts the project's other running containers were
         # created from; by default one sibling in the target's own checkout.
         self.sibling_dirs = [PROJECT_DIR]
+        # TASK-3292: the project's .env pin as the sealed pin writer leaves it.
+        self.env_owner, self.env_pin, self.pin_status, self.pin_bodies = "1000:1000", "", 0, []
 
     def _project_rows(self, query):
         labels = json.loads(query["filters"])["label"]
@@ -191,12 +193,21 @@ class FakeDocker:
         self.calls.append(("POST", f"/containers/{container_id}/attach"))
         container = self.containers[container_id]
         argv = container["Config"]["Cmd"]
+        entry = container["Config"]["Entrypoint"]
+        if entry == ["stat"]:
+            return _Stream(_frame(1, self.env_owner + "\n"))
+        if entry == ["sh"]:
+            self.pin_bodies.append(container)
+            if self.pin_status == 0:
+                self.env_pin = argv[-1]
+            container["_status"] = self.pin_status
+            return _Stream(b"")
         if "--hash" in argv:
             out = f"{argv[-1]} {CONFIG_HASH}\n"
         else:
             # The renderer runs ``env -i PATH=… VAR=ref … docker`` (TASK-1476).
             env = dict(e.partition("=")[::2] for e in container["Config"]["Entrypoint"] if "=" in e)
-            image = env.get(IMAGE_VARIABLE.strip("${}"), "")
+            image = env.get(IMAGE_VARIABLE.strip("${}"), self.env_pin)
             out = json.dumps(self.compose).replace(IMAGE_VARIABLE, image)
         return _Stream(_frame(1, out) + (_frame(2, self.render_stderr) if self.render_stderr else b""))
 
@@ -256,7 +267,7 @@ class FakeDocker:
                 container["State"] = {"Running": False, "Status": "exited"}
                 return None
             if action == "wait":
-                return {"StatusCode": self.render_status}
+                return {"StatusCode": container.get("_status", self.render_status)}
             raise AssertionError(f"unexpected renderer call {method} {path}")
         if action == "stop":
             container["State"] = {"Running": False, "Status": "exited"}
@@ -312,7 +323,9 @@ def test_deploy_success_swaps_by_digest_and_records_last_known_good(tmp_path):
 def test_deploy_renders_the_target_compose_service_sealed_at_the_new_ref(tmp_path):
     api = FakeDocker()
     _deployer(api, tmp_path).run()
-    assert len(api.render_bodies) == 2  # the JSON config, then Compose's config hash
+    # The JSON config, then Compose's config hash; then (TASK-3292) the .env
+    # pin owner, the pin write and the pin's own render with nothing injected.
+    assert len(api.render_bodies) == 5
     body = api.render_bodies[0]
     assert body["Image"] == RENDERER and body["Entrypoint"] == [
         "env", "-i", f"PATH={RENDER_PATH}", f"DOCKER_CONFIG={RENDER_DOCKER_CONFIG}",
@@ -445,7 +458,11 @@ def test_rollback_restores_recorded_image_without_pulling(tmp_path):
                                       sleep=lambda _s: None).run())
     assert record["action"] == "rollback" and record["rollback_of"] == JOB_ID
     assert api.by_name(NAME)["Image"] == OLD_ID
-    assert len(api.render_bodies) == renders
+    # No drift render or hash; only the .env pin (TASK-3292): owner, write, resolve.
+    extra = api.render_bodies[renders:]
+    assert [b["Entrypoint"][0] for b in extra] == ["stat", "sh", "env"]
+    assert not any("--hash" in b["Cmd"] for b in extra)
+    assert api.env_pin == OLD_ID and record["pin"]["image_ref"] == OLD_ID
 
 
 def test_clone_keeps_compose_overrides_that_differ_from_image():
@@ -1031,3 +1048,58 @@ def test_compose_declared_value_equal_to_old_image_default_survives_new_default(
     api._new["Config"]["Env"] = ["PATH=/newbin"]
     assert json.loads(_deployer(api, tmp_path).run())["phase"] == "done"
     assert "PATH=/usr/bin" in api.create_bodies[0]["Env"]
+
+
+# ── TASK-3292: the deployed image becomes the .env pin ──────────────────
+
+
+def test_deploy_persists_the_digest_as_the_env_pin_atomically(tmp_path):
+    api = FakeDocker()
+    api.env_pin = "ghcr.io/bawthub/frontend@sha256:" + "0" * 64  # a stale pin
+    record = json.loads(_deployer(api, tmp_path).run())
+    ref = f"{REPO}@{DIGEST}"
+    assert api.env_pin == ref and record["pin"] == {"variable": "BAWTHUB_FRONTEND_IMAGE", "image_ref": ref}
+    (writer,) = [b for b in api.render_bodies if b["Entrypoint"] == ["sh"]]
+    assert writer["Cmd"][-2:] == ["BAWTHUB_FRONTEND_IMAGE", ref]
+    assert "mv -f" in writer["Cmd"][1] and writer["HostConfig"]["Binds"] == [f"{PROJECT_DIR}:{PROJECT_DIR}:rw"]
+    assert writer["HostConfig"]["NetworkMode"] == "none" and writer["HostConfig"]["CapDrop"] == ["ALL"]
+    # Every other sealed run stays read-only.
+    assert all(b["HostConfig"]["Binds"][0].endswith(":ro") for b in api.render_bodies if b is not writer)
+
+
+def test_pin_write_runs_as_the_env_owner_and_refuses_root(tmp_path):
+    api = FakeDocker()
+    _deployer(api, tmp_path).run()
+    assert api.containers  # deployed
+    writer_users = [b.get("User") for b in api.render_bodies if b["Entrypoint"] == ["sh"]]
+    assert writer_users == ["1000:1000"]
+    api2 = FakeDocker()
+    api2.env_owner = "0:0"
+    with pytest.raises(DeployFailed, match="pin in .env was not updated") as caught:
+        _deployer(api2, tmp_path).run()
+    # The target is live and verified; a pin failure never restores it.
+    assert caught.value.outcome_known and api2.by_name(NAME)["Image"] == NEW_ID
+    assert not api2.pin_bodies
+
+
+def test_failed_pin_write_fails_the_deploy_without_touching_the_target(tmp_path):
+    api = FakeDocker()
+    api.pin_status = 5
+    with pytest.raises(DeployFailed, match=r"pin_write_failed.*before any compose recreate"):
+        _deployer(api, tmp_path).run()
+    assert api.by_name(NAME)["Image"] == NEW_ID and api.env_pin == ""
+
+
+def test_deploy_fails_when_compose_still_resolves_another_image(tmp_path):
+    api = FakeDocker()
+    api.pin_status = 0
+    real = api.attach_stream
+
+    def stale_after_write(container_id):
+        stream = real(container_id)
+        if api.containers[container_id]["Config"]["Entrypoint"] == ["sh"]:
+            api.env_pin = "ghcr.io/bawthub/frontend@sha256:" + "0" * 64  # e.g. a duplicate later line
+        return stream
+    api.attach_stream = stale_after_write
+    with pytest.raises(DeployFailed, match="Compose still resolves BAWTHUB_FRONTEND_IMAGE"):
+        _deployer(api, tmp_path).run()
