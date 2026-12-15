@@ -47,6 +47,9 @@ INTROSPECT_URL_ENV = "LLM_BAWT_MCP_OAUTH_INTROSPECT_URL"
 DEFAULT_INTERNAL_URL_ENV = "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL"
 INTROSPECT_PATH = "/internal/auth/mcp-introspect"
 METADATA_PREFIX = "/.well-known/oauth-protected-resource"
+# Authorization-server routes an OAuth client may try on the MCP host itself.
+AUTH_SERVER_PATHS = frozenset({"/register", "/authorize", "/token"})
+AUTH_SERVER_PREFIXES = ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration")
 CACHE_TTL = 60.0
 CACHE_CAP = 512
 SCOPES = ("mcp",)
@@ -210,6 +213,17 @@ class McpOAuthLayer:
                 return await self._json(send, 200, self.config.metadata(),
                                         cache="public, max-age=300")
             return await self._json(send, 405, {"detail": "method_not_allowed"})
+        if path in AUTH_SERVER_PATHS or path.startswith(AUTH_SERVER_PREFIXES):
+            # TASK-3282: a client that can't use the resource metadata (e.g.
+            # it was pointed at an internal address the metadata doesn't name)
+            # falls back to authorization-server routes on this host. They
+            # live in BawtHub, so say where instead of a bare 401.
+            return await self._json(send, 404, {
+                "error": "not_found",
+                "error_description": (
+                    f"Sign-in for BawtHub MCP runs at {self.config.issuer}, not on this server. "
+                    f"Point your MCP client at {self.config.resource} and sign in again."),
+            })
         authz = _header(scope, b"authorization")
         bearer = None
         if len(authz) == 1:

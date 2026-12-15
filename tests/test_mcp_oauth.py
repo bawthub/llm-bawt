@@ -264,3 +264,17 @@ def test_service_principals_need_a_matching_key_export():
         "LLM_BAWT_MCP_SERVICE_PRINCIPALS": "bawthub-web,primary-available-notifier",
         "LLM_BAWT_API_KEY_EXPORTS": exports + ",primary-available-notifier=/run/k/n",
     }) == {mcp.APP_PRINCIPAL, "bawthub-web"}
+
+
+def test_authorization_server_routes_on_the_mcp_host_say_where_to_sign_in():
+    # TASK-3282: Codex pointed at an internal URL ignores the resource metadata
+    # and falls back to these routes here; a bare 401 told it nothing.
+    layer, gate, _ = _layer()
+    for path, method in (("/register", "POST"), ("/.well-known/oauth-authorization-server", "GET"),
+                         ("/.well-known/oauth-authorization-server/mcp", "GET"),
+                         ("/.well-known/openid-configuration", "GET"), ("/authorize", "GET"),
+                         ("/token", "POST")):
+        status, body, headers = _call(layer, gate, path=path, method=method)
+        assert status == 404, path
+        assert ISSUER in body["error_description"] and RESOURCE in body["error_description"]
+        assert "www-authenticate" not in headers
