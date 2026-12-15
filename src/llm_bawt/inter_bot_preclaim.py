@@ -52,15 +52,36 @@ def head_candidate(conn, target: str):
 
     The one definition of "head" (``load_claim_head`` locks and vetoes this
     row; ``deliveries.queue`` health reads it, TASK-1458).
+
+    TASK-3257: not plain FIFO. Claimed work (STEERING/DISPATCHING) still
+    heads; among ready QUEUED rows an ops resume notice goes first, then the
+    user's own chat, then everything else, each class in ordinal order. After
+    a restart the user's messages waited minutes behind bot deliveries and the
+    resume notice arrived after the bot had already moved on.
     """
+    order = "d.ordinal ASC"
+    if conn.dialect.name == "postgresql":
+        order = f"{_PRIORITY}, d.ordinal ASC"
     return conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         WHERE d.target_bot_id=:target AND d.lane='normal'
           AND d.status IN ('QUEUED','STEERING','DISPATCHING')
           AND NOT ({_ACCEPTED_OPEN_DISPATCH})
           AND d.delivery_mode IS DISTINCT FROM 'batched'
-        ORDER BY d.ordinal ASC LIMIT 1
+        ORDER BY {order} LIMIT 1
     """), {"target": target}).mappings().first()
+
+
+# Head priority (TASK-3257): claimed work, then a ready ops resume, then the
+# user's ready chat, then the rest. A delayed row keeps its plain place.
+_PRIORITY = """CASE
+    WHEN d.status <> 'QUEUED' THEN 0
+    WHEN d.available_at > CURRENT_TIMESTAMP THEN 3
+    WHEN d.message_kind = 'OPS_RESUME' THEN 1
+    WHEN d.author_entity_type = 'user' AND d.metadata_json->'prompt_schedule' IS NULL
+         AND (d.metadata_json->'ordinary_chat' IS NOT NULL
+              OR d.metadata_json->'maintenance_user_queue' IS NOT NULL) THEN 2
+    ELSE 3 END"""
 
 
 def user_bypass_candidate(conn, target: str, *, send_now: bool = False):
@@ -290,8 +311,11 @@ def load_steer_jumper(conn, held_head, config):
                 -- prompt or delayed row of the author still fences. So does a
                 -- typed /new (TASK-1412): it resets the session, so a later
                 -- steer must not land in the turn before it.
+                -- A user's newer message never passes their older one
+                -- (TASK-3257): their messages are answered in order.
                 AND NOT (
-                    COALESCE(w.payload_json->>'prefer_steer', 'true') = 'false'
+                    w.author_entity_type IS DISTINCT FROM 'user'
+                    AND COALESCE(w.payload_json->>'prefer_steer', 'true') = 'false'
                     AND COALESCE(w.session_policy, 'continue') = 'continue'
                     AND w.metadata_json->'prompt_schedule' IS NULL
                     AND w.metadata_json->'new_session_intent' IS NULL
