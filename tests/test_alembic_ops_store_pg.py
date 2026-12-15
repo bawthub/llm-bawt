@@ -24,7 +24,7 @@ from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0011_session_private"
+HEAD = "0012_ops_job_progress"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -314,3 +314,17 @@ def test_0008_adds_test_run_pin_to_a_stamped_0007_database(make_db):
     runtime_bootstrap(again)
     stamp(again, "0007_playground_revisions")
     assert alembic_state.upgrade_on_startup(again) == HEAD
+
+
+def test_0012_adds_progress_to_a_stamped_0011_database(make_db):
+    """TASK-3262: a DB stamped at 0011 skips the runtime ops bootstrap, so only
+    0012 can add ops_jobs.progress_json, which every OpsJob read selects."""
+    engine = make_db()
+    runtime_bootstrap(engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE ops_jobs DROP COLUMN progress_json"))
+    stamp(engine, "0011_session_private")
+    assert alembic_state.upgrade_on_startup(engine) == HEAD
+    assert "progress_json" in {c["name"] for c in inspect(engine).get_columns("ops_jobs")}
+    store = ops_store.OpsStore(None, engine=new_process(engine))
+    assert store.list_jobs(limit=1) == []
