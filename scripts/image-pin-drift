@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Report Compose services whose running container is not on its declared image (TASK-3262).
+
+A pin changed in .env (or a rebuilt tag) without recreating the container is
+silent drift: the next unrelated recreate suddenly ships it. For each project
+directory given, this renders the Compose config through scripts/compose-secrets
+(so .env interpolation is the real one), resolves every service's declared image
+to an image ID, and compares it with the running container's image ID.
+
+Prints one line per drifted service and exits 1 when any drift exists, 0 when
+none, 2 when it could not check. With --ping-url and --ping-token-file it pings
+a BawtHub heartbeat monitor only on a clean check, so drift (or a broken
+check) shows up as a missed heartbeat. Values are image IDs, never secrets.
+
+Usage: image-pin-drift [--ping-url URL --ping-token-file PATH] PROJECT_DIR...
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+
+def _run(argv: list[str], cwd: str | None = None) -> str:
+    return subprocess.run(argv, cwd=cwd, check=True, capture_output=True, text=True, timeout=60).stdout
+
+
+def _image_id(ref: str) -> str | None:
+    if ref.startswith("sha256:"):
+        return ref
+    try:
+        return _run(["docker", "image", "inspect", "-f", "{{.Id}}", ref]).strip() or None
+    except subprocess.CalledProcessError:
+        return None
+
+
+def _running(project: str, service: str) -> list[tuple[str, str]]:
+    out = _run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+                "--filter", f"label=com.docker.compose.service={service}"])
+    rows = []
+    for cid in out.split():
+        name, image = _run(["docker", "inspect", "-f", "{{.Name}} {{.Image}}", cid]).split()
+        rows.append((name.lstrip("/"), image))
+    return rows
+
+
+def check(project_dir: str) -> list[str]:
+    wrapper = Path(project_dir, "scripts", "compose-secrets")
+    argv = ([str(wrapper), "--"] if wrapper.exists() else ["docker", "compose"]) + ["config", "--format", "json"]
+    rendered = json.loads(_run(argv, cwd=project_dir))
+    project = rendered["name"]
+    drift = []
+    for service, spec in sorted(rendered["services"].items()):
+        declared = spec.get("image") or f"{project}-{service}"
+        want = _image_id(declared)
+        for name, have in _running(project, service):
+            if want is None:
+                drift.append(f"{project}.{service} ({name}): declared image {declared} is not present locally")
+            elif have != want:
+                drift.append(f"{project}.{service} ({name}): running {have[:19]} but declared "
+                             f"{declared if declared.startswith('sha256:') else declared + ' = ' + want[:19]}")
+    return drift
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--ping-url")
+    parser.add_argument("--ping-token-file")
+    parser.add_argument("project_dirs", nargs="+")
+    args = parser.parse_args()
+    drift: list[str] = []
+    try:
+        for directory in args.project_dirs:
+            drift += check(directory)
+    except Exception as exc:  # a broken check must not look clean
+        print(f"image-pin-drift: could not check: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    for line in drift:
+        print(line)
+    if drift:
+        return 1
+    if args.ping_url and args.ping_token_file:
+        token = Path(args.ping_token_file).read_text().strip()
+        request = urllib.request.Request(args.ping_url, method="POST",
+                                         headers={"Authorization": f"Bearer {token}"})
+        urllib.request.urlopen(request, timeout=10).close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
