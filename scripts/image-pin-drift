@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report Compose services whose running container is not on its declared image (TASK-3262).
+"""Report Compose services whose running container is not on its declared image or config (TASK-3262).
 
 A pin changed in .env (or a rebuilt tag) without recreating the container is
 silent drift: the next unrelated recreate suddenly ships it. For each project
@@ -44,26 +44,42 @@ def _running(project: str, service: str) -> list[tuple[str, str]]:
     rows = []
     for cid in out.split():
         fields = _run(["docker", "inspect", "-f",
-                       '{{.Name}} {{.Image}} {{index .Config.Labels "llm-bawt.ops.dev-target"}}', cid]).split()
-        name, image, dev = (fields + [""])[:3]
+                       '{{.Name}} {{.Image}} {{index .Config.Labels "com.docker.compose.config-hash"}}'
+                       ' {{index .Config.Labels "llm-bawt.ops.dev-target"}}', cid]).split()
+        name, image, chash, dev = (fields + ["", ""])[:4]
         # Exempt: the ops dev reconcile (label llm-bawt.ops.dev-target=1) deploys
         # each dev build by image ID, so the Compose tag is not that service's pin.
         if dev != "1":
-            rows.append((name.lstrip("/"), image))
+            rows.append((name.lstrip("/"), image, chash))
     return rows
+
+
+def _hashes(base: list[str], project_dir: str) -> dict:
+    """Each service's current Compose config hash (what `up` compares to the
+    container's com.docker.compose.config-hash label to decide a recreate)."""
+    out = _run(base + ["config", "--hash", "*"], cwd=project_dir)
+    return dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2)
 
 
 def check(project_dir: str) -> list[tuple[str, str]]:
     """(key, message) per container not on its declared image."""
     wrapper = Path(project_dir, "scripts", "compose-secrets")
-    argv = ([str(wrapper), "--"] if wrapper.exists() else ["docker", "compose"]) + ["config", "--format", "json"]
-    rendered = json.loads(_run(argv, cwd=project_dir))
+    base = [str(wrapper), "--"] if wrapper.exists() else ["docker", "compose"]
+    rendered = json.loads(_run(base + ["config", "--format", "json"], cwd=project_dir))
+    hashes = _hashes(base, project_dir)
     project = rendered["name"]
     drift = []
     for service, spec in sorted(rendered["services"].items()):
         declared = spec.get("image") or f"{project}-{service}"
         want = _image_id(declared)
-        for name, have in _running(project, service):
+        for name, have, chash in _running(project, service):
+            want_hash = hashes.get(service)
+            if want_hash and chash and chash != want_hash:
+                # Config changed (command, env, mounts...) without a recreate:
+                # the next unrelated `up` silently applies it.
+                drift.append((f"{project}.{service}/{name}/config/{chash}/{want_hash}",
+                              f"{project}.{service} ({name}): running config {chash[:12]} but Compose now"
+                              f" renders {want_hash[:12]}: config changed without a recreate"))
             key = f"{project}.{service}/{name}/{have}/{declared}"
             if want is None:
                 # A release repins before pulling and recreating; not drift unless it lasts.
