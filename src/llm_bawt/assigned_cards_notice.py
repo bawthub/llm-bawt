@@ -17,7 +17,9 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +238,27 @@ def fleet_jobs(engine) -> dict[str, list[dict]]:
     return jobs
 
 
+def now_line(now: datetime | None = None, tz_name: str | None = None) -> str:
+    """``[Now: Mon Dec 14 9:25 PM EST (02:25 UTC)]`` in the installation's zone.
+
+    The zone is the installation's configured ``TZ``; without one (or with an
+    unknown name) only UTC is shown. Kept out of the system prompt for caching.
+    """
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    utc = now.strftime("%H:%M UTC")
+    name = (os.environ.get("TZ", "") if tz_name is None else tz_name).strip().lstrip(":")
+    try:
+        zone = ZoneInfo(name) if name and name.upper() not in {"UTC", "ETC/UTC"} else None
+    except Exception:
+        zone = None
+    if zone is None:
+        return f"[Now: {now.strftime('%a %b')} {now.day} {now.strftime('%Y')} {utc}]"
+    local = now.astimezone(zone)
+    hour = local.hour % 12 or 12
+    return (f"[Now: {local.strftime('%a %b')} {local.day} {local.strftime('%Y')} "
+            f"{hour}:{local.strftime('%M %p %Z')} ({utc})]")
+
+
 def render_block(bot_id: str, cards: str, fleet: str) -> str:
     from .prompt_registry import PromptResolver, get_prompt_resolver, render_template
 
@@ -270,7 +293,7 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         activity = fleet_activity(engine, rows, roster) if coordinator else None
         jobs = fleet_jobs(engine) if coordinator else None
         cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster, jobs=jobs)
-        return render_block(bot_id, cards, fleet)
+        return f"{now_line()}\n{render_block(bot_id, cards, fleet)}"
     except Exception:
         logger.warning("assigned cards block failed for %s session %s; the turn continues without it",
                        bot_id, session_id, exc_info=True)
@@ -293,5 +316,5 @@ def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
 
 __all__ = [
     "ASSIGNED_CARDS_KEY", "apply_assigned_cards", "assigned_cards_notice", "card_lines",
-    "fleet_line", "render",
+    "fleet_line", "now_line", "render",
 ]
