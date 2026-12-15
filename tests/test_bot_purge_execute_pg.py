@@ -265,6 +265,27 @@ def test_missing_profile_is_not_found(db):
     assert refused.value.code == "not_found"
 
 
+def test_profile_deleted_first_then_purge_removes_its_leftovers(db):
+    """TASK-3278: a bot deleted without its data can still be purged by id."""
+    with db.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM bot_profile_tags WHERE bot_slug='source'")
+        conn.exec_driver_sql("DELETE FROM bot_profiles WHERE slug='source'")
+    result = run(db, delete_profile=False)
+    assert result["deleted_rows"]["messages"] == 1
+    assert count(db, "SELECT count(*) FROM messages WHERE bot_id='source'") == 0
+    assert count(db, "SELECT count(*) FROM sessions WHERE bot_id='source'") == 0
+    assert count(db, "SELECT count(*) FROM messages WHERE bot_id='dash'") == 1
+
+
+def test_profileless_alias_still_refuses_purge(db):
+    with db.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM bot_profiles WHERE slug='source'")
+        conn.exec_driver_sql("INSERT INTO sessions VALUES ('s-alias','Source!','owner','active')")
+    with pytest.raises(ex.PurgeLocked) as refused:
+        run(db, delete_profile=False)
+    assert refused.value.code == "protected"
+
+
 def test_cross_bot_reference_rolls_back_everything(db):
     with db.begin() as conn:
         conn.exec_driver_sql("INSERT INTO messages VALUES ('foreign','dash','s-active')")
