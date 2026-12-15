@@ -21,12 +21,18 @@ class _Store:
     def __init__(self, _config):
         pass
 
-    def set_value(self, *args):
+    explicit = None
+
+    def set_value_if_unset(self, *args):
+        if _Store.explicit:
+            return _Store.explicit
         _Store.writes.append(args)
+        return args[-1]
 
 
 def _setup(monkeypatch, bots, defs, keys=None):
     _Store.writes = []
+    _Store.explicit = None
     monkeypatch.setattr(md, "_candidate_bots", lambda _c: bots)
     monkeypatch.setattr("llm_bawt.model_catalog.bot_model_ref", lambda _c, bot: bot.default_model)
 
@@ -232,3 +238,11 @@ def test_reachable_no_auth_bot_model_is_still_chosen(monkeypatch):
     _setup(monkeypatch, [_bot("a", "llama@ollama")], defs, keys={"openai-api": "k"})
     _probe(monkeypatch, reachable={"http://ollama:11434/v1/models"})
     assert md.ensure_default_maintenance_model(_catalog_config(refs)) == "llama@ollama"
+
+
+def test_explicit_value_saved_during_lookup_wins(monkeypatch):
+    _setup(monkeypatch, [_bot("a", "llama@ollama")],
+           {"llama@ollama": {"auth_mechanism": "none", "access_path": "ollama"}})
+    _Store.explicit = "chosen@openai-api"
+    assert md.ensure_default_maintenance_model(None) == "chosen@openai-api"
+    assert _Store.writes == []

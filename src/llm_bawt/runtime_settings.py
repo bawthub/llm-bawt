@@ -987,6 +987,46 @@ class RuntimeSettingsStore:
                 session.flush()
             session.commit()
 
+    def set_value_if_unset(self, scope_type: str, scope_id: str, key: str, value: Any) -> Any:
+        """Store ``value`` only while the setting is missing or empty; return the value that holds.
+
+        A default chosen from a slow lookup must not overwrite a choice another
+        writer saved meanwhile (TASK-3161), so the check and write share one
+        transaction, with the row locked on PostgreSQL.
+        """
+        if self.engine is None:
+            raise RuntimeError("Runtime settings DB unavailable")
+        value_json = json.dumps(value, ensure_ascii=False)
+        query = select(RuntimeSetting).where(
+            RuntimeSetting.scope_type == scope_type,
+            RuntimeSetting.scope_id == scope_id,
+            RuntimeSetting.key == key,
+        )
+        if self.engine.dialect.name == "postgresql":
+            query = query.with_for_update()
+        with Session(self.engine) as session:
+            row = session.exec(query).first()
+            if row is not None:
+                try:
+                    current = json.loads(row.value_json) if row.value_json else None
+                except ValueError:
+                    current = row.value_json
+                if current not in (None, ""):
+                    return current
+                row.value_json = value_json
+                row.updated_at = datetime.now(timezone.utc)
+                session.add(row)
+                session.commit()
+                return value
+            try:
+                session.add(RuntimeSetting(scope_type=scope_type, scope_id=scope_id, key=key, value_json=value_json))
+                session.commit()
+            except IntegrityError:
+                # Another writer inserted it first; theirs holds.
+                session.rollback()
+                return self.get_value(scope_type, scope_id, key)
+            return value
+
     def delete_value(self, scope_type: str, scope_id: str, key: str) -> bool:
         """Delete one setting value. Returns True if deleted."""
         if self.engine is None:

@@ -44,3 +44,19 @@ def test_get_value_missing_or_invalid_is_none():
     store, _ = _store()
     assert store.get_value("global", "*", "absent") is None
     assert store.get_value("global", "*", "unrelated") is None
+
+
+def test_set_value_if_unset_keeps_an_existing_choice():
+    """TASK-3161: a default never overwrites a value another writer saved."""
+    store, _engine = _store()
+    store.set_value("global", "*", "maintenance_model", "explicit@keyed")
+    assert store.set_value_if_unset("global", "*", "maintenance_model", "default@local") == "explicit@keyed"
+    assert store.get_value("global", "*", "maintenance_model") == "explicit@keyed"
+
+
+def test_set_value_if_unset_fills_missing_and_empty():
+    store, _engine = _store()
+    assert store.set_value_if_unset("global", "*", "maintenance_model", "default@local") == "default@local"
+    store.set_value("global", "*", "summary_model", "")
+    assert store.set_value_if_unset("global", "*", "summary_model", "default@local") == "default@local"
+    assert store.get_value("global", "*", "summary_model") == "default@local"

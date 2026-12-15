@@ -296,7 +296,10 @@ def ensure_default_maintenance_model(config: Any) -> str | None:
     try:
         from ..runtime_settings import RuntimeSettingsStore
 
-        RuntimeSettingsStore(config).set_value("global", "*", SETTING_KEY, ref)
+        stored = RuntimeSettingsStore(config).set_value_if_unset("global", "*", SETTING_KEY, ref)
+        if stored != ref:
+            # Someone set it explicitly while we looked; their choice holds.
+            return stored or None
         log.info("maintenance_model was unset; defaulted to %s", ref)
     except Exception as error:
         # Still serve this call; the next resolve retries the write.
