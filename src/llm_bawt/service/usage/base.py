@@ -15,6 +15,7 @@ snapshot.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -49,6 +50,15 @@ class UsageAdapter(ABC):
     def anchored_balance_row(self, store):
         """Read the live anchor; dual-source adapters may reconcile ledger gaps."""
         return store.read(self.provider)
+
+    @contextlib.contextmanager
+    def pinned_balance_mode(self, mode: str | None):
+        """Serve ``balance_mode`` as ``mode`` inside this block (TASK-3293).
+
+        Adapters whose mode needs a database read pin the value read once off
+        the event loop, so the report path never repeats that read on the loop.
+        """
+        yield
 
     def capabilities(self) -> dict[str, bool]:
         """Balance capability flags every report of this adapter carries."""

@@ -244,11 +244,15 @@ async def get_usage(provider: str, *, force: bool = False) -> ProviderUsage | No
     adapter = _REGISTRY.get(provider)
     if adapter is None:
         return None
-    snap = await _report(adapter, force=force)
-    if adapter.balance_mode == BALANCE_ANCHOR:
-        snap = await asyncio.to_thread(_with_anchored_balance, adapter, snap)
-    if adapter.balance_mode:
-        snap = await asyncio.to_thread(_with_ledger_spend, adapter, snap)
+    # TASK-3293: some adapters read their mode from the database; read it
+    # once off the loop and serve that value for the rest of this report.
+    mode = await asyncio.to_thread(getattr, adapter, "balance_mode")
+    with adapter.pinned_balance_mode(mode):
+        snap = await _report(adapter, force=force)
+        if mode == BALANCE_ANCHOR:
+            snap = await asyncio.to_thread(_with_anchored_balance, adapter, snap)
+        if mode:
+            snap = await asyncio.to_thread(_with_ledger_spend, adapter, snap)
     return snap
 
 

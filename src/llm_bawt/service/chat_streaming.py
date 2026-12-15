@@ -669,9 +669,11 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         from ..entity_presentation import EntityPresentationResolver
         assistant_author = AuthorReference.bot(bot_id)
-        author_presentations = EntityPresentationResolver(
-            self._turn_log_store.engine
-        ).resolve_many_safe([user_author, assistant_author])
+        # TASK-3293: two sync DB reads; keep them off the event loop.
+        author_presentations = await asyncio.to_thread(
+            EntityPresentationResolver(self._turn_log_store.engine).resolve_many_safe,
+            [user_author, assistant_author],
+        )
 
         sent_at = await asyncio.to_thread(trigger_sent_at, self, request)
         await _turn_worker._publish_unified({

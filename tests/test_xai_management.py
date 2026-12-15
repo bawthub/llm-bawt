@@ -414,3 +414,24 @@ async def test_switch_during_inflight_read_does_not_publish_old_credit(offline, 
     snap = await usage.get_usage("xai")
     assert snap.status == "error" and snap.balance is None and not snap.cached
     assert usage.get_cached("xai") is None
+
+
+@pytest.mark.asyncio
+async def test_usage_report_never_reads_the_connection_store_on_the_event_loop(offline, monkeypatch):
+    """TASK-3293: balance_mode's store read ran on the loop inside every report."""
+    import threading
+
+    loop_thread = threading.get_ident()
+    offline.records[CONNECTION_ID] = record()
+    mock_report(monkeypatch)
+    real_load = offline.load
+    threads = []
+
+    def load(provider):
+        threads.append(threading.get_ident())
+        return real_load(provider)
+
+    monkeypatch.setattr(offline, "load", load)
+    snap = await usage.get_usage("xai")
+    assert snap.status == "ok" and not snap.manual_balance_supported
+    assert threads and loop_thread not in threads

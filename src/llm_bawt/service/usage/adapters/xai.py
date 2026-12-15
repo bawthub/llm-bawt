@@ -8,8 +8,10 @@ anchor. Ledger spend may still be shown separately, never subtracted here.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import time
+from contextvars import ContextVar
 
 import httpx
 
@@ -18,6 +20,9 @@ from ...providers.xai_management import CONNECTION_ID, balance_url, prepaid_usd,
 from ..balance import BALANCE_ANCHOR, BALANCE_PROVIDER
 from ..canonical import STATUS_ERROR, STATUS_OK, STATUS_RATE_LIMITED, STATUS_UNAUTHORIZED, UsageBalance
 from .api_key_balance import ApiKeyBalanceAdapter
+
+# TASK-3293: the mode read once off the loop for the report being built.
+_PINNED_MODE: ContextVar[str | None] = ContextVar("xai_balance_mode", default=None)
 
 
 class XaiUsageAdapter(ApiKeyBalanceAdapter):
@@ -39,10 +44,21 @@ class XaiUsageAdapter(ApiKeyBalanceAdapter):
 
     @property
     def balance_mode(self):
+        pinned = _PINNED_MODE.get()
+        if pinned is not None:
+            return pinned
         try:
             return BALANCE_ANCHOR if self._management_connection() is None else BALANCE_PROVIDER
         except Exception:  # unknown configuration must not enable manual writes
             return BALANCE_PROVIDER
+
+    @contextlib.contextmanager
+    def pinned_balance_mode(self, mode):
+        token = _PINNED_MODE.set(mode)
+        try:
+            yield
+        finally:
+            _PINNED_MODE.reset(token)
 
     def report_identity(self):
         record = self._management_connection()

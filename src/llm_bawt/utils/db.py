@@ -223,6 +223,9 @@ def build_engine(
         connect_args=connect_args,
     )
     set_utc_on_connect(engine)
+    from . import loop_db_guard
+
+    loop_db_guard.install(engine)
     return engine
 
 
