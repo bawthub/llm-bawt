@@ -5,6 +5,7 @@ import gc
 import io
 import json
 import logging
+import math
 import threading
 import time
 
@@ -183,6 +184,37 @@ def test_long_stall_is_captured_once_during_cooldown_and_blocked_output(monkeypa
     dump = json.loads(lines[3][len(b"WARNING event_loop_stall_threads "):])
     assert dump["stall_episode"] == long["stall_episode"]
     assert any(t.startswith("event-loop-watchdog-output:") for t in dump["threads"])
+
+
+def test_stall_the_watcher_never_saw_is_logged_on_recovery(monkeypatch):
+    """TASK-3281: a frozen process or held GIL also stops the watcher thread."""
+    monitor = LoopStallWatchdog()
+    monitor._loop_thread = threading.get_ident()
+    lines = []
+    monkeypatch.setattr(loop_watchdog, "_write_fd", lambda _fd, line: lines.append(line) or len(line))
+    monitor._writer.start()
+    try:
+        monitor._deadline = time.monotonic() - 0.68  # watcher never sampled this one
+        monitor._beat()
+        monitor._deadline = time.monotonic() - 0.70  # inside the rate limit
+        monitor._beat()
+        deadline = time.monotonic() + HANG_GUARD
+        while not lines and time.monotonic() < deadline:
+            time.sleep(0.01)
+        monitor._last_missed_log = -math.inf
+        monitor._deadline = time.monotonic() - 0.30
+        monitor._sample_stall()  # watcher saw this one: its own capture, no missed line
+        monitor._beat()
+    finally:
+        monitor._close_output()
+        monitor._writer.join(HANG_GUARD)
+    missed = [json.loads(line.split(b" ", 2)[2]) for line in lines if b'"watchdog_missed"' in line]
+    assert len(missed) == 1
+    assert missed[0]["lag_ms_at_capture"] >= 680 and missed[0]["frames"] == []
+    assert "cpus" in missed[0]
+    assert not any(line.startswith(b"WARNING event_loop_stall_threads") and b'"stall_episode":1,' in line
+                   for line in lines)
+    assert monitor.snapshot()["event_loop_stalls_total"] == 3
 
 
 def test_gc_clock_reports_a_running_collection_and_recent_pauses():

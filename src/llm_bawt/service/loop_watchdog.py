@@ -182,7 +182,9 @@ class LoopStallWatchdog:
         self._deadline = 0.0
         self._episode_counted = False
         self._long_captured = False
+        self._episode_seen = False
         self._last_log = -math.inf
+        self._last_missed_log = -math.inf
         self._output_ready = threading.Condition()
         self._pending_long = deque(maxlen=MAX_PENDING_LONG_STACKS)
         self._pending_short = None
@@ -233,10 +235,32 @@ class LoopStallWatchdog:
             lag = max(0, now - self._deadline)
             self._record_stall(lag)
             self._samples.append((now, lag))
+            missed = (lag >= self._threshold and not self._episode_seen
+                      and now - self._last_missed_log >= LOG_INTERVAL_SECONDS)
+            if missed:
+                self._last_missed_log = now
             self._episode_counted = False
+            self._episode_seen = False
             self._long_captured = False
             self._deadline = now + self._heartbeat_interval
+        if missed:
+            self._queue_missed(now, lag)
         return lag
+
+    def _queue_missed(self, now: float, lag: float) -> None:
+        """A stall the watchdog thread never saw while it lasted (TASK-3281).
+
+        The watchdog samples every heartbeat, so it only misses a stall when
+        it could not run Python either: the whole process was descheduled or
+        frozen, or another thread held the GIL inside C code. No loop frame is
+        available afterwards; the line records that the cause was outside the
+        loop's own Python code. Only queues; the writer thread does the I/O.
+        """
+        context = {"watchdog_missed": True, **self._gc.describe(now, lag)}
+        with self._output_ready:
+            if not self._output_closed and self._pending_short is None:
+                self._pending_short = (lag, [], self._stall_count, context, None)
+                self._output_ready.notify()
 
     async def _heartbeat(self) -> None:
         while not self._stop.is_set():
@@ -254,6 +278,7 @@ class LoopStallWatchdog:
             if lag < self._threshold:
                 return
             first = not self._episode_counted
+            self._episode_seen = True
             self._record_stall(lag)
             long = lag >= LONG_STALL_SECONDS
             if long:
