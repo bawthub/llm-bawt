@@ -38,56 +38,70 @@ def _image_id(ref: str) -> str | None:
         return None
 
 
-def _running(project: str, service: str) -> list[tuple[str, str]]:
-    out = _run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
-                "--filter", f"label=com.docker.compose.service={service}"])
+def _running(project: str) -> list[dict]:
+    """Running containers of ``project`` with the labels the check needs."""
     rows = []
-    for cid in out.split():
-        fields = _run(["docker", "inspect", "-f",
-                       '{{.Name}} {{.Image}} {{index .Config.Labels "com.docker.compose.config-hash"}}'
-                       ' {{index .Config.Labels "llm-bawt.ops.dev-target"}}', cid]).split()
-        name, image, chash, dev = (fields + ["", ""])[:4]
+    for cid in _run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}"]).split():
+        info = json.loads(_run(["docker", "inspect", "-f",
+                                '{"name":{{json .Name}},"image":{{json .Image}},"labels":{{json .Config.Labels}}}',
+                                cid]))
+        labels = info["labels"] or {}
         # Exempt: the ops dev reconcile (label llm-bawt.ops.dev-target=1) deploys
         # each dev build by image ID, so the Compose tag is not that service's pin.
-        if dev != "1":
-            rows.append((name.lstrip("/"), image, chash))
+        if labels.get("llm-bawt.ops.dev-target") == "1":
+            continue
+        rows.append({"name": info["name"].lstrip("/"), "image": info["image"],
+                     "service": labels.get("com.docker.compose.service", ""),
+                     "hash": labels.get("com.docker.compose.config-hash", ""),
+                     "files": labels.get("com.docker.compose.project.config_files", "")})
     return rows
 
 
-def _hashes(base: list[str], project_dir: str) -> dict:
-    """Each service's current Compose config hash (what `up` compares to the
-    container's com.docker.compose.config-hash label to decide a recreate)."""
-    out = _run(base + ["config", "--hash", "*"], cwd=project_dir)
-    return dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2)
+def _render(base: list[str], project_dir: str, files: str) -> tuple[dict, dict]:
+    """(services, config hashes) rendered with exactly the Compose files the
+    container was created from (its config_files label), so extra files such
+    as house or overlay files are covered too (TASK-3283)."""
+    argv = base + [arg for f in files.split(",") if f for arg in ("-f", f)]
+    services = json.loads(_run(argv + ["config", "--format", "json"], cwd=project_dir))["services"]
+    out = _run(argv + ["config", "--hash", "*"], cwd=project_dir)
+    hashes = dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2)
+    return services, hashes
 
 
 def check(project_dir: str) -> list[tuple[str, str]]:
-    """(key, message) per container not on its declared image."""
+    """(key, message) per container not on its declared image or config."""
     wrapper = Path(project_dir, "scripts", "compose-secrets")
     base = [str(wrapper), "--"] if wrapper.exists() else ["docker", "compose"]
-    rendered = json.loads(_run(base + ["config", "--format", "json"], cwd=project_dir))
-    hashes = _hashes(base, project_dir)
-    project = rendered["name"]
+    project = json.loads(_run(base + ["config", "--format", "json"], cwd=project_dir))["name"]
+    renders: dict = {}
     drift = []
-    for service, spec in sorted(rendered["services"].items()):
+    for row in sorted(_running(project), key=lambda r: (r["service"], r["name"])):
+        if row["files"] not in renders:
+            renders[row["files"]] = _render(base, project_dir, row["files"])
+        services, hashes = renders[row["files"]]
+        service, name, have = row["service"], row["name"], row["image"]
+        spec = services.get(service)
+        if spec is None:
+            drift.append((f"{project}.{service}/{name}/orphan", f"{project}.{service} ({name}): running but"
+                                                               f" no longer in its Compose files"))
+            continue
+        want_hash = hashes.get(service)
+        if want_hash and row["hash"] and row["hash"] != want_hash:
+            # Config changed (command, env, mounts...) without a recreate:
+            # the next unrelated `up` silently applies it.
+            drift.append((f"{project}.{service}/{name}/config/{row['hash']}/{want_hash}",
+                          f"{project}.{service} ({name}): running config {row['hash'][:12]} but Compose now"
+                          f" renders {want_hash[:12]}: config changed without a recreate"))
         declared = spec.get("image") or f"{project}-{service}"
         want = _image_id(declared)
-        for name, have, chash in _running(project, service):
-            want_hash = hashes.get(service)
-            if want_hash and chash and chash != want_hash:
-                # Config changed (command, env, mounts...) without a recreate:
-                # the next unrelated `up` silently applies it.
-                drift.append((f"{project}.{service}/{name}/config/{chash}/{want_hash}",
-                              f"{project}.{service} ({name}): running config {chash[:12]} but Compose now"
-                              f" renders {want_hash[:12]}: config changed without a recreate"))
-            key = f"{project}.{service}/{name}/{have}/{declared}"
-            if want is None:
-                # A release repins before pulling and recreating; not drift unless it lasts.
-                drift.append((key, f"{project}.{service} ({name}): release in progress? running {have[:19]},"
-                                   f" pinned {declared} not pulled yet"))
-            elif have != want:
-                drift.append((key, f"{project}.{service} ({name}): running {have[:19]} but declared "
-                                   f"{declared if declared.startswith('sha256:') else declared + ' = ' + want[:19]}"))
+        key = f"{project}.{service}/{name}/{have}/{declared}"
+        if want is None:
+            # A release repins before pulling and recreating; not drift unless it lasts.
+            drift.append((key, f"{project}.{service} ({name}): release in progress? running {have[:19]},"
+                               f" pinned {declared} not pulled yet"))
+        elif have != want:
+            drift.append((key, f"{project}.{service} ({name}): running {have[:19]} but declared "
+                               f"{declared if declared.startswith('sha256:') else declared + ' = ' + want[:19]}"))
     return drift
 
 
