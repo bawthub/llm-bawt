@@ -20,6 +20,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -45,13 +46,15 @@ def _running(project: str, service: str) -> list[tuple[str, str]]:
         fields = _run(["docker", "inspect", "-f",
                        '{{.Name}} {{.Image}} {{index .Config.Labels "llm-bawt.ops.dev-target"}}', cid]).split()
         name, image, dev = (fields + [""])[:3]
-        # The dev reconcile deploys its own build by image ID; Compose's tag is not its pin.
+        # Exempt: the ops dev reconcile (label llm-bawt.ops.dev-target=1) deploys
+        # each dev build by image ID, so the Compose tag is not that service's pin.
         if dev != "1":
             rows.append((name.lstrip("/"), image))
     return rows
 
 
-def check(project_dir: str) -> list[str]:
+def check(project_dir: str) -> list[tuple[str, str]]:
+    """(key, message) per container not on its declared image."""
     wrapper = Path(project_dir, "scripts", "compose-secrets")
     argv = ([str(wrapper), "--"] if wrapper.exists() else ["docker", "compose"]) + ["config", "--format", "json"]
     rendered = json.loads(_run(argv, cwd=project_dir))
@@ -61,11 +64,14 @@ def check(project_dir: str) -> list[str]:
         declared = spec.get("image") or f"{project}-{service}"
         want = _image_id(declared)
         for name, have in _running(project, service):
+            key = f"{project}.{service}/{name}/{have}/{declared}"
             if want is None:
-                drift.append(f"{project}.{service} ({name}): declared image {declared} is not present locally")
+                # A release repins before pulling and recreating; not drift unless it lasts.
+                drift.append((key, f"{project}.{service} ({name}): release in progress? running {have[:19]},"
+                                   f" pinned {declared} not pulled yet"))
             elif have != want:
-                drift.append(f"{project}.{service} ({name}): running {have[:19]} but declared "
-                             f"{declared if declared.startswith('sha256:') else declared + ' = ' + want[:19]}")
+                drift.append((key, f"{project}.{service} ({name}): running {have[:19]} but declared "
+                                   f"{declared if declared.startswith('sha256:') else declared + ' = ' + want[:19]}"))
     return drift
 
 
@@ -73,18 +79,35 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--ping-url")
     parser.add_argument("--ping-token-file")
+    parser.add_argument("--state-file", help="remembers when each mismatch was first seen")
+    parser.add_argument("--grace-minutes", type=float, default=30.0,
+                        help="a mismatch counts as drift only after lasting this long (a release's repin-to-recreate)")
     parser.add_argument("project_dirs", nargs="+")
     args = parser.parse_args()
-    drift: list[str] = []
+    drift: list[tuple[str, str]] = []
     try:
         for directory in args.project_dirs:
             drift += check(directory)
     except Exception as exc:  # a broken check must not look clean
         print(f"image-pin-drift: could not check: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
-    for line in drift:
-        print(line)
-    if drift:
+    now = time.time()
+    seen: dict = {}
+    if args.state_file:
+        try:
+            seen = json.loads(Path(args.state_file).read_text())
+        except (OSError, ValueError):
+            seen = {}
+    first = {key: float(seen.get(key, now)) for key, _ in drift}
+    if args.state_file:
+        Path(args.state_file).write_text(json.dumps(first))
+    paging = False
+    for key, message in drift:
+        minutes = (now - first[key]) / 60
+        late = not args.state_file or minutes >= args.grace_minutes
+        paging |= late
+        print(("DRIFT " if late else f"pending {minutes:.0f}/{args.grace_minutes:.0f} min: ") + message)
+    if paging:
         return 1
     if args.ping_url and args.ping_token_file:
         token = Path(args.ping_token_file).read_text().strip()
