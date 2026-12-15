@@ -58,7 +58,10 @@ def test_public_policy_send_uses_one_typed_admission(monkeypatch, policy, mode, 
         "recipient", "operator", "Keep this task exactly.", "task-reset-1",
     )
     assert intent.author.entity_type == author_type
-    assert captured["metadata"] == {"caller_marker": "preserved"}
+    # Caller metadata is kept; the server stamps that the policy was explicit.
+    assert captured["metadata"] == {
+        "caller_marker": "preserved", "_session_policy_explicit": True,
+    }
     assert captured["task_id"] == "task-1"
     assert captured["payload"]["messages"] == [
         {"role": "user", "content": (
