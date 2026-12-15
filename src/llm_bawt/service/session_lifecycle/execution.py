@@ -257,27 +257,6 @@ class NewSessionExecution:
         )
 
     @staticmethod
-    def human_turn(service: Any, request: Any) -> bool:
-        """True for a human chat turn, direct or queued (TASK-3279).
-
-        A queued human turn carries ``inter_bot_delivery_id`` too, so the
-        trusted admission producer decides: only ``ordinary`` is a human
-        turn. Bot sends, schedules, retries and setup never auto-rotate.
-        """
-        inbound = getattr(request, "inter_bot_delivery_id", None)
-        if not inbound:
-            return True
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        try:
-            record = dispatcher.store.get(inbound) if dispatcher is not None else None
-        except Exception:
-            return False
-        if record is None:
-            return False
-        metadata = getattr(record, "metadata", None) or {}
-        return metadata.get("_request_identity_producer") == "ordinary"
-
-    @staticmethod
     def working_memory_mode(service: Any, delivery_id: str | None) -> str:
         """The successor mode of a durable /new, from its own persisted intent.
 
@@ -360,16 +339,29 @@ class NewSessionExecution:
     ) -> PreparedNewSession:
         plan = AgentResetPlan.from_request(request, user_prompt, thread_binding)
         if (plan is None and is_agent and not prompt_record and not delivery_id
-                and not user_prompt.lstrip().startswith("/")
-                and NewSessionExecution.human_turn(service, request)):
-            from .auto_new import auto_new_due
+                and not user_prompt.lstrip().startswith("/")):
+            from .auto_new import auto_new_due, auto_new_source_allowed, replayed_auto_new
 
-            decision = auto_new_due(
-                service, llm_bawt, bot_id=bot_id,
-                user_id=getattr(llm_bawt, "user_id", None) or getattr(request, "user", None) or "",
-                backend_name=backend_name, thread_binding=thread_binding,
-            )
+            # TASK-3303: any source but retries/setup rotates. A delivery's
+            # rotation is keyed to that delivery (like a delivered /new), so
+            # a redispatch replays the same reset instead of a second one.
+            inbound = getattr(request, "inter_bot_delivery_id", None)
+            auto_user = getattr(llm_bawt, "user_id", None) or getattr(request, "user", None) or ""
+            decision = None
+            if auto_new_source_allowed(service, request):
+                replay = replayed_auto_new(
+                    service, llm_bawt, bot_id=bot_id, user_id=auto_user,
+                    delivery_id=inbound, backend_name=backend_name,
+                ) if inbound else None
+                if replay is not None:
+                    thread_binding, decision = replay
+                else:
+                    decision = auto_new_due(
+                        service, llm_bawt, bot_id=bot_id, user_id=auto_user,
+                        backend_name=backend_name, thread_binding=thread_binding,
+                    )
             if decision is not None:
+                delivery_id = inbound or None
                 plan = AgentResetPlan(
                     Continuity.CONFIGURED,
                     (thread_binding or {}).get("thread_session_id"), True, auto=decision,

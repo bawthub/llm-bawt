@@ -82,6 +82,78 @@ def auto_new_due(
     )
 
 
+# TASK-3303: producers whose turn never starts a fresh session. A retry
+# re-runs a failed or interrupted turn whose session holds its partial work;
+# setup and maintenance turns are system plumbing, not work.
+NO_AUTO_NEW_PRODUCERS = frozenset({"retry", "setup", "maintenance"})
+
+
+def auto_new_source_allowed(service: Any, request: Any) -> bool:
+    """Whether this turn's source may start a fresh session (TASK-3303).
+
+    The requirement is "any turn that ends > 80%". Human turns, bot sends, schedules
+    and wake-ups all rotate; retries, setup and maintenance never do, and an
+    explicit session policy on a delivery is the caller's own choice. The
+    producer comes from the trusted admission stamp, never request fields.
+    """
+    inbound = getattr(request, "inter_bot_delivery_id", None)
+    if not inbound:
+        return True
+    if getattr(request, "inter_bot_session_policy", None):
+        return False
+    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+    try:
+        record = dispatcher.store.get(inbound) if dispatcher is not None else None
+    except Exception:
+        return False
+    if record is None:
+        return False
+    producer = (getattr(record, "metadata", None) or {}).get("_request_identity_producer")
+    return bool(producer) and producer not in NO_AUTO_NEW_PRODUCERS
+
+
+def replayed_auto_new(
+    service: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
+    delivery_id: str, backend_name: str,
+) -> tuple[dict, AutoNewDecision] | None:
+    """A redispatched delivery whose earlier attempt already rotated (TASK-3303).
+
+    The keyed successor exists, so the gauge now reads the fresh session.
+    Replay the same reset from the archived predecessor (idempotent rotation,
+    same seed source) instead of answering unseeded in the successor.
+    """
+    from ..agent_new_rotation import delivery_new_predecessor
+
+    predecessor = delivery_new_predecessor(
+        llm_bawt, bot_id=bot_id, user_id=user_id, delivery_id=delivery_id,
+    )
+    if not predecessor:
+        return None
+    binding = service._resolve_thread_sdk_key(
+        llm_bawt, {"thread_session_id": predecessor}, backend_name,
+    )
+    bot_config = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
+    threshold = int(bot_config.get("compact_threshold") or 0)
+    resident = _predecessor_resident(llm_bawt, predecessor)
+    percent = int(resident * 100 // threshold) if resident and threshold > 0 else 0
+    return binding, AutoNewDecision(
+        percent_used=percent, trigger_percent=percent, resident_tokens=resident,
+        compact_threshold=threshold, usage_turn_id=None,
+    )
+
+
+def _predecessor_resident(llm_bawt: Any, session_id: str) -> int:
+    """The archived session's last terminal resident size, 0 when unknown."""
+    backend = getattr(getattr(llm_bawt, "history_manager", None), "_db_backend", None)
+    try:
+        row = backend.get_session(session_id) if backend is not None else None
+        stats = ((row or {}).get("session_metadata") or {}).get("context_stats") or {}
+        usage = stats.get("usage") or {}
+        return int(usage.get("resident_tokens") or usage.get("input_tokens") or 0)
+    except Exception:
+        return 0
+
+
 def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "on"}

@@ -184,23 +184,90 @@ def _delivery_service(producer):
         store=SimpleNamespace(get=lambda _id: record)))
 
 
-@pytest.mark.parametrize(("producer", "checked"), [
-    ("ordinary", True), ("bot", False), ("schedule", False), ("retry", False), (None, False),
-])
-def test_only_queued_human_turns_are_checked(monkeypatch, producer, checked):
-    check = Mock(return_value=None)
-    monkeypatch.setattr(auto_new, "auto_new_due", check)
-    service = _delivery_service(producer)
+def _prepare_delivery_turn(monkeypatch, service, *, policy=None):
     service._maybe_summarize_on_new = Mock()
     service._maybe_rotate_agent_session = Mock(return_value=None)
     service._resolve_active_thread_binding = Mock(return_value=None)
     monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
                         lambda *_a, **_kw: None)
     monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
-    NewSessionExecution.prepare_agent(
+    return NewSessionExecution.prepare_agent(
         service, SimpleNamespace(config_resolver=None),
-        SimpleNamespace(inter_bot_delivery_id="d1"),
+        SimpleNamespace(inter_bot_delivery_id="d1", inter_bot_session_policy=policy),
         bot_id="fixture", model_alias="model", user_prompt="hello",
         thread_binding={"thread_session_id": "old"}, delivery_id=None, backend_name="codex",
     )
+
+
+# TASK-3303: the requirement is "any turn that ends > 80%"; only retries, setup and
+# maintenance (and a caller's explicit session policy) keep the session.
+@pytest.mark.parametrize(("producer", "checked"), [
+    ("ordinary", True), ("bot", True), ("schedule", True),
+    ("retry", False), ("setup", False), ("maintenance", False), (None, False),
+])
+def test_every_turn_source_but_retries_and_setup_is_checked(monkeypatch, producer, checked):
+    check = Mock(return_value=None)
+    monkeypatch.setattr(auto_new, "auto_new_due", check)
+    _prepare_delivery_turn(monkeypatch, _delivery_service(producer))
     assert check.called is checked
+
+
+def test_an_explicit_session_policy_is_not_overridden(monkeypatch):
+    check = Mock(return_value=None)
+    monkeypatch.setattr(auto_new, "auto_new_due", check)
+    _prepare_delivery_turn(monkeypatch, _delivery_service("bot"), policy="continue")
+    assert not check.called
+
+
+DECISION = AutoNewDecision(percent_used=85, trigger_percent=80, resident_tokens=85_000,
+                           compact_threshold=100_000, usage_turn_id="t1")
+
+
+def test_a_delivery_turn_rotates_keyed_to_its_delivery(monkeypatch):
+    monkeypatch.setattr(auto_new, "auto_new_due", Mock(return_value=DECISION))
+    service = _delivery_service("bot")
+    result = _prepare_delivery_turn(monkeypatch, service)
+    rotate = service._maybe_rotate_agent_session.call_args
+    assert rotate.kwargs["delivery_id"] == "d1" and rotate.kwargs["force"] is True
+    assert result.auto_new == DECISION
+    assert result.bridge_reset_action == "reset_follow_up"
+
+
+def test_a_redispatched_delivery_replays_its_reset_from_the_predecessor(monkeypatch):
+    due = Mock(return_value=None)
+    monkeypatch.setattr(auto_new, "auto_new_due", due)
+    replay = Mock(return_value=({"thread_session_id": "archived"}, DECISION))
+    monkeypatch.setattr(auto_new, "replayed_auto_new", replay)
+    service = _delivery_service("bot")
+    result = _prepare_delivery_turn(monkeypatch, service)
+    assert not due.called
+    assert replay.call_args.kwargs["delivery_id"] == "d1"
+    summarized = service._maybe_summarize_on_new.call_args.kwargs["thread_binding"]
+    assert summarized == {"thread_session_id": "archived"}
+    assert service._maybe_rotate_agent_session.call_args.kwargs["delivery_id"] == "d1"
+    assert result.auto_new == DECISION
+
+
+def test_replay_reads_the_archived_predecessor(monkeypatch):
+    monkeypatch.setattr("llm_bawt.service.agent_new_rotation.delivery_new_predecessor",
+                        lambda *_a, **_kw: "archived")
+    session = {"session_metadata": {"context_stats": {"usage": {"resident_tokens": 90_000}}}}
+    llm = SimpleNamespace(
+        client=SimpleNamespace(_bot_config={"compact_threshold": 100_000}),
+        history_manager=SimpleNamespace(_db_backend=SimpleNamespace(get_session=lambda _s: session)),
+    )
+    service = SimpleNamespace(_resolve_thread_sdk_key=lambda _l, binding, _b: {**binding, "sdk": "k"})
+    binding, decision = auto_new.replayed_auto_new(
+        service, llm, bot_id="fixture", user_id="user", delivery_id="d1", backend_name="codex",
+    )
+    assert binding == {"thread_session_id": "archived", "sdk": "k"}
+    assert decision.percent_used == 90 and decision.resident_tokens == 90_000
+
+
+def test_no_replay_without_a_keyed_successor(monkeypatch):
+    monkeypatch.setattr("llm_bawt.service.agent_new_rotation.delivery_new_predecessor",
+                        lambda *_a, **_kw: None)
+    assert auto_new.replayed_auto_new(
+        SimpleNamespace(), SimpleNamespace(), bot_id="b", user_id="u",
+        delivery_id="d1", backend_name="codex",
+    ) is None
