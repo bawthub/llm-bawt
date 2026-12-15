@@ -257,6 +257,26 @@ class NewSessionExecution:
         )
 
     @staticmethod
+    def human_turn(service: Any, request: Any) -> bool:
+        """True for a human chat turn, direct or queued (TASK-3279).
+
+        A queued human turn carries ``inter_bot_delivery_id`` too, so the
+        trusted admission producer decides: only ``ordinary`` is a human
+        turn. Bot sends, schedules, retries and setup never auto-rotate.
+        """
+        inbound = getattr(request, "inter_bot_delivery_id", None)
+        if not inbound:
+            return True
+        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+        try:
+            record = dispatcher.store.get(inbound) if dispatcher is not None else None
+        except Exception:
+            return False
+        if record is None:
+            return False
+        return (record.metadata or {}).get("_request_identity_producer") == "ordinary"
+
+    @staticmethod
     def working_memory_mode(service: Any, delivery_id: str | None) -> str:
         """The successor mode of a durable /new, from its own persisted intent.
 
@@ -339,7 +359,8 @@ class NewSessionExecution:
     ) -> PreparedNewSession:
         plan = AgentResetPlan.from_request(request, user_prompt, thread_binding)
         if (plan is None and is_agent and not prompt_record and not delivery_id
-                and not user_prompt.lstrip().startswith("/")):
+                and not user_prompt.lstrip().startswith("/")
+                and NewSessionExecution.human_turn(service, request)):
             from .auto_new import auto_new_due
 
             decision = auto_new_due(
@@ -425,8 +446,11 @@ class NewSessionExecution:
         elif plan and plan.continuity is Continuity.CLEAN:
             seed = []
         else:
+            # An automatic reset seeds exactly like a typed /new; only the
+            # seed builder sees the command, the outbound prompt is unchanged.
             seed = maybe_build_session_seed(
-                llm_bawt, bot_id, model_alias, user_prompt, service,
+                llm_bawt, bot_id, model_alias,
+                "/new" if plan and plan.auto else user_prompt, service,
                 thread_binding=thread_binding,
                 history_scope=reset_scope,
             )

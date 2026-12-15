@@ -368,6 +368,7 @@ class ChatNonStreamMixin:
             llm_start_time = time.time()
             cancelled = False
             direct_token_usage_holder: list[dict | None] = [None]
+            auto_new_decision = None
             terminal_snapshot = None
             terminal_finalizing = False
             from .turn_terminal_finalize import NonstreamTerminalMetadata
@@ -637,6 +638,7 @@ class ChatNonStreamMixin:
                 )
                 inject_seed_messages = prepared_reset.seed_messages
                 thread_binding = prepared_reset.thread_binding
+                auto_new_decision = prepared_reset.auto_new
 
                 # TASK-709 F4: refresh the outer ``resolved_session_id`` from
                 # the post-rotation binding so ``turn_complete`` emits point at
@@ -967,6 +969,10 @@ class ChatNonStreamMixin:
                 get_token_usage = getattr(llm_bawt.client, "get_token_usage", None)
                 if is_agent_backend and callable(get_token_usage):
                     token_usage = get_token_usage()
+                if auto_new_decision is not None and isinstance(token_usage, dict):
+                    from .session_lifecycle.auto_new import stamp_auto_new
+
+                    token_usage = stamp_auto_new(dict(token_usage), auto_new_decision)
                 if response_text:
                     await self._publish_nonstream_turn_event(
                         bot_id=bot_id,

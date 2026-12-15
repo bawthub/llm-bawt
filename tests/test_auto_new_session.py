@@ -23,7 +23,8 @@ def test_settings_are_a_per_bot_switch_and_a_global_percent():
 
 
 @pytest.mark.parametrize(("resident", "threshold", "percent", "due"), [
-    (80_000, 100_000, 80, True),
+    (80_001, 100_000, 80, True),
+    (80_000, 100_000, 80, False),
     (79_999, 100_000, 80, False),
     (90_000, 100_000, 0, False),
     (None, 100_000, 80, False),
@@ -141,3 +142,65 @@ def test_commands_and_deliveries_skip_the_check(monkeypatch, prompt):
         thread_binding={"thread_session_id": "old"}, delivery_id=None, backend_name="codex",
     )
     check.assert_not_called()
+
+
+def _real_seed_fixture(monkeypatch, events):
+    import llm_bawt.service.routes.history_seed as history_seed
+
+    monkeypatch.setattr(history_seed, "build_context_seed",
+                        lambda *_a, **_kw: {"messages": [{"role": "user", "content": "carried"}]})
+    monkeypatch.setattr("llm_bawt.utils.history.effective_history_scope",
+                        lambda *_a, **_kw: "inline+summaries")
+    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    return SimpleNamespace(
+        _maybe_summarize_on_new=Mock(return_value=True),
+        _maybe_rotate_agent_session=Mock(side_effect=lambda *_a, **kw: (
+            events.append(("rotate", kw.get("force"))) or "new-thread")),
+        _resolve_active_thread_binding=Mock(return_value={"thread_session_id": "new-thread"}),
+    )
+
+
+@pytest.mark.parametrize("backend", ["claude-code", "codex"])
+def test_auto_rotation_of_a_warm_session_carries_the_real_seed(monkeypatch, backend):
+    events = []
+    decision = AutoNewDecision(85, 80, 85_000, 100_000, "t1")
+    monkeypatch.setattr(auto_new, "auto_new_due", lambda *_a, **_kw: decision)
+    service = _real_seed_fixture(monkeypatch, events)
+    llm = SimpleNamespace(config_resolver=None, bot=SimpleNamespace(agent_backend=backend))
+    result = NewSessionExecution.prepare_agent(
+        service, llm, SimpleNamespace(),
+        bot_id="fixture", model_alias="model", user_prompt="What next?",
+        thread_binding={"thread_session_id": "old", "thread_resume_id": "sdk-old"},
+        delivery_id=None, backend_name=backend,
+    )
+    assert result.seed_messages == [{"role": "user", "content": "carried"}]
+    assert result.bridge_prompt is None
+    assert events == [("rotate", True)]
+
+
+def _delivery_service(producer):
+    record = SimpleNamespace(metadata={"_request_identity_producer": producer})
+    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(
+        store=SimpleNamespace(get=lambda _id: record)))
+
+
+@pytest.mark.parametrize(("producer", "checked"), [
+    ("ordinary", True), ("bot", False), ("schedule", False), ("retry", False), (None, False),
+])
+def test_only_queued_human_turns_are_checked(monkeypatch, producer, checked):
+    check = Mock(return_value=None)
+    monkeypatch.setattr(auto_new, "auto_new_due", check)
+    service = _delivery_service(producer)
+    service._maybe_summarize_on_new = Mock()
+    service._maybe_rotate_agent_session = Mock(return_value=None)
+    service._resolve_active_thread_binding = Mock(return_value=None)
+    monkeypatch.setattr("llm_bawt.service.routes.history.maybe_build_session_seed",
+                        lambda *_a, **_kw: None)
+    monkeypatch.setattr("llm_bawt.house_lease.evict_for_reset", lambda *_a, **_kw: None)
+    NewSessionExecution.prepare_agent(
+        service, SimpleNamespace(config_resolver=None),
+        SimpleNamespace(inter_bot_delivery_id="d1"),
+        bot_id="fixture", model_alias="model", user_prompt="hello",
+        thread_binding={"thread_session_id": "old"}, delivery_id=None, backend_name="codex",
+    )
+    assert check.called is checked

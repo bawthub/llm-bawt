@@ -30,7 +30,7 @@ class AutoNewDecision:
 def trigger_ratio_reached(resident: int | None, threshold: int | None, percent: int) -> bool:
     if percent <= 0 or not resident or not threshold or threshold <= 0:
         return False
-    return resident * 100 >= threshold * percent
+    return resident * 100 > threshold * percent
 
 
 def auto_new_due(
