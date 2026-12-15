@@ -285,7 +285,6 @@ def fence_expired(request: dict, now: datetime) -> bool:
     return now > limit
 
 
-@contextmanager
 #: TASK-3250: a restart's "dispatching" row must reach browsers (state watcher
 #: coalesces for 1 s, then the app stream) before the restart can cut the
 #: stream that would carry it.
@@ -299,6 +298,7 @@ def start_delay(snapshot: dict) -> float:
     return delay
 
 
+@contextmanager
 def target_lock(root: Path, name: str):
     """Same lock namespace as config reconciliation, also held by plain restarts."""
     root.mkdir(mode=0o700, exist_ok=True)
