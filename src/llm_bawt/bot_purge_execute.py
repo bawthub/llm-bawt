@@ -140,18 +140,32 @@ def drop_empty_partitions(engine, slug: str) -> list[str]:
     profile exists, or any row is left) keeps its partitions, and a lock that
     can't be had quickly leaves them in place for the next purge. Returns the
     dropped table names.
-    """
-    from .memory.postgresql import partition_name
 
+    Partitions are named by the sanitized storage ID, which other slugs can
+    share (``a-b`` and ``ab``). Under the storage lock bot creation takes, any
+    profile or reserved alias with this storage ID keeps them; each partition
+    is locked exclusively before its emptiness check, so no write can land
+    between the check and the DROP (TASK-3327).
+    """
+    from . import bot_slug_aliases
+    from .memory.postgresql import partition_name
+    from .utils.bot_partition import lock_bot_storage, sanitize_table_name
+
+    storage = sanitize_table_name(slug)
     dropped: list[str] = []
     try:
         with engine.begin() as conn:
             conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-            if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug=:s"), {"s": slug}).first():
+            lock_bot_storage(conn, storage)
+            slugs = conn.execute(text("SELECT slug FROM bot_profiles")).scalars()
+            if any(sanitize_table_name(s) == storage for s in slugs):
+                return []
+            if bot_slug_aliases.storage_id_reserved(conn, storage):
                 return []
             names = [partition_name(p, slug) for p in PARTITION_PARENTS]
             present = [n for n in names if conn.execute(text("SELECT to_regclass(:n)"), {"n": n}).scalar()]
             for name in present:
+                conn.execute(text(f'LOCK TABLE "{name}" IN ACCESS EXCLUSIVE MODE'))
                 if conn.execute(text(f'SELECT 1 FROM "{name}" LIMIT 1')).first():
                     return []
             for name in present:
@@ -196,14 +210,16 @@ def _check_protected(conn, slug: str, preview: dict) -> bool:
     # Delete partition rows only when the preview itself claimed them. Shared or
     # profile-less storage is reported unknown and left alone.
     rows = {e["key"]: e for e in preview["inventory"]}
-    owned = all(rows[p]["disposition"] == "deleted" for p in PARTITION_PARENTS) or _partitions_empty(preview)
+    owned = all(rows[p]["disposition"] == "deleted" for p in PARTITION_PARENTS) or (
+        preview["storage_ownership"]["status"] == "unproven_profileless" and _partitions_empty(preview))
     return owned and not bot_slug_aliases.storage_id_reserved(conn, preview["storage_id"])
 
 
 def _partitions_empty(preview: dict) -> bool:
     """Unattributed message storage that holds no rows: nothing to misattribute.
 
-    A deleted test bot that never got a message has empty partitions whose
+    Only for ``unproven_profileless`` storage (no other bot claims it; an
+    ambiguous one is still refused). A deleted test bot that never got a message has empty partitions whose
     ownership can't be proven from rows; purging it deletes nothing there and
     lets ``drop_empty_partitions`` remove them (TASK-3327).
     """

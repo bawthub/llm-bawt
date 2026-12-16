@@ -461,3 +461,17 @@ def test_profileless_bot_with_empty_storage_purges_and_drops_partitions(db):
     assert set(result["dropped_partitions"]) == {"messages_p_source", "forgotten_messages_p_source"}
     assert regclass(db, "messages_p_source") is None
     assert count(db, "SELECT count(*) FROM messages WHERE bot_id='dash'") == 1
+
+
+def test_empty_storage_shared_with_a_live_bot_is_never_dropped(db):
+    """TASK-3327: 'a-b' and live 'ab' share storage 'ab'; purging absent 'a-b' keeps it."""
+    with db.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO bot_profiles VALUES ('ab', NULL)")
+        for parent in ("messages", "forgotten_messages"):
+            conn.exec_driver_sql(f"CREATE TABLE {parent}_p_ab (id TEXT)")
+    assert ex.drop_empty_partitions(db, "a-b") == []
+    assert regclass(db, "messages_p_ab") is not None
+    with pytest.raises(ex.PurgeLocked) as refused:
+        run(db, delete_profile=False, slug="a-b")
+    assert refused.value.code == "protected"
+    assert regclass(db, "messages_p_ab") is not None

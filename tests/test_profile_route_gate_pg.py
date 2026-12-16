@@ -395,18 +395,21 @@ def test_complete_create_commits_profile_tags_and_only_explicit_settings(rig):
                             {"b": slug}).scalar_one() is False
 
 
-@pytest.mark.parametrize("origin,user_id,created_via,disposable", [
-    ("app", "owner", "app", False),  # the owner's UI: a plain delete keeps the data
-    (None, "owner", "api", True),
-    (None, None, "api", True),
+@pytest.mark.parametrize("signed,user_id,created_via,disposable", [
+    (True, "owner", "bot", True),  # an agent's own signed turn: a test bot
+    (False, "owner", "user", False),  # any UI version, or an agent posing as the user
+    (False, None, "api", False),  # the service client / unidentified caller
 ])
-def test_create_records_created_via_for_the_plain_delete_purge(rig, origin, user_id, created_via, disposable):
-    """TASK-3327: only a create from the owner's UI keeps its data on a plain delete."""
+def test_create_records_created_via_for_the_plain_delete_purge(rig, monkeypatch, signed, user_id,
+                                                               created_via, disposable):
+    """TASK-3327: only an agent's signed create makes a bot disposable."""
+    monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="Agent"))
+    request = SimpleNamespace(headers={settings.TASK_TURN_CONTEXT_HEADER: "signed"} if signed else {})
     slug = rig.new_slug()
     asyncio.run(settings.create_bot(BotCreateRequest(
         slug=slug, name="New", system_prompt="Fixture persona", tags=[], runtime_settings={},
         **rig.route("local"),
-    ), _UNSIGNED, user_id, origin))
+    ), request, user_id))
     assert rig.store.get(slug).created_via == created_via
     assert settings._is_disposable(rig.config, slug) is disposable
     with rig.engine.begin() as conn:
@@ -418,6 +421,9 @@ def test_create_records_created_via_for_the_plain_delete_purge(rig, origin, user
 def test_older_rows_without_created_via_are_never_disposable(rig):
     slug = rig.new_slug()
     _create(rig, slug)
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET created_via = 'bot' WHERE slug=:s"), {"s": slug})
+    assert settings._is_disposable(rig.config, slug) is True
     with rig.engine.begin() as conn:
         conn.execute(text("UPDATE bot_profiles SET created_via = NULL WHERE slug=:s"), {"s": slug})
     assert settings._is_disposable(rig.config, slug) is False

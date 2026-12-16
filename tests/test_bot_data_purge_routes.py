@@ -174,13 +174,37 @@ def test_previewed_purge_never_turns_into_a_throwaway(env, monkeypatch):
     env.execute.assert_called_once_with(env.engine, "source", manifest_digest=DIGEST, delete_profile=True)
 
 
-@pytest.mark.parametrize("origin,actor,expected", [
-    ("app", "owner", "app"),
-    ("APP", "owner", "app"),
-    (None, "owner", "api"),
-    (None, "api", "api"),
-    ("app", "bot:caid", "bot"),  # a signed agent turn is never the owner's UI
-    (None, "bot:caid", "bot"),
+@pytest.mark.parametrize("query", ["purge=false", "user_id=owner"])
+def test_profile_only_intent_keeps_a_test_bots_data(env, monkeypatch, query):
+    """TASK-3327: an explicit purge=false, or any signed-in user's delete (old UI tabs
+    send a bare DELETE), never takes the data."""
+    disposable = Mock(return_value=True)
+    monkeypatch.setattr(settings, "_is_disposable", disposable)
+    assert env.client.delete(f"/v1/bots/source/profile?{query}").json() == {"success": True, "slug": "source"}
+    env.execute.assert_not_called()
+    disposable.assert_not_called()
+
+
+def test_a_signed_agent_delete_purges_its_test_bot_even_with_a_user(env, monkeypatch):
+    monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: True)
+    monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="agent"))
+    response = env.client.delete("/v1/bots/source/profile?user_id=owner",
+                                 headers={settings.TASK_TURN_CONTEXT_HEADER: "signed"})
+    assert response.status_code == 200 and "purge" in response.json()
+
+
+def test_a_refused_implicit_purge_deletes_nothing(env, monkeypatch):
+    monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: True)
+    env.execute.side_effect = ex.PurgeLocked("running", code="active")
+    assert env.client.delete("/v1/bots/source/profile").status_code == 423
+    env.store.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("actor,user_id,expected", [
+    ("bot:caid", "owner", "bot"),
+    ("bot:caid", None, "bot"),
+    ("owner", "owner", "user"),
+    ("api", None, "api"),
 ])
-def test_created_via_records_how_the_bot_was_created(origin, actor, expected):
-    assert settings._created_via(origin, actor) == expected
+def test_created_via_records_how_the_bot_was_created(actor, user_id, expected):
+    assert settings._created_via(actor, user_id) == expected
