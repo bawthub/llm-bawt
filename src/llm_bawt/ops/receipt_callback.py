@@ -75,6 +75,18 @@ class QuiesceReceiptSender:
                 logger.exception("ops receipt callback failed for job %s; retrying next cycle", job_id)
         return sent
 
+    def _caller_task(self, turn_id: str | None) -> str | None:
+        if not turn_id:
+            return None
+        try:
+            with self.engine.connect() as conn:
+                ref = conn.execute(text("SELECT task_ref FROM turn_logs WHERE id = :id"),
+                                   {"id": turn_id}).scalar()
+            return str(ref) if ref else None
+        except Exception:
+            logger.debug("no caller task for turn %s", turn_id, exc_info=True)
+            return None
+
     def deliver(self, job_id: str) -> str | None:
         job = self.ops.store.get_job(job_id)
         if job is None or not job.receipt_callback_json or job.state not in JOB_TERMINAL_STATES:
@@ -90,6 +102,9 @@ class QuiesceReceiptSender:
         record, duplicate = self.deliveries.enqueue(
             sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,
             idempotency_key=f"ops-receipt:{job_id}", message_kind="OPS_RECEIPT",
+            # TASK-3261: the card the submitting turn worked, so the receipt
+            # can run in that card's session.
+            task_id=self._caller_task(getattr(job, "caller_turn_id", None)),
             on_gate="hold",
             metadata={"ops_job_id": job_id, "ops_receipt": True},
             payload={

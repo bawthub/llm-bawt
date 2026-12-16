@@ -322,7 +322,10 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         jobs = fleet_jobs(engine) if coordinator else None
         cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster, jobs=jobs)
         waiting = user_queue_line(engine, bot_id)
-        return f"{now_line()}\n{waiting}{render_block(bot_id, cards, fleet)}"
+        from .service.task_session_route import side_work_lines
+
+        side = side_work_lines(engine, bot_id=bot_id, session_id=session_id)
+        return f"{now_line()}\n{waiting}{side}{render_block(bot_id, cards, fleet)}"
     except Exception:
         logger.warning("assigned cards block failed for %s session %s; the turn continues without it",
                        bot_id, session_id, exc_info=True)

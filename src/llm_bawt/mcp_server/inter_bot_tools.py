@@ -445,6 +445,7 @@ async def send_message_to_bot(
     retain_history: bool | None = None,
     reset_reason: str | None = None,
     separate_message_reason: str | None = None,
+    session: str | None = None,
     targets: dict[str, Any] | list[str] | None = None,
 ) -> dict:
     """Send a message to another bot without creating concurrent agent turns.
@@ -483,6 +484,13 @@ async def send_message_to_bot(
     explicit bot returns the usual receipt. More returns ``{batch_id,
     deliveries, refused}``, needs an ``idempotency_key``, never waits or
     resets, and is limited to 3 new batches per 10 minutes.
+
+    ``session`` (with ``task_id``) picks where the target's turn runs:
+    ``auto`` (default) runs automatic card events in the session that last
+    worked the card and everything else in the current one; ``task`` uses the
+    card's session (a fresh one if it is stale or too big); ``fresh`` always
+    starts one for the card; ``current`` keeps the current session. Pass
+    ``task`` when you hand a bot real work on a card.
 
     ``force=True`` with no ``delivery`` means ``steer_or_idle`` (steer any
     running turn); it never permits concurrency.
@@ -532,6 +540,9 @@ async def send_message_to_bot(
             "sender": sender_bot_id,
         }
 
+    if session is not None and session not in ("auto", "task", "current", "fresh"):
+        return {"success": False, "dispatched": False,
+                "error": "session must be auto, task, current or fresh"}
     if separate_message_reason is not None and len(separate_message_reason.strip()) > 500:
         return {"success": False, "dispatched": False,
                 "error": "separate_message_reason must be at most 500 characters"}
@@ -546,7 +557,7 @@ async def send_message_to_bot(
         project_id=project_id,
         task_id=task_id,
         message_kind=message_kind,
-        metadata=metadata,
+        metadata=({**(metadata or {}), "session": session} if session else metadata),
         session_policy=session_policy,
         reset_session_before_delivery=reset_session_before_delivery,
         retain_history=retain_history,

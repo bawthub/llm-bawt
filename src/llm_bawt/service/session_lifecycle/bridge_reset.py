@@ -174,6 +174,9 @@ class BridgeSessionResetMixin:
             backend_name = (getattr(llm_bawt.bot, "agent_backend", "") or "").strip()
             if backend_name not in ("claude-code", "codex"):
                 return None
+            routed = self._route_task_session(llm_bawt, request)
+            if routed:
+                request.session_id = routed
             sid = getattr(request, "session_id", None)
             sid = sid.strip() if isinstance(sid, str) and sid.strip() else None
             if not sid:
@@ -194,6 +197,36 @@ class BridgeSessionResetMixin:
         except Exception as e:
             log.warning("Agent thread binding failed: %s", e)
             return None
+
+    def _route_task_session(self, llm_bawt, request) -> str | None:
+        """TASK-3261: the card's session for a delivered card turn, else None.
+
+        Only a delivery with no caller-pinned session (a wake-up's own
+        automation thread is not a pin) and no reset policy is routed.
+        """
+        delivery_id = getattr(request, "inter_bot_delivery_id", None)
+        if not delivery_id or getattr(request, "inter_bot_session_policy", None) not in (None, "continue"):
+            return None
+        from ..task_session_route import route_delivery
+
+        bot_id = getattr(llm_bawt.bot, "slug", None) or getattr(llm_bawt.bot, "name", "")
+        user_id = getattr(llm_bawt, "user_id", None) or ""
+        engine = getattr(getattr(self, "_turn_log_store", None), "engine", None)
+        try:
+            from ...runtime_setting_resolution import resolve_global_runtime_setting
+
+            percent = int(resolve_global_runtime_setting(self.config, "agent_auto_new_percent") or 0)
+        except Exception:
+            percent = 0
+        bot_config = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
+        threshold = int(bot_config.get("compact_threshold") or 0)
+        pinned = getattr(request, "session_id", None)
+        routed = route_delivery(engine, delivery_id=str(delivery_id), bot_id=bot_id,
+                                user_id=user_id, threshold=threshold, percent=percent,
+                                pinned=pinned)
+        if routed:
+            log.info("Task session route: delivery=%s -> session %s", delivery_id, routed)
+        return routed
 
     def _resolve_active_thread_binding(self, llm_bawt) -> dict | None:
         """Resolve the ACTIVE thread's SDK binding for an unscoped turn.
