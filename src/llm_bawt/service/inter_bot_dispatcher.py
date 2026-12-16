@@ -816,15 +816,23 @@ class InterBotDeliveryDispatcher:
                 await self._emit(failed)
             return
 
+        from .private_attachments import InlineAttachmentLost, restore_inline_data
+
+        try:
+            payload = restore_inline_data(payload)
+        except InlineAttachmentLost as exc:
+            # TASK-3360: never run a private file turn as text alone.
+            failed = await self._db(self.store.fail_claim, record.id, claim_token, str(exc))
+            if failed:
+                await self._emit(failed)
+            return
+
         heartbeat = asyncio.create_task(
             self._heartbeat(record.id, claim_token),
             name=f"inter-bot-heartbeat:{record.id}",
         )
         finalize_awaited = False
         batch_metadata = getattr(record, "metadata", None) or {}
-        from .private_attachments import restore_inline_data
-
-        payload = restore_inline_data(payload)
         batch_prompt = batch_metadata.get("batch_prompt")
         batch_delivery_ids = None
         if isinstance(batch_prompt, str) and payload.get("messages"):

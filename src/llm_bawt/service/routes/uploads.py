@@ -320,6 +320,10 @@ async def upload_asset(
         default="chat_upload",
         description="Provenance tag; one of chat_upload | tool_generated | agent_attachment",
     ),
+    target_bot: Optional[str] = Query(
+        default=None,
+        description="Chat destination; a private (or unreadable) bot refuses storage (TASK-3360)",
+    ),
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     file: Optional[UploadFile] = File(default=None),
 ):
@@ -338,6 +342,13 @@ async def upload_asset(
     :func:`asset_to_upload_response_dict` for the exact shape.
     """
     entity_id = _require_entity_id(x_entity_id)
+    if target_bot:
+        # TASK-3360: the destination's current tags, read now, decide. A
+        # stale client roster can't put a private bot's file in storage.
+        from ..private_attachments import bot_is_private
+
+        if await asyncio.to_thread(bot_is_private, target_bot):
+            raise HTTPException(status_code=409, detail="private_target")
 
     content_type = (request.headers.get("content-type") or "").lower()
 
