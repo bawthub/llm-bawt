@@ -69,13 +69,28 @@ def _unavailable(mime: str, filename: str | None, reason: str, *, no_store: bool
     return entry
 
 
-def take_private_files(message: Any, *, log: Any) -> tuple[list[dict], list[dict]]:
+def missing_attachments(message: Any, refs: list[dict] | None) -> list[dict]:
+    """``unavailable`` entries for requested media assets that resolved to no
+    ref (the row is gone), so the agent hears of them; nothing is persisted."""
+    resolved = {r.get("asset_id") for r in refs or [] if isinstance(r, dict)}
+    out: list[dict] = []
+    for asset_id in getattr(message, "attachment_ids", None) or []:
+        if isinstance(asset_id, str) and asset_id.strip() and asset_id.strip() not in resolved:
+            out.append(_unavailable("application/octet-stream", None, "it no longer exists in storage"))
+    return out
+
+
+def take_private_files(message: Any, *, log: Any, images: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
     """Move a private agent turn's ``file`` parts out of the message.
 
     Returns ``(files, placeholders)``: ``save_only`` entries for the bridge and
     the history placeholders (name, type, size). The bytes reach no store and
-    no prompt text.
+    no prompt text. The turn's inline ``images`` are marked ``no_store`` too,
+    so the command carrying them is sealed and forgotten once read.
     """
+    for image in images or []:
+        if isinstance(image, dict):
+            image["no_store"] = True
     content = getattr(message, "content", None)
     if not isinstance(content, list):
         return [], []

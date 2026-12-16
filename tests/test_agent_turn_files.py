@@ -219,3 +219,34 @@ def test_turn_bytes_are_bounded_and_only_file_bridges_take_files():
     assert "content" in out[0] and out[1]["unavailable"] and "content" not in out[1]
     assert atf.takes_files(SimpleNamespace(_backend_name="codex"))
     assert not atf.takes_files(SimpleNamespace(_backend_name="local"))
+
+
+def test_private_image_only_agent_send_is_sealed_from_request_prep_and_forgotten(tmp_path, monkeypatch):
+    import asyncio
+
+    from agent_bridge.private_home import forget_command
+    from agent_bridge.private_seal import FIELD
+    from llm_bawt.service import stream_request_attachments as sra
+
+    monkeypatch.setattr(sra, "get_media_store", lambda: None)
+    png = _b64(b"private image")
+    msg = SimpleNamespace(role="user", content=[
+        {"type": "text", "text": "look"},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}, "filename": "a.png"},
+    ])
+    _, images, _, _ = asyncio.run(sra.prepare_stream_request_attachments(
+        SimpleNamespace(messages=[msg]), user_id="u", log=log, private=True))
+    files, _ = take_private_files(msg, log=log, images=images)
+    fields = _publish(images + files, tmp_path, monkeypatch)
+    assert FIELD in fields and png not in str(fields)
+    redis = _FakeRedis()
+    asyncio.run(forget_command(redis, "cmds", fields, "9-3"))
+    assert redis.deleted == ["9-3"]
+
+
+def test_requested_assets_that_no_longer_exist_are_named_unavailable():
+    from llm_bawt.service.agent_turn_files import missing_attachments
+
+    msg = SimpleNamespace(attachment_ids=["ma_ok", "ma_gone"])
+    out = missing_attachments(msg, [{"asset_id": "ma_ok", "kind": "file"}])
+    assert len(out) == 1 and "no longer exists" in out[0]["unavailable"]
