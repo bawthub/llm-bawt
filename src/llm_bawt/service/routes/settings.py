@@ -870,9 +870,24 @@ def profile_actor(http_request: Request, user_id: str | None, claimed: str | Non
 DISPOSABLE_CREATED_VIA = frozenset({"bot"})
 
 
-def _created_via(actor: str, user_id: str | None) -> str:
+def _signed_bot(http_request: Request) -> str | None:
+    """The agent whose valid signed turn capability came with the request, else None.
+
+    Only the verified capability counts: a ``user_id`` or body claim that
+    merely looks like ``bot:<id>`` is never an agent (TASK-3327).
+    """
+    capability = http_request.headers.get(TASK_TURN_CONTEXT_HEADER)
+    if not capability:
+        return None
+    try:
+        return open_task_turn_context(capability).bot_id.strip().lower() or None
+    except TaskTurnContextError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+def _created_via(http_request: Request, user_id: str | None) -> str:
     """'bot' for a signed agent turn, 'user' for a bound user, else 'api'."""
-    if actor.startswith("bot:"):
+    if _signed_bot(http_request):
         return "bot"
     if isinstance(user_id, str) and user_id.strip():
         return "user"
@@ -892,7 +907,7 @@ async def create_bot(request: BotCreateRequest, http_request: Request,
     """Create a new bot profile. Returns 409 when slug already exists."""
     actor = profile_actor(http_request, user_id)
     payload = _stamp_actor(_request_to_profile_payload(request.slug, request), actor)
-    payload[profile_changes.CREATED_VIA] = _created_via(actor, user_id)
+    payload[profile_changes.CREATED_VIA] = _created_via(http_request, user_id)
     return await _persist_bot_profile(payload, create_only=True,
                                       runtime_settings=request.runtime_settings)
 
@@ -1109,25 +1124,23 @@ async def delete_bot_profile(
     throwaway: bool = Query(False, description=(
         "Delete a test bot created within the last 48 hours together with all its data in one call, "
         "with no preview. An older bot is refused and nothing is deleted.")),
-    user_id: str | None = _USER_ID_QUERY,
 ):
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction.
 
     ``?throwaway=true`` is the one-call cleanup for a test fixture (TASK-3321).
     Without either, only the profile goes and its data is kept, except for a
     test bot (TASK-3327): one an agent created in its own signed turn within
-    the throwaway window, deleted by a caller that is not a signed-in user
-    (an agent, or an unidentified API caller) and without ``purge=false``.
-    That one goes with its data. A user's delete, from any UI version, keeps it.
+    the throwaway window, deleted in an agent's signed turn without
+    ``purge=false``. That one goes with its data. Any unsigned delete (the
+    UI, the service client, an unidentified caller) keeps it; unsigned
+    callers use ``throwaway=true`` explicitly.
     """
     service = get_service()
     normalized_slug = slug.strip().lower()
     if purge and throwaway:
         raise HTTPException(status_code=422, detail="Pass purge=true or throwaway=true, not both")
-    if purge is None and not throwaway:
-        actor = profile_actor(http_request, user_id)
-        if actor.startswith("bot:") or not (user_id or "").strip():
-            throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
+    if purge is None and not throwaway and _signed_bot(http_request):
+        throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
     purge_result = None
     if purge or throwaway:
         # One transaction deletes data, tags and profile, or nothing at all.

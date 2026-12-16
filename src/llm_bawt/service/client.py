@@ -977,7 +977,8 @@ class ServiceClient:
         if not self.is_available():
             return False
         try:
-            params = "?purge=true" if purge else ""
+            # Explicit either way: a bare DELETE may purge a young agent test bot (TASK-3327).
+            params = "?purge=true" if purge else "?purge=false"
             self._request("DELETE", f"/v1/bots/{slug}/profile{params}")
             return True
         except Exception as e:

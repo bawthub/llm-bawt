@@ -6,6 +6,7 @@ tests. Alias rows are operator data, so tests insert them with SQL directly.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -91,7 +92,8 @@ def test_delete_with_aliases_refuses_before_any_purge(rig, monkeypatch):  # noqa
     digest = bot_purge_preview.preview_bot_purge(rig.engine, target, delete_profile=True)["manifest_digest"]
 
     with pytest.raises(HTTPException) as refused:
-        asyncio.run(settings.delete_bot_profile(target, purge=True, manifest_digest=digest, throwaway=False))
+        asyncio.run(settings.delete_bot_profile(target, SimpleNamespace(headers={}), purge=True,
+                                                manifest_digest=digest, throwaway=False))
     assert refused.value.status_code == 409
     assert refused.value.detail["code"] == "aliases"
     assert rig.store.get(target) is not None
