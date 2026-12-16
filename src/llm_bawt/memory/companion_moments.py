@@ -197,8 +197,10 @@ def ensure_schema(conn) -> None:
             PRIMARY KEY (bot_id, id)
         )
     """))
-    conn.execute(text(
-        f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_bot_status ON {TABLE}(bot_id, status, significance)"))
+    # Catalog-checked so restarts take no SHARE/ACCESS EXCLUSIVE lock (TASK-3320).
+    from ..utils.schema import ensure_columns, ensure_relations
+    ensure_relations(conn, {f"idx_{TABLE}_bot_status":
+        f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_bot_status ON {TABLE}(bot_id, status, significance)"})
     conn.execute(text(f"""
         CREATE TABLE IF NOT EXISTS {CURSOR_TABLE} (
             bot_id VARCHAR(64) PRIMARY KEY,
@@ -209,8 +211,7 @@ def ensure_schema(conn) -> None:
     # TASK-2873: "told" = saved on purpose by the bot's remember tool; older
     # tables gain the column here.
     if conn.dialect.name == "postgresql":
-        conn.execute(text(
-            f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS origin VARCHAR(8) NOT NULL DEFAULT 'summary'"))
+        ensure_columns(conn, TABLE, {"origin": ("VARCHAR(8) NOT NULL DEFAULT 'summary'", None)})
 
 
 def load(conn, bot_id: str) -> list[dict[str, Any]]:

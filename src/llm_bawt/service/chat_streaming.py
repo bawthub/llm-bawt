@@ -420,7 +420,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                     # successor, not an active thread selected on a later turn.
                     request = request.model_copy(update={"session_id": chat_reset.session_id})
             except Exception as exc:
-                self._update_turn_log(
+                # Off the loop: this write blocked it behind a schema lock (TASK-3320).
+                await asyncio.to_thread(
+                    self._update_turn_log,
                     turn_id=turn_log_id, status="error",
                     error_text=f"Chat reset setup failed: {safe_error_text(exc)}",
                 )
@@ -523,7 +525,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                     inspection=inspection,
                 )
             except Exception as exc:
-                self._update_turn_log(
+                # Off the loop: this write blocked it behind a schema lock (TASK-3320).
+                await asyncio.to_thread(
+                    self._update_turn_log,
                     turn_id=turn_log_id, status="error",
                     error_text=f"Agent turn setup failed: {safe_error_text(exc)}",
                 )

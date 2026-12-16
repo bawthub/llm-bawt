@@ -22,6 +22,7 @@ unchanged; the partition bound guarantees correctness.
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -39,7 +40,7 @@ from .message_store import (
     get_message_table,
     message_parent_indexes,
 )
-from ..utils.schema import SchemaBootstrapGuard
+from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relations
 # Compatibility export; policy and storage must use exactly the same mapping.
 from ..utils.bot_partition import sanitize_table_name as _sanitize_table_name
 
@@ -80,7 +81,16 @@ def ensure_parent_tables(conn, embedding_dim: int = 384) -> None:
 
     # Each index runs under a SAVEPOINT (begin_nested) so a single failure
     # doesn't abort the enclosing transaction.
+    # Only missing indexes: a no-op CREATE INDEX on the partitioned parent
+    # still locks it and every partition (TASK-3320).
+    present = {
+        sql for sql in message_parent_indexes()
+        if conn.execute(text("SELECT to_regclass(:n)"),
+                        {"n": re.search(r"IF NOT EXISTS (\w+)", sql).group(1)}).scalar()
+    }
     for idx_sql in message_parent_indexes():
+        if idx_sql in present:
+            continue
         try:
             with conn.begin_nested():
                 conn.execute(text(idx_sql))
@@ -338,23 +348,16 @@ class PostgreSQLMemoryBackend(
                     session_metadata JSONB
                 )
             """))
-            # TASK-284: add the user dimension to pre-existing sessions tables.
-            conn.execute(text("""
-                ALTER TABLE sessions
-                ADD COLUMN IF NOT EXISTS user_id VARCHAR(64)
-            """))
-            # TASK-250 gap (caught in review): pre-existing tables bootstrapped
-            # before the status-lifecycle migration lack archived_at.
-            conn.execute(text("""
-                ALTER TABLE sessions
-                ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP
-            """))
-            # TASK-3002: migration 0011 is a no-op when this bootstrap
-            # creates the table later, so the private flag lands here too.
-            conn.execute(text("""
-                ALTER TABLE sessions
-                ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE
-            """))
+            # Columns added after the table first shipped (TASK-284 user_id,
+            # TASK-250 archived_at, TASK-3002 is_private). Catalog-checked:
+            # even a no-op ADD COLUMN IF NOT EXISTS takes ACCESS EXCLUSIVE on
+            # live sessions and deadlocked running turns after a restart
+            # (TASK-3320).
+            ensure_columns(conn, "sessions", {
+                "user_id": ("VARCHAR(64)", None),
+                "archived_at": ("TIMESTAMP", None),
+                "is_private": ("BOOLEAN NOT NULL DEFAULT FALSE", None),
+            })
             # Idempotent legacy-data migration: retire the pre-TASK-250
             # 'completed' status and stamp archived_at on any archived row
             # still missing it (backfilled from ended_at). Zero rows touched
@@ -372,20 +375,19 @@ class PostgreSQLMemoryBackend(
                   AND archived_at IS NULL
                   AND ended_at IS NOT NULL
             """))
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_sessions_bot_started
-                ON sessions(bot_id, started_at)
-            """))
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_sessions_status
-                ON sessions(status)
-            """))
-            # TASK-284: the active-session lookup is keyed (bot_id, user_id) and
-            # filtered to the live thread — index that access path.
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_sessions_bot_user_active
-                ON sessions(bot_id, user_id, status, started_at)
-            """))
+            # A no-op CREATE INDEX IF NOT EXISTS still takes SHARE on
+            # sessions, so only missing indexes are created (TASK-3320).
+            ensure_relations(conn, {
+                "idx_sessions_bot_started":
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_bot_started ON sessions(bot_id, started_at)",
+                "idx_sessions_status":
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)",
+                # TASK-284: the active-session lookup is keyed (bot_id, user_id)
+                # and filtered to the live thread.
+                "idx_sessions_bot_user_active":
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_bot_user_active "
+                    "ON sessions(bot_id, user_id, status, started_at)",
+            })
             # Enforce the cold-start race invariant on NEW databases. Existing
             # tables without it require the explicit concurrent upgrade path;
             # never build a potentially blocking index during app startup.

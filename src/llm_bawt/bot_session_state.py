@@ -39,10 +39,9 @@ class BotSessionState:
         """)).mappings().one()
         if tables["bots"] is None:
             return
-        conn.execute(text("""
-            ALTER TABLE bot_profiles
-            ADD COLUMN IF NOT EXISTS last_session_id VARCHAR(36)
-        """))
+        # Catalog-checked: a no-op ADD COLUMN still locks bot_profiles (TASK-3320).
+        from .utils.schema import ensure_columns
+        ensure_columns(conn, "bot_profiles", {"last_session_id": ("VARCHAR(36)", None)})
         if tables["sessions"] is None:
             return
         # Both bootstrappers use this lock, so concurrent first construction
