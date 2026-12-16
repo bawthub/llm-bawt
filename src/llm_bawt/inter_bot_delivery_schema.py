@@ -10,7 +10,7 @@ from sqlalchemy import text as sa_text
 
 from .inter_bot_batch import ensure_batch_schema
 from .inter_bot_control_lane import ensure_control_lane_schema
-from .utils.schema import ensure_relations
+from .utils.schema import column_flags, ensure_check_constraint, ensure_relations, trigger_exists
 
 # TASK-2886: the leader sweeps and the per-send fan-out check read this table
 # about once a second. Without these each read was a full scan that kept
@@ -101,20 +101,29 @@ def bootstrap_delivery_schema(conn) -> None:
     conn.execute(sa_text(
         "ALTER TABLE inter_bot_deliveries ADD COLUMN IF NOT EXISTS author_entity_id VARCHAR(128)"
     ))
-    conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries
-        SET author_entity_type='bot', author_entity_id=sender_bot_id
-        WHERE author_entity_type IS NULL OR author_entity_id IS NULL
-    """))
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries ALTER COLUMN author_entity_type SET NOT NULL"
-    ))
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries ALTER COLUMN author_entity_type SET DEFAULT 'bot'"
-    ))
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries ALTER COLUMN author_entity_id SET NOT NULL"
-    ))
+    # TASK-3320: each ALTER below takes ACCESS EXCLUSIVE even when it changes
+    # nothing, so it runs only when the catalog says it is needed.
+    flags = column_flags(conn, "inter_bot_deliveries")
+    type_not_null, type_default = flags.get("author_entity_type", (False, None))
+    id_not_null, _ = flags.get("author_entity_id", (False, None))
+    if not (type_not_null and id_not_null):
+        conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries
+            SET author_entity_type='bot', author_entity_id=sender_bot_id
+            WHERE author_entity_type IS NULL OR author_entity_id IS NULL
+        """))
+    if not type_not_null:
+        conn.execute(sa_text(
+            "ALTER TABLE inter_bot_deliveries ALTER COLUMN author_entity_type SET NOT NULL"
+        ))
+    if not (type_default or "").startswith("'bot'"):
+        conn.execute(sa_text(
+            "ALTER TABLE inter_bot_deliveries ALTER COLUMN author_entity_type SET DEFAULT 'bot'"
+        ))
+    if not id_not_null:
+        conn.execute(sa_text(
+            "ALTER TABLE inter_bot_deliveries ALTER COLUMN author_entity_id SET NOT NULL"
+        ))
     conn.execute(sa_text(
         "ALTER TABLE inter_bot_deliveries ADD COLUMN IF NOT EXISTS claim_token VARCHAR(96)"
     ))
@@ -171,43 +180,36 @@ def bootstrap_delivery_schema(conn) -> None:
         END;
         $$ LANGUAGE plpgsql
     """))
-    conn.execute(sa_text("""
-        CREATE OR REPLACE TRIGGER inter_bot_deliveries_revision
-        BEFORE UPDATE ON inter_bot_deliveries
-        FOR EACH ROW EXECUTE FUNCTION inter_bot_deliveries_bump_revision()
-    """))
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries DROP CONSTRAINT IF EXISTS inter_bot_deliveries_status_check"
-    ))
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries DROP CONSTRAINT IF EXISTS inter_bot_deliveries_author_entity_type_check"
-    ))
-    conn.execute(sa_text(
-        "ALTER TABLE inter_bot_deliveries DROP CONSTRAINT IF EXISTS inter_bot_deliveries_session_policy_check"
-    ))
-    conn.execute(sa_text("""
-        ALTER TABLE inter_bot_deliveries ADD CONSTRAINT inter_bot_deliveries_status_check
-        CHECK (status IN ('QUEUED','STEERING','DISPATCHING','DELIVERED','FAILED','CANCELLED'))
-    """))
-    conn.execute(sa_text("""
-        ALTER TABLE inter_bot_deliveries ADD CONSTRAINT inter_bot_deliveries_author_entity_type_check
-        CHECK (author_entity_type IN ('user','bot'))
-    """))
-    conn.execute(sa_text("""
-        ALTER TABLE inter_bot_deliveries ADD CONSTRAINT inter_bot_deliveries_session_policy_check
-        CHECK (session_policy IN ('continue','reset_retain_history','reset_without_history'))
-    """))
-    conn.execute(sa_text("""
-        DROP INDEX IF EXISTS uq_inter_bot_delivery_idempotency
-    """))
-    conn.execute(sa_text("""
-        CREATE UNIQUE INDEX uq_inter_bot_delivery_idempotency
-        ON inter_bot_deliveries (
-            author_entity_type, author_entity_id,
-            sender_bot_id, target_bot_id, idempotency_key
-        )
-        WHERE idempotency_key IS NOT NULL
-    """))
+    if not trigger_exists(conn, "inter_bot_deliveries", "inter_bot_deliveries_revision"):
+        conn.execute(sa_text("""
+            CREATE OR REPLACE TRIGGER inter_bot_deliveries_revision
+            BEFORE UPDATE ON inter_bot_deliveries
+            FOR EACH ROW EXECUTE FUNCTION inter_bot_deliveries_bump_revision()
+        """))
+    for name, check_sql in (
+        ("inter_bot_deliveries_status_check",
+         "status IN ('QUEUED','STEERING','DISPATCHING','DELIVERED','FAILED','CANCELLED')"),
+        ("inter_bot_deliveries_author_entity_type_check",
+         "author_entity_type IN ('user','bot')"),
+        ("inter_bot_deliveries_session_policy_check",
+         "session_policy IN ('continue','reset_retain_history','reset_without_history')"),
+    ):
+        ensure_check_constraint(conn, "inter_bot_deliveries", name, check_sql)
+    idempotency_index = conn.execute(sa_text(
+        "SELECT pg_get_indexdef(to_regclass('uq_inter_bot_delivery_idempotency'))"
+    )).scalar()
+    if not idempotency_index or "author_entity_type" not in idempotency_index:
+        conn.execute(sa_text("""
+            DROP INDEX IF EXISTS uq_inter_bot_delivery_idempotency
+        """))
+        conn.execute(sa_text("""
+            CREATE UNIQUE INDEX uq_inter_bot_delivery_idempotency
+            ON inter_bot_deliveries (
+                author_entity_type, author_entity_id,
+                sender_bot_id, target_bot_id, idempotency_key
+            )
+            WHERE idempotency_key IS NOT NULL
+        """))
     conn.execute(sa_text("""
         CREATE INDEX IF NOT EXISTS ix_inter_bot_delivery_dispatch
         ON inter_bot_deliveries (target_bot_id, ordinal)

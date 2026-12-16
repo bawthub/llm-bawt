@@ -38,7 +38,7 @@ _ADD_COLUMN = re.compile(
     re.I | re.S,
 )
 _CREATE_INDEX = re.compile(
-    r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)\s+ON\s", re.I | re.S,
+    r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)\s+ON\s[^;]*;?\s*$", re.I | re.S,
 )
 
 
@@ -167,6 +167,53 @@ def ensure_columns(conn: Connection, table: str, columns: Mapping[str, tuple[str
     for statement in ddl:
         conn.execute(text(statement))
     return ddl
+
+
+def trigger_exists(conn: Connection, table: str, name: str) -> bool:
+    """Whether ``table`` already has trigger ``name``.
+
+    ``CREATE OR REPLACE TRIGGER`` takes SHARE ROW EXCLUSIVE on the table even
+    when nothing changes, queueing every writer; check first (TASK-3320).
+    """
+    return conn.execute(text("""
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = to_regclass(:table) AND tgname = :name AND NOT tgisinternal
+    """), {"table": table, "name": name}).first() is not None
+
+
+def ensure_check_constraint(conn: Connection, table: str, name: str, check_sql: str) -> bool:
+    """(Re)create CHECK constraint ``name`` only when its definition changed.
+
+    The constraint carries a comment with the hash of ``check_sql``; a matching
+    comment means the ALTERs (ACCESS EXCLUSIVE) are skipped. Returns whether it
+    ran DDL. A constraint from before this helper has no comment and is
+    replaced once.
+    """
+    import hashlib
+
+    marker = "schema:" + hashlib.sha256(" ".join(check_sql.split()).encode()).hexdigest()[:16]
+    current = conn.execute(text("""
+        SELECT obj_description(oid, 'pg_constraint') FROM pg_constraint
+        WHERE conrelid = to_regclass(:table) AND conname = :name
+    """), {"table": table, "name": name}).first()
+    if current is not None and current[0] == marker:
+        return False
+    conn.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}"))
+    conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({check_sql})"))
+    conn.execute(text(f"COMMENT ON CONSTRAINT {name} ON {table} IS '{marker}'"))
+    return True
+
+
+def column_flags(conn: Connection, table: str) -> dict[str, tuple[bool, str | None]]:
+    """``{column: (not_null, default_expr)}`` for ``table`` in one catalog read."""
+    return {
+        row[0]: (bool(row[1]), row[2])
+        for row in conn.execute(text("""
+            SELECT a.attname, a.attnotnull, pg_get_expr(d.adbin, d.adrelid)
+            FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass(:table) AND a.attnum > 0 AND NOT a.attisdropped
+        """), {"table": table})
+    }
 
 
 LOCK_NOT_AVAILABLE = "55P03"

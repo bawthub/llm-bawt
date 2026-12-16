@@ -25,6 +25,7 @@ from typing import Any
 from sqlalchemy import text as sa_text
 
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
+from .utils.schema import trigger_exists
 
 SETTING_KEY = "inbox_batch"
 MAX_ROWS = 8
@@ -337,8 +338,10 @@ def ensure_batch_schema(conn) -> None:
         ON inter_bot_deliveries (batch_head_id) WHERE batch_head_id IS NOT NULL
     """))
     conn.execute(sa_text(_SETTLE_FUNCTION))
-    conn.execute(sa_text("""
-        CREATE OR REPLACE TRIGGER inter_bot_deliveries_batch_settle
-        BEFORE UPDATE OF status ON inter_bot_deliveries
-        FOR EACH ROW EXECUTE FUNCTION inter_bot_deliveries_settle_batch()
-    """))
+    # TASK-3320: CREATE OR REPLACE TRIGGER locks out writers even as a no-op.
+    if not trigger_exists(conn, "inter_bot_deliveries", "inter_bot_deliveries_batch_settle"):
+        conn.execute(sa_text("""
+            CREATE OR REPLACE TRIGGER inter_bot_deliveries_batch_settle
+            BEFORE UPDATE OF status ON inter_bot_deliveries
+            FOR EACH ROW EXECUTE FUNCTION inter_bot_deliveries_settle_batch()
+        """))

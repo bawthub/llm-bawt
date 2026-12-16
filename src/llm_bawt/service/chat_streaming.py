@@ -83,7 +83,11 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             await finish_in_thread(terminal_scope.abandon_unlaunched)
             raise
         except Exception as exc:
-            terminal_scope.fail_setup(safe_error_text(exc, "Turn setup failed"))
+            # TASK-3320: fail_setup commits the turn row; keep that DB work off
+            # the event loop. It finishes before close_if_unlaunched below.
+            await finish_in_thread(
+                terminal_scope.fail_setup, safe_error_text(exc, "Turn setup failed"),
+            )
             raise
         finally:
             try:
