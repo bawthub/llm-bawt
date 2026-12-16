@@ -184,24 +184,29 @@ def trigger_exists(conn: Connection, table: str, name: str) -> bool:
 def ensure_check_constraint(conn: Connection, table: str, name: str, check_sql: str) -> bool:
     """(Re)create CHECK constraint ``name`` only when its definition changed.
 
-    The constraint carries a comment with the hash of ``check_sql``; a matching
-    comment means the ALTERs (ACCESS EXCLUSIVE) are skipped. Returns whether it
-    ran DDL. A constraint from before this helper has no comment and is
-    replaced once.
+    The DROP/ADD take ACCESS EXCLUSIVE, so they run only when the catalog's
+    definition differs (TASK-3320). ``check_sql`` must be a ``column IN
+    ('a','b',...)`` list; definitions compare by column and literal set, since
+    PostgreSQL rewrites the text (``= ANY (ARRAY[...])`` with casts). Returns
+    whether it ran DDL.
     """
-    import hashlib
-
-    marker = "schema:" + hashlib.sha256(" ".join(check_sql.split()).encode()).hexdigest()[:16]
     current = conn.execute(text("""
-        SELECT obj_description(oid, 'pg_constraint') FROM pg_constraint
-        WHERE conrelid = to_regclass(:table) AND conname = :name
-    """), {"table": table, "name": name}).first()
-    if current is not None and current[0] == marker:
+        SELECT pg_get_constraintdef(oid) FROM pg_constraint
+        WHERE conrelid = to_regclass(:table) AND conname = :name AND contype = 'c'
+    """), {"table": table, "name": name}).scalar()
+    if current is not None and _check_signature(current) == _check_signature(check_sql):
         return False
     conn.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}"))
     conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({check_sql})"))
-    conn.execute(text(f"COMMENT ON CONSTRAINT {name} ON {table} IS '{marker}'"))
     return True
+
+
+def _check_signature(sql: str) -> tuple[str | None, frozenset[str]]:
+    """``(column, literals)`` of an IN-list CHECK, in source or catalog form."""
+    literals = frozenset(re.findall(r"'([^']*)'", sql))
+    stripped = re.sub(r"'[^']*'(::[\w ]+)?", "", sql)
+    column = re.search(r"([a-z_][a-z0-9_]*)", re.sub(r"\b(CHECK|ANY|ARRAY|IN|text|character varying)\b", "", stripped, flags=re.I))
+    return (column.group(1) if column else None, literals)
 
 
 def column_flags(conn: Connection, table: str) -> dict[str, tuple[bool, str | None]]:
