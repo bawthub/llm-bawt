@@ -12,6 +12,14 @@ def test_a_spoken_label_number_or_unique_first_word_picks_the_option():
         assert match_spoken_option(said, SHIP) == label, said
 
 
+def test_polite_wrapping_still_names_the_option():
+    drink = parse_questions({"questions": [{"question": "Tea or coffee?", "options": [
+        {"label": "Tea"}, {"label": "Coffee"}]}]})
+    for said in ["Coffee, please.", "I'll have coffee.", "Coffee, thanks", "I'd like coffee please"]:
+        assert match_spoken_option(said, drink) == "Coffee", said
+    assert match_spoken_option("Coffee and a muffin, please.", drink) is None
+
+
 def test_anything_else_stays_an_ordinary_message():
     assert match_spoken_option("yes but first fix the tests", SHIP) is None
     assert match_spoken_option("four", SHIP) is None

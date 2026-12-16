@@ -54,6 +54,9 @@ def match_spoken_option(text: str, questions: list[dict]) -> str | None:
         return None
     options = questions[0]["options"]
     said = _normalize(text)
+    # "Coffee, please." / "I'll have coffee" name the option as plainly as "coffee".
+    said = re.sub(r"^(?:i ll have |i d like |i ll take |i ll go with |let s go with )", "", said)
+    said = re.sub(r" (?:please|thanks|thank you)$", "", said)
     if not said:
         return None
     labels = [_normalize(label) for label in options]
