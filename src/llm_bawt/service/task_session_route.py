@@ -258,11 +258,14 @@ def choose(conn, delivery: Delivery, *, bot_id: str, user_id: str,
     if mode != "fresh":
         last = _last_worked(conn, bot_id=bot_id, user_id=user_id, names=names)
         if last is not None and last.get("origin") != TASK_ORIGIN:
-            # The card was last worked outside a card session (main): stay there
-            # while that is still the bot's main session; a handoff starts fresh.
-            if last.get("status") == "active" and not is_handoff(delivery):
-                return None
-        else:
+            # The card was last worked outside a card session (main): an auto
+            # card event stays there while it is still the bot's main session,
+            # named explicitly so the wake path marks it card_session. A handoff
+            # or an explicit ``task`` choice gets the card's own session instead.
+            if (mode == "auto" and last.get("status") == "active"
+                    and not is_handoff(delivery) and last.get("session_id")):
+                return str(last["session_id"])
+        if mode == "task" or last is None or last.get("origin") == TASK_ORIGIN:
             row = _card_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref,
                                 aliases=names)
             if usable(row, threshold=threshold, percent=percent, model=model):

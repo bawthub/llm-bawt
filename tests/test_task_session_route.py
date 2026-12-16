@@ -115,8 +115,14 @@ def test_handoff_text_is_recognised_without_a_marker():
 def test_card_events_stay_in_main_when_main_last_worked_the_card(card):
     card["row"] = _row()
     card["last"] = {"session_id": "main", "status": "active", "origin": None}
-    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None
-    assert _choose(Delivery("TASK-1", None, "bot", {"review_callback": {"r": 1}})) is None
+    # Named explicitly so the wake path marks the run card_session.
+    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) == "main"
+    assert _choose(Delivery("TASK-1", None, "bot", {"review_callback": {"r": 1}})) == "main"
+    # An explicit session=task never borrows main: the card session, else fresh.
+    assert _choose(Delivery("TASK-1", None, "bot", {"session": "task"})) == "card-session"
+    card["row"] = None
+    assert _choose(Delivery("TASK-1", None, "bot", {"session": "task"})) == FRESH
+    card["row"] = _row()
     # A handoff still starts the card's own session.
     assert _choose(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT})) == FRESH
     # An old main (after /new) is not resumed; the event runs in the current session.
