@@ -11,6 +11,7 @@ import uuid
 
 import pytest
 from sqlalchemy import create_engine, text, update
+from sqlalchemy.pool import StaticPool
 from sqlmodel import Session
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
@@ -61,7 +62,11 @@ def expire(engine, turn_id, **extra):
 
 @pytest.fixture
 def protocol(monkeypatch):
-    engine = create_engine("sqlite://")
+    # One shared connection: Stop's DB reads run via asyncio.to_thread, and a
+    # plain in-memory sqlite engine gives each worker thread an empty database.
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+    )
     TurnLog.__table__.create(engine)
     with engine.begin() as connection:
         connection.execute(text(
