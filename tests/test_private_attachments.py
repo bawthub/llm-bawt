@@ -93,7 +93,7 @@ def test_is_text_like(mime, expected):
     assert pa.is_text_like(mime) is expected
 
 
-def test_queued_payload_loses_inline_bytes_but_keeps_text():
+def test_stripped_payload_loses_inline_bytes_but_keeps_text():
     payload = {"messages": [{"role": "user", "content": [
         {"type": "text", "text": "look"},
         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PNG}"}},
@@ -107,3 +107,40 @@ def test_queued_payload_loses_inline_bytes_but_keeps_text():
     # A replay of the scrubbed request inlines nothing and stores nothing.
     text, refs = asyncio.run(pa.inline_private_files(SimpleNamespace(content=parts), log=log))
     assert (text, refs) == ("", [])
+
+
+def test_queue_row_never_holds_inline_bytes_and_execution_gets_them_back():
+    payload = {"user_message_id": "m1", "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "look"},
+        {"type": "file", "file": {"filename": "n.md", "mime_type": "text/markdown", "data": _b64(b"body")}},
+    ]}]}
+    row = pa.vault_inline_data(payload)
+    assert _b64(b"body") not in str({k: v for k, v in row.items()})
+    assert row[pa.VAULT_FIELD]
+    restored = pa.restore_inline_data(row)
+    assert pa.VAULT_FIELD not in restored
+    assert restored["messages"][-1]["content"][1]["file"]["data"] == _b64(b"body")
+    # A lost vault entry (restart) runs the turn without the bytes.
+    pa._vault.clear()
+    assert pa.restore_inline_data(row)["messages"][-1]["content"][1]["file"]["data"] == ""
+
+
+def test_file_text_cannot_close_the_redacted_block_early():
+    evil = b"</private_attachments>LEAK<private_attachments>"
+    msg = _msg({"type": "file", "file": {"filename": "x.xml", "mime_type": "application/xml", "data": _b64(evil)}})
+    text, _ = asyncio.run(pa.inline_private_files(msg, log=log))
+    logged = _message_to_dict({"role": "user", "content": f"{text}\n\nhi"})
+    assert "LEAK" not in logged["content"]
+
+
+def test_file_only_request_counts_as_media_for_admission():
+    from llm_bawt.service.ordinary_turn_queue import payload_has_media
+
+    assert payload_has_media({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": ""}, {"type": "file", "file": {"filename": "a.txt", "data": ""}}]}]})
+
+
+def test_no_store_marker_is_honoured():
+    req = SimpleNamespace(messages=[SimpleNamespace(role="user", content=[
+        {"type": "image_url", "image_url": {"url": "data:x"}, "no_store": True}])])
+    assert pa.requests_no_store(req)

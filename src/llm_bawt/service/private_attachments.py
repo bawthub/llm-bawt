@@ -35,6 +35,17 @@ def bot_is_private(bot_id: str, engine: Any = None) -> bool:
     return bool(bot_id) and BotTags(engine).has(bot_id, BehaviorTag.PRIVATE)
 
 
+def requests_no_store(request: Any) -> bool:
+    """The client marked the trailing user message's attachments not to be stored."""
+    for message in reversed(getattr(request, "messages", None) or []):
+        if getattr(message, "role", None) != "user":
+            continue
+        content = getattr(message, "content", None)
+        return isinstance(content, list) and any(
+            isinstance(p, dict) and p.get("no_store") is True for p in content)
+    return False
+
+
 def is_text_like(mime: str) -> bool:
     mime = (mime or "").split(";")[0].strip().lower()
     return mime.startswith(_TEXT_MIME_PREFIXES) or mime in _TEXT_MIMES or mime.endswith(("+json", "+xml"))
@@ -94,6 +105,9 @@ async def inline_private_files(message: Any, *, log: Any) -> tuple[str, list[dic
             continue
         if len(text) > MAX_INLINE_TEXT_CHARS:
             text = text[:MAX_INLINE_TEXT_CHARS] + "\n…(truncated)"
+        # The block's own markers can't appear inside it, so redaction can't end early.
+        text = _MARKER_NAME.sub("private-attachments", text)
+        name = _MARKER_NAME.sub("private-attachments", name.replace('"', "'"))
         sections.append(f'<attached_file name="{name}" type="{mime}">\n{text}\n</attached_file>')
         placeholders.append(placeholder("file", name, mime, len(raw)))
     if not sections:
@@ -103,6 +117,7 @@ async def inline_private_files(message: Any, *, log: Any) -> tuple[str, list[dic
 
 INLINE_BEGIN = "<private_attachments note=\"Files the user attached to this message; not stored, available this turn only.\">"
 INLINE_END = "</private_attachments>"
+_MARKER_NAME = re.compile("private_attachments", re.IGNORECASE)
 _INLINE_BLOCK = re.compile(re.escape(INLINE_BEGIN) + r".*?" + re.escape(INLINE_END), re.DOTALL)
 
 
@@ -111,6 +126,21 @@ def redact_inline_files(text: Any) -> Any:
     if not isinstance(text, str) or INLINE_BEGIN not in text:
         return text
     return _INLINE_BLOCK.sub("[private attachments: not stored]", text)
+
+
+def redacted_messages(messages: list) -> list:
+    """Copies safe for logs: inline file bodies replaced."""
+    import copy
+
+    out = []
+    for msg in messages:
+        content = getattr(msg, "content", None)
+        redacted = redact_inline_files(content)
+        if redacted is not content:
+            msg = copy.copy(msg)
+            msg.content = redacted
+        out.append(msg)
+    return out
 
 
 def strip_inline_data(payload: Any) -> tuple[Any, bool]:
@@ -140,29 +170,49 @@ def strip_inline_data(payload: Any) -> tuple[Any, bool]:
 
 NOT_STORED = "not-stored:private-attachment"
 
+#: Inline attachment bytes held in this process between durable admission and
+#: execution, so the queue row never stores them. Keyed by a random id the row
+#: carries instead. A restart in between loses them (the turn runs without).
+VAULT_FIELD = "inline_attachment_key"
+VAULT_TTL_SECONDS = 3600
+_VAULT_MAX = 64
+_vault: dict[str, tuple[float, list]] = {}
+_vault_lock = __import__("threading").Lock()
 
-def scrub_queued_request(turn_id: str, engine: Any = None) -> bool:
-    """Drop inline bytes from the durable queue row that carried this turn.
 
-    Agent turns are admitted through ``inter_bot_deliveries``, whose
-    ``payload_json`` keeps the whole request. Once the turn has the bytes in
-    memory, the row keeps only the text and placeholders.
-    """
-    import json
+def vault_inline_data(payload: dict) -> dict:
+    """Payload for the durable queue row: inline bytes moved into the vault."""
+    import time
+    import uuid
 
-    from sqlalchemy import text as sql
+    stripped, changed = strip_inline_data(payload)
+    if not changed:
+        return payload
+    key = uuid.uuid4().hex
+    now = time.monotonic()
+    with _vault_lock:
+        for k in [k for k, (t, _) in _vault.items() if now - t > VAULT_TTL_SECONDS]:
+            _vault.pop(k, None)
+        while len(_vault) >= _VAULT_MAX:
+            _vault.pop(next(iter(_vault)))
+        _vault[key] = (now, payload.get("messages") or [])
+    return {**stripped, VAULT_FIELD: key}
 
-    if engine is None:
-        from ..utils.config import Config
-        from ..utils.db import get_shared_engine
-        engine = get_shared_engine(Config())
-    with engine.begin() as conn:
-        row = conn.execute(sql("SELECT id, payload_json FROM inter_bot_deliveries "
-                               "WHERE turn_id=:turn FOR UPDATE"), {"turn": turn_id}).mappings().first()
-        if row is None:
-            return False
-        payload, changed = strip_inline_data(row["payload_json"])
-        if changed:
-            conn.execute(sql("UPDATE inter_bot_deliveries SET payload_json=CAST(:payload AS jsonb) "
-                             "WHERE id=:id"), {"payload": json.dumps(payload), "id": row["id"]})
-        return changed
+
+def restore_inline_data(payload: dict) -> dict:
+    """The executing request's payload, with vaulted bytes put back."""
+    import time
+
+    key = payload.get(VAULT_FIELD)
+    if key is None:
+        return payload
+    payload = {k: v for k, v in payload.items() if k != VAULT_FIELD}
+    with _vault_lock:
+        entry = _vault.get(key)
+    if entry is None or time.monotonic() - entry[0] > VAULT_TTL_SECONDS:
+        return payload
+    messages = list(payload.get("messages") or [])
+    original = entry[1]
+    if messages and original:
+        messages[-1] = {**messages[-1], "content": (original[-1] or {}).get("content")}
+    return {**payload, "messages": messages}

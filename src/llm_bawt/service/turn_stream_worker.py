@@ -333,7 +333,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             )
 
             # Log what we're sending to the LLM (verbose mode)
-            log.llm_context(messages)
+            from .private_attachments import redacted_messages
+            log.llm_context(redacted_messages(messages))
 
             # Track when first token arrives
             timing_holder[0] = time.time()

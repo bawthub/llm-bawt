@@ -822,6 +822,9 @@ class InterBotDeliveryDispatcher:
         )
         finalize_awaited = False
         batch_metadata = getattr(record, "metadata", None) or {}
+        from .private_attachments import restore_inline_data
+
+        payload = restore_inline_data(payload)
         batch_prompt = batch_metadata.get("batch_prompt")
         batch_delivery_ids = None
         if isinstance(batch_prompt, str) and payload.get("messages"):
