@@ -14,7 +14,7 @@ from ..core.base import uses_tool_loop
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
-from ..media.serializers import build_agent_image_manifest
+from .agent_turn_files import stored_files
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text
 from .logging import get_service_logger
@@ -207,33 +207,15 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # JSONB payload persisted on the user-message row.  Bytes
             # for the LLM live on ``user_attachments`` (separate
             # argument) and never touch the DB.
-            # TASK-391: agent backends can *see* attached images inline but
-            # their shell/tools can't fetch blob: URLs. Build a curlable
-            # "Attached Images" manifest and hand it to the agent ONLY, via
-            # context_suffix — it rides the outbound user message (like the
-            # per-turn agent prefixes) and is NEVER persisted. The durable
-            # record of what was attached is the tiny {asset_id, kind} refs
-            # on the message row (``attachments`` below); the manifest is
-            # just a per-turn, absolute-URL rendering of those same handles
-            # so a sibling-container tool can curl them. user_prompt stays
-            # clean in history + turn log; non-agent chat is unaffected.
+            # TASK-3368: an agent turn's attachments go to the bridge, which
+            # saves every one on the agent's filesystem and lists the paths
+            # (replacing TASK-391's curl manifest). Images are also shown
+            # inline; other files never enter context unless the agent reads them.
             agent_context_suffix = None
-            if is_agent_backend and attachments_to_persist and media_store is not None:
-                try:
-                    manifest = build_agent_image_manifest(
-                        attachments_to_persist,
-                        media_store.db,
-                        origin=getattr(self.config, "AGENT_ORIGIN", "") or "",
-                        public_origin_override=getattr(self.config, "PUBLIC_ORIGIN", None),
-                    )
-                except Exception as _manifest_err:
-                    manifest = ""
-                    log.warning(
-                        "TASK-391: failed to build attachment manifest: %s",
-                        _manifest_err,
-                    )
-                if manifest:
-                    agent_context_suffix = manifest
+            agent_attachments = list(user_attachments or [])
+            if is_agent_backend:
+                agent_attachments += list(getattr(ctx, "private_files", None) or [])
+                agent_attachments += stored_files(attachments_to_persist, media_store, log=log)
             # Durable inter-bot delivery: tell the recipient whether its final
             # response reaches the sender. Instruction text, so it rides the
             # same outbound-only suffix and never reaches history or the
@@ -416,8 +398,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 extra_kwargs = {}
                 if is_agent_backend:
                     extra_kwargs["turn_execution"] = ctx.execution
-                if is_agent_backend and user_attachments:
-                    extra_kwargs["attachments"] = user_attachments
+                if is_agent_backend and agent_attachments:
+                    extra_kwargs["attachments"] = agent_attachments
                 if is_agent_backend:
                     extra_kwargs["ordered_steer_events"] = True
                 if is_agent_backend and trigger_message_id:

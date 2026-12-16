@@ -1,0 +1,110 @@
+"""A turn's attachments saved as files on the agent's own filesystem.
+
+TASK-3368. The app sends every attachment of an agent turn on the command's
+``attachments`` list as ``{"mimeType", "content" (base64), "filename"}``.
+Images (no ``save_only``) are also shown to the model directly; ``save_only``
+entries (PDF, text, anything else) are never put into context. The bridge
+writes all of them under ``ROOT/<turn>/`` before the turn starts and tells the
+agent each file's local path, type and size, so it reads what it chooses with
+its own file reader.
+
+Cleanup: a turn directory is removed by the first later turn that starts after
+it is an hour old (every save sweeps the root).
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import logging
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+ROOT = Path(os.environ.get("BAWTHUB_ATTACHMENTS_DIR", "/tmp/bawthub-attachments"))
+MAX_AGE_SECONDS = 3600
+
+_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+        "application/pdf": ".pdf", "text/plain": ".txt"}
+
+
+def _safe_name(name: str | None, mime: str, index: int, taken: set[str]) -> str:
+    base = os.path.basename(str(name or "").replace("\\", "/")).strip()
+    base = re.sub(r"[^\w.\- ()+]", "_", base).strip(". ")[:120]
+    if not base:
+        base = f"attachment-{index + 1}{_EXT.get(mime, '')}"
+    stem, ext = os.path.splitext(base)
+    candidate, n = base, 2
+    while candidate.lower() in taken:
+        candidate, n = f"{stem}-{n}{ext}", n + 1
+    taken.add(candidate.lower())
+    return candidate
+
+
+def _size(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def sweep(root: Path = ROOT, *, now: float | None = None) -> None:
+    """Remove turn directories older than :data:`MAX_AGE_SECONDS`."""
+    now = time.time() if now is None else now
+    try:
+        entries = list(root.iterdir())
+    except FileNotFoundError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_dir() and now - entry.stat().st_mtime > MAX_AGE_SECONDS:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT) -> tuple[list[dict], str]:
+    """Write a turn's attachments to disk.
+
+    Returns ``(images, note)``: the entries to show the model inline (those
+    without ``save_only``) and the text that tells the agent where the files
+    are ("" when nothing was attached). A file that can't be written is named
+    in the note as unavailable rather than silently dropped.
+    """
+    attachments = [a for a in attachments or [] if isinstance(a, dict)]
+    images = [a for a in attachments if not a.get("save_only")]
+    if not attachments:
+        return images, ""
+    sweep(root)
+    turn_dir = root / (re.sub(r"[^\w.-]", "_", str(turn or "turn"))[:80] or "turn")
+    lines: list[str] = []
+    taken: set[str] = set()
+    for index, att in enumerate(attachments):
+        mime = str(att.get("mimeType") or "application/octet-stream")
+        name = _safe_name(att.get("filename"), mime, index, taken)
+        try:
+            raw = base64.b64decode(att.get("content") or "", validate=True)
+            turn_dir.mkdir(parents=True, exist_ok=True)
+            path = turn_dir / name
+            path.write_bytes(raw)
+        except (binascii.Error, ValueError, OSError) as exc:
+            logger.warning("TASK-3368: attachment %d not saved: %s", index + 1, type(exc).__name__)
+            lines.append(f"- {name} ({mime}): could not be saved")
+            continue
+        shown = "" if att.get("save_only") else ", also shown to you inline"
+        lines.append(f"- {path} ({mime}, {_size(len(raw))}{shown})")
+    note = (
+        "[Attached files] The user attached these files. They are saved on your "
+        "filesystem; nothing else of them is in your context. Read what you need "
+        "with your file tools (for a PDF, the pages you need):\n" + "\n".join(lines)
+    )
+    return images, note
+
+
+def with_note(message: str, note: str) -> str:
+    return f"{message}\n\n{note}" if note else message

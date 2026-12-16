@@ -8,6 +8,7 @@ from typing import Any
 
 from agent_bridge.abort_rpc import answer_abort
 from agent_bridge.consumer_group import GroupReader
+from agent_bridge.turn_files import save_turn_files, with_note
 from agent_bridge.houses import HouseSlot, gate_send, house_from_env, is_recycle, start_recycle
 from agent_bridge.user_scope import session_user
 from agent_bridge.run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
@@ -290,6 +291,11 @@ class CodexCommandMixin(CodexAppServerMixin):
             # no worker thread, which a virtual-clock test loop cannot wait on.
             if os.environ.get("LLM_BAWT_API_URL"):
                 await asyncio.to_thread(materialize_auth_from_broker, auth_path(), attempts=1)
+            # TASK-3368: every attachment is saved for the agent's file tools;
+            # only images go to the model inline, the rest is just a path.
+            attachments, files_note = await asyncio.to_thread(
+                save_turn_files, attachments, request_id)
+            message = with_note(message, files_note)
 
             seq = 0
             text_parts: list[str] = []

@@ -73,6 +73,9 @@ class TurnStreamContext:
     # TASK-252: request-local explicit-thread SDK binding
     # ({thread_session_id, thread_resume_id?}) or None for continuous turns.
     thread_binding: Any = None
+    # TASK-3368: a private agent turn's non-image files (``save_only``
+    # bridge attachments), held in memory only.
+    private_files: Any = None
     bridge_reset_action: str | None = None
     bridge_prompt: str | None = None
     # TASK-3279: the automatic fresh-session decision this turn executed.

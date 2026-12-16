@@ -67,7 +67,8 @@ async def prepare_stream_request_attachments(
                         mime = header.split(":")[1].split(";")[0]
                     except Exception:
                         continue
-                    user_attachments.append({"mimeType": mime, "content": data})
+                    user_attachments.append({"mimeType": mime, "content": data, **(
+                        {"filename": str(part["filename"])} if part.get("filename") else {})})
                     if private:
                         attachments_to_persist.append(placeholder(
                             "image", part.get("filename"), mime, len(data) * 3 // 4))
