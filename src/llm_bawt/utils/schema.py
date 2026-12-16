@@ -88,6 +88,7 @@ class SchemaBootstrapGuard:
 
             try:
                 with engine.begin() as conn:
+                    skip_listener = False
                     if conn.dialect.name == "postgresql":
                         conn.execute(
                             text(
@@ -97,10 +98,11 @@ class SchemaBootstrapGuard:
                             {"schema_lock_name": _ADVISORY_LOCK_NAME},
                         )
                         event.listen(conn, "before_cursor_execute", _skip_noop_ddl, retval=True)
+                        skip_listener = True
                     try:
                         bootstrap(conn)
                     finally:
-                        if event.contains(conn, "before_cursor_execute", _skip_noop_ddl):
+                        if skip_listener:
                             event.remove(conn, "before_cursor_execute", _skip_noop_ddl)
             except Exception:
                 logger.exception(
