@@ -88,7 +88,9 @@ def test_legacy_purge_without_digest_reaches_the_guard(env):
 
 
 def test_profile_only_delete_is_unchanged(env):
-    response = env.client.delete("/v1/bots/source/profile?purge=false")
+    # TASK-3321: a bare DELETE never reaches the purge, whatever the bot's age,
+    # so an open old tab's "Delete profile only" can't erase a young real bot.
+    response = env.client.delete("/v1/bots/source/profile")
     assert response.status_code == 200
     assert response.json() == {"success": True, "slug": "source"}
     env.execute.assert_not_called()
@@ -112,32 +114,37 @@ def test_delete_runs_blocking_db_work_off_the_event_loop(env):
 
     assert env.client.delete(f"/v1/bots/source/profile?purge=true&manifest_digest={DIGEST}").status_code == 200
     assert seen["purge"] != loop_thread["id"]
-    assert env.client.delete("/v1/bots/source/profile?purge=false").status_code == 200
+    assert env.client.delete("/v1/bots/source/profile").status_code == 200
     assert seen["delete"] != loop_thread["id"]
 
 
-def test_bare_delete_of_a_throwaway_purges_in_one_call(env):
-    """TASK-3321: a bare DELETE of a young bot takes its data with it, no preview."""
-    response = env.client.delete("/v1/bots/source/profile")
+def test_throwaway_delete_purges_in_one_call(env):
+    """TASK-3321: explicit throwaway=true takes the data too, with no preview."""
+    response = env.client.delete("/v1/bots/source/profile?throwaway=true")
     assert response.status_code == 200
     assert response.json()["purge"]["deleted_rows"] == {"sessions": 3}
-    env.execute.assert_called_once()
-    assert env.execute.call_args.kwargs == {"manifest_digest": None, "delete_profile": True, "throwaway": True}
+    env.execute.assert_called_once_with(env.engine, "source", manifest_digest=None, delete_profile=True,
+                                        throwaway=True)
     env.store.delete.assert_not_called()
     env.published.assert_awaited_once()
 
 
-def test_bare_delete_of_an_older_bot_keeps_its_data(env):
-    env.execute.side_effect = ex.NotThrowaway("older")
-    response = env.client.delete("/v1/bots/source/profile")
-    assert response.status_code == 200
-    assert response.json() == {"success": True, "slug": "source"}
-    env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
+def test_throwaway_delete_ignores_a_digest(env):
+    env.client.delete(f"/v1/bots/source/profile?throwaway=true&manifest_digest={DIGEST}")
+    assert env.execute.call_args.kwargs["manifest_digest"] is None
 
 
-def test_bare_delete_refusal_deletes_nothing_and_names_the_escape(env):
-    env.execute.side_effect = ex.PurgeLocked("source has an open turn", code="active")
-    response = env.client.delete("/v1/bots/source/profile")
-    assert response.status_code == 423
-    assert "purge=false" in response.json()["detail"]["message"]
+def test_throwaway_delete_of_an_older_bot_deletes_nothing(env):
+    env.execute.side_effect = ex.NotThrowaway("source is older than 48h")
+    response = env.client.delete("/v1/bots/source/profile?throwaway=true")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "not_throwaway"
+    env.store.delete.assert_not_called()
+    env.published.assert_not_awaited()
+
+
+def test_purge_and_throwaway_together_are_rejected(env):
+    response = env.client.delete(f"/v1/bots/source/profile?purge=true&throwaway=true&manifest_digest={DIGEST}")
+    assert response.status_code == 422
+    env.execute.assert_not_called()
     env.store.delete.assert_not_called()

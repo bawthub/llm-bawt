@@ -91,7 +91,7 @@ def test_delete_with_aliases_refuses_before_any_purge(rig, monkeypatch):  # noqa
     digest = bot_purge_preview.preview_bot_purge(rig.engine, target, delete_profile=True)["manifest_digest"]
 
     with pytest.raises(HTTPException) as refused:
-        asyncio.run(settings.delete_bot_profile(target, purge=True, manifest_digest=digest))
+        asyncio.run(settings.delete_bot_profile(target, purge=True, manifest_digest=digest, throwaway=False))
     assert refused.value.status_code == 409
     assert refused.value.detail["code"] == "aliases"
     assert rig.store.get(target) is not None

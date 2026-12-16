@@ -64,15 +64,15 @@ class PurgeUnavailable(PurgeRefused):
 
 
 class NotThrowaway(PurgeRefused):
-    """The bot is older than the throwaway window: a plain delete keeps its data."""
+    """The bot is older than the throwaway window: a throwaway delete refuses it."""
 
     status = 409
     code = "not_throwaway"
 
 
-# TASK-3321: a plain profile delete of a bot created this recently also purges
-# its data in the same call. Test fixtures live minutes to hours; a real bot is
-# older and keeps today's delete-only behaviour unless purge is asked for.
+# TASK-3321: ``throwaway=true`` deletes a test bot and its data in one call
+# with no preview, but only one created this recently. Fixtures live minutes to
+# hours; an older bot needs the previewed purge.
 THROWAWAY_MAX_AGE_HOURS = 48
 
 
@@ -339,9 +339,6 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     elif not manifest_digest or not _DIGEST.match(manifest_digest):
         raise PurgeStale("A manifest_digest from a fresh purge preview is required", code="preview_required")
     if engine is None or engine.dialect.name != "postgresql":
-        if throwaway and engine is not None:
-            # No guarded purge without PostgreSQL: a bare delete stays delete-only.
-            raise NotThrowaway("guarded purge needs PostgreSQL")
         raise PurgeUnavailable("PostgreSQL is unavailable")
     try:
         # Discover tables first, on its own connection: any query in the purge
@@ -349,9 +346,9 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
         with engine.connect() as probe:
             tables = set(inspect(probe).get_table_names())
             if throwaway and _is_older_than_throwaway(probe, slug):
-                # Decide before any guard can refuse: an older bot falls back to
-                # a plain delete, never to a purge refusal. Rechecked under lock.
-                raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h")
+                # Refuse early; rechecked under the purge locks.
+                raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h, so it is not a "
+                                   "throwaway; use the previewed purge")
         with engine.connect() as raw:
             _acquire_admission_fence(raw, slug)
             try:
