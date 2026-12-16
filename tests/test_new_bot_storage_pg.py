@@ -174,7 +174,7 @@ def test_guarded_noop_ddl_takes_no_table_lock(new_bot):
         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS extra TEXT"))
         conn.execute(text(f"CREATE INDEX IF NOT EXISTS idx_{table} ON {table}(id)"))
         held.extend(conn.execute(text(
-            "SELECT mode FROM pg_locks WHERE pid = pg_backend_pid() AND relation = to_regclass(:t)"
+            "SELECT mode FROM pg_locks WHERE pid = pg_backend_pid() AND relation = to_regclass(:t)"  # timing-ok: reads own held locks, no waiting
         ), {"t": table}).scalars())
         # A genuinely missing column is still added.
         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS added INT"))
