@@ -34,8 +34,8 @@ async def prepare_stream_request_attachments(
     preview bytes while retaining their canonical durable references.
 
     ``private`` (TASK-3360): the bot is tagged private, so inline images are
-    never uploaded and history keeps only a placeholder; ``file`` parts become
-    model-only text in the caller (see :mod:`private_attachments`).
+    never uploaded and history keeps only a placeholder; ``file`` parts are
+    dropped unread by the caller (see :mod:`private_attachments`).
     """
     user_prompt = ""
     user_attachments: list[dict] = []

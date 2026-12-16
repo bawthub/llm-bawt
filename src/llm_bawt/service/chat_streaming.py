@@ -26,7 +26,7 @@ from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import client_error_text, safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import ChatCompletionRequest
-from .private_attachments import bot_is_private, inline_private_files, requests_no_store
+from .private_attachments import bot_is_private, drop_private_files, requests_no_store
 from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
@@ -180,11 +180,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 **({"private": True} if private_bot else {}),
             )
         )
-        private_file_text = ""
         if private_bot:
             trailing_user = next((m for m in reversed(request.messages) if m.role == "user"), None)
-            private_file_text, file_refs = await inline_private_files(trailing_user, log=log)
-            attachments_to_persist = [*attachments_to_persist, *file_refs]
+            drop_private_files(trailing_user, log=log)
 
         # Extract the user message ID so tool-call events and turn logs are
         # joinable with the frontend's history rendering.  Prefer the explicit
@@ -411,8 +409,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             inherit_admitted_request, self, request,
             ContentTurn(bot_id, user_id, turn_log_id, trigger_message_id),
         )
-        if private_file_text:
-            content_note = "\n\n".join(p for p in (content_note, private_file_text) if p)
         # TASK-2502: the lineage marker is model-only (outbound context_prefix);
         # user_prompt stays the clean body for turn_start, history and logs.
         if is_agent_backend:

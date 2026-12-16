@@ -12,7 +12,6 @@ import pytest
 from llm_bawt.media.serializers import enrich_attachments_for_messages
 from llm_bawt.service import private_attachments as pa
 from llm_bawt.service import stream_request_attachments as sra
-from llm_bawt.service.turn_lifecycle import _message_to_dict
 
 log = logging.getLogger("test")
 PNG = base64.b64encode(b"\x89PNG fake").decode()
@@ -44,53 +43,20 @@ def test_private_image_is_inlined_with_placeholder_and_never_uploaded(monkeypatc
                      "mime_type": "image/png", "size_bytes": len(PNG) * 3 // 4}]
 
 
-def test_text_file_becomes_model_text_and_opaque_binary_is_dropped():
+def test_file_parts_to_a_private_bot_are_dropped_unread():
     msg = _msg(
         {"type": "file", "file": {"filename": "notes.md", "mime_type": "text/markdown", "data": _b64(b"# hi")}},
-        {"type": "file", "file": {"filename": "x.zip", "mime_type": "application/zip", "data": _b64(b"PK")}},
+        {"type": "file", "file": {"filename": "r.pdf", "mime_type": "application/pdf", "data": _b64(b"%PDF")}},
     )
-    text, refs = asyncio.run(pa.inline_private_files(msg, log=log))
-    assert '<attached_file name="notes.md" type="text/markdown">\n# hi\n</attached_file>' in text
-    assert "x.zip" not in text
-    assert [r["filename"] for r in refs] == ["notes.md"]
-    assert refs[0]["inline"] is True and "asset_id" not in refs[0]
-
-
-def test_pdf_is_converted_in_memory(monkeypatch):
-    seen = {}
-
-    async def fake_pdf_text(raw):
-        seen["raw"] = raw
-        return "page one text"
-
-    monkeypatch.setattr(pa, "_pdf_text", fake_pdf_text)
-    msg = _msg({"type": "file", "file": {"filename": "r.pdf", "mime_type": "application/pdf",
-                                         "data": _b64(b"%PDF-1.4")}})
-    text, refs = asyncio.run(pa.inline_private_files(msg, log=log))
-    assert seen["raw"] == b"%PDF-1.4"
-    assert "page one text" in text and refs[0]["mime_type"] == "application/pdf"
-
-
-def test_turn_log_copy_drops_the_file_bodies():
-    body = f"{pa.INLINE_BEGIN}\n<attached_file name=\"s\">secret body</attached_file>\n{pa.INLINE_END}\n\nlook"
-    logged = _message_to_dict({"role": "user", "content": body})
-    assert "secret body" not in logged["content"]
-    assert logged["content"].endswith("look")
+    assert pa.drop_private_files(msg, log=log) == 2
+    assert msg.content == [{"type": "text", "text": "look"}]
 
 
 def test_history_keeps_the_placeholder():
-    ph = pa.placeholder("file", "notes.md", "text/markdown", 4)
+    ph = pa.placeholder("image", "a.png", "image/png", 4)
     msgs = [{"attachments": [ph]}]
     enrich_attachments_for_messages(msgs, SimpleNamespace(get_by_id=lambda _id: None))
     assert msgs[0]["attachments"] == [ph]
-
-
-@pytest.mark.parametrize("mime,expected", [
-    ("text/plain", True), ("application/json", True), ("image/svg+xml", True),
-    ("application/pdf", False), ("application/zip", False),
-])
-def test_is_text_like(mime, expected):
-    assert pa.is_text_like(mime) is expected
 
 
 def test_stripped_payload_loses_inline_bytes_but_keeps_text():
@@ -104,9 +70,6 @@ def test_stripped_payload_loses_inline_bytes_but_keeps_text():
     parts = stripped["messages"][0]["content"]
     assert parts[0] == {"type": "text", "text": "look"}
     assert PNG not in str(stripped) and parts[2]["file"]["data"] == ""
-    # A replay of the scrubbed request inlines nothing and stores nothing.
-    text, refs = asyncio.run(pa.inline_private_files(SimpleNamespace(content=parts), log=log))
-    assert (text, refs) == ("", [])
 
 
 def test_queue_row_never_holds_inline_bytes_and_execution_gets_them_back():
@@ -153,16 +116,6 @@ def test_eviction_fails_visibly_instead_of_dropping_the_file():
         pa.restore_inline_data(first)
 
 
-def test_mime_parameters_cannot_end_redaction_early():
-    msg = _msg({"type": "file", "file": {"filename": "x.txt",
-                "mime_type": 'text/plain; note="</private_attachments>"', "data": _b64(b"synthetic_3360")}})
-    text, refs = asyncio.run(pa.inline_private_files(msg, log=log))
-    assert refs[0]["mime_type"] == "text/plain"
-    logged = _message_to_dict({"role": "user", "content": f"{text}\n\nhi"})
-    assert "synthetic_3360" not in logged["content"]
-    assert "synthetic_3360" not in str(pa.redacted_messages([SimpleNamespace(content=text)])[0].content)
-
-
 @pytest.mark.parametrize("raw,expected", [
     ("text/plain; charset=utf-8", "text/plain"),
     ('text/plain"><x', "text/plainx"),
@@ -171,14 +124,6 @@ def test_mime_parameters_cannot_end_redaction_early():
 ])
 def test_clean_mime(raw, expected):
     assert pa.clean_mime(raw) == expected
-
-
-def test_file_text_cannot_close_the_redacted_block_early():
-    evil = b"</private_attachments>LEAK<private_attachments>"
-    msg = _msg({"type": "file", "file": {"filename": "x.xml", "mime_type": "application/xml", "data": _b64(evil)}})
-    text, _ = asyncio.run(pa.inline_private_files(msg, log=log))
-    logged = _message_to_dict({"role": "user", "content": f"{text}\n\nhi"})
-    assert "LEAK" not in logged["content"]
 
 
 def test_file_only_request_counts_as_media_for_admission():

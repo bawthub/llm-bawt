@@ -73,18 +73,7 @@ def _turn_has_reset_ack(config, turn_id: str) -> bool:
 
 
 def _message_to_dict(msg: Any) -> dict[str, Any]:
-    """Normalize message objects for JSON logging (private file bodies dropped)."""
-    value = _message_to_dict_raw(msg)
-    if isinstance(value, dict) and "content" in value:
-        from .private_attachments import redact_inline_files
-
-        redacted = redact_inline_files(value["content"])
-        if redacted is not value["content"]:
-            value = {**value, "content": redacted}
-    return value
-
-
-def _message_to_dict_raw(msg: Any) -> dict[str, Any]:
+    """Normalize message objects for JSON logging."""
     if hasattr(msg, "to_dict"):
         value = msg.to_dict()
         if isinstance(value, dict):
@@ -622,8 +611,6 @@ def _write_debug_turn_log(
         for i, msg in enumerate(prepared_messages):
             role = msg.role if hasattr(msg, 'role') else msg.get('role', 'unknown')
             content = msg.content if hasattr(msg, 'content') else msg.get('content', '')
-            from .private_attachments import redact_inline_files
-            content = redact_inline_files(content)
             timestamp = msg.timestamp if hasattr(msg, 'timestamp') else msg.get('timestamp', 0)
             lines.append(f"\n[{i}] Role: {role}")
             lines.append(f"    Timestamp: {timestamp}")
