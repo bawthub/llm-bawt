@@ -1079,3 +1079,51 @@ def test_resolve_prompt_target_accepts_chat_bots_but_not_other_harnesses(rig):
     rig.bot.agent_backend = rig.bot.harness = "codex"
     with pytest.raises(ValueError, match="isolation"):
         resolve_prompt_target(rig.service, BOT, None, OWNER)
+
+
+def _route_card_to(rig, monkeypatch, session_id, seen):
+    import llm_bawt.service.task_session_route as route
+
+    monkeypatch.setattr(route, "resolve_aliases", lambda conn, ref: ["TASK-7", "cuid7"])
+
+    def choose(conn, delivery, **kw):
+        seen.update(kw, task=delivery.task_ref)
+        return session_id
+
+    monkeypatch.setattr(route, "choose", choose)
+
+
+def test_card_routed_wakeup_runs_in_the_active_card_session(rig, monkeypatch):
+    # TASK-3261: a wake-up routed to the card's session may claim it while active.
+    seen = {}
+    _route_card_to(rig, monkeypatch, "personal", seen)
+    _, run = reserve(rig, clear=False, task="TASK-7")
+    record = enqueue(rig, run)
+    assert seen["aliases"] == ["TASK-7", "cuid7"]
+    assert occurrence(rig, run).session_id == "personal"
+    assert occurrence(rig, run).snapshot_json["card_session"] is True
+    with rig.engine.begin() as conn:
+        assert load_claim_head(conn, BOT, rig.service.config)["id"] == record.id
+
+
+def test_unrouted_wakeup_still_refuses_an_active_thread(rig):
+    _, run = reserve(rig)
+    record = enqueue(rig, run)
+    occ = occurrence(rig, run)
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE sessions SET status='active' WHERE id=:id"), {"id": occ.session_id})
+    with rig.engine.begin() as conn:
+        assert load_claim_head(conn, BOT, rig.service.config) is None
+    assert rig.delivery.get(record.id).status == "FAILED"
+
+
+def test_card_wakeup_uses_the_bound_models_compact_threshold(rig, monkeypatch):
+    import llm_bawt.runtime_setting_resolution as rs
+
+    monkeypatch.setattr(rs, "resolve_global_runtime_setting",
+                        lambda config, key: {"agent_compact_threshold": 200000,
+                                             "agent_auto_new_percent": 80}[key])
+    rig.service.config.resolve_model = lambda model, **_: (
+        {"compact_threshold": 100000} if model == "small" else {})
+    assert rig.worker._compact_threshold("small") == 100000
+    assert rig.worker._compact_threshold("other") == 200000

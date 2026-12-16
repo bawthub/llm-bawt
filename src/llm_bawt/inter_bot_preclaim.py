@@ -242,10 +242,15 @@ def load_claim_head(conn, target: str, config):
                         raise ValueError("Chat scheduled delivery must not carry a thread")
                     owned = True
                 else:
+                    # TASK-3261: a card-routed wake-up (marker set server-side at
+                    # prepare) may run in the owner's active session for that card.
+                    card = bool(occurrence.snapshot_json.get("card_session"))
                     owned = conn.execute(text("""
                         SELECT id FROM sessions WHERE id=:id AND bot_id=:bot
-                          AND user_id=:owner AND status='archived'
+                          AND user_id=:owner
+                          AND (status='archived' OR (:card AND status='active'))
                     """), {"id": occurrence.session_id, "bot": head["target_bot_id"],
+                           "card": card,
                            "owner": occurrence.snapshot_json["owner_user_id"]}).first()
                 if not owned:
                     raise ValueError("Automation thread is missing, deleted, or active")

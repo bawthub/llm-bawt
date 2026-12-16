@@ -287,7 +287,32 @@ class PromptDeliveryWorker:
             ScheduledJob.id == job_id).with_for_update()).one()
         return job, session.get(PromptSchedule, job_id), session.get(PromptOccurrence, run_id), session.get(JobRun, run_id)
 
-    def _card_session_for(self, conn, snapshot) -> str | None:
+    @staticmethod
+    def _card_aliases(conn, task) -> list[str] | None:
+        try:
+            from .task_session_route import resolve_aliases
+
+            return resolve_aliases(conn, task)
+        except Exception:
+            logger.warning("card name lookup failed for wake-up on %s", task, exc_info=True)
+            return None
+
+    def _compact_threshold(self, model) -> int:
+        """The bound model's compact threshold, else the global setting (as core.py)."""
+        from ..runtime_setting_resolution import resolve_global_runtime_setting
+
+        config = getattr(self.service, "config", None)
+        value = None
+        if model and config is not None:
+            try:
+                value = (config.resolve_model(model, default={}) or {}).get("compact_threshold")
+            except Exception:
+                value = None
+        if value is None:
+            value = resolve_global_runtime_setting(config, "agent_compact_threshold")
+        return int(value or 0)
+
+    def _card_session_for(self, conn, snapshot, *, model=None, aliases=None) -> str | None:
         """TASK-3261: the card's usable session for a card-tagged wake-up, else None."""
         task = snapshot.get("task_id")
         if not task:
@@ -298,11 +323,11 @@ class PromptDeliveryWorker:
 
             config = getattr(self.service, "config", None)
             percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
-            threshold = int(resolve_global_runtime_setting(config, "agent_compact_threshold") or 0)
+            threshold = self._compact_threshold(model)
             with conn.begin_nested():
                 return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
                               bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
-                              threshold=threshold, percent=percent)
+                              threshold=threshold, percent=percent, aliases=aliases)
         except Exception:
             logger.warning("card session lookup failed for wake-up on %s", task, exc_info=True)
             return None
@@ -420,14 +445,22 @@ class PromptDeliveryWorker:
                              + (f":model:{model}" if snapshot.get("target_mode") == "auto" else ""))
                     from .turn_admission import lock_target
 
+                    # Both card names are fetched before the target lock.
+                    aliases = (None if occurrence.session_id or not snapshot.get("task_id") else
+                               self._card_aliases(session.connection(), snapshot["task_id"]))
                     lock_target(session.connection(), snapshot["bot_id"])
                     # TASK-3261: a wake-up tagged with a card runs in the
                     # session that last worked the card when it is usable;
                     # otherwise in its own automation thread as before.
                     routed = (None if occurrence.session_id else
-                              self._card_session_for(session.connection(), snapshot))
+                              self._card_session_for(session.connection(), snapshot,
+                                                     model=model, aliases=aliases))
                     if routed:
                         session_id = routed
+                        # Trusted server-side marker: acceptance may then use
+                        # this owned session even while it is the active one.
+                        snapshot["card_session"] = True
+                        occurrence.snapshot_json = snapshot
                     else:
                         session_id, replacement_reason = self._session_for_scope(
                             session.connection(), schedule, occurrence, snapshot, scope,

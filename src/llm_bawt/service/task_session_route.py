@@ -179,6 +179,14 @@ def _remote_aliases(task_ref: str) -> list[str]:
         return []
 
 
+def resolve_aliases(conn, task_ref: str) -> list[str]:
+    """Both card names: local delivery rows first, then BawtHub. Never call under a lock."""
+    names = card_aliases(conn, task_ref)
+    if len(names) < 2:
+        names = sorted(set(names) | set(_remote_aliases(task_ref)))
+    return names
+
+
 def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
                    threshold: int, percent: int, pinned: str | None = None) -> str | None:
     """Load the delivery row and choose; None (keep the request's session) on any failure.
@@ -262,8 +270,12 @@ def side_work_lines(engine, *, bot_id: str, session_id: str, limit: int = 5) -> 
             }).mappings().all()
             # One line per card, under its TASK-N name, whichever name a turn used.
             newest: dict[str, dict] = {}
+            looked: dict[str, list[str]] = {}
             for row in raw:
-                names = card_aliases(conn, row["task_ref"])
+                ref = row["task_ref"]
+                if ref not in looked:
+                    looked[ref] = resolve_aliases(conn, ref)
+                names = looked[ref]
                 shown = next((n for n in names if n.startswith("TASK-")), row["task_ref"])
                 kept = newest.get(shown)
                 if kept is None or row["created_at"] > kept["created_at"]:
