@@ -787,6 +787,10 @@ class ServiceLLMBawt(BaseLLMBawt):
                             "type": "image_url",
                             "image_url": {"url": f"data:{mime};base64,{b64}"},
                         })
+                    # Copy: the entry can be the cached history Message, and
+                    # this turn's images must not ride the next request.
+                    import copy as _copy
+                    messages[i] = _copy.copy(messages[i])
                     messages[i].content_parts = image_parts
                     break
 

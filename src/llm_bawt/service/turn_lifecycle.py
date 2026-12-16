@@ -622,6 +622,8 @@ def _write_debug_turn_log(
         for i, msg in enumerate(prepared_messages):
             role = msg.role if hasattr(msg, 'role') else msg.get('role', 'unknown')
             content = msg.content if hasattr(msg, 'content') else msg.get('content', '')
+            from .private_attachments import redact_inline_files
+            content = redact_inline_files(content)
             timestamp = msg.timestamp if hasattr(msg, 'timestamp') else msg.get('timestamp', 0)
             lines.append(f"\n[{i}] Role: {role}")
             lines.append(f"    Timestamp: {timestamp}")

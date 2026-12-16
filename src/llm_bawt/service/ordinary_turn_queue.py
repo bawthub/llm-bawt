@@ -131,7 +131,7 @@ def payload_has_media(payload: dict) -> bool:
             return True
         content = message.get("content")
         return isinstance(content, list) and any(
-            isinstance(part, dict) and part.get("type") == "image_url" for part in content
+            isinstance(part, dict) and part.get("type") in ("image_url", "file") for part in content
         )
     return bool(payload.get("attachment_ids"))
 
@@ -151,7 +151,10 @@ class OrdinaryTurnQueue:
         chat_reset: bool = False,
     ) -> OrdinaryTurnDecision:
         message_id = getattr(request, "user_message_id", None)
-        payload = request.model_dump(exclude_none=True)
+        # TASK-3360: inline attachment bytes never enter the durable row.
+        from .private_attachments import vault_inline_data
+
+        payload = vault_inline_data(request.model_dump(exclude_none=True))
         voice_input = bool(getattr(request, "voice_input", False))
         # /new is an ordered reset, not a mid-run message, even when spoken.
         payload.update(bot_id=bot_id, user=user_id,
