@@ -713,8 +713,21 @@ services:
     container_name: llm-bawt-playwright-mcp
     # TASK-2072: init reaps orphaned Chrome children; .env memory cap, 0 = unlimited.
     init: true
+    # TASK-3361: one heavy /avatar page (large VRM + look) takes up to ~3 GB of
+    # renderer memory; five concurrent avatar pages peaked at ~9 GiB. Size the
+    # cap for the concurrent avatar work you expect (12g fits about three heavy
+    # or five typical pages). An OOM kills that page only ("Target crashed").
     mem_limit: ${PLAYWRIGHT_MCP_MEM_LIMIT:-0}
     cgroup_parent: ${AGENTS_CGROUP_PARENT:-}  # TASK-2076: see claude-code-bridge
+    # TASK-3361: Chrome's own stderr (crash, GPU loss) reaches docker logs, so
+    # a browser death leaves its cause; the size cap keeps that bounded.
+    environment:
+      - DEBUG=pw:browser
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "${PLAYWRIGHT_MCP_PORT:-8931}:8931"
     # Token-cost guard:
