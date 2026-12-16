@@ -113,7 +113,7 @@ def test_asset_id_uses_preview_and_keeps_durable_ref(monkeypatch):
     prompt, llm_images, durable_refs, returned_store = _run(request, log)
 
     assert prompt == "look"
-    assert llm_images == [{"mimeType": "image/webp", "content": "cHJldmlldw=="}]
+    assert llm_images == [{"mimeType": "image/webp", "content": "cHJldmlldw==", "skip_save": True}]
     assert durable_refs == [{"asset_id": "ma_existing", "kind": "image"}]
     assert returned_store is store
 
@@ -156,7 +156,7 @@ def test_image_kind_asset_id_still_inlines_preview(monkeypatch):
         messages=[ChatMessage(role="user", content="look", attachment_ids=["ma_img"])]
     )
     _, llm_images, durable_refs, _ = _run(request, log)
-    assert llm_images == [{"mimeType": "image/webp", "content": "cHJldmlldw=="}]
+    assert llm_images == [{"mimeType": "image/webp", "content": "cHJldmlldw==", "skip_save": True}]
     assert durable_refs == [{"asset_id": "ma_img", "kind": "image"}]
 
 

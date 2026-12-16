@@ -26,7 +26,7 @@ def test_saves_every_attachment_and_lists_paths_not_contents(tmp_path):
         {"mimeType": "text/plain", "content": _b64(b"hello body"), "filename": "r.pdf", "save_only": True},
     ]
     images, note = save_turn_files(atts, "req-1", root=tmp_path)
-    assert images == [atts[0]]
+    assert images == [{"mimeType": "image/png", "content": _b64(b"PNG")}]
     turn = tmp_path / "req-1"
     assert (turn / "shot.png").read_bytes() == b"PNG"
     assert (turn / "r.pdf").read_bytes() == b"%PDF-secret"
@@ -84,8 +84,65 @@ class _Store:
 
 
 def test_stored_non_image_attachments_are_read_for_the_agent():
-    files = stored_files([{"asset_id": "ma_1", "kind": "file"}, {"asset_id": "ma_2", "kind": "image"}],
+    files = stored_files([{"asset_id": "ma_1", "kind": "file"}],
                          _Store(), log=log)
     assert files == [{"mimeType": "application/pdf", "content": _b64(b"PDF"), "filename": "ma_1.pdf",
                       "save_only": True}]
-    assert stored_files([{"asset_id": "x", "kind": "file"}], None, log=log) == []
+
+
+
+def test_text_only_turn_still_sweeps_expired_dirs(tmp_path):
+    old = tmp_path / "old"
+    old.mkdir()
+    past = time.time() - 3700
+    os.utime(old, (past, past))
+    assert save_turn_files([], "two", root=tmp_path) == ([], "")
+    assert not old.exists()
+
+
+def test_skip_save_is_shown_not_written_and_unavailable_is_named(tmp_path):
+    atts = [
+        {"mimeType": "image/webp", "content": _b64(b"preview"), "skip_save": True},
+        {"mimeType": "image/png", "content": _b64(b"orig"), "filename": "shot.png", "save_only": True},
+        {"mimeType": "application/pdf", "filename": "big.pdf", "save_only": True,
+         "unavailable": "larger than 100 MB"},
+    ]
+    images, note = save_turn_files(atts, "r", root=tmp_path)
+    assert images == [{"mimeType": "image/webp", "content": _b64(b"preview")}]
+    assert sorted(p.name for p in (tmp_path / "r").iterdir()) == ["shot.png"]
+    assert "big.pdf (application/pdf): not available, larger than 100 MB" in note
+
+
+def test_oversized_and_unreadable_stored_files_are_named_not_dropped():
+    class Big(_Store):
+        def stat(self, asset_id):
+            return SimpleNamespace(size_bytes=101 * 1024 * 1024, filename="big.pdf", mime_type="application/pdf")
+
+    class Broken(_Store):
+        def read_variant(self, asset_id, variant):
+            raise FileNotFoundError(asset_id)
+
+    assert stored_files([{"asset_id": "a", "kind": "file"}], Big(), log=log)[0]["unavailable"]
+    assert stored_files([{"asset_id": "a", "kind": "file"}], Broken(), log=log)[0]["unavailable"]
+    assert stored_files([{"asset_id": "x", "kind": "file"}], None, log=log)[0]["unavailable"]
+
+
+def test_stored_images_are_saved_as_named_originals():
+    files = stored_files([{"asset_id": "ma_2", "kind": "image"}], _Store(), log=log)
+    assert files[0]["filename"] == "ma_2.pdf" and files[0]["save_only"]
+
+
+def test_private_files_are_marked_no_store():
+    msg = SimpleNamespace(content=[{"type": "file", "file": {"filename": "n.txt", "data": _b64(b"x")}}])
+    files, _ = take_private_files(msg, log=log)
+    assert files[0]["no_store"] is True
+
+
+def test_no_store_attachment_seals_the_command(monkeypatch):
+    import agent_bridge.private_seal as ps
+
+    key = b"k" * 32
+    sealed = ps.seal({"request_id": "r", "attachments": "[{\"no_store\": true}]", "message": "m"}, key)
+    assert "attachments" not in sealed and ps.FIELD in sealed
+    ps.unseal_in_place(sealed, key)
+    assert sealed["message"] == "m"

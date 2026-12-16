@@ -153,7 +153,9 @@ async def forget_command(redis, stream: str, fields: dict, msg_id: str) -> None:
     Its pending-list entry (id only) still gets the normal ACK; a missing
     source takes the ack owner's direct-XACK path.
     """
-    if fields.get(FIELD):
+    from .private_seal import FIELD as SEALED
+
+    if fields.get(FIELD) or fields.get(SEALED):  # TASK-3368: sealed attachments too
         try:
             await redis.xdel(stream, msg_id)
         except Exception:  # noqa: BLE001 - content is sealed; the turn still runs

@@ -68,7 +68,8 @@ async def prepare_stream_request_attachments(
                     except Exception:
                         continue
                     user_attachments.append({"mimeType": mime, "content": data, **(
-                        {"filename": str(part["filename"])} if part.get("filename") else {})})
+                        {"filename": str(part["filename"])} if part.get("filename") else {}),
+                        **({"no_store": True} if private else {})})
                     if private:
                         attachments_to_persist.append(placeholder(
                             "image", part.get("filename"), mime, len(data) * 3 // 4))
@@ -180,6 +181,7 @@ async def resolve_attachment_ids(
             mime = header.split(":")[1].split(";")[0]
         except Exception:
             continue
-        user_attachments.append({"mimeType": mime, "content": payload})
+        # TASK-3368: the agent's file copy is the original (agent_turn_files).
+        user_attachments.append({"mimeType": mime, "content": payload, "skip_save": True})
         attachments_to_persist.append({"asset_id": asset_id, "kind": "image"})
     return user_attachments, attachments_to_persist

@@ -221,10 +221,6 @@ class AgentBackendClient(LLMClient):
                     prompt = content or ""
                 break
 
-        if not prompt:
-            logger.warning("AgentBackendClient.stream_raw() called with no user message")
-            return
-
         # Image attachments. The explicit ``attachments`` kwarg is the fast
         # path (chat_streaming passes the resolved user_attachments straight
         # through), but the user Message's ``content_parts`` is the
@@ -242,6 +238,13 @@ class AgentBackendClient(LLMClient):
                     "Message.content_parts (no attachments kwarg passed)",
                     len(attachments),
                 )
+        if not prompt and attachments:
+            # TASK-3368: an attachment-only turn still dispatches; the bridge
+            # appends the file list. Outbound only, history is unchanged.
+            prompt = "[The user sent attachments without text.]"
+        if not prompt:
+            logger.warning("AgentBackendClient.stream_raw() called with no user message")
+            return
         # Frontend-supplied user-message UUID (or "local-user-*" placeholder).
         # Bridges stamp this on every emitted tool event so the frontend can
         # bucket tool activity under the originating user message without

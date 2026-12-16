@@ -71,22 +71,28 @@ def sweep(root: Path = ROOT, *, now: float | None = None) -> None:
 def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT) -> tuple[list[dict], str]:
     """Write a turn's attachments to disk.
 
-    Returns ``(images, note)``: the entries to show the model inline (those
-    without ``save_only``) and the text that tells the agent where the files
+    Returns ``(images, note)``: the ``{mimeType, content}`` entries to show
+    the model inline (those without ``save_only``; ``skip_save`` ones are
+    shown but not written, their original arrives as a ``save_only`` entry) and the text that tells the agent where the files
     are ("" when nothing was attached). A file that can't be written is named
     in the note as unavailable rather than silently dropped.
     """
+    sweep(root)  # every turn start, so old files go even when nothing new arrives
     attachments = [a for a in attachments or [] if isinstance(a, dict)]
-    images = [a for a in attachments if not a.get("save_only")]
+    images = [{k: v for k, v in a.items() if k in ("mimeType", "content")}
+              for a in attachments if not a.get("save_only") and a.get("content")]
+    attachments = [a for a in attachments if not a.get("skip_save")]
     if not attachments:
         return images, ""
-    sweep(root)
     turn_dir = root / (re.sub(r"[^\w.-]", "_", str(turn or "turn"))[:80] or "turn")
     lines: list[str] = []
     taken: set[str] = set()
     for index, att in enumerate(attachments):
         mime = str(att.get("mimeType") or "application/octet-stream")
         name = _safe_name(att.get("filename"), mime, index, taken)
+        if att.get("unavailable"):
+            lines.append(f"- {name} ({mime}): not available, {str(att['unavailable'])[:80]}")
+            continue
         try:
             raw = base64.b64decode(att.get("content") or "", validate=True)
             turn_dir.mkdir(parents=True, exist_ok=True)

@@ -38,7 +38,7 @@ def test_private_image_is_inlined_with_placeholder_and_never_uploaded(monkeypatc
     prompt, inline, refs, _ = asyncio.run(sra.prepare_stream_request_attachments(
         request, user_id="u", log=log, private=True))
     assert prompt == "look"
-    assert inline == [{"mimeType": "image/png", "content": PNG, "filename": "a.png"}]
+    assert inline == [{"mimeType": "image/png", "content": PNG, "filename": "a.png", "no_store": True}]
     assert refs == [{"kind": "image", "inline": True, "filename": "a.png",
                      "mime_type": "image/png", "size_bytes": len(PNG) * 3 // 4}]
 

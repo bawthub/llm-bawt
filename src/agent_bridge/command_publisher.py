@@ -226,7 +226,10 @@ class CommandPublisherMixin:
             if epoch is not None:
                 fields[EPOCH_FIELD] = epoch
 
-        if private_session:
+        # TASK-3368: a private bot's attachment (no_store) is sealed and
+        # deleted once read, as a private session's whole command is.
+        if private_session or any(
+                isinstance(a, dict) and a.get("no_store") for a in attachments or []):
             # TASK-3002: private content never reaches the persisted stream in clear.
             from .private_seal import app_key, seal
 
