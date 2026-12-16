@@ -66,7 +66,12 @@ def test_new_or_model_change_retires_the_card_session():
     assert not usable(_row(main_started=3), **ok)
     # A model change; the access path alone is no change.
     assert not usable(_row(), model="sonnet", **ok)
-    assert usable(_row(), model="opus@anthropic-oauth", **ok)
+    from types import SimpleNamespace
+
+    paths = {"opus@anthropic-oauth": "opus", "opus@anthropic-oauth-2": "opus"}
+    config = SimpleNamespace(resolve_model=lambda ref, default=None: {"model_key": paths[ref]})
+    for ref in paths:
+        assert usable(_row(), model=route.model_key(config, ref), **ok)
 
 
 def test_auto_routes_card_events_only(card):
