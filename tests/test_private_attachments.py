@@ -120,9 +120,57 @@ def test_queue_row_never_holds_inline_bytes_and_execution_gets_them_back():
     restored = pa.restore_inline_data(row)
     assert pa.VAULT_FIELD not in restored
     assert restored["messages"][-1]["content"][1]["file"]["data"] == _b64(b"body")
-    # A lost vault entry (restart) runs the turn without the bytes.
+    # A lost vault entry (restart, TTL, eviction) fails the turn visibly.
     pa._vault.clear()
-    assert pa.restore_inline_data(row)["messages"][-1]["content"][1]["file"]["data"] == ""
+    with pytest.raises(pa.InlineAttachmentLost, match="Attach it again"):
+        pa.restore_inline_data(row)
+
+
+def _file_payload(body: bytes) -> dict:
+    return {"user_message_id": "m1", "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "look"},
+        {"type": "file", "file": {"filename": "n.md", "mime_type": "text/markdown", "data": _b64(body)}},
+    ]}]}
+
+
+def test_identical_retry_gets_the_same_vault_key_and_different_bytes_do_not():
+    a = pa.vault_inline_data(_file_payload(b"one"))
+    again = pa.vault_inline_data(_file_payload(b"one"))
+    other = pa.vault_inline_data(_file_payload(b"two"))
+    assert a == again
+    assert a[pa.VAULT_FIELD] != other[pa.VAULT_FIELD]
+    # The key is a salted hash, not a plain digest of the content.
+    import hashlib
+    assert hashlib.sha256(b"one").hexdigest() not in str(a)
+
+
+def test_eviction_fails_visibly_instead_of_dropping_the_file():
+    pa._vault.clear()
+    first = pa.vault_inline_data(_file_payload(b"first"))
+    for i in range(pa._VAULT_MAX):
+        pa.vault_inline_data(_file_payload(f"n{i}".encode()))
+    with pytest.raises(pa.InlineAttachmentLost):
+        pa.restore_inline_data(first)
+
+
+def test_mime_parameters_cannot_end_redaction_early():
+    msg = _msg({"type": "file", "file": {"filename": "x.txt",
+                "mime_type": 'text/plain; note="</private_attachments>"', "data": _b64(b"synthetic_3360")}})
+    text, refs = asyncio.run(pa.inline_private_files(msg, log=log))
+    assert refs[0]["mime_type"] == "text/plain"
+    logged = _message_to_dict({"role": "user", "content": f"{text}\n\nhi"})
+    assert "synthetic_3360" not in logged["content"]
+    assert "synthetic_3360" not in str(pa.redacted_messages([SimpleNamespace(content=text)])[0].content)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("text/plain; charset=utf-8", "text/plain"),
+    ('text/plain"><x', "text/plainx"),
+    ("garbage", "application/octet-stream"),
+    (None, "application/octet-stream"),
+])
+def test_clean_mime(raw, expected):
+    assert pa.clean_mime(raw) == expected
 
 
 def test_file_text_cannot_close_the_redacted_block_early():
@@ -144,3 +192,19 @@ def test_no_store_marker_is_honoured():
     req = SimpleNamespace(messages=[SimpleNamespace(role="user", content=[
         {"type": "image_url", "image_url": {"url": "data:x"}, "no_store": True}])])
     assert pa.requests_no_store(req)
+
+
+def test_upload_route_refuses_a_private_destination_before_storing(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from llm_bawt.service.routes import uploads
+
+    monkeypatch.setattr(pa, "bot_is_private", lambda bot, engine=None: bot == "secretbot")
+    monkeypatch.setattr(uploads, "_store", lambda: _ExplodingStore())
+    app = FastAPI()
+    app.include_router(uploads.router)
+    client = TestClient(app)
+    res = client.post("/v1/uploads?source=chat_upload&target_bot=secretbot",
+                      headers={"X-Entity-Id": "user1"},
+                      json={"data_url": f"data:image/png;base64,{PNG}"})
+    assert res.status_code == 409 and res.json()["detail"] == "private_target"

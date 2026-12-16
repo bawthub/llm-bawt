@@ -51,6 +51,14 @@ def is_text_like(mime: str) -> bool:
     return mime.startswith(_TEXT_MIME_PREFIXES) or mime in _TEXT_MIMES or mime.endswith(("+json", "+xml"))
 
 
+def clean_mime(value: Any) -> str:
+    """Bare ``type/subtype`` only: parameters and odd characters dropped, so a
+    client-chosen type can't carry markup into the model text or the logs."""
+    base = str(value or "").split(";")[0].strip().lower()
+    base = re.sub(r"[^a-z0-9.+/-]", "", base)
+    return base if re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", base) else "application/octet-stream"
+
+
 def placeholder(kind: str, filename: str | None, mime: str, size: int) -> dict[str, Any]:
     """The history record of an attachment that was never stored."""
     return {"kind": kind, "inline": True, "filename": filename or None,
@@ -87,7 +95,7 @@ async def inline_private_files(message: Any, *, log: Any) -> tuple[str, list[dic
             continue
         spec = part.get("file") or {}
         name = str(spec.get("filename") or "attachment")
-        mime = str(spec.get("mime_type") or "application/octet-stream")
+        mime = clean_mime(spec.get("mime_type"))
         raw = _decode(str(spec.get("data") or ""))
         if not raw:
             log.warning("TASK-3360: undecodable inline file %s dropped", name)
@@ -125,7 +133,11 @@ def redact_inline_files(text: Any) -> Any:
     """Turn logs keep the outbound message; drop the file bodies from it."""
     if not isinstance(text, str) or INLINE_BEGIN not in text:
         return text
-    return _INLINE_BLOCK.sub("[private attachments: not stored]", text)
+    redacted = _INLINE_BLOCK.sub("[private attachments: not stored]", text)
+    if INLINE_BEGIN in redacted:
+        # An unterminated block: drop everything from its start.
+        redacted = redacted[: redacted.index(INLINE_BEGIN)] + "[private attachments: not stored]"
+    return redacted
 
 
 def redacted_messages(messages: list) -> list:
@@ -171,28 +183,51 @@ def strip_inline_data(payload: Any) -> tuple[Any, bool]:
 NOT_STORED = "not-stored:private-attachment"
 
 #: Inline attachment bytes held in this process between durable admission and
-#: execution, so the queue row never stores them. Keyed by a random id the row
-#: carries instead. A restart in between loses them (the turn runs without).
+#: execution, so the queue row never stores them. Keyed by a keyed hash of the
+#: bytes (salt lives only in this process): an identical retry gets the same
+#: key, different bytes a different one, and the row reveals nothing about the
+#: content. A restart, TTL or eviction loses them; the turn then fails visibly.
 VAULT_FIELD = "inline_attachment_key"
 VAULT_TTL_SECONDS = 3600
 _VAULT_MAX = 64
 _vault: dict[str, tuple[float, list]] = {}
 _vault_lock = __import__("threading").Lock()
+_VAULT_SALT = __import__("secrets").token_bytes(32)
+
+#: Shown to the user when a turn's attachment is gone before it ran.
+VAULT_MISS_MESSAGE = (
+    "The file attached to this message was held in memory only (this bot is private) "
+    "and was lost before the reply started, after a restart or a long wait. "
+    "Attach it again and resend."
+)
+
+
+class InlineAttachmentLost(RuntimeError):
+    """The vaulted bytes of a private attachment are gone."""
+
+
+def _vault_key(messages: list) -> str:
+    import hashlib
+    import hmac
+    import json
+
+    body = json.dumps(messages, sort_keys=True, default=str).encode()
+    return hmac.new(_VAULT_SALT, body, hashlib.sha256).hexdigest()
 
 
 def vault_inline_data(payload: dict) -> dict:
     """Payload for the durable queue row: inline bytes moved into the vault."""
     import time
-    import uuid
 
     stripped, changed = strip_inline_data(payload)
     if not changed:
         return payload
-    key = uuid.uuid4().hex
+    key = _vault_key(payload.get("messages") or [])
     now = time.monotonic()
     with _vault_lock:
         for k in [k for k, (t, _) in _vault.items() if now - t > VAULT_TTL_SECONDS]:
             _vault.pop(k, None)
+        _vault.pop(key, None)  # a retry refreshes its entry
         while len(_vault) >= _VAULT_MAX:
             _vault.pop(next(iter(_vault)))
         _vault[key] = (now, payload.get("messages") or [])
@@ -200,7 +235,11 @@ def vault_inline_data(payload: dict) -> dict:
 
 
 def restore_inline_data(payload: dict) -> dict:
-    """The executing request's payload, with vaulted bytes put back."""
+    """The executing request's payload, with vaulted bytes put back.
+
+    Raises :class:`InlineAttachmentLost` when they are gone, so the turn fails
+    with :data:`VAULT_MISS_MESSAGE` instead of running without the file.
+    """
     import time
 
     key = payload.get(VAULT_FIELD)
@@ -210,7 +249,7 @@ def restore_inline_data(payload: dict) -> dict:
     with _vault_lock:
         entry = _vault.get(key)
     if entry is None or time.monotonic() - entry[0] > VAULT_TTL_SECONDS:
-        return payload
+        raise InlineAttachmentLost(VAULT_MISS_MESSAGE)
     messages = list(payload.get("messages") or [])
     original = entry[1]
     if messages and original:
