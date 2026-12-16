@@ -96,6 +96,7 @@ def test_timestamp_formats_preserve_strict_time_boundary(page_db, cursor):
 def test_route_uses_bounded_page_and_existing_response_hydrator(page_db, monkeypatch):
     service, _, _, hydrated = page_db
     monkeypatch.setattr(history_pages, "get_service", lambda: service)
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *a: None)
     monkeypatch.setattr(history_pages, "_load_sorted_visible_messages",
                         lambda *a, **kw: pytest.fail("Unbounded legacy loader must not run"))
     calls = []

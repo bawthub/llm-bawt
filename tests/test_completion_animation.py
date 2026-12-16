@@ -44,6 +44,7 @@ def test_exact_persisted_animation_reaches_negotiated_completion(monkeypatch, pa
         _inter_bot_dispatcher=SimpleNamespace(store=deliveries),
     )
     monkeypatch.setattr(chat, "get_service", lambda: service)
+    monkeypatch.setattr(chat, "_reject_unknown_bot", lambda *a: None)
     app = FastAPI()
     app.include_router(chat.router)
     headers = {

@@ -141,6 +141,7 @@ def test_history_pages_keep_timeline_owner_after_jump(window_db, monkeypatch):
     service, rows = window_db
     service.get_memory_client = lambda _bot: SimpleNamespace(get_messages=lambda **_kw: rows)
     monkeypatch.setattr(history_pages, "get_service", lambda: service)
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *a: None)
     for name in [
         "_hydrate_attachments_for_page", "_hydrate_reasoning_for_page",
         "_hydrate_turn_meta_for_page", "_hydrate_interrupt_anchors_for_page",
@@ -168,6 +169,7 @@ def test_history_pages_keep_timeline_owner_after_jump(window_db, monkeypatch):
 def test_around_route_session_scope_and_404(window_db, monkeypatch):
     service, _ = window_db
     monkeypatch.setattr(history_pages, "get_service", lambda: service)
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *a: None)
     for name in [
         "_hydrate_attachments_for_page", "_hydrate_reasoning_for_page",
         "_hydrate_turn_meta_for_page", "_hydrate_interrupt_anchors_for_page",

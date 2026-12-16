@@ -706,6 +706,7 @@ def test_nonstream_route_answers_a_queued_ack_instead_of_202(monkeypatch):
     }
     service = SimpleNamespace(chat_completion=AsyncMock(return_value=receipt))
     monkeypatch.setattr(chat_routes, "get_service", lambda: service)
+    monkeypatch.setattr(chat_routes, "_reject_unknown_bot", lambda *a: None)
     observer = AsyncMock(return_value={"status": "DELIVERED", "response_text": "the answer"})
     monkeypatch.setattr(adapter, "observe_receipt", observer)
     http_request = Request({"type": "http", "headers": [], "method": "POST", "path": "/v1/chat/completions"})

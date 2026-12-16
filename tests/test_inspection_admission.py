@@ -38,6 +38,7 @@ def test_streaming_route_only_marks_verified_web_admission(monkeypatch, principa
     monkeypatch.setenv("BAWTHUB_INSPECTION_ORIGIN", ORIGIN)
     monkeypatch.setattr(inspection_admission.time, "time", lambda: NOW)
     monkeypatch.setattr(chat, "get_service", object)
+    monkeypatch.setattr(chat, "_reject_unknown_bot", lambda *a: None)
     monkeypatch.setattr(chat_response_adapter, "open_stream", AsyncMock(return_value=iter(())))
     request = ChatCompletionRequest(model="auto", messages=[], bot_id=BOT, user=USER, stream=True)
     http = Request({

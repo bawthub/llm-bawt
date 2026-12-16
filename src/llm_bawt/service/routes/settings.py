@@ -266,6 +266,32 @@ async def _publish_bot_profile_changed(service, slug: str) -> None:
         logger.exception("Bot profile changed for %s but event publication failed", slug)
 
 
+async def _end_voice_calls(service, slug: str) -> None:
+    """TASK-3317: end any open call on a deleted bot, on every device.
+
+    Otherwise its mic stays open and sends what it hears to a bot that no
+    longer exists. Best effort: the deletion is already committed.
+    """
+    import httpx
+
+    from ...bawthub_auth import voice_backend_auth
+    from ...integrations.home_audio import HomeAudioSettings
+
+    try:
+        settings = await asyncio.to_thread(HomeAudioSettings.load, service.config)
+        async with httpx.AsyncClient() as http:
+            response = await http.post(
+                settings.tts_url.rstrip("/") + f"/v1/internal/voice/bots/{slug}/end-calls",
+                timeout=3, auth=voice_backend_auth())
+            response.raise_for_status()
+            ended = response.json().get("ended", 0)
+        if ended:
+            logger.info("Deleted bot %s: ended %s open call(s)", slug, ended)
+    except Exception as exc:  # noqa: BLE001 - never fail a committed delete
+        logger.warning("Deleted bot %s but could not end its open calls (%s)",
+                       slug, type(exc).__name__)
+
+
 def _reload_bot_registry() -> None:
     """Reload in-memory bot registry from YAML + DB overrides."""
     from ...bots import invalidate_bots_cache, _check_reload
@@ -1052,6 +1078,7 @@ async def delete_bot_profile(
         _invalidate_bot_instance_cache(service, normalized_slug)
         _clear_session_model_overrides(service, bot_id=normalized_slug)
         await _publish_bot_profile_changed(service, normalized_slug)
+        await _end_voice_calls(service, normalized_slug)
         return {"success": True, "slug": normalized_slug, "purge": purge_result}
 
     store = get_bot_profile_store(service.config)
@@ -1081,6 +1108,7 @@ async def delete_bot_profile(
     _clear_session_model_overrides(service, bot_id=normalized_slug)
 
     await _publish_bot_profile_changed(service, normalized_slug)
+    await _end_voice_calls(service, normalized_slug)
     return {"success": True, "slug": normalized_slug}
 
 

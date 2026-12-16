@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from ..dependencies import get_media_asset_store, get_service
+from ..dependencies import get_media_asset_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import HistoryClearResponse, HistoryMessage, HistoryResponse
@@ -708,6 +708,7 @@ def get_history(
         )
 
     service = get_service()
+    require_known_bot(bot_id, getattr(service, "config", None))
     effective_bot_id = bot_id or service._default_bot
 
     try:
@@ -928,8 +929,9 @@ async def cut_to_heard(message_id: str, request: Request):
 
     body = await read_body(request, HeardCutRequest)
     service = get_service()
+    require_known_bot(body.bot_id, getattr(service, "config", None))
     effective_bot_id = body.bot_id or service._default_bot
-    owner = body.user_id.strip() if body.user_id and body.user_id.strip() else None
+    owner =body.user_id.strip() if body.user_id and body.user_id.strip() else None
     # Always hold it too: a turn still finishing would overwrite a cut made now.
     PENDING_CUTS.put(message_id, body.char_offset)
     try:

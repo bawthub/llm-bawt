@@ -1083,19 +1083,15 @@ async def session_reset(request: SessionResetRequest) -> SessionResetResponse:
     return SessionResetResponse(**result)
 
 
-def _reject_reset_for_unknown_bot(service, request: ChatCompletionRequest) -> None:
-    """A typed /new must name a real bot before any session or delivery is written."""
-    from agent_bridge.maintenance import is_new_command
+def _reject_unknown_bot(service, request: ChatCompletionRequest) -> None:
+    """A message must name a real bot before any session or delivery is written.
 
-    from ...bots import BotManager
-    from ..chat_message_text import last_user_text
+    TASK-2156 refused this for /new; TASK-3317 extends it to every message, so a
+    deleted bot's id (an open call on it, a stale tab) never runs on the default bot.
+    """
+    from ..dependencies import require_known_bot
 
-    bot_id = (request.bot_id or "").strip()
-    if not bot_id or not is_new_command(last_user_text(request.messages) or ""):
-        return
-    # BotManager retries a pending registry reload; the bare cache lookup would not.
-    if BotManager(getattr(service, "config", None)).get_bot(bot_id) is None:
-        raise HTTPException(status_code=404, detail=f"Bot '{bot_id}' not found")
+    require_known_bot(request.bot_id, getattr(service, "config", None))
 
 
 @router.post("/v1/chat/completions", tags=["OpenAI Compatible"])
@@ -1135,6 +1131,8 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # Log request BEFORE validation so we can debug failures
     log.debug(f"Request payload: {request.model_dump(exclude_none=True)}")
 
+    _reject_unknown_bot(service, request)
+
     # TASK-251: explicit thread selection — validate ownership/lifecycle up
     # front (404 for missing/cross-user, 410 for deleted) so a bad thread id
     # fails loudly instead of silently persisting the turn to a dead thread.
@@ -1151,8 +1149,6 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         request._http_selected_session_owner = (
             row.get("id"), row.get("bot_id"), row.get("user_id"),
         )
-
-    _reject_reset_for_unknown_bot(service, request)
 
     if request.stream:
         admission_comment = http_request.headers.get("X-LLM-Bawt-Admission-Events") == "comment"

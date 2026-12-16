@@ -200,9 +200,9 @@ class OrchestratorInitializationMixin:
         bot = bot_manager.get_bot(self.bot_id)
 
         if not bot:
-            logger.warning(f"Bot '{self.bot_id}' not found, falling back to default")
-            bot = bot_manager.get_default_bot()
-            self.bot_id = bot.slug
+            # TASK-3317: never run a missing (e.g. deleted) bot's turn on the
+            # default bot; that would hand its user's words to another bot.
+            raise ValueError(f"Bot '{self.bot_id}' not found")
         
         self.bot = self._adapt_bot(bot)
         self.client.bot_name = self.bot.name

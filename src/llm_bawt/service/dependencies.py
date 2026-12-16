@@ -219,6 +219,22 @@ def get_effective_bot_id(bot_id: str | None = None) -> str:
     return bot_id or get_service()._default_bot
 
 
+def require_known_bot(bot_id: str | None, config: Any = None) -> None:
+    """TASK-3317: refuse a request naming a bot that doesn't exist (404).
+
+    A deleted bot's id must not run on, or read as, the default bot. An
+    absent bot_id still means the configured default.
+    """
+    slug = (bot_id or "").strip()
+    if not slug:
+        return
+    from ..bots import BotManager
+
+    # BotManager retries a pending registry reload; the bare cache lookup would not.
+    if BotManager(config).get_bot(slug) is None:
+        raise HTTPException(status_code=404, detail=f"Bot '{slug}' not found")
+
+
 def require_memory_client(bot_id: str = Depends(get_effective_bot_id)):
     """Dependency that requires a live memory client for the effective bot."""
     client = get_service().get_memory_client(bot_id)
