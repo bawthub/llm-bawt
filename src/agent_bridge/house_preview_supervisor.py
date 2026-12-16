@@ -13,7 +13,7 @@ Because the bridge does this from its own startup, a preview comes back by
 itself after any house or container restart.
 
 Which checkout: the one the occupant chose with ``use``, else the occupant's
-most recently used ``<dev>/.worktrees/.wt-bawthub-<bot>-TASK-N`` worktree. A
+most recently used ``<dev>/.worktrees/.wt-bawthub-<bot>[-TASK-N]`` worktree. A
 choice is kept in Redis at ``agent:house:<H>:preview_target`` as
 ``{"bot", "path"}`` and only counts while that bot's profile still names this
 house, checked on every tick: a new occupant never inherits it, even when the
@@ -101,7 +101,9 @@ def newest_worktree(dev_root: Path, bots: list[str]) -> Path | None:
     """The occupant's most recently used BawtHub task worktree's frontend."""
     best: tuple[float, Path] | None = None
     for bot in bots:
-        for wt in (dev_root / ".worktrees").glob(f".wt-bawthub-{bot}-TASK-*"):
+        trees = [*(dev_root / ".worktrees").glob(f".wt-bawthub-{bot}-TASK-*"),
+                 dev_root / ".worktrees" / f".wt-bawthub-{bot}"]  # persistent tree, TASK-3352
+        for wt in trees:
             front = wt / "frontend"
             if not is_frontend(front):
                 continue
@@ -144,10 +146,10 @@ def parse_choice(raw: Any) -> tuple[str, str] | None:
 
 
 def worktree_bot(front: Path) -> str | None:
-    """The bot named by a ``.wt-bawthub-<bot>-TASK-N/frontend`` path."""
+    """The bot named by a ``.wt-bawthub-<bot>[-TASK-N]/frontend`` path."""
     import re
 
-    match = re.fullmatch(r"\.wt-bawthub-([a-z0-9][a-z0-9_-]*?)-TASK-\d+", front.parent.name)
+    match = re.fullmatch(r"\.wt-bawthub-([a-z0-9][a-z0-9_-]*?)(?:-TASK-\d+)?", front.parent.name)
     return match.group(1) if match else None
 
 

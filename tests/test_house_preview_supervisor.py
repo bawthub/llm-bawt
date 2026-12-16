@@ -266,7 +266,15 @@ def test_choice_parsing_and_worktree_bot(tmp_path):
         assert sup.parse_choice(raw) is None
     front = tmp_path / ".wt-bawthub-nova-TASK-12" / "frontend"
     assert sup.worktree_bot(front) == "nova"
+    assert sup.worktree_bot(tmp_path / ".wt-bawthub-nova" / "frontend") == "nova"
     assert sup.worktree_bot(tmp_path / "bawthub" / "frontend") is None
+
+
+def test_newest_worktree_includes_the_persistent_bot_tree(tmp_path):
+    _worktree(tmp_path, ".wt-bawthub-nova-TASK-12", 100)
+    persistent = _worktree(tmp_path, ".wt-bawthub-nova", 200)
+    _worktree(tmp_path, ".wt-bawthub-novak", 300)
+    assert sup.newest_worktree(tmp_path, ["nova"]) == persistent
 
 
 @pytest.mark.asyncio
