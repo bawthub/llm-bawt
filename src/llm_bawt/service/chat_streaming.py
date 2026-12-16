@@ -26,6 +26,7 @@ from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import client_error_text, safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import ChatCompletionRequest
+from .private_attachments import bot_is_private, inline_private_files, scrub_queued_request
 from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
@@ -169,13 +170,21 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 yield event
             return
 
+        # TASK-3360: a private bot's attachments arrive inline and are never stored.
+        private_bot = await asyncio.to_thread(bot_is_private, bot_id)
         user_prompt, user_attachments, attachments_to_persist, media_store = (
             await prepare_stream_request_attachments(
                 request,
                 user_id=user_id,
                 log=log,
+                **({"private": True} if private_bot else {}),
             )
         )
+        private_file_text = ""
+        if private_bot:
+            trailing_user = next((m for m in reversed(request.messages) if m.role == "user"), None)
+            private_file_text, file_refs = await inline_private_files(trailing_user, log=log)
+            attachments_to_persist = [*attachments_to_persist, *file_refs]
 
         # Extract the user message ID so tool-call events and turn logs are
         # joinable with the frontend's history rendering.  Prefer the explicit
@@ -402,6 +411,14 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             inherit_admitted_request, self, request,
             ContentTurn(bot_id, user_id, turn_log_id, trigger_message_id),
         )
+        if private_file_text:
+            content_note = "\n\n".join(p for p in (content_note, private_file_text) if p)
+        if private_bot and attachments_to_persist:
+            # TASK-3360: the queued agent request must not keep the bytes.
+            try:
+                await asyncio.to_thread(scrub_queued_request, turn_log_id)
+            except Exception as exc:
+                log.warning("TASK-3360: could not scrub queued request %s: %s", turn_log_id, exc)
         # TASK-2502: the lineage marker is model-only (outbound context_prefix);
         # user_prompt stays the clean body for turn_start, history and logs.
         if is_agent_backend:

@@ -12,6 +12,7 @@ from typing import Any
 
 from ..media import MediaAssetNotFound, get_media_store
 from .chat_message_text import message_content_text
+from .private_attachments import placeholder
 
 
 def has_user_turn(user_prompt: str, user_attachments: list, attachments_to_persist: list) -> bool:
@@ -24,12 +25,17 @@ async def prepare_stream_request_attachments(
     *,
     user_id: str,
     log: Any,
+    private: bool = False,
 ) -> tuple[str, list[dict], list[dict], Any | None]:
     """Return prompt, LLM image bytes, durable refs, and the media store.
 
     Only the trailing user message is examined. Legacy inline data URLs are
     passed to the model and best-effort uploaded; asset IDs are resolved to
     preview bytes while retaining their canonical durable references.
+
+    ``private`` (TASK-3360): the bot is tagged private, so inline images are
+    never uploaded and history keeps only a placeholder; ``file`` parts become
+    model-only text in the caller (see :mod:`private_attachments`).
     """
     user_prompt = ""
     user_attachments: list[dict] = []
@@ -62,6 +68,10 @@ async def prepare_stream_request_attachments(
                     except Exception:
                         continue
                     user_attachments.append({"mimeType": mime, "content": data})
+                    if private:
+                        attachments_to_persist.append(placeholder(
+                            "image", part.get("filename"), mime, len(data) * 3 // 4))
+                        continue
                     try:
                         if media_store is None:
                             raise RuntimeError("MediaStore unavailable")

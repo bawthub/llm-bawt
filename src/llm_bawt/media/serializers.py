@@ -441,6 +441,11 @@ def enrich_attachments_for_messages(
         for ref in raw_refs:
             if not isinstance(ref, dict):
                 continue
+            if ref.get("inline") is True and not ref.get("asset_id"):
+                # TASK-3360: a private bot's attachment, never stored.
+                resolved.append({k: ref.get(k) for k in
+                                 ("kind", "inline", "filename", "mime_type", "size_bytes")})
+                continue
             aid = ref.get("asset_id")
             row = asset_map.get(aid) if aid else None
             if row:
