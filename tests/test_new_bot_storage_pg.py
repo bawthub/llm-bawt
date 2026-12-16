@@ -108,3 +108,34 @@ def test_repeat_shared_bootstrap_takes_no_table_locks(new_bot):
     locking = [s for s in statements if s.startswith(("ALTER TABLE", "CREATE INDEX"))]
     assert statements, "the bootstrap ran"
     assert locking == []
+
+
+def test_guarded_noop_ddl_takes_no_table_lock(new_bot):
+    """TASK-3320: inside any guarded bootstrap, existing columns/indexes lock nothing."""
+    from llm_bawt.utils.schema import SchemaBootstrapGuard
+
+    table = f"lockprobe_{uuid.uuid4().hex[:10]}"
+    with new_bot.engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE {table} (id INT, extra TEXT)"))
+        conn.execute(text(f"CREATE INDEX idx_{table} ON {table}(id)"))
+    held: list[str] = []
+
+    def bootstrap(conn):
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS extra TEXT"))
+        conn.execute(text(f"CREATE INDEX IF NOT EXISTS idx_{table} ON {table}(id)"))
+        held.extend(conn.execute(text(
+            "SELECT mode FROM pg_locks WHERE pid = pg_backend_pid() AND relation = to_regclass(:t)"
+        ), {"t": table}).scalars())
+        # A genuinely missing column is still added.
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS added INT"))
+
+    try:
+        assert SchemaBootstrapGuard().run(new_bot.engine, ("lockprobe", table), bootstrap)
+        assert held == []
+        with new_bot.engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass(:t) AND attname = 'added'"
+            ), {"t": table}).scalar() == 1
+    finally:
+        with new_bot.engine.begin() as conn:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))

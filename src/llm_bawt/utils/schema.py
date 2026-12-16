@@ -8,11 +8,12 @@ paths by making each logical schema unit single-flight per SQLAlchemy engine.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from weakref import WeakKeyDictionary, WeakSet
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
@@ -24,6 +25,41 @@ _ADVISORY_LOCK_NAME = "llm-bawt-runtime-schema"
 # advisory lock below extends the same ordering across app processes.
 _bootstrap_lock = threading.RLock()
 _guards: WeakSet[SchemaBootstrapGuard] = WeakSet()
+
+
+# A no-op ``ADD COLUMN IF NOT EXISTS`` still takes ACCESS EXCLUSIVE, and a
+# no-op ``CREATE INDEX IF NOT EXISTS`` SHARE (on a partitioned parent, on every
+# partition), before the existence check. Lazy bootstraps run on first use after
+# a restart, with turns already running, so these deadlocked live traffic
+# (TASK-3320). Inside a guarded bootstrap, a single-clause statement of either
+# kind whose target already exists runs as ``SELECT 1`` instead.
+_ADD_COLUMN = re.compile(
+    r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)[^,;]*;?\s*$",
+    re.I | re.S,
+)
+_CREATE_INDEX = re.compile(
+    r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)\s+ON\s", re.I | re.S,
+)
+
+
+def _skip_noop_ddl(conn, cursor, statement, parameters, context, executemany):
+    empty = {} if isinstance(parameters, dict) else ()
+    column = _ADD_COLUMN.match(statement)
+    if column:
+        cursor.execute(
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%(t)s)"
+            " AND attname = %(c)s AND attnum > 0 AND NOT attisdropped",
+            {"t": column.group(1), "c": column.group(2).strip('"')},
+        )
+        if cursor.fetchone():
+            return "SELECT 1", empty
+    index = _CREATE_INDEX.match(statement)
+    if index:
+        cursor.execute("SELECT to_regclass(%(n)s)", {"n": index.group(1)})
+        row = cursor.fetchone()
+        if row and row[0] is not None:
+            return "SELECT 1", empty
+    return statement, parameters
 
 
 class SchemaBootstrapGuard:
@@ -60,7 +96,12 @@ class SchemaBootstrapGuard:
                             ),
                             {"schema_lock_name": _ADVISORY_LOCK_NAME},
                         )
-                    bootstrap(conn)
+                        event.listen(conn, "before_cursor_execute", _skip_noop_ddl, retval=True)
+                    try:
+                        bootstrap(conn)
+                    finally:
+                        if event.contains(conn, "before_cursor_execute", _skip_noop_ddl):
+                            event.remove(conn, "before_cursor_execute", _skip_noop_ddl)
             except Exception:
                 logger.exception(
                     "Runtime schema bootstrap failed for scope %r", logical_scope
