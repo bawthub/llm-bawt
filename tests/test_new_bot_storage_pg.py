@@ -96,15 +96,16 @@ def test_repeat_shared_bootstrap_takes_no_table_locks(new_bot):
 
     statements: list[str] = []
 
+    # After execution: the guard rewrites a no-op DDL to SELECT 1 first.
     def capture(_conn, _cursor, statement, *_args):
         statements.append(" ".join(statement.split()).upper())
 
     PostgreSQLMemoryBackend._schema_guard.reset_for_tests(new_bot.engine)
-    event.listen(new_bot.engine, "before_cursor_execute", capture)
+    event.listen(new_bot.engine, "after_cursor_execute", capture)
     try:
         PostgreSQLMemoryBackend.provision_shared_schema(new_bot.engine, 1024)
     finally:
-        event.remove(new_bot.engine, "before_cursor_execute", capture)
+        event.remove(new_bot.engine, "after_cursor_execute", capture)
     locking = [s for s in statements if s.startswith(("ALTER TABLE", "CREATE INDEX"))]
     assert statements, "the bootstrap ran"
     assert locking == []

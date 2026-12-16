@@ -85,6 +85,16 @@ def test_steady_state_guard_calls_emit_zero_additional_ddl() -> None:
     assert len(ddl) == 1
 
 
+class _EmptyResult(list):
+    """No rows, for every result accessor the bootstraps use."""
+
+    def first(self):
+        return None
+
+    def all(self):
+        return []
+
+
 class FakeConnection:
     def __init__(self) -> None:
         self.dialect = SimpleNamespace(name="sqlite")
@@ -93,7 +103,7 @@ class FakeConnection:
     def execute(self, statement, *_args, **_kwargs):
         self.statements.append(statement)
         # No rows: probes such as the pg_trgm check see "absent".
-        return SimpleNamespace(first=lambda: None)
+        return _EmptyResult()
 
 
 class FakeEngine:
