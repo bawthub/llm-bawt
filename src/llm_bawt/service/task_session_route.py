@@ -87,13 +87,18 @@ def is_handoff(delivery: Delivery) -> bool:
 
 def _last_worked(conn, *, bot_id: str, user_id: str,
                  names: list[str]) -> Mapping[str, Any] | None:
-    """The session of this bot's latest turn on the card (any origin), within the age limit."""
+    """The session of this bot's latest turn on the card (any origin), within the age limit.
+
+    A turn only guessed onto the card because the bot holds it
+    (``active_assignment``, e.g. the user's unrelated chat) is not work on it.
+    """
     return conn.execute(text("""
         SELECT s.id AS session_id, s.status, s.session_metadata->>'origin' AS origin
         FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
         JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
         WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
           AND upper(t.task_ref) = ANY(CAST(:names AS text[]))
+          AND COALESCE(t.task_attribution_source, '') <> 'active_assignment'
           AND t.created_at > now() - make_interval(hours => :hours)
         ORDER BY t.created_at DESC LIMIT 1
     """), {"bot": bot_id, "user": user_id, "names": names,
