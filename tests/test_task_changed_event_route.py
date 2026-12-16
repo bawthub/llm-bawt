@@ -132,6 +132,8 @@ def test_there_is_no_generic_publish_route() -> None:
         "/v1/events/notification-changed", "/v1/events/bot-colors-changed",
         # TASK-3210: the Services inventory snapshot.
         "/v1/events/services-changed",
+        # TASK-3335: the homepage "Look at" list snapshot.
+        "/v1/events/look-at-changed",
     }
 
 
