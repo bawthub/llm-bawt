@@ -5,10 +5,13 @@ delivery tied to a card can instead run in the card's own session
 (``origin=task``, made here for that card). The delivery's
 ``metadata["session"]`` chooses:
 
-- ``auto`` (default): automatic card events (an assignment handoff, review
-  findings, chain notices, ops receipts and decisions, card-tagged wake-ups)
-  run in the card's session when it is usable, else in a fresh one made for
-  the card. Free-text bot messages run in the current session as before.
+- ``auto`` (default): a card's handoff (the marker or BawtHub's assignment
+  text) runs in the card's session when usable, else a fresh one. Any other
+  automatic card event (review findings, chain notices, ops receipts and
+  decisions, card-tagged wake-ups) runs where the bot last worked the card:
+  its usable card session, or the main session when main last worked it and
+  is still the active one; otherwise the current session. Free-text bot
+  messages run in the current session as before.
 - ``task``: the same for any delivery on the card.
 - ``fresh``: always a fresh session for the card.
 - ``current``: the current session, as before.
@@ -17,7 +20,8 @@ A card's session is usable while a turn ran in it within ``MAX_AGE_HOURS``,
 its last resident context is under the auto-new limit
 (``agent_auto_new_percent`` of the model's compact threshold, TASK-3279), no
 ``/new`` started a main session after it, and the bot's model is the one it
-was made for. The bot's main session is never borrowed for card work.
+was made for. Card sessions are born ``archived`` (background threads, as
+automation runs are); only ``deleted`` retires a row for good.
 
 The user's own messages never route here: only bot and system deliveries do.
 A delivered turn bound to a session that is not the active one stays in the
@@ -26,6 +30,7 @@ background (TASK-2144), so the main session pointer never moves.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -62,7 +67,37 @@ def is_card_event(delivery: Delivery) -> bool:
         or meta.get("card_event")
         or meta.get("review_callback")
         or meta.get("prompt_schedule")
+        or is_handoff(delivery)
     )
+
+
+_HANDOFF_RE = re.compile(r"^TASK-\d+ \".*\" is assigned to you by .+, and it's yours now\.", re.S)
+
+
+def is_handoff(delivery: Delivery) -> bool:
+    """A card assignment: the marker, or BawtHub's assignment text itself.
+
+    The text match keeps handoffs recognised on a BawtHub without the marker.
+    """
+    meta = delivery.metadata or {}
+    if meta.get("card_event") == "handoff":
+        return True
+    return bool(_HANDOFF_RE.match(str(meta.get("_text") or "").strip()))
+
+
+def _last_worked(conn, *, bot_id: str, user_id: str,
+                 names: list[str]) -> Mapping[str, Any] | None:
+    """The session of this bot's latest turn on the card (any origin), within the age limit."""
+    return conn.execute(text("""
+        SELECT s.id AS session_id, s.status, s.session_metadata->>'origin' AS origin
+        FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
+        JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
+        WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
+          AND upper(t.task_ref) = ANY(CAST(:names AS text[]))
+          AND t.created_at > now() - make_interval(hours => :hours)
+        ORDER BY t.created_at DESC LIMIT 1
+    """), {"bot": bot_id, "user": user_id, "names": names,
+           "hours": MAX_AGE_HOURS}).mappings().first()
 
 
 def card_aliases(conn, task_ref: str) -> list[str]:
@@ -146,7 +181,7 @@ def model_key(config, ref) -> str | None:
 
 
 def routes_to_card(task_ref: str | None, message_kind: str | None,
-                   metadata: Mapping[str, Any] | None) -> bool:
+                   metadata: Mapping[str, Any] | None, text: str | None = None) -> bool:
     """Whether a delivery with these fields runs in a card session.
 
     Such a delivery never takes the main session's automatic health reset and
@@ -160,6 +195,8 @@ def routes_to_card(task_ref: str | None, message_kind: str | None,
     mode = requested_mode(meta)
     if mode in ("task", "fresh"):
         return True
+    if text:
+        meta = {**meta, "_text": text}
     return mode == "auto" and is_card_event(Delivery(task_ref, message_kind, "", meta))
 
 
@@ -217,11 +254,21 @@ def choose(conn, delivery: Delivery, *, bot_id: str, user_id: str,
     mode = requested_mode(delivery.metadata)
     if mode == "current" or (mode == "auto" and not is_card_event(delivery)):
         return None
+    names = aliases or card_aliases(conn, task_ref)
     if mode != "fresh":
-        row = _card_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref,
-                            aliases=aliases)
-        if usable(row, threshold=threshold, percent=percent, model=model):
-            return str(row["session_id"])
+        last = _last_worked(conn, bot_id=bot_id, user_id=user_id, names=names)
+        if last is not None and last.get("origin") != TASK_ORIGIN:
+            # The card was last worked outside a card session (main): stay there
+            # while that is still the bot's main session; a handoff starts fresh.
+            if last.get("status") == "active" and not is_handoff(delivery):
+                return None
+        else:
+            row = _card_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref,
+                                aliases=names)
+            if usable(row, threshold=threshold, percent=percent, model=model):
+                return str(row["session_id"])
+        if not is_handoff(delivery) and mode == "auto":
+            return None
     named = next((n for n in (aliases or []) if n.upper().startswith("TASK-")), task_ref)
     return fresh_session(conn, bot_id=bot_id, user_id=user_id, task_ref=named, model=model)
 
@@ -260,7 +307,8 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
     try:
         with engine.connect() as conn:
             row = conn.execute(text("""
-                SELECT task_id, message_kind, author_entity_type, metadata_json
+                SELECT task_id, message_kind, author_entity_type, metadata_json,
+                       payload_json::jsonb->'messages'->-1->>'content' AS body
                 FROM inter_bot_deliveries WHERE id = :id AND target_bot_id = :bot
             """), {"id": delivery_id, "bot": bot_id}).mappings().first()
             if row is None or not row["task_id"]:
@@ -271,6 +319,7 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
                 meta = json.loads(meta)
             if meta.get("ordinary_chat") is not None:
                 return None
+            meta = {**meta, "_text": row["body"] or ""}
             delivery = Delivery(task_ref=row["task_id"], message_kind=row["message_kind"],
                                 author_type=row["author_entity_type"], metadata=meta)
             mode = requested_mode(meta)

@@ -570,7 +570,8 @@ class DeliverySender:
                     and not body.steer_only
                     # TASK-3261: card work runs in the card's session, so the
                     # main session's health never resets on its behalf.
-                    and not routes_to_card(body.task_id, body.message_kind, metadata)):
+                    and not routes_to_card(body.task_id, body.message_kind, metadata,
+                                           body.message)):
                 from .runtime_settings import RuntimeSettingsResolver
                 from .setting_definitions import setting_default
 

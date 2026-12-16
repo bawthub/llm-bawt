@@ -11,7 +11,7 @@ FRESH = "fresh-session"
 
 @pytest.fixture
 def card(monkeypatch):
-    state = {"row": None, "fresh": 0}
+    state = {"row": None, "fresh": 0, "last": "card"}
 
     def _card_session(conn, **_):
         return state["row"]
@@ -20,7 +20,15 @@ def card(monkeypatch):
         state["fresh"] += 1
         return FRESH
 
+    def _last_worked(conn, **_):
+        last = state["last"]
+        if last == "card":
+            return {"session_id": "card-session", "status": "archived", "origin": "task"}
+        return last
+
     monkeypatch.setattr(route, "_card_session", _card_session)
+    monkeypatch.setattr(route, "_last_worked", _last_worked)
+    monkeypatch.setattr(route, "card_aliases", lambda conn, ref: [ref.upper()])
     monkeypatch.setattr(route, "fresh_session", fresh_session)
     return state
 
@@ -82,12 +90,38 @@ def test_auto_routes_card_events_only(card):
     assert card["fresh"] == 0
 
 
-def test_a_card_event_with_no_usable_card_session_starts_one(card):
+HANDOFF_TEXT = ('TASK-1 "Fix it" is assigned to you by coord, and it\'s yours now. '
+                'Read it with tasks_get_context(task_id="TASK-1"), link this turn to it and start.')
+
+
+def test_only_a_handoff_starts_a_fresh_card_session(card):
     card["row"] = None
     assert _choose(Delivery("TASK-1", None, "user", {"card_event": "handoff"})) == FRESH
+    assert _choose(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT})) == FRESH
     card["row"] = _row(resident=990)
-    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) == FRESH
+    # Not a handoff: no usable card session keeps the current session.
+    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None
     assert card["fresh"] == 2
+
+
+def test_handoff_text_is_recognised_without_a_marker():
+    assert route.is_handoff(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT}))
+    assert is_card_event(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT}))
+    assert not route.is_handoff(Delivery("TASK-1", None, "bot", {"_text": "TASK-1 is done"}))
+    assert route.routes_to_card("TASK-1", None, {}, HANDOFF_TEXT)
+    assert not route.routes_to_card("TASK-1", None, {}, "a note")
+
+
+def test_card_events_stay_in_main_when_main_last_worked_the_card(card):
+    card["row"] = _row()
+    card["last"] = {"session_id": "main", "status": "active", "origin": None}
+    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None
+    assert _choose(Delivery("TASK-1", None, "bot", {"review_callback": {"r": 1}})) is None
+    # A handoff still starts the card's own session.
+    assert _choose(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT})) == FRESH
+    # An old main (after /new) is not resumed; the event runs in the current session.
+    card["last"] = {"session_id": "old", "status": "archived", "origin": None}
+    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None
 
 
 def test_task_mode_starts_fresh_when_stale_or_big(card):
