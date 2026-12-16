@@ -287,6 +287,26 @@ class PromptDeliveryWorker:
             ScheduledJob.id == job_id).with_for_update()).one()
         return job, session.get(PromptSchedule, job_id), session.get(PromptOccurrence, run_id), session.get(JobRun, run_id)
 
+    def _card_session_for(self, conn, snapshot) -> str | None:
+        """TASK-3261: the card's usable session for a card-tagged wake-up, else None."""
+        task = snapshot.get("task_id")
+        if not task:
+            return None
+        try:
+            from ..runtime_setting_resolution import resolve_global_runtime_setting
+            from .task_session_route import Delivery, choose
+
+            config = getattr(self.service, "config", None)
+            percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
+            threshold = int(resolve_global_runtime_setting(config, "agent_compact_threshold") or 0)
+            with conn.begin_nested():
+                return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
+                              bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
+                              threshold=threshold, percent=percent)
+        except Exception:
+            logger.warning("card session lookup failed for wake-up on %s", task, exc_info=True)
+            return None
+
     @staticmethod
     def _session_for_scope(conn, schedule, occurrence, snapshot, scope):
         """Choose under the target lock; never move or revive a user's thread."""
@@ -401,25 +421,34 @@ class PromptDeliveryWorker:
                     from .turn_admission import lock_target
 
                     lock_target(session.connection(), snapshot["bot_id"])
-                    session_id, replacement_reason = self._session_for_scope(
-                        session.connection(), schedule, occurrence, snapshot, scope,
-                    )
-                    if replacement_reason:
-                        snapshot["context_reset_reason"] = replacement_reason
-                        occurrence.snapshot_json = snapshot
-                        result["context_reset_reason"] = replacement_reason
-                    PostgreSQLShortTermManager.create_inactive_session_row(
-                        session.connection(), session_id=session_id,
-                        bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
-                        session_metadata={"created_inactive": True, "origin": "automation",
-                                          "schedule_id": job.id, "title": snapshot["name"],
-                                          "title_source": "automation", "prompt_scope": scope},
-                    )
+                    # TASK-3261: a wake-up tagged with a card runs in the
+                    # session that last worked the card when it is usable;
+                    # otherwise in its own automation thread as before.
+                    routed = (None if occurrence.session_id else
+                              self._card_session_for(session.connection(), snapshot))
+                    if routed:
+                        session_id = routed
+                    else:
+                        session_id, replacement_reason = self._session_for_scope(
+                            session.connection(), schedule, occurrence, snapshot, scope,
+                        )
+                        if replacement_reason:
+                            snapshot["context_reset_reason"] = replacement_reason
+                            occurrence.snapshot_json = snapshot
+                            result["context_reset_reason"] = replacement_reason
+                        PostgreSQLShortTermManager.create_inactive_session_row(
+                            session.connection(), session_id=session_id,
+                            bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
+                            session_metadata={"created_inactive": True, "origin": "automation",
+                                              "schedule_id": job.id, "title": snapshot["name"],
+                                              "title_source": "automation", "prompt_scope": scope},
+                        )
                 except ValueError as exc:
                     self._finish(session, rows, "failed", now, error=str(exc))
                     return None
                 occurrence.session_id = session_id
-                if not snapshot["clear_context"]:
+                # A card's session is borrowed for this run, never the schedule's own thread.
+                if not snapshot["clear_context"] and not routed:
                     schedule.dedicated_session_id = session_id
                     session.add(schedule)
                 result["actual_model"] = model

@@ -48,7 +48,7 @@ PUBLISHED_FIELDS = {
     "bots_send_message": frozenset({
         "message", "target_bot_id", "targets", "task_id", "idempotency_key",
         "message_kind", "delivery", "wait_for_reply", "timeout_seconds",
-        "separate_message_reason",
+        "separate_message_reason", "session",
     }),
     "tasks_update": frozenset({
         "task_id", "status", "response", "outcome", "waiting_on", "waiting_reason",

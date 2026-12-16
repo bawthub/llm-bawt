@@ -80,3 +80,16 @@ def test_fresh_and_current_modes(card):
     card["row"] = _row()
     assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {"session": "current"})) is None
     assert _choose(Delivery("TASK-1", None, "bot", {"session": "fresh"})) == FRESH
+
+
+def test_a_pinned_session_always_wins():
+    from llm_bawt.service.task_session_route import route_delivery
+
+    assert route_delivery(object(), delivery_id="d", bot_id="b", user_id="u",
+                          threshold=1000, percent=80, pinned="chosen") is None
+
+
+def test_bots_send_message_publishes_session():
+    from llm_bawt.mcp_server.catalog import PUBLISHED_FIELDS
+
+    assert "session" in PUBLISHED_FIELDS["bots_send_message"]

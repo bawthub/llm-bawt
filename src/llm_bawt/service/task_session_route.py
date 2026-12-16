@@ -7,9 +7,10 @@ chooses:
 
 - ``auto`` (default): the card's session for automatic card events (an
   assignment handoff, review findings, chain notices, ops receipts and
-  decisions, and wake-ups tagged with the card) when that session is usable;
-  everything else, including free-text bot messages, runs in the current
-  session as before.
+  decisions) when that session is usable; everything else, including
+  free-text bot messages, runs in the current session as before. A wake-up
+  tagged with a card is routed when its run is prepared (``prompt_delivery``)
+  and otherwise keeps its own automation thread, like any schedule.
 - ``task``: the card's session when usable, else a fresh session for the card.
 - ``fresh``: always a fresh session for the card.
 - ``current``: the current session, as before.
@@ -66,21 +67,58 @@ def is_card_event(delivery: Delivery) -> bool:
     )
 
 
-def _card_session(conn, *, bot_id: str, user_id: str, task_ref: str) -> Mapping[str, Any] | None:
-    """The latest turn on the card in the window, with its session's state."""
+def card_aliases(conn, task_ref: str) -> list[str]:
+    """Every name of the card, upper-cased: ``TASK-N`` and its id.
+
+    Turns are attributed under either name (an association stamps the id), so
+    both must match. Auto deliveries record both names at send; a card with
+    none of those in the last week matches its own name only.
+    """
+    ref = task_ref.strip()
+    found = conn.execute(text("""
+        SELECT payload_json::jsonb->'task_aliases' FROM inter_bot_deliveries
+        WHERE created_at > now() - interval '7 days'
+          AND payload_json::jsonb->'task_aliases' ?| CAST(:refs AS text[])
+        ORDER BY created_at DESC LIMIT 1
+    """), {"refs": [ref, ref.upper(), ref.lower()]}).scalar()
+    names = {ref.upper()}
+    for name in found or []:
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip().upper())
+    return sorted(names)
+
+
+def _card_session(conn, *, bot_id: str, user_id: str, task_ref: str,
+                  aliases: list[str] | None = None) -> Mapping[str, Any] | None:
+    """The session of the latest turn on the card in the window, with its state.
+
+    ``resident`` is the session's own latest gauge, whatever card that turn
+    was on, so a session grown by other work is judged at its real size.
+    """
+    names = aliases or card_aliases(conn, task_ref)
     return conn.execute(text("""
-        SELECT s.id AS session_id,
-               CASE WHEN t.token_usage_json IS NOT NULL
-                    THEN (t.token_usage_json::jsonb->>'resident_tokens')::bigint END AS resident,
-               s.status, COALESCE(s.session_metadata->>'origin', '') AS origin
-        FROM turn_logs t
-        LEFT JOIN messages m ON m.id = t.trigger_message_id
-        JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
-        WHERE t.bot_id = :bot AND t.user_id = :user AND upper(t.task_ref) = upper(:task)
-          AND t.status <> 'reserved'
-          AND t.created_at > now() - make_interval(hours => :hours)
-        ORDER BY t.created_at DESC LIMIT 1
-    """), {"bot": bot_id, "user": user_id, "task": task_ref,
+        WITH t AS (
+          SELECT t.created_at, t.status, t.task_ref, t.token_usage_json,
+                 COALESCE(t.history_session_id, m.session_id) AS session_id
+          FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
+          WHERE t.bot_id = :bot AND t.user_id = :user
+            AND t.created_at > now() - make_interval(hours => :hours)
+        ), card AS (
+          SELECT session_id FROM t
+          WHERE upper(t.task_ref) = ANY(CAST(:names AS text[])) AND t.status <> 'reserved'
+            AND session_id IS NOT NULL
+          ORDER BY created_at DESC LIMIT 1
+        ), gauge AS (
+          SELECT (t.token_usage_json::jsonb->>'resident_tokens')::bigint AS resident
+          FROM t JOIN card ON t.session_id = card.session_id
+          WHERE t.token_usage_json IS NOT NULL
+            AND t.token_usage_json::jsonb ? 'resident_tokens'
+          ORDER BY t.created_at DESC LIMIT 1
+        )
+        SELECT s.id AS session_id, (SELECT resident FROM gauge) AS resident, s.status,
+               COALESCE(s.session_metadata->>'origin', '') AS origin
+        FROM card JOIN sessions s ON s.id = card.session_id
+    """), {"bot": bot_id, "user": user_id, "names": names,
            "hours": MAX_AGE_HOURS}).mappings().first()
 
 
@@ -108,7 +146,7 @@ def fresh_session(conn, *, bot_id: str, user_id: str, task_ref: str) -> str:
 
 
 def choose(conn, delivery: Delivery, *, bot_id: str, user_id: str,
-           threshold: int, percent: int) -> str | None:
+           threshold: int, percent: int, aliases: list[str] | None = None) -> str | None:
     """The session id this delivered turn runs in, or None for the current one."""
     # The user's own chat (ordinary_chat rows) is filtered out by the caller;
     # a user-authored card handoff is card work like any other.
@@ -120,7 +158,8 @@ def choose(conn, delivery: Delivery, *, bot_id: str, user_id: str,
         return None
     if mode == "fresh":
         return fresh_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref)
-    row = _card_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref)
+    row = _card_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref,
+                        aliases=aliases)
     if usable(row, threshold=threshold, percent=percent):
         return str(row["session_id"])
     if mode == "task":
@@ -128,22 +167,35 @@ def choose(conn, delivery: Delivery, *, bot_id: str, user_id: str,
     return None
 
 
+def _remote_aliases(task_ref: str) -> list[str]:
+    """Both names from BawtHub; called only outside any lock. [] on failure."""
+    try:
+        import asyncio
+
+        from ..inter_bot_auto_delivery import resolve_task_aliases
+
+        return [n.upper() for n in asyncio.run(resolve_task_aliases(task_ref)) if n]
+    except Exception:
+        return []
+
+
 def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
                    threshold: int, percent: int, pinned: str | None = None) -> str | None:
     """Load the delivery row and choose; None (keep the request's session) on any failure.
 
-    A caller-pinned ``session_id`` always wins, except a wake-up's own
-    automation thread, which is where it would run when nothing better fits.
+    A caller-pinned ``session_id`` always wins: a wake-up is routed when its
+    run is prepared (``prompt_delivery``), so its pinned thread is already
+    the routed one. Runs in a worker thread, never under a lock.
     """
-    if engine is None or not delivery_id:
+    if engine is None or not delivery_id or pinned:
         return None
     try:
-        with engine.begin() as conn:
+        with engine.connect() as conn:
             row = conn.execute(text("""
                 SELECT task_id, message_kind, author_entity_type, metadata_json
                 FROM inter_bot_deliveries WHERE id = :id AND target_bot_id = :bot
             """), {"id": delivery_id, "bot": bot_id}).mappings().first()
-            if row is None:
+            if row is None or not row["task_id"]:
                 return None
             meta = row["metadata_json"] or {}
             if isinstance(meta, str):
@@ -151,14 +203,17 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
                 meta = json.loads(meta)
             if meta.get("ordinary_chat") is not None:
                 return None
-            if pinned and not meta.get("prompt_schedule"):
-                return None
-            if meta.get("prompt_schedule", {}).get("execution"):
-                return None  # a chat-execution check-in runs in the owner's active chat
             delivery = Delivery(task_ref=row["task_id"], message_kind=row["message_kind"],
                                 author_type=row["author_entity_type"], metadata=meta)
+            mode = requested_mode(meta)
+            if mode == "current" or (mode == "auto" and not is_card_event(delivery)):
+                return None
+            aliases = card_aliases(conn, row["task_id"])
+        if len(aliases) < 2:
+            aliases = sorted(set(aliases) | set(_remote_aliases(row["task_id"])))
+        with engine.begin() as conn:
             return choose(conn, delivery, bot_id=bot_id, user_id=user_id,
-                          threshold=threshold, percent=percent)
+                          threshold=threshold, percent=percent, aliases=aliases)
     except Exception:
         log.warning("task session routing failed for delivery %s; current session", delivery_id,
                     exc_info=True)
@@ -176,7 +231,7 @@ WITH t AS (
   SELECT max(created_at) AS last FROM t
   WHERE session_id = :sid AND status NOT IN ('pending', 'streaming', 'reserved')
 )
-SELECT DISTINCT ON (upper(t.task_ref)) upper(t.task_ref) AS task_ref, t.created_at,
+SELECT DISTINCT ON (upper(t.task_ref)) t.task_ref, t.created_at,
        t.response_text
 FROM t JOIN sessions s ON s.id = t.session_id, mine
 WHERE t.session_id <> :sid AND t.task_ref IS NOT NULL
@@ -201,16 +256,24 @@ def side_work_lines(engine, *, bot_id: str, session_id: str, limit: int = 5) -> 
             ), {"sid": session_id}).scalar()
             if origin == TASK_ORIGIN:
                 return ""
-            rows = conn.execute(text(_SIDE_WORK_SQL), {
+            raw = conn.execute(text(_SIDE_WORK_SQL), {
                 "bot": bot_id, "sid": session_id, "origin": TASK_ORIGIN,
                 "hours": MAX_AGE_HOURS,
             }).mappings().all()
+            # One line per card, under its TASK-N name, whichever name a turn used.
+            newest: dict[str, dict] = {}
+            for row in raw:
+                names = card_aliases(conn, row["task_ref"])
+                shown = next((n for n in names if n.startswith("TASK-")), row["task_ref"])
+                kept = newest.get(shown)
+                if kept is None or row["created_at"] > kept["created_at"]:
+                    newest[shown] = {**row, "task_ref": shown}
     except Exception:
         log.debug("side work recap failed for %s", bot_id, exc_info=True)
         return ""
-    if not rows:
+    if not newest:
         return ""
-    rows = sorted(rows, key=lambda r: r["created_at"], reverse=True)[:limit]
+    rows = sorted(newest.values(), key=lambda r: r["created_at"], reverse=True)[:limit]
     lines = []
     for row in rows:
         gist = " ".join(str(row["response_text"] or "").split())
