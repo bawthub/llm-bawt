@@ -423,36 +423,26 @@ def test_a_stale_model_switch_is_a_conflict(rig):
     (["inactive"], ["inactive", "fixture-coordinator"]),
     (["inactive", "fixture-coordinator"], ["inactive"]),
 ])
-def test_a_model_switch_role_cannot_be_added_or_removed(rig, monkeypatch, held, wanted):
-    monkeypatch.setattr(tools, "_protected_roles",
-                        lambda: frozenset({"fixture-manager", "fixture-coordinator"}))
+def test_a_model_switch_role_can_be_added_or_removed(rig, monkeypatch, held, wanted):
+    """TASK-3353: only grant tags stay locked; coordinator-style roles are editable."""
+    monkeypatch.setattr(tools, "_protected_roles", lambda: frozenset({"approve_ops"}))
     rig.app.profile = _profile(tags=held)
 
     result = _call(changes={"tags": wanted})
 
-    assert result["error"] == "tag_locked"
-    assert result["tags"] == ["fixture-coordinator"]
-    assert rig.app.writes == []
+    assert result["changed"]["tags"]["after"] == sorted(wanted)
 
 
-def test_protected_roles_union_both_configured_capabilities(monkeypatch):
+def test_protected_roles_are_grant_tags_plus_manager_roles(monkeypatch):
     from llm_bawt.bot_tags import grants
 
     monkeypatch.setattr(tools, "_global_settings", lambda: {
         grants.MANAGER_CAPABILITY_SETTING: "fixture-manage",
-        tools.MODEL_SWITCH_CAPABILITY_SETTING: " fixture-coordinate "})
-    roles = {"fixture-manage": {"fixture-manager"}, "fixture-coordinate": {"fixture-coordinator"}}
-    asked: list[str] = []
-
-    def manager_roles(_conn, capability, **_kw):
-        asked.append(capability)
-        return frozenset(roles[capability])
-
-    monkeypatch.setattr(grants, "manager_roles", manager_roles)
+        tools.MODEL_SWITCH_CAPABILITY_SETTING: "fixture-coordinate"})
+    monkeypatch.setattr(grants, "manager_roles", lambda _conn, cap, **_kw: frozenset({"fixture-manager"}))
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _cfg: _Engine())
 
-    assert tools._protected_roles() == {"fixture-manager", "fixture-coordinator"}
-    assert sorted(asked) == ["fixture-coordinate", "fixture-manage"]
+    assert tools._protected_roles() == {"approve_ops", "fixture-manager"}
 
 
 def test_unset_capabilities_protect_nothing_and_let_no_bot_switch(monkeypatch):
@@ -460,7 +450,7 @@ def test_unset_capabilities_protect_nothing_and_let_no_bot_switch(monkeypatch):
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine",
                         lambda _cfg: pytest.fail("no capability configured, nothing to read"))
 
-    assert tools._protected_roles() == frozenset()
+    assert tools._protected_roles() == {"approve_ops"}
     assert tools._may_switch_models(CALLER) is False
 
 
