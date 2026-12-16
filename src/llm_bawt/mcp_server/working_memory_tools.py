@@ -10,12 +10,20 @@ import asyncio
 import json
 import logging
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from llm_bawt.task_turn_context import TaskTurnContextError
-from llm_bawt.working_memory.contracts import WorkingMemoryError
+from llm_bawt.working_memory.contracts import (
+    MAX_BLOCKER,
+    MAX_BLOCKERS,
+    MAX_CHECKPOINT,
+    MAX_NEXT_ACTION,
+    MAX_OBJECTIVE,
+    WorkingMemoryError,
+    coerce_idempotency_key,
+)
 from llm_bawt.working_memory.service import WorkingMemoryService
 
 from .registry import mcp
@@ -24,6 +32,11 @@ from .task_association import current_task_turn_context
 OpenStatus = Literal["planned", "active", "blocked"]
 Status = Literal["planned", "active", "blocked", "done", "cancelled"]
 ClearableField = Literal["next_action", "checkpoint", "priority"]
+# Caps in the schema so callers see them before they fail (TASK-3353).
+Objective = Annotated[str, Field(max_length=MAX_OBJECTIVE)]
+NextAction = Annotated[str, Field(max_length=MAX_NEXT_ACTION)]
+Checkpoint = Annotated[str, Field(max_length=MAX_CHECKPOINT)]
+Blockers = Annotated[list[Annotated[str, Field(max_length=MAX_BLOCKER)]], Field(max_length=MAX_BLOCKERS)]
 
 logger = logging.getLogger(__name__)
 
@@ -85,37 +98,38 @@ async def working_memory_list(include_archived: bool = False) -> str:
 
 @mcp.tool(name="working_memory_create")
 async def working_memory_create(
-    objective: str,
-    idempotency_key: str,
-    next_action: str | None = None,
+    objective: Objective,
+    idempotency_key: str | None = None,
+    next_action: NextAction | None = None,
     status: OpenStatus = "planned",
     priority: int | None = None,
     refs: list[Ref] | None = None,
     kind: Literal["personal", "initiative_link"] = "personal",
     initiative_task_id: str | None = None,
 ) -> str:
-    """Create one working-memory item; idempotency_key is a fresh UUID per create."""
+    """Create one item. Max chars: objective 160, next_action 400. Same idempotency_key replays."""
     fields = {
         "objective": objective, "next_action": next_action, "status": status, "priority": priority,
         "refs": _refs(refs), "kind": kind, "initiative_task_id": initiative_task_id,
     }
-    return await _call(lambda service, context: service.bot_create(context, fields, idempotency_key))
+    key = coerce_idempotency_key(idempotency_key)
+    return await _call(lambda service, context: service.bot_create(context, fields, key))
 
 
 @mcp.tool(name="working_memory_update")
 async def working_memory_update(
     item_id: str,
     expected_revision: int,
-    objective: str | None = None,
+    objective: Objective | None = None,
     status: Status | None = None,
-    next_action: str | None = None,
-    blockers: list[str] | None = None,
-    checkpoint: str | None = None,
+    next_action: NextAction | None = None,
+    blockers: Blockers | None = None,
+    checkpoint: Checkpoint | None = None,
     priority: int | None = None,
     refs: list[Ref] | None = None,
     clear: list[ClearableField] | None = None,
 ) -> str:
-    """CAS-update one item; omitted fields stay, clear nulls the named fields."""
+    """CAS-update one item; omitted fields stay, clear nulls them. Max chars: objective 160, next_action 400, checkpoint 600."""
     changes: dict[str, Any] = {
         name: value for name, value in (
             ("objective", objective), ("status", status), ("next_action", next_action),

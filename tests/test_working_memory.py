@@ -220,3 +220,25 @@ def test_private_session_working_memory_writes_are_not_saved(monkeypatch):
     assert service.link_associated(ctx, "task") == NOT_SAVED_PRIVATE
     service.store.create.assert_not_called()
     service.store.update.assert_not_called()
+
+
+def test_tool_key_coercion_keeps_retries_idempotent():
+    from llm_bawt.working_memory.contracts import coerce_idempotency_key
+    key = str(uuid.uuid4())
+    assert coerce_idempotency_key(key.upper()) == key
+    assert coerce_idempotency_key("ship-it") == coerce_idempotency_key(" ship-it ")
+    assert normalize_idempotency_key(coerce_idempotency_key("ship-it"))
+    assert coerce_idempotency_key(None) != coerce_idempotency_key("")
+
+
+def test_tool_schemas_declare_caps():
+    import asyncio
+    from llm_bawt.mcp_server import working_memory_tools  # noqa: F401
+    from llm_bawt.mcp_server.registry import mcp
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    create = tools["working_memory_create"].inputSchema
+    update = tools["working_memory_update"].inputSchema
+    assert "idempotency_key" not in create.get("required", [])
+    assert "160" in str(create["properties"]["objective"])
+    assert "600" in str(update["properties"]["checkpoint"])
+    assert "400" in str(update["properties"]["next_action"])

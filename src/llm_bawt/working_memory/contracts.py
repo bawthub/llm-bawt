@@ -97,6 +97,20 @@ def normalize_idempotency_key(value: Any) -> str:
     return str(uuid.UUID(lowered))
 
 
+_CALLER_KEY_NAMESPACE = uuid.UUID("5f0c8e9a-3b1d-4c7e-9a52-6d1e0b7f4a21")
+
+
+def coerce_idempotency_key(value: Any) -> str:
+    """Bot-facing key (TASK-3353): a UUID passes, any other text maps to a stable
+    uuid5 so retries still replay, and a missing key gets a fresh UUID."""
+    raw = value.strip() if isinstance(value, str) else ""
+    if not raw:
+        return str(uuid.uuid4())
+    if _CANONICAL_UUID.fullmatch(raw.lower()):
+        return raw.lower()
+    return str(uuid.uuid5(_CALLER_KEY_NAMESPACE, raw))
+
+
 def normalize_item_id(value: Any) -> str:
     try:
         return str(uuid.UUID(str(value).strip()))

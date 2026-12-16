@@ -130,11 +130,11 @@ def _validate(value: Any, schema: dict, path: str, *, partial: bool = False) -> 
                               ("minimum", "maximum", value if kind in ("integer", "number") else None)):
         if amount is not None:
             if low in schema and amount < schema[low]:
-                errors.append(f"{path}: below {low}")
+                errors.append(f"{path}: below {low} {schema[low]}")
             if high in schema and amount > schema[high]:
-                errors.append(f"{path}: above {high}")
+                errors.append(f"{path}: above {high} {schema[high]}")
     if kind == "string" and "pattern" in schema and not re.search(schema["pattern"], value):
-        errors.append(f"{path}: does not match pattern")
+        errors.append(f"{path}: does not match pattern {schema['pattern']}")
     return errors
 
 

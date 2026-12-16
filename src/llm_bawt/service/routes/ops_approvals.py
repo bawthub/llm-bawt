@@ -188,7 +188,8 @@ def _result(row, result: dict | None = None) -> OpsApprovalResult:
 def _require_holder(caller: TaskTurnContext):
     holds, tags = _holder_and_tags(caller.bot_id)
     if not holds:
-        raise _refuse(403, "grant_required", "this bot doesn't hold the approve_ops grant")
+        raise _refuse(403, "grant_required", "this bot doesn't hold the approve_ops grant; "
+                     "follow your own request with ops_job_status")
     return tags
 
 
@@ -254,7 +255,8 @@ def _resolve_release_approval(store, row, caller, body, tags) -> OpsApprovalResu
                 lock_bot(conn, bot)
         holds, live_tags = holder_and_tags(conn, caller.bot_id)
         if not holds:
-            raise _refuse(403, "grant_required", "this bot doesn't hold the approve_ops grant")
+            raise _refuse(403, "grant_required", "this bot doesn't hold the approve_ops grant; "
+                     "follow your own request with ops_job_status")
         active = _validated_release(current, caller, ops=ops, session=session)
         if active is None:
             raise _refuse(404, "not_found", "no such approval request")
