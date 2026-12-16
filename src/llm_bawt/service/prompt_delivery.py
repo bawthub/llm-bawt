@@ -319,7 +319,7 @@ class PromptDeliveryWorker:
             return None
         try:
             from ..runtime_setting_resolution import resolve_global_runtime_setting
-            from .task_session_route import Delivery, choose
+            from .task_session_route import Delivery, choose, model_key
 
             config = getattr(self.service, "config", None)
             percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
@@ -328,7 +328,7 @@ class PromptDeliveryWorker:
                 return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
                               bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
                               threshold=threshold, percent=percent, aliases=aliases,
-                              model=model)
+                              model=model_key(config, model))
         except Exception:
             logger.warning("card session lookup failed for wake-up on %s", task, exc_info=True)
             return None

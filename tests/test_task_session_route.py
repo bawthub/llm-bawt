@@ -109,3 +109,42 @@ def test_bots_send_message_publishes_session():
     from llm_bawt.mcp_server.catalog import PUBLISHED_FIELDS
 
     assert "session" in PUBLISHED_FIELDS["bots_send_message"]
+
+
+def test_routes_to_card_matches_what_choose_routes():
+    from llm_bawt.service.task_session_route import routes_to_card
+
+    assert routes_to_card("TASK-1", None, {"card_event": "handoff"})
+    assert routes_to_card("TASK-1", "OPS_RECEIPT", {})
+    assert routes_to_card("TASK-1", None, {"session": "task"})
+    assert routes_to_card("TASK-1", None, {"session": "fresh"})
+    assert not routes_to_card("TASK-1", None, {})
+    assert not routes_to_card("TASK-1", "OPS_RECEIPT", {"session": "current"})
+    assert not routes_to_card(None, "OPS_RECEIPT", {"card_event": "handoff"})
+    assert not routes_to_card("TASK-1", None, {"card_event": "handoff", "ordinary_chat": {}})
+
+
+def test_model_key_is_the_catalog_key_on_both_paths():
+    from types import SimpleNamespace
+
+    from llm_bawt.service.task_session_route import model_key
+
+    keys = {7: "gpt-5.6-sol", "gpt-5.6-sol@openai-oauth": "gpt-5.6-sol"}
+    config = SimpleNamespace(resolve_model=lambda ref, default=None: {"model_key": keys[ref]}
+                             if ref in keys else default)
+    assert model_key(config, 7) == model_key(config, "gpt-5.6-sol@openai-oauth") == "gpt-5.6-sol"
+    assert model_key(config, "unknown") is None
+    assert model_key(None, 7) is None
+
+
+def test_card_events_never_batch(monkeypatch):
+    import json
+
+    from llm_bawt import inter_bot_batch
+
+    monkeypatch.setattr("llm_bawt.inter_bot_delivery_user.resolve_delivery_user",
+                        lambda *a, **k: "u", raising=False)
+    row = {"session_policy": "continue", "task_id": "TASK-1", "message_kind": None,
+           "payload_json": json.dumps({"messages": [{"role": "user", "content": "hi"}]}),
+           "metadata_json": json.dumps({"card_event": "handoff"})}
+    assert inter_bot_batch.plain(row, user_id="u", config=None) is False

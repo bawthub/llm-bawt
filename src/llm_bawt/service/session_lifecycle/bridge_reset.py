@@ -207,7 +207,7 @@ class BridgeSessionResetMixin:
         delivery_id = getattr(request, "inter_bot_delivery_id", None)
         if not delivery_id or getattr(request, "inter_bot_session_policy", None) not in (None, "continue"):
             return None
-        from ..task_session_route import route_delivery
+        from ..task_session_route import model_key, route_delivery
 
         bot_id = getattr(llm_bawt.bot, "slug", None) or getattr(llm_bawt.bot, "name", "")
         user_id = getattr(llm_bawt, "user_id", None) or ""
@@ -224,7 +224,8 @@ class BridgeSessionResetMixin:
         routed = route_delivery(engine, delivery_id=str(delivery_id), bot_id=bot_id,
                                 user_id=user_id, threshold=threshold, percent=percent,
                                 pinned=pinned,
-                                model=str(bot_config.get("model") or "").strip() or None)
+                                model=model_key(self.config, bot_config.get("endpoint_id")
+                                                or getattr(llm_bawt.bot, "endpoint_id", None)))
         if routed:
             log.info("Task session route: delivery=%s -> session %s", delivery_id, routed)
         return routed

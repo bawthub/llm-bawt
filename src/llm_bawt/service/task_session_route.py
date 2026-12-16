@@ -129,10 +129,38 @@ def _card_session(conn, *, bot_id: str, user_id: str, task_ref: str,
            "hours": MAX_AGE_HOURS}).mappings().first()
 
 
-def _model_name(model: str | None) -> str | None:
-    """The model without its access path: a wake-up binds ``name@path``, a turn ``name``."""
-    name = (model or "").split("@", 1)[0].strip().lower()
-    return name or None
+def model_key(config, ref) -> str | None:
+    """The catalog model key for an endpoint id or model ref; None when unknown.
+
+    Both paths key a card session by this, so a wake-up's bound ``name@path``
+    and a turn's endpoint id agree whatever the SDK model id looks like.
+    """
+    if config is None or ref in (None, ""):
+        return None
+    try:
+        found = config.resolve_model(ref, default={}) or {}
+    except Exception:
+        return None
+    key = found.get("model_key") if isinstance(found, dict) else None
+    return str(key) if key else None
+
+
+def routes_to_card(task_ref: str | None, message_kind: str | None,
+                   metadata: Mapping[str, Any] | None) -> bool:
+    """Whether a delivery with these fields runs in a card session.
+
+    Such a delivery never takes the main session's automatic health reset and
+    never shares a batched turn: its session is the card's, chosen at claim.
+    """
+    if not (task_ref or "").strip():
+        return False
+    meta = metadata or {}
+    if meta.get("ordinary_chat") is not None:
+        return False
+    mode = requested_mode(meta)
+    if mode in ("task", "fresh"):
+        return True
+    return mode == "auto" and is_card_event(Delivery(task_ref, message_kind, "", meta))
 
 
 def usable(row: Mapping[str, Any] | None, *, threshold: int, percent: int,
@@ -151,7 +179,7 @@ def usable(row: Mapping[str, Any] | None, *, threshold: int, percent: int,
     main_started, started = row.get("main_started"), row.get("started_at")
     if main_started is not None and started is not None and main_started > started:
         return False
-    if _model_name(model) and row.get("model") and _model_name(row["model"]) != _model_name(model):
+    if model and row.get("model") and row["model"] != model:
         return False
     from .session_lifecycle.auto_new import trigger_ratio_reached
 
@@ -164,8 +192,8 @@ def fresh_session(conn, *, bot_id: str, user_id: str, task_ref: str,
 
     meta = {"created_inactive": True, "origin": TASK_ORIGIN, "task_ref": task_ref.upper(),
             "title": task_ref.upper(), "title_source": "task"}
-    if _model_name(model):
-        meta["model"] = _model_name(model)
+    if model:
+        meta["model"] = model
     return PostgreSQLShortTermManager.create_inactive_session_row(
         conn, bot_id=bot_id, user_id=user_id, session_metadata=meta,
     )
