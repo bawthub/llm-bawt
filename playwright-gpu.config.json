@@ -1,14 +1,12 @@
 {
-  "//": "GPU Chrome launch flags for playwright-mcp. Mounted read-only and passed via --config. See TASK-368. Without these + the nvidia runtime + NVIDIA_DRIVER_CAPABILITIES=all, headless Chromium falls back to SwiftShader (software WebGL) and OOMs on heavy VRM scenes. contextOptions.storageState (TASK-1375, TASK-2409) seeds every --isolated context as user nick on dev.bawthub.com and the installed h1/h2/h3.bawthub.com previews (bawthub-subject cookie + bawthub-selected-user localStorage, format from bawthub frontend/src/lib/selectedUser.ts) so bots skip the TASK-1337 user picker. The bawthub-automation=1 cookie (TASK-3314) marks the browser as bot-driven: BawtHub serves it nick's saved preferences but doesn't save its preference changes, so tests can't change what nick's own devices show. Cookies are exact-host only; app.bawthub.com and other hosts remain unseeded. Update the explicit host list when the house inventory changes. To test the picker itself, clear that cookie and localStorage key first. Single-file bind mount: verify the mounted content with docker exec llm-bawt-playwright-mcp cat /etc/playwright-gpu.json before restarting; an atomic file replacement may require recreating the mount.",
+  "//": "Chrome launch flags for playwright-mcp. Mounted read-only and passed via --config. TASK-3361: WebGL renders in software (SwiftShader) on purpose, so the shared browser never takes GPU memory from voice or the desktop; one heavy avatar page costs ~6 CPU cores and ~3 GB RAM, and the container's cpus/mem caps bound it. For GPU rendering instead (TASK-368), grant the GPU in docker-compose.gpu.yml and use --ignore-gpu-blocklist, --enable-gpu-rasterization, --enable-zero-copy, --use-angle=vulkan, --enable-features=Vulkan. contextOptions.storageState (TASK-1375, TASK-2409) seeds every --isolated context as user nick on dev.bawthub.com and the installed h1/h2/h3.bawthub.com previews (bawthub-subject cookie + bawthub-selected-user localStorage, format from bawthub frontend/src/lib/selectedUser.ts) so bots skip the TASK-1337 user picker. The bawthub-automation=1 cookie (TASK-3314) marks the browser as bot-driven: BawtHub serves it nick's saved preferences but doesn't save its preference changes, so tests can't change what nick's own devices show. Cookies are exact-host only; app.bawthub.com and other hosts remain unseeded. Update the explicit host list when the house inventory changes. To test the picker itself, clear that cookie and localStorage key first. Single-file bind mount: verify the mounted content with docker exec llm-bawt-playwright-mcp cat /etc/playwright-gpu.json before restarting; an atomic file replacement may require recreating the mount.",
   "browser": {
     "browserName": "chromium",
     "launchOptions": {
       "args": [
-        "--ignore-gpu-blocklist",
-        "--enable-gpu-rasterization",
-        "--enable-zero-copy",
-        "--use-angle=vulkan",
-        "--enable-features=Vulkan"
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--ignore-gpu-blocklist"
       ]
     },
     "contextOptions": {
