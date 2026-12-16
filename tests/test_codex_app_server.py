@@ -2,7 +2,7 @@
 
 The client tests run the fake app-server (``tests/codex_app_server_fake``) as
 a real child process; the messages both sides wrote are checked against the
-pinned 0.177.4 schema.
+pinned 0.178.0 schema.
 """
 
 from __future__ import annotations
