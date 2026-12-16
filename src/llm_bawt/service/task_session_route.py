@@ -134,7 +134,9 @@ def _card_session(conn, *, bot_id: str, user_id: str, task_ref: str,
     session has none yet, and its next card event starts one. ``last_at`` is
     the session's latest turn (its start when it has none), ``resident`` its
     own latest gauge, ``main_started`` the bot's active main session start
-    (a ``/new`` after the card session retires it) and ``model`` the model the
+    when it replaced an earlier main session (a ``/new`` after the card
+    session retires it; a bot's first main session is no ``/new``) and
+    ``model`` the model the
     session was made for.
     """
     names = aliases or card_aliases(conn, task_ref)
@@ -159,8 +161,14 @@ def _card_session(conn, *, bot_id: str, user_id: str, task_ref: str,
                  WHERE token_usage_json IS NOT NULL
                    AND token_usage_json::jsonb ? 'resident_tokens'
                  ORDER BY created_at DESC LIMIT 1) AS resident,
-               (SELECT started_at FROM sessions WHERE bot_id = :bot AND user_id = :user
-                 AND status = 'active' LIMIT 1) AS main_started,
+               (SELECT a.started_at FROM sessions a WHERE a.bot_id = :bot
+                 AND a.user_id = :user AND a.status = 'active'
+                 AND EXISTS (SELECT 1 FROM sessions p WHERE p.bot_id = :bot
+                   AND p.user_id = :user AND p.id <> a.id AND p.status <> 'deleted'
+                   AND p.started_at < a.started_at
+                   AND COALESCE(p.session_metadata->>'origin', '')
+                       NOT IN ('task', 'automation'))
+                 LIMIT 1) AS main_started,
                card.started_at,
                (card.started_at > now() - make_interval(hours => :hours)
                 OR EXISTS (SELECT 1 FROM turns)) AS recent
