@@ -260,8 +260,9 @@ def test_private_files_survive_admission_vault_and_second_prep():
                   [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + _b64(b"i")}}]):
         content = extra + [{"type": "file", "file": {"filename": "d.txt", "mime_type": "text/plain",
                                                      "data": _b64(b"doc")}, "no_store": True}]
-        payload = {"messages": [{"role": "user", "content": content}]}
-        first, _ = take_private_files(SimpleNamespace(content=content), log=log)  # first pass, pre-admission
+        msg = SimpleNamespace(content=content)
+        first, _ = take_private_files(msg, log=log)  # first pass, pre-admission
+        payload = {"messages": [{"role": "user", "content": msg.content}]}  # admission dumps the prepped message
         assert len(first) == 1 and payload_has_media(payload)
         row = pa.vault_inline_data(payload)
         assert _b64(b"doc") not in str(row)
