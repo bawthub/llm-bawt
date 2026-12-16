@@ -145,6 +145,18 @@ def invalidate_bots_cache() -> None:
     _RETRY_AFTER = 0.0
 
 
+def forget_bot(slug: str) -> None:
+    """Drop a deleted bot from the in-memory registry (TASK-3317).
+
+    The delete has committed; a reload that fails keeps the previously loaded
+    bots for the retry interval, and the deleted one must not be among them.
+    Other bots stay usable.
+    """
+    normalized = (slug or "").strip().lower()
+    BUILTIN_BOTS.pop(normalized, None)
+    _RAW_BOT_DATA.pop(normalized, None)
+
+
 def _check_reload() -> bool:
     """Reload bots from DB if invalidated or not yet loaded.
 

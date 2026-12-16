@@ -271,18 +271,22 @@ async def _end_voice_calls(service, slug: str) -> None:
 
     Otherwise its mic stays open and sends what it hears to a bot that no
     longer exists. Best effort: the deletion is already committed.
+
+    Goes through BawtHub's voice proxy (the same server the task tools use),
+    which knows the voice backend on every install, Home Audio or not.
     """
     import httpx
 
-    from ...bawthub_auth import voice_backend_auth
-    from ...integrations.home_audio import HomeAudioSettings
+    from ...bawthub_auth import service_auth
+    from ...mcp_server.task_api import BASE_URL
 
     try:
-        settings = await asyncio.to_thread(HomeAudioSettings.load, service.config)
         async with httpx.AsyncClient() as http:
             response = await http.post(
-                settings.tts_url.rstrip("/") + f"/v1/internal/voice/bots/{slug}/end-calls",
-                timeout=3, auth=voice_backend_auth())
+                BASE_URL.rstrip("/") + f"/api/v1/internal/voice/bots/{slug}/end-calls",
+                # The proxy admits /v1/internal only for a verified service caller.
+                headers={"X-Agent-Cron": "bot-delete"},
+                timeout=3, auth=service_auth())
             response.raise_for_status()
             ended = response.json().get("ended", 0)
         if ended:
@@ -298,6 +302,18 @@ def _reload_bot_registry() -> None:
 
     invalidate_bots_cache()
     _check_reload()
+
+
+def _reload_after_delete(slug: str) -> None:
+    """Reload the registry and make sure the deleted bot is gone from it.
+
+    A failed reload keeps the previous bots for its retry interval; the
+    deleted one must not answer as known meanwhile (TASK-3317).
+    """
+    from ...bots import forget_bot
+
+    _reload_bot_registry()
+    forget_bot(slug)
 
 
 def _reload_service_model_catalog(service) -> None:
@@ -1073,7 +1089,7 @@ async def delete_bot_profile(
             _guarded_purge_or_raise, service.config, normalized_slug,
             None if throwaway else manifest_digest, delete_profile=True, throwaway=throwaway)
     if purge_result is not None:
-        _reload_bot_registry()
+        _reload_after_delete(normalized_slug)
         _reload_service_model_catalog(service)
         _invalidate_bot_instance_cache(service, normalized_slug)
         _clear_session_model_overrides(service, bot_id=normalized_slug)
@@ -1102,7 +1118,7 @@ async def delete_bot_profile(
     if not deleted:
         raise HTTPException(status_code=404, detail="Bot profile not found")
 
-    _reload_bot_registry()
+    _reload_after_delete(normalized_slug)
     _reload_service_model_catalog(service)
     _invalidate_bot_instance_cache(service, normalized_slug)
     _clear_session_model_overrides(service, bot_id=normalized_slug)
