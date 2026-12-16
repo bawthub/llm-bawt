@@ -26,6 +26,10 @@ def rig(private_app_pg):
     profiles = BotProfileStore(config)
     bot = f"testidle{uuid.uuid4().hex}"
     profiles.upsert({"slug": bot, "name": "Disposable idle context target"})
+    # A real create reloads the bot registry; a direct row write must too, or
+    # chat admission refuses the bot as unknown (TASK-3317).
+    from llm_bawt.bots import invalidate_bots_cache
+    invalidate_bots_cache()
     session_id, message_id = str(uuid.uuid4()), str(uuid.uuid4())
     user, turn_id = f"owner-{uuid.uuid4().hex}", f"turn-{uuid.uuid4().hex}"
     now = datetime.now(timezone.utc)

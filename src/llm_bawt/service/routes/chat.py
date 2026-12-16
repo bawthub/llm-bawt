@@ -1131,8 +1131,6 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # Log request BEFORE validation so we can debug failures
     log.debug(f"Request payload: {request.model_dump(exclude_none=True)}")
 
-    _reject_unknown_bot(service, request)
-
     # TASK-251: explicit thread selection — validate ownership/lifecycle up
     # front (404 for missing/cross-user, 410 for deleted) so a bad thread id
     # fails loudly instead of silently persisting the turn to a dead thread.
@@ -1149,6 +1147,10 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         request._http_selected_session_owner = (
             row.get("id"), row.get("bot_id"), row.get("user_id"),
         )
+
+    # After the read-only thread check (its 404/410 answer first), before any
+    # session or delivery is written.
+    _reject_unknown_bot(service, request)
 
     if request.stream:
         admission_comment = http_request.headers.get("X-LLM-Bawt-Admission-Events") == "comment"
