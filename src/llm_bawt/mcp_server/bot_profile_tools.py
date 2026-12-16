@@ -135,22 +135,20 @@ def _setting(settings: dict[str, Any], key: str) -> str | None:
 
 
 def _protected_roles() -> frozenset[str]:
-    """Tags this tool can't add or remove: the grant tags (approve_ops; use
-    bots_grant_set) and roles carrying the grant manager's capability (TASK-1609:
-    a bot that could hand those out could ordain a peer that ordains it). Every
-    other role, coordinator included, is editable here (TASK-3353).
+    """Roles carrying the grant manager's capability (TASK-1609: a bot that could
+    hand those out could ordain a peer that ordains it). Grant tags themselves are
+    refused downstream (grant_locked). Every other role, coordinator included,
+    is editable here (TASK-3353).
     """
     from llm_bawt.bot_tags import grants
-    from llm_bawt.bot_tags.vocabulary import GRANT_TAGS
     from llm_bawt.utils.config import Config
     from llm_bawt.utils.db import get_shared_engine
 
-    locked = frozenset(str(tag) for tag in GRANT_TAGS)
     capability = grants.manager_capability(_global_settings())
     if capability is None:
-        return locked
+        return frozenset()
     with get_shared_engine(Config()).connect() as conn:
-        return locked | frozenset(grants.manager_roles(conn, capability))
+        return frozenset(grants.manager_roles(conn, capability))
 
 
 def _may_assign_houses(bot_slug: str) -> bool:
@@ -456,8 +454,8 @@ async def bots_profile_patch(
             return _error("unavailable", "bot tag policy unavailable")
         moved = sorted(locked & (set(changes[TAGS]) ^ set(current_tags)))
         if moved:
-            return _error("tag_locked", "grant tags and grant-manager roles change only "
-                          f"through bots_grant_set: {moved}", tags=moved)
+            return _error("tag_locked", "grant-manager roles can't be changed with this "
+                          f"tool: {moved}", tags=moved)
     if ENDPOINT in changes:
         assignment, refused = await _model_assignment(changes, profile)
         if refused is not None:

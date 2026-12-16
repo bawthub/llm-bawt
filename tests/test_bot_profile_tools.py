@@ -425,7 +425,7 @@ def test_a_stale_model_switch_is_a_conflict(rig):
 ])
 def test_a_model_switch_role_can_be_added_or_removed(rig, monkeypatch, held, wanted):
     """TASK-3353: only grant tags stay locked; coordinator-style roles are editable."""
-    monkeypatch.setattr(tools, "_protected_roles", lambda: frozenset({"approve_ops"}))
+    monkeypatch.setattr(tools, "_protected_roles", lambda: frozenset({"fixture-manager"}))
     rig.app.profile = _profile(tags=held)
 
     result = _call(changes={"tags": wanted})
@@ -433,7 +433,7 @@ def test_a_model_switch_role_can_be_added_or_removed(rig, monkeypatch, held, wan
     assert result["changed"]["tags"]["after"] == sorted(wanted)
 
 
-def test_protected_roles_are_grant_tags_plus_manager_roles(monkeypatch):
+def test_protected_roles_are_only_grant_manager_roles(monkeypatch):
     from llm_bawt.bot_tags import grants
 
     monkeypatch.setattr(tools, "_global_settings", lambda: {
@@ -442,7 +442,7 @@ def test_protected_roles_are_grant_tags_plus_manager_roles(monkeypatch):
     monkeypatch.setattr(grants, "manager_roles", lambda _conn, cap, **_kw: frozenset({"fixture-manager"}))
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _cfg: _Engine())
 
-    assert tools._protected_roles() == {"approve_ops", "fixture-manager"}
+    assert tools._protected_roles() == {"fixture-manager"}
 
 
 def test_unset_capabilities_protect_nothing_and_let_no_bot_switch(monkeypatch):
@@ -450,7 +450,7 @@ def test_unset_capabilities_protect_nothing_and_let_no_bot_switch(monkeypatch):
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine",
                         lambda _cfg: pytest.fail("no capability configured, nothing to read"))
 
-    assert tools._protected_roles() == {"approve_ops"}
+    assert tools._protected_roles() == frozenset()
     assert tools._may_switch_models(CALLER) is False
 
 
