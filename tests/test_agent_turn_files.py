@@ -66,7 +66,7 @@ def test_private_file_parts_leave_the_message_and_keep_a_placeholder():
         {"type": "file", "file": {"filename": "d.pdf", "data": "data:application/pdf;base64," + _b64(b"%PDF")}},
     ])
     files, held = take_private_files(msg, log=log)
-    assert msg.content == [{"type": "text", "text": "read this"}]
+    assert len(msg.content) == 3  # left intact for admission's vault/restore
     assert [f["filename"] for f in files] == ["n.txt", "d.pdf"]
     assert all(f["save_only"] for f in files)
     assert files[0]["mimeType"] == "text/plain" and files[1]["mimeType"] == "application/pdf"
@@ -250,3 +250,21 @@ def test_requested_assets_that_no_longer_exist_are_named_unavailable():
     msg = SimpleNamespace(attachment_ids=["ma_ok", "ma_gone"])
     out = missing_attachments(msg, [{"asset_id": "ma_ok", "kind": "file"}])
     assert len(out) == 1 and "no longer exists" in out[0]["unavailable"]
+
+
+def test_private_files_survive_admission_vault_and_second_prep():
+    from llm_bawt.service import private_attachments as pa
+    from llm_bawt.service.ordinary_turn_queue import payload_has_media
+
+    for extra in ([], [{"type": "text", "text": "read"}],
+                  [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + _b64(b"i")}}]):
+        content = extra + [{"type": "file", "file": {"filename": "d.txt", "mime_type": "text/plain",
+                                                     "data": _b64(b"doc")}, "no_store": True}]
+        payload = {"messages": [{"role": "user", "content": content}]}
+        first, _ = take_private_files(SimpleNamespace(content=content), log=log)  # first pass, pre-admission
+        assert len(first) == 1 and payload_has_media(payload)
+        row = pa.vault_inline_data(payload)
+        assert _b64(b"doc") not in str(row)
+        restored = pa.restore_inline_data(row)
+        again, _ = take_private_files(SimpleNamespace(content=restored["messages"][-1]["content"]), log=log)
+        assert again == first

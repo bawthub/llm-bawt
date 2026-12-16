@@ -81,9 +81,11 @@ def missing_attachments(message: Any, refs: list[dict] | None) -> list[dict]:
 
 
 def take_private_files(message: Any, *, log: Any, images: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
-    """Move a private agent turn's ``file`` parts out of the message.
+    """Read a private agent turn's ``file`` parts.
 
-    Returns ``(files, placeholders)``: ``save_only`` entries for the bridge and
+    The message is left as it is: durable admission vaults and restores the
+    whole request, so a later execution pass reads the same parts again (and
+    only text parts ever become prompt text). Returns ``(files, placeholders)``: ``save_only`` entries for the bridge and
     the history placeholders (name, type, size). The bytes reach no store and
     no prompt text. The turn's inline ``images`` are marked ``no_store`` too,
     so the command carrying them is sealed and forgotten once read.
@@ -96,10 +98,8 @@ def take_private_files(message: Any, *, log: Any, images: list[dict] | None = No
         return [], []
     files: list[dict] = []
     held: list[dict] = []
-    kept: list = []
     for part in content:
         if not (isinstance(part, dict) and part.get("type") == "file"):
-            kept.append(part)
             continue
         info = part.get("file") or {}
         data = str(info.get("data") or "")
@@ -120,7 +120,6 @@ def take_private_files(message: Any, *, log: Any, images: list[dict] | None = No
         else:
             files.append(_file_entry(raw, mime, filename, no_store=True))
         held.append(placeholder("file", filename, mime, len(raw)))
-    message.content = kept
     return files, held
 
 
