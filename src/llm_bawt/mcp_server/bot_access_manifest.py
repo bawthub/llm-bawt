@@ -35,6 +35,7 @@ NON_HISTORY_TOOLS = frozenset({
     "media_pipeline_status", "media_library_stats", "generate_image", "attachment_get", "pdf_convert", "speech_generate",
     "home_audio_devices", "home_audio_enqueue", "home_audio_status", "home_audio_cancel",
     "notify_user", "notifications_list", "schedule_wakeup", "playground_send", "ui_navigate",
+    "home_look_at",  # TASK-3335: coordinators only; the caller's own user
     "x_search", "x_counts", "web_search", "bots_list_available",
     "email_search", "email_read", "email_draft", "email_send",
     "youtube_channel", "youtube_videos", "youtube_upload", "youtube_update_video",

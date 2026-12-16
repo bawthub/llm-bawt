@@ -337,3 +337,52 @@ class BotColorsChangedEvent(BaseModel):
 async def publish_bot_colors_changed(event: BotColorsChangedEvent):
     """Relay a committed bot-color edit, with the full palette. Best-effort."""
     return await _publish(event.to_event(), "bot colors")
+
+
+#: BawtHub caps the active list at 4; a little headroom keeps the two from
+#: having to move in lockstep.
+MAX_LOOK_AT_ITEMS = 8
+
+
+class LookAtRow(BaseModel):
+    """One active "Look at" item, shaped like BawtHub's GET row (TASK-3335)."""
+
+    model_config = _ROWS
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    link: Annotated[str, StringConstraints(min_length=1, max_length=2000)] | None
+    setBy: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    setAt: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    dismissedAt: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None
+
+
+class LookAtChangedEvent(BaseModel):
+    """``{"_type": "look_at_changed", user_id, at, items}``: the whole active list.
+
+    Goes only to ``user_id``'s windows, like ``notification_changed``.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["look_at_changed"] = Field(alias="_type")
+    user_id: UserId
+    at: int = Field(ge=0)
+    items: list[LookAtRow] = Field(max_length=MAX_LOOK_AT_ITEMS)
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True)
+        event["_type"] = "look_at_changed"
+        return event
+
+
+@router.post("/v1/events/look-at-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_look_at_changed(event: LookAtChangedEvent):
+    """Tell one user's open windows their homepage Look at list. Best-effort."""
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    if subscriber is None:
+        raise HTTPException(status_code=503, detail="look-at event stream unavailable")
+    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
+    if stream_id is None:
+        raise HTTPException(status_code=503, detail="look-at event stream unavailable")
+    return {"stream_id": stream_id}

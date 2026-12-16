@@ -125,3 +125,31 @@ def test_bot_colors_refuse_a_row_without_a_name(monkeypatch):
     response = _client(monkeypatch, subscriber).post(
         "/v1/events/bot-colors-changed", json={"_type": "bot_colors_changed", "at": 5, "colors": [{"hex": "#fff"}]})
     assert response.status_code == 422
+
+
+LOOK_AT = {
+    "_type": "look_at_changed", "user_id": "user-a", "at": 1765650000000,
+    "items": [{"id": "item-1", "text": "Try the new list", "link": "/tasks/tasks/TASK-1",
+               "setBy": "coord", "setAt": "2026-12-16T07:00:00.000Z", "dismissedAt": None}],
+}
+
+
+def test_look_at_list_goes_only_to_the_owning_users_stream(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="5-0"),
+                                 publish_global_config_event=AsyncMock())
+    response = _client(monkeypatch, subscriber).post("/v1/events/look-at-changed", json=LOOK_AT)
+    assert (response.status_code, response.json()) == (202, {"stream_id": "5-0"})
+    subscriber.publish_global_config_event.assert_not_awaited()
+    assert subscriber.publish_user_rows_event.await_args.args == ("user-a", LOOK_AT)
+
+
+@pytest.mark.parametrize("body", [
+    {**LOOK_AT, "user_id": ""},
+    {**LOOK_AT, "items": [{**LOOK_AT["items"][0], "extra": 1}]},
+    {**LOOK_AT, "items": LOOK_AT["items"] * (task_events.MAX_LOOK_AT_ITEMS + 1)},
+    {**LOOK_AT, "_type": "notification_changed"},
+])
+def test_malformed_look_at_events_are_refused(monkeypatch, body):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="5-0"))
+    assert _client(monkeypatch, subscriber).post("/v1/events/look-at-changed", json=body).status_code == 422
+    subscriber.publish_user_rows_event.assert_not_awaited()
