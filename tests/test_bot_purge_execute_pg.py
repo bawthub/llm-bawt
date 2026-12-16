@@ -386,3 +386,57 @@ def test_snapshot_is_taken_after_locks(db):
     worker.join(10)
     assert len(errors) == 1 and isinstance(errors[0], ex.PurgeStale)
     assert count(db, "SELECT count(*) FROM bot_profile_tags WHERE bot_slug='source'") == 3
+
+
+def _throwaway_fixture(engine, *, age_hours: int):
+    """TASK-3321: profile age, a spoken reply and a pending question."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE bot_profiles ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now()")
+        conn.exec_driver_sql(f"UPDATE bot_profiles SET created_at = now() - interval '{age_hours} hours'")
+        conn.exec_driver_sql("CREATE TABLE response_audio (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL)")
+        conn.exec_driver_sql("INSERT INTO response_audio VALUES ('a1','source'),('a2','dash')")
+        conn.exec_driver_sql("CREATE TABLE chat_pending_questions (id TEXT, bot_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO chat_pending_questions VALUES ('q1','source'),('q2','dash')")
+
+
+def test_throwaway_delete_needs_no_preview_and_leaves_nothing(db):
+    _throwaway_fixture(db, age_hours=1)
+    result = ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert result["throwaway"] is True and result["profile_deleted"] is True
+    assert result["deleted_rows"]["response_audio"] == 1
+    assert result["deleted_rows"]["chat_pending_questions"] == 1
+    for table, column in (("bot_profiles", "slug"), ("messages", "bot_id"), ("sessions", "bot_id"),
+                          ("response_audio", "bot_id"), ("chat_pending_questions", "bot_id")):
+        assert count(db, f"SELECT count(*) FROM {table} WHERE {column}='source'") == 0
+    # Another bot keeps everything.
+    assert count(db, "SELECT count(*) FROM response_audio WHERE bot_id='dash'") == 1
+    assert count(db, "SELECT count(*) FROM chat_pending_questions WHERE bot_id='dash'") == 1
+    assert count(db, "SELECT count(*) FROM messages WHERE bot_id='dash'") == 1
+
+
+def test_digest_purge_also_takes_response_audio(db):
+    _throwaway_fixture(db, age_hours=500)
+    result = run(db)
+    assert result["deleted_rows"]["response_audio"] == 1
+    assert count(db, "SELECT count(*) FROM response_audio WHERE bot_id='dash'") == 1
+
+
+def test_older_bot_is_not_a_throwaway_even_while_busy(db):
+    """An older bot falls back to a plain delete, never a purge refusal."""
+    _throwaway_fixture(db, age_hours=49)
+    with db.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO turn_logs (id, bot_id, status) VALUES ('t-busy','source','running')")
+    with pytest.raises(ex.NotThrowaway):
+        ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert count(db, "SELECT count(*) FROM bot_profiles WHERE slug='source'") == 1
+    assert count(db, "SELECT count(*) FROM response_audio WHERE bot_id='source'") == 1
+
+
+def test_bot_aged_out_while_waiting_is_rechecked_under_lock(db, monkeypatch):
+    _throwaway_fixture(db, age_hours=1)
+    monkeypatch.setattr(ex, "_is_older_than_throwaway", lambda conn, slug: False)
+    with db.begin() as conn:
+        conn.exec_driver_sql("UPDATE bot_profiles SET created_at = now() - interval '72 hours'")
+    with pytest.raises(ex.NotThrowaway):
+        ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert_untouched(db)

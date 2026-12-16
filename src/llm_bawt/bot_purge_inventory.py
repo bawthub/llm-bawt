@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/6"
+SCOPE_VERSION = "bot-purge/7"
 
 
 @dataclass(frozen=True)
@@ -64,6 +64,9 @@ DELETED = (
                   (("agent_content_turns", ("id", "bot_id")),)),
     owned("agent_content_turns"), owned("agent_content_write_decisions"),
     owned("chat_pending_questions"),
+    # Spoken-reply audio rows (TASK-3321); their media assets lose their last
+    # reference and the media GC collects them after its grace period.
+    owned("response_audio"),
 )
 
 _RETAINED_REASON = "Not deleted by the existing standalone purge; operational records can survive."

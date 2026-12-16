@@ -999,37 +999,59 @@ def reload_bots():
     }
 
 
-def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, delete_profile: bool):
-    """Run the TASK-2045 confirmed purge; map refusals to the 1897 contract."""
-    from ...bot_purge_execute import PurgeRefused, execute_bot_purge
+def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, delete_profile: bool,
+                            throwaway: bool = False):
+    """Run the TASK-2045 confirmed purge; map refusals to the 1897 contract.
+
+    With ``throwaway`` (TASK-3321) a bot older than the throwaway window
+    returns None: the caller does a plain delete instead.
+    """
+    from ...bot_purge_execute import NotThrowaway, PurgeRefused, execute_bot_purge
     from ...utils.db import get_shared_engine
 
     try:
+        mode = {"throwaway": True} if throwaway else {}
         return execute_bot_purge(get_shared_engine(config), slug, manifest_digest=manifest_digest,
-                                 delete_profile=delete_profile)
+                                 delete_profile=delete_profile, **mode)
     except ValueError as exc:  # invalid slug
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except NotThrowaway:
+        if throwaway:
+            return None
+        raise
     except PurgeRefused as exc:
         status = 404 if exc.code == "not_found" else exc.status
+        hint = " Pass purge=false to delete the profile only and keep its data." if throwaway else ""
         raise HTTPException(status_code=status, detail={
-            "code": exc.code, "message": f"{exc} Nothing was deleted."}) from exc
+            "code": exc.code, "message": f"{exc} Nothing was deleted.{hint}"}) from exc
 
 
 @router.delete("/v1/bots/{slug}/profile", tags=["System"])
 async def delete_bot_profile(
     slug: str,
-    purge: bool = Query(False, description="Also purge all bot data; requires manifest_digest"),
+    purge: bool | None = Query(None, description=(
+        "true: also purge all bot data (requires manifest_digest). false: delete the profile only, "
+        "keeping its data. Omitted: a bot created within the last 48 hours (a test throwaway) is "
+        "deleted with its data in one step; an older bot keeps its data.")),
     manifest_digest: str | None = Query(None, description="Digest of GET purge-preview?delete_profile=true"),
 ):
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction."""
     service = get_service()
     normalized_slug = slug.strip().lower()
+    purge_result = None
     if purge:
         # One transaction deletes data, tags and profile, or nothing at all.
         # The purge is a long synchronous transaction: keep it off the loop (TASK-2801).
         purge_result = await asyncio.to_thread(
             _guarded_purge_or_raise, service.config, normalized_slug, manifest_digest,
             delete_profile=True)
+    elif purge is None:
+        # TASK-3321: bots delete their test throwaways with a bare DELETE; a
+        # young bot goes with its data, so nothing depends on a second step.
+        purge_result = await asyncio.to_thread(
+            _guarded_purge_or_raise, service.config, normalized_slug, None,
+            delete_profile=True, throwaway=True)
+    if purge_result is not None:
         _reload_bot_registry()
         _reload_service_model_catalog(service)
         _invalidate_bot_instance_cache(service, normalized_slug)
@@ -1050,7 +1072,7 @@ async def delete_bot_profile(
                 f"{normalized_slug} still has retired slug aliases ({', '.join(retired)}); remove them first"))
         try:
             # Without a purge the bot's data is retained, so its privacy tags stay.
-            return store.delete(slug, drop_privacy_tags=purge)
+            return store.delete(slug, drop_privacy_tags=False)
         except BotHasAliases as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

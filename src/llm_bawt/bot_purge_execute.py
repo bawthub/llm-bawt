@@ -63,6 +63,19 @@ class PurgeUnavailable(PurgeRefused):
     code = "unavailable"
 
 
+class NotThrowaway(PurgeRefused):
+    """The bot is older than the throwaway window: a plain delete keeps its data."""
+
+    status = 409
+    code = "not_throwaway"
+
+
+# TASK-3321: a plain profile delete of a bot created this recently also purges
+# its data in the same call. Test fixtures live minutes to hours; a real bot is
+# older and keeps today's delete-only behaviour unless purge is asked for.
+THROWAWAY_MAX_AGE_HOURS = 48
+
+
 PARTITION_PARENTS = ("messages", "forgotten_messages")
 
 
@@ -113,7 +126,8 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
         run("agent_content_lineage", "DELETE FROM agent_content_lineage WHERE "
             "source_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s) "
             "OR target_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s)")
-    for table in ("agent_content_turns", "agent_content_write_decisions", "chat_pending_questions"):
+    for table in ("agent_content_turns", "agent_content_write_decisions", "chat_pending_questions",
+                  "response_audio"):
         if table in prompt_purge.tables:
             run(table, f"DELETE FROM {table} WHERE bot_id=:s")
     return deleted
@@ -247,9 +261,22 @@ def _check_active(conn, slug: str, tables: set[str]) -> None:
                               "then preview again", code="active")
 
 
-def _purge_in_snapshot(raw, slug: str, manifest_digest: str, delete_profile: bool,
+def _is_older_than_throwaway(conn, slug: str) -> bool:
+    """True only for an existing profile created before the throwaway window."""
+    young = conn.execute(text(
+        "SELECT created_at >= now() - make_interval(hours => :h) FROM bot_profiles WHERE slug=:s"),
+        {"s": slug, "h": THROWAWAY_MAX_AGE_HOURS}).scalar()
+    return young is False
+
+
+def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profile: bool,
                        tables: set[str]) -> tuple[dict[str, Any], dict[str, int]]:
-    """The confirmed purge in one REPEATABLE READ transaction (admission already fenced)."""
+    """The confirmed purge in one REPEATABLE READ transaction (admission already fenced).
+
+    ``manifest_digest=None`` is the throwaway delete (TASK-3321): no preview
+    round trip, allowed only for a profile created within
+    ``THROWAWAY_MAX_AGE_HOURS``, checked under the same locks.
+    """
     from .prompt_purge import PromptPurgeGuard
 
     conn = raw.execution_options(isolation_level="REPEATABLE READ")
@@ -261,8 +288,17 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str, delete_profile: boo
             prompt_purge.guard({slug})
         except ValueError as exc:
             raise PurgeLocked(str(exc), code="active") from exc
+        # After the guard's table locks: the first SELECT fixes the snapshot.
+        if manifest_digest is None:
+            young = conn.execute(text(
+                "SELECT created_at >= now() - make_interval(hours => :h) FROM bot_profiles WHERE slug=:s"),
+                {"s": slug, "h": THROWAWAY_MAX_AGE_HOURS}).scalar()
+            if young is None:
+                raise PurgeRefused(f"Bot profile {slug} not found", code="not_found")
+            if not young:
+                raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h")
         current = collect_preview(conn, slug, delete_profile=delete_profile)
-        if current["manifest_digest"] != manifest_digest:
+        if manifest_digest is not None and current["manifest_digest"] != manifest_digest:
             raise PurgeStale("The bot's data changed since the preview; preview again")
         if delete_profile and current["profile_version"]["state"] != "present":
             raise PurgeRefused(f"Bot profile {slug} not found", code="not_found")
@@ -287,18 +323,35 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str, delete_profile: boo
     return current, deleted
 
 
-def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_profile: bool) -> dict[str, Any]:
-    """Run one confirmed purge; raise ``PurgeRefused`` (nothing deleted) otherwise."""
+def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_profile: bool,
+                      throwaway: bool = False) -> dict[str, Any]:
+    """Run one confirmed purge; raise ``PurgeRefused`` (nothing deleted) otherwise.
+
+    ``throwaway=True`` deletes the profile and its data with no preview digest,
+    only for a bot created within ``THROWAWAY_MAX_AGE_HOURS``; an older bot
+    raises ``NotThrowaway`` and nothing is deleted.
+    """
     slug = normalize_slug(slug)
-    if not manifest_digest or not _DIGEST.match(manifest_digest):
+    if throwaway:
+        if not delete_profile:
+            raise ValueError("a throwaway purge always deletes the profile")
+        manifest_digest = None
+    elif not manifest_digest or not _DIGEST.match(manifest_digest):
         raise PurgeStale("A manifest_digest from a fresh purge preview is required", code="preview_required")
     if engine is None or engine.dialect.name != "postgresql":
+        if throwaway and engine is not None:
+            # No guarded purge without PostgreSQL: a bare delete stays delete-only.
+            raise NotThrowaway("guarded purge needs PostgreSQL")
         raise PurgeUnavailable("PostgreSQL is unavailable")
     try:
         # Discover tables first, on its own connection: any query in the purge
         # transaction would fix its REPEATABLE READ snapshot before the locks.
         with engine.connect() as probe:
             tables = set(inspect(probe).get_table_names())
+            if throwaway and _is_older_than_throwaway(probe, slug):
+                # Decide before any guard can refuse: an older bot falls back to
+                # a plain delete, never to a purge refusal. Rechecked under lock.
+                raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h")
         with engine.connect() as raw:
             _acquire_admission_fence(raw, slug)
             try:
@@ -322,7 +375,8 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     return {
         "slug": slug,
         "action": current["scope"],
-        "manifest_digest": manifest_digest,
+        "manifest_digest": current["manifest_digest"],
+        "throwaway": throwaway,
         "profile_deleted": bool(delete_profile),
         "deleted_rows": deleted,
         "dropped_partitions": dropped,

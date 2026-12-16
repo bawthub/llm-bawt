@@ -88,7 +88,7 @@ def test_legacy_purge_without_digest_reaches_the_guard(env):
 
 
 def test_profile_only_delete_is_unchanged(env):
-    response = env.client.delete("/v1/bots/source/profile")
+    response = env.client.delete("/v1/bots/source/profile?purge=false")
     assert response.status_code == 200
     assert response.json() == {"success": True, "slug": "source"}
     env.execute.assert_not_called()
@@ -112,5 +112,32 @@ def test_delete_runs_blocking_db_work_off_the_event_loop(env):
 
     assert env.client.delete(f"/v1/bots/source/profile?purge=true&manifest_digest={DIGEST}").status_code == 200
     assert seen["purge"] != loop_thread["id"]
-    assert env.client.delete("/v1/bots/source/profile").status_code == 200
+    assert env.client.delete("/v1/bots/source/profile?purge=false").status_code == 200
     assert seen["delete"] != loop_thread["id"]
+
+
+def test_bare_delete_of_a_throwaway_purges_in_one_call(env):
+    """TASK-3321: a bare DELETE of a young bot takes its data with it, no preview."""
+    response = env.client.delete("/v1/bots/source/profile")
+    assert response.status_code == 200
+    assert response.json()["purge"]["deleted_rows"] == {"sessions": 3}
+    env.execute.assert_called_once()
+    assert env.execute.call_args.kwargs == {"manifest_digest": None, "delete_profile": True, "throwaway": True}
+    env.store.delete.assert_not_called()
+    env.published.assert_awaited_once()
+
+
+def test_bare_delete_of_an_older_bot_keeps_its_data(env):
+    env.execute.side_effect = ex.NotThrowaway("older")
+    response = env.client.delete("/v1/bots/source/profile")
+    assert response.status_code == 200
+    assert response.json() == {"success": True, "slug": "source"}
+    env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
+
+
+def test_bare_delete_refusal_deletes_nothing_and_names_the_escape(env):
+    env.execute.side_effect = ex.PurgeLocked("source has an open turn", code="active")
+    response = env.client.delete("/v1/bots/source/profile")
+    assert response.status_code == 423
+    assert "purge=false" in response.json()["detail"]["message"]
+    env.store.delete.assert_not_called()
