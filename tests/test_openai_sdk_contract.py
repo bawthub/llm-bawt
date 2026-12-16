@@ -86,6 +86,8 @@ def harness(monkeypatch):
     service.chat_completion_stream = chat_completion_stream
     service.chat_completion.side_effect = chat_completion
     monkeypatch.setattr(chat, "get_service", lambda: service)
+    # The stub service has no bot registry; test-bot stands for a known bot.
+    monkeypatch.setattr(chat, "_reject_unknown_bot", lambda *a: None)
     app = FastAPI()
     app.include_router(chat.router)
     http = TestClient(app)
