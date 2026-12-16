@@ -26,7 +26,7 @@ from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import client_error_text, safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import ChatCompletionRequest
-from .agent_turn_files import take_private_files
+from .agent_turn_files import take_private_files, takes_files
 from .private_attachments import bot_is_private, drop_private_files, requests_no_store
 from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
@@ -185,7 +185,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         if private_bot:
             trailing_user = next((m for m in reversed(request.messages) if m.role == "user"), None)
             # TASK-3368: an agent bot gets them as files on its own filesystem.
-            if llm_bawt.client.model_definition.get("type") in ("agent_backend", "claude-code"):
+            if takes_files(llm_bawt.client):
                 private_files, held = take_private_files(trailing_user, log=log)
                 attachments_to_persist.extend(held)
             else:

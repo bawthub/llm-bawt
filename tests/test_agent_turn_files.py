@@ -146,3 +146,76 @@ def test_no_store_attachment_seals_the_command(monkeypatch):
     assert "attachments" not in sealed and ps.FIELD in sealed
     ps.unseal_in_place(sealed, key)
     assert sealed["message"] == "m"
+
+
+class _FakeRedis:
+    def __init__(self):
+        self.added, self.deleted = [], []
+
+    async def xadd(self, stream, fields, **_kw):
+        self.added.append(dict(fields))
+        return "1-0"
+
+    async def xdel(self, stream, msg_id):
+        self.deleted.append(msg_id)
+
+
+def _publish(attachments, tmp_path, monkeypatch):
+    import asyncio
+
+    from agent_bridge.command_publisher import CommandPublisherMixin
+
+    keyfile = tmp_path / "key"
+    keyfile.write_text("shared-secret")
+    monkeypatch.setenv("LLM_BAWT_PRIVATE_SEAL_KEY_FILE", str(keyfile))
+
+    class Pub(CommandPublisherMixin):
+        pass
+
+    pub = Pub()
+    pub._pub_redis = _FakeRedis()
+    asyncio.run(pub.send_command("s", "hello", "req-1", attachments=attachments))
+    return pub._pub_redis.added[-1]
+
+
+def test_private_file_command_is_sealed_then_forgotten_and_opens_on_the_bridge(tmp_path, monkeypatch):
+    import asyncio
+
+    from agent_bridge.private_home import forget_command
+    from agent_bridge.private_seal import FIELD, unseal_in_place
+
+    secret = _b64(b"private body")
+    fields = _publish([{"mimeType": "text/plain", "content": secret, "save_only": True, "no_store": True}],
+                      tmp_path, monkeypatch)
+    assert FIELD in fields and secret not in str(fields) and "hello" not in str(fields)
+    redis = _FakeRedis()
+    asyncio.run(forget_command(redis, "cmds", fields, "9-0"))
+    assert redis.deleted == ["9-0"]
+    unseal_in_place(fields)
+    assert secret in fields["attachments"] and fields["message"] == "hello"
+
+
+def test_regular_file_command_stays_clear_but_is_forgotten_once_read(tmp_path, monkeypatch):
+    import asyncio
+
+    from agent_bridge.private_home import forget_command
+    from agent_bridge.private_seal import FIELD
+
+    fields = _publish([{"mimeType": "text/plain", "content": _b64(b"x"), "save_only": True}], tmp_path, monkeypatch)
+    assert FIELD not in fields
+    redis = _FakeRedis()
+    asyncio.run(forget_command(redis, "cmds", fields, "9-1"))
+    assert redis.deleted == ["9-1"]
+    plain = _publish([{"mimeType": "image/png", "content": _b64(b"p")}], tmp_path, monkeypatch)
+    asyncio.run(forget_command(redis, "cmds", plain, "9-2"))
+    assert redis.deleted == ["9-1"]
+
+
+def test_turn_bytes_are_bounded_and_only_file_bridges_take_files():
+    from llm_bawt.service import agent_turn_files as atf
+
+    big = "A" * (atf.MAX_TURN_BYTES // 2 + 1)
+    out = atf.bound_turn_bytes([{"content": big, "save_only": True}, {"content": big, "save_only": True}])
+    assert "content" in out[0] and out[1]["unavailable"] and "content" not in out[1]
+    assert atf.takes_files(SimpleNamespace(_backend_name="codex"))
+    assert not atf.takes_files(SimpleNamespace(_backend_name="local"))

@@ -23,6 +23,31 @@ from .private_attachments import clean_mime, placeholder
 
 #: Largest single file copied to an agent's filesystem: the upload limit.
 MAX_FILE_BYTES = 100 * 1024 * 1024
+#: Most file bytes one turn carries through Redis; later files are listed as
+#: unavailable rather than pushing the command stream toward Redis's memory cap.
+MAX_TURN_BYTES = 150 * 1024 * 1024
+#: Agent backends whose bridges save files (agent_bridge.turn_files).
+FILE_BACKENDS = frozenset({"claude-code", "codex"})
+
+
+def takes_files(client: Any) -> bool:
+    """This turn's client runs on a bridge that saves attachments as files."""
+    return getattr(client, "_backend_name", None) in FILE_BACKENDS
+
+
+def bound_turn_bytes(entries: list[dict]) -> list[dict]:
+    """Entries past :data:`MAX_TURN_BYTES` (base64 counted) become unavailable."""
+    total = 0
+    out: list[dict] = []
+    for entry in entries:
+        size = len(entry.get("content") or "")
+        if entry.get("save_only") and entry.get("content") and total + size > MAX_TURN_BYTES:
+            entry = {k: v for k, v in entry.items() if k != "content"}
+            entry["unavailable"] = "this message's attachments are too large in total"
+            size = 0
+        total += size
+        out.append(entry)
+    return out
 
 
 def _file_entry(raw: bytes, mime: str, filename: str | None, *, no_store: bool = False) -> dict[str, Any]:

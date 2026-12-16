@@ -14,7 +14,7 @@ from ..core.base import uses_tool_loop
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
-from .agent_turn_files import stored_files
+from .agent_turn_files import bound_turn_bytes, stored_files, takes_files
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text
 from .logging import get_service_logger
@@ -213,9 +213,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # inline; other files never enter context unless the agent reads them.
             agent_context_suffix = None
             agent_attachments = list(user_attachments or [])
-            if is_agent_backend:
+            if is_agent_backend and takes_files(llm_bawt.client):
                 agent_attachments += list(getattr(ctx, "private_files", None) or [])
                 agent_attachments += stored_files(attachments_to_persist, media_store, log=log)
+                agent_attachments = bound_turn_bytes(agent_attachments)
             # Durable inter-bot delivery: tell the recipient whether its final
             # response reaches the sender. Instruction text, so it rides the
             # same outbound-only suffix and never reaches history or the

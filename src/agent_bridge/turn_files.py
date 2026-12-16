@@ -112,5 +112,16 @@ def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT
     return images, note
 
 
+async def prepare_turn_files(attachments: list[dict] | None, turn: str) -> tuple[list[dict], str]:
+    """:func:`save_turn_files` for a bridge turn: writes go to a worker thread;
+    a turn without attachments only sweeps, inline (no thread for a
+    virtual-clock test loop to wait on)."""
+    if not attachments:
+        return save_turn_files(attachments, turn)
+    import asyncio
+
+    return await asyncio.to_thread(save_turn_files, attachments, turn)
+
+
 def with_note(message: str, note: str) -> str:
     return f"{message}\n\n{note}" if note else message

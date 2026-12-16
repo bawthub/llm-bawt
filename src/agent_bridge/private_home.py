@@ -155,7 +155,9 @@ async def forget_command(redis, stream: str, fields: dict, msg_id: str) -> None:
     """
     from .private_seal import FIELD as SEALED
 
-    if fields.get(FIELD) or fields.get(SEALED):  # TASK-3368: sealed attachments too
+    # TASK-3368: sealed attachments, and any command carrying file bytes, are
+    # not retained in the stream once read either.
+    if fields.get(FIELD) or fields.get(SEALED) or '"save_only"' in str(fields.get("attachments") or ""):
         try:
             await redis.xdel(stream, msg_id)
         except Exception:  # noqa: BLE001 - content is sealed; the turn still runs

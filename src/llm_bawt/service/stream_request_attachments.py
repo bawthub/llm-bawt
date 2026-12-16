@@ -68,8 +68,7 @@ async def prepare_stream_request_attachments(
                     except Exception:
                         continue
                     user_attachments.append({"mimeType": mime, "content": data, **(
-                        {"filename": str(part["filename"])} if part.get("filename") else {}),
-                        **({"no_store": True} if private else {})})
+                        {"filename": str(part["filename"])} if part.get("filename") else {})})
                     if private:
                         attachments_to_persist.append(placeholder(
                             "image", part.get("filename"), mime, len(data) * 3 // 4))
@@ -125,6 +124,8 @@ async def resolve_attachment_ids(
                 "TASK-225: dropping attachment_id %s — MediaStore unavailable",
                 asset_id,
             )
+            # TASK-3368: keep the ref; an agent's file list names it unavailable.
+            attachments_to_persist.append({"asset_id": asset_id, "kind": "file"})
             continue
         # TASK-847: non-image assets (PDF, log, zip, …) are persisted as
         # refs but never inlined — there is no preview rendition and
@@ -167,6 +168,7 @@ async def resolve_attachment_ids(
                     asset_id,
                     fallback_exc,
                 )
+                attachments_to_persist.append({"asset_id": asset_id, "kind": "image"})
                 continue
         except Exception as exc:
             log.warning(
@@ -174,6 +176,8 @@ async def resolve_attachment_ids(
                 asset_id,
                 exc,
             )
+            # TASK-3368: the original may still be readable for an agent's files.
+            attachments_to_persist.append({"asset_id": asset_id, "kind": "image"})
             continue
 
         try:
