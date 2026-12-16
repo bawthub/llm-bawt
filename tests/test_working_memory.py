@@ -236,8 +236,10 @@ def test_tool_schemas_declare_caps():
     from llm_bawt.mcp_server import working_memory_tools  # noqa: F401
     from llm_bawt.mcp_server.registry import mcp
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    create = tools["working_memory_create"].inputSchema
-    update = tools["working_memory_update"].inputSchema
+    def schema(tool):
+        return getattr(tool, "input_schema", None) or tool.inputSchema
+    create = schema(tools["working_memory_create"])
+    update = schema(tools["working_memory_update"])
     assert "idempotency_key" not in create.get("required", [])
     assert "160" in str(create["properties"]["objective"])
     assert "600" in str(update["properties"]["checkpoint"])
