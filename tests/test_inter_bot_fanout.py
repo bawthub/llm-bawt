@@ -398,6 +398,26 @@ def test_a_one_bot_targets_send_is_refused_as_a_fan_out_would_be(
     assert refused.value.status_code == status and refused.value.detail["error"] == error
 
 
+def test_the_one_bot_selector_check_reads_tags_off_the_loop_thread(selector_sender, monkeypatch):
+    """The tag snapshot is a DB read; admission must not run it on the event loop (TASK-3313)."""
+    import threading
+
+    threads: list[int] = []
+    original = selector_sender._refuse_unselectable
+
+    def spy(*args, **kwargs):
+        threads.append(threading.get_ident())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(selector_sender, "_refuse_unselectable", spy)
+    body = send.DeliveryCreate(sender_bot_id=SENDER, target_bot_id="ghost", message="hi",
+                               from_selector=True)
+    loop_thread = threading.get_ident()  # asyncio.run drives the loop on this thread
+    with pytest.raises(send.DeliveryRefused):
+        asyncio.run(selector_sender.admit(body))
+    assert threads and threads[0] != loop_thread
+
+
 def test_an_eligible_one_bot_target_passes_the_selector_check(selector_sender):
     selector_sender._refuse_unselectable("fx-a", SENDER, bot_caller=True)
     # A named chat bot takes the delivery as an ordinary chat turn (TASK-2817).

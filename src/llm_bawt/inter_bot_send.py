@@ -488,7 +488,10 @@ class DeliverySender:
                 detail=f"Bot-authored deliveries need a real sender bot, got {author.entity_id!r}",
             )
         if body.from_selector:
-            self._refuse_unselectable(target, sender, bot_caller=author.entity_type == "bot")
+            # expand_targets reads the tag snapshot from the DB: keep it off the loop.
+            await asyncio.to_thread(
+                self._refuse_unselectable, target, sender, bot_caller=author.entity_type == "bot",
+            )
         caller = _signed_sender_context(request, sender) if author.entity_type == "bot" else None
         sender_turn_id = caller.turn_id if caller else None
         metadata = dict(body.metadata)
