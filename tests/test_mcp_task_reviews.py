@@ -290,6 +290,20 @@ def test_recheck_arguments_are_checked_before_any_request(monkeypatch):
     )) == {"error": "a recheck needs idempotency_key", "code": "invalid_review"}
 
 
+def test_empty_resolution_lists_count_as_absent(monkeypatch):
+    class Reached(Exception):
+        pass
+
+    def reached(*args, **kwargs):
+        raise Reached
+
+    monkeypatch.setattr(task_review_tools, "signed_review_turn", reached)
+    with pytest.raises(Reached):
+        run(task_review_tools.add_task_review(
+            "TASK-1", "IMPLEMENTATION", "APPROVE", "ok", "loopy", resolutions=[], deferrals=[],
+        ))
+
+
 @pytest.mark.anyio
 async def test_review_tool_discovery_types_rechecks_and_resolution():
     tools = {tool.name: tool for tool in await FastMCP.list_tools(mcp)}
@@ -386,7 +400,7 @@ def test_omitted_deferrals_preserve_legacy_signed_arguments_and_wire(
 
 
 @pytest.mark.parametrize("deferrals", [
-    [], [{"finding_id": "f1", "task": "TASK-9", "scope_step": "step-1"}],
+    [{"finding_id": "f1", "task": "TASK-9", "scope_step": "step-1"}],
 ])
 def test_deferrals_require_recheck_before_any_identity_or_request(monkeypatch, deferrals):
     def unexpected(*args, **kwargs):

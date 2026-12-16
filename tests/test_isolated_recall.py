@@ -1072,3 +1072,8 @@ def test_recall_completion_module_holds_no_prompt_literal():
     import llm_bawt.recall.completion as completion
     assert not hasattr(completion, "SYSTEM")
     assert DEFAULT_RECALL_SYSTEM_PROMPT not in open(completion.__file__, encoding="utf-8").read()
+
+
+def test_blank_handle_counts_as_absent():
+    assert RecallRequest(query="q", handle="").handle is None
+    assert RecallRequest(query="q", handle="  ").handle is None

@@ -74,6 +74,12 @@ class RecallRequest(BaseModel):
         # (TASK-2654).
         return {"query": value} if isinstance(value, str) else value
 
+    @field_validator("handle", mode="before")
+    @classmethod
+    def blank_handle(cls, value: Any) -> Any:
+        # A blank handle from a client that fills every field means "none".
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("query")
     @classmethod
     def nonblank(cls, value: str) -> str:

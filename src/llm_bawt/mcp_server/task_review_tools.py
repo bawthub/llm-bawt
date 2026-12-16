@@ -307,6 +307,11 @@ async def _record_review(
     if not bot_id.strip():
         return {"error": "bot_id is required for review attribution"}
     recheck = rechecks_review_id is not None
+    # Clients that fill every optional field send [] for "none"; that is not
+    # a resolution list, so only a recheck keeps an empty one.
+    if not recheck:
+        resolutions = resolutions or None
+        deferrals = deferrals or None
     if resolutions is not None and not recheck:
         return {"error": "resolutions need rechecks_review_id", "code": "invalid_review"}
     if deferrals is not None and not recheck:
