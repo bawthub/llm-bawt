@@ -148,3 +148,39 @@ def test_purge_and_throwaway_together_are_rejected(env):
     assert response.status_code == 422
     env.execute.assert_not_called()
     env.store.delete.assert_not_called()
+
+
+def test_plain_delete_of_a_disposable_bot_takes_its_data(env, monkeypatch):
+    """TASK-3327: a young bot created outside the owner's UI needs no flag."""
+    monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: slug == "source")
+    response = env.client.delete("/v1/bots/source/profile")
+    assert response.status_code == 200
+    assert response.json()["purge"]["deleted_rows"] == {"sessions": 3}
+    env.execute.assert_called_once_with(env.engine, "source", manifest_digest=None, delete_profile=True,
+                                        throwaway=True)
+    env.store.delete.assert_not_called()
+
+
+def test_plain_delete_of_an_owner_bot_keeps_its_data(env, monkeypatch):
+    monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: False)
+    assert env.client.delete("/v1/bots/source/profile").json() == {"success": True, "slug": "source"}
+    env.execute.assert_not_called()
+    env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
+
+
+def test_previewed_purge_never_turns_into_a_throwaway(env, monkeypatch):
+    monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: True)
+    env.client.delete(f"/v1/bots/source/profile?purge=true&manifest_digest={DIGEST}")
+    env.execute.assert_called_once_with(env.engine, "source", manifest_digest=DIGEST, delete_profile=True)
+
+
+@pytest.mark.parametrize("origin,actor,expected", [
+    ("app", "owner", "app"),
+    ("APP", "owner", "app"),
+    (None, "owner", "api"),
+    (None, "api", "api"),
+    ("app", "bot:caid", "bot"),  # a signed agent turn is never the owner's UI
+    (None, "bot:caid", "bot"),
+])
+def test_created_via_records_how_the_bot_was_created(origin, actor, expected):
+    assert settings._created_via(origin, actor) == expected

@@ -196,8 +196,19 @@ def _check_protected(conn, slug: str, preview: dict) -> bool:
     # Delete partition rows only when the preview itself claimed them. Shared or
     # profile-less storage is reported unknown and left alone.
     rows = {e["key"]: e for e in preview["inventory"]}
-    owned = all(rows[p]["disposition"] == "deleted" for p in PARTITION_PARENTS)
+    owned = all(rows[p]["disposition"] == "deleted" for p in PARTITION_PARENTS) or _partitions_empty(preview)
     return owned and not bot_slug_aliases.storage_id_reserved(conn, preview["storage_id"])
+
+
+def _partitions_empty(preview: dict) -> bool:
+    """Unattributed message storage that holds no rows: nothing to misattribute.
+
+    A deleted test bot that never got a message has empty partitions whose
+    ownership can't be proven from rows; purging it deletes nothing there and
+    lets ``drop_empty_partitions`` remove them (TASK-3327).
+    """
+    rows = {e["key"]: e for e in preview["inventory"]}
+    return all(rows.get(p, {}).get("observed_storage_count") == 0 for p in PARTITION_PARENTS)
 
 
 # Executed unconditionally by delete_scoped_rows; other deleted tables are optional.

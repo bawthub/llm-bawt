@@ -395,6 +395,35 @@ def test_complete_create_commits_profile_tags_and_only_explicit_settings(rig):
                             {"b": slug}).scalar_one() is False
 
 
+@pytest.mark.parametrize("origin,user_id,created_via,disposable", [
+    ("app", "owner", "app", False),  # the owner's UI: a plain delete keeps the data
+    (None, "owner", "api", True),
+    (None, None, "api", True),
+])
+def test_create_records_created_via_for_the_plain_delete_purge(rig, origin, user_id, created_via, disposable):
+    """TASK-3327: only a create from the owner's UI keeps its data on a plain delete."""
+    slug = rig.new_slug()
+    asyncio.run(settings.create_bot(BotCreateRequest(
+        slug=slug, name="New", system_prompt="Fixture persona", tags=[], runtime_settings={},
+        **rig.route("local"),
+    ), _UNSIGNED, user_id, origin))
+    assert rig.store.get(slug).created_via == created_via
+    assert settings._is_disposable(rig.config, slug) is disposable
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET created_at = now() - interval '49 hours' WHERE slug=:s"),
+                     {"s": slug})
+    assert settings._is_disposable(rig.config, slug) is False
+
+
+def test_older_rows_without_created_via_are_never_disposable(rig):
+    slug = rig.new_slug()
+    _create(rig, slug)
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET created_via = NULL WHERE slug=:s"), {"s": slug})
+    assert settings._is_disposable(rig.config, slug) is False
+    assert settings._is_disposable(rig.config, "no-such-bot") is False
+
+
 def test_create_rolls_back_profile_and_tags_if_late_setting_fails(rig):
     slug = rig.new_slug()
     with pytest.raises(HTTPException) as refused:

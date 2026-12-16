@@ -864,6 +864,20 @@ def profile_actor(http_request: Request, user_id: str | None, claimed: str | Non
     return claimed or API_ASSIGNER
 
 
+CREATED_VIA_APP = "app"
+# Creates a plain delete purges while young (TASK-3327): anything but the UI.
+DISPOSABLE_CREATED_VIA = frozenset({"bot", "api"})
+
+
+def _created_via(origin: str | None, actor: str) -> str:
+    """'app' for the owner's UI, 'bot' for a signed agent turn, else 'api'."""
+    if actor.startswith("bot:"):
+        return "bot"
+    if isinstance(origin, str) and origin.strip().lower() == CREATED_VIA_APP:
+        return CREATED_VIA_APP
+    return "api"
+
+
 def _stamp_actor(payload: dict[str, object], actor: str) -> dict[str, object]:
     payload[profile_changes.CHANGED_BY] = actor
     if "tags" in payload:
@@ -873,10 +887,15 @@ def _stamp_actor(payload: dict[str, object], actor: str) -> dict[str, object]:
 
 @router.post("/v1/bots", response_model=BotProfileResponse, tags=["System"])
 async def create_bot(request: BotCreateRequest, http_request: Request,
-                     user_id: str | None = _USER_ID_QUERY):
+                     user_id: str | None = _USER_ID_QUERY,
+                     origin: str | None = Query(None, max_length=16, description=(
+                         "'app' when the owner creates the bot in BawtHub's UI. Any other "
+                         "create is a disposable test bot: a plain delete within 48 hours "
+                         "takes its data too."))):
     """Create a new bot profile. Returns 409 when slug already exists."""
-    payload = _stamp_actor(_request_to_profile_payload(request.slug, request),
-                           profile_actor(http_request, user_id))
+    actor = profile_actor(http_request, user_id)
+    payload = _stamp_actor(_request_to_profile_payload(request.slug, request), actor)
+    payload[profile_changes.CREATED_VIA] = _created_via(origin, actor)
     return await _persist_bot_profile(payload, create_only=True,
                                       runtime_settings=request.runtime_settings)
 
@@ -1063,6 +1082,25 @@ def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, d
             "code": exc.code, "message": f"{exc} Nothing was deleted."}) from exc
 
 
+def _is_disposable(config, slug: str) -> bool:
+    """A young bot created outside the owner's UI: a plain delete purges it (TASK-3327).
+
+    The executor rechecks the age under its locks; ``created_via`` never changes.
+    """
+    from ...bot_purge_execute import THROWAWAY_MAX_AGE_HOURS
+
+    store = get_bot_profile_store(config)
+    if store.engine is None or store.engine.dialect.name != "postgresql":
+        return False
+    from sqlalchemy import text
+
+    with store.engine.connect() as conn:
+        return bool(conn.execute(text(
+            "SELECT created_via = ANY(:kinds) AND created_at >= now() - make_interval(hours => :h) "
+            "FROM bot_profiles WHERE slug=:s"),
+            {"s": slug, "h": THROWAWAY_MAX_AGE_HOURS, "kinds": sorted(DISPOSABLE_CREATED_VIA)}).scalar())
+
+
 @router.delete("/v1/bots/{slug}/profile", tags=["System"])
 async def delete_bot_profile(
     slug: str,
@@ -1075,12 +1113,16 @@ async def delete_bot_profile(
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction.
 
     ``?throwaway=true`` is the one-call cleanup for a test fixture (TASK-3321).
-    Without either, only the profile goes and its data is kept.
+    Without either, only the profile goes and its data is kept, except for a
+    bot created outside the owner's UI within the throwaway window: that one
+    is a disposable test bot and goes with its data (TASK-3327).
     """
     service = get_service()
     normalized_slug = slug.strip().lower()
     if purge and throwaway:
         raise HTTPException(status_code=422, detail="Pass purge=true or throwaway=true, not both")
+    if not purge and not throwaway:
+        throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
     purge_result = None
     if purge or throwaway:
         # One transaction deletes data, tags and profile, or nothing at all.

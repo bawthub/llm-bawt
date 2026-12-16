@@ -28,6 +28,8 @@ from sqlalchemy.sql.expression import bindparam
 EXPECTED_FIELDS = "expected_fields"
 ROW_VERSION = "_expected_row_version"
 CHANGED_BY = "_changed_by"
+# TASK-3327: payload key a create carries its ``created_via`` in; never audited.
+CREATED_VIA = "_created_via"
 CHANGE_NOTE = "change_note"
 CHANGE_TABLE = "bot_profile_changes"
 

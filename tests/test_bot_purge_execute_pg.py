@@ -440,3 +440,24 @@ def test_bot_aged_out_while_waiting_is_rechecked_under_lock(db, monkeypatch):
     with pytest.raises(ex.NotThrowaway):
         ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
     assert_untouched(db)
+
+
+def test_profileless_bot_with_empty_storage_purges_and_drops_partitions(db):
+    """TASK-3327: a deleted test bot that never got a message is not 'protected'."""
+    _provenance_and_partitions(db)
+    with db.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM messages WHERE bot_id='source'")
+        conn.exec_driver_sql("DELETE FROM forgotten_messages WHERE bot_id='source'")
+        conn.exec_driver_sql("DELETE FROM bot_profiles WHERE slug='source'")
+        # No owner evidence left (as for a deleted test bot that never ran).
+        for table, column in (("sessions", "bot_id"), ("runtime_settings", "scope_id"),
+                              ("bot_profile_tags", "bot_slug"),
+                              ("entity_profiles", "entity_id")):
+            conn.exec_driver_sql(f"DELETE FROM {table} WHERE {column}='source'")
+    manifest = preview.preview_bot_purge(db, "source", delete_profile=False)
+    # Ownership of the (empty) storage is unproven: this used to refuse as "protected".
+    assert {r["key"]: r["disposition"] for r in manifest["inventory"]}["messages"] == "unknown"
+    result = run(db, delete_profile=False, digest=manifest["manifest_digest"])
+    assert set(result["dropped_partitions"]) == {"messages_p_source", "forgotten_messages_p_source"}
+    assert regclass(db, "messages_p_source") is None
+    assert count(db, "SELECT count(*) FROM messages WHERE bot_id='dash'") == 1

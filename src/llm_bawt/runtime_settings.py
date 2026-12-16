@@ -126,6 +126,10 @@ class BotProfile(SQLModel, table=True):
     house_pinned: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=text("false"))
     )
+    # TASK-3327: how POST /v1/bots was reached ('app' = the owner's UI, 'bot' =
+    # an agent's signed turn, 'api' = any other caller). Set once on create;
+    # NULL for older rows and other creators. Drives the plain-delete purge.
+    created_via: str | None = Field(default=None, sa_column=Column(String(16), nullable=True))
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -266,6 +270,7 @@ class BotProfileStore:
             "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS house VARCHAR(32)",
             "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS house_pinned BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS secondary_endpoint_id BIGINT",
+            "ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS created_via VARCHAR(16)",
         ]
         for stmt in migrations:
             conn.execute(text(stmt))
@@ -405,6 +410,7 @@ class BotProfileStore:
                     house=payload.get("house") or None,
                     house_pinned=bool(payload.get("house_pinned", False)
                                       and payload.get("house")),
+                    created_via=payload.get(profile_changes.CREATED_VIA) or None,
                     created_at=now,
                     updated_at=now,
                 )
