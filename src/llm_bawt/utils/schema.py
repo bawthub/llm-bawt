@@ -194,17 +194,24 @@ def ensure_check_constraint(conn: Connection, table: str, name: str, check_sql: 
         SELECT pg_get_constraintdef(oid) FROM pg_constraint
         WHERE conrelid = to_regclass(:table) AND conname = :name AND contype = 'c'
     """), {"table": table, "name": name}).scalar()
-    if current is not None and _check_signature(current) == _check_signature(check_sql):
+    wanted = _check_signature(check_sql)
+    if current is not None and wanted is not None and _check_signature(current) == wanted:
         return False
     conn.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}"))
     conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({check_sql})"))
     return True
 
 
-def _check_signature(sql: str) -> tuple[str | None, frozenset[str]]:
-    """``(column, literals)`` of an IN-list CHECK, in source or catalog form."""
+def _check_signature(sql: str) -> tuple[str | None, frozenset[str]] | None:
+    """``(column, literals)`` of a positive IN-list CHECK, in source or catalog form.
+
+    Any other form (NOT IN, <> ALL, OR, ...) returns None, which never matches,
+    so the constraint is replaced rather than wrongly kept.
+    """
     literals = frozenset(re.findall(r"'([^']*)'", sql))
     stripped = re.sub(r"'[^']*'(::[\w ]+)?", "", sql)
+    if re.search(r"\b(NOT|ALL|OR|AND)\b|<>|!=|<|>", stripped, re.I):
+        return None
     column = re.search(r"([a-z_][a-z0-9_]*)", re.sub(r"\b(CHECK|ANY|ARRAY|IN|text|character varying)\b", "", stripped, flags=re.I))
     return (column.group(1) if column else None, literals)
 
