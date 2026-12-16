@@ -751,7 +751,8 @@ An operator setting up a new installation must:
    or fully qualified `repository@sha256:...` reference. A bare `sha256:<image-id>`
    passed to `FROM` fails under BuildKit: it is interpreted as a registry image
    named `sha256` (TASK-1831). The Dockerfile COPYs worker modules; no pip/uv/apt
-   install is required. Record the built worker's immutable image ID (or published
+   install is required. Always build with `-t` (an untagged image is dangling
+   and `docker image prune` deletes it). Record the built worker's immutable image ID (or published
    digest) as `LLM_BAWT_OPS_WORKER_IMAGE`; a mutable tag is refused at dispatch.
 3. Choose a dedicated per-stack volume name and set
    `LLM_BAWT_OPS_RECEIPT_VOLUME`. Build the CPU app image from the exact
