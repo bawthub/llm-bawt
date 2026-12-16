@@ -223,7 +223,8 @@ class BridgeSessionResetMixin:
         pinned = getattr(request, "session_id", None)
         routed = route_delivery(engine, delivery_id=str(delivery_id), bot_id=bot_id,
                                 user_id=user_id, threshold=threshold, percent=percent,
-                                pinned=pinned)
+                                pinned=pinned,
+                                model=str(bot_config.get("model") or "").strip() or None)
         if routed:
             log.info("Task session route: delivery=%s -> session %s", delivery_id, routed)
         return routed

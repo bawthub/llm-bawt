@@ -30,7 +30,8 @@ def _choose(delivery):
 
 
 def _row(**kw):
-    return {"session_id": "card-session", "resident": 100, "status": "active", "origin": "", **kw}
+    return {"session_id": "card-session", "resident": 100, "status": "archived", "origin": "task",
+            "recent": True, "started_at": 2, "main_started": 1, "model": "opus", **kw}
 
 
 def test_mode_defaults_to_auto_and_rejects_unknown():
@@ -47,13 +48,25 @@ def test_card_events():
     assert not is_card_event(Delivery("TASK-1", None, "bot", {}))
 
 
-def test_usable_needs_active_main_or_card_session_under_the_limit():
-    assert usable(_row(), threshold=1000, percent=80)
-    assert usable(_row(status="archived", origin="task"), threshold=1000, percent=80)
-    # A main session archived by /new is never reused.
-    assert not usable(_row(status="archived"), threshold=1000, percent=80)
-    assert not usable(_row(resident=900), threshold=1000, percent=80)
-    assert not usable(None, threshold=1000, percent=80)
+def test_usable_only_a_live_card_session_under_the_limit():
+    ok = dict(threshold=1000, percent=80)
+    assert usable(_row(), **ok)
+    assert usable(_row(status="active"), **ok)
+    # The bot's main session is never a card session.
+    assert not usable(_row(origin=""), **ok)
+    assert not usable(_row(status="deleted"), **ok)
+    assert not usable(_row(resident=900), **ok)
+    assert not usable(_row(recent=False), **ok)
+    assert not usable(None, **ok)
+
+
+def test_new_or_model_change_retires_the_card_session():
+    ok = dict(threshold=1000, percent=80)
+    # /new: the main session started after the card session.
+    assert not usable(_row(main_started=3), **ok)
+    # A model change; the access path alone is no change.
+    assert not usable(_row(), model="sonnet", **ok)
+    assert usable(_row(), model="opus@anthropic-oauth", **ok)
 
 
 def test_auto_routes_card_events_only(card):
@@ -61,12 +74,15 @@ def test_auto_routes_card_events_only(card):
     assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) == "card-session"
     assert _choose(Delivery("TASK-1", None, "bot", {})) is None
     assert _choose(Delivery(None, "OPS_RECEIPT", "bot", {})) is None
-
-
-def test_auto_falls_back_to_current_when_the_card_session_is_unusable(card):
-    card["row"] = _row(resident=990)
-    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None
     assert card["fresh"] == 0
+
+
+def test_a_card_event_with_no_usable_card_session_starts_one(card):
+    card["row"] = None
+    assert _choose(Delivery("TASK-1", None, "user", {"card_event": "handoff"})) == FRESH
+    card["row"] = _row(resident=990)
+    assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) == FRESH
+    assert card["fresh"] == 2
 
 
 def test_task_mode_starts_fresh_when_stale_or_big(card):

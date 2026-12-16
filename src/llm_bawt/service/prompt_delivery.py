@@ -327,7 +327,8 @@ class PromptDeliveryWorker:
             with conn.begin_nested():
                 return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
                               bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
-                              threshold=threshold, percent=percent, aliases=aliases)
+                              threshold=threshold, percent=percent, aliases=aliases,
+                              model=model)
         except Exception:
             logger.warning("card session lookup failed for wake-up on %s", task, exc_info=True)
             return None
