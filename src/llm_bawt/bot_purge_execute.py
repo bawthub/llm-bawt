@@ -113,7 +113,7 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
         run("agent_content_lineage", "DELETE FROM agent_content_lineage WHERE "
             "source_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s) "
             "OR target_id IN (SELECT id FROM agent_content_turns WHERE bot_id=:s)")
-    for table in ("agent_content_turns", "agent_content_write_decisions"):
+    for table in ("agent_content_turns", "agent_content_write_decisions", "chat_pending_questions"):
         if table in prompt_purge.tables:
             run(table, f"DELETE FROM {table} WHERE bot_id=:s")
     return deleted

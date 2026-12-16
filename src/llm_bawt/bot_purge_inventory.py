@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/5"
+SCOPE_VERSION = "bot-purge/6"
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,7 @@ DELETED = (
                   "Edges touching this bot's provenance turns.",
                   (("agent_content_turns", ("id", "bot_id")),)),
     owned("agent_content_turns"), owned("agent_content_write_decisions"),
+    owned("chat_pending_questions"),
 )
 
 _RETAINED_REASON = "Not deleted by the existing standalone purge; operational records can survive."
@@ -87,7 +88,7 @@ RETAINED = (
                   "bot_id=:slug AND published_at IS NULL", "retained",
                   "Overlapping operational subset; existing purge does not acknowledge or drain it."),
     *(owned(t, disposition="retained", reason=_RETAINED_REASON) for t in (
-        "turn_changed_files", "tool_approval_requests", "chat_pending_questions",
+        "turn_changed_files", "tool_approval_requests",
         "working_memory_namespaces", "working_memory_items", "working_memory_changes",
         "working_memory_task_suppressions", "message_route_eligibility", "talk_reply_subscriptions",
         "recall_evidence_ledgers", "notify_log", "ops_resume_notices", "system_events",

@@ -285,6 +285,8 @@ def _provenance_and_partitions(engine):
         conn.exec_driver_sql("INSERT INTO agent_content_turns VALUES ('t-src','source'),('t-dash','dash')")
         conn.exec_driver_sql("INSERT INTO agent_content_lineage VALUES ('m1','t-src'),('m2','t-dash')")
         conn.exec_driver_sql("INSERT INTO agent_content_write_decisions VALUES ('w1','source'),('w2','dash')")
+        conn.exec_driver_sql("CREATE TABLE chat_pending_questions (id TEXT, bot_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO chat_pending_questions VALUES ('q1','source'),('q2','source'),('q3','dash')")
         for bot in ("source", "dash"):
             for parent in ("messages", "forgotten_messages"):
                 conn.exec_driver_sql(f"CREATE TABLE {parent}_p_{bot} (id TEXT)")
@@ -302,6 +304,8 @@ def test_delete_and_purge_removes_provenance_and_drops_empty_partitions(db):
     assert result["deleted_rows"]["agent_content_turns"] == 1
     assert result["deleted_rows"]["agent_content_lineage"] == 1
     assert result["deleted_rows"]["agent_content_write_decisions"] == 1
+    assert result["deleted_rows"]["chat_pending_questions"] == 2
+    assert count(db, "SELECT count(*) FROM chat_pending_questions WHERE bot_id='dash'") == 1
     assert sorted(result["dropped_partitions"]) == ["forgotten_messages_p_source", "messages_p_source"]
     assert regclass(db, "messages_p_source") is None
     # Another bot keeps its provenance and partitions.
