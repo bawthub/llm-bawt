@@ -1082,8 +1082,12 @@ def test_resolve_prompt_target_accepts_chat_bots_but_not_other_harnesses(rig):
 
 
 def _route_card_to(rig, monkeypatch, session_id, seen):
+    import llm_bawt.runtime_setting_resolution as rs
     import llm_bawt.service.task_session_route as route
 
+    monkeypatch.setattr(rs, "resolve_global_runtime_setting",
+                        lambda config, key: {"agent_compact_threshold": 200000,
+                                             "agent_auto_new_percent": 80}[key])
     monkeypatch.setattr(route, "resolve_aliases", lambda conn, ref: ["TASK-7", "cuid7"])
 
     def choose(conn, delivery, **kw):
