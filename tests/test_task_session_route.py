@@ -97,19 +97,19 @@ HANDOFF_TEXT = ('TASK-1 "Fix it" is assigned to you by coord, and it\'s yours no
 def test_only_a_handoff_starts_a_fresh_card_session(card):
     card["row"] = None
     assert _choose(Delivery("TASK-1", None, "user", {"card_event": "handoff"})) == FRESH
-    assert _choose(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT})) == FRESH
+    assert _choose(Delivery("TASK-1", None, "bot", {"card_event": "handoff"})) == FRESH
     card["row"] = _row(resident=990)
     # Not a handoff: no usable card session keeps the current session.
     assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None
     assert card["fresh"] == 2
 
 
-def test_handoff_text_is_recognised_without_a_marker():
-    assert route.is_handoff(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT}))
-    assert is_card_event(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT}))
-    assert not route.is_handoff(Delivery("TASK-1", None, "bot", {"_text": "TASK-1 is done"}))
-    assert route.routes_to_card("TASK-1", None, {}, HANDOFF_TEXT)
-    assert not route.routes_to_card("TASK-1", None, {}, "a note")
+def test_only_the_marker_makes_a_handoff():
+    assert route.is_handoff(Delivery("TASK-1", None, "bot", {"card_event": "handoff"}))
+    assert route.routes_to_card("TASK-1", None, {"card_event": "handoff"})
+    # The assignment wording alone no longer counts.
+    assert not route.is_handoff(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT}))
+    assert not route.routes_to_card("TASK-1", None, {"_text": HANDOFF_TEXT})
 
 
 def test_card_events_stay_in_main_when_main_last_worked_the_card(card):
@@ -124,7 +124,7 @@ def test_card_events_stay_in_main_when_main_last_worked_the_card(card):
     assert _choose(Delivery("TASK-1", None, "bot", {"session": "task"})) == FRESH
     card["row"] = _row()
     # A handoff still starts the card's own session.
-    assert _choose(Delivery("TASK-1", None, "bot", {"_text": HANDOFF_TEXT})) == FRESH
+    assert _choose(Delivery("TASK-1", None, "bot", {"card_event": "handoff"})) == FRESH
     # An old main (after /new) is not resumed; the event runs in the current session.
     card["last"] = {"session_id": "old", "status": "archived", "origin": None}
     assert _choose(Delivery("TASK-1", "OPS_RECEIPT", "bot", {})) is None

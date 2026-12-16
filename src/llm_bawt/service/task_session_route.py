@@ -30,7 +30,6 @@ background (TASK-2144), so the main session pointer never moves.
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -71,18 +70,9 @@ def is_card_event(delivery: Delivery) -> bool:
     )
 
 
-_HANDOFF_RE = re.compile(r"^TASK-\d+ \".*\" is assigned to you by .+, and it's yours now\.", re.S)
-
-
 def is_handoff(delivery: Delivery) -> bool:
-    """A card assignment: the marker, or BawtHub's assignment text itself.
-
-    The text match keeps handoffs recognised on a BawtHub without the marker.
-    """
-    meta = delivery.metadata or {}
-    if meta.get("card_event") == "handoff":
-        return True
-    return bool(_HANDOFF_RE.match(str(meta.get("_text") or "").strip()))
+    """A card assignment, marked ``card_event=handoff`` by BawtHub."""
+    return (delivery.metadata or {}).get("card_event") == "handoff"
 
 
 def _last_worked(conn, *, bot_id: str, user_id: str,
@@ -192,7 +182,7 @@ def model_key(config, ref) -> str | None:
 
 
 def routes_to_card(task_ref: str | None, message_kind: str | None,
-                   metadata: Mapping[str, Any] | None, text: str | None = None) -> bool:
+                   metadata: Mapping[str, Any] | None) -> bool:
     """Whether a delivery with these fields runs in a card session.
 
     Such a delivery never takes the main session's automatic health reset and
@@ -206,8 +196,6 @@ def routes_to_card(task_ref: str | None, message_kind: str | None,
     mode = requested_mode(meta)
     if mode in ("task", "fresh"):
         return True
-    if text:
-        meta = {**meta, "_text": text}
     return mode == "auto" and is_card_event(Delivery(task_ref, message_kind, "", meta))
 
 
@@ -333,7 +321,6 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
                 meta = json.loads(meta)
             if meta.get("ordinary_chat") is not None:
                 return None
-            meta = {**meta, "_text": row["body"] or ""}
             delivery = Delivery(task_ref=row["task_id"], message_kind=row["message_kind"],
                                 author_type=row["author_entity_type"], metadata=meta)
             mode = requested_mode(meta)

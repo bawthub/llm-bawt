@@ -102,8 +102,7 @@ def plain(row: dict[str, Any], *, user_id: str, config) -> bool:
     # TASK-3261: card work runs alone, in the card's own session.
     from .service.task_session_route import routes_to_card
 
-    if routes_to_card(row.get("task_id"), row.get("message_kind"), meta,
-                      last_text(payload)):
+    if routes_to_card(row.get("task_id"), row.get("message_kind"), meta):
         return False
     if any(meta.get(key) for key in _SOLO_METADATA):
         return False
