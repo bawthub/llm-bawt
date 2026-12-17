@@ -208,6 +208,17 @@
     {
       "agent": [
         {
+          "text": "{\"route_id\":\"route-1\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\"},\"selected_bot_id\":\"sample-reviewer\",\"model_endpoint_id\":7,\"model_ref\":\"sample-model\",\"session_policy\":\"continue\",\"scope\":\"personal\",\"delivery_id\":\"delivery-1\",\"state\":\"queued\",\"reason\":\"Available reviewer\",\"ranking\":[],\"duplicate\":false,\"delivery_status\":\"QUEUED\",\"turn_id\":\"turn-2\",\"dispatched\":true}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"route_id\":\"route-1\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\"},\"selected_bot_id\":\"sample-reviewer\",\"model_endpoint_id\":7,\"model_ref\":\"sample-model\",\"session_policy\":\"continue\",\"scope\":\"personal\",\"delivery_id\":\"delivery-1\",\"state\":\"queued\",\"reason\":\"Available reviewer\",\"ranking\":[],\"duplicate\":false,\"delivery_status\":\"QUEUED\",\"turn_id\":\"turn-2\",\"dispatched\":true}",
+      "tool": "bots_route_message"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"bot_id\":\"sample-reviewer\",\"user_id\":\"operator\",\"session_id\":\"session-1\",\"backend\":\"claude-code\",\"capabilities\":{\"backend\":\"claude-code\",\"inspect\":true,\"compact\":true,\"reset_retain_history\":true,\"reset_without_history\":true},\"state\":\"warning\",\"resident_prompt_tokens\":80000,\"resident_source\":\"provider_context\",\"usage_status\":null,\"effective_ceiling_tokens\":100000,\"ceiling_source\":\"provider\",\"configured_ceiling_tokens\":100000,\"provider_ceiling_tokens\":100000,\"ceiling_disagreement\":false,\"remaining_tokens\":20000,\"usage_ratio\":0.8,\"warning_ratio\":0.75,\"critical_ratio\":0.9,\"usage_turn_id\":\"turn-1\",\"usage_observed_at\":\"2026-01-01T10:01:00+00:00\",\"last_lifecycle_action\":null,\"prompt_stale\":null}",
           "type": "text"
         }

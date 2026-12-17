@@ -478,6 +478,30 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+# TASK-2874 retired the MCP entry point. Historical cards still display the
+# routing API's receipt; only the adapter is registered in the test server.
+def _seed_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llm_bawt.service.message_routing import MessageRouter
+
+    monkeypatch.setattr(MessageRouter, "_ensure_schema", lambda self: None)
+
+
+async def _legacy_route() -> dict:
+    from llm_bawt.service.message_routing import MessageRouter
+
+    record = _delivery()
+    store = SimpleNamespace(engine=object(), get=lambda delivery_id: record)
+    router = MessageRouter(SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(store=store)))
+    receipt = router._receipt({
+        "id": "route-1", "actor_entity_type": "bot", "actor_entity_id": record.sender_bot_id,
+        "selected_bot_id": record.target_bot_id, "model_endpoint_id": 7, "model_ref": "sample-model",
+        "session_policy": "continue", "scope": "personal", "delivery_id": record.id,
+        "state": "queued", "reason": "Available reviewer", "ranking_json": [],
+    })
+    # Final MCP conversion before removal in 3173415b.
+    return {**receipt, "dispatched": bool(receipt.get("delivery_id"))}
+
+
 def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import MagicMock
     from llm_bawt import agent_context
@@ -730,6 +754,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("steps_add", step_tools.add_steps, {"task_id": "TASK-11", "steps": [{"title": "Check the change"}]},
      _seed_task_writes),
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
+    ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
     ("agent_context_compact", inter_bot_tools.agent_context_compact,
      {"bot_id": "sample-reviewer", "sender_bot_id": "sample-coder", "idempotency_key": "compact-1"}, _seed_compact),
