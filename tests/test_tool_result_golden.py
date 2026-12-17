@@ -478,6 +478,26 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_compact(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Routes(_DeliveryRoutes):
+        async def get(self, url, **kwargs):
+            assert url.endswith("/v1/agent-context/health")
+            return self._response({"capabilities": {"compact": True}})
+
+        async def post(self, url, json=None, **kwargs):
+            assert url.endswith("/v1/inter-bot-deliveries")
+            assert json["message"] == "/compact"
+            assert json["prefer_steer"] is False
+            mode = "when_idle"
+            row = _delivery(message="/compact", task_id=None, delivery_mode=mode,
+                            message_kind="CONTEXT_MAINTENANCE", metadata_json={"context_action": "compact"})
+            _, receipt = submission_result(row, duplicate=False, target_exists=True, requested_delivery=mode)
+            return self._response(receipt)
+
+    _seed_deliveries(monkeypatch)
+    monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
+
+
 def _seed_ack(monkeypatch: pytest.MonkeyPatch) -> None:
     turn = SimpleNamespace(bot_id="sample", turn_id="turn-1")
     monkeypatch.setattr(_ops_tools, "current_task_turn_context", lambda: turn)
@@ -685,6 +705,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("steps_add", step_tools.add_steps, {"task_id": "TASK-11", "steps": [{"title": "Check the change"}]},
      _seed_task_writes),
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
+    ("agent_context_compact", inter_bot_tools.agent_context_compact,
+     {"bot_id": "sample-reviewer", "sender_bot_id": "sample-coder", "idempotency_key": "compact-1"}, _seed_compact),
     ("bots_send_message", inter_bot_tools.send_message_to_bot,
      {"target_bot_id": "sample-reviewer", "message": "TASK-11: please review the change.",
       "sender_bot_id": "sample-coder", "task_id": "TASK-11"}, _seed_deliveries),
