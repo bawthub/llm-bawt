@@ -816,8 +816,12 @@ class HistoryManager:
         if raw_stream:
             if want_history and seed is not None:
                 # TASK-3395: a /new size caps prior-session history exactly;
-                # only the in-flight (unanswered) turn may exceed it.
-                turn_msgs = self._unanswered_trailing_turn(raw_stream)
+                # only a live inline turn's in-flight message may exceed it.
+                # A seed built between turns (charge_system=False) has no
+                # in-flight row: an unanswered prior row is history too.
+                turn_msgs = (
+                    self._unanswered_trailing_turn(raw_stream) if charge_system else []
+                )
             elif want_history:
                 turn_start = 0
                 for i in range(len(raw_stream) - 1, -1, -1):
