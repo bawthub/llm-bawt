@@ -44,6 +44,7 @@ from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import recall_tools as _recall_tools
+from llm_bawt.mcp_server import attachment_tools as _attachment_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
@@ -473,6 +474,15 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_attachment(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    async def load(ref):
+        return base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
+    monkeypatch.setattr(_attachment_tools, "_load", load)
+
+
 def _seed_web(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
     from llm_bawt.search import multi
@@ -582,6 +592,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
      {"definition": {"slug": "sample.api", "name": "Sample API", "group": "Core", "kind": "http",
                      "target": "http://api.example.test/health"}}, _seed_monitors),
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
+    ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
     ("context_recall", _recall_tools.context_recall,
      {"request": {"query": "why the blue relay theme", "sources": ["messages"]}}, _seed_recall),
 ]
@@ -591,7 +602,11 @@ async def _call(name: str, fn: Callable[..., Any], args: dict[str, Any]) -> dict
     store = SimpleNamespace(compile_bundle=lambda: SimpleNamespace(policies=[]), record_decision=lambda **k: None)
     server = CatalogFastMCP("tool-golden", approval_store_provider=lambda: store,
                             bot_policy_resolver=_Resolver())
-    server.add_tool(fn, name=name)
+    # Match attachment_tools: image blocks aren't JSON-serializable.
+    if name == "attachment_get":
+        server.add_tool(fn, name=name, structured_output=False)
+    else:
+        server.add_tool(fn, name=name)
     async with Client(server, mode="legacy") as client:
         result = await client.call_tool(name, args)
     assert not result.is_error, result.content
