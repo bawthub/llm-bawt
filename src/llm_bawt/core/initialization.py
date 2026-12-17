@@ -102,6 +102,9 @@ class OrchestratorInitializationMixin:
         # history. Set fresh on every turn by the dispatch paths — never
         # sticky across turns on a cached instance.
         self._session_id_override: str | None = None
+        # TASK-3394: True when the override is a session reset's fresh
+        # successor: writes go there, context reads the continuous seed.
+        self._session_override_seeds: bool = False
         # TASK-1281: this turn's working-memory section text (agent bots the
         # policy allows; None otherwise). Set fresh every turn by the dispatch
         # paths, like the session override above.

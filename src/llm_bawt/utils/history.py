@@ -1162,6 +1162,9 @@ class HistoryManager:
         """
         provided_id = str(message_id).strip() if message_id else None
         message = Message(role, content, db_id=provided_id or str(uuid.uuid4()))
+        if session_id:
+            # TASK-3394: a pinned write names its session for the assembler.
+            message.session_id = session_id
         self.messages.append(message)
 
         # Save to PostgreSQL if available, otherwise file

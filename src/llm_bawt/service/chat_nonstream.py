@@ -544,6 +544,8 @@ class ChatNonStreamMixin:
                 llm_bawt._session_id_override = (
                     _sid.strip() if isinstance(_sid, str) and _sid.strip() else None
                 )
+                # TASK-3394: a reset's successor pins writes; reads stay continuous.
+                llm_bawt._session_override_seeds = chat_reset is not None
                 # TASK-1281: the section rides stream turns only (where the pin
                 # and notice run); clear any render a stream turn left behind.
                 llm_bawt._working_memory_section = None
