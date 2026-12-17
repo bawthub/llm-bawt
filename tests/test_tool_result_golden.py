@@ -41,6 +41,7 @@ from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
 from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
+from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
@@ -437,6 +438,39 @@ def _seed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
         base_url="http://bell.example.test", transport=httpx.MockTransport(app)))
 
 
+def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BawtHub's health-check API, answering in its route shapes
+    (toDefinition rows, HealthCheckResult verdicts), behind the real tools."""
+    import httpx
+    from llm_bawt.mcp_server import monitor_tools
+
+    check = {"id": "chk-1", "slug": "sample.disk", "name": "Sample disk", "group": "Storage", "kind": "http",
+             "target": "http://disk.example.test/health", "config": {"intervalSeconds": 60}, "enabled": True,
+             "critical": False, "position": 0}
+    verdict = {"id": "chk-1", "slug": "sample.disk", "name": "Sample disk", "group": "Storage", "kind": "http",
+               "critical": False, "status": "degraded", "reason": "Disk at 93%", "latencyMs": 41,
+               "since": "2026-01-01T09:40:00.000Z"}
+
+    def app(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/system/health":
+            return httpx.Response(200, json={"status": "degraded", "checkedAt": "2026-01-01T10:00:00.000Z",
+                                             "checks": [verdict]})
+        if request.method == "GET":
+            return httpx.Response(200, json={"checks": [check]})
+        body = json.loads(request.content)
+        row = {**check, **body} if request.method == "PATCH" else {**check, "id": "chk-2", "config": {}, **body, "position": 1}
+        return httpx.Response(201 if request.method == "POST" else 200, json={"check": row})
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+
+    client = httpx.AsyncClient(base_url="http://app.example.test", transport=httpx.MockTransport(app))
+    monkeypatch.setattr(monitor_tools, "get_client", lambda: client)
+    monkeypatch.setattr(monitor_tools, "datetime", Clock)
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -478,6 +512,12 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
      {"bot_id": "sample-coder", "title": "Build finished", "message": "The sample build passed.",
       "link": "/tasks/TASK-11"}, _seed_notify),
     ("notifications_list", _notify_tools.notifications_list, {"bot_id": "sample-coder", "limit": 5}, _seed_notify),
+    ("monitors_list", _monitor_tools.monitors_list, {}, _seed_monitors),
+    ("monitors_test", _monitor_tools.monitors_test, {"monitor": "sample.disk"}, _seed_monitors),
+    ("monitors_mute", _monitor_tools.monitors_mute, {"monitor": "sample.disk", "minutes": 30}, _seed_monitors),
+    ("monitors_upsert", _monitor_tools.monitors_upsert,
+     {"definition": {"slug": "sample.api", "name": "Sample API", "group": "Core", "kind": "http",
+                     "target": "http://api.example.test/health"}}, _seed_monitors),
 ]
 
 

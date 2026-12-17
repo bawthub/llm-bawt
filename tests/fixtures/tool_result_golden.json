@@ -439,6 +439,63 @@
       },
       "chat": "{\"items\":[{\"time\":\"2026-01-01T10:05:00.000Z\",\"kind\":\"push\",\"severity\":\"info\",\"bot\":\"sample-coder\",\"title\":\"sample-coder\",\"body\":\"Build finished\\nThe sample build passed.\",\"link\":\"/tasks/TASK-11\",\"read\":false},{\"time\":\"2026-01-01T10:00:00.000Z\",\"kind\":\"alert\",\"severity\":\"error\",\"bot\":null,\"title\":\"Disk almost full\",\"body\":\"Disk at 93%.\",\"link\":null,\"status\":\"firing\",\"read\":true}]}",
       "tool": "notifications_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"monitors\":[{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60},\"enabled\":true,\"critical\":false,\"position\":0,\"status\":\"degraded\",\"reason\":\"Disk at 93%\"}]}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"monitors\":[{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60},\"enabled\":true,\"critical\":false,\"position\":0,\"status\":\"degraded\",\"reason\":\"Disk at 93%\"}]}",
+      "tool": "monitors_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"critical\":false,\"status\":\"degraded\",\"reason\":\"Disk at 93%\",\"latencyMs\":41,\"since\":\"2026-01-01T09:40:00.000Z\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "monitor": "sample.disk"
+      },
+      "chat": "{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"critical\":false,\"status\":\"degraded\",\"reason\":\"Disk at 93%\",\"latencyMs\":41,\"since\":\"2026-01-01T09:40:00.000Z\"}",
+      "tool": "monitors_test"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"check\":{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60,\"mutedUntil\":\"2026-01-01T10:30:00Z\"},\"enabled\":true,\"critical\":false,\"position\":0}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "minutes": 30,
+        "monitor": "sample.disk"
+      },
+      "chat": "{\"check\":{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60,\"mutedUntil\":\"2026-01-01T10:30:00Z\"},\"enabled\":true,\"critical\":false,\"position\":0}}",
+      "tool": "monitors_mute"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"check\":{\"id\":\"chk-2\",\"slug\":\"sample.api\",\"name\":\"Sample API\",\"group\":\"Core\",\"kind\":\"http\",\"target\":\"http://api.example.test/health\",\"config\":{},\"enabled\":true,\"critical\":false,\"position\":1}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "definition": {
+          "group": "Core",
+          "kind": "http",
+          "name": "Sample API",
+          "slug": "sample.api",
+          "target": "http://api.example.test/health"
+        }
+      },
+      "chat": "{\"check\":{\"id\":\"chk-2\",\"slug\":\"sample.api\",\"name\":\"Sample API\",\"group\":\"Core\",\"kind\":\"http\",\"target\":\"http://api.example.test/health\",\"config\":{},\"enabled\":true,\"critical\":false,\"position\":1}}",
+      "tool": "monitors_upsert"
     }
   ]
 }
