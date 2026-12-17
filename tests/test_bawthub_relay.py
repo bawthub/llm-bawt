@@ -1,0 +1,71 @@
+"""BawtHub relay (TASK-3418): bot identity from the turn, nothing else forwarded."""
+from __future__ import annotations
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from llm_bawt.service.routes import bawthub_relay
+from llm_bawt.task_turn_context import TaskTurnContext, TaskTurnContextError
+
+SEEN: list[httpx.Request] = []
+
+
+def _upstream(request: httpx.Request) -> httpx.Response:
+    SEEN.append(request)
+    return httpx.Response(200, json={"ok": True}, headers={"set-cookie": "x=1"})
+
+
+@pytest.fixture
+def client(monkeypatch):
+    SEEN.clear()
+
+    def fake_open(raw: str) -> TaskTurnContext:
+        if raw != "good":
+            raise TaskTurnContextError("invalid capability")
+        return TaskTurnContext(session_id="s", turn_id="t", trigger_message_id="m",
+                               bot_id="examplebot", user_id="exampleuser", issued_at=0)
+
+    monkeypatch.setattr(bawthub_relay, "open_task_turn_context", fake_open)
+    monkeypatch.setattr(bawthub_relay, "_client",
+                        httpx.AsyncClient(transport=httpx.MockTransport(_upstream)))
+    monkeypatch.setenv("LLM_BAWT_TASK_API_URL", "http://hub.test:3000")
+    app = FastAPI()
+    app.include_router(bawthub_relay.router)
+    return TestClient(app)
+
+
+def test_forwards_as_turn_bot_and_strips_caller_headers(client):
+    res = client.post(
+        "/v1/bawthub/api/playground/pg_x/state?user=a&user=b",
+        json={"action": "archive"},
+        headers={"X-LLM-Bawt-Task-Turn-Context": "good", "X-Agent-Bot-Id": "otherbot",
+                 "Authorization": "Bearer stolen", "Cookie": "s=1", "X-Forwarded-User": "someone"},
+    )
+    assert res.status_code == 200 and res.json() == {"ok": True}
+    assert "set-cookie" not in res.headers
+    req = SEEN[-1]
+    assert str(req.url) == "http://hub.test:3000/api/playground/pg_x/state?user=a&user=b"
+    assert req.headers["x-agent-bot-id"] == "examplebot"
+    for name in ("cookie", "x-forwarded-user", "x-llm-bawt-task-turn-context"):
+        assert name not in req.headers
+    assert req.headers.get("authorization") != "Bearer stolen"
+    assert req.content == b'{"action":"archive"}'
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-LLM-Bawt-Task-Turn-Context": "bad"}])
+def test_refuses_without_valid_turn(client, headers):
+    res = client.get("/v1/bawthub/api/tasks", headers=headers)
+    assert res.status_code == 403
+    assert not SEEN
+
+
+@pytest.mark.parametrize("path", ["a/%2e%2e/b", "a%2Fb", "a/../b"])
+def test_refuses_path_escapes(path):
+    with pytest.raises(Exception):
+        bawthub_relay.relay_path(path)
+
+
+def test_relay_path_confined_to_api():
+    assert bawthub_relay.relay_path("tasks/TASK-1") == "/api/tasks/TASK-1"

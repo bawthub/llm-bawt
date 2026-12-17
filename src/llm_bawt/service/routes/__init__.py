@@ -7,6 +7,7 @@ from .bawthub_auth_secrets import read_router as bot_secrets_read_router
 from .bawthub_auth_secrets import router as bawthub_auth_secrets_router
 from .internal_connections import router as internal_connections_router
 from .bot_grants import router as bot_grants_router
+from .bawthub_relay import router as bawthub_relay_router
 from .houses import router as houses_router
 from .bot_tags import router as bot_tags_router
 from .botchat import router as botchat_router
@@ -113,6 +114,7 @@ all_routers = [
     task_retros_router,
     bot_tags_router,
     bot_grants_router,
+    bawthub_relay_router,
     houses_router,
     skills_router,
     setup_router,
