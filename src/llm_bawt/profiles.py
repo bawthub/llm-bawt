@@ -627,7 +627,12 @@ class ProfileManager:
                 ProfileAttribute.key == key,
                 ProfileAttribute.status == STATUS_LIVE,
             )
-            return session.exec(visible_to(statement, viewer_bot_id)).first()
+            statement = visible_to(statement, viewer_bot_id)
+            if viewer_bot_id is not ALL_ROWS and viewer_bot_id:
+                # Only this viewer's private rows and shared rows remain. Shared sorts last.
+                statement = statement.order_by(ProfileAttribute.owner_bot_id.is_(None))
+            statement = statement.order_by(ProfileAttribute.updated_at.desc(), ProfileAttribute.id.desc())
+            return session.exec(statement.limit(1)).first()
     
     def get_attributes_by_category(
         self,

@@ -29,6 +29,25 @@ def pm():
     return manager
 
 
+def test_get_attribute_prefers_viewers_private_value_over_newer_shared_twin(pm):
+    from datetime import datetime, timezone
+
+    with Session(pm.engine) as session:
+        for owner, value, day in [(None, "black", 3), ("example-bot", "green", 2),
+                                  ("example-bot", "mint", 1)]:
+            session.add(ProfileAttribute(
+                entity_type=U, entity_id="alex", category="preferences", key="tea",
+                value=value, owner_bot_id=owner, status=STATUS_LIVE,
+                updated_at=datetime(2026, 1, day, tzinfo=timezone.utc),
+            ))
+        session.commit()
+
+    key = (U, "alex", "preferences", "tea")
+    assert pm.get_attribute(*key, viewer_bot_id="example-bot").value == "green"
+    assert pm.get_attribute(*key, viewer_bot_id="other-bot").value == "black"
+    assert pm.get_attribute(*key, viewer_bot_id=None).value == "black"
+
+
 def test_profile_editor_preserves_private_owner_and_shared_twin(pm):
     from llm_bawt.service.dependencies import attribute_to_response
 
