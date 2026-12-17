@@ -48,10 +48,29 @@ def _is_tool_result_system(msg) -> bool:
     return content.startswith(_TOOL_RESULT_PREFIXES)
 
 
-def _is_new_command(content) -> bool:
-    """A typed ``/new`` or ``/new <message>``: the user started a new conversation."""
-    text = (content or "").strip() if isinstance(content, str) else ""
-    return text == "/new" or text.startswith(("/new ", "/new\n"))
+def _conversation_view(msg):
+    """The model-visible form of a stored row, or None to leave it out (TASK-3394).
+
+    A bare ``/new`` and its reset receipt are bookkeeping, not conversation.
+    ``/new <message>`` reads as the message it carried. Same rule for chat
+    context and agent seeds, from the one shared /new parser.
+    """
+    from agent_bridge.maintenance import is_reset_bookkeeping, new_command_follow_up
+
+    role = getattr(msg, "role", None)
+    content = getattr(msg, "content", None)
+    if role not in ("user", "assistant") or not isinstance(content, str):
+        return msg
+    if is_reset_bookkeeping(role, content):
+        return None
+    follow_up = new_command_follow_up(content) if role == "user" else None
+    if follow_up is None:
+        return msg
+    from copy import copy
+
+    view = copy(msg)
+    view.content = follow_up
+    return view
 
 
 @dataclass
@@ -647,8 +666,15 @@ class HistoryManager:
                 # and providers reject an empty earlier message. The in-flight
                 # message (last) keeps its slot for this turn's image bytes.
                 continue
-            else:
+            elif charge_system and msg is self.messages[-1]:
+                # Inline delivery: the in-flight message reaches its turn as
+                # typed; the /new executors rewrite their own outbound copy.
                 raw_stream.append(msg)
+            else:
+                # TASK-3394: a past /new and its receipt never reach the model.
+                view = _conversation_view(msg)
+                if view is not None:
+                    raw_stream.append(view)
 
         if not plain_system_messages:
             plain_system_messages.append(Message(role="system", content=self.config.SYSTEM_MESSAGE))
@@ -714,32 +740,13 @@ class HistoryManager:
         history_tokens = int(
             self._setting("history_tokens", setting_default("history_tokens", 12000))
         )
-        # history_tokens should always be a positive bound (TASK-602 killed the
-        # 0=whole-window footgun); defensively treat <=0 as "use all headroom".
-        raw_cap = physical_headroom if history_tokens <= 0 else min(history_tokens, physical_headroom)
-        # (TASK-3189) Turn-end compaction is on for this chat bot: raw grows
-        # unchanged up to the compact threshold (the turn-end compaction keeps
-        # it there), instead of sliding at history_tokens every turn. The
-        # newest-turn floor below still applies.
-        # (TASK-3391) Growth belongs to the current conversation only: the
-        # turns since the last conversation_gap_hours quiet. A turn after the
-        # gap starts at the normal history_tokens window, so a new
-        # conversation comes up at seed size instead of the whole thread.
         compaction = getattr(self, "compaction", None)
-        expand_cap = raw_cap
-        conversation_start: float | None = None
-        if compaction is not None:
-            conversation_start = self._conversation_start(raw_stream + summary_messages)
-            current = [
-                m for m in raw_stream
-                if conversation_start is None or not m.timestamp
-                or m.timestamp >= conversation_start
-            ]
-            grown = max(raw_cap, estimate_messages_tokens(current))
-            raw_cap = min(grown, compaction.threshold, physical_headroom)
-            # Re-expanding summaries only up to the compaction target keeps a
-            # fresh compaction from being undone on the next turn.
-            expand_cap = min(compaction.target, raw_cap)
+        current_session = self._current_session_id() if compaction is not None else None
+        raw_cap, expand_cap = self._raw_caps(
+            raw_stream, history_tokens=history_tokens,
+            physical_headroom=physical_headroom, compaction=compaction,
+            current_session=current_session,
+        )
 
         # (TASK-2999) Older full messages before summaries: when unsummarized
         # history leaves room under the raw cap, swap the newest summaries for
@@ -845,16 +852,13 @@ class HistoryManager:
         if want_summaries and max_summaries > 0 and compaction is not None:
             # (TASK-3189) Summaries of the conversation still carried raw are
             # its compacted start: only the budget drops them, never the count.
-            # (TASK-3391) A chat thread spans many conversations, so only
-            # summaries ending inside the current conversation are its start.
-            current = {m.session_id for m in included_raw if getattr(m, "session_id", None)}
+            # (TASK-3394) Only the current session's own summaries are its
+            # compacted start; earlier sessions keep the normal count.
             kept = {id(s) for s in candidate_summaries}
             candidate_summaries = [
                 s for s in summary_messages
                 if id(s) in kept or (
-                    s.session_id and s.session_id in current
-                    and (conversation_start is None
-                         or (s.timestamp or 0) >= conversation_start)
+                    current_session and getattr(s, "session_id", None) == current_session
                 )
             ]
         included_summaries: list[Message] = []
@@ -898,41 +902,57 @@ class HistoryManager:
         }
         return plain_system_messages + included_summaries + included_raw
 
-    def _conversation_start(self, messages: list) -> float | None:
-        """Timestamp of the current conversation's first message (TASK-3391).
+    def _current_session_id(self) -> str | None:
+        """The durable session this turn belongs to (TASK-3394).
 
-        The conversation is the run of messages since the last quiet longer
-        than ``conversation_gap_hours`` (the fresh-conversation gap the bot is
-        told about). The in-flight message is already stored, so a gap right
-        before it starts a new conversation at that message. None when the
-        gap is off or no message carries a timestamp: the whole stream counts.
-        Summaries are stamped with the end of what they cover, so passing them
-        in keeps a compacted conversation's start inside the conversation.
-        A typed ``/new`` (bare or with a message) also starts one, gap or not.
+        An explicitly pinned in-flight row names its session; otherwise it is
+        the bot's active session, which /new and the idle gap rotate. None
+        when neither is known: no row then counts as the current session.
         """
-        reset = max(
-            (float(m.timestamp) for m in messages
-             if getattr(m, "role", None) == "user" and getattr(m, "timestamp", None)
-             and _is_new_command(getattr(m, "content", None))),
-            default=None,
-        )
+        last = self.messages[-1] if self.messages else None
+        pinned = getattr(last, "session_id", None)
+        if pinned:
+            return str(pinned)
+        getter = getattr(self._db_backend, "get_active_session", None) if self._db_backend else None
+        if not callable(getter):
+            return None
         try:
-            gap = float(self._setting(
-                "conversation_gap_hours", setting_default("conversation_gap_hours", 0.5),
-            ) or 0) * 3600
-        except (TypeError, ValueError):
-            gap = 0
-        stamps = sorted(
-            float(m.timestamp) for m in messages if getattr(m, "timestamp", None)
-        )
-        if gap <= 0 or not stamps:
-            return reset
-        start = stamps[-1]
-        for i in range(len(stamps) - 1, 0, -1):
-            if stamps[i] - stamps[i - 1] >= gap:
-                break
-            start = stamps[i - 1]
-        return start if reset is None else max(start, reset)
+            active = getter()
+        except Exception as e:  # noqa: BLE001 - unknown session keeps the seed window
+            logger.warning("Active session read failed for bot=%s: %s", self.bot_id, e)
+            return None
+        session_id = (active or {}).get("id") if isinstance(active, dict) else None
+        return str(session_id) if session_id else None
+
+    def _raw_caps(
+        self, raw_stream: list, *, history_tokens: int, physical_headroom: int,
+        compaction: Any, current_session: str | None,
+    ) -> tuple[int, int]:
+        """The ONE place the raw-history cap is decided: ``(raw_cap, expand_cap)``.
+
+        Rows before the current session are its continuity seed, bounded at
+        ``history_tokens`` like every seed (TASK-3394: the same rule agents
+        get from build_context_seed). With turn-end compaction (TASK-3189) the
+        current session's own rows grow unchanged up to the compact
+        threshold; a new session (typed /new or the idle gap) therefore
+        starts back at seed size. Without compaction the window slides at
+        ``history_tokens``.
+        """
+        # history_tokens should always be a positive bound (TASK-602 killed the
+        # 0=whole-window footgun); defensively treat <=0 as "use all headroom".
+        raw_cap = physical_headroom if history_tokens <= 0 else min(history_tokens, physical_headroom)
+        if compaction is None:
+            return raw_cap, raw_cap
+        last = self.messages[-1] if self.messages else None
+        current = [
+            m for m in raw_stream
+            if m is last or (current_session and getattr(m, "session_id", None) == current_session)
+        ]
+        grown = max(raw_cap, estimate_messages_tokens(current))
+        raw_cap = min(grown, compaction.threshold, physical_headroom)
+        # Re-expanding summaries only up to the compaction target keeps a
+        # fresh compaction from being undone on the next turn.
+        return raw_cap, min(compaction.target, raw_cap)
 
     def _expand_summaries(
         self, raw_stream: list, summary_messages: list, raw_cap: int,

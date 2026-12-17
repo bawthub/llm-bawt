@@ -371,7 +371,7 @@ class ChatNonStreamMixin:
             cancelled = False
             direct_token_usage_holder: list[dict | None] = [None]
             # [decision, stamped usage]: set inside the worker closure.
-            auto_new_holder: list = [None, None]
+            auto_new_holder: list = [chat_reset.auto_new if chat_reset else None, None]
             terminal_snapshot = None
             terminal_finalizing = False
             from .turn_terminal_finalize import NonstreamTerminalMetadata

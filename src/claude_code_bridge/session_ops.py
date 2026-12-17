@@ -18,7 +18,7 @@ from agent_bridge.continuity import (
     stats_from_messages,
 )
 from agent_bridge.events import AgentEventKind
-from agent_bridge.maintenance import is_new_command
+from agent_bridge.maintenance import is_new_command, new_command_follow_up
 from agent_bridge.publisher import COMMANDS_STREAM
 
 from ._bridge_helpers import (
@@ -109,7 +109,7 @@ class ClaudeSessionMixin:
         remaining = (
             message if reset_action == "reset_follow_up"
             else "" if reset_action == "reset_only"
-            else message.lstrip().removeprefix("/new").strip()
+            else new_command_follow_up(message) or ""
         )
         if remaining:
             return remaining

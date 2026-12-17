@@ -5,23 +5,13 @@ import json
 import time
 from sqlalchemy import bindparam, text
 from agent_bridge.continuity import continuity_digest
+from agent_bridge.maintenance import is_reset_bookkeeping
 from llm_bawt.utils.bot_partition import sanitize_table_name
-
-# Every app-authored /new receipt starts with this (agent_bridge.continuity).
-_RESET_RECEIPT_PREFIX = "Session reset."
 
 
 def _is_reset_bookkeeping(message: dict) -> bool:
-    """A bare ``/new`` or the receipt the app stored for a reset.
-
-    Receipts are committed just before their command (receipt.py), so order
-    is not a signal. ``/new <task>`` is a real request: neither it nor its
-    answer is bookkeeping.
-    """
-    role, content = message.get("role"), (message.get("content") or "").strip()
-    if role == "user":
-        return content == "/new"
-    return role == "assistant" and content.startswith(_RESET_RECEIPT_PREFIX)
+    """A bare ``/new`` or the receipt the app stored for a reset (shared rule)."""
+    return is_reset_bookkeeping(message.get("role"), message.get("content"))
 
 
 def carries_prior_context(messages: list[dict]) -> bool:
