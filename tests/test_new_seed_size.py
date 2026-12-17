@@ -129,6 +129,22 @@ def test_a_token_size_is_not_exceeded_to_keep_a_whole_prior_turn():
     assert raw[-1].db_id == "u-live"
 
 
+def test_a_warm_compaction_window_does_not_grow_a_seed_past_its_size():
+    # Review finding: a chat manager warmed by inline turns carries a
+    # compaction window; the /new seed it builds must still obey the size.
+    hm = _history({"history_tokens": 300})
+    hm.messages = _turns(1, start=1_000.0, words=600)
+    hm.compaction = CompactionWindow(threshold=70_000, target=40_000)
+    hm.seed_size, hm.seed_anchor = SeedSize(tokens=1_000), 10_000.0
+
+    payload = hm.build_context_payload(
+        include_history=True, include_summaries=True, delivery="seed", max_tokens=100_000,
+    )
+
+    assert _tokens(payload.regular_messages) <= 1_000
+    assert hm.last_assembly["raw_cap"] <= 1_000
+
+
 def test_a_time_window_seeds_exactly_the_rows_inside_it_and_ignores_max_age():
     now = 100_000.0
     old = _turns(10, start=now - 5 * 3600, tag="o")

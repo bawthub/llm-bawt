@@ -768,7 +768,12 @@ class HistoryManager:
             seed_cap = min(seed.tokens or ceiling, ceiling)
         raw_cap, expand_cap = self._raw_caps(
             raw_stream, history_tokens=seed_cap if seed_cap is not None else history_tokens,
-            physical_headroom=physical_headroom, compaction=compaction,
+            physical_headroom=physical_headroom,
+            # TASK-3395: a seed built between turns (charge_system=False) is
+            # all prior history: an explicit size is exact there, never grown
+            # by current-session compaction (the caller's manager may be warm
+            # from the predecessor's inline turns).
+            compaction=None if (seed is not None and not charge_system) else compaction,
             current_session=current_session,
         )
 
