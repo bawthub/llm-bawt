@@ -45,6 +45,7 @@ from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import attachment_tools as _attachment_tools
+from llm_bawt.mcp_server import home_audio_tools as _audio_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
@@ -474,6 +475,22 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_speech(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llm_bawt import media
+    from tests.test_home_audio import wav
+
+    settings = _audio_tools.HomeAudioSettings(media_base_url="https://media.example.test")
+
+    async def render(self, text, voice):
+        return wav()
+
+    store = SimpleNamespace(upload=lambda **kwargs: SimpleNamespace(id="ma_samplespeech"))
+    monkeypatch.setattr(media, "get_media_store", lambda: store)
+    monkeypatch.setattr(_audio_tools, "resolve_user_id", lambda user: "operator")
+    monkeypatch.setattr(_audio_tools.HomeAudioSettings, "load", lambda config: settings)
+    monkeypatch.setattr(_audio_tools.HomeAudioClient, "render", render)
+
+
 def _seed_attachment(monkeypatch: pytest.MonkeyPatch) -> None:
     import base64
 
@@ -593,6 +610,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
                      "target": "http://api.example.test/health"}}, _seed_monitors),
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
+    ("speech_generate", _audio_tools.speech_generate,
+     {"text": "Widget ready", "bot_id": "sample", "voice": "test-voice"}, _seed_speech),
     ("context_recall", _recall_tools.context_recall,
      {"request": {"query": "why the blue relay theme", "sources": ["messages"]}}, _seed_recall),
 ]

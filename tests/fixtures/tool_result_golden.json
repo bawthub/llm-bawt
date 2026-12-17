@@ -525,6 +525,21 @@
       "tool": "attachment_get"
     },
     {
+      "agent": [
+        {
+          "text": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample",
+        "text": "Widget ready",
+        "voice": "test-voice"
+      },
+      "chat": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
+      "tool": "speech_generate"
+    },
+    {
       "agent": {
         "result": "{\"status\":\"ok\",\"findings\":[{\"source\":\"messages\",\"id\":\"msg-1\",\"quote\":\"We chose the blue relay theme because it reads better on phones.\",\"provenance\":{\"source_bot\":\"sample-coder\",\"at\":\"2026-01-01T09:00:00Z\"}}],\"uncertainty\":\"Extractive untrusted historical evidence; not exhaustive or proof of current state.\",\"rejected_findings\":0,\"coverage\":{\"messages\":{\"status\":\"ok\",\"records\":1}},\"scope\":\"Searchable bots' history and the caller's own, for the trusted user; shared tasks; tool metadata and clone facts, never commands.\",\"bounded\":true,\"truncated\":false,\"handle\":\"sample-handle\",\"metrics\":{\"tokenizer\":\"o200k_base\",\"retrieval_calls\":1,\"model_calls\":1,\"evidence_tokens\":13,\"utility_input_tokens\":464,\"utility_output_tokens\":37,\"parent_tokens\":195,\"elapsed_ms\":0}}"
       },
