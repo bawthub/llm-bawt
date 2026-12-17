@@ -34,7 +34,7 @@ from typing import Any, Callable
 import pytest
 from mcp import Client
 
-import llm_bawt.mcp_server.server  # noqa: F401  registers tools; import first
+import llm_bawt.mcp_server.server as _server  # registers tools; import first
 from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
@@ -245,6 +245,44 @@ def _seed_deliveries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bot_access_deliveries, "InterBotDeliveryStore", _DeliveryStore)
 
 
+def _message_row(i: int, role: str) -> dict[str, Any]:
+    """One row as PostgreSQL ``get_message_by_id`` selects it (postgresql_messages.py)."""
+    author = ("bot", "sample-coder") if role == "assistant" else ("user", "sample-user")
+    return {"id": f"0000000{i}-0000-4000-8000-000000000000", "role": role,
+            "content": f"Sample message {i} about the widget.", "timestamp": 1767261600.0 + i * 60,
+            "session_id": "session-1", "created_at": f"2026-01-01 10:0{i}:00+00:00",
+            "author_entity_type": author[0], "author_entity_id": author[1], "summary_metadata": None}
+
+
+class _MessageBackend:
+    """The per-bot SQL backend; MemoryStorage's hydration above it is real."""
+
+    def get_message_by_id(self, message_id: str, before: int = 0, after: int = 0) -> dict:
+        return {"message": _message_row(2, "assistant"), "before": [_message_row(1, "user")][:before],
+                "after": [_message_row(3, "user")][:after]}
+
+    def preview_recent_messages(self, count: int, *, user_id: str, session_id: str | None = None) -> list[dict]:
+        # _preview_owned's projection.
+        return [{k: _message_row(i, r)[k] for k in ("id", "role", "content", "timestamp")}
+                for i, r in ((1, "user"), (2, "assistant"))][:count]
+
+
+def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llm_bawt.entity_presentation import EntityPresentationResolver
+    from llm_bawt.mcp_server import server
+    from llm_bawt.mcp_server.storage import MemoryStorage
+
+    storage = MemoryStorage.__new__(MemoryStorage)
+    monkeypatch.setattr(storage, "_get_backend", lambda bot_id, **_: _MessageBackend(), raising=False)
+    monkeypatch.setattr(storage, "_require_engine", lambda: object(), raising=False)
+    monkeypatch.setattr(EntityPresentationResolver, "_profiles", lambda self, ids: {
+        ("user", "sample-user"): {"display_name": "Sample User", "color": "#336699", "avatar": None, "avatar_render": None}})
+    monkeypatch.setattr(EntityPresentationResolver, "_bots", lambda self, ids: {
+        "sample-coder": {"name": "Sample Coder", "color": "#996633", "avatar": None, "avatar_render": None}})
+    monkeypatch.setattr(server, "_get_storage", lambda: storage)
+    monkeypatch.setattr(server, "_forget_owner", lambda bot_id: "sample-user")
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -269,6 +307,10 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
       "sender_bot_id": "sample-coder", "task_id": "TASK-11"}, _seed_deliveries),
     ("bots_deliveries_list", inter_bot_tools.list_deliveries, {"task_id": "TASK-11"}, _seed_deliveries),
     ("bots_delivery_get", inter_bot_tools.get_delivery, {"delivery_id": "delivery-1"}, _seed_deliveries),
+    ("messages_get_by_id", _server.get_message_by_id,
+     {"bot_id": "sample-coder", "message_id": "00000002", "before": 1, "after": 1}, _seed_messages),
+    ("messages_preview_recent", _server.preview_recent_messages, {"bot_id": "sample-coder", "count": 2},
+     _seed_messages),
 ]
 
 
