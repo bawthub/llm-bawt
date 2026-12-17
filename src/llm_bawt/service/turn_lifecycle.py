@@ -77,6 +77,10 @@ def _message_to_dict(msg: Any) -> dict[str, Any]:
     if hasattr(msg, "to_dict"):
         value = msg.to_dict()
         if isinstance(value, dict):
+            if getattr(msg, "log_as_summary", False) is True:
+                value = {**value, "kind": "summary"}
+                if msg.summary_start is not None:
+                    value["summary_start"] = msg.summary_start
             if not value.get("id") and value.get("db_id"):
                 value = dict(value)
                 value["id"] = value.get("db_id")

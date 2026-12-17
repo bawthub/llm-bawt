@@ -661,6 +661,7 @@ class HistoryManager:
                 summary_messages.append(Message(
                     role="summary",
                     content=enhanced_content,
+                    summary_start=getattr(msg, "summary_start", None),
                     timestamp=msg.timestamp,
                     db_id=msg.db_id,
                     session_id=getattr(msg, "session_id", None),

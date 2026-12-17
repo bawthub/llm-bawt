@@ -657,7 +657,11 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # changing rows made it differ every turn and the prompt cache
             # missed everything after the bot's own prompt.
             messages.extend(
-                Message(role="user", content=msg.content)
+                Message(
+                    role="user", content=msg.content, timestamp=msg.timestamp,
+                    log_as_summary=msg.role == "summary",
+                    summary_start=getattr(msg, "summary_start", None),
+                )
                 if is_persona_marker(msg) or msg.role == "summary" or _is_tool_result_system(msg)
                 else msg
                 for msg in payload.inline_history

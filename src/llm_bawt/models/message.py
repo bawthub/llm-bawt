@@ -28,6 +28,9 @@ class Message:
         session_id: str | None = None,
         author_entity_type: str | None = None,
         author_entity_id: str | None = None,
+        # Internal provenance only; never part of provider messages.
+        summary_start: float | None = None,
+        log_as_summary: bool = False,
     ):
         self.role = role
         self.content = content if content is not None else ""
@@ -39,6 +42,8 @@ class Message:
         self.session_id = session_id  # TASK-284 durable thread id (internal only)
         self.author_entity_type = author_entity_type
         self.author_entity_id = author_entity_id
+        self.summary_start = summary_start
+        self.log_as_summary = log_as_summary
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Message':

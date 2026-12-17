@@ -82,7 +82,7 @@ class ShortTermMessageReadsMixin:
                 rows = conn.execute(
                     text(f"""
                         SELECT id, role, content, timestamp, session_id,
-                               author_entity_type, author_entity_id
+                               author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start
                         FROM {self._backend._messages_table_name}
                         WHERE {' AND '.join(clauses)}
                         ORDER BY timestamp ASC
@@ -95,6 +95,7 @@ class ShortTermMessageReadsMixin:
                     db_id=r.id, session_id=r.session_id,
                     author_entity_type=r.author_entity_type,
                     author_entity_id=r.author_entity_id,
+                    summary_start=getattr(r, "summary_start", None),
                 )
                 for r in rows
             ]
@@ -167,7 +168,7 @@ class ShortTermMessageReadsMixin:
             raw_rows = conn.execute(
                 text(f"""
                     SELECT id, role, content, timestamp, session_id,
-                           author_entity_type, author_entity_id
+                           author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start
                     FROM {self._backend._messages_table_name}
                     WHERE {' AND '.join(raw_clauses)}
                     ORDER BY timestamp ASC
@@ -177,7 +178,7 @@ class ShortTermMessageReadsMixin:
             summary_rows = conn.execute(
                 text(f"""
                     SELECT id, role, content, timestamp, session_id,
-                           author_entity_type, author_entity_id
+                           author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start
                     FROM {self._backend._messages_table_name}
                     WHERE {' AND '.join(summary_clauses)}
                     ORDER BY timestamp ASC
@@ -194,6 +195,7 @@ class ShortTermMessageReadsMixin:
                 session_id=r.session_id,
                 author_entity_type=r.author_entity_type,
                 author_entity_id=r.author_entity_id,
+                summary_start=getattr(r, "summary_start", None),
             )
             for r in (list(raw_rows) + list(summary_rows))
         ]
@@ -261,7 +263,7 @@ class ShortTermMessageReadsMixin:
         owner_sql = f" AND {owner}" if owner else ""
         cols = (
             "id, role, content, timestamp, session_id,"
-            " author_entity_type, author_entity_id"
+            " author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start"
         )
         table = self._backend._messages_table_name
         rows: list = []
@@ -350,6 +352,7 @@ class ShortTermMessageReadsMixin:
                 session_id=row.session_id,
                 author_entity_type=row.author_entity_type,
                 author_entity_id=row.author_entity_id,
+                summary_start=getattr(row, "summary_start", None),
             )
             for row in sorted(rows, key=order)
         ]
@@ -416,7 +419,7 @@ class ShortTermMessageReadsMixin:
                     clauses.append(owner)
                 sql = f"""
                     SELECT id, role, content, timestamp, session_id,
-                           author_entity_type, author_entity_id
+                           author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start
                     FROM {self._backend._messages_table_name}
                     WHERE {' AND '.join(clauses)}
                     ORDER BY timestamp ASC, id ASC
@@ -432,6 +435,7 @@ class ShortTermMessageReadsMixin:
                         session_id=row.session_id,
                         author_entity_type=row.author_entity_type,
                         author_entity_id=row.author_entity_id,
+                        summary_start=getattr(row, "summary_start", None),
                     )
                     for row in rows
                 ]
