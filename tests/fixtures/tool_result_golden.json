@@ -1,0 +1,67 @@
+{
+  "cases": [
+    {
+      "agent": {
+        "result": [
+          {
+            "capabilities": [
+              "implement"
+            ],
+            "endpoint_id": 7,
+            "last_turn": {
+              "ended_at": "2026-01-01T09:00:00+00:00"
+            },
+            "location": "claude-code-bridge",
+            "model": "sample-model@sample-path",
+            "provider": "vendor-a",
+            "queued": 1,
+            "slug": "sample-coder",
+            "tags": [
+              "coder"
+            ],
+            "turn": {
+              "kind": "executing",
+              "started_at": "2026-01-01T10:00:00+00:00",
+              "task": "TASK-11"
+            }
+          },
+          {
+            "capabilities": [
+              "review"
+            ],
+            "endpoint_id": 7,
+            "last_turn": {
+              "ended_at": "2026-01-01T09:00:00+00:00"
+            },
+            "location": "claude-code-bridge",
+            "model": "sample-model@sample-path",
+            "provider": "vendor-a",
+            "slug": "sample-reviewer",
+            "tags": [
+              "reviewer"
+            ],
+            "turn": {
+              "kind": "idle"
+            }
+          }
+        ]
+      },
+      "args": {},
+      "chat": "{\"slug\":\"sample-coder\",\"tags\":[\"coder\"],\"capabilities\":[\"implement\"],\"model\":\"sample-model@sample-path\",\"endpoint_id\":7,\"provider\":\"vendor-a\",\"turn\":{\"kind\":\"executing\",\"task\":\"TASK-11\",\"started_at\":\"2026-01-01T10:00:00+00:00\"},\"last_turn\":{\"ended_at\":\"2026-01-01T09:00:00+00:00\"},\"queued\":1,\"location\":\"claude-code-bridge\"}\n{\"slug\":\"sample-reviewer\",\"tags\":[\"reviewer\"],\"capabilities\":[\"review\"],\"model\":\"sample-model@sample-path\",\"endpoint_id\":7,\"provider\":\"vendor-a\",\"turn\":{\"kind\":\"idle\"},\"last_turn\":{\"ended_at\":\"2026-01-01T09:00:00+00:00\"},\"location\":\"claude-code-bridge\"}",
+      "tool": "bots_list_available"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"tasks\":[{\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":\"Sample project\"}],\"total\":1,\"more\":false}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "q": "sample"
+      },
+      "chat": "{\"tasks\":[{\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":\"Sample project\"}],\"total\":1,\"more\":false}",
+      "tool": "tasks_list"
+    }
+  ]
+}

@@ -1,0 +1,148 @@
+"""Tool-result contract golden (TASK-3398).
+
+Each case runs a real MCP tool's shaping code on seeded inputs, through a
+``CatalogFastMCP`` server (the same mcp 2.x content conversion and compaction
+the live server applies), then stores the result in both forms a tool card
+reads it from:
+
+- ``chat``: the chat-completions path's stored text, built by the real
+  ``BawtHubMcpClient._result_parts`` join (blocks joined by newlines).
+- ``agent``: what the agent bridge stores, the structured content when the
+  tool has it, else the text blocks.
+
+Only the data readers below the tool are faked. The committed golden
+``tests/fixtures/tool_result_golden.json`` is copied to BawtHub's
+``frontend/src/app/chat/toolResults/backendGolden.json``, where a test feeds
+every entry to its registered card and fails on the raw fallback. A shape
+change here fails this test until the golden is regenerated:
+
+    LLM_BAWT_UPDATE_TOOL_GOLDEN=1 make test-target NODES=tests/test_tool_result_golden.py
+
+then copy the file into BawtHub in the same change set.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable
+
+import pytest
+from mcp import Client
+
+import llm_bawt.mcp_server.server  # noqa: F401  registers tools; import first
+from llm_bawt.bot_access import BotPolicyResolver
+from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
+from llm_bawt.mcp_server import inter_bot_tools, task_tools
+from llm_bawt.mcp_server.catalog import CatalogFastMCP
+
+GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
+
+
+def _profile(slug: str) -> SimpleNamespace:
+    return SimpleNamespace(slug=slug, name=slug.title(), bot_type=None, description="Sample bot.",
+                           default_model="sample-model", agent_backend="claude-code")
+
+
+TAGS = {"sample-coder": ["coder"], "sample-reviewer": ["reviewer"]}
+
+
+class _Resolver:
+    """Seeded bot policy: two public bots."""
+
+    async def resolve(self, caller=None):
+        rows = [{"slug": s, "include_in_global_search": True, "tags": t, "catalog": ["coder", "inactive", "no_global_search", "private", "reviewer"]}
+                for s, t in sorted(TAGS.items())]
+        return BotPolicyResolver._compile(rows, caller)
+
+
+def _seed_bots(monkeypatch: pytest.MonkeyPatch) -> None:
+    tags = TAGS
+
+    async def read_locations(profiles):
+        return {p.slug: {"runtime": "claude-code-bridge", "house": None, "house_live": None} for p in profiles}
+
+    def live_states(profiles):
+        busy = {"kind": "executing", "turn_id": "turn-1", "started_at": "2026-01-01T10:00:00+00:00",
+                "task": {"task_ref": "TASK-11", "title": "Sample card", "source": "association"}}
+        return {p.slug: {"turn": busy if p.slug == "sample-coder" else {"kind": "idle"},
+                         "last_turn": {"ended_at": "2026-01-01T09:00:00+00:00", "task": None},
+                         "queued_deliveries": {"count": 1 if p.slug == "sample-coder" else 0},
+                         "gated": False, "pending_approvals": 0, "session": None} for p in profiles}
+
+    route = {"endpoint_id": 7, "model": "sample-model@sample-path", "provider": "vendor-a",
+             "quota": "unknown", "quota_checked_at": None}
+    monkeypatch.setattr(inter_bot_tools, "_discovery_caller", lambda args: (None, None))
+    monkeypatch.setattr(inter_bot_tools, "_policy_resolver", _Resolver)
+    monkeypatch.setattr(inter_bot_tools, "_role_capabilities",
+                        lambda: {"coder": ("implement",), "reviewer": ("review",)})
+    monkeypatch.setattr(inter_bot_tools, "_profile_rows", lambda: [_profile(s) for s in sorted(tags)])
+    monkeypatch.setattr(inter_bot_tools, "_route_facts",
+                        lambda profiles, caller, turn: ({p.slug: dict(route) for p in profiles}, None))
+    monkeypatch.setattr(inter_bot_tools, "_live_states", live_states)
+    monkeypatch.setattr(inter_bot_tools, "_steerable", lambda profiles: {p.slug: True for p in profiles})
+    monkeypatch.setattr(inter_bot_tools, "_last_errors", lambda slugs: {})
+    monkeypatch.setattr("llm_bawt.bot_location.read_locations", read_locations)
+
+    async def no_titles(states):
+        return None
+
+    monkeypatch.setattr(inter_bot_tools, "_add_task_titles", no_titles)
+
+
+TASK_ROW = {"id": "task-cuid-11", "shortId": "TASK-11", "title": "Sample card", "status": "IN_PROGRESS",
+            "priority": "MEDIUM", "agentBotId": "sample-coder", "updatedAt": "2026-01-01T10:00:00Z",
+            "project": {"id": "project-1", "name": "Sample project"}}
+
+
+def _seed_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_get(path: str, params: dict | None = None) -> Any:
+        return {"tasks": [TASK_ROW], "total": 1}
+
+    monkeypatch.setattr(task_tools, "_api_get", fake_get)
+
+
+# (tool name, real tool function, arguments, seeder)
+CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
+    ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
+    ("tasks_list", task_tools.list_tasks, {"q": "sample"}, _seed_tasks),
+]
+
+
+async def _call(name: str, fn: Callable[..., Any], args: dict[str, Any]) -> dict[str, Any]:
+    store = SimpleNamespace(compile_bundle=lambda: SimpleNamespace(policies=[]), record_decision=lambda **k: None)
+    server = CatalogFastMCP("tool-golden", approval_store_provider=lambda: store,
+                            bot_policy_resolver=_Resolver())
+    server.add_tool(fn, name=name)
+    async with Client(server, mode="legacy") as client:
+        result = await client.call_tool(name, args)
+    assert not result.is_error, result.content
+    text, structured = BawtHubMcpClient._result_parts(result)
+    agent = (structured if structured is not BawtHubMcpClient._ABSENT
+             else [{"type": "text", "text": b.text} for b in result.content if getattr(b, "text", None)])
+    return {"tool": name, "args": args, "chat": text, "agent": agent}
+
+
+def _generate(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    out = []
+    for name, fn, args, seed in CASES:
+        with monkeypatch.context() as patch:
+            seed(patch)
+            out.append(asyncio.run(_call(name, fn, args)))
+    return out
+
+
+def test_tool_results_match_the_committed_golden(monkeypatch: pytest.MonkeyPatch) -> None:
+    generated = _generate(monkeypatch)
+    rendered = json.dumps({"cases": generated}, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    if os.environ.get("LLM_BAWT_UPDATE_TOOL_GOLDEN") == "1":
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        GOLDEN.write_text(rendered)
+    assert GOLDEN.exists(), "no golden yet: run with LLM_BAWT_UPDATE_TOOL_GOLDEN=1"
+    assert GOLDEN.read_text() == rendered, (
+        "A tool result's shape changed. Regenerate with LLM_BAWT_UPDATE_TOOL_GOLDEN=1, then copy "
+        "tests/fixtures/tool_result_golden.json to BawtHub frontend/src/app/chat/toolResults/"
+        "backendGolden.json so the card contract test checks the new shape.")
