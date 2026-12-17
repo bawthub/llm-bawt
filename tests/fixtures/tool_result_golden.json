@@ -527,6 +527,19 @@
     {
       "agent": [
         {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_lookup\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"kind\\\":\\\"auto\\\",\\\"results\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null},{\\\"kind\\\":\\\"movie\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"tmdb_id\\\":5162,\\\"imdb_id\\\":null,\\\"in_library\\\":false,\\\"library_id\\\":null,\\\"monitored\\\":null,\\\"status\\\":\\\"released\\\",\\\"runtime\\\":95,\\\"studio\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"errors\\\":{}}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "query": "Blue Relay"
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_lookup\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"kind\\\":\\\"auto\\\",\\\"results\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null},{\\\"kind\\\":\\\"movie\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"tmdb_id\\\":5162,\\\"imdb_id\\\":null,\\\"in_library\\\":false,\\\"library_id\\\":null,\\\"monitored\\\":null,\\\"status\\\":\\\"released\\\",\\\"runtime\\\":95,\\\"studio\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"errors\\\":{}}\"}",
+      "tool": "media_lookup"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"devices\":[{\"entity_id\":\"media_player.study\",\"name\":\"Study\",\"state\":\"idle\"}],\"voices_url\":\"https://tts.example.test/v1/tts/voices\"}",
           "type": "text"
         }

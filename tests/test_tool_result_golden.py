@@ -46,6 +46,7 @@ from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import attachment_tools as _attachment_tools
 from llm_bawt.mcp_server import home_audio_tools as _audio_tools
+from llm_bawt.mcp_server import media_tools as _media_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
@@ -475,6 +476,31 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+    from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
+
+    # The synthetic lookup has no live turn or provenance database.
+    async def admit(self, name, arguments, *, preflight=False):
+        assert name == "media_lookup"
+        return None
+
+    monkeypatch.setattr(ToolContentProvenance, "check", admit)
+
+    def client(row):
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value.lookup = AsyncMock(return_value=[row])
+        return factory
+
+    monkeypatch.setattr(_media_tools, "sonarr_client", client({
+        "id": 17, "title": "Blue Relay", "year": 2022, "tvdbId": 4123,
+        "monitored": True, "seasons": [{"seasonNumber": 1}], "status": "continuing",
+    }))
+    monkeypatch.setattr(_media_tools, "radarr_client", client({
+        "title": "Blue Relay", "year": 2025, "tmdbId": 5162, "runtime": 95, "status": "released",
+    }))
+
+
 def _seed_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _audio_tools.HomeAudioSettings(
         targets=("media_player.study",), tts_url="https://tts.example.test/"
@@ -626,6 +652,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
                      "target": "http://api.example.test/health"}}, _seed_monitors),
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
+    ("media_lookup", _media_tools.media_lookup, {"query": "Blue Relay"}, _seed_lookup),
     ("home_audio_devices", _audio_tools.home_audio_devices, {}, _seed_devices),
     ("speech_generate", _audio_tools.speech_generate,
      {"text": "Widget ready", "bot_id": "sample", "voice": "test-voice"}, _seed_speech),
