@@ -13,6 +13,7 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import text
 
 from agent_bridge.continuity import RESET_CONFIRMATION, format_reset_receipt
+from agent_bridge.maintenance import is_new_command
 
 from ..chat_message_text import last_user_text
 from ..system_prompt_pin import RESET_SKILLS_KEY
@@ -99,7 +100,7 @@ class NewSessionReceipt:
         from .lifecycle import NewSessionLifecycle
 
         follow_up = NewSessionExecution.typed_follow_up(record.message)
-        if record.message.strip() != "/new" and follow_up is None:
+        if not is_new_command(record.message):
             return None
         intent = NewSessionLifecycle._decode(raw)
         if (intent.bot_id != record.target_bot_id or intent.author != record.author
@@ -316,9 +317,10 @@ class NewSessionReceipt:
                     return None
             if intent.origin not in {Origin.SCHEDULER, Origin.CHAT_COMMAND} or not row["assistant_message_id"]:
                 return None
-            # Stateless chat streams the plain text before this commit; agents
-            # get the seed they actually restored, read under this same lock.
-            confirmation = RESET_CONFIRMATION if chat else reset_confirmation(session["session_metadata"])
+            # Both report the seed recorded on the successor, read under this
+            # same lock. Stateless chat streamed this exact text before the
+            # commit (TASK-3395: from the same record, written at rotation).
+            confirmation = reset_confirmation(session["session_metadata"])
             if intent.follow_up is not None:
                 return NewSessionReceipt._confirm_follow_up(
                     conn, record, row, intent, storage_bot, provider_key, new_id,
@@ -357,11 +359,11 @@ class NewSessionReceipt:
                       AND content=:content AND author_entity_type='bot'
                       AND author_entity_id=:bot
                 """), {"storage_bot": storage_bot, "assistant": row["assistant_message_id"],
-                        "session": new_id, "content": RESET_CONFIRMATION,
+                        "session": new_id, "content": confirmation,
                         "bot": intent.bot_id}).scalar_one_or_none()
                 if (not reply or conn.execute(text("""
                     SELECT response_text FROM turn_logs WHERE id=:turn
-                """), {"turn": row["turn_id"]}).scalar_one() != RESET_CONFIRMATION):
+                """), {"turn": row["turn_id"]}).scalar_one() != confirmation):
                     return None
             else:
                 # The bridge acknowledgement is real, but its prose is not

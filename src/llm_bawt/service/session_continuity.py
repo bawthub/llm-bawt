@@ -9,7 +9,14 @@ log = logging.getLogger(__name__)
 
 
 def record_session_continuity(llm_bawt, binding, messages, *, bot_id, user_id, history_scope=None,
-                              report_empty=True):
+                              report_empty=True, seed_size=None, delivered=False):
+    """Record the seed a new session starts from on its session row.
+
+    ``seed_size`` (TASK-3395) is the ``/new`` size it was built with, stored
+    in the settings; a chat bot's later turns read it back from here.
+    ``delivered`` marks a seed the app itself puts in context (a chat bot's),
+    which no bridge acknowledges: it is restored as recorded.
+    """
     # None is no assembly decision (including a warm resume), not an empty seed.
     session_id = (binding or {}).get("thread_session_id")
     if messages is None or not session_id:
@@ -23,11 +30,15 @@ def record_session_continuity(llm_bawt, binding, messages, *, bot_id, user_id, h
         if history_scope is not None:
             # Record the scope the seed was actually built with, not a re-read.
             settings["history_scope"] = history_scope
+        if seed_size:
+            settings["seed_size"] = seed_size
         # A clean reset (typed or legacy policy) chose to carry nothing.
         report_empty = report_empty and (binding or {}).get("session_policy") != "reset_without_history"
         manifest = SessionContinuity.manifest(messages, settings=settings,
                                               model=llm_bawt.resolved_model_alias,
                                               report_empty=report_empty)
+        if delivered and manifest["status"] == "prepared":
+            manifest["status"] = "restored"
         if manifest.get("empty_reason"):
             # TASK-851: continuity was on but nothing carried over; never silent.
             log.warning("Continuity seed for %s/%s carries no prior context: %s",

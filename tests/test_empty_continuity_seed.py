@@ -93,7 +93,8 @@ def test_incident_age_cap_leaves_only_the_new_exchange_and_is_reported():
     payload = history.build_context_payload(
         include_history=True, include_summaries=False, delivery="seed", max_tokens=12000)
     seed = [{"role": m.role, "content": m.content} for m in payload.seed_messages]
-    assert [m["content"] for m in seed] == ["Session reset. Ready for a new conversation.", "/new"]
+    # TASK-3394: the /new line and its reset receipt never reach the model.
+    assert seed == []
     assert seed_empty_reason(seed, CAPPED) == (
         "no messages from the last 6h (history_max_age_hours); summaries are off")
 
@@ -115,7 +116,8 @@ def test_a_retained_new_task_turn_is_prior_context_through_selection():
     payload = history.build_context_payload(
         include_history=True, include_summaries=False, delivery="seed", max_tokens=12000)
     seed = [{"role": m.role, "content": m.content} for m in payload.seed_messages]
-    assert [m["content"] for m in seed] == ["/new Keep this task", "Task completed: the report is filed."]
+    # TASK-3394: the model sees the task without its /new prefix.
+    assert [m["content"] for m in seed] == ["Keep this task", "Task completed: the report is filed."]
     assert seed_empty_reason(seed, {"history_scope": "inline"}) is None
 
 

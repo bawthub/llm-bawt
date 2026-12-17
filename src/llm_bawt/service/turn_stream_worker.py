@@ -344,11 +344,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             should_use_llm_bawt_tool_streaming = uses_tool_loop(
                 llm_bawt, is_agent_backend=is_agent_backend)
             if ctx.chat_reset is not None and ctx.chat_reset.follow_up is None:
-                from .session_lifecycle.receipt import RESET_CONFIRMATION
-
                 # Bare chat commands are app-authored; the normal stream worker
                 # still persists their canonical user/assistant/turn rows.
-                stream_iter = iter((RESET_CONFIRMATION,))
+                stream_iter = iter((ctx.chat_reset.confirmation,))
             elif should_use_llm_bawt_tool_streaming:
                 # Check if client supports native streaming with tools (OpenAI)
                 use_native_streaming = (

@@ -1,6 +1,7 @@
 """Exact explicit maintenance-command classification, shared by app and bridge."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 # Every app-authored /new receipt starts with this (agent_bridge.continuity).
@@ -13,25 +14,86 @@ def is_compact_command(message: str | None) -> bool:
     return bool(parts and parts[0] == "/compact")
 
 
+_SEED_SIZE = re.compile(r"(\d{1,6})([mhk])", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class SeedSize:
+    """How much raw history a ``/new`` seeds (TASK-3395): a time window or a token budget.
+
+    Exactly one of ``minutes``/``tokens`` is set. It replaces only the raw
+    history limits (``history_tokens``, ``history_max_age_hours``); scope,
+    summaries, per-message caps and the prompt budget still apply.
+    """
+
+    minutes: int | None = None
+    tokens: int | None = None
+
+    @property
+    def label(self) -> str:
+        if self.tokens is not None:
+            return f"{self.tokens // 1000}k"
+        minutes = int(self.minutes or 0)
+        return f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"
+
+    def to_dict(self) -> dict:
+        return {"minutes": self.minutes} if self.minutes is not None else {"tokens": self.tokens}
+
+    @classmethod
+    def from_dict(cls, raw) -> SeedSize | None:
+        """Decode a stored size; anything malformed is no override, never a guess."""
+        if not isinstance(raw, dict):
+            return None
+        for key in ("minutes", "tokens"):
+            value = raw.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return cls(**{key: value})
+        return None
+
+    @classmethod
+    def parse(cls, token: str) -> SeedSize | None:
+        """``90m``, ``1h`` or ``30k``; anything else is not a size."""
+        match = _SEED_SIZE.fullmatch(token or "")
+        if not match:
+            return None
+        value, unit = int(match.group(1)), match.group(2).lower()
+        if value <= 0:
+            return None
+        if unit == "k":
+            return cls(tokens=value * 1000)
+        return cls(minutes=value * 60 if unit == "h" else value)
+
+
 @dataclass(frozen=True)
 class NewCommand:
     """A parsed ``/new`` command (TASK-3394).
 
-    The one parser every caller uses, so an argument added later (TASK-3395's
-    seed size) is read in one place. ``follow_up`` is the message that runs in
-    the new session, or None for a bare ``/new``.
+    The one parser every caller uses. ``seed`` is an optional leading size
+    (``/new 1h``, ``/new 90m``, ``/new 30k``, TASK-3395) setting how much raw
+    history seeds the new session. ``follow_up`` is the message after it that
+    runs in the new session, or None for a bare ``/new`` (with or without a size).
     """
 
     follow_up: str | None
+    seed: SeedSize | None = None
 
 
 def parse_new_command(message: str | None) -> NewCommand | None:
-    """Parse ``/new`` as a complete leading token, never /newspaper or mentions."""
+    """Parse ``/new`` as a complete leading token, never /newspaper or mentions.
+
+    Only the FIRST token after ``/new`` can be a size, and only an exact
+    ``<digits>m|h|k``; everything after it is the follow-up message.
+    """
     stripped = (message or "").lstrip()
     parts = stripped.split(maxsplit=1)
     if not parts or parts[0] != "/new":
         return None
-    return NewCommand(follow_up=stripped[len("/new"):].strip() or None)
+    rest = stripped[len("/new"):].strip()
+    tokens = rest.split(maxsplit=1)
+    seed = SeedSize.parse(tokens[0]) if tokens else None
+    if seed is None:
+        return NewCommand(follow_up=rest or None)
+    return NewCommand(follow_up=(tokens[1].strip() if len(tokens) > 1 else "") or None, seed=seed)
 
 
 def is_new_command(message: str | None) -> bool:

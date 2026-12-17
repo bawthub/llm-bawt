@@ -143,6 +143,19 @@ def _seed_span(oldest, newest) -> str:
     return f", from {first}" if first == last else f", spanning {first} → {last}"
 
 
+def _seed_size_clause(seed: dict) -> str:
+    """`` Raw history sized by /new 1h.`` (TASK-3395), noting a cap; "" without a size."""
+    settings = seed.get("settings")
+    size = settings.get("seed_size") if isinstance(settings, dict) else None
+    label = size.get("label") if isinstance(size, dict) else None
+    if not isinstance(label, str) or not label:
+        return ""
+    cap = _count(size.get("cap_tokens"))
+    capped = (f", capped at ~{fmt_tokens(cap)} tokens by the context limits"
+              if size.get("clamped") is True and cap else "")
+    return f" Raw history sized by /new {label}{capped}."
+
+
 def _skills_clause(skills) -> str:
     """`` Injected skills: a, b (~Nk tokens).`` or "" when none/unknown."""
     if not isinstance(skills, dict):
@@ -211,8 +224,8 @@ def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
         return f"Session reset.{clause} Ready for a new conversation."
     size = fmt_tokens(_count(seed.get("approx_tokens")))
     span = _seed_span(seed.get("oldest_timestamp"), seed.get("newest_timestamp"))
-    return (f"Session reset. Seeded {' + '.join(buckets)} (~{size} tokens){span}.{clause} "
-            "Continuity restored.")
+    return (f"Session reset. Seeded {' + '.join(buckets)} (~{size} tokens){span}."
+            f"{_seed_size_clause(seed)}{clause} Continuity restored.")
 
 
 def reset_skills_field(skills) -> str | None:
