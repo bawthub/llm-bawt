@@ -409,6 +409,36 @@
       },
       "chat": "{\"request_id\":\"apr-3\",\"status\":\"withdrawn\",\"resolved_by\":null,\"resolved_by_bot\":null,\"reason\":\"No longer needed.\",\"awaiting_admission\":false,\"execution_state\":null}",
       "tool": "ops_approval_withdraw"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"result\":\"sent\",\"id\":\"push-1\",\"services\":{\"web_push\":\"sent\",\"mobile_app_sample\":\"sent\"}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-coder",
+        "link": "/tasks/TASK-11",
+        "message": "The sample build passed.",
+        "title": "Build finished"
+      },
+      "chat": "{\"result\":\"sent\",\"id\":\"push-1\",\"services\":{\"web_push\":\"sent\",\"mobile_app_sample\":\"sent\"}}",
+      "tool": "notify_user"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"items\":[{\"time\":\"2026-01-01T10:05:00.000Z\",\"kind\":\"push\",\"severity\":\"info\",\"bot\":\"sample-coder\",\"title\":\"sample-coder\",\"body\":\"Build finished\\nThe sample build passed.\",\"link\":\"/tasks/TASK-11\",\"read\":false},{\"time\":\"2026-01-01T10:00:00.000Z\",\"kind\":\"alert\",\"severity\":\"error\",\"bot\":null,\"title\":\"Disk almost full\",\"body\":\"Disk at 93%.\",\"link\":null,\"status\":\"firing\",\"read\":true}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-coder",
+        "limit": 5
+      },
+      "chat": "{\"items\":[{\"time\":\"2026-01-01T10:05:00.000Z\",\"kind\":\"push\",\"severity\":\"info\",\"bot\":\"sample-coder\",\"title\":\"sample-coder\",\"body\":\"Build finished\\nThe sample build passed.\",\"link\":\"/tasks/TASK-11\",\"read\":false},{\"time\":\"2026-01-01T10:00:00.000Z\",\"kind\":\"alert\",\"severity\":\"error\",\"bot\":null,\"title\":\"Disk almost full\",\"body\":\"Disk at 93%.\",\"link\":null,\"status\":\"firing\",\"read\":true}]}",
+      "tool": "notifications_list"
     }
   ]
 }

@@ -41,6 +41,7 @@ from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
 from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
+from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
@@ -381,6 +382,61 @@ def _seed_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bot_grant_tools, "current_task_turn_capability", lambda: "proof")
 
 
+def _seed_notify(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real Notifier and audit store (SQLite) sending to a web-push device and
+    one Home Assistant service; the bell read mirrors BawtHub's
+    GET /internal/notifications row projection."""
+    import tempfile
+
+    import httpx
+    from llm_bawt.integrations import notify, notify_web_push
+    from llm_bawt.integrations.ha_credentials import HACredentials
+    from llm_bawt.integrations.notify_store import NotifyStore
+    from llm_bawt.mcp_server import bot_access_identity, notify_tools
+    from tests.sqlite_support import fast_sqlite_engine
+
+    store = NotifyStore(fast_sqlite_engine(Path(tempfile.mkdtemp()) / "notify.db"))
+    config = SimpleNamespace(PUBLIC_ORIGIN="https://app.example.test")
+
+    class Settings:
+        def __init__(self, config: Any) -> None:
+            pass
+
+        def get_scope_settings(self, scope_type: str, scope_id: str) -> dict:
+            return {"notify": {"ha_services": ["mobile_app_sample"]}}
+
+    async def web_push(body: dict) -> str:
+        return "sent"
+
+    items = [{"time": "2026-01-01T10:05:00.000Z", "kind": "push", "severity": "info", "bot": "sample-coder",
+              "title": "sample-coder", "body": "Build finished\nThe sample build passed.",
+              "link": "/tasks/TASK-11", "read": False},
+             {"time": "2026-01-01T10:00:00.000Z", "kind": "alert", "severity": "error", "bot": None,
+              "title": "Disk almost full", "body": "Disk at 93%.", "link": None, "status": "firing", "read": True}]
+
+    def app(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/internal/notifications":
+            return httpx.Response(200, json={"items": items})
+        return httpx.Response(200, json={"ok": True})
+
+    from llm_bawt.integrations import notify_store
+    monkeypatch.setattr(notify_store, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="push-1")))
+    monkeypatch.setattr(notify, "RuntimeSettingsStore", Settings)
+    monkeypatch.setattr(notify, "resolve_ha_credentials",
+                        lambda config: HACredentials("http://ha.example.test:8123", "sample-token"))
+    monkeypatch.setattr(notify, "sender_name", lambda bot_id: bot_id)
+    monkeypatch.setattr(notify_web_push, "send_web_push", web_push)
+    monkeypatch.setattr(bot_access_identity, "trusted_caller",
+                        lambda name, arguments: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
+    monkeypatch.setattr(notify_tools, "BotTags", lambda: SimpleNamespace(snapshot=lambda: SimpleNamespace(
+        available=True, known_bots=frozenset({"sample-coder"}), has=lambda bot, tag: False)))
+    monkeypatch.setattr(notify_tools, "Config", lambda: config)
+    monkeypatch.setattr(notify_tools, "_store", lambda config: store)
+    monkeypatch.setattr(notify_tools, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(app)))
+    monkeypatch.setattr(notify_tools, "_bell_http", lambda: httpx.AsyncClient(
+        base_url="http://bell.example.test", transport=httpx.MockTransport(app)))
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -418,6 +474,10 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
      {"request_id": "apr-2", "decision": "approve", "reason": "Safe to restart now."}, _seed_approvals),
     ("ops_approval_withdraw", _grant_tools.ops_approval_withdraw,
      {"request_id": "apr-3", "reason": "No longer needed."}, _seed_approvals),
+    ("notify_user", _notify_tools.notify_user,
+     {"bot_id": "sample-coder", "title": "Build finished", "message": "The sample build passed.",
+      "link": "/tasks/TASK-11"}, _seed_notify),
+    ("notifications_list", _notify_tools.notifications_list, {"bot_id": "sample-coder", "limit": 5}, _seed_notify),
 ]
 
 
