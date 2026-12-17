@@ -203,6 +203,14 @@ class DeliveryClaim:
                         conn, active, bot_id=target, user_id=payload.get("user"),
                         session_id=payload.get("session_id"),
                     )
+                    if busy and not prefer_steer:
+                        # Record it as a wait row, so the jumper fence (TASK-1803/
+                        # 3257) treats it exactly like any other turn-end wait.
+                        conn.execute(sa_text("""
+                            UPDATE inter_bot_deliveries
+                            SET payload_json = jsonb_set(payload_json, '{prefer_steer}', 'false')
+                            WHERE id=:id AND status='QUEUED'
+                        """), {"id": head["id"]})
                 # TASK-1749: a forced chat row interrupts a run that takes `now`;
                 # any other run is never silently `next`-steered: the row waits
                 # for that turn to end, then starts past the hold.
