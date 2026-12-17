@@ -412,6 +412,48 @@ def test_throwaway_delete_needs_no_preview_and_leaves_nothing(db):
     assert count(db, "SELECT count(*) FROM response_audio WHERE bot_id='dash'") == 1
     assert count(db, "SELECT count(*) FROM chat_pending_questions WHERE bot_id='dash'") == 1
     assert count(db, "SELECT count(*) FROM messages WHERE bot_id='dash'") == 1
+    # TASK-3401: receipts and audit rows a previewed purge keeps go too.
+    from llm_bawt.bot_reference_sweep import count_references
+    with db.connect() as conn:
+        assert count_references(conn, "source") == {}
+        assert count_references(conn, "dash")["inter_bot_deliveries.sender_bot_id"] == 1
+
+
+def test_throwaway_sweep_reaches_a_new_bot_keyed_table_and_follows_foreign_keys(db):
+    """A table nobody listed, a parent/child pair and typed actor columns (TASK-3401)."""
+    _throwaway_fixture(db, age_hours=1)
+    with db.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE zz_parent (id TEXT PRIMARY KEY, bot_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE zz_child (id TEXT, parent_id TEXT REFERENCES zz_parent(id), "
+                             "caller_bot_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE zz_events (actor_type TEXT, actor_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO zz_parent VALUES ('p1','source'),('p2','dash')")
+        conn.exec_driver_sql("INSERT INTO zz_child VALUES ('c1','p1','source'),('c2','p2','dash')")
+        conn.exec_driver_sql("INSERT INTO zz_events VALUES ('bot','source'),('user','source'),('bot','dash')")
+    ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert count(db, "SELECT count(*) FROM zz_parent") == 1
+    assert count(db, "SELECT count(*) FROM zz_child") == 1
+    # A user who happens to share the slug keeps their rows.
+    assert count(db, "SELECT count(*) FROM zz_events WHERE actor_id='source'") == 1
+
+
+def test_throwaway_rolls_back_when_another_bot_row_holds_the_bot(db):
+    _throwaway_fixture(db, age_hours=1)
+    with db.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE zz_parent (id TEXT PRIMARY KEY, bot_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE zz_child (id TEXT, parent_id TEXT REFERENCES zz_parent(id), bot_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO zz_parent VALUES ('p1','source')")
+        conn.exec_driver_sql("INSERT INTO zz_child VALUES ('c1','p1','dash')")
+    with pytest.raises(ex.PurgeRefused):
+        ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert count(db, "SELECT count(*) FROM bot_profiles WHERE slug='source'") == 1
+    assert count(db, "SELECT count(*) FROM zz_parent") == 1
+
+
+def test_digest_purge_still_keeps_receipts(db):
+    _throwaway_fixture(db, age_hours=500)
+    run(db)
+    assert count(db, "SELECT count(*) FROM inter_bot_deliveries WHERE target_bot_id='source'") == 1
 
 
 def test_digest_purge_also_takes_response_audio(db):
