@@ -368,6 +368,47 @@
       },
       "chat": "{\"wakeups\":[{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:0123456789abcdef:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}]}",
       "tool": "schedule_wakeup"
+    },
+    {
+      "agent": {
+        "result": "{\"data\":[{\"request_id\":\"apr-1\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"}}]}"
+      },
+      "args": {},
+      "chat": "{\"data\":[{\"request_id\":\"apr-1\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"}}]}",
+      "tool": "ops_approvals_list"
+    },
+    {
+      "agent": {
+        "result": "{\"request_id\":\"apr-2\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"},\"status\":\"approved\",\"resolved_by_bot\":\"sample-reviewer\",\"resolved_at\":\"2026-01-01T10:05:00Z\",\"reason\":\"Safe to restart now.\"}"
+      },
+      "args": {
+        "request_id": "apr-2"
+      },
+      "chat": "{\"request_id\":\"apr-2\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"},\"status\":\"approved\",\"resolved_by_bot\":\"sample-reviewer\",\"resolved_at\":\"2026-01-01T10:05:00Z\",\"reason\":\"Safe to restart now.\"}",
+      "tool": "ops_approvals_get"
+    },
+    {
+      "agent": {
+        "result": "{\"request_id\":\"apr-2\",\"status\":\"approved\",\"resolved_by\":\"sample-reviewer\",\"resolved_by_bot\":\"sample-reviewer\",\"reason\":\"Safe to restart now.\",\"awaiting_admission\":true,\"execution_state\":\"queued\"}"
+      },
+      "args": {
+        "decision": "approve",
+        "reason": "Safe to restart now.",
+        "request_id": "apr-2"
+      },
+      "chat": "{\"request_id\":\"apr-2\",\"status\":\"approved\",\"resolved_by\":\"sample-reviewer\",\"resolved_by_bot\":\"sample-reviewer\",\"reason\":\"Safe to restart now.\",\"awaiting_admission\":true,\"execution_state\":\"queued\"}",
+      "tool": "ops_approval_resolve"
+    },
+    {
+      "agent": {
+        "result": "{\"request_id\":\"apr-3\",\"status\":\"withdrawn\",\"resolved_by\":null,\"resolved_by_bot\":null,\"reason\":\"No longer needed.\",\"awaiting_admission\":false,\"execution_state\":null}"
+      },
+      "args": {
+        "reason": "No longer needed.",
+        "request_id": "apr-3"
+      },
+      "chat": "{\"request_id\":\"apr-3\",\"status\":\"withdrawn\",\"resolved_by\":null,\"resolved_by_bot\":null,\"reason\":\"No longer needed.\",\"awaiting_admission\":false,\"execution_state\":null}",
+      "tool": "ops_approval_withdraw"
     }
   ]
 }

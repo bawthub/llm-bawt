@@ -40,6 +40,7 @@ from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
 from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
@@ -339,6 +340,47 @@ def _seed_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ServicePrincipal, "mint", lambda self, purpose, invocation: "proof")
 
 
+def _approval_row(request_id: str, **over: Any) -> SimpleNamespace:
+    snapshot = {"operation": {"slug": "sample.restart-widget", "title": "Restart widget", "risk_level": "medium"},
+                "resolved_args": {"target": "a", "token": "s3cret-value"},
+                "schema": {"type": "object", "properties": {"target": {"type": "string"},
+                                                            "token": {"type": "string", "x-sensitive": True}}}}
+    base = dict(id=request_id, bot_id="sample-coder", created_at=datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc),
+                severity="medium", operations_snapshot_json=json.dumps(snapshot), status="pending",
+                resolved_by=None, resolved_by_bot=None, resolution_message=None, execution_state=None,
+                resolved_at=None)
+    return SimpleNamespace(**{**base, **over})
+
+
+def _seed_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app route's own projections (card, detail, result) over a seeded row."""
+    from fastapi.encoders import jsonable_encoder
+    from llm_bawt.mcp_server import bot_grant_tools
+    from llm_bawt.service.routes import ops_approvals as route
+
+    pending = _approval_row("apr-1")
+    approved = _approval_row("apr-2", status="approved", resolved_by="sample-reviewer",
+                             resolved_by_bot="sample-reviewer", resolution_message="Safe to restart now.",
+                             execution_state="queued", resolved_at=datetime(2026, 1, 1, 10, 5, tzinfo=timezone.utc))
+    withdrawn = _approval_row("apr-3", status="withdrawn", resolution_message="No longer needed.")
+
+    def reply(path: str) -> Any:
+        if path == "/v1/ops-approvals":
+            return route.OpsApprovalList(data=[route._card(pending)])
+        if path.endswith("/resolve"):
+            return route._result(approved, {"awaiting_admission": True})
+        if path.endswith("/withdraw"):
+            return route._result(withdrawn)
+        return route.approver_detail(approved, route._card(approved), approver="sample-reviewer")
+
+    async def fake_request(method: str, path: str, body: dict | None, capability: str) -> SimpleNamespace:
+        payload = jsonable_encoder(reply(path))
+        return SimpleNamespace(status_code=200, json=lambda: payload, text="")
+
+    monkeypatch.setattr(bot_grant_tools, "_request", fake_request)
+    monkeypatch.setattr(bot_grant_tools, "current_task_turn_capability", lambda: "proof")
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -370,6 +412,12 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("schedule_wakeup", _schedule_tools.schedule_wakeup,
      {"message": "Check CI.", "in_minutes": 30, "task_id": "TASK-11", "idempotency_key": "ci-check"}, _seed_schedules),
     ("schedule_wakeup", _schedule_tools.schedule_wakeup, {"action": "list"}, _seed_schedules),
+    ("ops_approvals_list", _grant_tools.ops_approvals_list, {}, _seed_approvals),
+    ("ops_approvals_get", _grant_tools.ops_approvals_get, {"request_id": "apr-2"}, _seed_approvals),
+    ("ops_approval_resolve", _grant_tools.ops_approval_resolve,
+     {"request_id": "apr-2", "decision": "approve", "reason": "Safe to restart now."}, _seed_approvals),
+    ("ops_approval_withdraw", _grant_tools.ops_approval_withdraw,
+     {"request_id": "apr-3", "reason": "No longer needed."}, _seed_approvals),
 ]
 
 
