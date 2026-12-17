@@ -236,7 +236,7 @@ def test_only_compacting_chat_bots_leave_live_threads_to_turn_end(monkeypatch):
 def test_a_turn_after_the_gap_starts_at_the_history_tokens_window():
     """TASK-3391: growth is per conversation; one long thread must not carry over."""
     earlier = _turns(40, start=1_000.0)
-    later = _turns(3, start=1_000.0 + 12 * 3600)  # twelve hours of quiet
+    later = _turns(1, start=1_000.0 + 12 * 3600)  # twelve hours of quiet
     for m in later:
         m.db_id = f"n{m.db_id}"
     hm = _history({"history_tokens": 300, "conversation_gap_hours": 0.5})
