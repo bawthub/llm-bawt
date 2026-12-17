@@ -29,6 +29,30 @@ def pm():
     return manager
 
 
+def test_profile_editor_preserves_private_owner_and_shared_twin(pm):
+    from llm_bawt.service.dependencies import attribute_to_response
+
+    pm.get_or_create_profile(U, "alex")
+    with Session(pm.engine) as session:
+        private = ProfileAttribute(entity_type=U, entity_id="alex", category="preferences",
+                                   key="tea", value="green", owner_bot_id="example-bot",
+                                   status=STATUS_LIVE)
+        session.add(private)
+        session.commit()
+        session.refresh(private)
+        private_id = private.id
+
+    shared = pm.set_attribute(U, "alex", "preferences", "tea", "black")
+    assert shared.id != private_id
+    rows = {a.id: attribute_to_response(a) for a in pm.get_all_attributes(U, "alex")}
+    assert rows[shared.id].owner_bot_id is None
+    assert rows[private_id].owner_bot_id == "example-bot"
+    assert rows[private_id].value == "green"
+    assert pm.update_attribute_by_id(private_id, value="mint").owner_bot_id == "example-bot"
+    assert pm.delete_attribute_by_id(private_id)
+    assert [a.value for a in pm.get_all_attributes(U, "alex")] == ["black"]
+
+
 def _summary_profile(pm, summary="Legacy summary text.\nSecond line."):
     profile, _ = pm.get_or_create_profile(U, "alex")
     with Session(pm.engine) as session:

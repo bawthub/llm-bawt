@@ -465,8 +465,9 @@ class ProfileManager:
         self.get_or_create_profile(entity_type, entity_id)
         
         with Session(self.engine) as session:
-            # Check for existing live attribute (candidates/retired rows are separate)
+            # A shared write must not replace a bot's private fact with the same key.
             statement = select(ProfileAttribute).where(
+                ProfileAttribute.owner_bot_id.is_(None),  # type: ignore[union-attr]
                 ProfileAttribute.entity_type == entity_type,
                 ProfileAttribute.entity_id == entity_id,
                 ProfileAttribute.category == category,

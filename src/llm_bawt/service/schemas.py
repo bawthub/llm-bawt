@@ -579,6 +579,7 @@ class RawCompletionResponse(BaseModel):
 class UserProfileAttribute(BaseModel):
     """A single profile attribute."""
     id: int | None = None
+    owner_bot_id: str | None = None
     category: str
     key: str
     value: Any

@@ -247,6 +247,7 @@ def attribute_to_response(attr: Any) -> UserProfileAttribute:
     """Convert a profile attribute ORM/domain object to API schema."""
     return UserProfileAttribute(
         id=attr.id,
+        owner_bot_id=getattr(attr, "owner_bot_id", None),
         category=attr.category.value if hasattr(attr.category, "value") else str(attr.category),
         key=attr.key,
         value=attr.value,
