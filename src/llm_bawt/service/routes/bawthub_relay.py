@@ -4,9 +4,9 @@ Bots have a signed turn capability but not BawtHub's service token, so they
 could reach BawtHub's ``/api/*`` only through curated MCP tools. This relay
 forwards one request to BawtHub ``/api/{path}`` exactly the way those tools
 call it: the service bearer plus ``X-Agent-Bot-Id`` naming the bot proven by
-the turn capability. It adds no authority beyond the MCP tools' own: BawtHub
-treats the request as that bot (a verified service caller with no person), so
-person-bound and admin routes still refuse it.
+the turn capability. It adds no authority beyond the MCP tools' own: it is
+confined to the routes those tools already reach (``RELAY_SCOPE``), because
+some other BawtHub routes treat any verified service caller as privileged.
 
 * Only a valid ``X-LLM-Bawt-Task-Turn-Context`` is accepted; an API key alone
   names no bot and is refused (403).
@@ -64,7 +64,22 @@ def relay_path(path: str) -> str:
     segments = path.split("/")
     if any(seg in (".", "..", "%2e", "%2e%2e", ".%2e", "%2e.") for seg in (s.lower() for s in segments)):
         raise HTTPException(400, "dot segments are not allowed", headers=NO_STORE)
-    return "/api/" + path.lstrip("/")
+    target = "/api/" + path.lstrip("/")
+    if not relay_allowed(target):
+        raise HTTPException(403, f"the BawtHub relay serves only {', '.join(RELAY_SCOPE)}; "
+                            "use the MCP tool or an llm-bawt endpoint", headers=NO_STORE)
+    return target
+
+
+#: The BawtHub routes the MCP task/project tools already reach as a verified
+#: bot (task_api.API_PREFIX), plus the route list. Never widen to all of /api:
+#: some routes trust any verified service caller as an admin or system job
+#: (voice proxy, deleted-bot callback), which a bot must not become.
+RELAY_SCOPE = ("/api/tasks", "/api/openapi.json")
+
+
+def relay_allowed(target: str) -> bool:
+    return any(target == scope or target.startswith(scope + "/") for scope in RELAY_SCOPE)
 
 
 _client: httpx.AsyncClient | None = None

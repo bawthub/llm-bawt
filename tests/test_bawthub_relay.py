@@ -38,7 +38,7 @@ def client(monkeypatch):
 
 def test_forwards_as_turn_bot_and_strips_caller_headers(client):
     res = client.post(
-        "/v1/bawthub/api/playground/pg_x/state?user=a&user=b",
+        "/v1/bawthub/api/tasks/TASK-1/x?user=a&user=b",
         json={"action": "archive"},
         headers={"X-LLM-Bawt-Task-Turn-Context": "good", "X-Agent-Bot-Id": "otherbot",
                  "Authorization": "Bearer stolen", "Cookie": "s=1", "X-Forwarded-User": "someone"},
@@ -46,7 +46,7 @@ def test_forwards_as_turn_bot_and_strips_caller_headers(client):
     assert res.status_code == 200 and res.json() == {"ok": True}
     assert "set-cookie" not in res.headers
     req = SEEN[-1]
-    assert str(req.url) == "http://hub.test:3000/api/playground/pg_x/state?user=a&user=b"
+    assert str(req.url) == "http://hub.test:3000/api/tasks/TASK-1/x?user=a&user=b"
     assert req.headers["x-agent-bot-id"] == "examplebot"
     for name in ("cookie", "x-forwarded-user", "x-llm-bawt-task-turn-context"):
         assert name not in req.headers
@@ -67,5 +67,13 @@ def test_refuses_path_escapes(path):
         bawthub_relay.relay_path(path)
 
 
-def test_relay_path_confined_to_api():
+def test_relay_path_confined_to_task_scope():
     assert bawthub_relay.relay_path("tasks/TASK-1") == "/api/tasks/TASK-1"
+    assert bawthub_relay.relay_path("openapi.json") == "/api/openapi.json"
+
+
+@pytest.mark.parametrize("path", ["system/bots/x/deleted", "v1/voice", "tasksx", "playground"])
+def test_refuses_routes_outside_scope(client, path):
+    res = client.post(f"/v1/bawthub/api/{path}", headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
+    assert res.status_code == 403
+    assert not SEEN
