@@ -536,6 +536,32 @@ async def _legacy_route() -> dict:
     return {**receipt, "dispatched": bool(receipt.get("delivery_id"))}
 
 
+# TASK-2069 retired self_recap; its result was model text in this wrapper
+# (self_tools.py before 039c2ee4). Only the recap text was generated.
+async def _legacy_recap() -> dict:
+    return {"recap": "**1. MISSION**\nReview the sample change.", "stored": True, "summary_id": 41,
+            "window_hours": 6, "messages_analyzed": 3, "model": "sample-model", "truncated": False}
+
+
+def _seed_fwd(monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed_tail(monkeypatch)
+    _seed_deliveries(monkeypatch)
+
+
+# TASK-2874 retired self_fwd (3173415b). Its real tail and send still exist;
+# this is the removed wrapper's assembly between them.
+async def _legacy_fwd() -> dict:
+    sender, target = "sample-reviewer", "sample-coder"
+    tail, total = await self_tools._tail_bubbles(sender, 2)
+    transcript, used, truncated = self_tools._format_bubbles(tail)
+    block = (f"=== FORWARDED CONTEXT from '{sender}' (last {used} messages) ===\n"
+             f"{transcript}\n=== END FORWARDED CONTEXT ===")
+    sent = await inter_bot_tools.send_message_to_bot(
+        target_bot_id=target, message=block, sender_bot_id=sender, force=False, wait_for_reply=False)
+    return {"success": bool(sent.get("success")), "sender": sender, "target": target, "forwarded": used,
+            "total_available": total, "truncated": truncated, "wait_for_reply": False, "send_result": sent}
+
+
 def _seed_initiative(monkeypatch: pytest.MonkeyPatch) -> None:
     # Match the two GET routes in BawtHub's task-initiatives.ts.
     class Routes(_DeliveryRoutes):
@@ -922,6 +948,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("self_system_prompt", self_tools.self_system_prompt,
      {"bot_id": "sample-reviewer", "action": "edit", "new_prompt": "Review changes.\nReport findings."}, _seed_prompt),
     ("self_tail", self_tools.self_tail, {"bot_id": "sample-reviewer", "count": 2}, _seed_tail),
+    ("self_recap", _legacy_recap, {}, lambda monkeypatch: None),
+    ("self_fwd", _legacy_fwd, {}, _seed_fwd),
     ("agent_context_reset", inter_bot_tools.agent_context_reset,
      {"bot_id": "sample-reviewer", "user_id": "sample-user", "session_policy": "reset_without_history"}, _seed_reset),
     ("agent_context_compact", inter_bot_tools.agent_context_compact,
