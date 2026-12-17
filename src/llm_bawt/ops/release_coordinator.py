@@ -126,16 +126,36 @@ def deterministic_failure(jobs: list[dict]) -> dict | None:
     return None
 
 
-def _nothing_pushed(receipt: dict | None) -> bool:
-    """The receipt proves the tag job never wrote a version part (so never pushed).
+_TAG_JOB = re.compile(r"version \+ tag|atomic push", re.IGNORECASE)
 
-    The release job uploads its version part with ``if: always()``, so a
-    cancelled-but-started tag job still leaves a part behind.
+
+def _tag_job_never_ran(jobs: list[dict]) -> bool:
+    """GitHub's job listing shows the tag job never ran a single step.
+
+    A tag job cancelled while still waiting on its needs gets conclusion
+    ``cancelled`` and no steps, as in run 50078182257 attempt 1.
     """
+    tag = [job for job in jobs if _TAG_JOB.search(str(job.get("name") or ""))]
+    return len(tag) == 1 and tag[0].get("conclusion") in ("skipped", "cancelled") and all(
+        step.get("conclusion") in (None, "skipped") for step in tag[0].get("steps") or [])
+
+
+def _nothing_pushed(receipt: dict | None, jobs: list[dict] | None = None) -> bool:
+    """The receipt proves the tag job never started (so never pushed).
+
+    Only ``skipped`` proves it. A ``cancelled`` tag job may have pushed before
+    the cancel stopped its version-part upload, so an empty ``repos`` proves
+    nothing there (Codex, TASK-3390) unless the job listing shows it never
+    ran a step.
+    """
+    listing = jobs
     if not isinstance(receipt, dict):
         return False
     jobs = receipt.get("jobs") if isinstance(receipt.get("jobs"), dict) else {}
-    return jobs.get("release") in ("skipped", "cancelled") and not receipt.get("repos")
+    if receipt.get("repos"):
+        return False
+    release = jobs.get("release")
+    return release == "skipped" or (release == "cancelled" and _tag_job_never_ran(listing or []))
 
 
 def _utcnow() -> datetime:
@@ -433,8 +453,7 @@ class ReleaseCoordinator:
             return self._failed_or_partial(row, token, attempt, conclusion, "receipt status partial",
                                            receipt=receipt)
         if status == "failed_safe":
-            return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "build_failed_safe",
-                             "release workflow failed before anything was pushed", receipt_json=receipt)
+            return self._failed_safe(row, token, attempt, conclusion, receipt)
         return self._end(row, token, RELEASE_LOST, "receipt_status_unknown", f"receipt status {status!r}")
 
     def _await_rerun(self, row: ReleaseRun, token: str, run: dict) -> float:
@@ -450,11 +469,12 @@ class ReleaseCoordinator:
     def _failed_or_partial(self, row, token, attempt, conclusion, reason, *, receipt=None) -> float:
         """Re-run only what a re-run can fix (TASK-3390)."""
         values = {"receipt_json": receipt} if receipt is not None else {}
-        safe = _nothing_pushed(receipt)
         failure = None
+        jobs: list[dict] = []
         if conclusion != "success":
-            failure = deterministic_failure(
-                self.gateway.list_run_jobs(row.github_repository, row.github_run_id, attempt))
+            jobs = self.gateway.list_run_jobs(row.github_repository, row.github_run_id, attempt)
+            failure = deterministic_failure(jobs)
+        safe = _nothing_pushed(receipt, jobs)
         if failure is not None:
             text = (f"{failure['job']} / {failure['step']} failed on attempt {attempt}; "
                     "the same source fails the same way, so it is not re-run")
@@ -473,6 +493,26 @@ class ReleaseCoordinator:
             return self._end(row, token, RELEASE_LOST, "cancelled_unverified",
                              text + "; the receipt cannot prove no tag was pushed", detail=detail, **values)
         return self._to_partial(row, token, conclusion, reason, receipt=receipt)
+
+    def _failed_safe(self, row, token, attempt, conclusion, receipt) -> float:
+        """Nothing was pushed: name the failing gate, or end a cancel as cancelled."""
+        failure = None
+        if conclusion != "success":
+            failure = deterministic_failure(
+                self.gateway.list_run_jobs(row.github_repository, row.github_run_id, attempt))
+        if failure is not None:
+            return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "gate_failed",
+                             f"{failure['job']} / {failure['step']} failed on attempt {attempt}; "
+                             "nothing was pushed and it is not re-run",
+                             detail={**failure, "attempt": attempt, "conclusion": conclusion},
+                             receipt_json=receipt)
+        if conclusion == "cancelled":
+            return self._end(row, token, RELEASE_BUILD_CANCELLED, "build_cancelled",
+                             f"run {row.github_run_id} attempt {attempt} was cancelled before anything "
+                             "was pushed; a cancel is not re-run",
+                             detail={"attempt": attempt, "conclusion": conclusion}, receipt_json=receipt)
+        return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "build_failed_safe",
+                         "release workflow failed before anything was pushed", receipt_json=receipt)
 
     def _to_partial(self, row, token, conclusion, reason, *, receipt=None) -> float:
         values = {"receipt_json": receipt} if receipt is not None else {}

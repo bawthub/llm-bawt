@@ -343,9 +343,19 @@ def test_complete_build_requires_separate_approval_and_dispatches_one_child(rig)
 FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures"
 
 
-def _never_pushed(receipt, release="cancelled"):
-    # What release_receipt.py writes when the tag job never started.
-    return {**receipt, "status": "partial", "jobs": {"release": release, "build": "failure"}, "repos": {}}
+def _produced(receipt, release, build="success", part=None):
+    """Receipt as bawthub scripts/release_receipt.py writes it (classify_status mirrored)."""
+    if release in ("", "skipped"):
+        status = "failed_safe"
+    elif (release == "failure" and (part or {}).get("status") in ("refused", "push-failed")
+          and (part or {}).get("pushed") is not True):
+        status = "failed_safe"
+    elif release != "success" or build != "success":
+        status = "partial"
+    else:
+        status = "complete"
+    return {**receipt, "status": status, "jobs": {"release": release, "build": build},
+            "repos": {"bawthub": part} if part else {}}
 
 
 def test_replayed_gate_failure_ends_failed_safe_with_zero_reruns(rig):
@@ -353,11 +363,13 @@ def test_replayed_gate_failure_ends_failed_safe_with_zero_reruns(rig):
 
     coordinator, store, gateway, advance = rig
     row = _start(coordinator, store, gateway, advance)
-    # Run 50078182257 attempt 1: gates failed on a test assertion, then the
-    # run was cancelled while the build legs were still pushing digests.
+    # Run 50078182257 attempt 1: gates failed on a test assertion; the cancel
+    # then caught the tag job still waiting (cancelled, zero steps), so the
+    # real receipt said partial with release=cancelled and no version part.
     gateway.runs = [_run(conclusion="cancelled")]
     gateway.jobs[1] = json.loads((FIXTURES / "release_run_50078182257_attempt1_jobs.json").read_text())
-    gateway.receipts[1] = _never_pushed(_receipt(row, attempt=1, status="partial"))
+    gateway.receipts[1] = _produced(_receipt(row, attempt=1, status=""), release="cancelled", build="cancelled")
+    assert gateway.receipts[1]["status"] == "partial"
     advance()
     result = coordinator.pump(row.parent_job_id, SNAPSHOT)
     current = store.get(row.id)
@@ -376,14 +388,15 @@ def test_deterministic_failure_without_push_proof_is_terminal_not_rerun(rig):
     gateway.runs = [_run(conclusion="failure")]
     gateway.jobs[1] = [{"name": "Gates", "conclusion": "failure",
                         "steps": [{"name": "Backend unit tests", "conclusion": "failure"}]}]
-    gateway.receipts[1] = _receipt(row, attempt=1, status="partial")  # no jobs/repos proof
+    gateway.receipts[1] = _produced(_receipt(row, attempt=1, status=""), release="failure", build="success")
+    assert gateway.receipts[1]["status"] == "partial"
     advance()
     assert coordinator.pump(row.parent_job_id, SNAPSHOT).state == "lost"
     assert store.get(row.id).error_code == "deterministic_failure"
     assert gateway.reruns == []
 
 
-def test_cancelled_run_ends_cancelled_without_rerun(rig):
+def test_cancel_with_tag_job_skipped_ends_cancelled_without_rerun(rig):
     coordinator, store, gateway, advance = rig
     row = _start(coordinator, store, gateway, advance)
     gateway.runs = [_run(conclusion="cancelled")]
@@ -391,7 +404,8 @@ def test_cancelled_run_ends_cancelled_without_rerun(rig):
                         "steps": [{"name": "Backend unit tests", "conclusion": "cancelled"}]},
                        {"name": "Release receipt", "conclusion": "failure",
                         "steps": [{"name": "Assemble release receipt", "conclusion": "failure"}]}]
-    gateway.receipts[1] = _never_pushed(_receipt(row, attempt=1, status="partial"))
+    gateway.receipts[1] = _produced(_receipt(row, attempt=1, status=""), release="skipped", build="cancelled")
+    assert gateway.receipts[1]["status"] == "failed_safe"
     advance()
     result = coordinator.pump(row.parent_job_id, SNAPSHOT)
     current = store.get(row.id)
@@ -400,12 +414,18 @@ def test_cancelled_run_ends_cancelled_without_rerun(rig):
     assert gateway.reruns == []
 
 
-def test_cancel_after_tag_job_started_is_terminal_inspection(rig):
+@pytest.mark.parametrize("part", [None, {"status": "pushed", "pushed": True}])
+def test_cancel_after_tag_job_started_is_terminal_inspection(rig, part):
+    # A cancelled tag job may have pushed before the cancel stopped its
+    # version-part upload, so even an empty repos map proves nothing.
     coordinator, store, gateway, advance = rig
     row = _start(coordinator, store, gateway, advance)
     gateway.runs = [_run(conclusion="cancelled")]
-    receipt = _never_pushed(_receipt(row, attempt=1, status="partial"))
-    gateway.receipts[1] = {**receipt, "repos": {"bawthub": {"status": "pushed", "pushed": True}}}
+    gateway.jobs[1] = [{"name": "Release commit and tag", "conclusion": "cancelled",
+                        "steps": [{"name": "Release commit", "conclusion": "cancelled"}]}]
+    gateway.receipts[1] = _produced(_receipt(row, attempt=1, status=""), release="cancelled",
+                                    build="success", part=part)
+    assert gateway.receipts[1]["status"] == "partial"
     advance()
     assert coordinator.pump(row.parent_job_id, SNAPSHOT).state == "lost"
     assert store.get(row.id).error_code == "cancelled_unverified"
