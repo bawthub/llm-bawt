@@ -258,6 +258,19 @@
       "tool": "agent_context_health"
     },
     {
+      "agent": [
+        {
+          "text": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "prompt": "A small square."
+      },
+      "chat": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
+      "tool": "generate_image"
+    },
+    {
       "agent": {
         "result": "{\"you\":{\"bot\":\"sample-reviewer\",\"house\":null,\"eligible\":true},\"pool_configured\":true,\"houses\":[{\"house\":\"sample-a\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[],\"status\":\"free\"},{\"house\":\"sample-b\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[{\"bot\":\"sample-coder\"}],\"status\":\"occupied\"}]}"
       },

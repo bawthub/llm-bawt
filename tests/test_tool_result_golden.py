@@ -39,7 +39,7 @@ from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
-from llm_bawt.mcp_server import bot_access_deliveries, house_tools, inter_bot_tools, project_tools, self_model_tools, self_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.mcp_server import bot_access_deliveries, house_tools, inter_bot_tools, media_generation_tools, project_tools, self_model_tools, self_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
@@ -574,6 +574,24 @@ def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
 
 
+def _seed_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+    from llm_bawt.mcp_server import media_generation_tools as tools
+    from llm_bawt.media.generation_service import GeneratedImage
+
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+        "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+    )
+    generated = GeneratedImage(data=png, result=SimpleNamespace(revised_prompt="A small sample square."),
+                               provider="grok", model="sample-image")
+    store = MagicMock()
+    store.upload.return_value = SimpleNamespace(id="ma_01SAMPLE0000000000000000AA")
+    monkeypatch.setattr(tools, "resolve_user_id", lambda user: "sample-user")
+    monkeypatch.setattr(tools, "get_media_store", lambda: store)
+    monkeypatch.setattr(tools._generation_service, "generate_image", AsyncMock(return_value=generated))
+
+
 def _seed_house(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import MagicMock
     from llm_bawt import house_retirement, house_tenancy
@@ -895,6 +913,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
+    ("generate_image", media_generation_tools.generate_image, {"prompt": "A small square."}, _seed_image),
     ("self_house", house_tools.self_house, {"action": "list"}, _seed_house),
     ("self_model", self_model_tools.self_model, {"bot_id": "sample-reviewer"}, _seed_model),
     ("self_model", self_model_tools.self_model,
