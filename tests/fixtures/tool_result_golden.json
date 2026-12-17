@@ -208,6 +208,20 @@
     {
       "agent": [
         {
+          "text": "{\"state\":{\"generation\":3,\"objective\":\"Review the sample widget\"},\"events\":[]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "action": "get",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"state\":{\"generation\":3,\"objective\":\"Review the sample widget\"},\"events\":[]}",
+      "tool": "initiative_state"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"route_id\":\"route-1\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\"},\"selected_bot_id\":\"sample-reviewer\",\"model_endpoint_id\":7,\"model_ref\":\"sample-model\",\"session_policy\":\"continue\",\"scope\":\"personal\",\"delivery_id\":\"delivery-1\",\"state\":\"queued\",\"reason\":\"Available reviewer\",\"ranking\":[],\"duplicate\":false,\"delivery_status\":\"QUEUED\",\"turn_id\":\"turn-2\",\"dispatched\":true}",
           "type": "text"
         }

@@ -47,6 +47,7 @@ from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import attachment_tools as _attachment_tools
 from llm_bawt.mcp_server import home_audio_tools as _audio_tools
 from llm_bawt.mcp_server import media_tools as _media_tools
+from llm_bawt.mcp_server import initiative_tools as _initiative_tools
 from llm_bawt.mcp_server import ops_tools as _ops_tools
 from llm_bawt.mcp_server import profile_tools as _profile_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
@@ -502,6 +503,19 @@ async def _legacy_route() -> dict:
     return {**receipt, "dispatched": bool(receipt.get("delivery_id"))}
 
 
+def _seed_initiative(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Match the two GET routes in BawtHub's task-initiatives.ts.
+    class Routes(_DeliveryRoutes):
+        async def get(self, path, **kwargs):
+            if path == "/internal/tasks/TASK-11/initiative/events":
+                return self._response({"events": []})
+            assert path == "/internal/tasks/TASK-11/initiative"
+            return self._response({"state": {"generation": 3, "objective": "Review the sample widget"}})
+
+    monkeypatch.setattr(_initiative_tools, "service_auth", lambda: None)
+    monkeypatch.setattr(_initiative_tools.httpx, "AsyncClient", Routes)
+
+
 def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import MagicMock
     from llm_bawt import agent_context
@@ -754,6 +768,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("steps_add", step_tools.add_steps, {"task_id": "TASK-11", "steps": [{"title": "Check the change"}]},
      _seed_task_writes),
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
+    ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
     ("agent_context_compact", inter_bot_tools.agent_context_compact,
