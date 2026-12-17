@@ -29,6 +29,7 @@ from .maintenance import CancelledContinuationsStep, PostCheckStep, UnresolvedTo
 from .orphan_turns import OrphanTurnsStep, RunProbe
 from .purge_ops import publish_purge_resolutions, purge_ops
 from .reservations import OrphanedReservationsStep
+from .stop_swept import StopSweptSteersStep
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +63,9 @@ class PurgeOpsStep(RecoveryStep):
 
 class RecoverySweep:
     # ``orphan_turns`` first: a settled turn leaves its target idle, which a
-    # delivery reservation's release requires.
-    DEFAULT_STEPS = ("orphan_turns", "reservations", "continuations", "unresolved_tools", "post_check")
+    # delivery reservation's release requires. ``stop_swept_steers`` (TASK-3437)
+    # queues steers a Stop withdrew just before the restart.
+    DEFAULT_STEPS = ("orphan_turns", "stop_swept_steers", "reservations", "continuations", "unresolved_tools", "post_check")
 
     def __init__(self, engine, *, probe: RunProbe | None = None, started_at: datetime | None = None):
         """``started_at``: when this process started. ``orphan_turns`` only
@@ -72,7 +74,8 @@ class RecoverySweep:
         self.engine = engine
         self.started_at = started_at or datetime.now(timezone.utc)
         self._steps: dict[str, RecoveryStep] = {step.name: step for step in (
-            OrphanTurnsStep(probe, started_at=self.started_at), OrphanedReservationsStep(),
+            OrphanTurnsStep(probe, started_at=self.started_at),
+            StopSweptSteersStep(started_at=self.started_at), OrphanedReservationsStep(),
             CancelledContinuationsStep(), UnresolvedToolsStep(), PostCheckStep(),
         )}
         self._lock = asyncio.Lock()

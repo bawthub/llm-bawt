@@ -480,6 +480,70 @@ def test_stop_swept_steer_without_readmit_falls_back_to_history_or_fails(rig):
     assert _history_count(rig, saved) == 1
 
 
+class _RunStream:
+    """Fake async Redis holding one run stream; pages like XRANGE."""
+
+    def __init__(self, request_id, metas):
+        from agent_bridge.publisher import RUN_STREAM_PREFIX
+
+        self.key = f"{RUN_STREAM_PREFIX}{request_id}"
+        noise = {"kind": "assistant_delta", "text": "hi", "raw": None}
+        events = [noise] + [{"kind": "steer_lifecycle", "raw": meta} for meta in metas]
+        self.rows = [(f"{i + 1}-0".encode(), {b"payload": json.dumps(e).encode()}) for i, e in enumerate(events)]
+
+    async def xrange(self, key, min, max, count):
+        if key != self.key:
+            return []
+        start = 0
+        if min.startswith("("):
+            start = next(i for i, (rid, _) in enumerate(self.rows) if rid.decode() == min[1:]) + 1
+        return self.rows[start:start + count]
+
+
+@pytest.mark.integration
+def test_startup_queues_stop_swept_steers_a_restart_lost_once(rig, monkeypatch):
+    """TASK-3437: the app restarted after the bridge's stop_sweep event but
+    before admission committed. The startup step rereads the run stream and
+    queues the steer as the next turn once; a steer already queued live, a
+    user's own Cancel and a completed turn's stream are left alone."""
+    from datetime import datetime, timedelta, timezone
+
+    from llm_bawt.service.recovery import stop_swept
+    from llm_bawt.service.recovery.base import SweepScope
+    from llm_bawt.service.stop_swept_steer import readmit_stop_swept_steer
+
+    monkeypatch.setattr(stop_swept, "PAGE", 2)  # exercise paging
+    turns, deliveries, queue = _voice_queue(rig)
+    service = _stop_service(turns, deliveries, queue)
+    lost, live = str(uuid.uuid4()), str(uuid.uuid4())
+    cancel = {**_stop_swept(str(uuid.uuid4()), "own cancel", rig.session_id), "proof": "sweep_receipt"}
+    queued_live = readmit_stop_swept_steer(service, _stop_swept(live, "queued live", rig.session_id),
+                                           bot_id=rig.bot, user_id=rig.user)
+    redis = _RunStream("req-active", [_stop_swept(lost, "lost in restart", rig.session_id),
+                                      cancel, _stop_swept(live, "queued live", rig.session_id)])
+    step = stop_swept.StopSweptSteersStep(
+        started_at=datetime.now(timezone.utc) + timedelta(seconds=5),
+        redis=lambda: redis, service=lambda: service)
+
+    def run():
+        scope = SweepScope(engine=rig.engine, now=datetime.now(timezone.utc), dry_run=False,
+                           bots=frozenset({rig.bot}))
+        return asyncio.run(step.run(scope))
+
+    report = run()
+    assert [c["message_id"] for c in report.found] == [lost, live]
+    assert [d["message_id"] for d in report.done] == [lost]
+    record = deliveries.get(report.done[0]["delivery_id"])
+    assert record.user_message_id == lost and record.status == "QUEUED"
+    assert deliveries.payload(record.id)["messages"] == [{"role": "user", "content": "lost in restart"}]
+    assert record.id != queued_live.delivery_id
+    assert run().done == []  # a second boot finds it queued
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"),
+                     {"id": rig.turn_id})
+    assert run().found == []  # a completed turn was never stopped
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("case", ["other_session", "media", "new", "send_anyway"])
 def test_typed_sends_that_must_not_steer_wait_for_the_turn(rig, case):
