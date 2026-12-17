@@ -40,7 +40,7 @@ from .image_deploy import parse_deployment
 from .models import (JOB_CANCELLED, JOB_FAILED, JOB_LOST, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED,
                      JOB_TERMINAL_STATES)
 from .release import DEPLOYABLE_RECEIPT_STATUSES, RECEIPT_SCHEMA
-from .release_models import (RELEASE_AWAITING_DEPLOY_APPROVAL, RELEASE_BUILD_COMPLETE,
+from .release_models import (RELEASE_AWAITING_DEPLOY_APPROVAL, RELEASE_BUILD_CANCELLED, RELEASE_BUILD_COMPLETE,
                              RELEASE_BUILD_FAILED_SAFE, RELEASE_BUILD_PARTIAL, RELEASE_BUILDING,
                              RELEASE_DEPLOY_DECLINED, RELEASE_DEPLOY_FAILED_RESTORED, RELEASE_DEPLOYED,
                              RELEASE_DEPLOYING, RELEASE_DISPATCHING_BUILD, RELEASE_LOST,
@@ -92,10 +92,50 @@ _STATE_MESSAGES = {
     RELEASE_DEPLOYING: "deploy approved; production image deploy running",
     RELEASE_DEPLOYED: "deployed and verified",
     RELEASE_BUILD_FAILED_SAFE: "release failed before anything was pushed; a new release is safe",
+    RELEASE_BUILD_CANCELLED: "release run cancelled before anything was pushed; not re-run",
     RELEASE_DEPLOY_FAILED_RESTORED: "deploy failed; production remains on the previous image",
     RELEASE_DEPLOY_DECLINED: "build verified but not deployed",
     RELEASE_LOST: "outcome uncertain; inspect the run before any new release",
 }
+
+
+# TASK-3390: a same-SHA re-run only helps an infrastructure failure. A failed
+# step whose name is none of these (typecheck, tests, contract checks,
+# validation) fails the same way every time, so the release ends instead.
+_INFRA_STEP = re.compile(
+    r"set up job|complete job|check ?out|log ?in\b|docker config|cache|download|upload|"
+    r"install|registry|push|pull|builder|qemu|buildx", re.IGNORECASE)
+# The receipt job fails by design whenever the release is not complete.
+_RECEIPT_JOB = re.compile(r"\breceipt\b", re.IGNORECASE)
+
+
+def deterministic_failure(jobs: list[dict]) -> dict | None:
+    """First failed non-infrastructure step of an attempt, or None.
+
+    A failed job with no failed step (runner lost, shutdown signal) and a
+    failed checkout/registry/upload step are infrastructure: re-runnable.
+    """
+    for job in jobs:
+        name = str(job.get("name") or "")
+        if job.get("conclusion") != "failure" or _RECEIPT_JOB.search(name):
+            continue
+        for step in job.get("steps") or []:
+            step_name = str(step.get("name") or "")
+            if step.get("conclusion") == "failure" and not _INFRA_STEP.search(step_name):
+                return {"job": name, "step": step_name}
+    return None
+
+
+def _nothing_pushed(receipt: dict | None) -> bool:
+    """The receipt proves the tag job never wrote a version part (so never pushed).
+
+    The release job uploads its version part with ``if: always()``, so a
+    cancelled-but-started tag job still leaves a part behind.
+    """
+    if not isinstance(receipt, dict):
+        return False
+    jobs = receipt.get("jobs") if isinstance(receipt.get("jobs"), dict) else {}
+    return jobs.get("release") in ("skipped", "cancelled") and not receipt.get("repos")
 
 
 def _utcnow() -> datetime:
@@ -369,7 +409,7 @@ class ReleaseCoordinator:
                 return self._end(row, token, RELEASE_LOST, "receipt_missing",
                                  "successful run published no release receipt")
             # The receipt job never ran: a same-run re-run can still finish it.
-            return self._to_partial(row, token, conclusion, "no receipt for this attempt")
+            return self._failed_or_partial(row, token, attempt, conclusion, "no receipt for this attempt")
         plan = _loads(row.release_plan_json)
         problem = self._receipt_identity_problem(row, plan, receipt, attempt)
         if problem:
@@ -390,7 +430,8 @@ class ReleaseCoordinator:
                        phase_deadline_at=now + DEPLOY_PREP_WINDOW, error_code=None, error_text=None)
             return 0
         if status == "partial":
-            return self._to_partial(row, token, conclusion, "receipt status partial", receipt=receipt)
+            return self._failed_or_partial(row, token, attempt, conclusion, "receipt status partial",
+                                           receipt=receipt)
         if status == "failed_safe":
             return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "build_failed_safe",
                              "release workflow failed before anything was pushed", receipt_json=receipt)
@@ -405,6 +446,33 @@ class ReleaseCoordinator:
         # attempt counter may lag the request. Never repeat the mutation merely
         # because the old attempt is still visible; time out to inspection.
         return POLL_BUILD
+
+    def _failed_or_partial(self, row, token, attempt, conclusion, reason, *, receipt=None) -> float:
+        """Re-run only what a re-run can fix (TASK-3390)."""
+        values = {"receipt_json": receipt} if receipt is not None else {}
+        safe = _nothing_pushed(receipt)
+        failure = None
+        if conclusion != "success":
+            failure = deterministic_failure(
+                self.gateway.list_run_jobs(row.github_repository, row.github_run_id, attempt))
+        if failure is not None:
+            text = (f"{failure['job']} / {failure['step']} failed on attempt {attempt}; "
+                    "the same source fails the same way, so it is not re-run")
+            detail = {**failure, "attempt": attempt, "conclusion": conclusion}
+            if safe:
+                return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "gate_failed", text,
+                                 detail=detail, **values)
+            return self._end(row, token, RELEASE_LOST, "deterministic_failure",
+                             text + "; the receipt cannot prove no tag was pushed", detail=detail, **values)
+        if conclusion == "cancelled":
+            text = f"run {row.github_run_id} attempt {attempt} was cancelled; a cancel is not re-run"
+            detail = {"attempt": attempt, "conclusion": conclusion}
+            if safe:
+                return self._end(row, token, RELEASE_BUILD_CANCELLED, "build_cancelled", text,
+                                 detail=detail, **values)
+            return self._end(row, token, RELEASE_LOST, "cancelled_unverified",
+                             text + "; the receipt cannot prove no tag was pushed", detail=detail, **values)
+        return self._to_partial(row, token, conclusion, reason, receipt=receipt)
 
     def _to_partial(self, row, token, conclusion, reason, *, receipt=None) -> float:
         values = {"receipt_json": receipt} if receipt is not None else {}
@@ -889,7 +957,7 @@ class ReleaseCoordinator:
             return ReconcileResult(JOB_SUCCEEDED, 0, output, None, started, finished)
         if row.state in (RELEASE_BUILD_FAILED_SAFE, RELEASE_DEPLOY_FAILED_RESTORED):
             return ReconcileResult(JOB_FAILED, 1, output, row.error_text or row.state, started, finished)
-        if row.state == RELEASE_DEPLOY_DECLINED:
+        if row.state in (RELEASE_DEPLOY_DECLINED, RELEASE_BUILD_CANCELLED):
             return ReconcileResult(JOB_CANCELLED, None, output, row.error_text or row.state, started, finished)
         if row.state == RELEASE_LOST:
             return ReconcileResult(JOB_LOST, None, output, row.error_text or row.state, started, finished)

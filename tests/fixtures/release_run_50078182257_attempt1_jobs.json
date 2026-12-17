@@ -1,0 +1,355 @@
+[
+ {
+  "conclusion": "success",
+  "name": "Preflight (source identity + prerequisites)",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Validate trigger and inputs"
+   },
+   {
+    "conclusion": "success",
+    "name": "Check out authorized source"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Check out authorized source"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "success",
+  "name": "Advisory (lint)",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/setup-node@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run npm install -g corepack@0.36.0 && corepack enable pnpm && pnpm install --frozen-lockfile && pnpm db:generate"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run pnpm run lint --max-warnings 0"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/setup-node@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "success",
+  "name": "Plan release commit (no push)",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Plan (or adopt this run's earlier tag on re-run)"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "failure",
+  "name": "Gates (typecheck, tests, compose contract)",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/setup-node@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Install frontend dependencies (public registry, frozen lockfile)"
+   },
+   {
+    "conclusion": "success",
+    "name": "Generate Prisma client"
+   },
+   {
+    "conclusion": "success",
+    "name": "Frontend and Hono typecheck"
+   },
+   {
+    "conclusion": "failure",
+    "name": "Frontend and Hono node tests"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Run astral-sh/setup-uv@v7"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Backend unit tests"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Release tooling tests"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Image-only Compose contract"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Tenant image pins current"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Post Run actions/setup-node@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "cancelled",
+  "name": "Build and smoke frontend (arm64)",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Per-job Docker config"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Recreate the planned release commit (no push)"
+   },
+   {
+    "conclusion": "success",
+    "name": "Confirm checked-out bytes are the release commit"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Run docker/setup-qemu-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run docker/setup-buildx-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Builder can run linux/arm64"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run docker/login-action@v4"
+   },
+   {
+    "conclusion": "cancelled",
+    "name": "Build and push by digest (no mutable architecture tags)"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Verify native image, release identity and startup"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Run actions/upload-artifact@v6"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Build and push by digest (no mutable architecture tags)"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run docker/login-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run docker/setup-buildx-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "cancelled",
+  "name": "Build and smoke frontend (amd64)",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Per-job Docker config"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Recreate the planned release commit (no push)"
+   },
+   {
+    "conclusion": "success",
+    "name": "Confirm checked-out bytes are the release commit"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Run docker/setup-qemu-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run docker/setup-buildx-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Builder can run linux/amd64"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run docker/login-action@v4"
+   },
+   {
+    "conclusion": "cancelled",
+    "name": "Build and push by digest (no mutable architecture tags)"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Verify native image, release identity and startup"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "Run actions/upload-artifact@v6"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Build and push by digest (no mutable architecture tags)"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run docker/login-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run docker/setup-buildx-action@v4"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "cancelled",
+  "name": "Version + tag (atomic push)",
+  "steps": []
+ },
+ {
+  "conclusion": "failure",
+  "name": "Release receipt",
+  "steps": [
+   {
+    "conclusion": "success",
+    "name": "Set up job"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/download-artifact@v7"
+   },
+   {
+    "conclusion": "failure",
+    "name": "Assemble release receipt"
+   },
+   {
+    "conclusion": "success",
+    "name": "Run actions/upload-artifact@v6"
+   },
+   {
+    "conclusion": "success",
+    "name": "Post Run actions/checkout@v5"
+   },
+   {
+    "conclusion": "success",
+    "name": "Complete job"
+   }
+  ]
+ },
+ {
+  "conclusion": "cancelled",
+  "name": "Publish one multiarch frontend digest (no deploy)",
+  "steps": []
+ },
+ {
+  "conclusion": "cancelled",
+  "name": "Installer pin (tag's tenant-pin commit on main)",
+  "steps": []
+ }
+]

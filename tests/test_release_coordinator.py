@@ -37,6 +37,7 @@ class FakeGateway:
         self.reruns = []
         self.runs = []
         self.receipts = {}
+        self.jobs = {}
 
     def resolve_branch_head(self, repo, branch):
         assert repo == "bawthub/bawthub", f"release must not consult {repo}"
@@ -57,6 +58,9 @@ class FakeGateway:
 
     def download_release_receipt(self, repo, run_id, attempt):
         return self.receipts[attempt]
+
+    def list_run_jobs(self, repo, run_id, attempt):
+        return self.jobs.get(attempt, [])
 
 
 @pytest.fixture
@@ -333,3 +337,96 @@ def test_complete_build_requires_separate_approval_and_dispatches_one_child(rig)
     assert ops.dispatches[0]["approval_request_id"] == waiting.deploy_approval_request_id
     assert coordinator.pump(row.parent_job_id, SNAPSHOT).state == JOB_SUCCEEDED
     assert len(ops.dispatches) == len(gateway.dispatches) == 1
+
+
+# ── TASK-3390: re-run only infrastructure failures; a cancel is terminal ──
+FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures"
+
+
+def _never_pushed(receipt, release="cancelled"):
+    # What release_receipt.py writes when the tag job never started.
+    return {**receipt, "status": "partial", "jobs": {"release": release, "build": "failure"}, "repos": {}}
+
+
+def test_replayed_gate_failure_ends_failed_safe_with_zero_reruns(rig):
+    import json
+
+    coordinator, store, gateway, advance = rig
+    row = _start(coordinator, store, gateway, advance)
+    # Run 50078182257 attempt 1: gates failed on a test assertion, then the
+    # run was cancelled while the build legs were still pushing digests.
+    gateway.runs = [_run(conclusion="cancelled")]
+    gateway.jobs[1] = json.loads((FIXTURES / "release_run_50078182257_attempt1_jobs.json").read_text())
+    gateway.receipts[1] = _never_pushed(_receipt(row, attempt=1, status="partial"))
+    advance()
+    result = coordinator.pump(row.parent_job_id, SNAPSHOT)
+    current = store.get(row.id)
+    assert result.state == "failed"
+    assert current.state == "build_failed_safe" and current.error_code == "gate_failed"
+    assert "Gates (typecheck, tests, compose contract) / Frontend and Hono node tests" in current.error_text
+    assert gateway.reruns == [] and current.rerun_count == 0
+    advance(600)
+    coordinator.pump(row.parent_job_id, SNAPSHOT)
+    assert gateway.reruns == []
+
+
+def test_deterministic_failure_without_push_proof_is_terminal_not_rerun(rig):
+    coordinator, store, gateway, advance = rig
+    row = _start(coordinator, store, gateway, advance)
+    gateway.runs = [_run(conclusion="failure")]
+    gateway.jobs[1] = [{"name": "Gates", "conclusion": "failure",
+                        "steps": [{"name": "Backend unit tests", "conclusion": "failure"}]}]
+    gateway.receipts[1] = _receipt(row, attempt=1, status="partial")  # no jobs/repos proof
+    advance()
+    assert coordinator.pump(row.parent_job_id, SNAPSHOT).state == "lost"
+    assert store.get(row.id).error_code == "deterministic_failure"
+    assert gateway.reruns == []
+
+
+def test_cancelled_run_ends_cancelled_without_rerun(rig):
+    coordinator, store, gateway, advance = rig
+    row = _start(coordinator, store, gateway, advance)
+    gateway.runs = [_run(conclusion="cancelled")]
+    gateway.jobs[1] = [{"name": "Gates", "conclusion": "cancelled",
+                        "steps": [{"name": "Backend unit tests", "conclusion": "cancelled"}]},
+                       {"name": "Release receipt", "conclusion": "failure",
+                        "steps": [{"name": "Assemble release receipt", "conclusion": "failure"}]}]
+    gateway.receipts[1] = _never_pushed(_receipt(row, attempt=1, status="partial"))
+    advance()
+    result = coordinator.pump(row.parent_job_id, SNAPSHOT)
+    current = store.get(row.id)
+    assert result.state == "cancelled"
+    assert current.state == "build_cancelled" and current.error_code == "build_cancelled"
+    assert gateway.reruns == []
+
+
+def test_cancel_after_tag_job_started_is_terminal_inspection(rig):
+    coordinator, store, gateway, advance = rig
+    row = _start(coordinator, store, gateway, advance)
+    gateway.runs = [_run(conclusion="cancelled")]
+    receipt = _never_pushed(_receipt(row, attempt=1, status="partial"))
+    gateway.receipts[1] = {**receipt, "repos": {"bawthub": {"status": "pushed", "pushed": True}}}
+    advance()
+    assert coordinator.pump(row.parent_job_id, SNAPSHOT).state == "lost"
+    assert store.get(row.id).error_code == "cancelled_unverified"
+    assert gateway.reruns == []
+
+
+@pytest.mark.parametrize("job", [
+    {"name": "Build and smoke frontend (amd64)", "conclusion": "failure", "steps": []},  # runner lost
+    {"name": "Build and smoke frontend (amd64)", "conclusion": "failure",
+     "steps": [{"name": "Build and push by digest (no mutable architecture tags)", "conclusion": "failure"}]},
+    {"name": "Gates", "conclusion": "failure",
+     "steps": [{"name": "Install frontend dependencies (public registry, frozen lockfile)",
+                "conclusion": "failure"}]},
+])
+def test_infrastructure_failure_still_reruns_same_run(rig, job):
+    coordinator, store, gateway, advance = rig
+    row = _start(coordinator, store, gateway, advance)
+    gateway.runs = [_run(conclusion="failure")]
+    gateway.jobs[1] = [job]
+    gateway.receipts[1] = _receipt(row, attempt=1, status="partial")
+    advance()
+    coordinator.pump(row.parent_job_id, SNAPSHOT)
+    assert store.get(row.id).state == RELEASE_BUILDING
+    assert gateway.reruns == ["123456"]

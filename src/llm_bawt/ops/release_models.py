@@ -23,9 +23,13 @@ RELEASE_DEPLOY_FAILED_RESTORED = "deploy_failed_restored"
 # interlocked (deploy operation disabled). Nothing was deployed.
 RELEASE_DEPLOY_DECLINED = "deploy_declined"
 RELEASE_LOST = "lost_requires_inspection"
+# The GitHub run was cancelled (by an operator or bot) before anything was
+# pushed. Terminal: a cancel is never answered with a re-run (TASK-3390).
+RELEASE_BUILD_CANCELLED = "build_cancelled"
 
 RELEASE_TERMINAL_STATES = {
     RELEASE_BUILD_FAILED_SAFE,
+    RELEASE_BUILD_CANCELLED,
     RELEASE_DEPLOYED,
     RELEASE_DEPLOY_FAILED_RESTORED,
     RELEASE_DEPLOY_DECLINED,
@@ -212,6 +216,7 @@ __all__ = [
     "RELEASE_DISPATCHING_BUILD",
     "RELEASE_BUILDING",
     "RELEASE_BUILD_FAILED_SAFE",
+    "RELEASE_BUILD_CANCELLED",
     "RELEASE_BUILD_PARTIAL",
     "RELEASE_BUILD_COMPLETE",
     "RELEASE_AWAITING_DEPLOY_APPROVAL",

@@ -81,6 +81,9 @@ class GitHubWorkflowGateway(ABC):
         run_attempt: int,
     ) -> dict[str, Any]: ...
 
+    @abstractmethod
+    def list_run_jobs(self, repository: str, run_id: str, run_attempt: int) -> list[dict[str, Any]]: ...
+
 
 class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
     """GitHub REST implementation using one Actions read/write credential."""
@@ -330,6 +333,20 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
         # and artifact untouched, producing a mixed-provenance index.
         response = self._request("POST", f"/repos/{repository}/actions/runs/{run_id}/rerun")
         self._expect(response, {201}, "GitHub rerun all jobs")
+
+    def list_run_jobs(self, repository: str, run_id: str, run_attempt: int) -> list[dict[str, Any]]:
+        """Jobs (with steps) of one attempt; read-only, used to classify a failure."""
+        jobs: list[dict[str, Any]] = []
+        for page in range(1, 6):
+            value = self._json(f"/repos/{repository}/actions/runs/{run_id}/attempts/{run_attempt}"
+                               f"/jobs?per_page=100&page={page}")
+            rows = value.get("jobs")
+            if not isinstance(rows, list):
+                raise GitHubWorkflowError("github_contract", "GitHub jobs listing has no jobs array")
+            jobs.extend(row for row in rows if isinstance(row, dict))
+            if len(rows) < 100 or len(jobs) >= int(value.get("total_count") or 0):
+                break
+        return jobs
 
     def download_release_receipt(
         self,
