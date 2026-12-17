@@ -28,7 +28,8 @@ from llm_bawt.mcp_server import find_tools
 from llm_bawt.retrieval.context import MessageContext
 from tests.bot_policy_helpers import warm_policy_resolver
 from tests.test_messages_find_pg import world  # noqa: F401  (the shared fixture)
-from llm_bawt.mcp_server import ops_tools, working_memory_tools
+from llm_bawt.mcp_server import ops_tools, tool_call_tools, working_memory_tools
+from tests.test_tool_calls_pg import add as add_call, calls  # noqa: F401  (the shared fixture)
 from llm_bawt.ops import OpsService
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
@@ -63,7 +64,7 @@ def _stable(value: Any) -> Any:
     return value
 
 
-def test_pg_tool_results_match_the_committed_golden(world, wm, private_app_pg, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+def test_pg_tool_results_match_the_committed_golden(world, calls, wm, private_app_pg, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     session = "s_pub"
     anchor = None
     for i, (role, text) in enumerate([("user", "Can you check the widget plan?"),
@@ -80,6 +81,13 @@ def test_pg_tool_results_match_the_committed_golden(world, wm, private_app_pg, m
     monkeypatch.setattr(find_tools, "_context_runtime", lambda: MessageContext(world.engine, world.handles))
     monkeypatch.setattr(find_tools, "_caller",
                         lambda tool, args: (TrustedCaller("pub", "operator", "approved"), None))
+
+    monkeypatch.setattr(tool_call_tools, "_runtime", lambda: (resolver, calls.lookup))
+    monkeypatch.setattr(tool_call_tools, "_caller",
+                        lambda tool, args: (TrustedCaller("pub", "operator", "approved"), None))
+    add_call(calls, args={"command": "git status"}, result="On branch main\nnothing to commit")
+    failed = add_call(calls, tool="Read", args={"file_path": "/srv/sample/missing.txt"},
+                      result="File does not exist.", error=True, age=30)
 
     wm.settings.set_value("bot", wm.bots["on"], "working_memory_enabled", True)
     context = wm.context()
@@ -107,6 +115,8 @@ def test_pg_tool_results_match_the_committed_golden(world, wm, private_app_pg, m
         ("ops_list_operations", ops_tools.ops_list_operations, {}),
         ("ops_list_operations", ops_tools.ops_list_operations, {"slug": "sample.restart-widget"}),
         ("ops_job_status", ops_tools.ops_job_status, {"job_id": finished, "output_tail_bytes": 200}),
+        ("tool_calls", tool_call_tools.tool_calls, {"bot": "pub"}),
+        ("tool_calls", tool_call_tools.tool_calls, {"id": failed, "include_result": True}),
         ("messages_find", find_tools.messages_find, {"query": "widget"}),
         ("messages_context", find_tools.messages_context, {"bot": "pub", "id": anchor, "before": 1, "after": 1}),
         ("working_memory_create", working_memory_tools.working_memory_create,

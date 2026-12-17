@@ -40,6 +40,27 @@
     },
     {
       "agent": {
+        "result": "{\"status\":\"ok\",\"turns\":[{\"bot\":\"pub\",\"turn_id\":\"turn_6\",\"calls\":[{\"id\":2,\"at\":\"2026-01-01T10:00:00Z\",\"tool\":\"Read\",\"args\":{\"value\":{\"file_path\":\"/srv/sample/missing.txt\"},\"truncated\":false,\"total_chars\":40,\"source_truncated\":false},\"is_error\":true,\"duration_ms\":null,\"approval\":null,\"result_chars\":20,\"result_bytes\":20}]},{\"bot\":\"pub\",\"turn_id\":\"turn_5\",\"calls\":[{\"id\":1,\"at\":\"2026-01-01T10:00:00Z\",\"tool\":\"Bash\",\"args\":{\"value\":{\"command\":\"git status\"},\"truncated\":false,\"total_chars\":25,\"source_truncated\":false},\"is_error\":false,\"duration_ms\":null,\"approval\":null,\"result_chars\":32,\"result_bytes\":32}]}],\"next\":null,\"scrubbing\":\"best_effort\",\"partial_turns\":true}"
+      },
+      "args": {
+        "bot": "pub"
+      },
+      "chat": "{\"status\":\"ok\",\"turns\":[{\"bot\":\"pub\",\"turn_id\":\"turn_6\",\"calls\":[{\"id\":2,\"at\":\"2026-01-01T10:00:00Z\",\"tool\":\"Read\",\"args\":{\"value\":{\"file_path\":\"/srv/sample/missing.txt\"},\"truncated\":false,\"total_chars\":40,\"source_truncated\":false},\"is_error\":true,\"duration_ms\":null,\"approval\":null,\"result_chars\":20,\"result_bytes\":20}]},{\"bot\":\"pub\",\"turn_id\":\"turn_5\",\"calls\":[{\"id\":1,\"at\":\"2026-01-01T10:00:00Z\",\"tool\":\"Bash\",\"args\":{\"value\":{\"command\":\"git status\"},\"truncated\":false,\"total_chars\":25,\"source_truncated\":false},\"is_error\":false,\"duration_ms\":null,\"approval\":null,\"result_chars\":32,\"result_bytes\":32}]}],\"next\":null,\"scrubbing\":\"best_effort\",\"partial_turns\":true}",
+      "tool": "tool_calls"
+    },
+    {
+      "agent": {
+        "result": "{\"status\":\"ok\",\"bot\":\"pub\",\"turn_id\":\"turn_6\",\"call\":{\"id\":2,\"at\":\"2026-01-01T10:00:00Z\",\"tool\":\"Read\",\"args\":{\"value\":{\"file_path\":\"/srv/sample/missing.txt\"},\"truncated\":false,\"total_chars\":40,\"source_truncated\":false},\"is_error\":true,\"duration_ms\":null,\"approval\":null,\"result_chars\":20,\"result_bytes\":20},\"scrubbing\":\"best_effort\",\"result\":{\"text\":\"File does not exist.\",\"total_chars\":20,\"sha256\":\"f056e72fad232b2ed911c6258ef1c70a393090470b16fa68dc34ca5f3f134ef9\",\"content_type\":null,\"complete\":true,\"integrity\":\"verified\",\"truncated\":false,\"scrubbing\":\"best_effort\"}}"
+      },
+      "args": {
+        "id": 2,
+        "include_result": true
+      },
+      "chat": "{\"status\":\"ok\",\"bot\":\"pub\",\"turn_id\":\"turn_6\",\"call\":{\"id\":2,\"at\":\"2026-01-01T10:00:00Z\",\"tool\":\"Read\",\"args\":{\"value\":{\"file_path\":\"/srv/sample/missing.txt\"},\"truncated\":false,\"total_chars\":40,\"source_truncated\":false},\"is_error\":true,\"duration_ms\":null,\"approval\":null,\"result_chars\":20,\"result_bytes\":20},\"scrubbing\":\"best_effort\",\"result\":{\"text\":\"File does not exist.\",\"total_chars\":20,\"sha256\":\"f056e72fad232b2ed911c6258ef1c70a393090470b16fa68dc34ca5f3f134ef9\",\"content_type\":null,\"complete\":true,\"integrity\":\"verified\",\"truncated\":false,\"scrubbing\":\"best_effort\"}}",
+      "tool": "tool_calls"
+    },
+    {
+      "agent": {
         "result": "{\"status\":\"ok\",\"rung\":\"words\",\"total\":4,\"rungs\":[[\"words\",4]],\"facets\":{\"bot\":{\"pub\":4},\"age\":{\"24h\":4},\"speaker\":{\"bot\":2,\"user\":2}},\"best\":[{\"ref\":\"c0.0\",\"id\":\"msg-4\",\"bot\":\"pub\",\"session\":\"s_pub\",\"ts\":\"2027-01-15T07:43Z\",\"speaker\":\"bot\",\"hits\":4,\"also\":[\"msg-3\",\"msg-2\",\"msg-1\"],\"snippet\":\"Shipped the widget.\",\"matched\":[\"widget\"]}],\"latest\":[],\"omitted\":[0,0],\"handle\":\"opaque-token\"}"
       },
       "args": {
