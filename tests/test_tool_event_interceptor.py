@@ -474,6 +474,7 @@ def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
     ]
     _, pending, real = h.published
     assert pending["pending"] is True and pending["arguments"] == {}
+    assert pending["exec_tracked"] is True
     assert not real.get("pending") and real["arguments"] == {"p": 1}
     assert pending["call_id"] == real["call_id"]
     assert pending["text_offset"] == real["text_offset"] == js_len("Writing.")
