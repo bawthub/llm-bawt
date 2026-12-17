@@ -260,6 +260,34 @@
     {
       "agent": [
         {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"system_prompt\":\"Review changes.\",\"length\":15,\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:00:00Z\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer"
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"system_prompt\":\"Review changes.\",\"length\":15,\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:00:00Z\"}",
+      "tool": "self_system_prompt"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"edit\",\"updated\":true,\"old_length\":15,\"new_length\":32,\"changes\":{\"lines_added\":1,\"lines_removed\":0,\"added_sample\":[\"Report findings.\"],\"removed_sample\":[]},\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:01:00Z\",\"note\":\"Takes effect on the next turn; the current in-flight context is unchanged.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "action": "edit",
+        "bot_id": "sample-reviewer",
+        "new_prompt": "Review changes.\nReport findings."
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"edit\",\"updated\":true,\"old_length\":15,\"new_length\":32,\"changes\":{\"lines_added\":1,\"lines_removed\":0,\"added_sample\":[\"Report findings.\"],\"removed_sample\":[]},\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:01:00Z\",\"note\":\"Takes effect on the next turn; the current in-flight context is unchanged.\"}",
+      "tool": "self_system_prompt"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"messages\":[{\"role\":\"user\",\"content\":\"Any findings?\",\"timestamp\":1767261600},{\"role\":\"assistant\",\"content\":\"No findings.\",\"timestamp\":1767261660}],\"transcript\":\"[USER @ 2026-01-01 10:00 UTC]\\nAny findings?\\n\\n[ASSISTANT @ 2026-01-01 10:01 UTC]\\nNo findings.\",\"count_returned\":2,\"total_available\":3,\"truncated\":false}",
           "type": "text"
         }

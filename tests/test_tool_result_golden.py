@@ -574,6 +574,24 @@ def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
 
 
+def _seed_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    profile = {"name": "Sample Reviewer", "bot_type": "chat", "system_prompt": "Review changes.",
+               "updated_at": "2026-01-01T10:00:00Z"}
+
+    class Routes(_DeliveryRoutes):
+        async def get(self, url, **kwargs):
+            assert url.endswith("/v1/bots/sample-reviewer/profile")
+            return self._response(profile)
+
+        async def patch(self, url, json, **kwargs):
+            assert url.endswith("/v1/bots/sample-reviewer/profile")
+            return self._response({**profile, **json, "updated_at": "2026-01-01T10:01:00Z"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", Routes)
+
+
 def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
     async def get_messages(*, bot_id, raw, user_id):
         assert (bot_id, raw, user_id) == ("sample-reviewer", True, "sample-user")
@@ -839,6 +857,9 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
+    ("self_system_prompt", self_tools.self_system_prompt, {"bot_id": "sample-reviewer"}, _seed_prompt),
+    ("self_system_prompt", self_tools.self_system_prompt,
+     {"bot_id": "sample-reviewer", "action": "edit", "new_prompt": "Review changes.\nReport findings."}, _seed_prompt),
     ("self_tail", self_tools.self_tail, {"bot_id": "sample-reviewer", "count": 2}, _seed_tail),
     ("agent_context_reset", inter_bot_tools.agent_context_reset,
      {"bot_id": "sample-reviewer", "user_id": "sample-user", "session_policy": "reset_without_history"}, _seed_reset),
