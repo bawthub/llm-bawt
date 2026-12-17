@@ -50,6 +50,7 @@ from llm_bawt.mcp_server import media_tools as _media_tools
 from llm_bawt.mcp_server import initiative_tools as _initiative_tools
 from llm_bawt.mcp_server import ops_tools as _ops_tools
 from llm_bawt.mcp_server import profile_tools as _profile_tools
+from llm_bawt.mcp_server import session_tools as _session_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
@@ -283,6 +284,32 @@ class _MessageBackend:
         # _preview_owned's projection.
         return [{k: _message_row(i, r)[k] for k in ("id", "role", "content", "timestamp")}
                 for i, r in ((1, "user"), (2, "assistant"))][:count]
+
+
+def _seed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+    from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
+
+    row = SimpleNamespace(id="session-1", bot_id="sample-coder", user_id="operator",
+                          started_at=datetime(2026, 1, 1, 10, tzinfo=timezone.utc), ended_at=None,
+                          archived_at=None, status="active", session_metadata={})
+    from llm_bawt.mcp_server.bot_access import ToolBotAccess
+
+    def owner(self, session_id):
+        assert session_id == row.id
+        return row.bot_id, row.user_id
+
+    monkeypatch.setattr(ToolBotAccess, "_session_owner", owner)
+    session = PostgreSQLShortTermManager._row_to_session_dict(row)
+    archived = PostgreSQLShortTermManager._row_to_session_dict(SimpleNamespace(**{
+        **vars(row), "id": "session-0", "status": "archived",
+        "started_at": datetime(2026, 1, 1, 8, tzinfo=timezone.utc), "ended_at": row.started_at,
+        "archived_at": row.started_at,
+    }))
+    storage = SimpleNamespace(list_sessions=AsyncMock(return_value=[session, archived]),
+                              get_session=AsyncMock(return_value=session),
+                              get_active_session=AsyncMock(return_value=session))
+    monkeypatch.setattr(_session_tools, "_get_storage", lambda: storage)
 
 
 def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -785,6 +812,9 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
       "sender_bot_id": "sample-coder", "task_id": "TASK-11"}, _seed_deliveries),
     ("bots_deliveries_list", inter_bot_tools.list_deliveries, {"task_id": "TASK-11"}, _seed_deliveries),
     ("bots_delivery_get", inter_bot_tools.get_delivery, {"delivery_id": "delivery-1"}, _seed_deliveries),
+    ("sessions_list", _session_tools.list_sessions, {"bot_id": "sample-coder"}, _seed_sessions),
+    ("sessions_get", _session_tools.get_session, {"bot_id": "sample-coder", "session_id": "session-1"}, _seed_sessions),
+    ("sessions_get_active", _session_tools.get_active_session, {"bot_id": "sample-coder"}, _seed_sessions),
     ("messages_get_by_id", _server.get_message_by_id,
      {"bot_id": "sample-coder", "message_id": "00000002", "before": 1, "after": 1}, _seed_messages),
     ("messages_preview_recent", _server.preview_recent_messages, {"bot_id": "sample-coder", "count": 2},

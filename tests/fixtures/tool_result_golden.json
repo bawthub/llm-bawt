@@ -316,6 +316,112 @@
     },
     {
       "agent": {
+        "result": [
+          {
+            "archived_at": null,
+            "bot_id": "sample-coder",
+            "ended_at": null,
+            "first_message_at": null,
+            "first_user_message": null,
+            "id": "session-1",
+            "last_activity_at": null,
+            "last_assistant_at": null,
+            "last_assistant_message": null,
+            "last_user_message": null,
+            "message_count": 0,
+            "session_metadata": {},
+            "started_at": "2026-01-01T10:00:00+00:00",
+            "status": "active",
+            "summary": null,
+            "turn_count": 0,
+            "user_id": "operator"
+          },
+          {
+            "archived_at": "2026-01-01T10:00:00+00:00",
+            "bot_id": "sample-coder",
+            "ended_at": "2026-01-01T10:00:00+00:00",
+            "first_message_at": null,
+            "first_user_message": null,
+            "id": "session-0",
+            "last_activity_at": null,
+            "last_assistant_at": null,
+            "last_assistant_message": null,
+            "last_user_message": null,
+            "message_count": 0,
+            "session_metadata": {},
+            "started_at": "2026-01-01T08:00:00+00:00",
+            "status": "archived",
+            "summary": null,
+            "turn_count": 0,
+            "user_id": "operator"
+          }
+        ]
+      },
+      "args": {
+        "bot_id": "sample-coder"
+      },
+      "chat": "{\"id\":\"session-1\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T10:00:00+00:00\",\"ended_at\":null,\"archived_at\":null,\"status\":\"active\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}\n{\"id\":\"session-0\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T08:00:00+00:00\",\"ended_at\":\"2026-01-01T10:00:00+00:00\",\"archived_at\":\"2026-01-01T10:00:00+00:00\",\"status\":\"archived\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}",
+      "tool": "sessions_list"
+    },
+    {
+      "agent": {
+        "result": {
+          "archived_at": null,
+          "bot_id": "sample-coder",
+          "ended_at": null,
+          "first_message_at": null,
+          "first_user_message": null,
+          "id": "session-1",
+          "last_activity_at": null,
+          "last_assistant_at": null,
+          "last_assistant_message": null,
+          "last_user_message": null,
+          "message_count": 0,
+          "session_metadata": {},
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "status": "active",
+          "summary": null,
+          "turn_count": 0,
+          "user_id": "operator"
+        }
+      },
+      "args": {
+        "bot_id": "sample-coder",
+        "session_id": "session-1"
+      },
+      "chat": "{\"id\":\"session-1\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T10:00:00+00:00\",\"ended_at\":null,\"archived_at\":null,\"status\":\"active\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}",
+      "tool": "sessions_get"
+    },
+    {
+      "agent": {
+        "result": {
+          "archived_at": null,
+          "bot_id": "sample-coder",
+          "ended_at": null,
+          "first_message_at": null,
+          "first_user_message": null,
+          "id": "session-1",
+          "last_activity_at": null,
+          "last_assistant_at": null,
+          "last_assistant_message": null,
+          "last_user_message": null,
+          "message_count": 0,
+          "session_metadata": {},
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "status": "active",
+          "summary": null,
+          "turn_count": 0,
+          "user_id": "operator"
+        }
+      },
+      "args": {
+        "bot_id": "sample-coder"
+      },
+      "chat": "{\"id\":\"session-1\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T10:00:00+00:00\",\"ended_at\":null,\"archived_at\":null,\"status\":\"active\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}",
+      "tool": "sessions_get_active"
+    },
+    {
+      "agent": {
         "result": {
           "after": [
             {
