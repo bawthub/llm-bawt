@@ -478,6 +478,31 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+    from llm_bawt import agent_context
+
+    engine = MagicMock()
+    conn = engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value.mappings.return_value.first.return_value = {
+        "id": "session-1", "session_metadata": {"context_stats": {
+            "turn_id": "turn-1", "created_at": "2026-01-01T10:00:00+00:00",
+            "ended_at": "2026-01-01T10:01:00+00:00",
+            "usage": {"resident_tokens": 80000, "context_window": 100000},
+        }},
+    }
+    monkeypatch.setattr(agent_context, "get_shared_engine", lambda config: engine)
+
+    class Routes(_DeliveryRoutes):
+        async def get(self, url, *, params, **kwargs):
+            assert url.endswith("/v1/agent-context/health")
+            return self._response(agent_context.AgentContextStore(None).health(
+                bot_id=params["bot_id"], user_id="operator", backend="claude-code", configured_ceiling=100000,
+            ))
+
+    monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
+
+
 def _seed_compact(monkeypatch: pytest.MonkeyPatch) -> None:
     class Routes(_DeliveryRoutes):
         async def get(self, url, **kwargs):
@@ -705,6 +730,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("steps_add", step_tools.add_steps, {"task_id": "TASK-11", "steps": [{"title": "Check the change"}]},
      _seed_task_writes),
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
+    ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
     ("agent_context_compact", inter_bot_tools.agent_context_compact,
      {"bot_id": "sample-reviewer", "sender_bot_id": "sample-coder", "idempotency_key": "compact-1"}, _seed_compact),
     ("bots_send_message", inter_bot_tools.send_message_to_bot,
