@@ -299,3 +299,42 @@ def test_time_is_counted_from_now_when_the_seed_builder_sets_no_anchor():
     hm.messages = _turns(3, start=time.time() - 600)
     hm.seed_size = SeedSize(minutes=60)
     assert len(_raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))) == 6
+
+
+def test_a_time_window_seed_with_nothing_inside_it_is_empty_cold_or_warm():
+    # Review finding: the last row and a warm manager's "current session"
+    # rows are live-turn exemptions only; a seed built between turns from a
+    # pool wholly outside the window carries no raw rows.
+    seed = SeedSize(minutes=60)
+    for warm in (False, True):
+        hm = _history({"history_tokens": 12_000})
+        hm.messages = _turns(1, start=1_000.0)
+        hm.seed_size, hm.seed_anchor = seed, 50_000.0
+        if warm:
+            hm.compaction = CompactionWindow(threshold=70_000, target=40_000)
+            hm._session_seed = lambda *, lookup: ("t1", seed, 50_000.0)
+
+        payload = hm.build_context_payload(
+            include_history=True, include_summaries=True, delivery="seed", max_tokens=100_000,
+        )
+
+        assert payload.regular_messages == [], f"warm={warm}"
+
+
+def test_a_warm_seed_keeps_the_summary_count():
+    # Same class: a warm manager must not lift summary_count for a sized seed.
+    seed = SeedSize(tokens=1_000)
+    hm = _history({"history_tokens": 12_000, "summary_count": 2})
+    hm.messages = [
+        Message("summary", f"summary {i}", timestamp=100.0 + i, db_id=f"s{i}", session_id="t1")
+        for i in range(5)
+    ]
+    hm.compaction = CompactionWindow(threshold=70_000, target=40_000)
+    hm.seed_size, hm.seed_anchor = seed, 50_000.0
+    hm._session_seed = lambda *, lookup: ("t1", seed, 50_000.0)
+
+    payload = hm.build_context_payload(
+        include_history=True, include_summaries=True, delivery="seed", max_tokens=100_000,
+    )
+
+    assert len(payload.summary_messages) == 2

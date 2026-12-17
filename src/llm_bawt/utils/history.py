@@ -714,11 +714,16 @@ class HistoryManager:
         if seed is not None:
             max_age_hours = 0
             if since is not None and raw_stream:
-                last = self.messages[-1] if self.messages else None
+                # The in-flight row and the current session's own rows are
+                # exempt only on a live inline turn; a seed built between
+                # turns (charge_system=False) is all prior history, so the
+                # window is exact there even on a warm manager.
+                last = (self.messages[-1] if self.messages else None) if charge_system else None
+                live_session = current_session if charge_system else None
                 raw_stream = [
                     m for m in raw_stream
                     if m is last or not m.timestamp or m.timestamp >= since
-                    or (current_session and getattr(m, "session_id", None) == current_session)
+                    or (live_session and getattr(m, "session_id", None) == live_session)
                 ]
         if max_age_hours > 0 and raw_stream:
             cutoff = time.time() - max_age_hours * 3600
@@ -887,7 +892,8 @@ class HistoryManager:
             if (want_summaries and max_summaries > 0)
             else []
         )
-        if want_summaries and max_summaries > 0 and compaction is not None:
+        if (want_summaries and max_summaries > 0 and compaction is not None
+                and not (seed is not None and not charge_system)):
             # (TASK-3189) Summaries of the conversation still carried raw are
             # its compacted start: only the budget drops them, never the count.
             # (TASK-3394) Only the current session's own summaries are its
