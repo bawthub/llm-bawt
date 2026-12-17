@@ -39,7 +39,7 @@ from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
-from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, self_model_tools, self_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.mcp_server import bot_access_deliveries, house_tools, inter_bot_tools, project_tools, self_model_tools, self_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
@@ -574,6 +574,27 @@ def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
 
 
+def _seed_house(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+    from llm_bawt import house_retirement, house_tenancy
+
+    store = MagicMock()
+    store.get.return_value = SimpleNamespace(slug="sample-reviewer", bot_type="agent", agent_backend="claude-code",
+                                            house=None, house_pinned=False)
+    pool = {"sample-a": "claude-code", "sample-b": "claude-code"}
+    state = house_tenancy.HouseState(pool=pool, leases={key: {value: "epoch-1"} for key, value in pool.items()})
+    monkeypatch.setattr(house_tenancy, "_tenants", lambda conn: {"sample-b": [("sample-coder", False)]})
+    monkeypatch.setattr(house_retirement, "reservations", lambda conn: {})
+
+    async def request(method, path, body, capability):
+        assert (method, path, body) == ("GET", "/v1/houses/self", None)
+        listing = house_tenancy.list_houses(store, "sample-reviewer", lambda: state, private_bots=frozenset())
+        return SimpleNamespace(status_code=200, json=lambda: listing)
+
+    monkeypatch.setattr(_grant_tools, "current_task_turn_capability", lambda: "proof")
+    monkeypatch.setattr(_grant_tools, "_request", request)
+
+
 def _seed_model(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import AsyncMock
 
@@ -874,6 +895,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
+    ("self_house", house_tools.self_house, {"action": "list"}, _seed_house),
     ("self_model", self_model_tools.self_model, {"bot_id": "sample-reviewer"}, _seed_model),
     ("self_model", self_model_tools.self_model,
      {"bot_id": "sample-reviewer", "action": "switch", "endpoint_id": 2}, _seed_model),

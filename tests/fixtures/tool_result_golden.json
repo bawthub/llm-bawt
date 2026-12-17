@@ -258,6 +258,16 @@
       "tool": "agent_context_health"
     },
     {
+      "agent": {
+        "result": "{\"you\":{\"bot\":\"sample-reviewer\",\"house\":null,\"eligible\":true},\"pool_configured\":true,\"houses\":[{\"house\":\"sample-a\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[],\"status\":\"free\"},{\"house\":\"sample-b\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[{\"bot\":\"sample-coder\"}],\"status\":\"occupied\"}]}"
+      },
+      "args": {
+        "action": "list"
+      },
+      "chat": "{\"you\":{\"bot\":\"sample-reviewer\",\"house\":null,\"eligible\":true},\"pool_configured\":true,\"houses\":[{\"house\":\"sample-a\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[],\"status\":\"free\"},{\"house\":\"sample-b\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[{\"bot\":\"sample-coder\"}],\"status\":\"occupied\"}]}",
+      "tool": "self_house"
+    },
+    {
       "agent": [
         {
           "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"current\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"options\":[{\"endpoint_id\":1,\"model\":\"sample-a\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":64000},{\"endpoint_id\":2,\"model\":\"sample-b\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":128000}]}",
