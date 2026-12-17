@@ -574,6 +574,26 @@ def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
 
 
+def _seed_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llm_bawt.service.routes import agent_context as route
+    from llm_bawt.service.session_lifecycle import api
+
+    async def submit(intent):
+        assert intent.continuity is api.Continuity.CLEAN
+        return SimpleNamespace(outcome=api.Outcome.COMPLETED, old_session_id="session-1",
+                               new_session_id="session-2", receipt_message_id="receipt-1",
+                               delivery_id="delivery-1", turn_id="turn-1")
+
+    class Routes(_DeliveryRoutes):
+        async def post(self, url, json=None, **kwargs):
+            assert url.endswith("/v1/agent-context/reset")
+            return self._response(await route.reset_agent_context(route.ContextResetRequest(**json)))
+
+    monkeypatch.setattr(route, "_resolve", lambda bot, user: (None, SimpleNamespace(slug=bot), user, None, None))
+    monkeypatch.setattr(api, "NewSessionLifecycle", lambda service: SimpleNamespace(submit=submit))
+    monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
+
+
 def _seed_compact(monkeypatch: pytest.MonkeyPatch) -> None:
     class Routes(_DeliveryRoutes):
         async def get(self, url, **kwargs):
@@ -805,6 +825,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
+    ("agent_context_reset", inter_bot_tools.agent_context_reset,
+     {"bot_id": "sample-reviewer", "user_id": "sample-user", "session_policy": "reset_without_history"}, _seed_reset),
     ("agent_context_compact", inter_bot_tools.agent_context_compact,
      {"bot_id": "sample-reviewer", "sender_bot_id": "sample-coder", "idempotency_key": "compact-1"}, _seed_compact),
     ("bots_send_message", inter_bot_tools.send_message_to_bot,

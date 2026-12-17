@@ -260,6 +260,21 @@
     {
       "agent": [
         {
+          "text": "{\"ok\":true,\"reset\":true,\"outcome\":\"completed\",\"bot_id\":\"sample-reviewer\",\"user_id\":\"sample-user\",\"old_session_id\":\"session-1\",\"new_session_id\":\"session-2\",\"receipt_message_id\":\"receipt-1\",\"delivery_id\":\"delivery-1\",\"turn_id\":\"turn-1\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer",
+        "session_policy": "reset_without_history",
+        "user_id": "sample-user"
+      },
+      "chat": "{\"ok\":true,\"reset\":true,\"outcome\":\"completed\",\"bot_id\":\"sample-reviewer\",\"user_id\":\"sample-user\",\"old_session_id\":\"session-1\",\"new_session_id\":\"session-2\",\"receipt_message_id\":\"receipt-1\",\"delivery_id\":\"delivery-1\",\"turn_id\":\"turn-1\"}",
+      "tool": "agent_context_reset"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":null,\"sender_turn_id\":null,\"delivery_mode\":\"when_idle\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":null,\"message_kind\":\"CONTEXT_MAINTENANCE\",\"metadata\":{\"context_action\":\"compact\"},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":null,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null,\"success\":true,\"queued\":true,\"delivery\":\"when_idle\",\"note\":\"Delivery is durable and will start one normal target turn when that bot is idle.\"}",
           "type": "text"
         }
