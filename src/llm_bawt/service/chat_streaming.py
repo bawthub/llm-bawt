@@ -527,7 +527,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 await run_in_thread(record_session_continuity, llm_bawt, thread_binding,
                                     inject_seed_messages, bot_id=bot_id, user_id=user_id,
                                     history_scope=prepared_reset.history_scope,
-                                    report_empty=prepared_reset.report_empty_seed)
+                                    report_empty=prepared_reset.report_empty_seed,
+                                    seed_size=prepared_reset.seed_size)
                 from ..inspection_admission import inspection_is_fresh
                 from ..task_turn_context import mint_for_agent_turn
 

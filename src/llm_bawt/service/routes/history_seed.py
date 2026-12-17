@@ -1,5 +1,7 @@
 """Agent-session history seed assembly and preview route."""
 
+import time
+
 from fastapi import APIRouter, Query, Request
 
 from ...utils.token_estimate import estimate_message_tokens
@@ -41,8 +43,12 @@ def cap_seed_contents(
     return contents, trimmed
 
 
-def _seed_window(llm_bawt, budget: int) -> tuple[int, int] | None:
-    """``(budget, summary_count)`` for a bounded continuous seed read."""
+def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | None:
+    """``(budget, summary_count)`` for a bounded continuous seed read.
+
+    A /new size (TASK-3395) widens the read to what it may seed: its token
+    budget, or the whole prompt budget for a time window.
+    """
     if not budget or budget <= 0:
         return None
     from ...setting_definitions import setting_default
@@ -54,6 +60,8 @@ def _seed_window(llm_bawt, budget: int) -> tuple[int, int] | None:
         history_tokens = int(setting("history_tokens", setting_default("history_tokens", 12000)))
     except Exception:  # noqa: BLE001 - no window: fall back to the full read
         return None
+    if seed_size is not None:
+        history_tokens = int(seed_size.tokens or budget)
     return (raw_history_cap(int(budget), history_tokens), summaries)
 
 
@@ -80,6 +88,7 @@ def build_context_seed(
     bot_id: str, model: str | None, service, session_id: str | None = None,
     *, llm_bawt=None, history_scope: str | None = None,
     user_id: str | None = None, fork_from: dict | None = None,
+    seed_size=None,
 ) -> dict:
     """Build the context-seed payload for a fresh Claude Code SDK session.
 
@@ -104,8 +113,14 @@ def build_context_seed(
     ``history_scope`` is the scope a /new already resolved for this one seed
     (the bot setting, or a scheduled reset's continuity parameter); ``None``
     reads the bot setting here.
+
+    ``seed_size`` (TASK-3395) is a ``/new 1h`` / ``/new 30k`` size: it sets
+    how much raw history the seed carries, counted back from now, in place
+    of ``history_tokens``/``history_max_age_hours``. Continuous seeds only.
     """
     effective_bot_id = bot_id or service._default_bot
+    if session_id or fork_from:
+        seed_size = None  # a thread's own hydration is never resized
     # Pass the caller's model through AS-IS (usually None for a preview). Do NOT
     # coalesce to the service default here: _resolve_request_model already
     # resolves None to the BOT's own default_model (priority 3) before the
@@ -151,7 +166,7 @@ def build_context_seed(
         # bot's shared cache must keep the full pool its inline assembly uses.
         agent_window = getattr(llm_bawt, "history_window", None)
         window = (
-            _seed_window(llm_bawt, budget)
+            _seed_window(llm_bawt, budget, seed_size)
             if callable(agent_window) and agent_window() is not None
             else None
         )
@@ -180,12 +195,17 @@ def build_context_seed(
         except Exception:
             scope = "inline+summaries"
     include_history, include_summaries = scope_flags(scope)
-    payload = llm_bawt.history_manager.build_context_payload(
-        include_history=include_history,
-        include_summaries=include_summaries,
-        delivery="seed",
-        max_tokens=budget,
-    )
+    manager = llm_bawt.history_manager
+    manager.seed_size, manager.seed_anchor = seed_size, (time.time() if seed_size else None)
+    try:
+        payload = manager.build_context_payload(
+            include_history=include_history,
+            include_summaries=include_summaries,
+            delivery="seed",
+            max_tokens=budget,
+        )
+    finally:
+        manager.seed_size, manager.seed_anchor = None, None
     seed_msgs = payload.seed_messages
 
     # TASK-785: cap per-message size in the seed. Inter-bot task-report
@@ -244,13 +264,20 @@ def build_context_seed(
         "summary_count": _eff("summary_count", 5),
         "seed_message_max_chars": _eff("seed_message_max_chars", 3000),
     }
+    # TASK-3395: the /new size this seed used, and whether limits cut it.
+    applied_size = None
+    if seed_size is not None:
+        applied_size = {**seed_size.to_dict(),
+                        **((getattr(manager, "last_assembly", None) or {}).get("seed_size") or {})}
+        sizing["seed_size"] = {"value": applied_size, "source": "reset"}
     # TASK-851: the same reason a /new receipt and the app log report.
     from ...memory.session_continuity import seed_empty_reason
 
     empty_reason = seed_empty_reason(
         [{"role": m.role, "content": m.content or ""} for m in seed_msgs],
         {"history_scope": scope,
-         "history_max_age_hours": sizing["history_max_age_hours"]["value"]},
+         "history_max_age_hours": sizing["history_max_age_hours"]["value"],
+         "seed_size": sizing.get("seed_size", {}).get("value")},
     )
 
     return {
@@ -286,6 +313,7 @@ def build_context_seed(
             "oldest_timestamp": oldest,
             "newest_timestamp": newest,
             "empty_reason": empty_reason,
+            "seed_size": applied_size,
         },
     }
 
@@ -320,9 +348,11 @@ def maybe_build_session_seed(
         _thread_id = str(_binding.get("thread_session_id") or "").strip()
         _resume_id = str(_binding.get("thread_resume_id") or "").strip()
         _explicit = bool(_binding.get("explicit_thread"))
-        from agent_bridge.maintenance import is_new_command
+        from agent_bridge.maintenance import is_new_command, parse_new_command
 
         _is_new = is_new_command(user_prompt)
+        _command = parse_new_command(user_prompt)
+        _seed_size = _command.seed if _command else None
         _reset_policy = str(_binding.get("session_policy") or "")
         _seed_session_id = str(_binding.get("seed_session_id") or "").strip()
 
@@ -392,6 +422,7 @@ def maybe_build_session_seed(
         # their dedicated branches above.
         seed = build_context_seed(
             bot_id, model, service, llm_bawt=llm_bawt, history_scope=history_scope,
+            seed_size=_seed_size,
         )
         return seed.get("messages", [])
     except Exception:

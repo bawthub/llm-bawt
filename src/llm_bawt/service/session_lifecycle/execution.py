@@ -11,6 +11,7 @@ from copy import copy
 from dataclasses import dataclass
 from typing import Any
 
+from agent_bridge.continuity import RESET_CONFIRMATION
 from agent_bridge.maintenance import is_new_command, new_command_follow_up
 
 from .intent import Continuity, Origin
@@ -62,6 +63,8 @@ class PreparedNewSession:
     report_empty_seed: bool = True
     # TASK-3279: the automatic fresh-session decision this turn executed.
     auto_new: Any = None
+    # TASK-3395: the /new size this seed was built with (label, cap, clamped).
+    seed_size: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,9 @@ class PreparedChatSession:
     _service_owner: tuple[str, str, str] | None = None
     # TASK-3394: the automatic fresh-session decision this turn executed.
     auto_new: Any = None
+    # TASK-3395: the app-authored reply to a bare /new, from the seed recorded
+    # on the successor (the durable receipt checks the same text).
+    confirmation: str = RESET_CONFIRMATION
 
     def service_turn_capability(
         self, *, bot_id: str, user_id: str, turn_id: str, trigger_message_id: str,
@@ -243,12 +249,25 @@ class NewSessionExecution:
                 llm_bawt, bot_id, user_prompt,
                 thread_binding={"thread_session_id": predecessor},
             )
+        # TASK-3395: the seed this session starts from, selected like an
+        # agent's (including a /new size) before rotation clears the pool.
+        seed = None if already_rotated else NewSessionExecution._chat_seed(
+            service, llm_bawt, bot_id, user_prompt,
+        )
         successor = service._rotate_chat_session(
             llm_bawt, bot_id, idempotency_key=delivery_id,
             working_memory_mode=NewSessionExecution.working_memory_mode(service, delivery_id),
         )
         if successor != SessionResetLineage.delivery_successor_id(delivery_id):
             raise RuntimeError("chat /new did not bind its keyed successor")
+        if seed is not None:
+            from ..session_continuity import record_session_continuity
+
+            record_session_continuity(
+                llm_bawt, {"thread_session_id": successor}, seed["messages"],
+                bot_id=bot_id, user_id=user_id, seed_size=seed["stats"].get("seed_size"),
+                delivered=True,
+            )
         # Rotation parameters come from the backend's captured owner, not the
         # request. Only that exact owner can attest the committed successor.
         # Unknown adapters retain the secure per-write ownership lookup.
@@ -261,7 +280,46 @@ class NewSessionExecution:
             session_id=successor,
             follow_up=NewSessionExecution.typed_follow_up(user_prompt),
             _service_owner=owner,
+            confirmation=NewSessionExecution._chat_confirmation(backend, successor),
         )
+
+    @staticmethod
+    def _chat_seed(service: Any, llm_bawt: Any, bot_id: str, user_prompt: str) -> dict | None:
+        """A chat /new's continuity seed, as the agent seed builder selects it.
+
+        A chat bot's first turn assembles the same rows inline; this records
+        them (and any /new size, which its later turns read back) so the
+        receipt reports what carried over. None when it cannot be built: the
+        reset still runs, with the plain receipt.
+        """
+        from agent_bridge.maintenance import parse_new_command
+        from ..routes.history import build_context_seed
+
+        command = parse_new_command(user_prompt)
+        try:
+            return build_context_seed(
+                bot_id, None, service, llm_bawt=llm_bawt,
+                seed_size=command.seed if command else None,
+            )
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "chat /new seed record failed for bot=%s", bot_id, exc_info=True,
+            )
+            return None
+
+    @staticmethod
+    def _chat_confirmation(backend: Any, session_id: str) -> str:
+        """The receipt text the durable receipt will check, from the same record."""
+        from .receipt import reset_confirmation
+
+        getter = getattr(backend, "get_session", None)
+        try:
+            row = getter(session_id) if callable(getter) else None
+        except Exception:
+            row = None
+        if not isinstance(row, dict):
+            return RESET_CONFIRMATION
+        return reset_confirmation(row.get("session_metadata"))
 
     @staticmethod
     def _prepare_chat_auto(
@@ -526,6 +584,14 @@ class NewSessionExecution:
                 thread_binding=thread_binding,
                 history_scope=reset_scope,
             )
+        seed_size = None
+        if seed is not None and plan and not plan.auto and not prompt_record:
+            from agent_bridge.maintenance import parse_new_command
+
+            command = parse_new_command(user_prompt)
+            if command and command.seed:
+                assembly = getattr(llm_bawt.history_manager, "last_assembly", None) or {}
+                seed_size = {**command.seed.to_dict(), **(assembly.get("seed_size") or {})}
         if is_agent and plan:
             # The seed is final here; bind it before any rotation side effect.
             NewSessionExecution.record_seed(
@@ -556,7 +622,7 @@ class NewSessionExecution:
                 and getattr(request, "inter_bot_reset_only", False)
                 and not plan.rotate_here
             )
-            bare_command = plan.rotate_here and user_prompt.strip() == "/new"
+            bare_command = plan.rotate_here and is_new_command(user_prompt) and new_command_follow_up(user_prompt) is None
             if (standalone_policy or bare_command) and backend_name in {"claude-code", "codex"}:
                 bridge_action = "reset_only"
                 # A standalone reset always states its seed: [] is a clean start.
@@ -578,7 +644,8 @@ class NewSessionExecution:
                                   reset_scope,
                                   report_empty_seed=not (prompt_record or (
                                       plan and plan.continuity is Continuity.CLEAN)),
-                                  auto_new=plan.auto if plan else None)
+                                  auto_new=plan.auto if plan else None,
+                                  seed_size=seed_size)
 
     @staticmethod
     def record_seed(service: Any, delivery_id: str | None, seed: list | None) -> None:

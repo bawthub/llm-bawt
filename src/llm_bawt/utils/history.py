@@ -217,6 +217,11 @@ class HistoryManager:
         # TASK-3189: a CompactionWindow while turn-end compaction is on for
         # this chat bot (set per turn by the chat path), else None.
         self.compaction = None
+        # TASK-3395: a /new size (agent_bridge.maintenance.SeedSize) set by the
+        # seed builder for one assembly, with the reset time it counts back
+        # from. A chat session carries its own in its continuity record.
+        self.seed_size = None
+        self.seed_anchor: float | None = None
 
         # Use per-bot history files for local mode
         if config.HISTORY_FILE:
@@ -698,6 +703,23 @@ class HistoryManager:
                 setting_default("history_max_age_hours", 0),
             )
         )
+        # TASK-3395: a /new size replaces the raw-history limits
+        # (history_tokens and history_max_age_hours) for the rows before the
+        # current session; every other limit applies as usual.
+        compaction = getattr(self, "compaction", None)
+        current_session, seed, anchor = self._session_seed(
+            lookup=compaction is not None or charge_system,
+        )
+        since = (anchor - seed.minutes * 60) if seed is not None and seed.minutes else None
+        if seed is not None:
+            max_age_hours = 0
+            if since is not None and raw_stream:
+                last = self.messages[-1] if self.messages else None
+                raw_stream = [
+                    m for m in raw_stream
+                    if m is last or not m.timestamp or m.timestamp >= since
+                    or (current_session and getattr(m, "session_id", None) == current_session)
+                ]
         if max_age_hours > 0 and raw_stream:
             cutoff = time.time() - max_age_hours * 3600
             kept = [m for m in raw_stream if not m.timestamp or m.timestamp >= cutoff]
@@ -740,10 +762,12 @@ class HistoryManager:
         history_tokens = int(
             self._setting("history_tokens", setting_default("history_tokens", 12000))
         )
-        compaction = getattr(self, "compaction", None)
-        current_session = self._current_session_id() if compaction is not None else None
+        seed_cap = None
+        if seed is not None:
+            ceiling = self._seed_ceiling(budget, physical_headroom, compaction)
+            seed_cap = min(seed.tokens or ceiling, ceiling)
         raw_cap, expand_cap = self._raw_caps(
-            raw_stream, history_tokens=history_tokens,
+            raw_stream, history_tokens=seed_cap if seed_cap is not None else history_tokens,
             physical_headroom=physical_headroom, compaction=compaction,
             current_session=current_session,
         )
@@ -754,9 +778,10 @@ class HistoryManager:
         # contiguous and summaries only cover what's older (no overlap).
         expanded = 0
         self._expand_stop: str | None = None
-        if want_history and history_tokens > 0 and max_age_hours <= 0 and summary_messages:
+        if want_history and summary_messages and (
+                seed is not None or (history_tokens > 0 and max_age_hours <= 0)):
             raw_stream, summary_messages, expanded = self._expand_summaries(
-                raw_stream, summary_messages, expand_cap
+                raw_stream, summary_messages, expand_cap, since=since,
             )
 
         included_raw: list[Message] = []
@@ -899,30 +924,84 @@ class HistoryManager:
             "summary_tokens": summary_used,
             "compact_threshold": compaction.threshold if compaction is not None else None,
             "compact_target": compaction.target if compaction is not None else None,
+            # TASK-3395: the /new size this assembly used, and whether the
+            # context limits cut it short of what was asked.
+            "seed_size": None if seed is None else {
+                "label": seed.label,
+                "cap_tokens": seed_cap,
+                "clamped": bool(
+                    (raw_dropped or self._expand_stop == "cap")
+                    and (seed.tokens is None or seed.tokens > (seed_cap or 0))
+                ),
+            },
         }
         return plain_system_messages + included_summaries + included_raw
 
-    def _current_session_id(self) -> str | None:
-        """The durable session this turn belongs to (TASK-3394).
+    def _session_seed(self, *, lookup: bool) -> tuple[str | None, Any, float]:
+        """``(current_session_id, seed_size, anchor)`` for one assembly.
 
-        An explicitly pinned in-flight row names its session; otherwise it is
-        the bot's active session, which /new and the idle gap rotate. None
-        when neither is known: no row then counts as the current session.
+        The current session (TASK-3394) is the one an explicitly pinned
+        in-flight row names, else the bot's active session, which /new and
+        the idle gap rotate; None when unknown or ``lookup`` is False. The
+        seed size (TASK-3395) is the one the seed builder set, else the one
+        the current session's continuity record holds, counted back from
+        when that record was captured.
         """
+        session_id, session = None, None
+        if lookup:
+            session_id, session = self._current_session()
+        explicit = getattr(self, "seed_size", None)
+        if explicit is not None:
+            return session_id, explicit, float(getattr(self, "seed_anchor", None) or time.time())
+        from agent_bridge.maintenance import SeedSize
+
+        metadata = (session or {}).get("session_metadata") if isinstance(session, dict) else None
+        continuity = metadata.get("continuity") if isinstance(metadata, dict) else None
+        if isinstance(continuity, dict):
+            settings = continuity.get("settings")
+            seed = SeedSize.from_dict(settings.get("seed_size") if isinstance(settings, dict) else None)
+            anchor = continuity.get("captured_at")
+            if seed is not None and isinstance(anchor, (int, float)):
+                return session_id, seed, float(anchor)
+        return session_id, None, 0.0
+
+    def _current_session(self) -> tuple[str | None, dict | None]:
+        """The current session's id and row; ``(None, None)`` when unknown."""
         last = self.messages[-1] if self.messages else None
         pinned = getattr(last, "session_id", None)
-        if pinned:
-            return str(pinned)
-        getter = getattr(self._db_backend, "get_active_session", None) if self._db_backend else None
-        if not callable(getter):
-            return None
+        backend = self._db_backend
         try:
-            active = getter()
+            getter = getattr(backend, "get_active_session", None) if backend else None
+            active = getter() if callable(getter) else None
+            if pinned:
+                # Usually the pinned row is the active session; read it by id otherwise.
+                if isinstance(active, dict) and str(active.get("id") or "") == str(pinned):
+                    return str(pinned), active
+                getter = getattr(backend, "get_session", None) if backend else None
+                row = getter(str(pinned)) if callable(getter) else None
+                return str(pinned), row if isinstance(row, dict) else None
         except Exception as e:  # noqa: BLE001 - unknown session keeps the seed window
-            logger.warning("Active session read failed for bot=%s: %s", self.bot_id, e)
-            return None
-        session_id = (active or {}).get("id") if isinstance(active, dict) else None
-        return str(session_id) if session_id else None
+            logger.warning("Session read failed for bot=%s: %s", self.bot_id, e)
+            return (str(pinned) if pinned else None), None
+        session_id = active.get("id") if isinstance(active, dict) else None
+        return (str(session_id), active) if session_id else (None, None)
+
+    def _seed_ceiling(self, budget: int, physical_headroom: int, compaction: Any) -> int:
+        """The most raw history a /new size may seed (TASK-3395).
+
+        The compaction target, so a large size can never start a session at
+        its compact threshold (an immediate compaction or automatic /new);
+        never more than the physical headroom.
+        """
+        window = compaction
+        if window is None:
+            from ..memory.session_compaction import compaction_window
+
+            try:
+                window = compaction_window(int(budget or 0), self._setting)
+            except Exception:  # noqa: BLE001 - no window: the headroom bounds it
+                window = None
+        return max(0, min(window.target, physical_headroom) if window else physical_headroom)
 
     def _raw_caps(
         self, raw_stream: list, *, history_tokens: int, physical_headroom: int,
@@ -956,6 +1035,7 @@ class HistoryManager:
 
     def _expand_summaries(
         self, raw_stream: list, summary_messages: list, raw_cap: int,
+        *, since: float | None = None,
     ) -> tuple[list, list, int]:
         """Replace the newest summaries with their source messages while they fit ``raw_cap``.
 
@@ -965,6 +1045,10 @@ class HistoryManager:
         through the backend's ownership-checked ``get_messages_for_summary`` and
         cached per summary id; system rows are left out (seeds drop them and
         inline tool evidence isn't part of the conversation text).
+
+        ``since`` (TASK-3395, a /new time window) keeps only source rows from
+        that time on; a summary straddling it is replaced by its in-window
+        rows, never sent alongside them, and expansion stops there.
         """
         reader = getattr(self._db_backend, "get_messages_for_summary", None)
         if not callable(reader):
@@ -993,7 +1077,15 @@ class HistoryManager:
                     key=lambda m: (m.timestamp or 0),
                 )
             rows = cache[key]
+            if since is not None:
+                in_window = [m for m in rows if not m.timestamp or m.timestamp >= since]
+                straddles = len(in_window) < len(rows)
+                rows = in_window
+            else:
+                straddles = False
             if not rows:
+                if since is not None:
+                    self._expand_stop = "window"
                 break
             cost = sum(estimate_messages_tokens([m]) for m in rows)
             if used + cost > raw_cap:
@@ -1003,6 +1095,9 @@ class HistoryManager:
             used += cost
             kept.pop()
             expanded += 1
+            if straddles:
+                self._expand_stop = "window"
+                break
         if not expanded:
             return raw_stream, summary_messages, 0
         return older + raw_stream, kept, expanded

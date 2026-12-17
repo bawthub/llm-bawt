@@ -190,7 +190,7 @@ class OrdinaryTurnQueue:
             from .session_lifecycle.execution import NewSessionExecution
 
             follow_up = NewSessionExecution.typed_follow_up(user_prompt)
-            if (user_prompt.strip() == "/new" or follow_up is not None) and not getattr(request, "session_id", None):
+            if is_new_command(user_prompt) and not getattr(request, "session_id", None):
                 from .session_lifecycle.intent import (
                     Admission, Continuity, NewSessionIntent, Origin,
                 )

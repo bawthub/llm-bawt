@@ -693,7 +693,8 @@ class ChatNonStreamMixin:
                     record_session_continuity(llm_bawt, thread_binding, inject_seed_messages,
                                               bot_id=bot_id, user_id=user_id,
                                               history_scope=prepared_reset.history_scope,
-                                              report_empty=prepared_reset.report_empty_seed)
+                                              report_empty=prepared_reset.report_empty_seed,
+                                              seed_size=prepared_reset.seed_size)
                 task_turn_capability = None
                 if _is_agent:
                     from ..task_turn_context import mint_for_agent_turn
@@ -747,9 +748,7 @@ class ChatNonStreamMixin:
                         bridge_event_callback(item)
 
                 if chat_reset is not None and chat_reset.follow_up is None:
-                    from .session_lifecycle.receipt import RESET_CONFIRMATION
-
-                    response, tool_context, tool_call_details = RESET_CONFIRMATION, "", []
+                    response, tool_context, tool_call_details = chat_reset.confirmation, "", []
                 else:
                     terminal_scope.begin_inference()
                     response, tool_context, tool_call_details = llm_bawt.execute_llm_query(
