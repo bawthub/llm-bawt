@@ -47,6 +47,14 @@ class GitHubWorkflowGateway(ABC):
     @abstractmethod
     def compare(self, repository: str, base: str, head: str) -> dict[str, Any]: ...
 
+    # TASK-3392: optional reads for the pre-dispatch tenant-pin check; a
+    # gateway without them simply skips it (the workflow still gates).
+    def read_file(self, repository: str, path: str, ref: str) -> str | None:
+        return None
+
+    def changed_files(self, repository: str, base: str, head: str) -> list[str] | None:
+        return None
+
     @abstractmethod
     def dispatch_workflow(
         self,
@@ -214,6 +222,34 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
             return None
         _version, name = max(candidates)
         return {"tag": name, "sha": self._tag_commit(repository, name)}
+
+    def read_file(self, repository: str, path: str, ref: str) -> str | None:
+        response = self._request("GET", f"/repos/{repository}/contents/{path}?ref={ref}")
+        if response.status_code == 404:
+            return None
+        self._expect(response, {200}, "GitHub contents read")
+        if len(response.content) > self.MAX_JSON_BYTES:
+            return None
+        try:
+            from .tenant_pins import decode_contents
+
+            return decode_contents(response.json())
+        except (ValueError, AttributeError):
+            return None
+
+    def changed_files(self, repository: str, base: str, head: str) -> list[str] | None:
+        response = self._request("GET", f"/repos/{repository}/compare/{base}...{head}?per_page=1")
+        if response.status_code == 404:
+            return None
+        self._expect(response, {200}, "GitHub compare")
+        try:
+            files = response.json().get("files")
+        except (ValueError, AttributeError):
+            return None
+        # GitHub caps the file list at 300: a full page may be truncated.
+        if not isinstance(files, list) or len(files) >= 300:
+            return None
+        return [f["filename"] for f in files if isinstance(f, dict) and isinstance(f.get("filename"), str)]
 
     def compare(self, repository: str, base: str, head: str) -> dict[str, Any]:
         value = self._json(f"/repos/{repository}/compare/{base}...{head}")

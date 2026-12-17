@@ -477,3 +477,25 @@ def test_cancelled_retry_after_pushing_attempt_is_inspection_not_safe(rig, relea
     assert result.state == "lost", (current.state, current.error_code)
     assert current.error_code in ("cancelled_unverified", "retry_unverified")
     assert gateway.reruns == ["123456"]
+
+
+def test_stale_tenant_pins_refuse_before_dispatch(rig):
+    coordinator, store, gateway, _advance = rig
+    old = "a" * 40
+    files = {"deploy/tenant.env.example": f"# BawtHub source {old}\nPOCKET_IMAGE_REF=x\n# BawtHub source {old}\nMOSHI_IMAGE_REF=y\n",
+             ".github/workflows/publish-tenant-voice.yml": "on:\n  pull_request:\n    paths:\n      - services/voice/**\n"}
+    gateway.read_file = lambda repo, path, ref: files.get(path)
+    gateway.changed_files = lambda repo, base, head: ["services/voice/x.py"]
+    result = coordinator.pump("a" * 32, SNAPSHOT)
+    assert result.state == "failed"
+    row = store.get_by_parent_job("a" * 32)
+    assert row.error_code == "tenant_pins_stale"
+    assert "publish-tenant-voice.yml in bawthub/bawthub" in row.error_text
+    assert gateway.dispatches == []
+
+
+def test_current_tenant_pins_dispatch(rig):
+    coordinator, store, gateway, advance = rig
+    gateway.read_file = lambda repo, path, ref: None
+    gateway.changed_files = lambda repo, base, head: None
+    _start(coordinator, store, gateway, advance)

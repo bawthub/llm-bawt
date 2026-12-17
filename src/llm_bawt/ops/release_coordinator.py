@@ -35,6 +35,7 @@ from typing import Any
 
 from ..approval_models import KIND_MCP, REQ_APPROVED, REQ_EXPIRED, REQ_PENDING
 from .executor import ExecutorError, ReconcileResult
+from . import tenant_pins
 from .github_workflow import GitHubWorkflowError, GitHubWorkflowGateway
 from .image_deploy import parse_deployment
 from .models import (JOB_CANCELLED, JOB_FAILED, JOB_LOST, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED,
@@ -306,6 +307,10 @@ class ReleaseCoordinator:
         if expected_sha != approved.get("expected_sha"):
             return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "approved_source_moved",
                              "BawtHub remote branch moved after build approval; request a fresh approval")
+        stale = self._tenant_pin_errors(row, token, expected_sha)
+        if stale:
+            return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "tenant_pins_stale",
+                             "Tenant image pins are stale; release not dispatched.\n" + "\n".join(stale))
         inputs = {
             "expected_sha": expected_sha,
             "bump": row.bump,
@@ -341,6 +346,25 @@ class ReleaseCoordinator:
             return POLL_CORRELATE
         self._note(row, token, "release.dispatched", {"inputs": inputs})
         return POLL_CORRELATE
+
+    def _tenant_pin_errors(self, row: ReleaseRun, token: str, sha: str) -> list[str]:
+        """TASK-3392: the Gates job's tenant-pin step, run before dispatch. Only a
+        definite stale verdict refuses; an unreadable check is left to the workflow."""
+        repo = row.github_repository
+        read_file = getattr(self.gateway, "read_file", None)
+        changed_files = getattr(self.gateway, "changed_files", None)
+        if read_file is None or changed_files is None:
+            return []
+        try:
+            errors = tenant_pins.check(
+                lambda path: read_file(repo, path, sha),
+                lambda base: changed_files(repo, base, sha),
+                repo,
+            )
+        except GitHubWorkflowError as exc:
+            self._note(row, token, "release.tenant_pins_unchecked", {"code": exc.code, "error": str(exc)})
+            return []
+        return errors or []
 
     def _correlate(self, row: ReleaseRun, token: str, snapshot: dict) -> float:
         plan = _loads(row.release_plan_json)
