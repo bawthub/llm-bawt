@@ -235,7 +235,12 @@ def checkout_script(dest: str) -> str:
             "git config --global --add safe.directory '*'; "
             "git -c protocol.version=2 fetch -q --depth 1 --no-tags file:///repo \"$1\"; "
             "git -c advice.detachedHead=false checkout -q FETCH_HEAD; "
-            "test \"$(git rev-parse HEAD)\" = \"$1\"; ")
+            "test \"$(git rev-parse HEAD)\" = \"$1\"; "
+            # TASK-3389: recent history plus the published origin/main, so a
+            # focused run can diff the change against its merge base. Best
+            # effort: without it the diff falls back to the commit itself.
+            "git -c protocol.version=2 fetch -q --depth 200 --no-tags file:///repo \"$1\" "
+            "'+refs/remotes/origin/main:refs/remotes/origin/main' 2>/dev/null || true; ")
 
 
 def _repo_mount(spec: dict) -> dict:
