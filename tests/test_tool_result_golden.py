@@ -482,7 +482,8 @@ def _seed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # The synthetic lookup has no live turn or provenance database.
     async def admit(self, name, arguments, *, preflight=False):
-        assert name in {"media_lookup", "media_queue", "media_history", "media_pipeline_status", "media_library_stats"}
+        assert name in {"media_lookup", "media_add", "media_queue", "media_history",
+                        "media_pipeline_status", "media_library_stats"}
         return None
 
     monkeypatch.setattr(ToolContentProvenance, "check", admit)
@@ -499,6 +500,16 @@ def _seed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_media_tools, "radarr_client", client({
         "title": "Blue Relay", "year": 2025, "tmdbId": 5162, "runtime": 95, "status": "released",
     }))
+
+
+def _seed_media_add(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    _seed_lookup(monkeypatch)
+    movies = _media_tools.radarr_client.return_value.__aenter__.return_value
+    movies.list_quality_profiles = AsyncMock(return_value=[{"id": 2, "name": "HD"}])
+    movies.list_root_folders = AsyncMock(return_value=[{"path": "/sample/movies", "freeSpace": 10000000000}])
+    movies.add_movie = AsyncMock(return_value={"id": 31, "title": "Blue Relay", "year": 2025, "monitored": True})
 
 
 def _seed_media_reads(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -681,6 +692,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
     ("media_lookup", _media_tools.media_lookup, {"query": "Blue Relay"}, _seed_lookup),
+    ("media_add", _media_tools.media_add, {"kind": "movie", "query": "Blue Relay", "search_now": False}, _seed_media_add),
+    ("media_add", _media_tools.media_add, {"kind": "series", "query": "Blue Relay", "search_now": False}, _seed_media_add),
     ("media_queue", _media_tools.media_queue, {}, _seed_media_reads),
     ("media_history", _media_tools.media_history, {}, _seed_media_reads),
     ("media_pipeline_status", _media_tools.media_pipeline_status, {"query": "Blue Relay"}, _seed_media_reads),

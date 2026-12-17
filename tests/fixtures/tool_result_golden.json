@@ -540,6 +540,36 @@
     {
       "agent": [
         {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"kind\\\":\\\"movie\\\",\\\"library_id\\\":31,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"profile\\\":\\\"HD\\\",\\\"root_folder\\\":\\\"/sample/movies\\\",\\\"monitored\\\":true,\\\"search_triggered\\\":false,\\\"message\\\":\\\"Added Blue Relay (2025) to Radarr\\\"}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "kind": "movie",
+        "query": "Blue Relay",
+        "search_now": false
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"kind\\\":\\\"movie\\\",\\\"library_id\\\":31,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"profile\\\":\\\"HD\\\",\\\"root_folder\\\":\\\"/sample/movies\\\",\\\"monitored\\\":true,\\\"search_triggered\\\":false,\\\"message\\\":\\\"Added Blue Relay (2025) to Radarr\\\"}\"}",
+      "tool": "media_add"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"already_in_library\\\":true,\\\"kind\\\":\\\"series\\\",\\\"library_id\\\":17,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"message\\\":\\\"Series already in Sonarr library\\\"}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "kind": "series",
+        "query": "Blue Relay",
+        "search_now": false
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"already_in_library\\\":true,\\\"kind\\\":\\\"series\\\",\\\"library_id\\\":17,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"message\\\":\\\"Series already in Sonarr library\\\"}\"}",
+      "tool": "media_add"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_queue\",\"data\":\"{\\\"sonarr\\\":{\\\"total\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}]},\\\"radarr\\\":{\\\"total\\\":0,\\\"items\\\":[]},\\\"sabnzbd\\\":{\\\"paused\\\":false,\\\"speed\\\":\\\"1 MB/s\\\",\\\"size_left\\\":null,\\\"time_left\\\":null,\\\"free_gb\\\":85.2,\\\"total_free_gb\\\":null,\\\"active_slots\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"errors\\\":{}}\"}",
           "type": "text"
         }
