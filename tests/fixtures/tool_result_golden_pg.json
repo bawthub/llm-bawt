@@ -3,6 +3,48 @@
     {
       "agent": [
         {
+          "text": "{\"id\":\"00000000000000000000000000000000\",\"status\":\"queued\",\"created_at\":1700000000.0,\"expires_at\":1700000300.0,\"updated_at\":1700000000.0,\"asset_id\":null,\"error\":null,\"request\":{\"asset_id\":\"ma_sampleaudio\",\"bot_id\":\"sample\",\"target\":\"media_player.study\",\"text\":null,\"user_id\":\"operator\",\"voice\":null}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "asset_id": "ma_sampleaudio",
+        "bot_id": "sample",
+        "idempotency_key": "study-demo",
+        "target": "media_player.study"
+      },
+      "chat": "{\"id\":\"00000000000000000000000000000000\",\"status\":\"queued\",\"created_at\":1700000000.0,\"expires_at\":1700000300.0,\"updated_at\":1700000000.0,\"asset_id\":null,\"error\":null,\"request\":{\"asset_id\":\"ma_sampleaudio\",\"bot_id\":\"sample\",\"target\":\"media_player.study\",\"text\":null,\"user_id\":\"operator\",\"voice\":null}}",
+      "tool": "home_audio_enqueue"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"id\":\"00000000000000000000000000000000\",\"status\":\"queued\",\"created_at\":1700000000.0,\"expires_at\":1700000300.0,\"updated_at\":1700000000.0,\"asset_id\":null,\"error\":null,\"request\":{\"asset_id\":\"ma_sampleaudio\",\"bot_id\":\"sample\",\"target\":\"media_player.study\",\"text\":null,\"user_id\":\"operator\",\"voice\":null}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "job_id": "00000000000000000000000000000000"
+      },
+      "chat": "{\"id\":\"00000000000000000000000000000000\",\"status\":\"queued\",\"created_at\":1700000000.0,\"expires_at\":1700000300.0,\"updated_at\":1700000000.0,\"asset_id\":null,\"error\":null,\"request\":{\"asset_id\":\"ma_sampleaudio\",\"bot_id\":\"sample\",\"target\":\"media_player.study\",\"text\":null,\"user_id\":\"operator\",\"voice\":null}}",
+      "tool": "home_audio_status"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"id\":\"00000000000000000000000000000000\",\"status\":\"cancelled\",\"created_at\":1700000000.0,\"expires_at\":1700000300.0,\"updated_at\":1700000000.0,\"asset_id\":null,\"error\":null,\"request\":{\"asset_id\":\"ma_sampleaudio\",\"bot_id\":\"sample\",\"target\":\"media_player.study\",\"text\":null,\"user_id\":\"operator\",\"voice\":null}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "job_id": "00000000000000000000000000000000"
+      },
+      "chat": "{\"id\":\"00000000000000000000000000000000\",\"status\":\"cancelled\",\"created_at\":1700000000.0,\"expires_at\":1700000300.0,\"updated_at\":1700000000.0,\"asset_id\":null,\"error\":null,\"request\":{\"asset_id\":\"ma_sampleaudio\",\"bot_id\":\"sample\",\"target\":\"media_player.study\",\"text\":null,\"user_id\":\"operator\",\"voice\":null}}",
+      "tool": "home_audio_cancel"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"operations\":[{\"slug\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"summary\":\"Restart the widget service\",\"risk_level\":\"low\",\"category\":\"restart\",\"args\":[\"target*\"]}],\"total\":1,\"detail\":\"ops_list_operations(slug=...) for description and args_schema\"}",
           "type": "text"
         }

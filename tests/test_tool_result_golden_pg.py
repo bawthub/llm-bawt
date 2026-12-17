@@ -111,7 +111,26 @@ def test_pg_tool_results_match_the_committed_golden(world, calls, wm, private_ap
                                 idempotency_key="sample-finished")["id"]
     ops_store.mark_terminal(finished, state="succeeded", exit_code=0, output_tail="widget restarted\n")
 
+    from types import SimpleNamespace
+    from uuid import UUID
+    from llm_bawt.integrations import home_audio_store
+    from llm_bawt.mcp_server import home_audio_tools as audio
+
+    # Exercise the real queue in the test database, without a playback worker.
+    store = home_audio_store.HomeAudioStore(world.engine)
+    target = "media_player.study"
+    job = UUID(int=1)
+    monkeypatch.setattr(home_audio_store, "uuid", SimpleNamespace(uuid4=lambda: job))
+    monkeypatch.setattr(home_audio_store, "time", SimpleNamespace(time=lambda: 1700000000.0))
+    monkeypatch.setattr(audio, "_store", lambda config: store)
+    monkeypatch.setattr(audio, "resolve_user_id", lambda user: "operator")
+    monkeypatch.setattr(audio.HomeAudioSettings, "load", lambda config: audio.HomeAudioSettings(targets=(target,)))
+
     cases = [
+        ("home_audio_enqueue", audio.home_audio_enqueue,
+         {"target": target, "bot_id": "sample", "asset_id": "ma_sampleaudio", "idempotency_key": "study-demo"}),
+        ("home_audio_status", audio.home_audio_status, {"job_id": job.hex}),
+        ("home_audio_cancel", audio.home_audio_cancel, {"job_id": job.hex}),
         ("ops_list_operations", ops_tools.ops_list_operations, {}),
         ("ops_list_operations", ops_tools.ops_list_operations, {"slug": "sample.restart-widget"}),
         ("ops_job_status", ops_tools.ops_job_status, {"job_id": finished, "output_tail_bytes": 200}),
@@ -131,7 +150,12 @@ def test_pg_tool_results_match_the_committed_golden(world, calls, wm, private_ap
         generated.append({**entry, "args": _stable(entry["args"]), "chat": _stable(entry["chat"]),
                           "agent": _stable(entry["agent"])})
     for entry in generated:
-        assert '"error"' not in entry["chat"], entry["chat"]
+        if entry["tool"].startswith("home_audio_"):
+            result = json.loads(entry["chat"])
+            assert result["error"] is None, result
+            assert result["status"] == ("cancelled" if entry["tool"] == "home_audio_cancel" else "queued")
+        else:
+            assert '"error"' not in entry["chat"], entry["chat"]
 
     rendered = json.dumps({"cases": generated}, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
     if os.environ.get("LLM_BAWT_UPDATE_TOOL_GOLDEN") == "1":
