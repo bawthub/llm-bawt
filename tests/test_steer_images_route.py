@@ -65,6 +65,11 @@ def test_images_ride_the_steer_with_the_manifest_outbound_only(monkeypatch, stor
     kwargs = subscriber.send_steer.await_args.kwargs
     assert kwargs["attachments"] == [IMAGE]
     assert kwargs["message"] == "what is this?\n\nMANIFEST"
+    # TASK-3406: the clean text, session and asset IDs ride along for a Stop
+    # sweep to re-admit without waiting for the history write below.
+    readmit = kwargs["readmit"]
+    assert readmit["content"] == "what is this?" and readmit["attachment_ids"] == ["ma_1"]
+    assert "session_id" in readmit
     # History keeps the clean text plus the durable refs on the steer message.
     args = memory.add_message.call_args.args
     assert args[1] == "what is this?" and args[5] == [REF]

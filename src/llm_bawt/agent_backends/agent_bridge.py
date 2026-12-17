@@ -121,25 +121,33 @@ async def _settle_bot_steer(payload: dict[str, Any], execution: Any) -> str | No
         logger.exception("Could not settle bot steer lifecycle %s", payload.get("steer_rpc_id"))
 
 
-async def _readmit_stop_swept_steer(meta: dict[str, Any], bot_id: str, user_id: str) -> None:
+async def _readmit_stop_swept_steer(
+    meta: dict[str, Any], bot_id: str, user_id: str,
+) -> tuple[str | None, Any]:
     """Queue a user steer Stop proved unstarted as the next turn (TASK-3406).
 
-    Awaited in event order, so several swept steers queue oldest first. Never
-    raises: a failure leaves the message as before, saved but unanswered.
+    Returns the ``(state, proof)`` clients should see. ``cancelled`` /
+    ``stop_sweep`` is forwarded only once the delivery row has committed; on
+    any failure the message is reported ``uncertain`` instead, so the client
+    keeps its recovery status. Awaited in event order (oldest first).
     """
-    from ..service.stop_swept_steer import is_stop_swept_user_steer, readmit_stop_swept_steer
+    from ..service.stop_swept_steer import (
+        PROOF_STOP_READMIT_FAILED, is_stop_swept_user_steer, readmit_stop_swept_steer,
+    )
 
+    state, proof = meta.get("state"), meta.get("proof")
     if not is_stop_swept_user_steer(meta):
-        return
+        return state, proof
     try:
         from ..service.dependencies import get_service
 
         await asyncio.to_thread(
-            readmit_stop_swept_steer, get_service(),
-            message_id=str(meta["message_id"]), bot_id=bot_id, user_id=user_id,
+            readmit_stop_swept_steer, get_service(), meta, bot_id=bot_id, user_id=user_id,
         )
     except Exception:
         logger.exception("Could not queue stop-swept steer %s", meta.get("message_id"))
+        return "uncertain", PROOF_STOP_READMIT_FAILED
+    return state, proof
 
 
 # ---------------------------------------------------------------------------
@@ -589,8 +597,9 @@ class AgentBridgeBackend(AgentBackend):
                                         if history_message_id is None:
                                             continue
                                         message_id = history_message_id
-                                elif message_id and bot_id and user_id:
-                                    await _readmit_stop_swept_steer(meta, bot_id, user_id)
+                                proof = meta.get("proof")
+                                if meta.get("origin") != "bot" and message_id and bot_id and user_id:
+                                    state, proof = await _readmit_stop_swept_steer(meta, bot_id, user_id)
                                 if message_id and state and bot_id and user_id:
                                     # Keep the consumption barrier in the SAME queue
                                     # as text/tools. A separate Redis publish can
@@ -598,7 +607,7 @@ class AgentBridgeBackend(AgentBackend):
                                     lifecycle = {
                                         "event": "steer_lifecycle", "message_id": message_id,
                                         "state": state, "origin": meta.get("origin"),
-                                        "proof": meta.get("proof"),
+                                        "proof": proof,
                                         "run_request_id": meta.get("run_request_id"),
                                         "steer_rpc_id": meta.get("steer_rpc_id"),
                                     }

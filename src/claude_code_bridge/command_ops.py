@@ -19,6 +19,7 @@ from agent_bridge.steer_contract import (
     FRAMED_MESSAGE_FIELD,
     INTERRUPT_FRAME_FIELD,
     INTERRUPT_ITEM_FIELD,
+    READMIT_FIELD,
 )
 from agent_bridge.publisher import COMMANDS_STREAM
 
@@ -254,6 +255,7 @@ class ClaudeCommandMixin:
                 # TASK-1300: app-rendered registry text, plus this RPC's id so
                 # a lifecycle event names the delivery generation it settles.
                 images = parse_steer_attachments(fields.get(ATTACHMENTS_FIELD))
+                readmit = fields.get(READMIT_FIELD) or None
                 await active_run.steer(
                     message, priority=priority, message_id=message_id or None,
                     origin=(fields.get("origin") or "system").strip().lower(),
@@ -261,6 +263,7 @@ class ClaudeCommandMixin:
                     interrupt_item=fields.get(INTERRUPT_ITEM_FIELD) or None,
                     steer_rpc_id=request_id or None,
                     **({"images": images} if images else {}),
+                    **({"readmit": readmit} if readmit else {}),
                 )
                 detail = "steered"
             # A steer adds a separate user message to this run; it does not

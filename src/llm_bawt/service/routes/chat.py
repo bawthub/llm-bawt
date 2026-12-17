@@ -395,6 +395,10 @@ async def steer_active_turn(
             queued_send_ahead, engine, bot_id=bot_id, user_id=user_id, session_id=session_id,
         ):
             raise HTTPException(status_code=409, detail=QUEUED_SEND_AHEAD)
+    # TASK-3406: what the app needs to run this message as the next turn if
+    # Stop sweeps it before the history write below commits.
+    readmit = ({"content": message, "session_id": session_id, "attachment_ids": asset_ids}
+               if origin == "user" and request.priority == "next" else None)
     try:
         for attempt in range(attempts):
             await asyncio.to_thread(
@@ -427,6 +431,7 @@ async def steer_active_turn(
                 priority=request.priority,
                 origin=origin,
                 **({"attachments": images} if images else {}),
+                **({"readmit": readmit} if readmit else {}),
                 **outbound_framing,
             )
             if result.get("ok") or result.get("error") != "no_active_run":

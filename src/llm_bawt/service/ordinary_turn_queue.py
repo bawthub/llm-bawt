@@ -73,7 +73,7 @@ class OrdinaryTurnDecision:
 
 def admit_agent_request(
     service: Any, request: Any, *, bot_id: str, user_id: str, user_prompt: str,
-    chat_reset: bool = False,
+    chat_reset: bool = False, allow_steer: bool = True,
 ) -> OrdinaryTurnDecision:
     """Submit one ordinary request through the durable dispatcher."""
     # Preserve omission provenance before the queued request is normalized.
@@ -84,7 +84,7 @@ def admit_agent_request(
         queue = OrdinaryTurnQueue(service._turn_log_store, getattr(dispatcher, "store", None))
     return queue.decide(
         request=queued_request, bot_id=bot_id, user_id=user_id, user_prompt=user_prompt,
-        chat_reset=chat_reset,
+        chat_reset=chat_reset, **({} if allow_steer else {"allow_steer": False}),
     )
 
 
@@ -148,8 +148,10 @@ class OrdinaryTurnQueue:
 
     def decide(
         self, *, request: Any, bot_id: str, user_id: str, user_prompt: str,
-        chat_reset: bool = False,
+        chat_reset: bool = False, allow_steer: bool = True,
     ) -> OrdinaryTurnDecision:
+        """``allow_steer=False`` (TASK-3406): typed text that must be its own
+        next turn, never a steer into whatever run is live at the claim."""
         message_id = getattr(request, "user_message_id", None)
         # TASK-3360: inline attachment bytes never enter the durable row.
         from .private_attachments import vault_inline_data
@@ -162,7 +164,7 @@ class OrdinaryTurnQueue:
         # step, like a spoken line. The claim fences it to the same conversation.
         # Media, Send anyway and resets keep waiting for the turn to end.
         user_text_steer = (
-            not voice_input and not chat_reset
+            allow_steer and not voice_input and not chat_reset
             and not (isinstance(raw_sender, str) and raw_sender.strip())
             and not bool(getattr(request, "send_past_freeze", False))
             and not payload_has_media(payload)

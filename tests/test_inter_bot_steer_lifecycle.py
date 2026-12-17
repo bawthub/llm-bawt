@@ -278,14 +278,11 @@ def test_the_run_stream_settles_only_bot_steers_and_publishes_every_one(monkeypa
         assert events[1]["steer_rpc_id"] == _payload("cancelled")["steer_rpc_id"]
 
 
-def test_the_run_stream_requeues_only_a_stop_swept_user_steer(monkeypatch):
-    """TASK-3406: a user steer Stop proved unstarted is queued as the next turn,
-    in event order; the user's own Cancel, other proofs and bot steers are not."""
+def _stop_stream(monkeypatch, events, readmit):
+    """Run AgentBridgeBackend.stream_raw over ``events``; returns forwarded lifecycles."""
     from agent_bridge.events import AgentEvent, AgentEventKind
     from llm_bawt.agent_backends import agent_bridge as module
     from llm_bawt.service import dependencies, stop_swept_steer
-
-    readmitted = []
 
     def lifecycle_event(n, origin, state, proof):
         raw = {**_payload(state, proof=proof, origin=origin), "message_id": f"m{n}"}
@@ -303,12 +300,8 @@ def test_the_run_stream_requeues_only_a_stop_swept_user_steer(monkeypatch):
             return None
 
         async def subscribe_run(self, *_args, **_kwargs):
-            yield lifecycle_event(1, "user", "cancelled", "stop_sweep")
-            yield lifecycle_event(2, "user", "cancelled", "cli_terminal")  # user's Cancel
-            yield lifecycle_event(3, "user", "cancelled", "sweep_receipt")
-            yield lifecycle_event(4, "user", "uncertain", "teardown")
-            yield lifecycle_event(5, "bot", "cancelled", "stop_sweep")
-            yield lifecycle_event(6, "user", "cancelled", "stop_sweep")
+            for n, (origin, state, proof) in enumerate(events, start=1):
+                yield lifecycle_event(n, origin, state, proof)
 
         async def publish_tool_event(self, bot_id, user_id, event):
             return None
@@ -325,16 +318,47 @@ def test_the_run_stream_requeues_only_a_stop_swept_user_steer(monkeypatch):
     monkeypatch.setattr("agent_bridge.subscriber.RedisSubscriber", Subscriber)
     monkeypatch.setattr(module, "_settle_bot_steer", settle)
     monkeypatch.setattr(dependencies, "get_service", lambda: "svc")
-    monkeypatch.setattr(stop_swept_steer, "readmit_stop_swept_steer",
-                        lambda service, **kw: readmitted.append((service, kw)))
-    list(module.AgentBridgeBackend().stream_raw(
+    monkeypatch.setattr(stop_swept_steer, "readmit_stop_swept_steer", readmit)
+    queued = list(module.AgentBridgeBackend().stream_raw(
         "hello", {"bot_id": "byte", "user_id": "operator", "model": "claude-opus-5-5",
                   "timeout_seconds": 1, "ordered_steer_events": True},
     ))
-    assert readmitted == [
-        ("svc", {"message_id": "m1", "bot_id": "byte", "user_id": "operator"}),
-        ("svc", {"message_id": "m6", "bot_id": "byte", "user_id": "operator"}),
-    ]
+    return [(e["message_id"], e["state"], e["proof"]) for e in queued
+            if isinstance(e, dict) and e.get("event") == "steer_lifecycle"]
+
+
+def test_the_run_stream_requeues_only_a_stop_swept_user_steer(monkeypatch):
+    """TASK-3406: a user steer Stop proved unstarted is queued as the next turn,
+    in event order, before its cancel is forwarded; the user's own Cancel,
+    other proofs and bot steers are not."""
+    readmitted = []
+
+    def readmit(service, meta, **kw):
+        readmitted.append((service, meta["message_id"], kw))
+
+    forwarded = _stop_stream(monkeypatch, [
+        ("user", "cancelled", "stop_sweep"),
+        ("user", "cancelled", "cli_terminal"),  # the user's own Cancel
+        ("user", "cancelled", "sweep_receipt"),
+        ("user", "uncertain", "teardown"),
+        ("bot", "cancelled", "stop_sweep"),
+        ("user", "cancelled", "stop_sweep"),
+    ], readmit)
+    kw = {"bot_id": "byte", "user_id": "operator"}
+    assert readmitted == [("svc", "m1", kw), ("svc", "m6", kw)]
+    assert ("m1", "cancelled", "stop_sweep") in forwarded
+    assert ("m6", "cancelled", "stop_sweep") in forwarded
+    assert ("m2", "cancelled", "cli_terminal") in forwarded
+
+
+def test_a_failed_stop_readmission_is_forwarded_uncertain_not_cancelled(monkeypatch):
+    """Review B2: the CLI already withdrew it, so a failed admission must keep
+    the client's recovery status instead of a silent cancel."""
+    def readmit(service, meta, **kw):
+        raise RuntimeError("transient database error")
+
+    forwarded = _stop_stream(monkeypatch, [("user", "cancelled", "stop_sweep")], readmit)
+    assert forwarded == [("m1", "uncertain", "stop_readmit_failed")]
 
 
 # --- registry-rendered steer framing ------------------------------------------
