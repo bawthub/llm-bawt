@@ -677,7 +677,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "Bot-tag section for AGENT backends (TASK-1249). Optional variables: "
                 "{own_tag_instructions} (instructions of this bot's role tags, or "
                 "their descriptions), {bot_roster} (visible agent bots: tags, "
-                "endpoint ref, provider) and {tag_catalog} (role tags: name, "
+                "provider) and {tag_catalog} (role tags: name, "
                 "description, capabilities). Literal braces must be doubled. The "
                 "product default ships a body; an empty override injects nothing. "
                 "Supports per-bot "

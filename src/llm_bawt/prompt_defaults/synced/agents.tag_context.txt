@@ -4,7 +4,7 @@ Instructions from your tags:
 
 {own_tag_instructions}
 
-Agent bots (tags; endpoint; provider):
+Agent bots (tags; provider):
 {bot_roster}
 
 Custom tags (capabilities):

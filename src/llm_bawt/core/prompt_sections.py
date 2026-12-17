@@ -26,7 +26,7 @@ class PromptSectionsMixin:
     # --- stable section renderers (walked by _walk_manifest, STABLE) --------
     def _sec_user_context(self, builder: PromptBuilder, prompt: str) -> None:
         """Section 1: User profile context."""
-        if self._db_available and self.profile_manager:
+        if self.profile_manager:  # set only with a reachable DB (TASK-3442)
             try:
                 # TASK-2723: shared traits plus this bot's own private ones.
                 user_context = self.profile_manager.get_user_profile_summary(
@@ -45,7 +45,7 @@ class PromptSectionsMixin:
                         console.print(f"[dim]{'─' * 30}[/dim]")
             except Exception as e:
                 logger.warning(f"Failed to load user profile: {e}")
-        elif self._db_available and self.profile_name_reader:
+        elif self.profile_name_reader:
             # TASK-2643: a bot without memory gets only the person's name.
             try:
                 name_context = self.profile_name_reader.get_user_name_summary(self.user_id)
@@ -87,7 +87,7 @@ class PromptSectionsMixin:
 
     def _sec_bot_traits(self, builder: PromptBuilder, prompt: str) -> None:
         """Section 2: Bot personality traits."""
-        if self._db_available and self.profile_manager:
+        if self.profile_manager:  # set only with a reachable DB (TASK-3442)
             try:
                 bot_context = self.profile_manager.get_bot_profile_summary(self.bot_id)
                 if bot_context:

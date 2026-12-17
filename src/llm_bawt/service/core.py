@@ -318,10 +318,31 @@ class ServiceLLMBawt(BaseLLMBawt):
         )
         self.load_history()
 
+    def _init_agent_profile_readers(self, config: Config) -> None:
+        """TASK-3442: a durable agent's system prompt must not depend on the
+        turn's ``augment_memory``. Notices and wake-ups run in local mode, and
+        without the profile sections their cold sessions got a different
+        prefix from ordinary turns, rewriting the whole prompt cache. Only the
+        profile readers are set up; memory augmentation stays off."""
+        from ..bot_types import durable_agent_backend
+
+        if not durable_agent_backend(self.bot) or not has_database_credentials(config):
+            return
+        try:
+            from .dependencies import get_profile_manager
+
+            if self.bot.requires_memory:
+                self.profile_manager = get_profile_manager(config)
+            else:
+                self.profile_name_reader = get_profile_manager(config)
+        except Exception as e:
+            logger.debug(f"Agent profile readers unavailable: {e}")
+
     def _init_memory(self, config: Config):
         """Initialize memory client and profile manager for service-side operation."""
         if self.local_mode:
             logger.debug("Local mode enabled - skipping memory augmentation")
+            self._init_agent_profile_readers(config)
             return
 
         if not has_database_credentials(config):

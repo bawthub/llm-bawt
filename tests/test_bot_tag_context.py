@@ -44,9 +44,9 @@ def test_facts_render_sorted_with_instructions_or_descriptions():
         "### Fixture B (`fixture_b`)\nReview the commit, not the summary.\n\n"
         "### Fixture C (`fixture_c`)")
     assert rendered.bot_roster == (
-        "- fixture-one: tags fixture_a, fixture_b; endpoint model-x@path-y; provider vendor-z\n"
-        "- fixture-plain: tags none; endpoint model-x@path-y; provider vendor-z\n"
-        "- fixture-two: tags fixture_b; endpoint unknown; provider unknown")
+        "- fixture-one: tags fixture_a, fixture_b; provider vendor-z\n"
+        "- fixture-plain: tags none; provider vendor-z\n"
+        "- fixture-two: tags fixture_b; provider unknown")
     assert rendered.tag_catalog == (
         "- `fixture_a` (Fixture A): capabilities implement. Builds things.\n"
         "- `fixture_b` (Fixture B): capabilities review. Checks things.\n"

@@ -415,9 +415,9 @@ def test_tag_context_facts_list_visible_agent_bots_and_this_bots_instructions(ta
                                "fixture-bot", bodies.get, profiles=tags.store.list_all())
 
     assert context.bot_roster == (
-        "- fixture-bot: tags fixture_role; endpoint unknown; provider unknown"
+        "- fixture-bot: tags fixture_role; provider unknown"
         "; description: They review carefully.\n"
-        "- fixture-plain: tags none; endpoint unknown; provider unknown")
+        "- fixture-plain: tags none; provider unknown")
     assert context.own_tag_instructions == "### Fixture Role (`fixture_role`)\nReview carefully."
     assert context.tag_catalog == "- `fixture_role` (Fixture Role): capabilities review"
     assert context.flags == ()
