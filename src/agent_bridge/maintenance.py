@@ -14,7 +14,8 @@ def is_compact_command(message: str | None) -> bool:
     return bool(parts and parts[0] == "/compact")
 
 
-_SEED_SIZE = re.compile(r"(\d{1,6})([mhk])", re.IGNORECASE)
+_SEED_SIZE = re.compile(r"(\d{1,6})([mhdwk])", re.IGNORECASE)
+_WINDOW_MINUTES = {"m": 1, "h": 60, "d": 24 * 60, "w": 7 * 24 * 60}
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,8 @@ class SeedSize:
         if self.tokens is not None:
             return f"{self.tokens // 1000}k"
         minutes = int(self.minutes or 0)
+        if minutes and minutes % _WINDOW_MINUTES["d"] == 0:
+            return f"{minutes // _WINDOW_MINUTES['d']}d"
         return f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"
 
     def to_dict(self) -> dict:
@@ -61,7 +64,7 @@ class SeedSize:
             return None
         if unit == "k":
             return cls(tokens=value * 1000)
-        return cls(minutes=value * 60 if unit == "h" else value)
+        return cls(minutes=value * _WINDOW_MINUTES[unit])
 
 
 @dataclass(frozen=True)

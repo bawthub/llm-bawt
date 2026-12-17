@@ -63,6 +63,18 @@ def test_a_leading_size_is_parsed_and_the_rest_is_the_follow_up():
     assert new_command_follow_up("/new 30k") is None
 
 
+def test_days_and_weeks_are_windows_not_messages():
+    week = parse_new_command("/new 7d")
+    assert week.seed == SeedSize(minutes=7 * 24 * 60)
+    assert week.follow_up is None and is_reset_bookkeeping("user", "/new 7d")
+    assert week == parse_new_command("/new 1W")
+    assert week.seed.label == "7d"
+    command = parse_new_command("/new 2w keep going")
+    assert command.seed == SeedSize(minutes=14 * 24 * 60)
+    assert command.follow_up == "keep going"
+    assert new_command_follow_up("/new 0d") == "0d"
+
+
 def test_only_an_exact_first_token_is_a_size():
     for text, follow_up in (("/new hello", "hello"), ("/new 0h", "0h"), ("/new 1.5h", "1.5h"),
                             ("/new 1hr later", "1hr later"), ("/new later 1h", "later 1h")):
