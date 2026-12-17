@@ -40,6 +40,7 @@ from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
 from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
@@ -283,6 +284,61 @@ def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "_forget_owner", lambda bot_id: "sample-user")
 
 
+def _schedule_row(body: dict[str, Any]) -> dict[str, Any]:
+    """The prompt-schedule route's reply: the real ``schedule_view`` of the saved row."""
+    from llm_bawt.service.prompt_schedule_management import schedule_view
+
+    job = SimpleNamespace(id="schedule-1", bot_id=body["bot_id"], enabled=True,
+                          next_run_at=datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc))
+    schedule = SimpleNamespace(
+        target_mode="specific", timing_json=body["timing"], owner_user_id="sample-user",
+        creator_bot_id="sample-coder", requested_model=None, candidate_bot_ids=None, lifecycle="active",
+        revision=1, created_at="2026-01-01T10:00:00+00:00", updated_at="2026-01-01T10:00:00+00:00",
+        **{k: body.get(k) for k in ("name", "description", "prompt", "task_id", "task_owner_bot_id",
+                                    "clear_context", "augment_memory", "missed_policy", "misfire_grace_seconds")})
+    from fastapi.encoders import jsonable_encoder
+
+    return jsonable_encoder(schedule_view(job, schedule))
+
+
+def _seed_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llm_bawt.bot_access.service import ServicePrincipal
+    from llm_bawt.mcp_server import schedule_tools
+
+    saved: list[dict[str, Any]] = []
+
+    async def fake_request(method: str, path: str, user: str, body: dict | None = None,
+                           params: dict | None = None, *, headers: dict | None = None) -> SimpleNamespace:
+        if method == "POST":
+            saved.append(_schedule_row(body))
+            reply: Any = saved[-1]
+        elif params and "wakeup_bot_id" in params:
+            once = {"kind": "once", "once_at": "2026-01-01T10:30:00+00:00", "timezone": "UTC"}
+            reply = {"schedules": [_schedule_row({"bot_id": "sample-coder", "timing": once,
+                                                  "name": "wakeup:sample-coder:0123456789abcdef:TASK-11",
+                                                  "description": "task_id=TASK-11", "task_id": "TASK-11",
+                                                  "prompt": "[Scheduled wake-up from sample-coder, TASK-11]\n\nCheck CI."})],
+                     "total_count": 1}
+        else:
+            return SimpleNamespace(status_code=404, json=lambda: {"detail": "Schedule not found"}, text="")
+        return SimpleNamespace(status_code=200, json=lambda: reply, text="")
+
+    async def task_owner(task: str) -> str:
+        return "sample-coder"
+
+    async def short_task_id(ref: str | None) -> str | None:
+        return ref
+
+    monkeypatch.setattr(schedule_tools, "_request", fake_request)
+    monkeypatch.setattr(schedule_tools, "_caller",
+                        lambda arguments: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
+    monkeypatch.setattr(schedule_tools, "_target_refusal", lambda target, caller: None)
+    monkeypatch.setattr(schedule_tools, "task_owner", task_owner)
+    monkeypatch.setattr(schedule_tools, "short_task_id", short_task_id)
+    monkeypatch.setattr(schedule_tools, "_now", lambda: datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(ServicePrincipal, "mint", lambda self, purpose, invocation: "proof")
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -311,6 +367,9 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
      {"bot_id": "sample-coder", "message_id": "00000002", "before": 1, "after": 1}, _seed_messages),
     ("messages_preview_recent", _server.preview_recent_messages, {"bot_id": "sample-coder", "count": 2},
      _seed_messages),
+    ("schedule_wakeup", _schedule_tools.schedule_wakeup,
+     {"message": "Check CI.", "in_minutes": 30, "task_id": "TASK-11", "idempotency_key": "ci-check"}, _seed_schedules),
+    ("schedule_wakeup", _schedule_tools.schedule_wakeup, {"action": "list"}, _seed_schedules),
 ]
 
 

@@ -345,6 +345,29 @@
       },
       "chat": "{\"id\":\"00000001-0000-4000-8000-000000000000\",\"role\":\"user\",\"content\":\"Sample message 1 about the widget.\",\"timestamp\":1767261660.0}\n{\"id\":\"00000002-0000-4000-8000-000000000000\",\"role\":\"assistant\",\"content\":\"Sample message 2 about the widget.\",\"timestamp\":1767261720.0}",
       "tool": "messages_preview_recent"
+    },
+    {
+      "agent": {
+        "result": "{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:cac601dc74bc9487:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}"
+      },
+      "args": {
+        "idempotency_key": "ci-check",
+        "in_minutes": 30,
+        "message": "Check CI.",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:cac601dc74bc9487:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}",
+      "tool": "schedule_wakeup"
+    },
+    {
+      "agent": {
+        "result": "{\"wakeups\":[{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:0123456789abcdef:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}]}"
+      },
+      "args": {
+        "action": "list"
+      },
+      "chat": "{\"wakeups\":[{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:0123456789abcdef:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}]}",
+      "tool": "schedule_wakeup"
     }
   ]
 }
