@@ -231,3 +231,50 @@ def test_only_compacting_chat_bots_leave_live_threads_to_turn_end(monkeypatch):
     assert job_skipped_threads(config, chat, _settings(threshold=0), summarizer) == set()
     monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: False)
     assert job_skipped_threads(config, chat, _settings(), summarizer) == set()
+
+
+def test_a_turn_after_the_gap_starts_at_the_history_tokens_window():
+    """TASK-3391: growth is per conversation; one long thread must not carry over."""
+    earlier = _turns(40, start=1_000.0)
+    later = _turns(3, start=1_000.0 + 12 * 3600)  # twelve hours of quiet
+    for m in later:
+        m.db_id = f"n{m.db_id}"
+    hm = _history({"history_tokens": 300, "conversation_gap_hours": 0.5})
+    hm.messages = earlier + later
+    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+
+    raw = [m for m in hm.get_context_messages(max_tokens=10**6)
+           if m.role in ("user", "assistant")]
+
+    assert sum(estimate_message_tokens(m.content) for m in raw) <= 300
+    assert hm.last_assembly["raw_cap"] == 300
+    assert raw[-1].content == later[-1].content
+
+
+def test_the_current_conversation_still_grows_past_history_tokens():
+    earlier = _turns(10, start=1_000.0)
+    current = _turns(20, start=1_000.0 + 12 * 3600)
+    hm = _history({"history_tokens": 200, "conversation_gap_hours": 0.5})
+    hm.messages = earlier + current
+    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+
+    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6)
+           if m.role in ("user", "assistant")]
+
+    assert raw == [m.content for m in current]
+
+
+def test_an_earlier_conversations_summaries_keep_the_count_cap():
+    earlier = [
+        Message("summary", f"[HISTORICAL SUMMARY]\nearlier {i}", timestamp=10 + i,
+                db_id=f"e{i}", session_id="t1")
+        for i in range(4)
+    ]
+    hm = _history({"history_tokens": 100_000, "summary_count": 1,
+                   "conversation_gap_hours": 0.5})
+    hm.messages = earlier + _turns(3, start=10 + 12 * 3600)
+    hm.compaction = CompactionWindow(threshold=50_000, target=20_000)
+
+    kept = [m for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]
+
+    assert len(kept) == 1
