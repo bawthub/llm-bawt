@@ -44,6 +44,7 @@ from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import recall_tools as _recall_tools
+from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
@@ -472,6 +473,25 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_web(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
+    from llm_bawt.search import multi
+    from llm_bawt.search.base import SearchProvider, SearchResult
+
+    class Client:
+        def search(self, query, max_results):
+            return [SearchResult(title="Widget guide", url="https://example.test/guide",
+                                 snippet="Installing a widget", score=0.9, source=SearchProvider.BRAVE)]
+
+    # This synthetic query has no live turn or provenance database.
+    async def admit(self, name, arguments, *, preflight=False):
+        assert name == "web_search"
+        return None
+
+    monkeypatch.setattr(ToolContentProvenance, "check", admit)
+    monkeypatch.setattr(multi, "get_search_client", lambda config, **kwargs: Client())
+
+
 def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     """The real RecallService over fixed message evidence and a canned
     synthesis; only the database scope, sources and model are faked."""
@@ -561,6 +581,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("monitors_upsert", _monitor_tools.monitors_upsert,
      {"definition": {"slug": "sample.api", "name": "Sample API", "group": "Core", "kind": "http",
                      "target": "http://api.example.test/health"}}, _seed_monitors),
+    ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("context_recall", _recall_tools.context_recall,
      {"request": {"query": "why the blue relay theme", "sources": ["messages"]}}, _seed_recall),
 ]
