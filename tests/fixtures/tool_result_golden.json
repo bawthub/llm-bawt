@@ -204,6 +204,48 @@
       "args": {},
       "chat": "{\"id\":\"project-1\",\"name\":\"Sample project\",\"descriptionChars\":15,\"color\":null,\"icon\":null,\"agentBotId\":\"sample-coder\",\"taskCount\":3,\"createdAt\":null,\"updatedAt\":\"2026-01-01T10:00:00Z\"}",
       "tool": "projects_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"max_attempts\":3,\"task_id\":\"TASK-11\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"success\":true,\"delivery\":\"auto\",\"note\":\"Delivery is durable. It steers the target's running turn only if that turn is on the same task; otherwise it starts the target's next turn.\",\"dispatched\":true,\"full_receipt\":\"bots_delivery_get(delivery_id)\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "message": "TASK-11: please review the change.",
+        "sender_bot_id": "sample-coder",
+        "target_bot_id": "sample-reviewer",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"max_attempts\":3,\"task_id\":\"TASK-11\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"success\":true,\"delivery\":\"auto\",\"note\":\"Delivery is durable. It steers the target's running turn only if that turn is on the same task; otherwise it starts the target's next turn.\",\"dispatched\":true,\"full_receipt\":\"bots_delivery_get(delivery_id)\"}",
+      "tool": "bots_send_message"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"deliveries\":[{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"0/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"delivered_at\":\"2026-01-01T10:05:00+00:00\",\"target_turn_id\":\"turn-3\",\"preview\":\"TASK-11: please review the change.\"},{\"delivery_id\":\"delivery-2\",\"status\":\"FAILED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"3/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"last_error\":\"target bot is inactive\",\"preview\":\"TASK-11: please review the change.\"}],\"total\":2}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"deliveries\":[{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"0/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"delivered_at\":\"2026-01-01T10:05:00+00:00\",\"target_turn_id\":\"turn-3\",\"preview\":\"TASK-11: please review the change.\"},{\"delivery_id\":\"delivery-2\",\"status\":\"FAILED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"3/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"last_error\":\"target bot is inactive\",\"preview\":\"TASK-11: please review the change.\"}],\"total\":2}",
+      "tool": "bots_deliveries_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":\"turn-3\",\"sender_turn_id\":null,\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":\"TASK-11\",\"message_kind\":null,\"metadata\":{},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":420,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "delivery_id": "delivery-1"
+      },
+      "chat": "{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":\"turn-3\",\"sender_turn_id\":null,\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":\"TASK-11\",\"message_kind\":null,\"metadata\":{},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":420,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null}",
+      "tool": "bots_delivery_get"
     }
   ]
 }

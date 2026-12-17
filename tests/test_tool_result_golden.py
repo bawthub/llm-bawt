@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -36,7 +37,9 @@ from mcp import Client
 import llm_bawt.mcp_server.server  # noqa: F401  registers tools; import first
 from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
-from llm_bawt.mcp_server import inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.inter_bot_delivery import submission_result
+from llm_bawt.inter_bot_delivery_record import DeliveryRecord
+from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
@@ -183,6 +186,65 @@ def _seed_task_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(project_tools, "_api_get", fake_get)
 
 
+def _delivery(**overrides: Any) -> DeliveryRecord:
+    at = datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+    row = {"id": "delivery-1", "sender_bot_id": "sample-coder", "target_bot_id": "sample-reviewer",
+           "message": "TASK-11: please review the change.", "user_message_id": "message-1", "turn_id": "turn-2",
+           "status": "QUEUED", "attempt_count": 0, "max_attempts": 3, "idempotency_key": None,
+           "project_id": None, "task_id": "TASK-11", "message_kind": None, "metadata_json": {},
+           "payload_json": {"reply_mode": "async"}, "created_at": at, "updated_at": at, "available_at": at,
+           "delivery_mode": "auto", "session_policy": "continue", "overflow_recovery_count": 0, "revision": 1}
+    return DeliveryRecord.from_mapping({**row, **overrides})
+
+
+class _DeliveryRoutes:
+    """The app's delivery routes, answered from real ``DeliveryRecord`` views."""
+
+    def __init__(self, *_: Any, **__: Any) -> None:
+        pass
+
+    async def __aenter__(self) -> "_DeliveryRoutes":
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        return None
+
+    @staticmethod
+    def _response(body: Any) -> SimpleNamespace:
+        return SimpleNamespace(status_code=200, json=lambda: body, raise_for_status=lambda: None)
+
+    async def post(self, url: str, json: Any = None, **_: Any) -> SimpleNamespace:
+        assert url.endswith("/v1/inter-bot-deliveries"), url
+        _, receipt = submission_result(_delivery(), duplicate=False, target_exists=True, requested_delivery="auto")
+        return self._response(receipt)
+
+class _DeliveryStore:
+    """Bot-scoped reads go straight to the delivery store, not the app route."""
+
+    engine = object()
+
+    def __init__(self, *_: Any, **__: Any) -> None:
+        pass
+
+    def get(self, delivery_id: str, **_: Any) -> DeliveryRecord:
+        return _delivery(status="DELIVERED", target_turn_id="turn-3", response_chars=420)
+
+    def list(self, **_: Any) -> list[DeliveryRecord]:
+        return [_delivery(status="DELIVERED", delivered_at=datetime(2026, 1, 1, 10, 5, tzinfo=timezone.utc),
+                          target_turn_id="turn-3"),
+                _delivery(id="delivery-2", status="FAILED", attempt_count=3, last_error="target bot is inactive")]
+
+
+def _seed_deliveries(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def none(*_: Any, **__: Any) -> None:
+        return None
+
+    monkeypatch.setattr(inter_bot_tools, "_target_refusal", none)
+    monkeypatch.setattr(inter_bot_tools, "_waited_reply_origin", none)
+    monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", _DeliveryRoutes)
+    monkeypatch.setattr(bot_access_deliveries, "InterBotDeliveryStore", _DeliveryStore)
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -202,6 +264,11 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("steps_add", step_tools.add_steps, {"task_id": "TASK-11", "steps": [{"title": "Check the change"}]},
      _seed_task_writes),
     ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
+    ("bots_send_message", inter_bot_tools.send_message_to_bot,
+     {"target_bot_id": "sample-reviewer", "message": "TASK-11: please review the change.",
+      "sender_bot_id": "sample-coder", "task_id": "TASK-11"}, _seed_deliveries),
+    ("bots_deliveries_list", inter_bot_tools.list_deliveries, {"task_id": "TASK-11"}, _seed_deliveries),
+    ("bots_delivery_get", inter_bot_tools.get_delivery, {"delivery_id": "delivery-1"}, _seed_deliveries),
 ]
 
 
