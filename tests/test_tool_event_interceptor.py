@@ -457,3 +457,24 @@ def test_idle_flush_survives_non_flushing_frames_before_the_tool_call():
     assert seen_tool_with == ["Short tail."]
     # Published exactly once over the whole turn.
     assert [e["delta"] for e in h.published if e["_type"] == "text_delta"] == ["Short tail."]
+
+
+def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
+    # TASK-3378: early row at tool-use start; the real start fills it in.
+    h = _make()
+    out = list(h.it.run([
+        "Writing.",
+        {"event": "tool_pending", "name": "Write", "tool_use_id": "tu1", "provider": "claude"},
+        {"event": "tool_call", "name": "Write", "arguments": {"p": 1}, "tool_use_id": "tu1",
+         "provider": "claude"},
+    ]))
+    assert [o for o in out if isinstance(o, dict) and o.get("event") == "tool_pending"] == []
+    assert _types(h.published) == [
+        ("text_delta", None), ("tool_event", "tool_start"), ("tool_event", "tool_start"),
+    ]
+    _, pending, real = h.published
+    assert pending["pending"] is True and pending["arguments"] == {}
+    assert not real.get("pending") and real["arguments"] == {"p": 1}
+    assert pending["call_id"] == real["call_id"]
+    assert pending["text_offset"] == real["text_offset"] == js_len("Writing.")
+    assert len(h.ctx.tool_call_details_holder) == 1

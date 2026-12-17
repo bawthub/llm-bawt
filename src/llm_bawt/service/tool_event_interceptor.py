@@ -96,6 +96,9 @@ class ToolEventInterceptor:
         self.confirmed_start_reaped = confirmed_start_reaped
         self.state = InterceptorState()
         self._protocol_partial_text = ""
+        # TASK-3378: call ids already shown as pending rows, by tool_use_id,
+        # so the real tool_start reuses the id and the UI fills that row in.
+        self._pending_call_ids: dict[str, str] = {}
         # Per-turn identity, read once like the closure's captured locals.
         self.turn_id = ctx.turn_log_id
         self.trigger_message_id = ctx.trigger_message_id
@@ -292,6 +295,14 @@ class ToolEventInterceptor:
                     continue
                 if evt == "llm_response":
                     self._on_llm_response(item)
+                    continue
+                if evt == "tool_pending":
+                    # Same text-block boundary as the real call, which follows
+                    # once its args are written; display-only, not yielded.
+                    st.saw_tool = True
+                    self.flush_text()
+                    self._publish_tts("", end_block=True)
+                    self._on_tool_pending(item)
                     continue
                 if evt in ("tool_call", "tool_result"):
                     # A sub-agent's tool runs concurrently with the parent's
@@ -501,9 +512,40 @@ class ToolEventInterceptor:
             "ts": time.time(),
         })
 
+    def _on_tool_pending(self, item: dict) -> None:
+        tool_use_id = item.get("tool_use_id")
+        if not tool_use_id or tool_use_id in self._pending_call_ids:
+            return
+        cid = f"call_{uuid.uuid4().hex[:8]}"
+        self._pending_call_ids[tool_use_id] = cid
+        self.publish({
+            "_type": "tool_event",
+            "event": "tool_start",
+            # Not persisted or registered; the real tool_start (same call_id)
+            # carries the arguments and owns the timeline row.
+            "pending": True,
+            "turn_id": self.turn_id,
+            "trigger_message_id": item.get("trigger_message_id") or self.trigger_message_id,
+            "bot_id": self.bot_id,
+            "user_id": self.user_id,
+            "tool_name": item.get("name", "unknown"),
+            "arguments": {},
+            "call_id": cid,
+            "tool_use_id": tool_use_id,
+            "parent_tool_use_id": None,
+            "iteration": 1,
+            "provider": item.get("provider"),
+            "ts": time.time(),
+            "text_offset": self.state.text_chars,
+            "reasoning_offset": self.state.reasoning_units,
+        })
+
     def _on_tool_call(self, item: dict) -> None:
         text_chars = self.state.text_chars
-        cid = f"call_{uuid.uuid4().hex[:8]}"
+        cid = (
+            self._pending_call_ids.pop(item.get("tool_use_id") or "", None)
+            or f"call_{uuid.uuid4().hex[:8]}"
+        )
         self.tool_calls.start(
             call_id=cid,
             tool_name=item.get("name", "unknown"),

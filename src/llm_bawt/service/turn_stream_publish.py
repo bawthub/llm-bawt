@@ -66,7 +66,7 @@ class TurnStreamPublishMixin:
         event such as ``turn_complete``.
         """
         if event_dict.get("_type") == "tool_event":
-            if event_dict.get("event") == "tool_start":
+            if event_dict.get("event") == "tool_start" and not event_dict.get("pending"):
                 try:
                     event_dict = _tool_event_coordinator.start(event_dict)
                 except Exception:

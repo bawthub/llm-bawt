@@ -70,6 +70,16 @@ class StreamBlockState:
                 model_side_effects = True
                 self.current_tool_name = block.get("name", "unknown")
                 self.current_tool_input = ""
+                # TASK-3378: show the row now; TOOL_START fills in the args
+                # once the model finishes writing them (can take 10+ s).
+                if block.get("id"):
+                    seq += 1
+                    self.bridge._publish_event(
+                        self.request_id, self.session_key, seq,
+                        kind=AgentEventKind.TOOL_PENDING,
+                        tool_name=self.current_tool_name,
+                        tool_use_id=block.get("id"),
+                    )
             elif block.get("type") == "text":
                 # Each new text block needs a real streamed separator so the
                 # final message and tool text offsets agree with the UI.

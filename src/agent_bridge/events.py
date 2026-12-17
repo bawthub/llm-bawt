@@ -18,6 +18,10 @@ class AgentEventKind(str, Enum):
     # usage_state, wait_ms, stream_ms}. Re-emitted when the record changes;
     # consumers upsert. Timing (TASK-2114) is bridge-measured, main thread only.
     LLM_RESPONSE = "llm_response"
+    # TASK-3378: the model began writing a tool call (name and id known, args
+    # still streaming). Display-only: lets the UI show the row while long args
+    # are composed instead of freezing on the last text character.
+    TOOL_PENDING = "tool_pending"
     TOOL_START = "tool_start"
     TOOL_END = "tool_end"
     # TASK-1095: the tool actually began executing (PreToolUse allowed it).

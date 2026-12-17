@@ -780,3 +780,16 @@ def test_session_only_abort_is_rejected(monkeypatch):
         sdk.release_stream.set()
         await send
     asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+def test_tool_use_block_start_publishes_pending_row_before_args() -> None:
+    # TASK-3378: the row shows while the model is still writing long args.
+    bridge = SimpleNamespace(_publish_event=Mock())
+    blocks = StreamBlockState(bridge, "req", SESSION, [])
+    seq, _ = blocks.on_event(
+        {"type": "content_block_start", "content_block": {"type": "tool_use", "id": "tu1", "name": "Write"}}, 0,
+    )
+    assert seq == 1
+    call = bridge._publish_event.call_args
+    assert call.kwargs["kind"] == AgentEventKind.TOOL_PENDING
+    assert call.kwargs["tool_name"] == "Write" and call.kwargs["tool_use_id"] == "tu1"

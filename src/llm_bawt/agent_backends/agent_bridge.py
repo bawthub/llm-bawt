@@ -685,6 +685,18 @@ class AgentBridgeBackend(AgentBackend):
                                             else done_text
                                         )
 
+                            elif event.kind == AgentEventKind.TOOL_PENDING:
+                                # TASK-3378: display-only early row; the
+                                # TOOL_START that follows is the real call.
+                                pending_item = {
+                                    "event": "tool_pending",
+                                    "name": event.tool_name or "unknown",
+                                    "provider": event.provider,
+                                    "trigger_message_id": event.trigger_message_id,
+                                    "tool_use_id": event.tool_use_id,
+                                }
+                                result_queue.put(pending_item)
+
                             elif event.kind == AgentEventKind.TOOL_START:
                                 tc = AgentToolCall(
                                     name=event.tool_name or "unknown",

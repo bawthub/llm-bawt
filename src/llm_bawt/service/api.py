@@ -336,7 +336,7 @@ async def lifespan(app):
                 # remains the compatibility path for passive/legacy producers.
                 if event_data.get("_tool_persisted"):
                     return
-                if event_type == "tool_start":
+                if event_type == "tool_start" and not event_data.get("pending"):
                     store.save_tool_call(
                         turn_id=event_data.get("turn_id"),
                         bot_id=event_data.get("bot_id"),
