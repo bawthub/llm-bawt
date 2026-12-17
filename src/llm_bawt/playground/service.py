@@ -188,6 +188,15 @@ class Playground:
             row = {**row, "blob_key": None}
         return row
 
+    def batch(self, user_id: str, view: str, ids: list[str], action: str) -> bool:
+        blobs = self.store.batch(user_id, view, ids, action)
+        if blobs is None:
+            return False
+        # As with expire(), failed removals stay queued for the sweep.
+        for artifact_id, key in blobs.items():
+            self._delete_blob(artifact_id, key)
+        return True
+
     def sweep(self, trash_days: float) -> dict[str, int]:
         """Delete forever what has sat in Trash ``trash_days``; retry blob deletes."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=trash_days)

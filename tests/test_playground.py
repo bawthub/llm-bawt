@@ -240,6 +240,32 @@ def client(pg, monkeypatch):
     return TestClient(app)
 
 
+def test_batch_snapshot_and_rollback(client, pg):
+    rows = [_send_png(pg, bot="sample", title="Sunset") for _ in range(3)]
+    ids = [r["id"] for r in rows]
+    foreign = _send_png(pg, user="other", bot="sample", title="Sunset")
+    _send_png(pg, bot="sample", title="Moon")
+    _send_png(pg, bot="second", title="Sunset")
+    listed = client.get("/v1/playground?selection=true&limit=2&q=sun&bot=sample").json()
+    assert len(listed["items"]) == 2 and listed["unread"] == 3
+    assert set(listed["matching_ids"]) == set(ids)
+
+    def batch(view, action, keys=ids):
+        return client.post("/v1/playground/batch", json={"view": view, "action": action, "ids": keys})
+
+    assert batch("inbox", "archive", ids + [foreign["id"]]).status_code == 409
+    assert batch("inbox", "delete").status_code == 400
+    assert batch("inbox", "read").json() == {"count": 3}
+    assert batch("inbox", "archive").status_code == 200
+    assert batch("archive", "trash").status_code == 200
+    paths = [_blob_path(pg, row) for row in rows]
+    assert batch("trash", "restore", ids[:1]).status_code == 200
+    assert batch("trash", "delete").status_code == 409
+    assert all(p.exists() for p in paths)
+    assert batch("trash", "delete", ids[1:]).json() == {"count": 2}
+    assert [p.exists() for p in paths] == [True, False, False]
+
+
 def test_rest_open_read_close_flow(client, pg):
     row = _send_png(pg)
     listed = client.get("/v1/playground").json()

@@ -345,8 +345,18 @@ class PlaygroundStore:
         ``read``/``unread``, ``archive``/``unarchive``, ``trash``/``restore``.
         Idempotent; a content-gone row is returned unchanged.
         """
+        values = self._state_values(action)
+        mine = [artifacts.c.id == artifact_id, artifacts.c.user_id == user_id]
+        with self.engine.begin() as conn:
+            notify_in_transaction(conn)
+            conn.execute(update(artifacts).where(*mine, artifacts.c.expired_at.is_(None)).values(**values))
+            row = conn.execute(select(*artifacts.c).where(*mine)).mappings().first()
+        return dict(row) if row is not None else None
+
+    @staticmethod
+    def _state_values(action: str) -> dict[str, Any]:
         now = _now()
-        values = {
+        return {
             "read": {"opened_at": func.coalesce(artifacts.c.opened_at, now)},
             "unread": {"opened_at": None},
             "archive": {"archived_at": func.coalesce(artifacts.c.archived_at, now)},
@@ -354,12 +364,42 @@ class PlaygroundStore:
             "trash": {"trashed_at": func.coalesce(artifacts.c.trashed_at, now)},
             "restore": {"trashed_at": None},
         }[action]
-        mine = [artifacts.c.id == artifact_id, artifacts.c.user_id == user_id]
+
+    def batch(self, user_id: str, view: str, ids: list[str], action: str) -> dict[str, str] | None:
+        """Return blobs to remove after commit, or None for a stale selection."""
+        if action == "delete" and view != "trash":
+            return None
+        values = (dict(expired_at=_now(), inline_content=None, view_token_hash=None)
+                  if action == "delete" else self._state_values(action))
+        c = artifacts.c
+        blobs = {}
         with self.engine.begin() as conn:
-            notify_in_transaction(conn)  # TASK-1184: open mailboxes refresh (topic ``playground``)
-            conn.execute(update(artifacts).where(*mine, artifacts.c.expired_at.is_(None)).values(**values))
-            row = conn.execute(select(*artifacts.c).where(*mine)).mappings().first()
-        return dict(row) if row is not None else None
+            # Bound SQL parameter counts without splitting the transaction.
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                rows = conn.execute(
+                    update(artifacts).where(c.user_id == user_id, c.id.in_(chunk), *self._folder(view))
+                    .values(**values).returning(c.id, c.blob_key)
+                ).all()
+                if len(rows) != len(chunk):
+                    conn.rollback()
+                    return None
+                if action == "delete":
+                    blobs.update((key, blob) for key, blob in rows if blob)
+            notify_in_transaction(conn)
+        return blobs
+
+    @staticmethod
+    def _folder(view: str):
+        c = artifacts.c
+        if view == "trash":
+            return [c.trashed_at.is_not(None), c.expired_at.is_(None)]
+        if view in ("inbox", "archive"):
+            archived = c.archived_at.is_(None) if view == "inbox" else c.archived_at.is_not(None)
+            return [archived, c.trashed_at.is_(None), c.expired_at.is_(None)]
+        if view == "all":
+            return []
+        raise ValueError("Invalid folder")
 
     def trashed_before(self, cutoff: datetime) -> list[str]:
         """Live artifacts trashed before ``cutoff`` (the purge's work list)."""
@@ -399,18 +439,12 @@ class PlaygroundStore:
 
     def list(self, user_id: str, *, bot_id: str | None = None, status: str | None = None,
              view: str | None = None, query: str | None = None,
-             limit: int = 200) -> list[dict[str, Any]]:
+             limit: int | None = 200, selection: bool = False) -> list[dict[str, Any]]:
         """Newest first. ``view`` defaults to the Inbox; ``query`` matches
         title, note and sender, case-insensitively."""
         c = artifacts.c
-        q = select(*[c[name] for name in PUBLIC_COLUMNS]).where(c.user_id == user_id)
-        view = view or "inbox"
-        if view == "inbox":
-            q = q.where(c.archived_at.is_(None), c.trashed_at.is_(None), c.expired_at.is_(None))
-        elif view == "archive":
-            q = q.where(c.archived_at.is_not(None), c.trashed_at.is_(None), c.expired_at.is_(None))
-        elif view == "trash":
-            q = q.where(c.trashed_at.is_not(None), c.expired_at.is_(None))
+        columns = ("id", "opened_at") if selection else PUBLIC_COLUMNS
+        q = select(*[c[name] for name in columns]).where(c.user_id == user_id, *self._folder(view or "inbox"))
         if bot_id:
             q = q.where(c.sender_bot_id == bot_id)
         if status == "unopened":

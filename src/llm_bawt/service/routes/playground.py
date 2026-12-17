@@ -53,13 +53,20 @@ def list_artifacts(
     view: str | None = Query(None, pattern="^(inbox|archive|trash|all)$"),
     q: str | None = Query(None, max_length=200),
     limit: int = Query(200, ge=1, le=1000),
+    selection: bool = Query(False),
 ):
     """Default view is the Inbox, so unread counts from it follow the Inbox."""
     user_id = _resolve_user(user)
     playground = _playground()
-    rows = playground.store.list(user_id, bot_id=bot, status=status, view=view,
-                                 query=(q or "").strip() or None, limit=limit)
+    filters = dict(bot_id=bot, status=status, view=view, query=(q or "").strip() or None)
+    rows = playground.store.list(user_id, **filters, limit=limit)
+    extra = {}
+    if selection:
+        matches = rows if len(rows) < limit else playground.store.list(user_id, **filters, limit=None, selection=True)
+        extra = {"matching_ids": [r["id"] for r in matches],
+                 "unread": sum(r["opened_at"] is None for r in matches)}
     return {
+        **extra,
         "items": [public_view(row) for row in rows],
         "senders": playground.store.senders(user_id),
         "trash_days": trash_days(get_service().config),
@@ -170,6 +177,25 @@ def close_artifact(artifact_id: str, user: str | None = Query(None)):
     """Closing the viewer keeps the artifact (TASK-2195); kept for old clients."""
     user_id = _resolve_user(user)
     return public_view(_row_or_404(_playground(), artifact_id, user_id))
+
+
+@router.post("/batch")
+def batch(
+    view: str = Body(...),
+    action: str = Body(...),
+    ids: list[str] = Body(..., min_length=1),
+    user: str | None = Query(None),
+):
+    allowed = {
+        "inbox": {"read", "unread", "archive", "trash"},
+        "archive": {"read", "unread", "unarchive", "trash"},
+        "trash": {"restore", "delete"},
+    }
+    if action not in allowed.get(view, ()) or len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="invalid_selection")
+    if not _playground().batch(_resolve_user(user), view, ids, action):
+        raise HTTPException(status_code=409, detail="selection_changed")
+    return {"count": len(ids)}
 
 
 @router.post("/{artifact_id}/state")
