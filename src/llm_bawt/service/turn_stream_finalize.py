@@ -180,7 +180,7 @@ class TurnStreamFinalizer:
                         elapsed_ms=elapsed_ms,
                         stream=True,
                         animation=ctx.animation_holder[0],
-                        token_usage=ctx.token_usage_holder[0],
+                        token_usage=self._usage_so_far(),
                         attachments=ctx.agent_attachments_holder or None,
                         reasoning=ctx.reasoning_holder[0] or None,
                         status="aborted",
@@ -262,7 +262,8 @@ class TurnStreamFinalizer:
                     elapsed_ms=elapsed_ms,
                     stream=True,
                     animation=ctx.animation_holder[0],
-                    token_usage=ctx.token_usage_holder[0],
+                    # The stamped resolver: a chat client's holder is empty here.
+                    token_usage=self._usage_so_far(),
                     attachments=ctx.agent_attachments_holder or None,
                     reasoning=ctx.reasoning_holder[0] or None,
                     assistant_message_id=ctx.assistant_message_id,

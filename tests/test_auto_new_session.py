@@ -118,6 +118,16 @@ def test_a_chat_client_usage_carries_the_idle_gap_action():
     assert "context_action" not in finalizer._usage_so_far()
 
 
+def test_every_stream_terminal_write_uses_the_stamped_usage():
+    """The holder is empty for chat clients; a raw holder write drops the stamp."""
+    import inspect
+
+    from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
+
+    source = inspect.getsource(TurnStreamFinalizer._finalize)
+    assert "token_usage=ctx.token_usage_holder[0]," not in source
+
+
 def test_due_turn_runs_as_configured_new_with_the_message_unchanged(monkeypatch):
     events = []
     decision = AutoNewDecision(85, 80, 85_000, 100_000, "t1")
