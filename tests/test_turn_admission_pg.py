@@ -364,6 +364,25 @@ def test_typed_text_queued_behind_a_running_turn_steers_it_in_order(rig, monkeyp
 
 
 @pytest.mark.integration
+def test_accepted_typed_steer_retries_its_pinned_target_after_the_run_ends(rig):
+    """Review r1 B1: a requeued, possibly-accepted typed steer never becomes a
+    fresh turn because the readiness fence no longer passes."""
+    turns, deliveries, queue = _voice_queue(rig)
+    _, decision = _voice_send(rig, queue, tts_mode=False, message="stop please")
+    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True)
+    assert claimed.status == "STEERING" and claimed.target_turn_id == rig.turn_id
+    assert deliveries.requeue(decision.delivery_id, claimed.claim_token, "steer_not_persisted",
+                              delay_seconds=0)
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"),
+                     {"id": rig.turn_id})
+    again = deliveries.claim_next(rig.bot, claim_owner="w2", steer_capable=True)
+    assert again.id == decision.delivery_id
+    assert again.status == "STEERING" and again.target_turn_id == rig.turn_id
+    assert turns.get_turn(decision.turn_id) is None
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("case", ["other_session", "media", "new", "send_anyway"])
 def test_typed_sends_that_must_not_steer_wait_for_the_turn(rig, case):
     _, deliveries, queue = _voice_queue(rig)
