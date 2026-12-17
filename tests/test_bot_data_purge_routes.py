@@ -28,13 +28,16 @@ def env(monkeypatch):
         monkeypatch.setattr(settings, name, effects[name])
     published = AsyncMock()
     monkeypatch.setattr(settings, "_publish_bot_profile_changed", published)
+    bawthub_rows = AsyncMock()
+    monkeypatch.setattr(settings, "_remove_bawthub_rows", bawthub_rows)
+    monkeypatch.setattr(settings, "_end_voice_calls", AsyncMock())
     execute = Mock(return_value={"slug": "source", "deleted_rows": {"sessions": 3}, "profile_deleted": True})
     monkeypatch.setattr(ex, "execute_bot_purge", execute)
     app = FastAPI()
     app.include_router(settings.router)
     with TestClient(app) as client:
         yield SimpleNamespace(client=client, store=store, effects=effects, published=published,
-                              execute=execute, engine=engine)
+                              execute=execute, engine=engine, bawthub_rows=bawthub_rows)
 
 
 def test_combined_delete_runs_one_guarded_transaction_then_refreshes(env):
@@ -43,6 +46,7 @@ def test_combined_delete_runs_one_guarded_transaction_then_refreshes(env):
     assert response.json() == {"success": True, "slug": "source", "purge": env.execute.return_value}
     env.execute.assert_called_once_with(env.engine, "source", manifest_digest=DIGEST, delete_profile=True)
     env.store.delete.assert_not_called()  # the executor deletes the profile in its transaction
+    env.bawthub_rows.assert_awaited_once_with("source")  # TASK-3403
     for effect in env.effects.values():
         effect.assert_called_once()
     env.published.assert_awaited_once()
@@ -96,6 +100,7 @@ def test_profile_only_delete_is_unchanged(env):
     env.execute.assert_not_called()
     # TASK-2044: without a purge the data is retained, so privacy tags stay.
     env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
+    env.bawthub_rows.assert_not_awaited()  # TASK-3403: BawtHub keeps its rows too
 
 
 def test_delete_runs_blocking_db_work_off_the_event_loop(env):
@@ -127,6 +132,7 @@ def test_throwaway_delete_purges_in_one_call(env):
                                         throwaway=True)
     env.store.delete.assert_not_called()
     env.published.assert_awaited_once()
+    env.bawthub_rows.assert_awaited_once_with("source")  # TASK-3403
 
 
 def test_throwaway_delete_ignores_a_digest(env):
@@ -141,6 +147,7 @@ def test_throwaway_delete_of_an_older_bot_deletes_nothing(env):
     assert response.json()["detail"]["code"] == "not_throwaway"
     env.store.delete.assert_not_called()
     env.published.assert_not_awaited()
+    env.bawthub_rows.assert_not_awaited()
 
 
 def test_purge_and_throwaway_together_are_rejected(env):

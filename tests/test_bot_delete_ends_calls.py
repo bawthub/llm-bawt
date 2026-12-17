@@ -84,3 +84,26 @@ def test_recreated_bot_loads_again_after_a_good_reload(warm_registry, monkeypatc
                         lambda slug, _data, _type: SimpleNamespace(slug=slug))
     settings_routes._reload_bot_registry()
     assert bots.get_bot("gone") is not None
+
+
+@pytest.mark.asyncio
+async def test_purge_reports_the_bot_to_bawthub(voice_backend):
+    # TASK-3403: BawtHub removes its own rows naming the purged bot.
+    calls, install = voice_backend
+    install(lambda _request: httpx.Response(200, json={"slug": "gone-bot", "removed": {"x": 1}}))
+    await settings_routes._remove_bawthub_rows("gone-bot")
+    assert [str(c.url) for c in calls] == [
+        "http://bawthub.example:3002/api/system/bots/gone-bot/deleted"]
+    assert calls[0].method == "POST"
+    assert calls[0].headers["X-Agent-Cron"] == "bot-delete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handler", [
+    lambda _r: httpx.Response(409, json={"code": "bot_exists"}),
+    lambda _r: (_ for _ in ()).throw(httpx.ConnectError("down")),
+])
+async def test_bawthub_failure_never_fails_the_delete(voice_backend, handler):
+    _, install = voice_backend
+    install(handler)
+    await settings_routes._remove_bawthub_rows("gone-bot")

@@ -296,6 +296,34 @@ async def _end_voice_calls(service, slug: str) -> None:
                        slug, type(exc).__name__)
 
 
+async def _remove_bawthub_rows(slug: str) -> None:
+    """TASK-3403: after a purge, BawtHub removes its own rows naming the bot.
+
+    Its notifications, task-chat links, workspaces and the like; task history
+    stays. BawtHub refuses while the profile still exists. Best effort: the
+    purge is already committed, and a retry of the same call is harmless.
+    """
+    import httpx
+    from urllib.parse import quote
+
+    from ...bawthub_auth import service_auth
+    from ...mcp_server.task_api import BASE_URL
+
+    try:
+        async with httpx.AsyncClient() as http:
+            response = await http.post(
+                BASE_URL.rstrip("/") + f"/api/system/bots/{quote(slug, safe='')}/deleted",
+                headers={"X-Agent-Cron": "bot-delete"},
+                timeout=10, auth=service_auth())
+            response.raise_for_status()
+            removed = response.json().get("removed") or {}
+        if removed:
+            logger.info("Deleted bot %s: removed BawtHub rows %s", slug, removed)
+    except Exception as exc:  # noqa: BLE001 - never fail a committed delete
+        logger.warning("Deleted bot %s but could not remove its BawtHub rows (%s)",
+                       slug, type(exc).__name__)
+
+
 def _reload_bot_registry() -> None:
     """Reload in-memory bot registry from YAML + DB overrides."""
     from ...bots import invalidate_bots_cache, _check_reload
@@ -1155,6 +1183,8 @@ async def delete_bot_profile(
         _clear_session_model_overrides(service, bot_id=normalized_slug)
         await _publish_bot_profile_changed(service, normalized_slug)
         await _end_voice_calls(service, normalized_slug)
+        # A profile-only delete keeps the bot's data on purpose; a purge doesn't.
+        await _remove_bawthub_rows(normalized_slug)
         return {"success": True, "slug": normalized_slug, "purge": purge_result}
 
     store = get_bot_profile_store(service.config)
