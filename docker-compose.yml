@@ -723,6 +723,8 @@ services:
     # a browser death leaves its cause; the size cap keeps that bounded.
     environment:
       - DEBUG=pw:browser
+      # Screenshots wait for page fonts within the shared action timeout.
+      - PLAYWRIGHT_MCP_TIMEOUT_ACTION=15000
     logging:
       driver: json-file
       options:
