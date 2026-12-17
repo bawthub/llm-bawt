@@ -156,6 +156,15 @@ def test_server_mode_short_term_manager_is_the_reexported_adapter(monkeypatch):
     assert manager.clear() is True
 
 
+def test_context_window_preserves_summary_range(monkeypatch):
+    client, _ = _server_client(monkeypatch, [{
+        "role": "summary", "content": "Trip plan", "timestamp": 200, "summary_start": 100,
+    }])
+    manager = client.get_short_term_manager()
+    [summary] = manager.get_messages()
+    assert (summary.summary_start, summary.timestamp) == (100, 200)
+
+
 def test_debug_logging_uses_the_client_logger(monkeypatch, caplog):
     client, _ = _server_client(monkeypatch, {"k": "v"})
     with caplog.at_level(logging.DEBUG, logger="llm_bawt.mcp_server.client"):

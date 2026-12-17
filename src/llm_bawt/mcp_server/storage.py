@@ -446,6 +446,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                         "role": msg.role,
                         "content": msg.content,
                         "timestamp": msg.timestamp,
+                        **({"summary_start": getattr(msg, "summary_start", None)} if msg.role == "summary" else {}),
                         # Preserve durable thread and canonical author columns.
                         "session_id": getattr(msg, "session_id", None),
                         "author_entity_type": getattr(msg, "author_entity_type", None),
@@ -552,6 +553,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             clauses.append(history_owner_clause(params, bot_id=bot_id, user_id=user_id))
         sql = f"""
             SELECT id, role, content, timestamp, session_id,
+                   summary_metadata->'session_start' AS summary_start,
                    author_entity_type, author_entity_id
             FROM {backend._messages_table_name}
             WHERE {" AND ".join(clauses)}
@@ -562,6 +564,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 rows = conn.execute(text(sql), params).fetchall()
             out = [
                 {
+                    "summary_start": getattr(r, "summary_start", None),
                     "id": r.id,
                     "role": r.role,
                     "content": r.content,

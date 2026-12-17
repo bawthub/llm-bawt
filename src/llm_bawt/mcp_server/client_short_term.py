@@ -111,6 +111,7 @@ class _MCPShortTermManager:
                 db_id=r.get("id"),
                 session_id=r.get("session_id"),  # TASK-284: preserve thread id
                 author_entity_type=(r.get("author") or {}).get("entity_type"),
+                summary_start=r.get("summary_start"),
                 author_entity_id=(r.get("author") or {}).get("entity_id"),
             )
             for r in rows
@@ -166,6 +167,7 @@ class _MCPShortTermManager:
                 db_id=r.get("id"),
                 session_id=r.get("session_id"),
                 author_entity_type=(r.get("author") or {}).get("entity_type"),
+                summary_start=r.get("summary_start"),
                 author_entity_id=(r.get("author") or {}).get("entity_id"),
             )
             for r in (list(raw_rows) + list(summary_rows))
@@ -191,6 +193,7 @@ class _MCPShortTermManager:
                     timestamp=r.get("timestamp", 0.0) or 0.0, db_id=r.get("id"),
                     session_id=r.get("session_id"),
                     author_entity_type=(r.get("author") or {}).get("entity_type"),
+                    summary_start=r.get("summary_start"),
                     author_entity_id=(r.get("author") or {}).get("entity_id"),
                 )
                 for r in rows
