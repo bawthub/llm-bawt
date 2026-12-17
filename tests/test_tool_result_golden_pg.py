@@ -37,13 +37,14 @@ _RANDOM = re.compile(r'("(?:handle|cursor|more_before|more_after)":\s*")[^"]+(")
 
 
 def _stable(value: Any) -> Any:
-    """Swap random handle/cursor tokens (in text or structured form) for a fixed one."""
-    return json.loads(_RANDOM.sub(r"\1opaque-token\2", json.dumps(value, ensure_ascii=False)))
-
-
-def _stable_text(value: Any) -> Any:
+    """Swap random handle/cursor tokens for a fixed one, in every string at any
+    depth (the agent form nests the tool's JSON text inside {"result": "..."})."""
     if isinstance(value, str):
-        return re.sub(r'(\\?"(?:handle|cursor|more_before|more_after)\\?":\s*\\?")[^"\\]+', r"\1opaque-token", value)
+        return _RANDOM.sub(r"\1opaque-token\2", value)
+    if isinstance(value, list):
+        return [_stable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _stable(item) for key, item in value.items()}
     return value
 
 
@@ -72,7 +73,7 @@ def test_pg_tool_results_match_the_committed_golden(world, monkeypatch: pytest.M
     generated = []
     for name, fn, args in cases:
         entry = asyncio.run(_call(name, fn, args))
-        generated.append({**entry, "chat": _stable_text(entry["chat"]), "agent": _stable(entry["agent"])})
+        generated.append({**entry, "chat": _stable(entry["chat"]), "agent": _stable(entry["agent"])})
     for entry in generated:
         assert '"status":"ok"' in entry["chat"].replace(" ", ""), entry["chat"]
 

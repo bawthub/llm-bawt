@@ -2,7 +2,7 @@
   "cases": [
     {
       "agent": {
-        "result": "{\"status\":\"ok\",\"rung\":\"words\",\"total\":4,\"rungs\":[[\"words\",4]],\"facets\":{\"bot\":{\"pub\":4},\"age\":{\"24h\":4},\"speaker\":{\"bot\":2,\"user\":2}},\"best\":[{\"ref\":\"c0.0\",\"id\":\"msg-4\",\"bot\":\"pub\",\"session\":\"s_pub\",\"ts\":\"2027-01-15T07:43Z\",\"speaker\":\"bot\",\"hits\":4,\"also\":[\"msg-3\",\"msg-2\",\"msg-1\"],\"snippet\":\"Shipped the widget.\",\"matched\":[\"widget\"]}],\"latest\":[],\"omitted\":[0,0],\"handle\":\"5MOQXzWz-qPH8nYVEt5k2s0Z3o5rQSu0dV_xs_4rbiU\"}"
+        "result": "{\"status\":\"ok\",\"rung\":\"words\",\"total\":4,\"rungs\":[[\"words\",4]],\"facets\":{\"bot\":{\"pub\":4},\"age\":{\"24h\":4},\"speaker\":{\"bot\":2,\"user\":2}},\"best\":[{\"ref\":\"c0.0\",\"id\":\"msg-4\",\"bot\":\"pub\",\"session\":\"s_pub\",\"ts\":\"2027-01-15T07:43Z\",\"speaker\":\"bot\",\"hits\":4,\"also\":[\"msg-3\",\"msg-2\",\"msg-1\"],\"snippet\":\"Shipped the widget.\",\"matched\":[\"widget\"]}],\"latest\":[],\"omitted\":[0,0],\"handle\":\"opaque-token\"}"
       },
       "args": {
         "query": "widget"
@@ -12,7 +12,7 @@
     },
     {
       "agent": {
-        "result": "{\"status\":\"ok\",\"anchor\":{\"bot\":\"pub\",\"id\":\"msg-2\",\"session\":\"s_pub\",\"speaker\":\"bot\",\"ts\":\"2027-01-15T07:43:29Z\",\"content\":\"The widget plan is ready for review.\",\"truncated\":false,\"next_offset\":null},\"neighbors\":{\"before\":[{\"id\":\"msg-1\",\"speaker\":\"user\",\"ts\":\"2027-01-15T07:43:19Z\",\"snippet\":\"Can you check the widget plan?\",\"truncated\":false}],\"after\":[{\"id\":\"msg-3\",\"speaker\":\"user\",\"ts\":\"2027-01-15T07:43:39Z\",\"snippet\":\"Ship the widget today.\",\"truncated\":false}]},\"more_before\":null,\"more_after\":\"jRMpueioK6cKM-8mwHRNzdDT3UVyut3qJyr-iTOOlKM\"}"
+        "result": "{\"status\":\"ok\",\"anchor\":{\"bot\":\"pub\",\"id\":\"msg-2\",\"session\":\"s_pub\",\"speaker\":\"bot\",\"ts\":\"2027-01-15T07:43:29Z\",\"content\":\"The widget plan is ready for review.\",\"truncated\":false,\"next_offset\":null},\"neighbors\":{\"before\":[{\"id\":\"msg-1\",\"speaker\":\"user\",\"ts\":\"2027-01-15T07:43:19Z\",\"snippet\":\"Can you check the widget plan?\",\"truncated\":false}],\"after\":[{\"id\":\"msg-3\",\"speaker\":\"user\",\"ts\":\"2027-01-15T07:43:39Z\",\"snippet\":\"Ship the widget today.\",\"truncated\":false}]},\"more_before\":null,\"more_after\":\"opaque-token\"}"
       },
       "args": {
         "after": 1,
