@@ -15,6 +15,7 @@ from llm_bawt.recall.command_facts import command_facts, safe_path, safe_repo
 from llm_bawt.recall.contracts import RecallScope
 from llm_bawt.recall.contracts import PARTIAL_REASONS
 from llm_bawt.recall.postgres import PATH_TIMEOUT_MS, PUBLIC_HISTORY_AUTHORITY, ToolArgSource, tool_arg_facts
+from llm_bawt.service.tool_call_store import CLONE_CANDIDATE_SQL
 
 SCOPE = RecallScope("caller", "operator", "session-a", frozenset({"excluded"}),
                     frozenset({"caller", "peer", "excluded"}))
@@ -259,5 +260,7 @@ def test_statement_reads_only_bash_arguments_under_public_history_authority():
     statement = ToolArgSource.statement
     assert PUBLIC_HISTORY_AUTHORITY in statement
     assert "result_text" not in statement
-    assert "t.tool_name = 'Bash'" in statement and "t.user_id = :user" in statement
+    # The Bash-only predicate is shared with the clone partial index (TASK-3372).
+    assert CLONE_CANDIDATE_SQL.startswith("tool_name = 'Bash' AND ")
+    assert CLONE_CANDIDATE_SQL in statement and "t.user_id = :user" in statement
     assert "turns.user_id = c.user_id" in statement
