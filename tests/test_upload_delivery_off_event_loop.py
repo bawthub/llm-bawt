@@ -53,7 +53,10 @@ def _upload(monkeypatch, blocking):
     store = SimpleNamespace(db=object(), upload=blocking)
     monkeypatch.setattr(uploads, "_store", lambda: store)
     monkeypatch.setattr(uploads, "asset_to_upload_response_dict", lambda asset: {"id": asset})
-    return uploads.upload_asset(_JsonRequest(), source="chat_upload", x_entity_id="fixture-user", file=None)
+    # Called directly, so every Query default must be passed: an unpassed
+    # target_bot is a truthy Query object, which TASK-3360's check refuses.
+    return uploads.upload_asset(
+        _JsonRequest(), source="chat_upload", target_bot=None, x_entity_id="fixture-user", file=None)
 
 
 def test_upload_storage_write_keeps_loop_runnable(monkeypatch):
