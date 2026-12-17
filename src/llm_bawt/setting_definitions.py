@@ -218,12 +218,13 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         key="conversation_gap_hours",
         type="float",
         default=0.5,
-        applies_to=("chat",),
+        applies_to=("agent", "chat"),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_CONVERSATION,
         label="Fresh-conversation gap (hours)",
         help=(
-            "After this many hours of quiet, the bot is told time has passed and starts fresh. 0 turns it off."
+            "After this many hours of quiet, the next message starts a new session. 0 turns it off. "
+            "Agent bots only do this when the gap is set on the bot itself."
         ),
     ),
     "working_memory_enabled": SettingDefinition(

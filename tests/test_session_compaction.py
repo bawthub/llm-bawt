@@ -233,13 +233,13 @@ def test_only_compacting_chat_bots_leave_live_threads_to_turn_end(monkeypatch):
     assert job_skipped_threads(config, chat, _settings(), summarizer) == set()
 
 
-def test_a_turn_after_the_gap_starts_at_the_history_tokens_window():
-    """TASK-3391: growth is per conversation; one long thread must not carry over."""
+def test_a_new_session_starts_at_the_history_tokens_window():
+    """TASK-3391/3394: growth is per session; one long thread must not carry over."""
     earlier = _turns(40, start=1_000.0)
-    later = _turns(1, start=1_000.0 + 12 * 3600)  # twelve hours of quiet
+    later = _turns(1, session="t2", start=1_000.0 + 12 * 3600)
     for m in later:
         m.db_id = f"n{m.db_id}"
-    hm = _history({"history_tokens": 300, "conversation_gap_hours": 0.5})
+    hm = _history({"history_tokens": 300})
     hm.messages = earlier + later
     hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
 
@@ -251,10 +251,10 @@ def test_a_turn_after_the_gap_starts_at_the_history_tokens_window():
     assert raw[-1].content == later[-1].content
 
 
-def test_the_current_conversation_still_grows_past_history_tokens():
+def test_the_current_session_still_grows_past_history_tokens():
     earlier = _turns(10, start=1_000.0)
-    current = _turns(20, start=1_000.0 + 12 * 3600)
-    hm = _history({"history_tokens": 200, "conversation_gap_hours": 0.5})
+    current = _turns(20, session="t2", start=1_000.0 + 12 * 3600)
+    hm = _history({"history_tokens": 200})
     hm.messages = earlier + current
     hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
 
@@ -264,14 +264,18 @@ def test_the_current_conversation_still_grows_past_history_tokens():
     assert raw == [m.content for m in current]
 
 
-def test_a_typed_new_starts_a_conversation_without_the_gap():
-    """A /new inside the gap still resets growth to the history_tokens window."""
+def test_a_typed_new_session_starts_at_the_window_and_hides_its_bookkeeping():
+    """A /new's session starts at the seed window; the command and receipt are not context."""
     grown = _turns(40, start=1_000.0)
-    reset = [Message("user", "/new", timestamp=1_100.0, db_id="new", session_id="t2")]
+    reset = [
+        Message("user", "/new", timestamp=1_100.0, db_id="new", session_id="t2"),
+        Message("assistant", "Session reset. Ready for a new conversation.",
+                timestamp=1_100.5, db_id="receipt", session_id="t2"),
+    ]
     after = _turns(1, session="t2", start=1_101.0)
     for m in after:
         m.db_id = f"n{m.db_id}"
-    hm = _history({"history_tokens": 300, "conversation_gap_hours": 0.5})
+    hm = _history({"history_tokens": 300})
     hm.messages = grown + reset + after
     hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
 
@@ -280,6 +284,47 @@ def test_a_typed_new_starts_a_conversation_without_the_gap():
 
     assert hm.last_assembly["raw_cap"] == 300
     assert raw[-1].content == after[-1].content
+    assert not any(m.content == "/new" or m.content.startswith("Session reset.") for m in raw)
+
+
+def test_a_past_new_with_a_message_reads_as_the_message():
+    hm = _history({"history_tokens": 10_000})
+    hm.messages = [
+        Message("user", "/new plan the trip", timestamp=1.0, db_id="n", session_id="t2"),
+        Message("assistant", "Sure.", timestamp=2.0, db_id="a", session_id="t2"),
+        Message("user", "and the budget?", timestamp=3.0, db_id="u", session_id="t2"),
+    ]
+
+    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6)
+           if m.role in ("user", "assistant")]
+
+    assert raw == ["plan the trip", "Sure.", "and the budget?"]
+    # Stored history is untouched: only the model-visible copy changes.
+    assert hm.messages[0].content == "/new plan the trip"
+
+
+def test_the_in_flight_new_reaches_its_turn_as_typed():
+    hm = _history({"history_tokens": 10_000})
+    hm.messages = [Message("user", "/new hello", timestamp=1.0, db_id="n", session_id="t2")]
+
+    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6) if m.role == "user"]
+
+    assert raw == ["/new hello"]
+
+
+def test_the_current_session_comes_from_the_active_session_when_unpinned():
+    earlier = _turns(10, start=1_000.0)
+    current = _turns(20, session="t2", start=5_000.0)
+    in_flight = Message("user", "next", timestamp=9_000.0)  # not yet stamped
+    hm = _history({"history_tokens": 200})
+    hm._db_backend = SimpleNamespace(get_active_session=lambda: {"id": "t2"})
+    hm.messages = earlier + current + [in_flight]
+    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+
+    raw = [m.content for m in hm.get_context_messages(max_tokens=10**6)
+           if m.role in ("user", "assistant")]
+
+    assert raw == [m.content for m in current] + ["next"]
 
 
 def test_an_earlier_conversations_summaries_keep_the_count_cap():
@@ -288,9 +333,8 @@ def test_an_earlier_conversations_summaries_keep_the_count_cap():
                 db_id=f"e{i}", session_id="t1")
         for i in range(4)
     ]
-    hm = _history({"history_tokens": 100_000, "summary_count": 1,
-                   "conversation_gap_hours": 0.5})
-    hm.messages = earlier + _turns(3, start=10 + 12 * 3600)
+    hm = _history({"history_tokens": 100_000, "summary_count": 1})
+    hm.messages = earlier + _turns(3, session="t2", start=10 + 12 * 3600)
     hm.compaction = CompactionWindow(threshold=50_000, target=20_000)
 
     kept = [m for m in hm.get_context_messages(max_tokens=100_000) if m.role == "summary"]

@@ -25,6 +25,106 @@ class AutoNewDecision:
     resident_tokens: int
     compact_threshold: int
     usage_turn_id: str | None
+    # TASK-3394: "compact" (the previous turn ended near the threshold) or
+    # "idle_gap" (the session went quiet for conversation_gap_hours).
+    reason: str = "compact"
+    idle_seconds: float | None = None
+
+
+def idle_gap_due(
+    llm_bawt: Any, *, gap_hours: float, thread_binding: dict | None,
+    now: float | None = None,
+) -> AutoNewDecision | None:
+    """Start a fresh session when the active one has been quiet too long (TASK-3394).
+
+    One rule for chat and agent bots. The active session's newest
+    conversation row (the in-flight message aside) must be older than
+    ``gap_hours``. A session with no rows of its own is already fresh, so a
+    retried turn after the rotation never rotates twice. An explicitly opened
+    thread never rotates. Any read failure keeps the session.
+    """
+    import time
+
+    if (thread_binding or {}).get("explicit_thread"):
+        return None
+    try:
+        gap = float(gap_hours or 0) * 3600
+    except (TypeError, ValueError):
+        return None
+    if gap <= 0:
+        return None
+    try:
+        refresh = getattr(llm_bawt, "_refresh_history_if_stale", None)
+        if callable(refresh):
+            refresh()
+        history = getattr(llm_bawt, "history_manager", None)
+        backend = getattr(history, "_db_backend", None)
+        getter = getattr(backend, "get_active_session", None)
+        active = getter() if callable(getter) else None
+        active_id = (active or {}).get("id") if isinstance(active, dict) else None
+        rows = [m for m in getattr(history, "messages", None) or []
+                if getattr(m, "role", None) in ("user", "assistant")]
+    except Exception:
+        log.warning("idle-gap check failed; keeping session", exc_info=True)
+        return None
+    if rows and rows[-1].role == "user" and not getattr(rows[-1], "db_id", None):
+        rows = rows[:-1]  # the in-flight message, not yet stored
+    if not rows or not active_id or getattr(rows[-1], "session_id", None) != active_id:
+        return None
+    stamp = getattr(rows[-1], "timestamp", None)
+    if not stamp:
+        return None
+    idle = (time.time() if now is None else now) - float(stamp)
+    if idle < gap:
+        return None
+    return AutoNewDecision(
+        percent_used=0, trigger_percent=0, resident_tokens=0, compact_threshold=0,
+        usage_turn_id=None, reason="idle_gap", idle_seconds=idle,
+    )
+
+
+def idle_gap_hours(llm_bawt: Any, *, is_agent: bool) -> float:
+    """The bot's ``conversation_gap_hours`` for the idle-gap rotation.
+
+    Chat bots use the resolved setting (default 30 minutes). An agent bot
+    rotates on idle only when its own bot row sets the gap: coders wait on
+    gates for long stretches and keep their working session by default.
+    """
+    from ...config_resolver import SOURCE_BOT
+
+    try:
+        resolved = llm_bawt.config_resolver.resolve_scalar(
+            "conversation_gap_hours", fallback=0.5,
+        )
+        if is_agent and resolved.source != SOURCE_BOT:
+            return 0.0
+        return float(resolved.value or 0)
+    except Exception:
+        log.warning("conversation_gap_hours lookup failed; no idle rotation", exc_info=True)
+        return 0.0
+
+
+def fresh_session_due(
+    service: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
+    backend_name: str, thread_binding: dict | None, is_agent: bool,
+) -> AutoNewDecision | None:
+    """The one automatic fresh-session decision for chat and agent bots.
+
+    The idle gap applies to both bot types. The compact-threshold trigger is
+    agent-only: chat bots compact in place at turn end (TASK-3189).
+    """
+    if is_agent and backend_name not in AUTO_NEW_BACKENDS:
+        return None  # no bridge that can reset with the message attached
+    decision = idle_gap_due(
+        llm_bawt, gap_hours=idle_gap_hours(llm_bawt, is_agent=is_agent),
+        thread_binding=thread_binding,
+    )
+    if decision is not None or not is_agent:
+        return decision
+    return auto_new_due(
+        service, llm_bawt, bot_id=bot_id, user_id=user_id,
+        backend_name=backend_name, thread_binding=thread_binding,
+    )
 
 
 def trigger_ratio_reached(resident: int | None, threshold: int | None, percent: int) -> bool:
@@ -178,4 +278,5 @@ def stamp_auto_new(usage: Any, decision: AutoNewDecision | None) -> Any:
         "context_action_pre_tokens": decision.resident_tokens,
         "context_action_percent": decision.percent_used,
         "context_action_threshold": decision.compact_threshold,
+        "context_action_reason": decision.reason,
     }

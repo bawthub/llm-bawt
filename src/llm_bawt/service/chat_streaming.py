@@ -559,6 +559,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 raise
         elif chat_reset is not None:
             session_id = chat_reset.session_id
+            auto_new = chat_reset.auto_new
             thread_binding = {"thread_session_id": session_id}
         if terminal_scope.follower is not None:
             from .turn_terminal_sessions import bind_terminal_session

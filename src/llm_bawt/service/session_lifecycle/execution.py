@@ -11,7 +11,7 @@ from copy import copy
 from dataclasses import dataclass
 from typing import Any
 
-from agent_bridge.maintenance import is_new_command
+from agent_bridge.maintenance import is_new_command, new_command_follow_up
 
 from .intent import Continuity, Origin
 
@@ -73,6 +73,8 @@ class PreparedChatSession:
     # Set only after the owner-bound backend has COMMITTED this keyed rotation.
     # Neither request.session_id nor a guessed deterministic successor is proof.
     _service_owner: tuple[str, str, str] | None = None
+    # TASK-3394: the automatic fresh-session decision this turn executed.
+    auto_new: Any = None
 
     def service_turn_capability(
         self, *, bot_id: str, user_id: str, turn_id: str, trigger_message_id: str,
@@ -204,13 +206,18 @@ class NewSessionExecution:
         service: Any, llm_bawt: Any, request: Any, *, bot_id: str,
         user_id: str, user_prompt: str,
     ) -> PreparedChatSession | None:
-        """Summarize and rotate only a claimed continuous chat command.
+        """Summarize and rotate a claimed continuous chat /new, or the idle gap.
 
         The same durable delivery ID fences rotation and receipt. A selected
         archived thread treats /new as text, just like the agent path.
         """
-        if not is_new_command(user_prompt) or getattr(request, "session_id", None):
+        if getattr(request, "session_id", None):
             return None
+        if not is_new_command(user_prompt):
+            return NewSessionExecution._prepare_chat_auto(
+                service, llm_bawt, request, bot_id=bot_id, user_id=user_id,
+                user_prompt=user_prompt,
+            )
         delivery_id = getattr(request, "inter_bot_delivery_id", None)
         if not delivery_id or not getattr(request, "inter_bot_claim_token", None):
             raise ValueError("chat /new requires a claimed durable delivery")
@@ -254,6 +261,78 @@ class NewSessionExecution:
             session_id=successor,
             follow_up=NewSessionExecution.typed_follow_up(user_prompt),
             _service_owner=owner,
+        )
+
+    @staticmethod
+    def _prepare_chat_auto(
+        service: Any, llm_bawt: Any, request: Any, *, bot_id: str,
+        user_id: str, user_prompt: str,
+    ) -> PreparedChatSession | None:
+        """TASK-3394: the idle-gap fresh session, decided like an agent's.
+
+        The turn runs exactly like a typed ``/new <message>``: summarize the
+        outgoing session, rotate, answer the message in the new session. A
+        delivered message rotates keyed to its delivery, so a redispatch
+        lands in the same successor instead of rotating twice.
+        """
+        if (user_prompt or "").lstrip().startswith("/"):
+            return None
+        from .auto_new import auto_new_source_allowed, fresh_session_due
+
+        if not auto_new_source_allowed(service, request):
+            return None
+        backend = getattr(getattr(llm_bawt, "history_manager", None), "_db_backend", None)
+        from .auto_new import AutoNewDecision
+
+        delivery_id = getattr(request, "inter_bot_delivery_id", None) or None
+        successor = None
+        decision = None
+        if delivery_id:
+            from ...memory.session_reset_lineage import SessionResetLineage
+
+            get_session = getattr(backend, "get_session", None)
+            keyed = SessionResetLineage.delivery_successor_id(delivery_id)
+            if callable(get_session) and get_session(keyed) is not None:
+                successor = keyed  # an earlier attempt already rotated
+                decision = AutoNewDecision(0, 0, 0, 0, None, reason="idle_gap")
+        if successor is None:
+            decision = fresh_session_due(
+                service, llm_bawt, bot_id=bot_id, user_id=user_id,
+                backend_name="", thread_binding=None, is_agent=False,
+            )
+            if decision is None:
+                return None
+            getter = getattr(backend, "get_active_session", None)
+            active = getter(bot_id=bot_id, user_id=user_id) if callable(getter) else None
+            predecessor = (active or {}).get("id")
+            if predecessor:
+                service._maybe_summarize_on_new(
+                    llm_bawt, bot_id, "/new",
+                    thread_binding={"thread_session_id": predecessor},
+                )
+            from ...working_memory.session_state import PINNED
+
+            successor = service._rotate_chat_session(
+                llm_bawt, bot_id, working_memory_mode=(
+                    NewSessionExecution.working_memory_mode(service, delivery_id)
+                    if delivery_id else PINNED
+                ),
+                **({"idempotency_key": delivery_id} if delivery_id else {}),
+            )
+            if not successor:
+                return None  # rotation failed and was logged; keep the session
+            logging.getLogger(__name__).info(
+                "idle-gap new session for chat bot=%s after %ss -> %s",
+                bot_id, int(decision.idle_seconds or 0), successor,
+            )
+        owner = (
+            (successor, bot_id, user_id)
+            if (getattr(backend, "bot_id", None), getattr(backend, "user_id", None))
+            == (bot_id, user_id) else None
+        )
+        return PreparedChatSession(
+            session_id=successor, follow_up=user_prompt, _service_owner=owner,
+            auto_new=decision,
         )
 
     @staticmethod
@@ -308,10 +387,7 @@ class NewSessionExecution:
     @staticmethod
     def typed_follow_up(user_prompt: str) -> str | None:
         """Parse an actual /new command, never a /newspaper-style task."""
-        stripped = (user_prompt or "").lstrip()
-        if not is_new_command(stripped):
-            return None
-        return stripped[len("/new"):].strip() or None
+        return new_command_follow_up(user_prompt)
 
     @staticmethod
     def bridge_messages(
@@ -340,7 +416,7 @@ class NewSessionExecution:
         plan = AgentResetPlan.from_request(request, user_prompt, thread_binding)
         if (plan is None and is_agent and not prompt_record and not delivery_id
                 and not user_prompt.lstrip().startswith("/")):
-            from .auto_new import auto_new_due, auto_new_source_allowed, replayed_auto_new
+            from .auto_new import auto_new_source_allowed, fresh_session_due, replayed_auto_new
 
             # TASK-3303: any source but retries/setup rotates. A delivery's
             # rotation is keyed to that delivery (like a delivered /new), so
@@ -356,9 +432,10 @@ class NewSessionExecution:
                 if replay is not None:
                     thread_binding, decision = replay
                 else:
-                    decision = auto_new_due(
+                    decision = fresh_session_due(
                         service, llm_bawt, bot_id=bot_id, user_id=auto_user,
                         backend_name=backend_name, thread_binding=thread_binding,
+                        is_agent=True,
                     )
             if decision is not None:
                 delivery_id = inbound or None
@@ -367,8 +444,10 @@ class NewSessionExecution:
                     (thread_binding or {}).get("thread_session_id"), True, auto=decision,
                 )
                 logging.getLogger(__name__).info(
-                    "auto /new for bot=%s: last turn ended at %s%% of compact threshold %s",
-                    bot_id, decision.percent_used, decision.compact_threshold,
+                    "auto /new for bot=%s (%s): last turn ended at %s%% of compact "
+                    "threshold %s, idle %ss",
+                    bot_id, decision.reason, decision.percent_used,
+                    decision.compact_threshold, int(decision.idle_seconds or 0),
                 )
         typed_task = (
             NewSessionExecution.typed_follow_up(user_prompt)
