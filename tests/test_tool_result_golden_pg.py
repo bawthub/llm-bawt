@@ -28,19 +28,28 @@ from llm_bawt.mcp_server import find_tools
 from llm_bawt.retrieval.context import MessageContext
 from tests.bot_policy_helpers import warm_policy_resolver
 from tests.test_messages_find_pg import world  # noqa: F401  (the shared fixture)
+from llm_bawt.mcp_server import working_memory_tools
+from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
 from tests.test_tool_result_golden import _call
+from tests.test_working_memory_pg import wm  # noqa: F401  (the shared fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden_pg.json"
 _RANDOM = re.compile(r'("(?:handle|cursor|more_before|more_after)":\s*")[^"]+(")')
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?")
+_TAG = re.compile(r"test-wm-on-[0-9a-f]{10}|user-[0-9a-f]{10}")
 
 
 def _stable(value: Any) -> Any:
     """Swap random handle/cursor tokens for a fixed one, in every string at any
     depth (the agent form nests the tool's JSON text inside {"result": "..."})."""
     if isinstance(value, str):
-        return _RANDOM.sub(r"\1opaque-token\2", value)
+        value = _RANDOM.sub(r"\1opaque-token\2", value)
+        value = _UUID.sub("00000000-0000-4000-8000-000000000000", value)
+        value = _TIME.sub("2026-01-01T10:00:00Z", value)
+        return _TAG.sub("sample-id", value)
     if isinstance(value, list):
         return [_stable(item) for item in value]
     if isinstance(value, dict):
@@ -48,7 +57,7 @@ def _stable(value: Any) -> Any:
     return value
 
 
-def test_pg_tool_results_match_the_committed_golden(world, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+def test_pg_tool_results_match_the_committed_golden(world, wm, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     session = "s_pub"
     anchor = None
     for i, (role, text) in enumerate([("user", "Can you check the widget plan?"),
@@ -66,16 +75,35 @@ def test_pg_tool_results_match_the_committed_golden(world, monkeypatch: pytest.M
     monkeypatch.setattr(find_tools, "_caller",
                         lambda tool, args: (TrustedCaller("pub", "operator", "approved"), None))
 
+    wm.settings.set_value("bot", wm.bots["on"], "working_memory_enabled", True)
+    context = wm.context()
+    monkeypatch.setattr(working_memory_tools, "_service", lambda: wm.service)
+    monkeypatch.setattr(working_memory_tools, "current_task_turn_context", lambda: context)
+
+    # Admission (a turn's content provenance) is not under test; the payload is.
+    async def admit(self, name, arguments, *, preflight=False):
+        return None
+
+    monkeypatch.setattr(ToolContentProvenance, "check", admit)
+    created = wm.service.bot_create(context, {"objective": "Ship the sample change", "next_action": "Write the test"},
+                                    "11111111-1111-4111-8111-111111111111")["item"]
+
     cases = [
         ("messages_find", find_tools.messages_find, {"query": "widget"}),
         ("messages_context", find_tools.messages_context, {"bot": "pub", "id": anchor, "before": 1, "after": 1}),
+        ("working_memory_create", working_memory_tools.working_memory_create,
+         {"objective": "Review the sample change", "status": "active", "idempotency_key": "22222222-2222-4222-8222-222222222222"}),
+        ("working_memory_update", working_memory_tools.working_memory_update,
+         {"item_id": created["id"], "expected_revision": 1, "status": "active", "checkpoint": "Test written."}),
+        ("working_memory_list", working_memory_tools.working_memory_list, {}),
     ]
     generated = []
     for name, fn, args in cases:
         entry = asyncio.run(_call(name, fn, args))
-        generated.append({**entry, "chat": _stable(entry["chat"]), "agent": _stable(entry["agent"])})
+        generated.append({**entry, "args": _stable(entry["args"]), "chat": _stable(entry["chat"]),
+                          "agent": _stable(entry["agent"])})
     for entry in generated:
-        assert '"status":"ok"' in entry["chat"].replace(" ", ""), entry["chat"]
+        assert '"error"' not in entry["chat"], entry["chat"]
 
     rendered = json.dumps({"cases": generated}, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
     if os.environ.get("LLM_BAWT_UPDATE_TOOL_GOLDEN") == "1":
