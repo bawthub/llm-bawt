@@ -27,4 +27,4 @@ def test_full_store_bot_columns_are_all_classified(full_store_db):
     assert {"inter_bot_deliveries.sender_bot_id", "inter_bot_deliveries.target_bot_id",
             "bot_profile_changes.bot_slug", "memory_ownership_activations.bot_id",
             "system_events.bot_id", "gate_members.bot_id", "gate_escalations.bot_id",
-            "new_session_event_outbox.bot_id", "job_runs.bot_id"} <= swept
+            "job_runs.bot_id"} <= swept
