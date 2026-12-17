@@ -156,9 +156,22 @@ class OrdinaryTurnQueue:
 
         payload = vault_inline_data(request.model_dump(exclude_none=True))
         voice_input = bool(getattr(request, "voice_input", False))
+        raw_sender = getattr(request, "_internal_inter_bot_sender_id", None)
+        # TASK-3406: the user's own typed text (a `/msg` from another chat, or a
+        # composer send that queued behind one) joins a running turn at its next
+        # step, like a spoken line. The claim fences it to the same conversation.
+        # Media, Send anyway and resets keep waiting for the turn to end.
+        user_text_steer = (
+            not voice_input and not chat_reset
+            and not (isinstance(raw_sender, str) and raw_sender.strip())
+            and not bool(getattr(request, "send_past_freeze", False))
+            and not payload_has_media(payload)
+        )
         # /new is an ordered reset, not a mid-run message, even when spoken.
         payload.update(bot_id=bot_id, user=user_id,
-                       prefer_steer=voice_input and not is_new_command(user_prompt))
+                       prefer_steer=(voice_input or user_text_steer) and not is_new_command(user_prompt))
+        if payload["prefer_steer"] and user_text_steer:
+            payload["user_text_steer"] = True
         # This server-owned field is intentionally excluded by Pydantic's public
         # model_dump, but an accepted deferred run must see the same context.
         context = getattr(request, "client_system_context", None)
