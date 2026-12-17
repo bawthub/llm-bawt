@@ -48,6 +48,12 @@ def _is_tool_result_system(msg) -> bool:
     return content.startswith(_TOOL_RESULT_PREFIXES)
 
 
+def _is_new_command(content) -> bool:
+    """A typed ``/new`` or ``/new <message>``: the user started a new conversation."""
+    text = (content or "").strip() if isinstance(content, str) else ""
+    return text == "/new" or text.startswith(("/new ", "/new\n"))
+
+
 @dataclass
 class ContextPayload:
     """The ONE context-assembly result (TASK-493).
@@ -902,24 +908,31 @@ class HistoryManager:
         gap is off or no message carries a timestamp: the whole stream counts.
         Summaries are stamped with the end of what they cover, so passing them
         in keeps a compacted conversation's start inside the conversation.
+        A typed ``/new`` (bare or with a message) also starts one, gap or not.
         """
+        reset = max(
+            (float(m.timestamp) for m in messages
+             if getattr(m, "role", None) == "user" and getattr(m, "timestamp", None)
+             and _is_new_command(getattr(m, "content", None))),
+            default=None,
+        )
         try:
             gap = float(self._setting(
                 "conversation_gap_hours", setting_default("conversation_gap_hours", 0.5),
             ) or 0) * 3600
         except (TypeError, ValueError):
-            return None
+            gap = 0
         stamps = sorted(
             float(m.timestamp) for m in messages if getattr(m, "timestamp", None)
         )
         if gap <= 0 or not stamps:
-            return None
+            return reset
         start = stamps[-1]
         for i in range(len(stamps) - 1, 0, -1):
             if stamps[i] - stamps[i - 1] >= gap:
                 break
             start = stamps[i - 1]
-        return start
+        return start if reset is None else max(start, reset)
 
     def _expand_summaries(
         self, raw_stream: list, summary_messages: list, raw_cap: int,

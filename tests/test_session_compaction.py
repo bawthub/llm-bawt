@@ -264,6 +264,24 @@ def test_the_current_conversation_still_grows_past_history_tokens():
     assert raw == [m.content for m in current]
 
 
+def test_a_typed_new_starts_a_conversation_without_the_gap():
+    """A /new inside the gap still resets growth to the history_tokens window."""
+    grown = _turns(40, start=1_000.0)
+    reset = [Message("user", "/new", timestamp=1_100.0, db_id="new", session_id="t2")]
+    after = _turns(1, session="t2", start=1_101.0)
+    for m in after:
+        m.db_id = f"n{m.db_id}"
+    hm = _history({"history_tokens": 300, "conversation_gap_hours": 0.5})
+    hm.messages = grown + reset + after
+    hm.compaction = CompactionWindow(threshold=10**6, target=10**5)
+
+    raw = [m for m in hm.get_context_messages(max_tokens=10**6)
+           if m.role in ("user", "assistant")]
+
+    assert hm.last_assembly["raw_cap"] == 300
+    assert raw[-1].content == after[-1].content
+
+
 def test_an_earlier_conversations_summaries_keep_the_count_cap():
     earlier = [
         Message("summary", f"[HISTORICAL SUMMARY]\nearlier {i}", timestamp=10 + i,
