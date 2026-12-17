@@ -172,7 +172,13 @@ def _seed_task_writes(monkeypatch: pytest.MonkeyPatch) -> None:
         return [{"id": f"step-{i + 2}", "taskId": "task-cuid-11", "orderIndex": i + 1, "status": "PENDING", "type": "PLAN", **step}
                 for i, step in enumerate(json)]
 
+    async def fake_create(path: str, json: Any = None, headers: Any = None, **_: Any) -> Any:
+        # POST /tasks: the full created card plus the assignment handoff (TASK-2898).
+        return {**TASK_DETAIL, **(json or {}), "id": "task-cuid-12", "shortId": "TASK-12", "status": "IN_PROGRESS",
+                "handoff": {"state": "delivered", "botId": "sample-coder", "deliveryId": "delivery-1"}}
+
     monkeypatch.setattr(task_tools, "_api_patch", fake_patch)
+    monkeypatch.setattr(task_tools, "_api_post", fake_create)
     monkeypatch.setattr(step_tools, "_api_post", fake_post)
     monkeypatch.setattr(project_tools, "_api_get", fake_get)
 
@@ -185,6 +191,11 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11"}, _seed_task_reads),
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11", "path": "/task/description"}, _seed_task_reads),
     ("tasks_get_context", project_tools.get_task_context, {"task_id": "TASK-11"}, _seed_task_reads),
+    # A long description, as real cards carry (TASK-3398: a live one showed raw).
+    ("tasks_create", task_tools.create_task,
+     {"title": "Sample bug card", "agent_bot_id": "sample-coder", "priority": "HIGH",
+      "description": "Operator, Jan 1 (typed): \"the sample view is broken\".\n\n" + "Steps to reproduce and evidence. " * 90},
+     _seed_task_writes),
     ("tasks_update", task_tools.update_task, {"task_id": "TASK-11", "status": "REVIEW", "response": "Ready."},
      _seed_task_writes),
     ("tasks_reviews_list", task_review_tools.list_task_reviews, {"task_id": "TASK-11"}, _seed_task_reads),
