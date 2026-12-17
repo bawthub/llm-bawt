@@ -833,3 +833,102 @@ async def test_unknown_priority_rejected():
     run = ClaudeActiveRun(client=_FakeClient(), request_id="req-1")
     with pytest.raises(ValueError, match="priority"):
         await run.steer("note", priority="later")
+
+
+# TASK-3406: Stop withdraws queued user steers before teardown.
+
+
+@pytest.mark.anyio
+async def test_stop_sweep_proves_user_steers_cancelled_with_stop_proof():
+    events: list[dict] = []
+    client, run, yielded, task = await _escalation_rig(events=events)
+    client._query.receipt = {"still_queued": [], "cancelled": [CMD, BOT, CMD2]}
+    events.clear()
+
+    assert await run.sweep_for_stop() == [CMD, BOT, CMD2]
+
+    assert client._query.control_requests == [{"subtype": "interrupt", "cancel_queued": True}]
+    assert client.replacements == []  # no replacement query
+    assert _states(events) == [(CMD, "cancelled"), (BOT, "cancelled"), (CMD2, "cancelled")]
+    proofs = {e["message_id"]: e["proof"] for e in events}
+    # User steers carry the stop proof; a bot steer keeps the reopenable sweep proof.
+    assert proofs == {CMD: "stop_sweep", BOT: "sweep_receipt", CMD2: "stop_sweep"}
+    # Teardown does not republish them uncertain.
+    run.mark_completed()
+    assert run.release_unstarted() == []
+    await _finish(client, task)
+    assert len(events) == 3
+
+
+@pytest.mark.anyio
+async def test_stop_sweep_survivor_stays_for_teardown_uncertain():
+    events: list[dict] = []
+    client, run, yielded, task = await _escalation_rig(events=events)
+    client._query.receipt = {"still_queued": [CMD2], "cancelled": [CMD, BOT]}
+    events.clear()
+
+    await run.sweep_for_stop()
+    run.mark_completed()
+    run.release_unstarted()
+
+    assert _states(events) == [(CMD, "cancelled"), (BOT, "cancelled"), (CMD2, "uncertain")]
+    assert events[-1]["proof"] == "teardown"
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["missing_receipt", "started_in_sweep", "barrier_timeout"])
+async def test_stop_sweep_without_proof_leaves_steers_uncertain(case):
+    events: list[dict] = []
+    client, run, yielded, task = await _escalation_rig(events=events)
+    client._query.receipt = {"still_queued": [], "cancelled": [CMD, BOT, CMD2]}
+    if case == "missing_receipt":
+        client._query.receipt = {"cancelled": None}
+    elif case == "started_in_sweep":
+        client._query.before_receipt = [_lifecycle(CMD, "started")]
+    else:
+        run._steer_timeout_s = 0.05
+        client._query.phantom_buffered = 3
+    events.clear()
+
+    assert await run.sweep_for_stop() == []
+
+    assert client.replacements == []
+    assert "cancelled" not in {e["state"] for e in events}
+    assert "stop_sweep" not in {e.get("proof") for e in events}
+    run.mark_completed()
+    run.release_unstarted()
+    unsettled = {e["message_id"] for e in events if e["state"] == "uncertain"}
+    assert unsettled >= ({CMD2} if case == "started_in_sweep" else {CMD, CMD2})
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+async def test_stop_sweep_skipped_without_cli_support_or_user_steer():
+    events: list[dict] = []
+    client = _FakeClient()
+    await client._query.frames.put({"type": "system", "subtype": "init", "capabilities": []})
+    run = _run(client, events)
+    yielded, task = await _start(run)
+    await _next(run, "first user", CMD)
+    await asyncio.sleep(0.01)
+    events.clear()
+
+    assert await run.sweep_for_stop() == []
+    assert client._query.control_requests == []
+    run.mark_completed()
+    run.release_unstarted()
+    assert _states(events) == [(CMD, "uncertain")]
+    assert events[0]["proof"] == "teardown"
+    await _finish(client, task)
+
+    # Only a bot steer queued: Stop does not sweep it.
+    client = _FakeClient()
+    await client._query.frames.put(_INIT)
+    run = _run(client, [])
+    yielded, task = await _start(run)
+    await _next(run, "bot note", BOT, origin="bot", rpc="steer_delivery_d1_g0")
+    await asyncio.sleep(0.01)
+    assert await run.sweep_for_stop() == []
+    assert client._query.control_requests == []
+    await _finish(client, task)

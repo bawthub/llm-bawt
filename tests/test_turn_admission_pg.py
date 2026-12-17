@@ -383,6 +383,52 @@ def test_accepted_typed_steer_retries_its_pinned_target_after_the_run_ends(rig):
 
 
 @pytest.mark.integration
+def test_stop_swept_user_steers_queue_once_in_order_on_their_own_history_rows(rig):
+    """TASK-3406: a user steer Stop proved unstarted becomes the next ordinary
+    turn in its conversation, oldest first, under its existing history UUID."""
+    from llm_bawt.service.stop_swept_steer import readmit_stop_swept_steer
+
+    turns, deliveries, queue = _voice_queue(rig)
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    with rig.engine.begin() as conn:
+        for n, message_id in enumerate((first, second), start=2):
+            conn.execute(sa_text("""
+                INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
+                VALUES (:bot, :id, 'user', :content, :ts, :session)
+            """), {"bot": rig.bot, "id": message_id, "content": f"steer {n}", "ts": n,
+                   "session": rig.session_id})
+    dispatcher = SimpleNamespace(store=deliveries, announce_admitted=Mock(), wake=Mock())
+    service = SimpleNamespace(_turn_log_store=turns, _ordinary_turn_queue=queue,
+                              _inter_bot_dispatcher=dispatcher)
+
+    def readmit(message_id):
+        return readmit_stop_swept_steer(service, message_id=message_id, bot_id=rig.bot, user_id=rig.user)
+
+    a, b = readmit(first), readmit(second)
+    assert readmit(first).delivery_id == a.delivery_id  # a replayed event is the same row
+    assert readmit_stop_swept_steer(service, message_id=str(uuid.uuid4()),
+                                    bot_id=rig.bot, user_id=rig.user) is None  # no history row
+    assert (a.user_message_id, b.user_message_id) == (first, second)
+    assert dispatcher.announce_admitted.call_count == 3
+    payload = deliveries.payload(a.delivery_id)
+    assert payload["session_id"] == rig.session_id
+    assert payload["messages"] == [{"role": "user", "content": "steer 2"}]
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='aborted', ended_at=now() WHERE id=:id"),
+                     {"id": rig.turn_id})
+        rows = conn.execute(sa_text(
+            "SELECT count(*) FROM inter_bot_deliveries WHERE target_bot_id=:bot"), {"bot": rig.bot}).scalar()
+    assert rows == 2
+    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True)
+    assert claimed.id == a.delivery_id and claimed.status == "DISPATCHING"
+    # Admission writes no history: each message keeps its one existing row.
+    with rig.engine.begin() as conn:
+        count = conn.execute(sa_text("SELECT count(*) FROM messages WHERE bot_id=:bot AND id IN (:a, :b)"),
+                             {"bot": rig.bot, "a": first, "b": second}).scalar()
+    assert count == 2
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("case", ["other_session", "media", "new", "send_anyway"])
 def test_typed_sends_that_must_not_steer_wait_for_the_turn(rig, case):
     _, deliveries, queue = _voice_queue(rig)

@@ -80,6 +80,9 @@ LIFECYCLE_UNCERTAIN = "uncertain"
 PROOF_CLI_TERMINAL = "cli_terminal"
 PROOF_SWEEP_RECEIPT = "sweep_receipt"
 NOT_RUN_PROOFS = frozenset({PROOF_CLI_TERMINAL, PROOF_SWEEP_RECEIPT})
+# TASK-3406: a user's queued steer that Stop's sweep proved never started.
+# Distinct from the user's own Cancel: the app runs it as the next turn.
+PROOF_STOP_SWEEP = "stop_sweep"
 
 
 def render_interrupt(frame: str, items: list[str]) -> str:
