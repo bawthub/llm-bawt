@@ -116,10 +116,16 @@ def test_a_token_size_is_not_exceeded_to_keep_a_whole_prior_turn():
     assert _tokens(raw) <= 1_000
     assert hm.last_assembly["seed_size"]["clamped"] is False
 
-    # The unanswered in-flight message is still kept whole.
+    # An unanswered row left by a stopped turn is prior history for a seed
+    # built between turns: the cap holds.
     hm.messages.append(Message("user", " ".join(["word"] * 1_500), timestamp=1_200.0,
                                db_id="u-live", session_id="t1"))
     raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+    assert _tokens(raw) <= 1_000
+    assert all(m.db_id != "u-live" for m in raw)
+
+    # On a live inline turn that row is the in-flight message: kept whole.
+    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=True))
     assert raw[-1].db_id == "u-live"
 
 
