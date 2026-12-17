@@ -436,13 +436,23 @@ class ClaudeCommandMixin:
         in ``detail`` so the app's ``user_stop`` audit records whether the CLI
         is confirmed gone.
         """
-        # Look up and cancel only this request before yielding; a successor
-        # may own the session by the time the teardown finishes.
+        # Look up this request's teardown before yielding; a successor may own
+        # the session by the time the teardown finishes. The cancel itself is
+        # by request id, so the stop sweep's await below cannot retarget it.
         teardown = getattr(self, "_run_teardowns", {}).get(target_request_id)
         cancel_proxy = getattr(self, "_cancel_proxy_sampling", None)
         if cancel_proxy is not None:
             cancel_proxy(target_request_id)
-        cancelled = self._session_queue.stop_request(session_key, target_request_id)
+        # TASK-3406: withdraw this run's queued user steers first, so one the
+        # CLI proves never started runs as the next turn, not "uncertain".
+        run = self._session_queue.get_active_client(session_key)
+        sweep = getattr(run, "sweep_for_stop", None)
+        if sweep is not None and getattr(run, "request_id", None) == target_request_id:
+            try:
+                await sweep()
+            except Exception:
+                logger.exception("stop sweep failed: session=%s request=%s", session_key, target_request_id)
+        cancelled =self._session_queue.stop_request(session_key, target_request_id)
         if not cancelled:
             clear_proxy = getattr(self, "_clear_proxy_sampling_cancel", None)
             if clear_proxy is not None:

@@ -64,6 +64,7 @@ from agent_bridge.steer_contract import (
     LIFECYCLE_REJECTED,
     LIFECYCLE_STARTED,
     PROOF_CLI_TERMINAL,
+    PROOF_STOP_SWEEP,
     PROOF_SWEEP_RECEIPT,
     STEER_ITEMS_SLOT,
     STEER_RUN_FINISHING,
@@ -220,6 +221,18 @@ class _SweepWindow:
 
     eligible: frozenset[str]
     buffered: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class _SweepProgress:
+    """How far one ``interrupt(cancel_queued)`` sweep got, for its settlement."""
+
+    interrupted: bool = False
+    receipt_valid: bool = False
+    barrier_done: bool = False
+    swept: list[str] = field(default_factory=list)
+    swept_ids: set[str] = field(default_factory=set)
+    survivors: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -524,13 +537,7 @@ class ClaudeActiveRun:
             if handle is None or _buffered_frames(handle) is None:
                 raise RuntimeError("escalation_unsupported_sdk")
 
-            eligible = tuple(
-                uuid for uuid in self._held
-                if self._commands.get(uuid) in _UNSTARTED
-                and uuid not in self._started_ever
-                and uuid not in self._settled
-                and uuid not in self._replayed
-            )
+            eligible = self._sweep_eligible()
             if held.origin == "system" and eligible != (message_id,):
                 # TASK-1748: the sweep takes every queued command and marks it
                 # started; a quiesce that then ends the turn would drop them.
@@ -550,40 +557,11 @@ class ClaudeActiveRun:
             boundary_armed = idle_saved is None
             if boundary_armed:
                 self._expected_interrupt_results += 1
-            interrupted = False
-            barrier_done = False
+            progress = _SweepProgress()
             replacement_attempted = False
-            receipt_valid = False
-            swept: list[str] = []
             try:
-                receipt = await asyncio.wait_for(
-                    handle._send_control_request(
-                        {"subtype": "interrupt", "cancel_queued": True},
-                        timeout=self._steer_timeout_s,
-                    ),
-                    timeout=self._steer_timeout_s,
-                )
-                interrupted = True
-                cancelled = receipt.get("cancelled")
-                survivors = receipt.get("still_queued")
-                if not isinstance(cancelled, list) or not isinstance(survivors, list):
-                    raise RuntimeError("escalation_missing_receipt")
-                receipt_valid = True
-                swept_ids = {str(uuid) for uuid in cancelled}
-                swept = [uuid for uuid in eligible if uuid in swept_ids]
-                foreign = sorted(swept_ids - set(self._held))
-                logger.info(
-                    "escalation receipt: request=%s clicked=%s cancelled=%s still_queued=%s",
-                    self.request_id, message_id,
-                    self._describe(swept), [str(uuid) for uuid in survivors],
-                )
-                if foreign:
-                    logger.warning(
-                        "escalation swept commands the bridge does not hold: request=%s uuids=%s",
-                        self.request_id, foreign,
-                    )
-                await self._await_frames(self._frames_taken + (_buffered_frames(handle) or 0))
-                barrier_done = True
+                await self._sweep_queue(handle, eligible, progress, label=f"escalation clicked={message_id}")
+                swept, swept_ids, survivors = progress.swept, progress.swept_ids, progress.survivors
                 started = [uuid for uuid in swept if uuid in self._started_ever]
                 if started:
                     # The receipt says these were still queued, but the ordered
@@ -638,15 +616,15 @@ class ClaudeActiveRun:
                 # one after consuming the aborted turn's ResultMessage.
                 if boundary_armed:
                     self._expected_interrupt_results = max(0, self._expected_interrupt_results - 1)
-                elif not interrupted:
+                elif not progress.interrupted:
                     self._restore_idle_wait(idle_saved)
-                if interrupted:
+                if progress.interrupted:
                     self._settle_failed_sweep(
                         exc,
                         eligible=eligible,
-                        swept=swept,
-                        receipt_valid=receipt_valid,
-                        barrier_done=barrier_done,
+                        swept=progress.swept,
+                        receipt_valid=progress.receipt_valid,
+                        barrier_done=progress.barrier_done,
                         replacement_attempted=replacement_attempted,
                     )
                     try:
@@ -657,6 +635,113 @@ class ClaudeActiveRun:
             finally:
                 self._close_sweep(window)
 
+    def _sweep_eligible(self) -> tuple[str, ...]:
+        """Held commands a sweep may remove, frozen in send order."""
+        return tuple(
+            uuid for uuid in self._held
+            if self._commands.get(uuid) in _UNSTARTED
+            and uuid not in self._started_ever
+            and uuid not in self._settled
+            and uuid not in self._replayed
+        )
+
+    async def _sweep_queue(
+        self, handle: Any, eligible: tuple[str, ...], progress: _SweepProgress, *, label: str,
+    ) -> None:
+        """Send ``interrupt(cancel_queued)``, validate its receipt, run the barrier.
+
+        Call under ``_steer_lock`` with a :class:`_SweepWindow` open. ``progress``
+        records how far it got, so the caller can settle a failure.
+        """
+        receipt = await asyncio.wait_for(
+            handle._send_control_request(
+                {"subtype": "interrupt", "cancel_queued": True},
+                timeout=self._steer_timeout_s,
+            ),
+            timeout=self._steer_timeout_s,
+        )
+        progress.interrupted = True
+        cancelled = receipt.get("cancelled") if isinstance(receipt, dict) else None
+        survivors = receipt.get("still_queued") if isinstance(receipt, dict) else None
+        if not isinstance(cancelled, list) or not isinstance(survivors, list):
+            raise RuntimeError("escalation_missing_receipt")
+        progress.receipt_valid = True
+        progress.swept_ids = {str(uuid) for uuid in cancelled}
+        progress.swept = [uuid for uuid in eligible if uuid in progress.swept_ids]
+        progress.survivors = [str(uuid) for uuid in survivors]
+        foreign = sorted(progress.swept_ids - set(self._held))
+        logger.info(
+            "sweep receipt: request=%s %s cancelled=%s still_queued=%s",
+            self.request_id, label, self._describe(progress.swept), progress.survivors,
+        )
+        if foreign:
+            logger.warning(
+                "sweep removed commands the bridge does not hold: request=%s uuids=%s",
+                self.request_id, foreign,
+            )
+        await self._await_frames(self._frames_taken + (_buffered_frames(handle) or 0))
+        progress.barrier_done = True
+
+    async def sweep_for_stop(self) -> list[str]:
+        """Before Stop tears the run down, withdraw its queued user steers.
+
+        Without this, teardown can only publish them ``uncertain``. Runs only
+        when an unstarted user-origin steer is held and the CLI can sweep. It
+        uses escalation's receipt and ordered frame barrier, and sends no
+        replacement: a user steer the sweep proves never started is published
+        ``cancelled`` with :data:`PROOF_STOP_SWEEP` (the app runs it as the
+        next turn); other swept commands keep the ordinary sweep proof.
+        Anything not proven stays for teardown's ``uncertain``. Never raises
+        except on cancellation; returns the uuids published ``cancelled``.
+        """
+        async with self._steer_lock:
+            if self._completed.is_set() or self._sweep is not None or self._finishing:
+                return []
+            eligible = self._sweep_eligible()
+            if not any(self._held[uuid].origin == "user" for uuid in eligible):
+                return []
+            if "interrupt_cancel_queued_v1" not in self._cli_capabilities:
+                return []
+            handle = _sdk_query_handle(self.client)
+            if handle is None or _buffered_frames(handle) is None:
+                return []
+            window = _SweepWindow(eligible=frozenset(eligible))
+            self._sweep = window
+            self.steering_attempted = True
+            # The interrupted turn's result must not finish the send before
+            # Stop cancels it; the cancel follows this sweep.
+            boundary_armed = not self._idle_background_wait()
+            if boundary_armed:
+                self._expected_interrupt_results += 1
+            progress = _SweepProgress()
+            failure: BaseException | None = None
+            try:
+                await self._sweep_queue(handle, eligible, progress, label="stop")
+            except BaseException as exc:
+                failure = exc
+            finally:
+                try:
+                    if boundary_armed and not progress.interrupted:
+                        self._expected_interrupt_results = max(0, self._expected_interrupt_results - 1)
+                    settled: list[str] = []
+                    if progress.interrupted:
+                        settled = self._settle_failed_sweep(
+                            failure or RuntimeError("stopped"),
+                            eligible=eligible,
+                            swept=progress.swept,
+                            receipt_valid=progress.receipt_valid,
+                            barrier_done=progress.barrier_done,
+                            replacement_attempted=False,
+                            stop=True,
+                        )
+                finally:
+                    self._close_sweep(window)
+            if isinstance(failure, asyncio.CancelledError) or (
+                failure is not None and not isinstance(failure, Exception)
+            ):
+                raise failure
+            return settled
+
     def _settle_failed_sweep(
         self,
         exc: BaseException,
@@ -666,7 +751,8 @@ class ClaudeActiveRun:
         receipt_valid: bool,
         barrier_done: bool,
         replacement_attempted: bool,
-    ) -> None:
+        stop: bool = False,
+    ) -> list[str]:
         """Publish the fate of commands a failed escalation may have swept.
 
         The run is torn down next, so anything the CLI swept will not run
@@ -688,12 +774,17 @@ class ClaudeActiveRun:
         targets = [uuid for uuid in targets if uuid not in self._started_ever]
         log = logger.info if state == "cancelled" else logger.warning
         log(
-            "escalation failed after interrupt: request=%s error=%s %s=%s proof=%s",
-            self.request_id, exc, state, self._describe(targets), proof,
+            "%s after interrupt: request=%s error=%s %s=%s proof=%s",
+            "stop sweep settled" if stop else "escalation failed", self.request_id, exc, state, self._describe(targets), proof,
         )
         for uuid in targets:
             self._settled[uuid] = state
-            self._publish(uuid, state, proof=proof)
+            held = self._held.get(uuid)
+            published = proof
+            if stop and state == "cancelled" and held is not None and held.origin == "user":
+                published = PROOF_STOP_SWEEP
+            self._publish(uuid, state, proof=published)
+        return targets if state == "cancelled" else []
 
     def _close_sweep(self, window: _SweepWindow) -> None:
         """Publish the frames held during the escalation, in arrival order."""

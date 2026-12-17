@@ -278,6 +278,65 @@ def test_the_run_stream_settles_only_bot_steers_and_publishes_every_one(monkeypa
         assert events[1]["steer_rpc_id"] == _payload("cancelled")["steer_rpc_id"]
 
 
+def test_the_run_stream_requeues_only_a_stop_swept_user_steer(monkeypatch):
+    """TASK-3406: a user steer Stop proved unstarted is queued as the next turn,
+    in event order; the user's own Cancel, other proofs and bot steers are not."""
+    from agent_bridge.events import AgentEvent, AgentEventKind
+    from llm_bawt.agent_backends import agent_bridge as module
+    from llm_bawt.service import dependencies, stop_swept_steer
+
+    readmitted = []
+
+    def lifecycle_event(n, origin, state, proof):
+        raw = {**_payload(state, proof=proof, origin=origin), "message_id": f"m{n}"}
+        return AgentEvent(event_id=f"e{n}", session_key="byte:operator", run_id="req",
+                          kind=AgentEventKind.STEER_LIFECYCLE, origin="system", raw=raw)
+
+    class Subscriber:
+        def __init__(self, _url):
+            pass
+
+        async def connect(self):
+            return None
+
+        async def send_command(self, **_kwargs):
+            return None
+
+        async def subscribe_run(self, *_args, **_kwargs):
+            yield lifecycle_event(1, "user", "cancelled", "stop_sweep")
+            yield lifecycle_event(2, "user", "cancelled", "cli_terminal")  # user's Cancel
+            yield lifecycle_event(3, "user", "cancelled", "sweep_receipt")
+            yield lifecycle_event(4, "user", "uncertain", "teardown")
+            yield lifecycle_event(5, "bot", "cancelled", "stop_sweep")
+            yield lifecycle_event(6, "user", "cancelled", "stop_sweep")
+
+        async def publish_tool_event(self, bot_id, user_id, event):
+            return None
+
+        async def close(self):
+            return None
+
+    async def settle(payload, execution):
+        return None
+
+    root = SimpleNamespace(_redis_url="redis://fixture.invalid/0", _redis=SimpleNamespace(connection_pool=SimpleNamespace(
+        connection_kwargs={"url": "redis://localhost:6379/0"})))
+    monkeypatch.setattr(module, "get_agent_subscriber", lambda: root)
+    monkeypatch.setattr("agent_bridge.subscriber.RedisSubscriber", Subscriber)
+    monkeypatch.setattr(module, "_settle_bot_steer", settle)
+    monkeypatch.setattr(dependencies, "get_service", lambda: "svc")
+    monkeypatch.setattr(stop_swept_steer, "readmit_stop_swept_steer",
+                        lambda service, **kw: readmitted.append((service, kw)))
+    list(module.AgentBridgeBackend().stream_raw(
+        "hello", {"bot_id": "byte", "user_id": "operator", "model": "claude-opus-5-5",
+                  "timeout_seconds": 1, "ordered_steer_events": True},
+    ))
+    assert readmitted == [
+        ("svc", {"message_id": "m1", "bot_id": "byte", "user_id": "operator"}),
+        ("svc", {"message_id": "m6", "bot_id": "byte", "user_id": "operator"}),
+    ]
+
+
 # --- registry-rendered steer framing ------------------------------------------
 
 
