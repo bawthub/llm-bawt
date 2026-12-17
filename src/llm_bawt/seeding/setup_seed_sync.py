@@ -42,17 +42,25 @@ _FALLBACK_SUMMARY = "General-purpose assistant."
 def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collection[str]) -> SetupSeedSnapshot:
     """Project the live lineup into preset fields; nothing is renamed or rewritten.
 
-    The summary is the bot's first role description; a bot's own description
+    The summary is the bot's primary role description; a bot's own description
     is written for this installation's fleet (siblings, house jargon), so it
     travels only for a bot without a role (TASK-2828). Avatars and colors
     travel only in their portable forms (an emoji, a hex or palette color);
     anything else is left out rather than copied.
     """
+    # A bot with several roles is presented by its most distinctive one: the
+    # role the fewest bots in the lineup hold (ties alphabetical), so a lead
+    # who also coordinates and reviews still shows as Lead (TASK-3387).
+    holders: dict[str, int] = {}
+    for row in source.profiles:
+        for role in set(row["roles"]):
+            holders[role] = holders.get(role, 0) + 1
     bots = []
     for row in source.profiles:
         slug = str(row["slug"])
         roles = sorted(row["roles"])
-        first = source.roles[roles[0]] if roles else {}
+        primary = min(roles, key=lambda role: (holders[role], role)) if roles else None
+        first = source.roles[primary] if primary else {}
         avatar = str(row.get("avatar") or "").strip()
         color = str(row.get("color") or "").strip()
         summary = (str(first.get("description") or "").strip() or str(row.get("description") or "").strip()

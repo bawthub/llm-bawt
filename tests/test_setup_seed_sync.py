@@ -142,3 +142,24 @@ def test_live_projection_keeps_real_identity_and_portable_assets():
     assert len(plain["summary"]) == 400 and plain["summary"].endswith("…")
     assert snap.eligible_slugs == {"pilot", "plain"}
     assert snap.roles["steer"]["prompt_key"] == "role.steer"
+
+
+def test_several_roles_present_the_one_fewest_bots_hold():
+    def profile(slug, *roles):
+        return {"slug": slug, "name": slug.title(), "description": None, "system_prompt": "Be useful.",
+                "avatar": None, "color": None, "roles": list(roles)}
+
+    def definition(slug, description):
+        return {"slug": slug, "name": slug.title(), "description": description, "color": None, "prompt_key": None}
+
+    source = LiveSetupSource(
+        [profile("head", "coordinator", "lead", "reviewer"), profile("aide", "coordinator"),
+         profile("check", "reviewer"), profile("both", "coordinator", "reviewer")],
+        {"coordinator": definition("coordinator", "Keeps work moving."),
+         "lead": definition("lead", "Sets direction."),
+         "reviewer": definition("reviewer", "Reviews work.")})
+    bots = {b["slug"]: b for b in live_setup_snapshot(source, set()).bots}
+    assert (bots["head"]["role"], bots["head"]["summary"]) == ("Lead", "Sets direction.")
+    assert bots["head"]["tags"] == ["coordinator", "lead", "reviewer"]
+    # Equally common roles fall back to alphabetical order.
+    assert bots["both"]["role"] == "Coordinator"
