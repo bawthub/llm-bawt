@@ -5,8 +5,10 @@ could reach BawtHub's ``/api/*`` only through curated MCP tools. This relay
 forwards one request to BawtHub ``/api/{path}`` exactly the way those tools
 call it: the service bearer plus ``X-Agent-Bot-Id`` naming the bot proven by
 the turn capability. It adds no authority beyond the MCP tools' own: it is
-confined to the routes those tools already reach (``RELAY_SCOPE``), because
-some other BawtHub routes treat any verified service caller as privileged.
+read-only (GET) and confined to the task/project reads those tools already
+make (``RELAY_SCOPE``), because some BawtHub routes treat any verified service
+caller as privileged and some task writes (reorder) are UI-only. Writes go
+through the MCP task tools.
 
 * Only a valid ``X-LLM-Bawt-Task-Turn-Context`` is accepted; an API key alone
   names no bot and is refused (403).
@@ -112,7 +114,6 @@ async def relay(path: str, request: Request) -> Response:
     return Response(content=upstream.content, status_code=upstream.status_code, headers=out)
 
 
-for _method in ("GET", "POST", "PUT", "PATCH", "DELETE"):
-    router.add_api_route("/v1/bawthub/api/{path:path}", relay, methods=[_method],
-                         summary="Relay a bot's call to BawtHub /api",
-                         operation_id=f"bawthub_relay_{_method.lower()}")
+router.add_api_route("/v1/bawthub/api/{path:path}", relay, methods=["GET"],
+                     summary="Relay a bot's read of BawtHub /api (GET only)",
+                     operation_id="bawthub_relay_get")

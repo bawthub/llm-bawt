@@ -37,9 +37,8 @@ def client(monkeypatch):
 
 
 def test_forwards_as_turn_bot_and_strips_caller_headers(client):
-    res = client.post(
+    res = client.get(
         "/v1/bawthub/api/tasks/TASK-1/x?user=a&user=b",
-        json={"action": "archive"},
         headers={"X-LLM-Bawt-Task-Turn-Context": "good", "X-Agent-Bot-Id": "otherbot",
                  "Authorization": "Bearer stolen", "Cookie": "s=1", "X-Forwarded-User": "someone"},
     )
@@ -51,7 +50,7 @@ def test_forwards_as_turn_bot_and_strips_caller_headers(client):
     for name in ("cookie", "x-forwarded-user", "x-llm-bawt-task-turn-context"):
         assert name not in req.headers
     assert req.headers.get("authorization") != "Bearer stolen"
-    assert req.content == b'{"action":"archive"}'
+    assert req.method == "GET"
 
 
 @pytest.mark.parametrize("headers", [{}, {"X-LLM-Bawt-Task-Turn-Context": "bad"}])
@@ -74,6 +73,16 @@ def test_relay_path_confined_to_task_scope():
 
 @pytest.mark.parametrize("path", ["system/bots/x/deleted", "v1/voice", "tasksx", "playground"])
 def test_refuses_routes_outside_scope(client, path):
-    res = client.post(f"/v1/bawthub/api/{path}", headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
+    res = client.get(f"/v1/bawthub/api/{path}", headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
     assert res.status_code == 403
+    assert not SEEN
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_refuses_writes(client, method):
+    # Codex review: e.g. POST /api/tasks/tasks/reorder is UI-only; bot writes
+    # go through the MCP task tools.
+    res = client.request(method, "/v1/bawthub/api/tasks/tasks/reorder", json={},
+                         headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
+    assert res.status_code == 405
     assert not SEEN
