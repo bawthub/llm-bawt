@@ -36,7 +36,7 @@ from mcp import Client
 import llm_bawt.mcp_server.server  # noqa: F401  registers tools; import first
 from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
-from llm_bawt.mcp_server import inter_bot_tools, project_tools, task_tools
+from llm_bawt.mcp_server import inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
@@ -118,8 +118,10 @@ TASK_DETAIL = {
     "dependsOn": [], "dependedOnBy": [], "checkLinks": [], "imageUrls": [],
 }
 
-REVIEWS = {"reviews": [{"id": "review-1", "reviewerBotId": "sample-reviewer", "verdict": "APPROVE",
-                        "kind": "IMPLEMENTATION", "summary": "Looks right.", "findings": [],
+# BawtHub's TaskReview row (frontend/server/routes/task-reviews.ts).
+REVIEWS = {"reviews": [{"id": "review-1", "taskId": "task-cuid-11", "actorType": "bot", "actorId": "sample-reviewer",
+                        "stage": "IMPLEMENTATION", "verdict": "APPROVE", "body": "Looks right.",
+                        "targetRevision": None, "source": "DIRECT", "round": 1, "findings": [],
                         "createdAt": "2026-01-01T09:30:00Z"}], "total": 1, "nextCursor": None}
 
 PROJECT = {"id": "project-1", "name": "Sample project", "description": "Sample project.",
@@ -147,6 +149,32 @@ def _seed_task_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(task_tools, "_api_get", fake_get)
     monkeypatch.setattr(project_tools, "_api_get", fake_get)
+    monkeypatch.setattr(task_review_tools, "_api_get", fake_get)
+    monkeypatch.setattr(step_tools, "_api_get", fake_get)
+
+
+PROJECT_ROW = {"id": "project-1", "name": "Sample project", "agentBotId": "sample-coder", "description": "Sample project.",
+               "updatedAt": "2026-01-01T10:00:00Z", "_count": {"tasks": 3}}
+
+
+def _seed_task_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Task, step and project writes: BawtHub echoes the saved rows."""
+    _seed_task_reads(monkeypatch)
+    base_get = task_tools._api_get
+
+    async def fake_get(path: str, params: dict | None = None) -> Any:
+        return [PROJECT_ROW] if path == "/projects" else await base_get(path, params)
+
+    async def fake_patch(path: str, json: Any = None, headers: Any = None, **_: Any) -> Any:
+        return {**TASK_DETAIL, **(json or {})}
+
+    async def fake_post(path: str, json: Any = None, headers: Any = None, **_: Any) -> Any:
+        return [{"id": f"step-{i + 2}", "taskId": "task-cuid-11", "orderIndex": i + 1, "status": "PENDING", "type": "PLAN", **step}
+                for i, step in enumerate(json)]
+
+    monkeypatch.setattr(task_tools, "_api_patch", fake_patch)
+    monkeypatch.setattr(step_tools, "_api_post", fake_post)
+    monkeypatch.setattr(project_tools, "_api_get", fake_get)
 
 
 # (tool name, real tool function, arguments, seeder)
@@ -157,6 +185,12 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11"}, _seed_task_reads),
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11", "path": "/task/description"}, _seed_task_reads),
     ("tasks_get_context", project_tools.get_task_context, {"task_id": "TASK-11"}, _seed_task_reads),
+    ("tasks_update", task_tools.update_task, {"task_id": "TASK-11", "status": "REVIEW", "response": "Ready."},
+     _seed_task_writes),
+    ("tasks_reviews_list", task_review_tools.list_task_reviews, {"task_id": "TASK-11"}, _seed_task_reads),
+    ("steps_add", step_tools.add_steps, {"task_id": "TASK-11", "steps": [{"title": "Check the change"}]},
+     _seed_task_writes),
+    ("projects_list", project_tools.list_projects, {}, _seed_task_writes),
 ]
 
 
