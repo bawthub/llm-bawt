@@ -47,6 +47,7 @@ from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import attachment_tools as _attachment_tools
 from llm_bawt.mcp_server import home_audio_tools as _audio_tools
 from llm_bawt.mcp_server import media_tools as _media_tools
+from llm_bawt.mcp_server import profile_tools as _profile_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
@@ -476,6 +477,22 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    attrs = [
+        SimpleNamespace(category="fact", key="timezone", value="UTC", confidence=1.0),
+        SimpleNamespace(category="preference", key="theme", value="blue", confidence=0.9),
+    ]
+    manager = Mock()
+    manager.get_profile.return_value = True
+    manager.get_all_attributes.return_value = attrs
+    manager.get_attribute.return_value = attrs[0]
+    monkeypatch.setattr(_profile_tools, "_get_profile_manager", lambda: manager)
+    monkeypatch.setattr(_profile_tools, "_viewer", lambda: "sample")
+
+
 def _seed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import AsyncMock, MagicMock
     from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
@@ -691,6 +708,9 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
                      "target": "http://api.example.test/health"}}, _seed_monitors),
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
+    ("profile", _profile_tools.profile, {"action": "list", "entity_type": "user", "entity_id": "sample"}, _seed_profile),
+    ("profile", _profile_tools.profile,
+     {"action": "get", "entity_type": "user", "entity_id": "sample", "key": "timezone"}, _seed_profile),
     ("media_lookup", _media_tools.media_lookup, {"query": "Blue Relay"}, _seed_lookup),
     ("media_add", _media_tools.media_add, {"kind": "movie", "query": "Blue Relay", "search_now": False}, _seed_media_add),
     ("media_add", _media_tools.media_add, {"kind": "series", "query": "Blue Relay", "search_now": False}, _seed_media_add),

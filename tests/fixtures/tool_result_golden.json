@@ -525,6 +525,31 @@
       "tool": "attachment_get"
     },
     {
+      "agent": {
+        "result": "[fact] timezone: UTC (confidence=1.0)\n[preference] theme: blue (confidence=0.9)"
+      },
+      "args": {
+        "action": "list",
+        "entity_id": "sample",
+        "entity_type": "user"
+      },
+      "chat": "[fact] timezone: UTC (confidence=1.0)\n[preference] theme: blue (confidence=0.9)",
+      "tool": "profile"
+    },
+    {
+      "agent": {
+        "result": "[fact] timezone: UTC (confidence=1.0)"
+      },
+      "args": {
+        "action": "get",
+        "entity_id": "sample",
+        "entity_type": "user",
+        "key": "timezone"
+      },
+      "chat": "[fact] timezone: UTC (confidence=1.0)",
+      "tool": "profile"
+    },
+    {
       "agent": [
         {
           "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_lookup\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"kind\\\":\\\"auto\\\",\\\"results\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null},{\\\"kind\\\":\\\"movie\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"tmdb_id\\\":5162,\\\"imdb_id\\\":null,\\\"in_library\\\":false,\\\"library_id\\\":null,\\\"monitored\\\":null,\\\"status\\\":\\\"released\\\",\\\"runtime\\\":95,\\\"studio\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"errors\\\":{}}\"}",
