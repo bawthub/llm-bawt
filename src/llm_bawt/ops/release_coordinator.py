@@ -474,7 +474,9 @@ class ReleaseCoordinator:
         if conclusion != "success":
             jobs = self.gateway.list_run_jobs(row.github_repository, row.github_run_id, attempt)
             failure = deterministic_failure(jobs)
-        safe = _nothing_pushed(receipt, jobs)
+        # One attempt's no-push evidence is not run-wide: an earlier attempt
+        # may have pushed the tag before failing (Codex, TASK-3390).
+        safe = _nothing_pushed(receipt, jobs) and not row.rerun_count
         if failure is not None:
             text = (f"{failure['job']} / {failure['step']} failed on attempt {attempt}; "
                     "the same source fails the same way, so it is not re-run")
@@ -496,6 +498,13 @@ class ReleaseCoordinator:
 
     def _failed_safe(self, row, token, attempt, conclusion, receipt) -> float:
         """Nothing was pushed: name the failing gate, or end a cancel as cancelled."""
+        if row.rerun_count:
+            # This attempt pushed nothing, but an earlier one may have pushed
+            # the tag before failing; one attempt's receipt is not run-wide.
+            return self._end(row, token, RELEASE_LOST, "retry_unverified",
+                             f"attempt {attempt} pushed nothing, but an earlier attempt of run "
+                             f"{row.github_run_id} may have; inspect before a new release",
+                             detail={"attempt": attempt, "conclusion": conclusion}, receipt_json=receipt)
         failure = None
         if conclusion != "success":
             failure = deterministic_failure(

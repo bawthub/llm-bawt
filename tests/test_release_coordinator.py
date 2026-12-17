@@ -450,3 +450,30 @@ def test_infrastructure_failure_still_reruns_same_run(rig, job):
     coordinator.pump(row.parent_job_id, SNAPSHOT)
     assert store.get(row.id).state == RELEASE_BUILDING
     assert gateway.reruns == ["123456"]
+
+
+@pytest.mark.parametrize("release", ["skipped", "cancelled"])
+def test_cancelled_retry_after_pushing_attempt_is_inspection_not_safe(rig, release):
+    # Attempt 1 pushed the tag, then its version-part upload failed (infra:
+    # re-run). Attempt 2 is cancelled before its tag job runs. Attempt 2's
+    # no-push evidence says nothing about attempt 1 (Codex, TASK-3390).
+    coordinator, store, gateway, advance = rig
+    row = _start(coordinator, store, gateway, advance)
+    gateway.runs = [_run(conclusion="failure")]
+    gateway.jobs[1] = [{"name": "Version + tag (atomic push)", "conclusion": "failure",
+                        "steps": [{"name": "Release commit, tag and atomic push", "conclusion": "success"},
+                                  {"name": "Upload version receipt", "conclusion": "failure"}]}]
+    gateway.receipts[1] = _produced(_receipt(row, attempt=1, status=""), release="failure", build="success")
+    advance()
+    coordinator.pump(row.parent_job_id, SNAPSHOT)
+    assert store.get(row.id).rerun_count == 1 and gateway.reruns == ["123456"]
+    gateway.runs = [_run(attempt=2, conclusion="cancelled")]
+    gateway.jobs[2] = [{"name": "Version + tag (atomic push)", "conclusion": release, "steps": []}]
+    gateway.receipts[2] = _produced(_receipt(row, attempt=2, status=""), release=release, build="cancelled")
+    for _ in range(3):
+        advance(120)
+        result = coordinator.pump(row.parent_job_id, SNAPSHOT)
+    current = store.get(row.id)
+    assert result.state == "lost", (current.state, current.error_code)
+    assert current.error_code in ("cancelled_unverified", "retry_unverified")
+    assert gateway.reruns == ["123456"]
