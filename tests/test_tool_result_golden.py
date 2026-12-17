@@ -43,6 +43,7 @@ from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
+from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
@@ -471,6 +472,48 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real RecallService over fixed message evidence and a canned
+    synthesis; only the database scope, sources and model are faked."""
+    from llm_bawt.recall import service as recall_service
+    from llm_bawt.recall.contracts import Evidence, RecallScope, SourceProvider, Synthesizer
+    from llm_bawt.recall.prompt import DEFAULT_RECALL_SYSTEM_PROMPT
+    from llm_bawt.mcp_server import recall_tools
+
+    scope = RecallScope("sample-coder", "sample-user", "session-1", allowed_bot_ids=frozenset({"sample-coder"}))
+    quote = "We chose the blue relay theme because it reads better on phones."
+
+    class Messages(SourceProvider):
+        source = "messages"
+
+        async def search(self, query: str, scope: Any, task_ids: tuple[str, ...]) -> list[Any]:
+            return [Evidence("messages", "msg-1", "sample-coder", "sample-user", quote,
+                             at="2026-01-01T09:00:00Z", speaker="assistant", source_bot="sample-coder")]
+
+    class Model(Synthesizer):
+        def system_prompt(self, bot_id: str) -> str:
+            return DEFAULT_RECALL_SYSTEM_PROMPT
+
+        async def synthesize(self, system: str, query: str, evidence: list[Any], output_tokens: int) -> str:
+            return json.dumps({"findings": [{"source": "messages", "id": "msg-1", "quote": quote}]})
+
+    class Database:
+        async def scope(self, context: Any) -> Any:
+            return scope
+
+    class Handles(recall_service.HandleStore):
+        def put(self, request: Any, scope: Any, queries: tuple[str, ...]) -> str:
+            super().put(request, scope, queries)
+            return "sample-handle"
+
+    clock = SimpleNamespace(monotonic=lambda: 1000.0)  # elapsed_ms pinned to 0
+    monkeypatch.setattr(recall_service, "time", clock)
+    monkeypatch.setattr(recall_tools, "time", clock)
+    service = recall_service.RecallService([Messages()], Model(), handles=Handles())
+    monkeypatch.setattr(recall_tools, "current_task_turn_context", lambda: SimpleNamespace())
+    monkeypatch.setattr(recall_tools, "_runtime", lambda: (Database(), service))
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
@@ -518,6 +561,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("monitors_upsert", _monitor_tools.monitors_upsert,
      {"definition": {"slug": "sample.api", "name": "Sample API", "group": "Core", "kind": "http",
                      "target": "http://api.example.test/health"}}, _seed_monitors),
+    ("context_recall", _recall_tools.context_recall,
+     {"request": {"query": "why the blue relay theme", "sources": ["messages"]}}, _seed_recall),
 ]
 
 
