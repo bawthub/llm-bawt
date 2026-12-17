@@ -53,3 +53,28 @@ def test_dispatcher_first_then_fence_with_generation_is_quiet(caplog):
         assert not caplog.records
         assert _record(conn, {"generation": 3, "turn_id": "t2"}) is False
     assert len(caplog.records) == 1
+
+
+class _ClaimConn(_Conn):
+    """Also applies the re-claim append UPDATE."""
+
+    def execute(self, clause, params):
+        import json
+
+        if "UPDATE delivery_events" in str(clause):
+            self.stored.setdefault("reclaims", []).extend(json.loads(params["item"]))
+            return _Result(None)
+        return super().execute(clause, params)
+
+
+def test_reclaim_with_new_turn_is_appended_not_dropped(caplog):
+    """TASK-3374: same attempt claimed again on a new turn keeps both claims."""
+    conn = _ClaimConn()
+    first = {"mode": "steer", "turn_id": "t1"}
+    second = {"mode": "turn", "turn_id": "t2"}
+    with caplog.at_level(logging.WARNING, logger=events.logger.name):
+        assert events.record(conn, "d1", 1, events.EventKind.CLAIMED, first) is True
+        assert events.record(conn, "d1", 1, events.EventKind.CLAIMED, second) is False
+        assert events.record(conn, "d1", 1, events.EventKind.CLAIMED, second) is False
+    assert not caplog.records
+    assert conn.stored == {**first, "reclaims": [second]}

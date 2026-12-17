@@ -62,6 +62,20 @@ def record(conn, delivery_id: str, attempt_no: int, kind: EventKind | str,
     new = dict(evidence or {})
     agrees = isinstance(existing, dict) and all(
         existing[k] == v for k, v in new.items() if k in existing)
+    if existing is not None and not agrees and kind == EventKind.CLAIMED.value:
+        # TASK-3374: a re-queue without proof keeps attempt_no, so the same
+        # attempt can be claimed again (e.g. a steer falls back to a new turn).
+        # Keep the first claim and append each later one.
+        reclaims = existing.get("reclaims") or []
+        if new not in reclaims:
+            conn.execute(sa_text("""
+                UPDATE delivery_events SET evidence_json = jsonb_set(
+                    evidence_json, '{reclaims}',
+                    COALESCE(evidence_json->'reclaims', '[]'::jsonb) || CAST(:item AS jsonb))
+                WHERE delivery_id=:id AND attempt_no=:n AND kind=:kind
+            """), {"id": delivery_id, "n": int(attempt_no), "kind": kind,
+                   "item": json.dumps([new], sort_keys=True)})
+        return False
     if existing is not None and not agrees:
         logger.warning(
             "delivery_event conflict: %s attempt %s %s already recorded with a different body",
