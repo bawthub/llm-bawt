@@ -39,7 +39,7 @@ from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
-from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, self_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
@@ -574,6 +574,20 @@ def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
 
 
+def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def get_messages(*, bot_id, raw, user_id):
+        assert (bot_id, raw, user_id) == ("sample-reviewer", True, "sample-user")
+        return [
+            {"role": "user", "content": "Start review.", "timestamp": 1767261540},
+            {"role": "user", "content": "Any findings?", "timestamp": 1767261600},
+            {"role": "summary", "content": "Excluded summary.", "timestamp": 1767261610},
+            {"role": "assistant", "content": "No findings.", "timestamp": 1767261660},
+        ]
+
+    monkeypatch.setattr(self_tools, "history_caller_user", lambda bot, user: "sample-user")
+    monkeypatch.setattr(_server, "_get_storage", lambda: SimpleNamespace(get_messages=get_messages))
+
+
 def _seed_reset(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.service.routes import agent_context as route
     from llm_bawt.service.session_lifecycle import api
@@ -825,6 +839,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
+    ("self_tail", self_tools.self_tail, {"bot_id": "sample-reviewer", "count": 2}, _seed_tail),
     ("agent_context_reset", inter_bot_tools.agent_context_reset,
      {"bot_id": "sample-reviewer", "user_id": "sample-user", "session_policy": "reset_without_history"}, _seed_reset),
     ("agent_context_compact", inter_bot_tools.agent_context_compact,

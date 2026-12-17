@@ -260,6 +260,20 @@
     {
       "agent": [
         {
+          "text": "{\"messages\":[{\"role\":\"user\",\"content\":\"Any findings?\",\"timestamp\":1767261600},{\"role\":\"assistant\",\"content\":\"No findings.\",\"timestamp\":1767261660}],\"transcript\":\"[USER @ 2026-01-01 10:00 UTC]\\nAny findings?\\n\\n[ASSISTANT @ 2026-01-01 10:01 UTC]\\nNo findings.\",\"count_returned\":2,\"total_available\":3,\"truncated\":false}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer",
+        "count": 2
+      },
+      "chat": "{\"messages\":[{\"role\":\"user\",\"content\":\"Any findings?\",\"timestamp\":1767261600},{\"role\":\"assistant\",\"content\":\"No findings.\",\"timestamp\":1767261660}],\"transcript\":\"[USER @ 2026-01-01 10:00 UTC]\\nAny findings?\\n\\n[ASSISTANT @ 2026-01-01 10:01 UTC]\\nNo findings.\",\"count_returned\":2,\"total_available\":3,\"truncated\":false}",
+      "tool": "self_tail"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"ok\":true,\"reset\":true,\"outcome\":\"completed\",\"bot_id\":\"sample-reviewer\",\"user_id\":\"sample-user\",\"old_session_id\":\"session-1\",\"new_session_id\":\"session-2\",\"receipt_message_id\":\"receipt-1\",\"delivery_id\":\"delivery-1\",\"turn_id\":\"turn-1\"}",
           "type": "text"
         }
