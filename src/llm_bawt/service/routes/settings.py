@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import func
 from sqlmodel import Session, select
@@ -296,12 +297,19 @@ async def _end_voice_calls(service, slug: str) -> None:
                        slug, type(exc).__name__)
 
 
-async def _remove_bawthub_rows(slug: str) -> None:
+# TASK-3403: attempts and the pause before each retry. 409/422 are final.
+_BAWTHUB_CLEANUP_DELAYS = (0.0, 1.0, 3.0)
+
+
+async def _remove_bawthub_rows(slug: str, before: str) -> dict:
     """TASK-3403: after a purge, BawtHub removes its own rows naming the bot.
 
-    Its notifications, task-chat links, workspaces and the like; task history
-    stays. BawtHub refuses while the profile still exists. Best effort: the
-    purge is already committed, and a retry of the same call is harmless.
+    Its notifications, task-chat links, workspaces and the like, from before
+    ``before`` (ISO time the delete began), so a bot recreated under the slug
+    keeps its new rows; task history stays. BawtHub refuses while the profile
+    still exists. Never raises: the purge is already committed. Retries a
+    transient failure, and a failure that remains is returned for the caller
+    with the retry call (the BawtHub call is idempotent).
     """
     import httpx
     from urllib.parse import quote
@@ -309,19 +317,29 @@ async def _remove_bawthub_rows(slug: str) -> None:
     from ...bawthub_auth import service_auth
     from ...mcp_server.task_api import BASE_URL
 
-    try:
-        async with httpx.AsyncClient() as http:
-            response = await http.post(
-                BASE_URL.rstrip("/") + f"/api/system/bots/{quote(slug, safe='')}/deleted",
-                headers={"X-Agent-Cron": "bot-delete"},
-                timeout=10, auth=service_auth())
+    url = BASE_URL.rstrip("/") + f"/api/system/bots/{quote(slug, safe='')}/deleted"
+    error = "unknown"
+    for delay in _BAWTHUB_CLEANUP_DELAYS:
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            async with httpx.AsyncClient() as http:
+                response = await http.post(
+                    url, params={"before": before}, headers={"X-Agent-Cron": "bot-delete"},
+                    timeout=10, auth=service_auth())
+            if response.status_code in (409, 422):
+                error = f"HTTP {response.status_code}"
+                break
             response.raise_for_status()
             removed = response.json().get("removed") or {}
-        if removed:
-            logger.info("Deleted bot %s: removed BawtHub rows %s", slug, removed)
-    except Exception as exc:  # noqa: BLE001 - never fail a committed delete
-        logger.warning("Deleted bot %s but could not remove its BawtHub rows (%s)",
-                       slug, type(exc).__name__)
+            if removed:
+                logger.info("Deleted bot %s: removed BawtHub rows %s", slug, removed)
+            return {"status": "done", "removed": removed}
+        except Exception as exc:  # noqa: BLE001 - never fail a committed delete
+            error = type(exc).__name__
+    logger.warning("Deleted bot %s but could not remove its BawtHub rows (%s)", slug, error)
+    return {"status": "failed", "error": error,
+            "retry": f"POST /v1/bots/{quote(slug, safe='')}/bawthub-cleanup?before={quote(before)}"}
 
 
 def _reload_bot_registry() -> None:
@@ -1170,6 +1188,8 @@ async def delete_bot_profile(
     if purge is None and not throwaway and _signed_bot(http_request):
         throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
     purge_result = None
+    # Before the purge: BawtHub rows older than this are the deleted bot's.
+    started = datetime.now(timezone.utc).isoformat()
     if purge or throwaway:
         # One transaction deletes data, tags and profile, or nothing at all.
         # The purge is a long synchronous transaction: keep it off the loop (TASK-2801).
@@ -1184,8 +1204,9 @@ async def delete_bot_profile(
         await _publish_bot_profile_changed(service, normalized_slug)
         await _end_voice_calls(service, normalized_slug)
         # A profile-only delete keeps the bot's data on purpose; a purge doesn't.
-        await _remove_bawthub_rows(normalized_slug)
-        return {"success": True, "slug": normalized_slug, "purge": purge_result}
+        cleanup = await _remove_bawthub_rows(normalized_slug, started)
+        return {"success": True, "slug": normalized_slug, "purge": purge_result,
+                "bawthub_cleanup": cleanup}
 
     store = get_bot_profile_store(service.config)
     if store.engine is None:
@@ -1216,6 +1237,27 @@ async def delete_bot_profile(
     await _publish_bot_profile_changed(service, normalized_slug)
     await _end_voice_calls(service, normalized_slug)
     return {"success": True, "slug": normalized_slug}
+
+
+@router.post("/v1/bots/{slug}/bawthub-cleanup", tags=["System"])
+async def retry_bawthub_cleanup(
+    slug: str,
+    before: str = Query(..., description="The `before` from the delete's failed bawthub_cleanup"),
+):
+    """TASK-3403: retry BawtHub's cleanup after a purge whose cleanup failed.
+
+    Only for a bot that no longer exists here; BawtHub checks that too.
+    """
+    service = get_service()
+    normalized_slug = slug.strip().lower()
+    store = get_bot_profile_store(service.config)
+    if await asyncio.to_thread(store.get, normalized_slug) is not None:
+        raise HTTPException(status_code=409, detail=f"{normalized_slug} still exists")
+    try:
+        datetime.fromisoformat(before)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="before must be an ISO 8601 time") from exc
+    return {"slug": normalized_slug, "bawthub_cleanup": await _remove_bawthub_rows(normalized_slug, before)}
 
 
 @router.post("/v1/bots/{slug}/purge-data", tags=["System"])

@@ -1,6 +1,6 @@
 """Both destructive purge routes go through the guarded executor (TASK-2045)."""
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import ANY, AsyncMock, MagicMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -28,7 +28,7 @@ def env(monkeypatch):
         monkeypatch.setattr(settings, name, effects[name])
     published = AsyncMock()
     monkeypatch.setattr(settings, "_publish_bot_profile_changed", published)
-    bawthub_rows = AsyncMock()
+    bawthub_rows = AsyncMock(return_value={"status": "done", "removed": {}})
     monkeypatch.setattr(settings, "_remove_bawthub_rows", bawthub_rows)
     monkeypatch.setattr(settings, "_end_voice_calls", AsyncMock())
     execute = Mock(return_value={"slug": "source", "deleted_rows": {"sessions": 3}, "profile_deleted": True})
@@ -43,10 +43,11 @@ def env(monkeypatch):
 def test_combined_delete_runs_one_guarded_transaction_then_refreshes(env):
     response = env.client.delete(f"/v1/bots/SOURCE/profile?purge=true&manifest_digest={DIGEST}")
     assert response.status_code == 200
-    assert response.json() == {"success": True, "slug": "source", "purge": env.execute.return_value}
+    assert response.json() == {"success": True, "slug": "source", "purge": env.execute.return_value,
+                               "bawthub_cleanup": {"status": "done", "removed": {}}}
     env.execute.assert_called_once_with(env.engine, "source", manifest_digest=DIGEST, delete_profile=True)
     env.store.delete.assert_not_called()  # the executor deletes the profile in its transaction
-    env.bawthub_rows.assert_awaited_once_with("source")  # TASK-3403
+    env.bawthub_rows.assert_awaited_once_with("source", ANY)  # TASK-3403
     for effect in env.effects.values():
         effect.assert_called_once()
     env.published.assert_awaited_once()
@@ -132,7 +133,7 @@ def test_throwaway_delete_purges_in_one_call(env):
                                         throwaway=True)
     env.store.delete.assert_not_called()
     env.published.assert_awaited_once()
-    env.bawthub_rows.assert_awaited_once_with("source")  # TASK-3403
+    env.bawthub_rows.assert_awaited_once_with("source", ANY)  # TASK-3403
 
 
 def test_throwaway_delete_ignores_a_digest(env):
@@ -232,3 +233,32 @@ def test_an_invalid_signature_is_refused(env):
     assert response.status_code == 403
     env.execute.assert_not_called()
     env.store.delete.assert_not_called()
+
+
+def test_bawthub_cleanup_gets_the_time_the_delete_began(env):
+    """TASK-3403: BawtHub keeps rows a bot recreated under the slug makes later."""
+    from datetime import datetime, timezone
+    before = datetime.now(timezone.utc)
+    env.client.delete("/v1/bots/source/profile?throwaway=true")
+    started = datetime.fromisoformat(env.bawthub_rows.await_args.args[1])
+    assert before <= started <= datetime.now(timezone.utc)
+
+
+def test_retry_bawthub_cleanup_for_a_deleted_bot(env):
+    env.store.get.return_value = None
+    response = env.client.post("/v1/bots/source/bawthub-cleanup?before=2026-12-17T16:00:00%2B00:00")
+    assert response.status_code == 200
+    assert response.json() == {"slug": "source", "bawthub_cleanup": {"status": "done", "removed": {}}}
+    env.bawthub_rows.assert_awaited_once_with("source", "2026-12-17T16:00:00+00:00")
+
+
+def test_retry_bawthub_cleanup_refuses_a_live_bot(env):
+    response = env.client.post("/v1/bots/source/bawthub-cleanup?before=2026-12-17T16:00:00%2B00:00")
+    assert response.status_code == 409
+    env.bawthub_rows.assert_not_awaited()
+
+
+def test_retry_bawthub_cleanup_needs_a_time(env):
+    env.store.get.return_value = None
+    assert env.client.post("/v1/bots/source/bawthub-cleanup?before=soon").status_code == 422
+    env.bawthub_rows.assert_not_awaited()
