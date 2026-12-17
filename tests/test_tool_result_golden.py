@@ -47,6 +47,7 @@ from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import attachment_tools as _attachment_tools
 from llm_bawt.mcp_server import home_audio_tools as _audio_tools
 from llm_bawt.mcp_server import media_tools as _media_tools
+from llm_bawt.mcp_server import ops_tools as _ops_tools
 from llm_bawt.mcp_server import profile_tools as _profile_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
@@ -477,6 +478,12 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_ack(monkeypatch: pytest.MonkeyPatch) -> None:
+    turn = SimpleNamespace(bot_id="sample", turn_id="turn-1")
+    monkeypatch.setattr(_ops_tools, "current_task_turn_context", lambda: turn)
+    monkeypatch.setattr(_ops_tools, "_record_quiesce_ack", lambda bot, turn_id, status, note: "gate-1")
+
+
 def _seed_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -708,6 +715,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
                      "target": "http://api.example.test/health"}}, _seed_monitors),
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
+    ("ops_quiesce_ack", _ops_tools.ops_quiesce_ack,
+     {"status": "stopping", "note": "Resume the sample check."}, _seed_ack),
     ("profile", _profile_tools.profile, {"action": "list", "entity_type": "user", "entity_id": "sample"}, _seed_profile),
     ("profile", _profile_tools.profile,
      {"action": "get", "entity_type": "user", "entity_id": "sample", "key": "timezone"}, _seed_profile),

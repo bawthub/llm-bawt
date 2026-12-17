@@ -525,6 +525,20 @@
       "tool": "attachment_get"
     },
     {
+      "agent": [
+        {
+          "text": "{\"recorded\":true,\"gate_id\":\"gate-1\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "note": "Resume the sample check.",
+        "status": "stopping"
+      },
+      "chat": "{\"recorded\":true,\"gate_id\":\"gate-1\"}",
+      "tool": "ops_quiesce_ack"
+    },
+    {
       "agent": {
         "result": "[fact] timezone: UTC (confidence=1.0)\n[preference] theme: blue (confidence=0.9)"
       },
