@@ -28,10 +28,13 @@ from llm_bawt.mcp_server import find_tools
 from llm_bawt.retrieval.context import MessageContext
 from tests.bot_policy_helpers import warm_policy_resolver
 from tests.test_messages_find_pg import world  # noqa: F401  (the shared fixture)
-from llm_bawt.mcp_server import working_memory_tools
+from llm_bawt.mcp_server import ops_tools, working_memory_tools
+from llm_bawt.ops import OpsService
+from llm_bawt.ops.store import OpsStore
 from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
 from tests.test_tool_result_golden import _call
 from tests.test_working_memory_pg import wm  # noqa: F401  (the shared fixture)
+from tests.test_ops_service import FakeExecutor, _op_data
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -39,6 +42,7 @@ GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden_pg.json"
 _RANDOM = re.compile(r'("(?:handle|cursor|more_before|more_after)":\s*")[^"]+(")')
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?")
+_HEX = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")  # ops job ids
 _TAG = re.compile(r"test-wm-on-[0-9a-f]{10}|user-[0-9a-f]{10}")
 
 
@@ -48,6 +52,8 @@ def _stable(value: Any) -> Any:
     if isinstance(value, str):
         value = _RANDOM.sub(r"\1opaque-token\2", value)
         value = _UUID.sub("00000000-0000-4000-8000-000000000000", value)
+        value = _HEX.sub("0" * 32, value)
+        value = re.sub(r"llm-bawt-ops-[0-9a-f]{8}", "llm-bawt-ops-00000000", value)
         value = _TIME.sub("2026-01-01T10:00:00Z", value)
         return _TAG.sub("sample-id", value)
     if isinstance(value, list):
@@ -57,7 +63,7 @@ def _stable(value: Any) -> Any:
     return value
 
 
-def test_pg_tool_results_match_the_committed_golden(world, wm, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+def test_pg_tool_results_match_the_committed_golden(world, wm, private_app_pg, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     session = "s_pub"
     anchor = None
     for i, (role, text) in enumerate([("user", "Can you check the widget plan?"),
@@ -88,7 +94,19 @@ def test_pg_tool_results_match_the_committed_golden(world, wm, monkeypatch: pyte
     created = wm.service.bot_create(context, {"objective": "Ship the sample change", "next_action": "Write the test"},
                                     "11111111-1111-4111-8111-111111111111")["item"]
 
+    ops_store = OpsStore(private_app_pg)
+    ops = OpsService(ops_store, executor=FakeExecutor())
+    ops_store.create_operation(_op_data(slug="sample.restart-widget", title="Restart widget",
+                                        description="Restart the widget service. Safe at any time."))
+    monkeypatch.setattr(ops_tools, "_get_ops_service", lambda: ops)
+    finished = ops.dispatch_job(operation_slug="sample.restart-widget", args={"target": "a"},
+                                idempotency_key="sample-finished")["id"]
+    ops_store.mark_terminal(finished, state="succeeded", exit_code=0, output_tail="widget restarted\n")
+
     cases = [
+        ("ops_list_operations", ops_tools.ops_list_operations, {}),
+        ("ops_list_operations", ops_tools.ops_list_operations, {"slug": "sample.restart-widget"}),
+        ("ops_job_status", ops_tools.ops_job_status, {"job_id": finished, "output_tail_bytes": 200}),
         ("messages_find", find_tools.messages_find, {"query": "widget"}),
         ("messages_context", find_tools.messages_context, {"bot": "pub", "id": anchor, "before": 1, "after": 1}),
         ("working_memory_create", working_memory_tools.working_memory_create,

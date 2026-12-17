@@ -1,6 +1,44 @@
 {
   "cases": [
     {
+      "agent": [
+        {
+          "text": "{\"operations\":[{\"slug\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"summary\":\"Restart the widget service\",\"risk_level\":\"low\",\"category\":\"restart\",\"args\":[\"target*\"]}],\"total\":1,\"detail\":\"ops_list_operations(slug=...) for description and args_schema\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"operations\":[{\"slug\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"summary\":\"Restart the widget service\",\"risk_level\":\"low\",\"category\":\"restart\",\"args\":[\"target*\"]}],\"total\":1,\"detail\":\"ops_list_operations(slug=...) for description and args_schema\"}",
+      "tool": "ops_list_operations"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"operation\":{\"slug\":\"sample.restart-widget\",\"enabled\":true,\"title\":\"Restart widget\",\"description\":\"Restart the widget service. Safe at any time.\",\"risk_level\":\"low\",\"category\":\"restart\",\"target_host\":\"\",\"timeout_seconds\":60,\"args_schema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"target\":{\"type\":\"string\",\"enum\":[\"a\",\"b\"]}},\"required\":[\"target\"]},\"args_defaults\":{}}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "slug": "sample.restart-widget"
+      },
+      "chat": "{\"operation\":{\"slug\":\"sample.restart-widget\",\"enabled\":true,\"title\":\"Restart widget\",\"description\":\"Restart the widget service. Safe at any time.\",\"risk_level\":\"low\",\"category\":\"restart\",\"target_host\":\"\",\"timeout_seconds\":60,\"args_schema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"target\":{\"type\":\"string\",\"enum\":[\"a\",\"b\"]}},\"required\":[\"target\"]},\"args_defaults\":{}}}",
+      "tool": "ops_list_operations"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"id\":\"00000000000000000000000000000000\",\"job_id\":\"00000000000000000000000000000000\",\"operation\":\"sample.restart-widget\",\"operation_version\":1,\"operation_script_hash\":\"40abd913f758228ae35f19c8edf3f5293f6b3e5752c7805f4eb9a0049826b07e\",\"args\":{\"target\":\"a\"},\"caller\":{\"actor\":null,\"bot_id\":null,\"user_id\":null,\"turn_id\":null,\"session_key\":null,\"backend\":null},\"approval_request_id\":null,\"state\":\"succeeded\",\"host_unit_name\":\"llm-bawt-ops-00000000\",\"submitted_at\":\"2026-01-01T10:00:00Z\",\"dispatched_at\":\"2026-01-01T10:00:00Z\",\"started_at\":null,\"finished_at\":\"2026-01-01T10:00:00Z\",\"exit_code\":0,\"error_text\":null,\"idempotency_key\":\"sample-finished\",\"retry_count\":0,\"terminal\":true,\"last_reconcile_at\":null,\"quiesce\":null,\"deployment\":null,\"output_tail\":\"widget restarted\\n\",\"status_file_path\":\"/host/jobs/00000000000000000000000000000000/status.json\",\"log_file_path\":\"/host/jobs/00000000000000000000000000000000/output.log\",\"observed_at\":\"2026-01-01T10:00:00Z\",\"caller_instruction\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "job_id": "00000000000000000000000000000000",
+        "output_tail_bytes": 200
+      },
+      "chat": "{\"id\":\"00000000000000000000000000000000\",\"job_id\":\"00000000000000000000000000000000\",\"operation\":\"sample.restart-widget\",\"operation_version\":1,\"operation_script_hash\":\"40abd913f758228ae35f19c8edf3f5293f6b3e5752c7805f4eb9a0049826b07e\",\"args\":{\"target\":\"a\"},\"caller\":{\"actor\":null,\"bot_id\":null,\"user_id\":null,\"turn_id\":null,\"session_key\":null,\"backend\":null},\"approval_request_id\":null,\"state\":\"succeeded\",\"host_unit_name\":\"llm-bawt-ops-00000000\",\"submitted_at\":\"2026-01-01T10:00:00Z\",\"dispatched_at\":\"2026-01-01T10:00:00Z\",\"started_at\":null,\"finished_at\":\"2026-01-01T10:00:00Z\",\"exit_code\":0,\"error_text\":null,\"idempotency_key\":\"sample-finished\",\"retry_count\":0,\"terminal\":true,\"last_reconcile_at\":null,\"quiesce\":null,\"deployment\":null,\"output_tail\":\"widget restarted\\n\",\"status_file_path\":\"/host/jobs/00000000000000000000000000000000/status.json\",\"log_file_path\":\"/host/jobs/00000000000000000000000000000000/output.log\",\"observed_at\":\"2026-01-01T10:00:00Z\",\"caller_instruction\":null}",
+      "tool": "ops_job_status"
+    },
+    {
       "agent": {
         "result": "{\"status\":\"ok\",\"rung\":\"words\",\"total\":4,\"rungs\":[[\"words\",4]],\"facets\":{\"bot\":{\"pub\":4},\"age\":{\"24h\":4},\"speaker\":{\"bot\":2,\"user\":2}},\"best\":[{\"ref\":\"c0.0\",\"id\":\"msg-4\",\"bot\":\"pub\",\"session\":\"s_pub\",\"ts\":\"2027-01-15T07:43Z\",\"speaker\":\"bot\",\"hits\":4,\"also\":[\"msg-3\",\"msg-2\",\"msg-1\"],\"snippet\":\"Shipped the widget.\",\"matched\":[\"widget\"]}],\"latest\":[],\"omitted\":[0,0],\"handle\":\"opaque-token\"}"
       },
