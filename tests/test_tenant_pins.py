@@ -52,3 +52,11 @@ def test_missing_source_comment_is_an_error():
 def test_glob_star_stays_in_one_directory():
     assert tenant_pins.matching(["a/b/c.py", "a/c.py"], ["a/*.py"]) == ["a/c.py"]
     assert tenant_pins.matching(["a/b/c.py"], ["a/**"]) == ["a/b/c.py"]
+
+
+def test_wildcard_pattern_does_not_cover_a_lookalike_directory():
+    from llm_bawt.ops.tenant_pins import matching
+    globs = ["Dockerfile.voice-backend*", "bawthub/**", "services/moshi-server/configs"]
+    assert matching(["Dockerfile.voice-backend-examples/demo"], globs) == []
+    assert matching(["Dockerfile.voice-backend.dockerignore"], globs) == ["Dockerfile.voice-backend.dockerignore"]
+    assert matching(["services/moshi-server/configs/a.toml"], globs) == ["services/moshi-server/configs/a.toml"]

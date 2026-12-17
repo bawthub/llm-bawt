@@ -249,7 +249,9 @@ class HttpGitHubWorkflowGateway(GitHubWorkflowGateway):
         # GitHub caps the file list at 300: a full page may be truncated.
         if not isinstance(files, list) or len(files) >= 300:
             return None
-        return [f["filename"] for f in files if isinstance(f, dict) and isinstance(f.get("filename"), str)]
+        # A rename counts on both sides: moving a file out of the inputs changes them too.
+        return [name for f in files if isinstance(f, dict)
+                for name in (f.get("filename"), f.get("previous_filename")) if isinstance(name, str)]
 
     def compare(self, repository: str, base: str, head: str) -> dict[str, Any]:
         value = self._json(f"/repos/{repository}/compare/{base}...{head}")

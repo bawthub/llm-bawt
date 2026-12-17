@@ -305,3 +305,11 @@ def test_branch_head_and_compare():
     })
     assert gateway.resolve_branch_head(REPO, "main") == SHA
     assert gateway.compare(REPO, "v0.1.62", SHA)["ahead_by"] == 3
+
+
+def test_changed_files_counts_both_sides_of_a_rename():
+    url = f"{API}/repos/{REPO}/compare/aaa...bbb?per_page=1"
+    files = [{"filename": "elsewhere/handler.py", "previous_filename": "bawthub/handler.py"},
+             {"filename": "README.md"}]
+    gw, _ = _gateway({("GET", url): httpx.Response(200, json={"files": files})})
+    assert gw.changed_files(REPO, "aaa", "bbb") == ["elsewhere/handler.py", "bawthub/handler.py", "README.md"]

@@ -81,7 +81,9 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile("".join(out) + "(?:/.*)?")
+    # Like git, only a wildcard-free pattern names a directory whose subtree it covers.
+    literal = not any(c in pattern for c in "*?[")
+    return re.compile("".join(out) + ("(?:/.*)?" if literal else ""))
 
 
 def matching(paths: list[str], globs: list[str]) -> list[str]:
