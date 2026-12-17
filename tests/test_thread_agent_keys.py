@@ -548,10 +548,11 @@ class TestScopedSeedDecision:
 
         captured = {}
 
-        def _fake_seed(bot_id, model, service, session_id=None, *, llm_bawt=None, history_scope=None):
+        def _fake_seed(bot_id, model, service, session_id=None, *, llm_bawt=None, history_scope=None, seed_size=None):
             captured["session_id"] = session_id
             captured["owner"] = llm_bawt
             captured["history_scope"] = history_scope
+            captured["seed_size"] = seed_size
             return {"messages": [{"role": "summary", "content": "prior"}]}
 
         monkeypatch.setattr(history_seed, "build_context_seed", _fake_seed)
@@ -565,6 +566,7 @@ class TestScopedSeedDecision:
         assert captured["session_id"] is None
         assert captured["owner"] is owner
         assert captured["history_scope"] == "summaries"
+        assert captured["seed_size"] is None
 
     def test_warm_active_thread_does_not_double_seed(self):
         from llm_bawt.service.routes.history import maybe_build_session_seed

@@ -814,7 +814,11 @@ class HistoryManager:
         # post-hoc append blowing past it.
         turn_msgs: list[Message] = []
         if raw_stream:
-            if want_history:
+            if want_history and seed is not None:
+                # TASK-3395: a /new size caps prior-session history exactly;
+                # only the in-flight (unanswered) turn may exceed it.
+                turn_msgs = self._unanswered_trailing_turn(raw_stream)
+            elif want_history:
                 turn_start = 0
                 for i in range(len(raw_stream) - 1, -1, -1):
                     if raw_stream[i].role == "user":

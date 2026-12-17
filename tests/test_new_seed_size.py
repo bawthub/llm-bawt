@@ -104,6 +104,25 @@ def test_a_token_size_replaces_history_tokens_for_the_seed():
     assert hm.last_assembly["seed_size"] == {"label": "3k", "cap_tokens": 3_000, "clamped": False}
 
 
+def test_a_token_size_is_not_exceeded_to_keep_a_whole_prior_turn():
+    # Review finding: the newest-complete-turn floor must not push prior
+    # history past an explicit /new size; only an in-flight turn may.
+    hm = _history({"history_tokens": 300})
+    hm.messages = _turns(1, start=1_000.0, words=600)
+    hm.seed_size, hm.seed_anchor = SeedSize(tokens=1_000), 10_000.0
+
+    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+
+    assert _tokens(raw) <= 1_000
+    assert hm.last_assembly["seed_size"]["clamped"] is False
+
+    # The unanswered in-flight message is still kept whole.
+    hm.messages.append(Message("user", " ".join(["word"] * 1_500), timestamp=1_200.0,
+                               db_id="u-live", session_id="t1"))
+    raw = _raw(hm.get_context_messages(max_tokens=100_000, charge_system=False))
+    assert raw[-1].db_id == "u-live"
+
+
 def test_a_time_window_seeds_exactly_the_rows_inside_it_and_ignores_max_age():
     now = 100_000.0
     old = _turns(10, start=now - 5 * 3600, tag="o")
