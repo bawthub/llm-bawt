@@ -193,6 +193,16 @@ class DeliveryClaim:
                         conn, active, bot_id=target, user_id=payload.get("user"),
                         session_id=payload.get("session_id"),
                     )
+                elif payload.get("user_text_steer") and prefer_steer:
+                    # TASK-3406: queued user text steers only a ready run in its
+                    # own conversation; otherwise it is an ordinary wait row
+                    # (later rows may still jump it, as before).
+                    from .service.steer_session import voice_steer_target_ready
+
+                    prefer_steer = can_steer and voice_steer_target_ready(
+                        conn, active, bot_id=target, user_id=payload.get("user"),
+                        session_id=payload.get("session_id"),
+                    )
                 # TASK-1749: a forced chat row interrupts a run that takes `now`;
                 # any other run is never silently `next`-steered: the row waits
                 # for that turn to end, then starts past the hold.

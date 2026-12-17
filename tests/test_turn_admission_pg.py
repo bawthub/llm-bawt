@@ -197,7 +197,8 @@ def test_ordinary_agent_starts_enqueue_atomically_and_claim_fifo(pg_turns):
         assert turns.get_turn(second.turn_id) is None
         payload = deliveries.payload(second.delivery_id)
         assert payload["messages"] == [{"role": "user", "content": "second"}]
-        assert payload["prefer_steer"] is False
+        # TASK-3406: typed text may steer a running turn; idle, it still starts one.
+        assert payload["prefer_steer"] is True and payload["user_text_steer"] is True
         assert payload["assistant_message_id"] == second_assistant
         assert payload["augment_memory"] is False
         _, duplicate = send("second", message_id=second_req.user_message_id,
@@ -308,9 +309,11 @@ def test_voice_steers_next_past_same_authors_typed_wait_without_changing_author(
     from llm_bawt.service.routes import chat
 
     turns, deliveries, queue = _voice_queue(rig)
-    _, typed = _voice_send(rig, queue)  # TTS output does NOT mean voice input.
+    # TTS output does NOT mean voice input. Typed text for another conversation
+    # can't steer this run, so it waits for the turn to end (TASK-3406).
+    _, typed = _voice_send(rig, queue, session_id=str(uuid.uuid4()))
     request, voice = _voice_send(rig, queue, voice_input=True, tts_mode=False, session_id=rig.session_id)
-    assert deliveries.payload(typed.delivery_id)["prefer_steer"] is False
+    assert deliveries.payload(typed.delivery_id)["prefer_steer"] is True
     assert "steer_capable" not in typed.receipt() and "busy" not in typed.receipt()
     assert deliveries.payload(voice.delivery_id)["prefer_steer"] is True
     assert voice.receipt()["steer_capable"] is True and voice.receipt()["busy"] is True
@@ -333,6 +336,58 @@ def test_voice_steers_next_past_same_authors_typed_wait_without_changing_author(
     parked = deliveries.get(voice.delivery_id)
     assert parked.status == "STEERING" and parked.claim_token is None
     assert parked.delivered_at is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("selected", ["none", "same"])
+def test_typed_text_queued_behind_a_running_turn_steers_it_in_order(rig, monkeypatch, selected):
+    """TASK-3406: a `/msg` (no session) or a composer send in the run's own
+    conversation joins the running turn at its next step, oldest first."""
+    from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+    from llm_bawt.service.routes import chat
+
+    turns, deliveries, queue = _voice_queue(rig)
+    fields = {} if selected == "none" else {"session_id": rig.session_id}
+    first_req, first = _voice_send(rig, queue, tts_mode=False, message="stop please", **fields)
+    _, second = _voice_send(rig, queue, tts_mode=False, message="and then this", **fields)
+    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=False)
+    assert claimed.id == first.delivery_id and claimed.status == "STEERING"
+    assert claimed.target_turn_id == rig.turn_id and turns.get_turn(first.turn_id) is None
+    steer = AsyncMock(return_value=SimpleNamespace(ok=True, persisted=True))
+    monkeypatch.setattr(chat, "steer_active_turn", steer)
+    monkeypatch.setattr("llm_bawt.inter_bot_reply_channel.delivery_reply_channel_note", lambda record: "")
+    asyncio.run(InterBotDeliveryDispatcher(SimpleNamespace(config=rig.config))._steer(claimed))
+    sent = steer.await_args.args[1]
+    assert sent.message_id == first_req.user_message_id and sent.priority == "next"
+    assert sent.session_id == fields.get("session_id")
+    assert deliveries.get(second.delivery_id).status == "QUEUED"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["other_session", "media", "new", "send_anyway"])
+def test_typed_sends_that_must_not_steer_wait_for_the_turn(rig, case):
+    _, deliveries, queue = _voice_queue(rig)
+    fields = {"tts_mode": False}
+    message = "later"
+    if case == "other_session":
+        fields["session_id"] = str(uuid.uuid4())
+    elif case == "new":
+        message = "/new"
+    elif case == "send_anyway":
+        fields["send_past_freeze"] = True
+    if case == "media":
+        request = ChatCompletionRequest(
+            bot_id=rig.bot, user=rig.user, stream=True, tts_mode=False,
+            messages=[ChatMessage(role="user", content=message, attachment_ids=["ma_test"])],
+            user_message_id=str(uuid.uuid4()),
+        )
+        decision = queue.decide(request=request, bot_id=rig.bot, user_id=rig.user, user_prompt=message)
+    else:
+        _, decision = _voice_send(rig, queue, message=message, **fields)
+    if case != "other_session":
+        assert deliveries.payload(decision.delivery_id)["prefer_steer"] is False
+    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True)
+    assert claimed is None or claimed.status != "STEERING"
 
 
 @pytest.mark.integration
@@ -529,7 +584,7 @@ def test_explicit_other_session_waits_durably_then_executes_its_own_binding(rig)
     # or create a RETURN receipt. A fresh store must keep exactly the same intent.
     restarted = InterBotDeliveryStore(rig.config)
     payload = restarted.payload(decision.delivery_id)
-    assert payload["session_id"] == selected and payload["prefer_steer"] is False
+    assert payload["session_id"] == selected and payload["prefer_steer"] is True
     assert payload["user_message_id"] == request.user_message_id
     assert restarted.get(decision.delivery_id).metadata["ordinary_chat"]["session_id"] == selected
     assert restarted.claim_next(rig.bot, claim_owner="waiting", steer_capable=True) is None
