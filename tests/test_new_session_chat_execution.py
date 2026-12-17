@@ -43,6 +43,7 @@ def test_claimed_chat_nonstream_persists_command_and_exact_answer(command, answe
     assert service._persist_turn_log.call_args.kwargs["user_prompt"] == command
     assert llm.prepare_messages_for_query.call_args.args[0] == command
     assert llm._session_id_override == successor
+    assert llm._session_override_seeds is True
     assert service._finalize_turn.call_args.kwargs["response_text"] == answer
     assert service._finalize_turn.call_args.kwargs["user_prompt"] == command
     assert service._maybe_summarize_on_new.call_args.kwargs["thread_binding"] == {
@@ -74,6 +75,7 @@ def test_explicit_chat_thread_treats_new_as_literal_prompt():
     assert response.choices[0].message.content == "literal answer"
     assert query.call_args.args[0][-1].content == "/new"
     assert llm._session_id_override == "selected-archive"
+    assert llm._session_override_seeds is False
     service._rotate_chat_session.assert_not_called()
     service._maybe_summarize_on_new.assert_not_called()
     assert service._persist_turn_log.call_args.kwargs["user_prompt"] == "/new"
@@ -145,6 +147,7 @@ def test_claimed_chat_stream_uses_shared_finalizer_and_app_confirmation(monkeypa
     assert llm.prepare_messages_for_query.call_args.args[0] == command
     assert original.content == command
     assert llm._session_id_override == successor
+    assert llm._session_override_seeds is True
     if answer == RESET_CONFIRMATION:
         llm.client.stream_raw.assert_not_called()
     else:

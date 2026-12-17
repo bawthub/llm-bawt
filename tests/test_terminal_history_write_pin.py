@@ -43,6 +43,19 @@ def test_explicit_selection_keeps_its_scoped_read_and_the_same_pinned_write():
     assert bawt.history_manager.add_message.call_args.kwargs["session_id"] == "selected-session"
 
 
+def test_reset_successor_pins_writes_but_reads_the_continuous_seed():
+    # TASK-3394: the first turn of a fresh session carries the bounded seed of
+    # the predecessor's raw rows, not the empty successor's scoped pool.
+    bawt, history = service(explicit="successor")
+    bawt._session_override_seeds = True
+    result = bawt.prepare_messages_for_query("hello again")
+    assert result is history
+    bawt.history_manager.load_history.assert_not_called()
+    bawt.invalidate_history_cache.assert_called_once()
+    bawt._refresh_history_if_stale.assert_called_once()
+    assert bawt.history_manager.add_message.call_args.kwargs["session_id"] == "successor"
+
+
 def test_conflicting_explicit_read_and_write_pin_fail_before_history_side_effects():
     bawt, _ = service(explicit="selected-session")
     with pytest.raises(ValueError, match="match explicit selection"):

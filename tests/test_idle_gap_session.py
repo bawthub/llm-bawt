@@ -66,6 +66,12 @@ def test_a_fresh_session_never_rotates_twice():
     assert idle_gap_due(bot, gap_hours=0.5, thread_binding=None, now=1000.0 + 10 * HOUR) is None
 
 
+def test_a_newer_background_thread_row_does_not_mask_an_idle_session():
+    rows = [_row("assistant", 1000.0), _row("assistant", 1000.0 + HOUR, session="bg")]
+    bot = _bot(rows)
+    assert idle_gap_due(bot, gap_hours=0.5, thread_binding=None, now=1000.0 + HOUR) is not None
+
+
 def test_the_unstored_in_flight_message_is_not_the_last_activity():
     rows = [_row("assistant", 1000.0), Message("user", "now", timestamp=1000.0 + HOUR)]
     bot = _bot(rows)

@@ -175,6 +175,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             llm_bawt._session_id_override = (
                 _sid.strip() if isinstance(_sid, str) and _sid.strip() else None
             )
+            # TASK-3394: a reset's successor pins writes; reads stay continuous.
+            llm_bawt._session_override_seeds = getattr(ctx, "chat_reset", None) is not None
 
             # TASK-214: animations now arrive on the request payload from
             # bawthub (Prisma is the source of truth). llm-bawt no longer

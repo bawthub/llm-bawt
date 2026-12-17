@@ -69,7 +69,10 @@ def idle_gap_due(
         return None
     if rows and rows[-1].role == "user" and not getattr(rows[-1], "db_id", None):
         rows = rows[:-1]  # the in-flight message, not yet stored
-    if not rows or not active_id or getattr(rows[-1], "session_id", None) != active_id:
+    # The loaded pool is continuous across threads: a newer row in a
+    # background or archived thread says nothing about the active session.
+    rows = [m for m in rows if active_id and getattr(m, "session_id", None) == active_id]
+    if not rows:
         return None
     stamp = getattr(rows[-1], "timestamp", None)
     if not stamp:

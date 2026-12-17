@@ -732,7 +732,13 @@ class ServiceLLMBawt(BaseLLMBawt):
                 or (_thread_override is not None and history_write_session_id != _thread_override)
             ):
                 raise ValueError("history write pin must be canonical and match explicit selection")
-        if _thread_override:
+        if _thread_override and getattr(self, "_session_override_seeds", False):
+            # TASK-3394: a session reset pins writes to its fresh successor but
+            # reads the continuous pool, so the first turn carries the bounded
+            # continuity seed (history assembler) rather than summaries alone.
+            self.invalidate_history_cache()
+            self._refresh_history_if_stale()
+        elif _thread_override:
             self._persistence().load_history(self.history_manager, _thread_override)
             self.invalidate_history_cache()
         else:
