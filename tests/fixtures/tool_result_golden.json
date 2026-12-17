@@ -527,6 +527,17 @@
     {
       "agent": [
         {
+          "text": "{\"devices\":[{\"entity_id\":\"media_player.study\",\"name\":\"Study\",\"state\":\"idle\"}],\"voices_url\":\"https://tts.example.test/v1/tts/voices\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"devices\":[{\"entity_id\":\"media_player.study\",\"name\":\"Study\",\"state\":\"idle\"}],\"voices_url\":\"https://tts.example.test/v1/tts/voices\"}",
+      "tool": "home_audio_devices"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
           "type": "text"
         }

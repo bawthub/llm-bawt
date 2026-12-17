@@ -475,6 +475,22 @@ def _seed_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_tools, "datetime", Clock)
 
 
+def _seed_devices(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _audio_tools.HomeAudioSettings(
+        targets=("media_player.study",), tts_url="https://tts.example.test/"
+    )
+
+    async def states(self, method, path):
+        assert (method, path) == ("GET", "states")
+        return [
+            {"entity_id": "media_player.study", "state": "idle", "attributes": {"friendly_name": "Study"}},
+            {"entity_id": "media_player.hall", "state": "off"},
+        ]
+
+    monkeypatch.setattr(_audio_tools.HomeAudioSettings, "load", lambda config: settings)
+    monkeypatch.setattr(_audio_tools.HomeAudioClient, "_ha", states)
+
+
 def _seed_speech(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt import media
     from tests.test_home_audio import wav
@@ -610,6 +626,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
                      "target": "http://api.example.test/health"}}, _seed_monitors),
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
+    ("home_audio_devices", _audio_tools.home_audio_devices, {}, _seed_devices),
     ("speech_generate", _audio_tools.speech_generate,
      {"text": "Widget ready", "bot_id": "sample", "voice": "test-voice"}, _seed_speech),
     ("context_recall", _recall_tools.context_recall,
