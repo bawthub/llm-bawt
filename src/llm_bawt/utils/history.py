@@ -714,12 +714,23 @@ class HistoryManager:
         # (TASK-3189) Turn-end compaction is on for this chat bot: raw grows
         # unchanged up to the compact threshold (the turn-end compaction keeps
         # it there), instead of sliding at history_tokens every turn. The
-        # threshold replaces history_tokens: that window applies only when
-        # compaction is off. The newest-turn floor below still applies.
+        # newest-turn floor below still applies.
+        # (TASK-3391) Growth belongs to the current conversation only: the
+        # turns since the last conversation_gap_hours quiet. A turn after the
+        # gap starts at the normal history_tokens window, so a new
+        # conversation comes up at seed size instead of the whole thread.
         compaction = getattr(self, "compaction", None)
         expand_cap = raw_cap
+        conversation_start: float | None = None
         if compaction is not None:
-            raw_cap = min(compaction.threshold, physical_headroom)
+            conversation_start = self._conversation_start(raw_stream + summary_messages)
+            current = [
+                m for m in raw_stream
+                if conversation_start is None or not m.timestamp
+                or m.timestamp >= conversation_start
+            ]
+            grown = max(raw_cap, estimate_messages_tokens(current))
+            raw_cap = min(grown, compaction.threshold, physical_headroom)
             # Re-expanding summaries only up to the compaction target keeps a
             # fresh compaction from being undone on the next turn.
             expand_cap = min(compaction.target, raw_cap)
@@ -828,11 +839,17 @@ class HistoryManager:
         if want_summaries and max_summaries > 0 and compaction is not None:
             # (TASK-3189) Summaries of the conversation still carried raw are
             # its compacted start: only the budget drops them, never the count.
+            # (TASK-3391) A chat thread spans many conversations, so only
+            # summaries ending inside the current conversation are its start.
             current = {m.session_id for m in included_raw if getattr(m, "session_id", None)}
             kept = {id(s) for s in candidate_summaries}
             candidate_summaries = [
                 s for s in summary_messages
-                if id(s) in kept or (s.session_id and s.session_id in current)
+                if id(s) in kept or (
+                    s.session_id and s.session_id in current
+                    and (conversation_start is None
+                         or (s.timestamp or 0) >= conversation_start)
+                )
             ]
         included_summaries: list[Message] = []
         summary_used = 0
@@ -874,6 +891,35 @@ class HistoryManager:
             "compact_target": compaction.target if compaction is not None else None,
         }
         return plain_system_messages + included_summaries + included_raw
+
+    def _conversation_start(self, messages: list) -> float | None:
+        """Timestamp of the current conversation's first message (TASK-3391).
+
+        The conversation is the run of messages since the last quiet longer
+        than ``conversation_gap_hours`` (the fresh-conversation gap the bot is
+        told about). The in-flight message is already stored, so a gap right
+        before it starts a new conversation at that message. None when the
+        gap is off or no message carries a timestamp: the whole stream counts.
+        Summaries are stamped with the end of what they cover, so passing them
+        in keeps a compacted conversation's start inside the conversation.
+        """
+        try:
+            gap = float(self._setting(
+                "conversation_gap_hours", setting_default("conversation_gap_hours", 0.5),
+            ) or 0) * 3600
+        except (TypeError, ValueError):
+            return None
+        stamps = sorted(
+            float(m.timestamp) for m in messages if getattr(m, "timestamp", None)
+        )
+        if gap <= 0 or not stamps:
+            return None
+        start = stamps[-1]
+        for i in range(len(stamps) - 1, 0, -1):
+            if stamps[i] - stamps[i - 1] >= gap:
+                break
+            start = stamps[i - 1]
+        return start
 
     def _expand_summaries(
         self, raw_stream: list, summary_messages: list, raw_cap: int,
