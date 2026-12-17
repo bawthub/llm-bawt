@@ -19,6 +19,23 @@ def bot_is_private(bot_id: str, engine: Any = None) -> bool:
     return bool(bot_id) and BotTags(engine).has(bot_id, BehaviorTag.PRIVATE)
 
 
+def has_attachments(request: Any) -> bool:
+    """The trailing user message carries attachments (non-text parts or ids).
+
+    Text-only turns skip the per-request tag read: privacy only changes how
+    attachments are handled, so the chat hot path stays tag-free.
+    """
+    for message in reversed(getattr(request, "messages", None) or []):
+        if getattr(message, "role", None) != "user":
+            continue
+        if getattr(message, "attachment_ids", None):
+            return True
+        content = getattr(message, "content", None)
+        return isinstance(content, list) and any(
+            isinstance(p, dict) and p.get("type") not in (None, "text") for p in content)
+    return False
+
+
 def requests_no_store(request: Any) -> bool:
     """The client marked the trailing user message's attachments not to be stored."""
     for message in reversed(getattr(request, "messages", None) or []):

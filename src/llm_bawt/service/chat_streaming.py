@@ -27,7 +27,8 @@ from .http_errors import client_error_text, safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import ChatCompletionRequest
 from .agent_turn_files import missing_attachments, take_private_files, takes_files
-from .private_attachments import bot_is_private, drop_private_files, requests_no_store
+from .private_attachments import (
+    bot_is_private, drop_private_files, has_attachments, requests_no_store)
 from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
@@ -172,7 +173,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             return
 
         # TASK-3360: a private bot's attachments arrive inline and are never stored.
-        private_bot = requests_no_store(request) or await asyncio.to_thread(bot_is_private, bot_id)
+        # Text-only turns skip the tag read (TASK-3379: keeps the hot path's SQL flat).
+        private_bot = requests_no_store(request) or (
+            has_attachments(request) and await asyncio.to_thread(bot_is_private, bot_id))
         user_prompt, user_attachments, attachments_to_persist, media_store = (
             await prepare_stream_request_attachments(
                 request,
