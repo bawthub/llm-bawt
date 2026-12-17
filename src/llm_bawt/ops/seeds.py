@@ -1066,10 +1066,10 @@ def _test_run_seed(repo: str) -> dict[str, Any]:
                                 toolchain_image=image or "unset", suites=suites,
                                 deps=_TEST_RUN_DEPS[repo]),
         "args_schema_json": _schema({
-            "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
             "suite": {"type": "string", "enum": sorted(suites)},
             "tests": {"type": "array", "minItems": 1, "maxItems": 100,
-                      "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,255}$"},
+                      "items": {"type": "string", "pattern": r"^[A-Za-z0-9_][A-Za-z0-9_.:/()\[\]-]{0,255}$"},
                       "description": "Focused suite only: repo-relative test files or pytest node IDs"},
         }, required=["commit", "suite"]),
         "args_defaults_json": _defaults({"suite": "gate"}),

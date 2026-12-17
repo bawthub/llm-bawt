@@ -41,7 +41,7 @@ from .quiesce import cancel_quiesce_job
 from .quiesce_settings import quiesce_binding
 from .quiesce_status import attach_members
 from .store import IdempotencyConflict, OpsStore
-from .test_run import ACTION as TEST_RUN_ACTION, REUSE_KEY as TEST_RUN_REUSE_KEY
+from .test_run import ACTION as TEST_RUN_ACTION, REUSE_KEY as TEST_RUN_REUSE_KEY, normalize_test_args
 from .validation import ArgValidationError, canonical_json, validate_args
 
 logger = logging.getLogger(__name__)
@@ -387,8 +387,11 @@ class OpsService:
         if not op.enabled or op.soft_deleted_at is not None:
             raise OpsDispatchError("operation_disabled", f"operation {operation_slug!r} is disabled")
         try:
-            merged = validate_args({} if args is None else args, op.args_schema_json, op.args_defaults_json)
             spec = validate_spec(op.command_script)
+            inputs = {} if args is None else args
+            if spec.get("action") == TEST_RUN_ACTION:
+                inputs = normalize_test_args(inputs)
+            merged = validate_args(inputs, op.args_schema_json, op.args_defaults_json)
             for field in ("container_name_from_arg", "compose_service_from_arg"):
                 if field in spec and not merged.get(spec[field]):
                     raise ValueError(f"{field} references an absent/empty argument")
@@ -577,7 +580,8 @@ class OpsService:
                 raise ValueError("snapshot schema/defaults mismatch")
             if detached["spec"] != validate_spec(op["command_script"]):
                 raise ValueError("snapshot spec mismatch")
-            if detached["resolved_args"] != validate_args(args, op["args_schema_json"], op["args_defaults_json"]):
+            inputs = normalize_test_args(args) if detached["spec"].get("action") == TEST_RUN_ACTION else args
+            if detached["resolved_args"] != validate_args(inputs, op["args_schema_json"], op["args_defaults_json"]):
                 raise ValueError("snapshot resolved args mismatch")
             for key in ("executor_kind", "target_host", "run_as_user", "working_directory", "timeout_seconds",
                         "start_delay_seconds", "max_output_bytes", "max_concurrent"):
@@ -907,7 +911,9 @@ class OpsService:
 
         image_id = toolchain_image_id(self._test_run_docker_api(), snapshot["spec"]["toolchain_image"])
         reuse = None
-        if image_id is not None:
+        # A prefix can become ambiguous between requests. Only the export
+        # container sees the Git object store, so prefixes always run fresh.
+        if image_id is not None and len(snapshot["resolved_args"]["commit"]) == 40:
             prior = self.store.find_succeeded_job(
                 operation_slug=job.operation_slug, args_json=canonical_json(snapshot["resolved_args"]),
                 operation_version=snapshot["operation"].get("version"), image_id=image_id)

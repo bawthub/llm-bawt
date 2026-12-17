@@ -54,7 +54,7 @@ _SPEC_KEYS = frozenset({"action", "repo", "source_path", "toolchain_image", "sui
 _JOB_KEYS = frozenset({"name", "targets", "postgres", "memory_mb", "cpus", "disk_scratch_env", "tests_var"})
 #: A focused run's test selectors: repo-relative paths or pytest node IDs.
 #: No spaces, quotes, globs or brackets (Make passes them through a shell).
-_TEST_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,255}")
+_TEST_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/()\[\]-]{0,255}")
 MAX_TESTS = 100
 #: Disk-backed per-job scratch (a Docker volume on the host filesystem), for
 #: tests that need real filesystem features such as reflinks.
@@ -162,11 +162,21 @@ def validate_spec(spec: object) -> dict:
     return spec
 
 
+def normalize_test_args(args):
+    if isinstance(args, dict):
+        if "ref" in args or "sha" in args:
+            raise ValueError("test_run: use commit instead of ref or sha")
+        if isinstance(args.get("tests"), str):
+            return {**args, "tests": args["tests"].split()}
+    return args
+
+
 def validate_args(spec: dict, args: object) -> dict:
+    args = normalize_test_args(args)
     if not isinstance(args, dict) or not _ARG_KEYS <= set(args) <= _ARG_KEYS | _OPTIONAL_ARG_KEYS:
         raise ValueError("test_run takes commit and suite (optional tests)")
-    if not isinstance(args["commit"], str) or not _SHA.fullmatch(args["commit"]):
-        raise ValueError("test_run commit must be a full 40-character lowercase SHA")
+    if not isinstance(args["commit"], str) or not re.fullmatch(r"[0-9a-f]{7,40}", args["commit"]):
+        raise ValueError("test_run commit must be a 7-40 character lowercase hex SHA")
     if args["suite"] not in spec["suites"]:
         raise ValueError(f"test_run suite must be one of {sorted(spec['suites'])}")
     tests = args.get("tests")
@@ -258,7 +268,19 @@ def export_body(spec: dict, commit: str, job_id: str) -> dict:
     locks = "".join(
         f"printf 'lock %s %s\\n' {quote_sh(f)} \"$(git rev-parse -q --verify {quote_sh('HEAD:' + f)} || echo -)\"; "
         for f in (spec.get("deps") or {}).get("lockfiles", []))
-    script = "set -eu; mkdir -p /work/home; " + checkout_script("/work/src") + locks + "git rev-parse 'HEAD^{tree}'"
+    # Resolve object IDs only, never a ref with the same name. Only the
+    # export container has access to the Git store before the checkout.
+    resolve = ""
+    if not _SHA.fullmatch(commit):
+        resolve = (
+            'oid=$(git -c safe.directory=/repo --git-dir=/repo rev-parse --disambiguate="$1"); '
+            'if [ "${#oid}" != 40 ] || '
+            '[ "$(git -c safe.directory=/repo --git-dir=/repo cat-file -t "$oid")" != commit ]; '
+            'then echo "unknown or ambiguous commit: $1" >&2; exit 64; fi; '
+            'set -- "$oid"; echo "resolved $oid"; '
+        )
+    script = ("set -eu; mkdir -p /work/home; " + resolve + checkout_script("/work/src")
+              + locks + "git rev-parse 'HEAD^{tree}'")
     return {"Image": spec["toolchain_image"], "Entrypoint": ["/bin/sh", "-c", script, "export"],
             "Cmd": [commit], "Env": list(_ENV), "WorkingDir": "/",
             "AttachStdout": True, "AttachStderr": True, "Tty": False,
@@ -413,7 +435,10 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
     setup = f"({deps['setup']}); " if deps_volume and deps.get("setup") else ""
     make_vars = " ".join(quote_sh(v) for v in deps.get("make_vars", [])) if deps_volume else ""
     if job.get("tests_var") and tests:
-        make_vars = (make_vars + " " + quote_sh(f"{job['tests_var']}={' '.join(tests)}")).strip()
+        # The outer quote protects Make's argv. The inner escaping survives
+        # Make expansion into shell recipes, including globs and subshells.
+        nodes = " ".join(re.sub(r"[()\[\]]", r"\\\g<0>", t) for t in tests)
+        make_vars = (make_vars + " " + quote_sh(f"{job['tests_var']}={nodes}")).strip()
     ready = (f"if [ ! -e /deps/.ready ]; then echo {quote_sh(DEPS_NOT_READY)} >&2; exit 97; fi; "
              if deps_volume else "")
     script = ("set -eu; commit=$1; shift; " + ready + "mkdir -p /work/home /work/cache; "
@@ -1164,7 +1189,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     def admission_wait(seconds):  # main-thread admission waits end on a cancel
         check_cancel()
         api.fenced_sleep(seconds)
-    reuse = snapshot.get(REUSE_KEY)
+    reuse = snapshot.get(REUSE_KEY) if _SHA.fullmatch(commit) else None
     if reuse is not None:
         if not isinstance(reuse, dict) or not isinstance(reuse.get("job_id"), str):
             raise ValueError("test_run reuse record is malformed")
@@ -1206,10 +1231,17 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             status, output = _run_attached(api, mine[0])
         finally:
             _release_unit(api, ledger, unit, mine)
+        lines = output.strip().splitlines()
+        if not _SHA.fullmatch(commit) and status in (0, 64):
+            ids = [line.removeprefix("resolved ") for line in lines if line.startswith("resolved ")]
+            if status or len(ids) != 1 or not _SHA.fullmatch(ids[0]) or not ids[0].startswith(commit):
+                result.update(verdict="ERROR", error="commit_unresolved", output_tail=output)
+                raise RuntimeError(f"test_run unknown or ambiguous commit: {commit}")
+            commit = ids[0]
+            result.update(commit=commit, key=receipt_key(spec["repo"], commit, suite, args.get("tests")))
         if status != 0:
             result.update(verdict="ERROR", error="source_export_failed", output_tail=output)
             raise RuntimeError(f"test_run could not export {commit}: exit {status}")
-        lines = output.strip().splitlines()
         result["tree"] = lines[-1].strip() if lines else None
         deps_vol = None
         if spec.get("deps"):

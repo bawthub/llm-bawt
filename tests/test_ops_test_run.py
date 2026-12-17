@@ -156,6 +156,31 @@ def _snapshot(args=None):
     return {"spec": _spec(), "resolved_args": args or {"commit": SHA, "suite": "gate"}}
 
 
+def test_prefix_runs_fresh_and_pins_full_commit():
+    api = FakeAPI({}, outputs={"export": f"resolved {SHA}\ntree0123\n".encode()})
+    snapshot = _snapshot({"commit": SHA[:7], "suite": "gate"})
+    snapshot[test_run.REUSE_KEY] = {"job_id": "stale"}
+    receipt = {}
+    test_run.run_worker(api, snapshot, "job1", receipt)
+    assert receipt["test_run"]["key"] == f"sample:{SHA}:gate"
+    assert receipt["test_run"]["commit"] == SHA
+    export = next(b for b in api.created.values() if b["Labels"][test_run.RUN_LABEL] == "export")
+    script = export["Entrypoint"][2]
+    assert script.index("--disambiguate=") < script.index("fetch -q")
+    assert "cat-file -t" in script
+    for body in api.created.values():
+        if body["Labels"][test_run.RUN_LABEL].startswith("job-"):
+            assert body["Cmd"][0] == SHA
+
+
+@pytest.mark.parametrize("status", [64, 0])
+def test_prefix_rejects_ambiguous_or_mismatched_object(status):
+    api = FakeAPI({"export": status}, outputs={"export": f"resolved {SHA}\ntree0123\n".encode()})
+    with pytest.raises(RuntimeError, match="deadbee"):
+        test_run.run_worker(api, _snapshot({"commit": "deadbee", "suite": "gate"}), "job1", {})
+    assert len(api.created) == 1
+
+
 def test_run_worker_passes_and_cleans_up():
     api, receipt = FakeAPI({}), {}
     summary = test_run.run_worker(api, _snapshot(), "job1", receipt)
@@ -958,7 +983,7 @@ FOCUSED = [{"name": "focused", "targets": ["ci-focused"], "tests_var": "TESTS"}]
 
 
 @pytest.mark.parametrize("tests", [
-    None, [], ["a b"], ["../x.py"], ["x/../../y"], ["-k"], ["x[1]"], ["$(rm)"], ["t.py"] * 101,
+    None, [], ["a b"], ["../x.py"], ["x/../../y"], ["-k"], ["x;exit"], ["$(rm)"], ["t.py"] * 101,
 ])
 def test_focused_suite_requires_safe_tests(tests):
     args = {"commit": SHA, "suite": "focused"} | ({} if tests is None else {"tests": tests})
@@ -982,6 +1007,27 @@ def test_focused_tests_reach_make_as_one_variable_and_key_the_receipt():
     full = test_run.receipt_key("sample", SHA, "focused")
     assert test_run.receipt_key("sample", SHA, "focused", tests) not in {full, test_run.receipt_key(
         "sample", SHA, "focused", tests[:1])}
+
+
+@pytest.mark.parametrize("alias", ["ref", "sha"])
+def test_wrong_commit_key_names_the_correct_field(alias):
+    with pytest.raises(ValueError, match="use commit"):
+        test_run.validate_args(_spec(), {alias: SHA, "suite": "gate"})
+
+
+def test_focused_string_paths_normalize_and_survive_make():
+    from llm_bawt.ops.validation import validate_args
+
+    paths = ["frontend/(app)/[id]/a.test.ts", "tests/test_x.py::test_y[1]"]
+    original = {"commit": SHA[:7], "suite": "focused", "tests": "  ".join(paths)}
+    for seed in seeds._TEST_RUN_SEEDS:
+        inputs = test_run.normalize_test_args(original)
+        args = validate_args(inputs, seed["args_schema_json"], seed["args_defaults_json"])
+        assert args["tests"] == paths and isinstance(original["tests"], str)
+    spec = _spec(suites={"focused": FOCUSED})
+    assert test_run.validate_args(spec, original)["tests"] == paths
+    body = test_run.suite_body(spec, FOCUSED[0], "j", "n", None, SHA, tests=paths)
+    assert r"'TESTS=frontend/\(app\)/\[id\]/a.test.ts tests/test_x.py::test_y\[1\]'" in body["Entrypoint"][-2]
 
 
 def test_seeded_focused_suites_validate():
