@@ -104,7 +104,7 @@ class RecallRequest(BaseModel):
     @model_validator(mode="after")
     def task_scope(self):
         if self.task_ids and not TASK_SOURCES & set(self.sources):
-            raise ValueError("task_ids require the tasks or task_details source")
+            object.__setattr__(self, "sources", (*self.sources, "tasks"))
         return self
 
 

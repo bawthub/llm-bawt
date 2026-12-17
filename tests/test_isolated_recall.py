@@ -218,12 +218,21 @@ async def test_input_and_output_budgets_apply_to_complete_packets():
 @pytest.mark.parametrize("kwargs", [
     {"query": " "}, {"query": "x" * 1001}, {"output_tokens": 399}, {"output_tokens": 1601},
     {"bot_id": "peer"}, {"sources": []}, {"sources": ["messages", "messages"]},
-    {"task_ids": ["../private"]}, {"task_ids": ["TASK-42"], "sources": ["messages", "tool_evidence"]},
+    {"task_ids": ["../private"]},
     {"output_tokens": True}, {"sources": ["tool_bodies"]},
 ])
 def test_request_validation(kwargs):
     with pytest.raises(ValidationError):
         RecallRequest(**{"query": "hello", **kwargs})
+
+
+def test_task_ids_imply_task_summaries_only_when_needed():
+    for sources, expected in [
+        (("messages", "tool_evidence"), ("messages", "tool_evidence", "tasks")),
+        (("task_details",), ("task_details",)),
+        (("tasks",), ("tasks",)),
+    ]:
+        assert RecallRequest(query="hello", sources=sources, task_ids=("TASK-42",)).sources == expected
 
 
 def test_default_sources_search_task_key_fields_and_details_are_opt_in():
