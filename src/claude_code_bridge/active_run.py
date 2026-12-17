@@ -213,6 +213,8 @@ class HeldCommand:
     steer_rpc_id: str | None = None
     # TASK-774: images that rode this command, replayed with its item.
     images: tuple = ()
+    # TASK-3406: the app's opaque re-admission JSON, returned on a stop sweep.
+    readmit: str | None = None
 
 
 @dataclass
@@ -325,6 +327,7 @@ class ClaudeActiveRun:
         interrupt_item: str | None = None,
         steer_rpc_id: str | None = None,
         images: list[dict] | None = None,
+        readmit: str | None = None,
     ) -> None:
         """Deliver ``message`` into the live run at ``priority``.
 
@@ -364,7 +367,7 @@ class ClaudeActiveRun:
             if priority == "next":
                 await self._steer_next(
                     framed, item, message_id, origin=origin, steer_rpc_id=steer_rpc_id,
-                    images=tuple(images or ()),
+                    images=tuple(images or ()), readmit=readmit,
                 )
             else:
                 await self._steer_now(framed, images=tuple(images or ()))
@@ -381,6 +384,7 @@ class ClaudeActiveRun:
         origin: str,
         steer_rpc_id: str | None,
         images: tuple = (),
+        readmit: str | None = None,
     ) -> None:
         """Queue ``framed`` for the next tool boundary without interrupting."""
         if not self.lifecycle_supported:
@@ -392,7 +396,7 @@ class ClaudeActiveRun:
         async with self._steer_lock:
             event = await self._write_next_locked(
                 framed, item, command_uuid, origin=origin,
-                steer_rpc_id=steer_rpc_id, images=images,
+                steer_rpc_id=steer_rpc_id, images=images, readmit=readmit,
             )
             try:
                 await asyncio.wait_for(event.wait(), timeout=self._steer_timeout_s)
@@ -414,6 +418,7 @@ class ClaudeActiveRun:
     async def _write_next_locked(
         self, framed: str, item: str, command_uuid: str, *,
         origin: str, steer_rpc_id: str | None, images: tuple = (),
+        readmit: str | None = None,
     ) -> asyncio.Event:
         """Write/register a next command; the caller must hold ``_steer_lock``.
 
@@ -437,7 +442,7 @@ class ClaudeActiveRun:
         self._held.pop(command_uuid, None)
         self._held[command_uuid] = HeldCommand(
             uuid=command_uuid, origin=origin, item=item, steer_rpc_id=steer_rpc_id,
-            images=images,
+            images=images, readmit=readmit if origin == "user" else None,
         )
         self._started_ever.discard(command_uuid)
         self._replayed.discard(command_uuid)
@@ -964,6 +969,8 @@ class ClaudeActiveRun:
         }
         if proof is not None:
             payload["proof"] = proof
+        if proof == PROOF_STOP_SWEEP and held is not None and held.readmit:
+            payload["readmit"] = held.readmit
         payload.update(extra)
         try:
             self.on_command_lifecycle(payload)

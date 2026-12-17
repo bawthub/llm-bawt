@@ -382,50 +382,102 @@ def test_accepted_typed_steer_retries_its_pinned_target_after_the_run_ends(rig):
     assert turns.get_turn(decision.turn_id) is None
 
 
+def _stop_swept(message_id, content, session_id, *, readmit=True):
+    meta = {"message_id": message_id, "state": "cancelled", "origin": "user", "proof": "stop_sweep"}
+    if readmit:
+        meta["readmit"] = json.dumps({"content": content, "session_id": session_id, "attachment_ids": []})
+    return meta
+
+
+def _stop_service(turns, deliveries, queue):
+    dispatcher = SimpleNamespace(store=deliveries, announce_admitted=Mock(), wake=Mock())
+    return SimpleNamespace(_turn_log_store=turns, _ordinary_turn_queue=queue,
+                           _inter_bot_dispatcher=dispatcher)
+
+
+def _history_count(rig, *ids):
+    with rig.engine.begin() as conn:
+        return conn.execute(sa_text("SELECT count(*) FROM messages WHERE bot_id=:bot AND id = ANY(:ids)"),
+                            {"bot": rig.bot, "ids": list(ids)}).scalar()
+
+
 @pytest.mark.integration
-def test_stop_swept_user_steers_queue_once_in_order_on_their_own_history_rows(rig):
+def test_stop_swept_user_steers_queue_once_in_order_before_their_history_commits(rig):
     """TASK-3406: a user steer Stop proved unstarted becomes the next ordinary
-    turn in its conversation, oldest first, under its existing history UUID."""
+    turn in its conversation, oldest first, under its own UUID. Review B1:
+    admission needs no history row; the route's later write is the one row."""
     from llm_bawt.service.stop_swept_steer import readmit_stop_swept_steer
 
     turns, deliveries, queue = _voice_queue(rig)
+    service = _stop_service(turns, deliveries, queue)
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
-    with rig.engine.begin() as conn:
-        for n, message_id in enumerate((first, second), start=2):
-            conn.execute(sa_text("""
-                INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
-                VALUES (:bot, :id, 'user', :content, :ts, :session)
-            """), {"bot": rig.bot, "id": message_id, "content": f"steer {n}", "ts": n,
-                   "session": rig.session_id})
-    dispatcher = SimpleNamespace(store=deliveries, announce_admitted=Mock(), wake=Mock())
-    service = SimpleNamespace(_turn_log_store=turns, _ordinary_turn_queue=queue,
-                              _inter_bot_dispatcher=dispatcher)
 
-    def readmit(message_id):
-        return readmit_stop_swept_steer(service, message_id=message_id, bot_id=rig.bot, user_id=rig.user)
+    def readmit(message_id, content):
+        return readmit_stop_swept_steer(service, _stop_swept(message_id, content, rig.session_id),
+                                        bot_id=rig.bot, user_id=rig.user)
 
-    a, b = readmit(first), readmit(second)
-    assert readmit(first).delivery_id == a.delivery_id  # a replayed event is the same row
-    assert readmit_stop_swept_steer(service, message_id=str(uuid.uuid4()),
-                                    bot_id=rig.bot, user_id=rig.user) is None  # no history row
+    a, b = readmit(first, "steer one"), readmit(second, "steer two")
+    assert _history_count(rig, first, second) == 0  # the route has not committed yet
+    assert readmit(first, "steer one").delivery_id == a.delivery_id  # a replay is the same row
     assert (a.user_message_id, b.user_message_id) == (first, second)
-    assert dispatcher.announce_admitted.call_count == 3
     payload = deliveries.payload(a.delivery_id)
     assert payload["session_id"] == rig.session_id
-    assert payload["messages"] == [{"role": "user", "content": "steer 2"}]
+    assert payload["messages"] == [{"role": "user", "content": "steer one"}]
+    assert payload["prefer_steer"] is False and "user_text_steer" not in payload
+    # The route's history write lands now, then dispatch persists the same UUID:
+    # both upsert, leaving exactly one row per message.
+    from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
+    memory = PostgreSQLShortTermManager(rig.config, bot_id=rig.bot, user_id=rig.user)
+    for _ in range(2):
+        memory.add_message("user", "steer one", message_id=first, session_id=rig.session_id)
+    assert _history_count(rig, first) == 1
     with rig.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET status='aborted', ended_at=now() WHERE id=:id"),
-                     {"id": rig.turn_id})
         rows = conn.execute(sa_text(
             "SELECT count(*) FROM inter_bot_deliveries WHERE target_bot_id=:bot"), {"bot": rig.bot}).scalar()
     assert rows == 2
-    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True)
-    assert claimed.id == a.delivery_id and claimed.status == "DISPATCHING"
-    # Admission writes no history: each message keeps its one existing row.
+
+
+@pytest.mark.integration
+def test_stop_swept_steer_claimed_before_teardown_waits_for_its_own_turn(rig):
+    """Review: a claim while the stopped run's row is still open must not steer
+    the message into the dying run; it starts as the next ordinary turn."""
+    from llm_bawt.service.stop_swept_steer import readmit_stop_swept_steer
+
+    turns, deliveries, queue = _voice_queue(rig)  # the run is still streaming, steer-ready
+    service = _stop_service(turns, deliveries, queue)
+    message_id = str(uuid.uuid4())
+    decision = readmit_stop_swept_steer(
+        service, _stop_swept(message_id, "after stop", rig.session_id), bot_id=rig.bot, user_id=rig.user)
+    assert deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True) is None
+    record = deliveries.get(decision.delivery_id)
+    assert record.status == "QUEUED" and record.target_turn_id is None
     with rig.engine.begin() as conn:
-        count = conn.execute(sa_text("SELECT count(*) FROM messages WHERE bot_id=:bot AND id IN (:a, :b)"),
-                             {"bot": rig.bot, "a": first, "b": second}).scalar()
-    assert count == 2
+        conn.execute(sa_text("UPDATE turn_logs SET status='aborted', ended_at=now() WHERE id=:id"),
+                     {"id": rig.turn_id})
+    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True)
+    assert claimed.id == decision.delivery_id and claimed.status == "DISPATCHING"
+    assert claimed.turn_id == decision.turn_id
+
+
+@pytest.mark.integration
+def test_stop_swept_steer_without_readmit_falls_back_to_history_or_fails(rig):
+    from llm_bawt.service.stop_swept_steer import readmit_stop_swept_steer
+
+    turns, deliveries, queue = _voice_queue(rig)
+    service = _stop_service(turns, deliveries, queue)
+    saved, missing = str(uuid.uuid4()), str(uuid.uuid4())
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("""
+            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
+            VALUES (:bot, :id, 'user', 'saved text', 2, :session)
+        """), {"bot": rig.bot, "id": saved, "session": rig.session_id})
+    decision = readmit_stop_swept_steer(service, _stop_swept(saved, "", None, readmit=False),
+                                        bot_id=rig.bot, user_id=rig.user)
+    assert deliveries.payload(decision.delivery_id)["messages"] == [{"role": "user", "content": "saved text"}]
+    with pytest.raises(LookupError):
+        readmit_stop_swept_steer(service, _stop_swept(missing, "", None, readmit=False),
+                                 bot_id=rig.bot, user_id=rig.user)
+    assert _history_count(rig, saved) == 1
 
 
 @pytest.mark.integration

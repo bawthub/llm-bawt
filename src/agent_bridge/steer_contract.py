@@ -39,6 +39,11 @@ FRAMED_MESSAGE_FIELD = "framed_message"
 INTERRUPT_ITEM_FIELD = "interrupt_item"
 INTERRUPT_FRAME_FIELD = "interrupt_frame"
 ATTACHMENTS_FIELD = "attachments"
+# TASK-3406: app-owned JSON ({content, session_id, attachment_ids}) for a user
+# ``next`` steer. The bridge keeps it opaque and returns it only on a
+# ``stop_sweep`` cancellation, so the app can queue the message as the next
+# turn without waiting for its own history write.
+READMIT_FIELD = "readmit"
 
 # Bounds on steer images; the app refuses beyond them before any RPC.
 MAX_STEER_IMAGES = 8

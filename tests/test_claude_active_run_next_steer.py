@@ -932,3 +932,62 @@ async def test_stop_sweep_skipped_without_cli_support_or_user_steer():
     assert await run.sweep_for_stop() == []
     assert client._query.control_requests == []
     await _finish(client, task)
+
+
+@pytest.mark.anyio
+async def test_stop_sweep_returns_the_apps_readmit_payload_only_on_its_cancel():
+    """Review B1: the app's re-admission JSON rides the stop-sweep cancel, so the
+    app need not wait for its own history write. No other event carries it."""
+    events: list[dict] = []
+    client = _FakeClient()
+    await client._query.frames.put(_INIT)
+    run = _run(client, events)
+    yielded, task = await _start(run)
+    await run.steer("first user", priority="next", message_id=CMD, origin="user",
+                    framed_message="NEXT[a]", interrupt_item="ITEM[a]", readmit='{"content": "a"}')
+    await run.steer("bot", priority="next", message_id=BOT, origin="bot",
+                    framed_message="NEXT[b]", interrupt_item="ITEM[b]", readmit='{"content": "b"}')
+    await asyncio.sleep(0.01)
+    client._query.receipt = {"still_queued": [], "cancelled": [CMD, BOT]}
+
+    await run.sweep_for_stop()
+
+    assert {e["message_id"]: e.get("readmit") for e in events if e["state"] == "cancelled"} == {
+        CMD: '{"content": "a"}', BOT: None}
+    assert all("readmit" not in e for e in events if e["state"] != "cancelled")
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+async def test_abort_sweeps_only_the_stopped_run_before_cancelling_it():
+    from claude_code_bridge.command_ops import ClaudeCommandMixin
+
+    order: list[str] = []
+
+    class _Run:
+        request_id = "req-1"
+
+        async def sweep_for_stop(self):
+            order.append("sweep")
+            return []
+
+    class _Queue:
+        def __init__(self, run):
+            self.run = run
+
+        def get_active_client(self, key):
+            return self.run
+
+        def stop_request(self, key, request_id):
+            order.append(f"stop:{request_id}")
+            return True
+
+    ops = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
+    ops._run_teardowns = {}
+    ops._session_queue = _Queue(_Run())
+    await ops._abort_request("s", "req-1")
+    assert order == ["sweep", "stop:req-1"]
+
+    order.clear()
+    await ops._abort_request("s", "req-other")  # a successor's run is never swept
+    assert order == ["stop:req-other"]
