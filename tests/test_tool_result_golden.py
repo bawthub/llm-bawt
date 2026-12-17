@@ -36,7 +36,7 @@ from mcp import Client
 import llm_bawt.mcp_server.server  # noqa: F401  registers tools; import first
 from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
-from llm_bawt.mcp_server import inter_bot_tools, task_tools
+from llm_bawt.mcp_server import inter_bot_tools, project_tools, task_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
 GOLDEN = Path(__file__).parent / "fixtures" / "tool_result_golden.json"
@@ -105,10 +105,58 @@ def _seed_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(task_tools, "_api_get", fake_get)
 
 
+BOARD_ROW = {"id": "task-cuid-11", "shortId": "TASK-11", "title": "Sample card", "status": "WAITING",
+             "priority": "MEDIUM", "agentBotId": "sample-coder", "focusRank": None, "archivedAt": None,
+             "updatedAt": "2026-01-01T10:00:00Z", "blockedReason": None, "waitingOn": "RELEASE",
+             "waitingReason": "Ships with the next release.", "waitingSince": "2026-01-01T09:00:00Z"}
+
+TASK_DETAIL = {
+    **TASK_ROW, "description": "Sample description.", "response": "Sample response.", "outcome": None,
+    "blockedReason": None, "createdAt": "2026-01-01T08:00:00Z", "planned": False, "modelId": None,
+    "steps": [{"id": "step-1", "title": "Write the change", "status": "COMPLETED", "type": "EDIT_FILE",
+               "output": "Done."}],
+    "dependsOn": [], "dependedOnBy": [], "checkLinks": [], "imageUrls": [],
+}
+
+REVIEWS = {"reviews": [{"id": "review-1", "reviewerBotId": "sample-reviewer", "verdict": "APPROVE",
+                        "kind": "IMPLEMENTATION", "summary": "Looks right.", "findings": [],
+                        "createdAt": "2026-01-01T09:30:00Z"}], "total": 1, "nextCursor": None}
+
+PROJECT = {"id": "project-1", "name": "Sample project", "description": "Sample project.",
+           "contextPrompt": "Work carefully."}
+
+
+def _seed_task_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GET routes the task-reading tools call: board, task, reviews, project."""
+
+    async def fake_get(path: str, params: dict | None = None) -> Any:
+        if path == "/board":
+            return {"view": "kanban", "updated": "7d", "q": "", "filters": {}, "rows": "active",
+                    "now": "2026-01-01T10:00:00Z",
+                    "lanes": [{"id": "doing", "label": "Doing", "windowed": False, "shown": 1, "older": 0,
+                               "active": True, "rows": [dict(BOARD_ROW)]},
+                              {"id": "done", "label": "Done", "windowed": True, "shown": 3, "older": 2,
+                               "active": False, "rowsOmitted": True, "rows": []}]}
+        if path.endswith("/reviews"):
+            return REVIEWS
+        if path.startswith("/tasks/"):
+            return TASK_DETAIL
+        if path.startswith("/projects/"):
+            return PROJECT
+        raise AssertionError(f"unseeded GET {path}")
+
+    monkeypatch.setattr(task_tools, "_api_get", fake_get)
+    monkeypatch.setattr(project_tools, "_api_get", fake_get)
+
+
 # (tool name, real tool function, arguments, seeder)
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
     ("tasks_list", task_tools.list_tasks, {"q": "sample"}, _seed_tasks),
+    ("tasks_board", task_tools.tasks_board, {"q": "sample"}, _seed_task_reads),
+    ("tasks_get", task_tools.get_task, {"task_id": "TASK-11"}, _seed_task_reads),
+    ("tasks_get", task_tools.get_task, {"task_id": "TASK-11", "path": "/task/description"}, _seed_task_reads),
+    ("tasks_get_context", project_tools.get_task_context, {"task_id": "TASK-11"}, _seed_task_reads),
 ]
 
 

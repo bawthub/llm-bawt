@@ -62,6 +62,59 @@
       },
       "chat": "{\"tasks\":[{\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":\"Sample project\"}],\"total\":1,\"more\":false}",
       "tool": "tasks_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"kanban\",\"updated\":\"7d\",\"q\":\"\",\"filters\":{},\"rows\":\"active\",\"now\":\"2026-01-01T10:00:00Z\",\"lanes\":[{\"id\":\"doing\",\"label\":\"Doing\",\"windowed\":false,\"shown\":1,\"older\":0,\"active\":true,\"rows\":[{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"WAITING\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"waitingOn\":\"RELEASE\",\"waitingReason\":\"Ships with the next release.\",\"waitingSince\":\"2026-01-01T09:00:00Z\"}]},{\"id\":\"done\",\"label\":\"Done\",\"windowed\":true,\"shown\":3,\"older\":2,\"active\":false,\"rowsOmitted\":true,\"rows\":[]}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "q": "sample"
+      },
+      "chat": "{\"view\":\"kanban\",\"updated\":\"7d\",\"q\":\"\",\"filters\":{},\"rows\":\"active\",\"now\":\"2026-01-01T10:00:00Z\",\"lanes\":[{\"id\":\"doing\",\"label\":\"Doing\",\"windowed\":false,\"shown\":1,\"older\":0,\"active\":true,\"rows\":[{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"WAITING\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"waitingOn\":\"RELEASE\",\"waitingReason\":\"Ships with the next release.\",\"waitingSince\":\"2026-01-01T09:00:00Z\"}]},{\"id\":\"done\",\"label\":\"Done\",\"windowed\":true,\"shown\":3,\"older\":2,\"active\":false,\"rowsOmitted\":true,\"rows\":[]}]}",
+      "tool": "tasks_board"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"verdict\":\"APPROVE\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\"}},\"detail\":{\"tool\":\"tasks_get\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"verdict\":\"APPROVE\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\"}},\"detail\":{\"tool\":\"tasks_get\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+      "tool": "tasks_get"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"detail\",\"path\":\"/task/description\",\"encoding\":\"text\",\"offset\":0,\"total_chars\":19,\"version\":\"9ef08b9da4b0975223f87068c4e7052643fc220a722356362f07792d2c5af3f0\",\"text\":\"Sample description.\",\"next_offset\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "path": "/task/description",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"view\":\"detail\",\"path\":\"/task/description\",\"encoding\":\"text\",\"offset\":0,\"total_chars\":19,\"version\":\"9ef08b9da4b0975223f87068c4e7052643fc220a722356362f07792d2c5af3f0\",\"text\":\"Sample description.\",\"next_offset\":null}",
+      "tool": "tasks_get"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"verdict\":\"APPROVE\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"description\":\"Sample project.\",\"contextPrompt\":\"Work carefully.\"}},\"detail\":{\"tool\":\"tasks_get_context\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"verdict\":\"APPROVE\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"description\":\"Sample project.\",\"contextPrompt\":\"Work carefully.\"}},\"detail\":{\"tool\":\"tasks_get_context\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+      "tool": "tasks_get_context"
     }
   ]
 }
