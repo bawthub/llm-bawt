@@ -260,6 +260,34 @@
     {
       "agent": [
         {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"current\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"options\":[{\"endpoint_id\":1,\"model\":\"sample-a\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":64000},{\"endpoint_id\":2,\"model\":\"sample-b\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":128000}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer"
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"current\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"options\":[{\"endpoint_id\":1,\"model\":\"sample-a\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":64000},{\"endpoint_id\":2,\"model\":\"sample-b\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":128000}]}",
+      "tool": "self_model"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"switch\",\"switched\":true,\"changed\":true,\"previous\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"current\":{\"endpoint_id\":2,\"model\":\"sample-b\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"changed_by\":\"sample-reviewer\",\"note\":\"Applies from the next turn; this in-flight turn keeps its model. Codex sessions are model-bound: the next turn starts a fresh provider session.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "action": "switch",
+        "bot_id": "sample-reviewer",
+        "endpoint_id": 2
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"switch\",\"switched\":true,\"changed\":true,\"previous\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"current\":{\"endpoint_id\":2,\"model\":\"sample-b\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"changed_by\":\"sample-reviewer\",\"note\":\"Applies from the next turn; this in-flight turn keeps its model. Codex sessions are model-bound: the next turn starts a fresh provider session.\"}",
+      "tool": "self_model"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"system_prompt\":\"Review changes.\",\"length\":15,\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:00:00Z\"}",
           "type": "text"
         }

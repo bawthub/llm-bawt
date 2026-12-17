@@ -39,7 +39,7 @@ from llm_bawt.bot_access import BotPolicyResolver
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_delivery import submission_result
 from llm_bawt.inter_bot_delivery_record import DeliveryRecord
-from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, self_tools, step_tools, task_review_tools, task_tools
+from llm_bawt.mcp_server import bot_access_deliveries, inter_bot_tools, project_tools, self_model_tools, self_tools, step_tools, task_review_tools, task_tools
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
 from llm_bawt.mcp_server import monitor_tools as _monitor_tools
 from llm_bawt.mcp_server import notify_tools as _notify_tools
@@ -574,6 +574,23 @@ def _seed_health(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inter_bot_tools.httpx, "AsyncClient", Routes)
 
 
+def _seed_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    profile = {"harness": "codex", "agent_backend": "codex", "endpoint_id": 1, "default_model": "sample-a"}
+    options = [
+        {"id": 1, "model_key": "sample-a", "access_path_key": "sample", "default_context_window": 64000},
+        {"id": 2, "model_key": "sample-b", "access_path_key": "sample", "context_window_override": 128000},
+    ]
+    monkeypatch.setattr(self_model_tools, "_trusted_caller", lambda: SimpleNamespace(bot_id="sample-reviewer"))
+    monkeypatch.setattr(self_model_tools, "_get_profile", AsyncMock(return_value=profile))
+    monkeypatch.setattr(self_model_tools, "_list_endpoints", AsyncMock(return_value=options))
+    monkeypatch.setattr(self_model_tools, "_patch_endpoint", AsyncMock(return_value={
+        **profile, "endpoint_id": 2, "default_model": "sample-b",
+    }))
+    monkeypatch.setattr(self_model_tools, "_enqueue_continue", AsyncMock(side_effect=AssertionError))
+
+
 def _seed_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 
@@ -857,6 +874,9 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("initiative_state", _initiative_tools.initiative_state, {"action": "get", "task_id": "TASK-11"}, _seed_initiative),
     ("bots_route_message", _legacy_route, {}, _seed_route),
     ("agent_context_health", inter_bot_tools.agent_context_health, {"bot_id": "sample-reviewer"}, _seed_health),
+    ("self_model", self_model_tools.self_model, {"bot_id": "sample-reviewer"}, _seed_model),
+    ("self_model", self_model_tools.self_model,
+     {"bot_id": "sample-reviewer", "action": "switch", "endpoint_id": 2}, _seed_model),
     ("self_system_prompt", self_tools.self_system_prompt, {"bot_id": "sample-reviewer"}, _seed_prompt),
     ("self_system_prompt", self_tools.self_system_prompt,
      {"bot_id": "sample-reviewer", "action": "edit", "new_prompt": "Review changes.\nReport findings."}, _seed_prompt),
