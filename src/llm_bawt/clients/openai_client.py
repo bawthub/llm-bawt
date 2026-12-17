@@ -105,8 +105,24 @@ class OpenAIClient(LLMClient):
     def supports_native_tools(self) -> bool:
         return True
 
+    # Models whose provider rejected temperature/top_p this process (TASK-3448),
+    # so later turns skip the failed first call.
+    _sampling_rejected_models: set[str] = set()
+
+    @staticmethod
+    def _is_sampling_param_rejection(msg: str) -> bool:
+        """A provider 400 saying temperature/top_p aren't allowed for this model."""
+        if "temperature" not in msg and "top_p" not in msg:
+            return False
+        return any(phrase in msg for phrase in (
+            "unsupported", "not supported", "does not support", "not allowed",
+            "controlled by", "omit it", "only the default", "only supports",
+        ))
+
     def _model_supports_temperature_top_p(self) -> bool:
         """Check if the model supports temperature and top_p parameters."""
+        if self.model in self._sampling_rejected_models:
+            return False
         unsupported_patterns = (
             "-chat-latest",
             "-search-preview",
@@ -184,6 +200,13 @@ class OpenAIClient(LLMClient):
                 ):
                     last_err = e
                     continue
+                if self._is_sampling_param_rejection(body) and ("temperature" in try_payload or "top_p" in try_payload):
+                    self._sampling_rejected_models.add(self.model)
+                    try:
+                        return self._create_with_optional_usage(self._without_sampling(try_payload))
+                    except Exception as e2:
+                        last_err = e2
+                        break
                 last_err = e
                 break
             except OpenAIError as e:
@@ -194,11 +217,10 @@ class OpenAIClient(LLMClient):
                 ):
                     last_err = e
                     continue
-                if ("temperature" in msg or "top_p" in msg) and ("unsupported" in msg or "does not support" in msg):
+                if self._is_sampling_param_rejection(msg):
                     if not attempted_without_temp_top_p:
-                        try_payload_no_temp = dict(try_payload)
-                        try_payload_no_temp.pop('temperature', None)
-                        try_payload_no_temp.pop('top_p', None)
+                        self._sampling_rejected_models.add(self.model)
+                        try_payload_no_temp = self._without_sampling(try_payload)
                         attempted_without_temp_top_p = True
                         try:
                             return self._create_with_optional_usage(try_payload_no_temp)
@@ -221,6 +243,10 @@ class OpenAIClient(LLMClient):
                 break
         if last_err:
             raise last_err
+
+    @staticmethod
+    def _without_sampling(payload: dict) -> dict:
+        return {k: v for k, v in payload.items() if k not in ("temperature", "top_p")}
 
     def _create_with_optional_usage(self, payload: dict):
         try:

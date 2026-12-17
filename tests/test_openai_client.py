@@ -122,3 +122,32 @@ def test_query_with_tools_respects_max_tokens_kwargs() -> None:
         max_tokens=222,
     )
     assert captured["max_completion_tokens"] == 222
+
+
+def test_provider_sampling_rejection_retries_without_temperature_top_p() -> None:
+    """TASK-3448: a 400 saying top_p is controlled by reasoning_effort retries without sampling params."""
+    import httpx
+    from openai import BadRequestError
+
+    client = OpenAIClient(
+        model="example/reasoning-model-3448",
+        config=_ConfigStub(),
+        base_url="http://localhost:9999",
+        api_key="dummy",
+    )
+    calls: list[dict[str, Any]] = []
+    body = {"error": {"message": "top_p is controlled by reasoning_effort for this model; omit it or use 1.0.", "code": 3051}}
+
+    def _fake_create(payload: dict[str, Any]):
+        calls.append(payload)
+        if "top_p" in payload:
+            response = httpx.Response(400, json=body, request=httpx.Request("POST", "http://x/v1"))
+            raise BadRequestError(body["error"]["message"], response=response, body=body)
+        return "ok"
+
+    client._create_with_optional_usage = _fake_create  # type: ignore[method-assign]
+    assert client._chat_create_with_fallback({"model": client.model, "max_tokens": 10, "temperature": 0.8, "top_p": 0.95}) == "ok"
+    assert len(calls) == 2 and "temperature" not in calls[1] and "top_p" not in calls[1]
+    # Remembered: later payloads skip temperature/top_p up front.
+    assert client._model_supports_temperature_top_p() is False
+    OpenAIClient._sampling_rejected_models.discard(client.model)
