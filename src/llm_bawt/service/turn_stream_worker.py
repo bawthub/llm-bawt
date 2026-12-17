@@ -118,7 +118,12 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 return False
 
         def _usage_so_far() -> dict | None:
-            return self._resolve_turn_token_usage(llm_bawt, token_usage_holder[0])
+            from .session_lifecycle.auto_new import stamp_auto_new
+
+            return stamp_auto_new(
+                self._resolve_turn_token_usage(llm_bawt, token_usage_holder[0]),
+                getattr(ctx, "auto_new", None),
+            )
 
         def selected_history_context(phase):
             from contextlib import nullcontext

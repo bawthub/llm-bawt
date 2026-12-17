@@ -100,6 +100,24 @@ def test_stamp_records_the_action_but_keeps_a_compaction():
     assert stamp_auto_new({"input_tokens": 5}, None) == {"input_tokens": 5}
 
 
+def test_a_chat_client_usage_carries_the_idle_gap_action():
+    """TASK-3394: chat usage comes from the client at finalize, not a usage event."""
+    from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
+
+    decision = AutoNewDecision(0, 0, 0, 0, None, reason="idle_gap")
+    client = SimpleNamespace(get_token_usage=lambda: {"input_tokens": 900})
+    svc = SimpleNamespace(_resolve_turn_token_usage=lambda llm, explicit: explicit or client.get_token_usage())
+    ctx = SimpleNamespace(svc=svc, llm_bawt=SimpleNamespace(client=client),
+                          token_usage_holder=[None], auto_new=decision)
+    finalizer = TurnStreamFinalizer(ctx, publish_event_direct=Mock(), enrich_attachment_refs=Mock())
+    usage = finalizer._usage_so_far()
+    assert usage["context_action"] == "auto_new"
+    assert usage["context_action_reason"] == "idle_gap"
+    assert usage["input_tokens"] == 900
+    ctx.auto_new = None
+    assert "context_action" not in finalizer._usage_so_far()
+
+
 def test_due_turn_runs_as_configured_new_with_the_message_unchanged(monkeypatch):
     events = []
     decision = AutoNewDecision(85, 80, 85_000, 100_000, "t1")

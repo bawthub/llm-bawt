@@ -10,6 +10,7 @@ from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .turn_stream_context import EMPTY_RESPONSE_ERROR, TurnStreamContext
 from ..working_memory.session_state import bump_after_finalize
+from .session_lifecycle.auto_new import stamp_auto_new
 
 log = get_service_logger(__name__)
 
@@ -79,9 +80,12 @@ class TurnStreamFinalizer:
     def _usage_so_far(self) -> dict | None:
         ctx = self.ctx
         try:
-            return ctx.svc._resolve_turn_token_usage(ctx.llm_bawt, ctx.token_usage_holder[0])
+            usage = ctx.svc._resolve_turn_token_usage(ctx.llm_bawt, ctx.token_usage_holder[0])
         except Exception:
-            return ctx.token_usage_holder[0] if isinstance(ctx.token_usage_holder[0], dict) else None
+            usage = ctx.token_usage_holder[0] if isinstance(ctx.token_usage_holder[0], dict) else None
+        # TASK-3394: a chat client's usage never passes the agent usage event,
+        # so the fresh-session action is stamped here for both bot types.
+        return stamp_auto_new(usage, getattr(ctx, "auto_new", None))
 
     def finalize(self, *, prepared_messages: list[Any]) -> None:
         """No logger, publisher or persistence failure may strand the HTTP stream."""
