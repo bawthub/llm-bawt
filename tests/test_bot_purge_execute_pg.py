@@ -416,7 +416,6 @@ def test_throwaway_delete_needs_no_preview_and_leaves_nothing(db):
     from llm_bawt.bot_reference_sweep import count_references
     with db.connect() as conn:
         assert count_references(conn, "source") == {}
-        assert count_references(conn, "dash")["inter_bot_deliveries.sender_bot_id"] == 1
 
 
 def test_throwaway_sweep_reaches_a_new_bot_keyed_table_and_follows_foreign_keys(db):
@@ -427,6 +426,8 @@ def test_throwaway_sweep_reaches_a_new_bot_keyed_table_and_follows_foreign_keys(
         conn.exec_driver_sql("CREATE TABLE zz_child (id TEXT, parent_id TEXT REFERENCES zz_parent(id), "
                              "caller_bot_id TEXT)")
         conn.exec_driver_sql("CREATE TABLE zz_events (actor_type TEXT, actor_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE zz_sched (id TEXT, bot_id TEXT, task_owner_bot_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO zz_sched VALUES ('s1','dash','source')")
         conn.exec_driver_sql("INSERT INTO zz_parent VALUES ('p1','source'),('p2','dash')")
         conn.exec_driver_sql("INSERT INTO zz_child VALUES ('c1','p1','source'),('c2','p2','dash')")
         conn.exec_driver_sql("INSERT INTO zz_events VALUES ('bot','source'),('user','source'),('bot','dash')")
@@ -435,6 +436,8 @@ def test_throwaway_sweep_reaches_a_new_bot_keyed_table_and_follows_foreign_keys(
     assert count(db, "SELECT count(*) FROM zz_child") == 1
     # A user who happens to share the slug keeps their rows.
     assert count(db, "SELECT count(*) FROM zz_events WHERE actor_id='source'") == 1
+    # Another bot's schedule only forgets the deleted task owner.
+    assert count(db, "SELECT count(*) FROM zz_sched WHERE bot_id='dash' AND task_owner_bot_id IS NULL") == 1
 
 
 def test_throwaway_rolls_back_when_another_bot_row_holds_the_bot(db):

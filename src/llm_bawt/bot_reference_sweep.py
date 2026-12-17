@@ -23,6 +23,10 @@ BOT_COLUMNS = frozenset({
     "bot_id", "bot_slug", "sender_bot_id", "target_bot_id", "selected_bot_id", "caller_bot_id",
     "approver_bot_id", "owner_bot_id", "creator_bot_id", "task_owner_bot_id",
 })
+# Secondary references on rows another bot owns (a schedule created by, or
+# linked to a task owned by, the bot but run for someone else): the column is
+# set to NULL instead of deleting the row. A NOT NULL one refuses the delete.
+DETACH_COLUMNS = frozenset({"task_owner_bot_id", "creator_bot_id"})
 # Columns that hold a bot slug only when a sibling type column says so.
 TYPED_COLUMNS = {
     # column: (type column, values meaning "bot")
@@ -131,7 +135,12 @@ def sweep_bot_references(conn, slug: str) -> dict[str, int]:
         for table, col, predicate in pending:
             sp = conn.begin_nested()
             try:
-                n = conn.execute(text(f'DELETE FROM "{table}" WHERE {predicate}'), {"slug": slug}).rowcount
+                if col in DETACH_COLUMNS:
+                    # The row belongs to someone else; only forget the bot.
+                    sql = f'UPDATE "{table}" SET "{col}" = NULL WHERE {predicate}'
+                else:
+                    sql = f'DELETE FROM "{table}" WHERE {predicate}'
+                n = conn.execute(text(sql), {"slug": slug}).rowcount
                 sp.commit()
             except IntegrityError:
                 sp.rollback()
