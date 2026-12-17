@@ -347,6 +347,16 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
                 text("DELETE FROM bot_profiles WHERE slug=:s"), {"s": slug}).rowcount
             from .bot_policy_events import policy_changed
             policy_changed(conn)
+        if manifest_digest is None:
+            # Throwaway (TASK-3401): nothing that names the bot survives, including
+            # the receipts and audit rows a previewed purge keeps.
+            from .bot_reference_sweep import SweepIncomplete, sweep_bot_references
+            try:
+                swept = sweep_bot_references(conn, slug)
+            except SweepIncomplete as exc:
+                raise PurgeRefused(str(exc), code="dependent") from exc
+            for key, n in swept.items():
+                deleted[f"swept:{key}"] = n
     return current, deleted
 
 
@@ -396,6 +406,11 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
 
     evict_partition_caches(slug)
     dropped = drop_empty_partitions(engine, slug)
+    if throwaway:
+        from .bot_reference_sweep import clear_redis_streams
+        cleared = clear_redis_streams(slug)
+        if cleared:
+            deleted["redis:event_streams"] = cleared
     return {
         "slug": slug,
         "action": current["scope"],
@@ -407,5 +422,7 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
         "retained": [
             {k: e.get(k) for k in ("key", "store", "count", "reason")}
             for e in current["inventory"] if e["disposition"] != "deleted"
+            # A throwaway sweep removed every local row naming the bot.
+            and not (throwaway and e["store"] == "local_postgresql")
         ],
     }
