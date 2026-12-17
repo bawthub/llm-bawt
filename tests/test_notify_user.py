@@ -13,7 +13,8 @@ from llm_bawt.bot_tags import BehaviorTag
 from llm_bawt.integrations import notify, notify_bell, notify_web_push
 from llm_bawt.integrations.ha_credentials import HACredentials, HomeAssistantUnavailable
 from llm_bawt.integrations.notify import (
-    Notifier, NotifyNotConfigured, NotifySettings, build_payload, resolve_link,
+    MAX_TEXT, Notifier, NotifyNotConfigured, NotifySettings, build_payload, push_text,
+    resolve_link,
 )
 from llm_bawt.integrations.notify_store import NotifyStore
 from llm_bawt.mcp_server import bot_access_identity, notify_tools
@@ -99,7 +100,7 @@ async def send(rig, store, *, at=NOON, bot="fixture-bot", **kwargs):
 def test_normal_payload_has_link_and_group_but_no_priority_keys():
     payload = build_payload("Deploy done", title="Deploy", urgency="normal", bot_id="fixture-bot",
                             url=f"{ORIGIN}/tasks/1", sender="Fixture")
-    assert payload == {"message": "Deploy done", "title": "Fixture: Deploy", "data": {
+    assert payload == {"message": "Deploy\nDeploy done", "title": "Fixture", "data": {
         "group": "bawthub-fixture-bot", "url": f"{ORIGIN}/tasks/1",
         "clickAction": f"{ORIGIN}/tasks/1"}}
 
@@ -112,14 +113,22 @@ def test_high_payload_is_time_sensitive_on_ios_and_immediate_on_android():
                     "priority": "high", "ttl": 0}
 
 
-def test_title_always_names_the_sender():
-    def title(t, sender=None):
-        return build_payload("m", title=t, urgency="normal", bot_id="fixture-bot", url=None,
-                             sender=sender)["title"]
-    assert title(None, "Fixture") == "Fixture"
-    assert title("   ", "Fixture") == "Fixture"
-    assert title("Deploy", "Fixture") == "Fixture: Deploy"
-    assert title(None) == "fixture-bot"  # no display name: the verified id
+def test_title_is_the_sender_alone_and_bot_title_leads_the_text():
+    def shown(t, sender=None, message="m"):
+        payload = build_payload(message, title=t, urgency="normal", bot_id="fixture-bot",
+                                url=None, sender=sender)
+        return payload["title"], payload["message"]
+    assert shown(None, "Fixture") == ("Fixture", "m")
+    assert shown("   ", "Fixture") == ("Fixture", "m")
+    assert shown("Deploy", "Fixture") == ("Fixture", "Deploy\nm")
+    assert shown("Fixture: fake", "Fixture") == ("Fixture", "Fixture: fake\nm")
+    assert shown(None) == ("fixture-bot", "m")  # no display name: the verified id
+
+
+def test_push_text_fits_every_channel():
+    title, text = push_text("fixture-bot", "T" * 120, "x" * 1000, "Fixture")
+    assert title == "Fixture" and len(text) == MAX_TEXT and text.endswith("…")
+    assert text.startswith("T" * 120 + "\nx")
 
 
 def test_sender_name_uses_profile_name_or_falls_back_to_id(monkeypatch):
@@ -213,7 +222,8 @@ async def test_sent_posts_to_each_configured_notify_service(rig, store):
     request = rig.requests[0]
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     body = json.loads(request.content)
-    assert body["title"] == "Name-fixture-bot: Approval" and body["data"]["url"] == f"{ORIGIN}/approvals"
+    assert body["title"] == "Name-fixture-bot" and body["message"] == "Approval\nApproval waiting"
+    assert body["data"]["url"] == f"{ORIGIN}/approvals"
     assert body["data"]["push"] == {"interruption-level": "time-sensitive"}
     row = store.get(receipt["id"])
     assert (row["bot_id"], row["result"], row["urgency"]) == ("fixture-bot", "sent", "high")
@@ -417,7 +427,7 @@ async def test_delivered_push_records_one_bell_entry(tool, rig, store):
     assert request.url.path == "/internal/notifications/push"
     assert bell_bodies(tool) == [{
         "pushId": receipt["id"], "botId": "fixture-bot", "userId": "fixture-user",
-        "title": "Name-fixture-bot: Deploy", "message": "Deploy failed on echo",
+        "title": "Name-fixture-bot", "message": "Deploy\nDeploy failed on echo",
         "urgency": "high", "link": "/tasks?x=1#top", "result": "sent"}]
 
 
@@ -500,8 +510,8 @@ async def test_web_push_alone_delivers_without_home_assistant(rig, store):
     assert receipt["result"] == "sent" and receipt["services"] == {"web_push": "sent"}
     assert rig.requests == []
     assert rig.web_push_bodies == [{
-        "userId": "fixture-user", "botId": "fixture-bot", "title": "Name-fixture-bot: Deploy",
-        "body": "Approval waiting", "url": "/chat/fixture-bot", "tag": "bawthub-fixture-bot",
+        "userId": "fixture-user", "botId": "fixture-bot", "title": "Name-fixture-bot",
+        "body": "Deploy\nApproval waiting", "url": "/chat/fixture-bot", "tag": "bawthub-fixture-bot",
         "urgency": "normal"}]
 
 

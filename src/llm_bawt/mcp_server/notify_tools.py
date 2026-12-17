@@ -92,10 +92,11 @@ async def _record_bell(receipt: dict, *, bot_id: str, user_id: str | None, messa
         return
     try:
         sender = await asyncio.to_thread(notify_module.sender_name, bot_id)
+        shown_title, shown_message = notify_module.push_text(bot_id, title, message, sender)
         async with _bell_http() as http:
             await notify_bell.record_push_bell(
                 http, push_id=receipt["id"], bot_id=bot_id, user_id=user_id,
-                title=notify_module.push_title(bot_id, title, sender), message=message,
+                title=shown_title, message=shown_message,
                 urgency=urgency, link=link, result=receipt["result"])
     except Exception as error:  # the push already happened
         notify_bell.logger.warning("notify bell %s not recorded: %s", receipt["id"],

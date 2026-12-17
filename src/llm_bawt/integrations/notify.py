@@ -150,8 +150,7 @@ def build_payload(message: str, *, title: str | None, urgency: str, bot_id: str,
                   url: str | None, sender: str | None = None) -> dict:
     """The Home Assistant companion-app payload; iOS and Android keys side by side.
 
-    The visible title always names the sender, so a bot can't send an
-    unattributed push or remove the attribution through its own title text.
+    Title and text come from :func:`push_text`, the one rule every surface uses.
     """
     data: dict = {"group": f"bawthub-{bot_id}"}
     if url:
@@ -161,14 +160,28 @@ def build_payload(message: str, *, title: str | None, urgency: str, bot_id: str,
         data["push"] = {"interruption-level": "time-sensitive"}  # iOS
         data["priority"] = "high"                                 # Android
         data["ttl"] = 0                                           # Android: deliver now
-    return {"message": message, "title": push_title(bot_id, title, sender), "data": data}
+    shown_title, shown_message = push_text(bot_id, title, message, sender)
+    return {"message": shown_message, "title": shown_title, "data": data}
 
 
-def push_title(bot_id: str, title: str | None, sender: str | None = None) -> str:
-    """The visible push title: the sender's name, then the bot's own title."""
+#: Longest text any channel accepts (web push and the bell both cap at 1000).
+MAX_TEXT = 1000
+
+
+def push_text(bot_id: str, title: str | None, message: str,
+              sender: str | None = None) -> tuple[str, str]:
+    """``(title, text)`` shown on every surface: phone push, web push and bell.
+
+    The title is the sender's name alone (TASK-3405), so it reads as who sent
+    it and a bot can't hide or replace it through its own title text. The
+    bot's own title, if any, becomes the first line of the text.
+    """
     sender = (sender or bot_id).strip() or bot_id
     title = (title or "").strip()
-    return f"{sender}: {title}" if title else sender
+    text = f"{title}\n{message}" if title else message
+    if len(text) > MAX_TEXT:
+        text = text[:MAX_TEXT - 1].rstrip() + "…"
+    return sender, text
 
 
 async def send_to_service(http: httpx.AsyncClient, credentials: HACredentials, service: str,

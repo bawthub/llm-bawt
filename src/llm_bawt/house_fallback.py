@@ -35,10 +35,11 @@ async def push_system_notice(*, bot_id: str, user_id: str | None, title: str, me
     if not user_id or not notify_bell.delivered(str(receipt.get("result", ""))) \
             or not receipt.get("id"):
         return receipt
+    shown_title, shown_message = notify_module.push_text(bot_id, title, message, None)
     async with notify_bell.bell_http() as http:
         await notify_bell.record_push_bell(
             http, push_id=receipt["id"], bot_id=bot_id, user_id=user_id,
-            title=notify_module.push_title(bot_id, title, None), message=message,
+            title=shown_title, message=shown_message,
             urgency=urgency, link=link, result=receipt["result"])
     return receipt
 

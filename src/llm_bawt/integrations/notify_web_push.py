@@ -31,7 +31,8 @@ SEND_TIMEOUT = httpx.Timeout(5.0, read=15.0)
 def web_push_body(payload: dict, *, message: str, bot_id: str, urgency: str, url: str | None,
                   user_id: str | None) -> dict:
     """The internal route's body. Tapping opens the link, else the bot's chat."""
-    return {"userId": user_id, "botId": bot_id, "title": payload["title"], "body": message,
+    return {"userId": user_id, "botId": bot_id, "title": payload["title"],
+            "body": payload["message"],
             "url": bell_link(url) or f"/chat/{bot_id}", "tag": f"bawthub-{bot_id}",
             "urgency": urgency}
 
