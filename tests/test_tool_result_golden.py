@@ -147,6 +147,12 @@ def _seed_task_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     """GET routes the task-reading tools call: board, task, reviews, project."""
 
     async def fake_get(path: str, params: dict | None = None) -> Any:
+        if path == "/activity":
+            return {"activities": [{
+                "id": "event-1", "type": "task.updated", "actorType": "bot", "actorId": "sample-coder",
+                "createdAt": "2026-01-01T10:00:00Z", "task": {"shortId": "TASK-11"},
+                "project": {"name": "Sample"}, "meta": {"changes": {"description": "changed"}},
+            }], "total": 2, "nextCursor": "event-1"}
         if path == "/board":
             return {"view": "kanban", "updated": "7d", "q": "", "filters": {}, "rows": "active",
                     "now": "2026-01-01T10:00:00Z",
@@ -756,6 +762,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("tasks_board", task_tools.tasks_board, {"q": "sample"}, _seed_task_reads),
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11"}, _seed_task_reads),
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11", "path": "/task/description"}, _seed_task_reads),
+    ("activity_get", project_tools.get_activity, {"task_id": "TASK-11", "limit": 1}, _seed_task_reads),
     ("tasks_get_context", project_tools.get_task_context, {"task_id": "TASK-11"}, _seed_task_reads),
     # A long description, as real cards carry (TASK-3398: a live one showed raw).
     ("tasks_create", task_tools.create_task,

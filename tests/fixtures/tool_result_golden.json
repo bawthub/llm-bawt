@@ -106,6 +106,20 @@
     {
       "agent": [
         {
+          "text": "{\"activities\":[{\"id\":\"event-1\",\"type\":\"task.updated\",\"actorType\":\"bot\",\"actorId\":\"sample-coder\",\"meta\":{\"changes\":{\"description\":\"changed\"}},\"createdAt\":\"2026-01-01T10:00:00Z\",\"task\":\"TASK-11\",\"project\":\"Sample\"}],\"total\":2,\"next_cursor\":\"event-1\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "limit": 1,
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"activities\":[{\"id\":\"event-1\",\"type\":\"task.updated\",\"actorType\":\"bot\",\"actorId\":\"sample-coder\",\"meta\":{\"changes\":{\"description\":\"changed\"}},\"createdAt\":\"2026-01-01T10:00:00Z\",\"task\":\"TASK-11\",\"project\":\"Sample\"}],\"total\":2,\"next_cursor\":\"event-1\"}",
+      "tool": "activity_get"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"actorId\":\"sample-reviewer\",\"targetRevision\":null,\"round\":1,\"body\":\"Looks right.\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"description\":\"Sample project.\",\"contextPrompt\":\"Work carefully.\"}},\"detail\":{\"tool\":\"tasks_get_context\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
           "type": "text"
         }
