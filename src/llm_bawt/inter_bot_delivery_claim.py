@@ -193,7 +193,10 @@ class DeliveryClaim:
                         conn, active, bot_id=target, user_id=payload.get("user"),
                         session_id=payload.get("session_id"),
                     )
-                elif payload.get("user_text_steer") and prefer_steer:
+                elif (payload.get("user_text_steer") and prefer_steer
+                      and not (head.get("delivery_mode") == "steer" and head.get("target_turn_id"))):
+                    # A pinned steer generation keeps its retry (existing_steer
+                    # below); only an unsent row is fenced here.
                     # TASK-3406: queued user text steers only a ready run in its
                     # own conversation; otherwise it is an ordinary wait row
                     # (later rows may still jump it, as before).
