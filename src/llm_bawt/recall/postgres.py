@@ -23,7 +23,9 @@ from .contracts import (
 )
 
 from .command_facts import MAX_COMMAND_CHARS, command_facts, safe_path
-from llm_bawt.service.tool_call_store import FILE_PATH_SQL, FILE_PATH_TOOLS_SQL
+from llm_bawt.service.tool_call_store import (
+    CLONE_ARG_CHARS, CLONE_CANDIDATE_SQL, FILE_PATH_SQL, FILE_PATH_TOOLS_SQL,
+)
 from .excerpts import fts_query, query_terms, sql_window, term_coverage, terms_for
 from .temporal import time_window
 
@@ -518,6 +520,8 @@ class ToolEvidenceSource(PostgresSource):
 # A recorded Bash call's arguments, read only to project command facts; never
 # returned. Longer arguments cannot hold a command command_facts accepts.
 TOOL_ARG_CHARS = MAX_COMMAND_CHARS * 2
+# The candidate predicate is the clone partial index's (TASK-3372).
+assert TOOL_ARG_CHARS == CLONE_ARG_CHARS
 # Every recorded clone the caller may read is a candidate; the ranking that
 # picks MAX_SOURCE_RECORDS runs on the projected facts, not the raw command.
 TOOL_ARG_CANDIDATES = 200
@@ -596,8 +600,7 @@ class ToolArgSource(PostgresSource):
                    left(t.arguments_json, :argument_chars) AS arguments
             FROM tool_call_records t
             WHERE t.bot_id = ANY(CAST(:bots AS text[])) AND t.user_id = :user
-              AND t.tool_name = 'Bash'
-              AND strpos(left(t.arguments_json, :argument_chars), 'git clone') > 0
+              AND {CLONE_CANDIDATE_SQL}
         )
         SELECT c.id::text AS id, c.arguments, c.created_at AS at,
                p.source_bot, m.session_id

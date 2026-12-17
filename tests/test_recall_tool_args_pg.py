@@ -124,3 +124,23 @@ def test_tool_args_admits_file_tool_paths_and_nothing_else(engine):
         "tool_args", [{"source": "tool_args", "id": edit, "source_bot": peer}], scope))
     assert shown["available"] is True and shown["snippet"] == "attempted edit path=/srv/gizmo/widget.py"
     assert SECRET not in json.dumps(shown)
+
+
+def test_clone_candidates_use_the_partial_index(engine):
+    """TASK-3372: the clone scan must be able to use its partial index.
+
+    Without it every recall seq-scans tool_call_records and hits the
+    statement timeout on a large table. With sequential scans disabled the
+    planner still picks the index only if the statement's predicate matches it.
+    """
+    from llm_bawt.service.tool_call_store import ToolCallStore
+
+    ToolCallStore(engine).ensure_schema()
+    bots = ["peer-a", "peer-b"]
+    source = ToolArgSource(RecallDatabase(engine))
+    scope = RecallScope(bots[0], USER, "session", frozenset(), frozenset(bots))
+    params = {"user": USER, **source.extra_params(scope, "where was gizmo cloned")}
+    with engine.begin() as conn:
+        conn.execute(text("SET LOCAL enable_seqscan = off"))
+        plan = "\n".join(row[0] for row in conn.execute(text("EXPLAIN " + source.statement), params))
+    assert "ix_tool_call_records_bash_clone" in plan

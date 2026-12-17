@@ -197,6 +197,19 @@ FILE_PATH_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS ix_tool_call_records_file_path_trgm ON tool_call_records "
     f"USING gin (({FILE_PATH_SQL}) gin_trgm_ops) WHERE {FILE_PATH_TOOLS_SQL}"
 )
+# TASK-3372: recall's "git clone" candidates (recall/postgres.py ToolArgSource).
+# A few hundred of ~10^6 rows match, so without this partial index every
+# recall seq-scans the whole table and hits its statement timeout. The recall
+# WHERE clause must use this exact predicate, with literals (not bind
+# parameters), or the planner can't prove the index applies.
+CLONE_ARG_CHARS = 8000
+CLONE_CANDIDATE_SQL = (
+    f"tool_name = 'Bash' AND strpos(left(arguments_json, {CLONE_ARG_CHARS}), 'git clone') > 0"
+)
+CLONE_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_bash_clone ON tool_call_records "
+    f"(user_id, created_at) WHERE {CLONE_CANDIDATE_SQL}"
+)
 
 
 class ToolCallStore:
@@ -240,6 +253,7 @@ class ToolCallStore:
                 "CREATE INDEX IF NOT EXISTS ix_tool_call_records_turn_call ON tool_call_records (turn_id, call_id)",
                 # TASK-594: content-addressed lookup for the TTL prune keep-set.
                 "CREATE INDEX IF NOT EXISTS ix_tool_call_records_blob_key ON tool_call_records (result_blob_key)",
+                CLONE_INDEX_SQL,
             )
             for statement in statements:
                 conn.execute(sa_text(statement))
