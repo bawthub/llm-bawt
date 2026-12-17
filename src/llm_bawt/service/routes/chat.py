@@ -13,7 +13,7 @@ from agent_bridge.steer_contract import (
     STEER_RUN_FINISHING,
 )
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ...default_user import default_user_id
 from ...message_authorship import AuthorReference
@@ -100,7 +100,8 @@ class ChatSteerRequest(BaseModel):
     """Redirect an in-flight Claude agent turn without creating another turn."""
 
     turn_id: str = Field(..., description="Active llm-bawt turn log ID")
-    message: str = Field(..., min_length=1, description="User correction/instruction")
+    # TASK-3406: may be empty when images ride the steer (an image-only send).
+    message: str = Field("", description="User correction/instruction")
     message_id: str = Field(..., description="Frontend-generated user message UUID")
     content_offset: int | None = Field(None, ge=0, description="Assistant characters visible when steering")
     bot_id: str = Field(..., description="Bot slug owning the active turn")
@@ -115,6 +116,12 @@ class ChatSteerRequest(BaseModel):
         max_length=MAX_STEER_IMAGES,
         description="TASK-774: uploaded media asset IDs (images) that ride this steer",
     )
+
+    @model_validator(mode="after")
+    def _text_or_images(self) -> "ChatSteerRequest":
+        if not self.message.strip() and not self.attachment_ids:
+            raise ValueError("message or attachment_ids is required")
+        return self
 
 
 # Steer errors that are a definite answer about the run, never a transport fault.
@@ -352,7 +359,7 @@ async def steer_active_turn(
         images, attachment_refs, manifest = await _resolve_steer_attachments(service, asset_ids, user_id)
         if manifest:
             # Outbound only, like a normal agent send's attachment manifest.
-            wire_message = f"{wire_message}\n\n{manifest}"
+            wire_message = f"{wire_message}\n\n{manifest}" if wire_message else manifest
     origin = "user" if steer_request_id is None or send_now_delivery_id else "system" if control else "bot"
     from ...steer_prompts import SteerPromptUnavailable
     try:

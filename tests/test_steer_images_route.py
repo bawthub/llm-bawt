@@ -70,6 +70,36 @@ def test_images_ride_the_steer_with_the_manifest_outbound_only(monkeypatch, stor
     assert args[1] == "what is this?" and args[5] == [REF]
 
 
+def test_image_only_steer_rides_the_live_run(monkeypatch, store_factory, media):
+    """TASK-3406: an image with no text steers instead of queueing a turn."""
+    chat, service, subscriber = _harness(
+        monkeypatch, store_factory, _turn(agent_backend="claude-code", agent_steer_caps="images,next,now"))
+    service.get_memory_client = lambda *args: MagicMock()
+
+    class _Timeline:
+        def __init__(self, *a, **k): pass
+        async def content_offset(self, *a): return None
+        async def publish(self, *a): return None
+
+    monkeypatch.setattr("llm_bawt.service.steer_timeline.SteerTimeline", _Timeline)
+    asyncio.run(chat.steer_active_turn(service, chat.ChatSteerRequest(
+        turn_id="turn-live", bot_id="target", user_id="operator", message_id="message-steer",
+        attachment_ids=["ma_1"],
+    )))
+    kwargs = subscriber.send_steer.await_args.kwargs
+    assert kwargs["attachments"] == [IMAGE]
+    assert kwargs["message"] == "MANIFEST"
+
+
+def test_a_steer_needs_text_or_images(monkeypatch, store_factory, media):
+    from pydantic import ValidationError
+
+    chat, _service, _subscriber = _harness(
+        monkeypatch, store_factory, _turn(agent_backend="claude-code", agent_steer_caps="images,next"))
+    with pytest.raises(ValidationError):
+        chat.ChatSteerRequest(turn_id="t", bot_id="b", message_id="m", message="  ")
+
+
 def test_text_only_steer_sends_no_attachments_field(monkeypatch, store_factory, media):
     chat, service, subscriber = _harness(
         monkeypatch, store_factory, _turn(agent_backend="claude-code", agent_steer_caps="images,next"))
