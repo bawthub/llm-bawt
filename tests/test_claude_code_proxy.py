@@ -546,6 +546,27 @@ def test_prepare_request_has_no_model_specific_low_effort_default(monkeypatch) -
     assert prepared["reasoning"] == {"effort": "high", "summary": "auto"}
 
 
+def test_adaptive_thinking_forwards_sdk_effort() -> None:
+    base = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 100}
+    for effort in ("low", "medium", "high", "xhigh", "max"):
+        body = {**base, "thinking": {"type": "adaptive", "display": "updates"},
+                "output_config": {"effort": effort}}
+        payload = anthropic_to_responses(body, "gpt-6-astra")
+        assert payload["reasoning"] == {"effort": effort, "summary": "auto"}
+        # Explicit effort wins over the adapter's env/default fallback.
+        prepared = OpenAIChatGPTAdapter().prepare_request(payload)
+        assert prepared["reasoning"]["effort"] == effort
+
+
+def test_adaptive_thinking_without_valid_effort_leaves_adapter_default() -> None:
+    base = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 100}
+    for extra in ({}, {"output_config": {"effort": "bogus"}}):
+        payload = anthropic_to_responses(
+            {**base, "thinking": {"type": "adaptive"}, **extra}, "gpt-6-astra",
+        )
+        assert "reasoning" not in payload
+
+
 def test_prepare_request_preserves_explicit_reasoning(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_CHATGPT_REASONING_EFFORT", "low")
     prepared = OpenAIChatGPTAdapter().prepare_request(

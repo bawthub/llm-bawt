@@ -105,6 +105,10 @@ class XaiAdapter(ProviderAdapter):
             XAI_WEB_SEARCH=0   disable native web search
             XAI_X_SEARCH=1     enable X/Twitter search
         """
+        reasoning = responses_body.get("reasoning")
+        if isinstance(reasoning, dict) and reasoning.get("effort") in {"xhigh", "max"}:
+            # xAI's verified efforts are low/medium/high; cap ChatGPT-only tiers.
+            reasoning["effort"] = "high"
         tools = list(responses_body.get("tools") or [])
         existing_types = {
             t.get("type") for t in tools if isinstance(t, dict)

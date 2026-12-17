@@ -153,6 +153,9 @@ def harden_skill_parameters(
     return hardened
 
 
+_RESPONSES_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+
+
 def _effort_from_budget(budget: Any) -> str | None:
     """Map an Anthropic thinking ``budget_tokens`` to a Responses reasoning
     effort level. Coarse by design — the two scales don't line up exactly."""
@@ -614,15 +617,23 @@ def anthropic_to_responses(
     # reasoning effort so the upstream actually reasons. budget_tokens is a
     # coarse proxy for effort level. Adapters may override/default this.
     thinking = body.get("thinking")
+    effort = None
     if isinstance(thinking, dict) and thinking.get("type") == "enabled":
-        budget = thinking.get("budget_tokens")
-        effort = _effort_from_budget(budget)
-        if effort:
-            # `summary: auto` makes the upstream stream human-readable reasoning
-            # summary deltas (surfaced as Anthropic thinking blocks). Without it
-            # the model still reasons but emits only an opaque encrypted item,
-            # so the UI sees a signature with no visible thinking text.
-            payload["reasoning"] = {"effort": effort, "summary": "auto"}
+        effort = _effort_from_budget(thinking.get("budget_tokens"))
+    elif isinstance(thinking, dict) and thinking.get("type") == "adaptive":
+        # Current SDKs send adaptive thinking with the bot's effort in
+        # ``output_config.effort``; without this the bot's effort was
+        # silently replaced by the adapter default.
+        output_config = body.get("output_config")
+        raw = output_config.get("effort") if isinstance(output_config, dict) else None
+        if isinstance(raw, str) and raw.strip().lower() in _RESPONSES_EFFORTS:
+            effort = raw.strip().lower()
+    if effort:
+        # `summary: auto` makes the upstream stream human-readable reasoning
+        # summary deltas (surfaced as Anthropic thinking blocks). Without it
+        # the model still reasons but emits only an opaque encrypted item,
+        # so the UI sees a signature with no visible thinking text.
+        payload["reasoning"] = {"effort": effort, "summary": "auto"}
 
     if body.get("stream"):
         payload["stream"] = True
