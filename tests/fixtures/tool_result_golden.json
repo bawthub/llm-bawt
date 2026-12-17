@@ -540,6 +540,52 @@
     {
       "agent": [
         {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_queue\",\"data\":\"{\\\"sonarr\\\":{\\\"total\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}]},\\\"radarr\\\":{\\\"total\\\":0,\\\"items\\\":[]},\\\"sabnzbd\\\":{\\\"paused\\\":false,\\\"speed\\\":\\\"1 MB/s\\\",\\\"size_left\\\":null,\\\"time_left\\\":null,\\\"free_gb\\\":85.2,\\\"total_free_gb\\\":null,\\\"active_slots\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"errors\\\":{}}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_queue\",\"data\":\"{\\\"sonarr\\\":{\\\"total\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}]},\\\"radarr\\\":{\\\"total\\\":0,\\\"items\\\":[]},\\\"sabnzbd\\\":{\\\"paused\\\":false,\\\"speed\\\":\\\"1 MB/s\\\",\\\"size_left\\\":null,\\\"time_left\\\":null,\\\"free_gb\\\":85.2,\\\"total_free_gb\\\":null,\\\"active_slots\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"errors\\\":{}}\"}",
+      "tool": "media_queue"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_history\",\"data\":\"{\\\"sonarr\\\":[{\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"radarr\\\":[],\\\"errors\\\":{}}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_history\",\"data\":\"{\\\"sonarr\\\":[{\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"radarr\\\":[],\\\"errors\\\":{}}\"}",
+      "tool": "media_history"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_pipeline_status\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"library\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"queue\\\":{\\\"sonarr\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}],\\\"radarr\\\":[],\\\"sabnzbd\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"recent_history\\\":[{\\\"source\\\":\\\"sonarr\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"errors\\\":{},\\\"stage\\\":\\\"downloading_in_sab\\\"}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "query": "Blue Relay"
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_pipeline_status\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"library\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"queue\\\":{\\\"sonarr\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}],\\\"radarr\\\":[],\\\"sabnzbd\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"recent_history\\\":[{\\\"source\\\":\\\"sonarr\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"errors\\\":{},\\\"stage\\\":\\\"downloading_in_sab\\\"}\"}",
+      "tool": "media_pipeline_status"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"series\":{\"total\":1,\"monitored\":1,\"queue\":1,\"missing\":0},\"movies\":{\"total\":1,\"monitored\":1,\"have_file\":1,\"queue\":0,\"missing\":0},\"sabnzbd\":{\"paused\":false,\"speed\":\"1 MB/s\",\"free_gb\":85.2,\"active_slots\":1},\"errors\":{}}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"series\":{\"total\":1,\"monitored\":1,\"queue\":1,\"missing\":0},\"movies\":{\"total\":1,\"monitored\":1,\"have_file\":1,\"queue\":0,\"missing\":0},\"sabnzbd\":{\"paused\":false,\"speed\":\"1 MB/s\",\"free_gb\":85.2,\"active_slots\":1},\"errors\":{}}",
+      "tool": "media_library_stats"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"devices\":[{\"entity_id\":\"media_player.study\",\"name\":\"Study\",\"state\":\"idle\"}],\"voices_url\":\"https://tts.example.test/v1/tts/voices\"}",
           "type": "text"
         }

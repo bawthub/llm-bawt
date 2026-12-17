@@ -482,7 +482,7 @@ def _seed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # The synthetic lookup has no live turn or provenance database.
     async def admit(self, name, arguments, *, preflight=False):
-        assert name == "media_lookup"
+        assert name in {"media_lookup", "media_queue", "media_history", "media_pipeline_status", "media_library_stats"}
         return None
 
     monkeypatch.setattr(ToolContentProvenance, "check", admit)
@@ -499,6 +499,34 @@ def _seed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_media_tools, "radarr_client", client({
         "title": "Blue Relay", "year": 2025, "tmdbId": 5162, "runtime": 95, "status": "released",
     }))
+
+
+def _seed_media_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    _seed_lookup(monkeypatch)
+    series = _media_tools.sonarr_client.return_value.__aenter__.return_value
+    movies = _media_tools.radarr_client.return_value.__aenter__.return_value
+    title = "Blue Relay S01E02"
+    series.list_series = AsyncMock(return_value=[{"id": 17, "title": "Blue Relay", "monitored": True}])
+    series.queue = AsyncMock(return_value={"totalRecords": 1, "records": [{
+        "title": title, "seriesId": 17, "status": "downloading", "size": 8000000, "sizeleft": 2000000,
+    }]})
+    series.history = AsyncMock(return_value={"records": [{
+        "sourceTitle": title, "seriesId": 17, "episodeId": 42, "eventType": "grabbed", "date": "2025-01-01T10:00:00Z",
+    }]})
+    movies.list_movies = AsyncMock(return_value=[{"title": "Sample Film", "hasFile": True, "monitored": True}])
+    movies.queue = AsyncMock(return_value={"totalRecords": 0, "records": []})
+    movies.history = AsyncMock(return_value={"records": []})
+    for service in (series, movies):
+        service.missing = AsyncMock(return_value={"totalRecords": 0})
+
+    sab = MagicMock()
+    sab.return_value.__aenter__.return_value.queue = AsyncMock(return_value={
+        "paused": False, "speed": "1 MB/s", "diskspace1": "85.2", "noofslots": 1,
+        "slots": [{"filename": title, "status": "Downloading", "percentage": "75"}],
+    })
+    monkeypatch.setattr(_media_tools, "sabnzbd_client", sab)
 
 
 def _seed_devices(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -653,6 +681,10 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
     ("media_lookup", _media_tools.media_lookup, {"query": "Blue Relay"}, _seed_lookup),
+    ("media_queue", _media_tools.media_queue, {}, _seed_media_reads),
+    ("media_history", _media_tools.media_history, {}, _seed_media_reads),
+    ("media_pipeline_status", _media_tools.media_pipeline_status, {"query": "Blue Relay"}, _seed_media_reads),
+    ("media_library_stats", _media_tools.media_library_stats, {}, _seed_media_reads),
     ("home_audio_devices", _audio_tools.home_audio_devices, {}, _seed_devices),
     ("speech_generate", _audio_tools.speech_generate,
      {"text": "Widget ready", "bot_id": "sample", "voice": "test-voice"}, _seed_speech),
