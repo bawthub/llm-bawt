@@ -48,7 +48,8 @@ from .service_identity import SPEC_PATTERNS as COMPOSE_SPEC_PATTERNS
 from .source_state import SourceChecker
 from .runtime_source import (WORKER_CAPABILITY_LABEL as RUNTIME_SOURCE_LABEL, bind_runtime_source,
                              EXTENDED_CAPABILITY_LABEL as RUNTIME_SOURCE_V2_LABEL,
-                             extended_runtime_source, selected_runtime_spec, validate_runtime_source)
+                             extended_runtime_source, reconciler_migration_lag, selected_runtime_spec,
+                             validate_runtime_source)
 from .tagged_config_reconcile import (ACTION as TAGGED_CONFIG_ACTION, TAGGED_GUARD_LABEL, needs_tagged_guard_worker,
                                       source_guarded, tagged_config_binding, validate_tagged_spec)
 from .validation import canonical_json
@@ -775,8 +776,16 @@ class DockerExecutor(Executor):
 
     def runtime_source_approval(self, spec, args):
         self._check_spec_capabilities(self.execution_settings(spec), spec)
-        if selected_runtime_spec(spec, args) is None:
+        selected = selected_runtime_spec(spec, args)
+        if selected is None:
             return None
+        # TASK-3494: never migrate the DB past the pinned reconciler (the entrypoint
+        # verified its image against this pin and repo).
+        lag = reconciler_migration_lag(selected, args.get("expected_runtime_sha") or "",
+                                       pinned=os.environ.get("LLM_BAWT_OPS_RECONCILER_SOURCE_SHA", ""),
+                                       repo=os.environ.get("LLM_BAWT_OPS_GATE_REPOSITORY", ""))
+        if lag:
+            raise ConfigCheckError("reconciler_stale", lag)
         name, filters = target_selector(spec, args)
         try:
             if name is not None:

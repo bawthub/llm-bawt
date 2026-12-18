@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import subprocess
 
 if __package__:
     from .source_state import (
@@ -158,6 +159,42 @@ def source_revision(api, spec, container, revision, *, tag, allow_dirty=False):
                                    "bytecode_ok": bytecode_ok}, revision, allow_dirty=allow_dirty)
     except SourceStateError as exc:
         raise SourceStateError("tree_changed", exc.names, detail=f"runtime check refused: {exc.code}") from None
+
+
+MIGRATIONS = "migrations"
+
+
+def reconciler_migration_lag(spec, revision, *, pinned, repo):
+    """TASK-3494: refusal text when restarting onto ``revision`` would migrate
+    the DB past the pinned ops reconciler, else None.
+
+    A restart whose source includes ``migrations`` applies them at startup; a
+    reconciler baked from an older graph then fails every loop on the unknown
+    revision and ops goes down. Compare the two commits' ``migrations`` trees
+    (the reconciler entrypoint already proved its image equals ``pinned``).
+    Fails closed: an unreadable tree refuses rather than risk the outage."""
+    guard = spec.get("runtime_source") or {}
+    if MIGRATIONS not in guard.get("paths", ()) or not pinned or not repo:
+        return None
+    fix = (f"rebuild and repin the ops images first (`make ops-images SHA={revision} WRITE_ENV=.env` "
+           "on the host), then recreate app + ops-reconciler together; that recreate applies the migration")
+
+    def tree(sha):
+        out = subprocess.run(
+            ["git", "-c", f"safe.directory={repo}", "-C", repo, "rev-parse", "--verify", "-q",
+             f"{sha}:{MIGRATIONS}"], capture_output=True, text=True, timeout=30)
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    try:
+        target, current = tree(revision), tree(pinned)
+    except (OSError, subprocess.SubprocessError):
+        target = current = None
+    if target is None or current is None:
+        return f"cannot compare {MIGRATIONS}/ with the ops reconciler pin {pinned[:12]}; {fix}"
+    if target != current:
+        return (f"{revision[:12]} changes {MIGRATIONS}/ since the ops reconciler pin {pinned[:12]}; "
+                f"this restart would migrate the database past the reconciler and take ops down. {fix}")
+    return None
 
 
 def bind_runtime_source(api, spec, args, container, *, tag):
