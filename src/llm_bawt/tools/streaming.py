@@ -196,6 +196,7 @@ def stream_with_tools(
         turn_capability=turn_capability,
         remote_mcp=remote_mcp,
         inline_loaded_schemas=True,
+        cancel_event=cancel_event,
     )
     current_messages = messages.copy()
     has_executed_tools = False  # Track if we've executed tools

@@ -38,12 +38,13 @@ RECALL = mcp_client.McpToolDefinition(
 
 @pytest.fixture
 def client(monkeypatch):
-    calls, stamps = [], []
+    calls, stamps, stops = [], [], []
     # The real stamp is covered against the real interceptor below.
     monkeypatch.setattr(BawtHubMcpClient, "_call_context",
                         staticmethod(lambda capability, name, arguments, tool_use_id: {"stamp": name}))
 
-    def bounded(coro, _timeout):
+    def bounded(coro, _timeout, stop=None):
+        stops.append(stop)
         return asyncio.run(coro)
 
     def fake(kind, value):
@@ -61,7 +62,7 @@ def client(monkeypatch):
     result = SimpleNamespace(content=[SimpleNamespace(type="text", text='{"ok": true}')], isError=False)
     monkeypatch.setattr(BawtHubMcpClient, "_call_async", fake("call", result))
     out = BawtHubMcpClient("http://mcp.example:8001", parse_allowlist("memory_search, messages_find"))
-    out.calls, out.result, out.stamps = calls, result, stamps
+    out.calls, out.result, out.stamps, out.stops = calls, result, stamps, stops
     return out
 
 
@@ -484,7 +485,7 @@ def _interceptor_rig(monkeypatch):
         finally:
             task_association.reset_current_task_turn_capability(binding)
 
-    monkeypatch.setattr(mcp_client, "run_bounded", lambda coro, _timeout: asyncio.run(coro))
+    monkeypatch.setattr(mcp_client, "run_bounded", lambda coro, _timeout, stop=None: asyncio.run(coro))
     monkeypatch.setattr(BawtHubMcpClient, "_call_async", call)
     client = BawtHubMcpClient("http://mcp.example:8001", parse_allowlist("memory_search ops_run"))
     return client, capability, executed, sent
@@ -686,3 +687,47 @@ def test_plain_words_find_bots_send_message_in_the_shipped_catalog():
                   "send a message to another bot", "message other bots"):
         found = [t.name for t in rank_tools(catalog, query, 10)]
         assert "bots_send_message" in found, (query, found)
+
+
+def test_stop_abandons_a_running_read_but_a_write_runs_to_completion(client):
+    """Stop (TASK-3483 gap 13): reads get the turn's Stop, writes never do."""
+    import threading
+    stop = threading.Event()
+    executor = ToolExecutor(user_id="fixture-owner", bot_id="fixture-bot", bawthub_mcp=client,
+                            turn_capability="turn-token", cancel_event=stop)
+    executor.is_read_only = lambda name: name == "memory_search"
+    executor.execute(ToolCall(name="memory_search", arguments={"query": "x"}, raw_text=""))
+    executor.execute(ToolCall(name="messages_find", arguments={}, raw_text=""))
+    assert client.stops[-2:] == [stop, None]
+
+
+def test_run_bounded_stop_cancels_the_call_promptly():
+    import threading
+    import time
+    from llm_bawt.integrations.ha_mcp.client import CallStopped, run_bounded
+    cancelled = threading.Event()
+
+    async def slow():
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(CallStopped):
+        run_bounded(slow(), 30, stop=stop)
+    assert time.monotonic() - started < 3 and cancelled.wait(2)
+
+
+def test_stopped_call_reports_a_tool_error(client, monkeypatch):
+    from llm_bawt.integrations.ha_mcp.client import CallStopped
+
+    def stopped(coro, _timeout, stop=None):
+        coro.close()
+        raise CallStopped()
+    monkeypatch.setattr(mcp_client, "run_bounded", stopped)
+    out = _executor(client).execute(ToolCall(name="memory_search", arguments={"query": "x"}, raw_text=""))
+    assert tool_result_is_error(out) and "stopped" in out.lower()

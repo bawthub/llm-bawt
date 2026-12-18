@@ -85,6 +85,7 @@ class ToolExecutor:
         turn_capability: str | None = None,
         remote_mcp=None,
         inline_loaded_schemas: bool = False,
+        cancel_event: "threading.Event | None" = None,
     ):
         """Initialize the executor.
 
@@ -98,6 +99,8 @@ class ToolExecutor:
             bot_id: Current bot ID for bot personality operations.
             inline_loaded_schemas: Text-format (ReAct) loops have no schema
                 channel, so tool_search also returns the loaded tools' usage.
+            cancel_event: The turn's Stop. A running read-only BawtHub MCP call
+                is abandoned when it is set; writes run to completion.
         """
         if not user_id:
             raise ValueError("user_id is required for ToolExecutor")
@@ -124,6 +127,7 @@ class ToolExecutor:
         self.remote_mcp = remote_mcp
         self.mcp_loaded: dict = {}
         self.inline_loaded_schemas = inline_loaded_schemas
+        self.cancel_event = cancel_event
         self.external_content_seen = False
         # Get max tool calls from config (0 = unlimited)
         self._max_tool_calls = getattr(config, 'MAX_TOOL_CALLS_PER_TURN', self.DEFAULT_MAX_TOOL_CALLS) if config else self.DEFAULT_MAX_TOOL_CALLS
@@ -456,8 +460,12 @@ class ToolExecutor:
             bot_entity = arguments.get("entity_type") == "bot"
             arguments["entity_id"] = self.bot_id if bot_entity else self.user_id
         try:
+            # Stop abandons a read; a write runs to completion so it never
+            # half-applies (Claude Code's interruptBehavior "block").
+            stop = self.cancel_event if self.is_read_only(tool_call.name) else None
             text = self.bawthub_mcp.call_tool(
-                self.turn_capability, tool_call.name, arguments, tool_use_id=tool_call.tool_use_id)
+                self.turn_capability, tool_call.name, arguments,
+                tool_use_id=tool_call.tool_use_id, stop=stop)
         except BawtHubMcpToolError as error:
             return format_tool_result(tool_call.name, None, error=str(error))
         return format_tool_result(tool_call.name, text)

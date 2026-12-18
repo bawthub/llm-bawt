@@ -26,15 +26,37 @@ from ..ha_credentials import (
 logger = logging.getLogger(__name__)
 
 
-def run_bounded(coro, timeout: float):
+class CallStopped(RuntimeError):
+    """The user stopped the turn while this call was running (TASK-3483)."""
+
+
+#: How often a running call checks whether the user pressed Stop.
+_STOP_POLL_SECONDS = 0.1
+
+
+def run_bounded(coro, timeout: float, stop: threading.Event | None = None):
     """Run a coroutine from sync code with a hard timeout.
 
     Raises TimeoutError when the call doesn't finish in time; the outcome on
     the Home Assistant side is then unknown (the request may still apply).
+    With ``stop``, setting it cancels the call and raises CallStopped.
     """
 
     async def _bounded():
-        return await asyncio.wait_for(coro, timeout=timeout)
+        if stop is None:
+            return await asyncio.wait_for(coro, timeout=timeout)
+        task = asyncio.ensure_future(coro)
+        deadline = asyncio.get_running_loop().time() + timeout
+        while not task.done():
+            if stop.is_set():
+                task.cancel()
+                raise CallStopped("stopped by the user")
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                task.cancel()
+                raise asyncio.TimeoutError()
+            await asyncio.wait({task}, timeout=min(_STOP_POLL_SECONDS, remaining))
+        return task.result()
 
     try:
         asyncio.get_running_loop()

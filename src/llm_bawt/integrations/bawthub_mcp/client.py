@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
@@ -29,7 +30,7 @@ from agent_bridge.mcp_call_context import (
 )
 
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER
-from ..ha_mcp.client import run_bounded
+from ..ha_mcp.client import CallStopped, run_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +206,9 @@ class BawtHubMcpClient:
 
     def call_tool(
         self, capability: str | None, name: str, arguments: dict[str, Any], *, tool_use_id: str = "",
+        stop: threading.Event | None = None,
     ) -> str:
+        """Call one tool. Setting ``stop`` (the user's Stop) abandons the call."""
         if self._allowlist is not None and name not in self._allowlist:
             raise BawtHubMcpToolError(f"Tool '{name}' is not enabled for this bot")
         if name in APPROVAL_GATED_TOOLS:
@@ -215,7 +218,9 @@ class BawtHubMcpClient:
         headers = self._headers(capability)
         stamped = {**arguments, MCP_CALL_CONTEXT_KEY: self._call_context(capability, name, arguments, tool_use_id)}
         try:
-            result = run_bounded(self._call_async(headers, name, stamped), self._timeout)
+            result = run_bounded(self._call_async(headers, name, stamped), self._timeout, stop=stop)
+        except CallStopped as error:
+            raise BawtHubMcpToolError(f"Stopped: the user stopped the turn while {name} was running") from error
         except Exception as error:
             logger.warning("BawtHub MCP call failed: %s: %s", name, error)
             raise BawtHubMcpToolError(f"Error calling {name}: {error}") from error
