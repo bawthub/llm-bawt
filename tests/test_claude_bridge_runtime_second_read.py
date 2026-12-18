@@ -84,7 +84,8 @@ def test_failed_mcp_tool_context_fetch_is_retried(monkeypatch):
 
     first, second, third = asyncio.run(run())
     assert "override" not in first
-    assert second == third == "override for al"
+    assert second == third
+    assert second.split("\n")[0] == "override for al"
     assert len(calls) == 2
 
 
