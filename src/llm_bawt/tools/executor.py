@@ -43,12 +43,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Local tools that only look things up (TASK-3483): calls to these may run
-# side by side with other reads from the same model response.
 #: History notes that carry a past turn's tool results as text
 #: (utils/history.py _TOOL_RESULT_PREFIXES).
 _TOOL_RESULT_NOTE_PREFIXES = ("[Tool Results]", "[Tool Results @ ", "[Tools used:")
 
+# Local tools that only look things up (TASK-3483): calls to these may run
+# side by side with other reads from the same model response.
 READ_ONLY_LOCAL_TOOLS = frozenset({
     "search", "web_search", "news", "news_search", "web_fetch",
     "time", "get_current_time", "list_models", "get_current_model",
