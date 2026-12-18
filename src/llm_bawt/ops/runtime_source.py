@@ -197,6 +197,15 @@ def reconciler_migration_lag(spec, revision, *, pinned, repo):
     return None
 
 
+def dirty_migrations(spec, binding):
+    """Bound uncommitted paths under ``migrations/`` for a migrating restart."""
+    guard = spec.get("runtime_source") or {}
+    if MIGRATIONS not in guard.get("paths", ()) or not isinstance(binding, dict):
+        return []
+    return sorted(p for p in binding.get("dirty_paths") or ()
+                  if p == MIGRATIONS or p.startswith(MIGRATIONS + "/"))
+
+
 def bind_runtime_source(api, spec, args, container, *, tag):
     spec = selected_runtime_spec(spec, args)
     if spec is None:

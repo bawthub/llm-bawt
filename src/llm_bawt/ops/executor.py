@@ -48,7 +48,8 @@ from .service_identity import SPEC_PATTERNS as COMPOSE_SPEC_PATTERNS
 from .source_state import SourceChecker
 from .runtime_source import (WORKER_CAPABILITY_LABEL as RUNTIME_SOURCE_LABEL, bind_runtime_source,
                              EXTENDED_CAPABILITY_LABEL as RUNTIME_SOURCE_V2_LABEL,
-                             extended_runtime_source, reconciler_migration_lag, selected_runtime_spec,
+                             MIGRATIONS, dirty_migrations, extended_runtime_source,
+                             reconciler_migration_lag, selected_runtime_spec,
                              validate_runtime_source)
 from .tagged_config_reconcile import (ACTION as TAGGED_CONFIG_ACTION, TAGGED_GUARD_LABEL, needs_tagged_guard_worker,
                                       source_guarded, tagged_config_binding, validate_tagged_spec)
@@ -797,12 +798,20 @@ class DockerExecutor(Executor):
                     raise ValueError("runtime source selector must resolve exactly one container")
                 target = matches[0]
             target.reload()
-            return bind_runtime_source(self._render_api_factory(), spec, args, target.attrs,
-                                       tag="rt" + os.urandom(4).hex())
+            binding = bind_runtime_source(self._render_api_factory(), spec, args, target.attrs,
+                                          tag="rt" + os.urandom(4).hex())
         except ComposeError as exc:
             raise ConfigCheckError(exc.code, str(exc)) from exc
         except (KeyError, ValueError) as exc:
             raise ExecutorError(f"cannot bind runtime source: {exc}") from exc
+        # A break-glass (allow_dirty) restart binds uncommitted bytes; a dirty
+        # migration would strand the reconciler just the same.
+        dirty = dirty_migrations(selected, binding)
+        if dirty:
+            raise ConfigCheckError("reconciler_stale", (
+                f"uncommitted {MIGRATIONS}/ changes ({', '.join(dirty[:5])}) would migrate the database "
+                "past the ops reconciler; commit and land them, then repin the ops images"))
+        return binding
 
     def self_target(self, snapshot):
         return classify_self_target(snapshot, own=self._own_identity, inspect=self._container_identity)
