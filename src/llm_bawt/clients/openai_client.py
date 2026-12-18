@@ -15,6 +15,11 @@ from ..clients.base import LLMClient, api_error_text as _api_error_text
 from .usage_hook import report_usage
 from ..utils.config import Config
 from ..models.message import Message
+from ..tools.formats.dsml import (
+    START_RE as DSML_START_RE,
+    held_suffix_start as dsml_held_suffix_start,
+    parse_dsml_tool_calls,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -411,6 +416,11 @@ class OpenAIClient(LLMClient):
             # Accumulate tool calls from stream
             tool_calls_acc: dict[int, dict] = {}  # index -> {id, function: {name, arguments}}
             content_buffer = ""
+            # DeepSeek DSML tool calls that the provider left in the text
+            # (TASK-3471): hold a possible tag start back, and once a tag
+            # opens stop streaming and parse the rest at the end.
+            pending = ""
+            dsml_text: str | None = None
 
             for chunk in self._usage_chunks(stream):
                 delta = chunk.choices[0].delta if chunk.choices else None
@@ -419,9 +429,21 @@ class OpenAIClient(LLMClient):
 
                 # Handle content
                 if delta.content:
-                    content_buffer += delta.content
-                    yielded_any_content = True
-                    yield delta.content
+                    if dsml_text is not None:
+                        dsml_text += delta.content
+                    else:
+                        pending += delta.content
+                        start = DSML_START_RE.search(pending)
+                        if start:
+                            dsml_text = pending[start.start():]
+                            visible, pending = pending[: start.start()], ""
+                        else:
+                            cut = dsml_held_suffix_start(pending)
+                            visible, pending = pending[:cut], pending[cut:]
+                        if visible:
+                            content_buffer += visible
+                            yielded_any_content = True
+                            yield visible
 
                 # Handle tool calls (accumulated across chunks)
                 if delta.tool_calls:
@@ -440,6 +462,24 @@ class OpenAIClient(LLMClient):
                                 tool_calls_acc[idx]["function"]["name"] = tc_delta.function.name
                             if tc_delta.function.arguments:
                                 tool_calls_acc[idx]["function"]["arguments"] += tc_delta.function.arguments
+
+            tail = pending
+            if dsml_text is not None:
+                dsml_calls, leftover = parse_dsml_tool_calls(dsml_text)
+                if dsml_calls:
+                    logger.warning(
+                        "Model '%s' wrote %d tool call(s) as DSML text; running them as tool calls",
+                        self.model, len(dsml_calls),
+                    )
+                    for call in dsml_calls:
+                        tool_calls_acc[len(tool_calls_acc) + 1000] = call
+                    tail += leftover
+                else:
+                    tail += dsml_text
+            if tail:
+                content_buffer += tail
+                yielded_any_content = True
+                yield tail
 
             # If we accumulated tool calls, yield them as final item
             if tool_calls_acc:
@@ -618,6 +658,16 @@ class OpenAIClient(LLMClient):
                     },
                 }
             )
+
+        if DSML_START_RE.search(content):
+            dsml_calls, leftover = parse_dsml_tool_calls(content)
+            if dsml_calls:
+                logger.warning(
+                    "Model '%s' wrote %d tool call(s) as DSML text; running them as tool calls",
+                    self.model, len(dsml_calls),
+                )
+                tool_calls_payload.extend(dsml_calls)
+                content = leftover
 
         return {"content": content, "tool_calls": tool_calls_payload}, None
 
