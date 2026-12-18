@@ -166,11 +166,9 @@ class NativeToolStream:
 
         def native_stream_with_tool_loop():
             """Stream with native tool support, handling tool calls inline."""
-            from ..tools.call_batch import can_run_in_parallel, run_parallel, timed_call
-            from ..tools.loop import TOOL_LIMIT_REPLY, tool_round_limit
-            from ..tools.parser import (
-                ToolCall, format_tool_result, missing_required_arguments,
-                parse_tool_arguments, strip_tool_result_tags, tool_result_is_error,
+            from ..tools.parser import strip_tool_result_tags, tool_result_is_error
+            from ..tools.tool_round import (
+                TOOL_LIMIT_REPLY, native_call, run_round, tool_round_limit,
             )
 
             current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
@@ -295,95 +293,40 @@ class NativeToolStream:
                         # Every call gets one id, used for its display events,
                         # the continuation's tool_call and its tool message
                         # (TASK-3483). The MCP signer sees only a provider id.
-                        prepared = []
-                        for tc in real_tool_calls:
-                            func = tc.get("function", {})
-                            name = func.get("name", "")
-                            call_id = tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"
-                            args, args_error = parse_tool_arguments(
-                                func.get("arguments", "{}"), truncated=bool(item.get("truncated")))
-                            if args_error is None:
-                                args_error = missing_required_arguments(name, args, current_tools)
-                            prepared.append((tc, name, call_id, args, args_error))
+                        prepared = [
+                            native_call(tc, tools_schema=current_tools,
+                                        truncated=bool(item.get("truncated")))
+                            for tc in real_tool_calls
+                        ]
 
-                        def call_event(name, call_id, args):
-                            # Same item contract as agent bridges: the
-                            # ToolEventInterceptor flushes preceding text, stamps
-                            # text_offset, persists and publishes tool_start, and
-                            # the SSE layer emits delta.tool_calls.
-                            return {
-                                "event": "tool_call",
-                                "name": name,
-                                "arguments": args,
-                                "tool_use_id": call_id,
-                                "trigger_message_id": trigger_message_id,
-                                "response_id": response_id,
-                            }
-
-                        def run_call(tc, name, args, args_error):
+                        def deadline_gate(_call):
                             nonlocal limit_reason
-                            if args_error:
-                                log.warning("Tool %s not executed: %s", name, args_error)
-                                return format_tool_result(name, None, error=args_error)
-                            if time.monotonic() >= deadline:
-                                limit_reason = "tool time budget"
-                                return format_tool_result(name, None, error=(
-                                    "Not executed: the tool time budget expired "
-                                    "before this call could start."
-                                ))
-                            return executor.execute(ToolCall(
-                                # Only the provider's own id; the invented
-                                # display id must never sign a tool call.
-                                name=name, arguments=args, raw_text="",
-                                tool_use_id=str(tc.get("id") or "")))
+                            if time.monotonic() < deadline:
+                                return None
+                            limit_reason = "tool time budget"
+                            return ("Not executed: the tool time budget expired "
+                                    "before this call could start.")
 
-                        def result_event(name, call_id, args, raw_result):
-                            # Read the status before stripping its wrapper tag;
-                            # the native path sends results as structured
-                            # function_call_output items, not inline text.
-                            return {
-                                "event": "tool_result",
-                                "name": name,
-                                "arguments": args,
-                                "result": strip_tool_result_tags(raw_result) or "",
-                                "is_error": tool_result_is_error(raw_result),
-                                "tool_use_id": call_id,
-                                "trigger_message_id": trigger_message_id,
-                                "response_id": response_id,
-                            }
-
-                        tool_results = []
-                        if not any(p[4] for p in prepared) and can_run_in_parallel(
-                                executor, [p[1] for p in prepared]):
-                            # Reads only: start them all, report in order.
-                            for _tc, name, call_id, args, _err in prepared:
-                                yield call_event(name, call_id, args)
-                            if cancel_event.is_set():
-                                return
-                            raw_results = run_parallel([
-                                (name, lambda tc=tc, name=name, args=args: run_call(tc, name, args, None))
-                                for tc, name, _cid, args, _err in prepared
-                            ])
-                            for (_tc, name, call_id, args, _err), raw in zip(prepared, raw_results):
-                                event = result_event(name, call_id, args, raw)
-                                tool_results.append({"tool_call_id": call_id, "content": event["result"],
-                                                     "is_error": event["is_error"]})
-                                yield event
-                        else:
-                            for tc, name, call_id, args, args_error in prepared:
-                                if cancel_event.is_set():
-                                    return
-                                yield call_event(name, call_id, args)
-                                event = result_event(name, call_id, args, timed_call(
-                                    name, lambda: run_call(tc, name, args, args_error)))
-                                tool_results.append({"tool_call_id": call_id, "content": event["result"],
-                                                     "is_error": event["is_error"]})
-                                yield event
+                        raw_results = yield from run_round(
+                            executor, prepared, response_id=response_id,
+                            trigger_message_id=trigger_message_id,
+                            cancelled=cancel_event.is_set, gate=deadline_gate,
+                        )
+                        if raw_results is None:
+                            return
+                        # Structured function_call_output items carry the
+                        # result without its wrapper tag.
+                        tool_results = [
+                            {"tool_call_id": rc.call_id,
+                             "content": strip_tool_result_tags(raw) or "",
+                             "is_error": tool_result_is_error(raw)}
+                            for rc, raw in zip(prepared, raw_results)
+                        ]
 
                         # Retain every round for the persisted tool-results history.
                         round_context = "\n\n".join(
-                            f"[{p[1]}]\n{tr['content']}"
-                            for p, tr in zip(prepared, tool_results)
+                            f"[{rc.name}]\n{tr['content']}"
+                            for rc, tr in zip(prepared, tool_results)
                         )
                         tool_context_holder[0] = "\n\n".join(
                             part for part in (tool_context_holder[0], round_context) if part
@@ -396,8 +339,8 @@ class NativeToolStream:
                             role="assistant",
                             content=item.get("content") or "",
                             tool_calls=[
-                                {"id": call_id, "name": name, "arguments": tc["function"]["arguments"]}
-                                for tc, name, call_id, _args, _err in prepared
+                                {"id": rc.call_id, "name": rc.name, "arguments": tc["function"]["arguments"]}
+                                for tc, rc in zip(real_tool_calls, prepared)
                             ],
                             reasoning_fields=item.get("reasoning_fields") or None,
                         )

@@ -162,7 +162,7 @@ def stream_with_tools(
 
     # Use config value if not explicitly provided (0 = unlimited, cap at reasonable max)
     if max_iterations is None:
-        from .loop import tool_round_limit
+        from .tool_round import tool_round_limit
         max_iterations = tool_round_limit(config)
 
     if adapter is None:
@@ -292,8 +292,7 @@ def stream_with_tools(
 
         # Every parsed call runs and gets an observation (TASK-3483); reads
         # from one response run side by side, anything else in order.
-        from .call_batch import can_run_in_parallel, run_parallel, timed_call
-        from .parser import ToolCall, strip_tool_result_tags, tool_result_is_error
+        from .tool_round import call_details, drain, run_round, text_call
 
         # TASK-3477: each ReAct round is one model call; its id splits the
         # tool cards per call like an agent's response ids.
@@ -301,59 +300,20 @@ def stream_with_tools(
         batch = []
         for index, tc in enumerate(tool_calls):
             log.info(f"🔧 Calling tool: {tc.name} with args: {tc.arguments}")
-            arguments = tc.arguments if isinstance(tc.arguments, dict) else {"raw": tc.arguments}
             # ReAct text has no provider call id; this one is unique within
             # the turn and is what the BawtHub MCP call is signed with.
-            call_id = getattr(tc, "tool_call_id", None) or (
-                f"react_{run_token}_{iteration}" + (f"_{index}" if index else ""))
-            batch.append((tc, arguments, call_id, ToolCall(
-                name=tc.name, arguments=tc.arguments, raw_text=tc.raw_text or "",
-                tool_use_id=call_id)))
+            batch.append(text_call(tc, getattr(tc, "tool_call_id", None) or (
+                f"react_{run_token}_{iteration}" + (f"_{index}" if index else ""))))
 
-        def call_event(tc, arguments, call_id):
-            return {"event": "tool_call", "name": tc.name, "arguments": arguments,
-                    "tool_use_id": call_id, "trigger_message_id": trigger_message_id,
-                    "response_id": response_id}
-
-        def result_event(tc, arguments, call_id, tool_result):
-            return {"event": "tool_result", "name": tc.name, "arguments": arguments,
-                    "result": strip_tool_result_tags(tool_result),
-                    "is_error": tool_result_is_error(tool_result),
-                    "tool_use_id": call_id, "trigger_message_id": trigger_message_id,
-                    "response_id": response_id}
-
-        results: list[str] = []
-        if can_run_in_parallel(executor, [entry[0].name for entry in batch]):
-            if emit_tool_events:
-                for tc, arguments, call_id, _call in batch:
-                    yield call_event(tc, arguments, call_id)
-            if cancelled():
-                return
-            results = run_parallel([
-                (call.name, lambda call=call: executor.execute(call)) for *_rest, call in batch])
-            if emit_tool_events:
-                for (tc, arguments, call_id, _call), tool_result in zip(batch, results):
-                    yield result_event(tc, arguments, call_id, tool_result)
-        else:
-            for tc, arguments, call_id, call in batch:
-                if cancelled():
-                    return
-                if emit_tool_events:
-                    yield call_event(tc, arguments, call_id)
-                tool_result = timed_call(call.name, lambda call=call: executor.execute(call))
-                results.append(tool_result)
-                if emit_tool_events:
-                    yield result_event(tc, arguments, call_id, tool_result)
+        # Every parsed call runs and gets an observation (TASK-3483).
+        round_events = run_round(executor, batch, response_id=response_id,
+                                 trigger_message_id=trigger_message_id, cancelled=cancelled)
+        results = (yield from round_events) if emit_tool_events else drain(round_events)
+        if results is None:
+            return
         has_executed_tools = True  # Mark that we've executed tools
         if not emit_tool_events and tool_call_details is not None:
-            for (tc, arguments, _call_id, _call), tool_result in zip(batch, results):
-                tool_call_details.append({
-                    "tool": tc.name,
-                    "parameters": arguments,
-                    "result": tool_result,
-                    "is_error": tool_result_is_error(tool_result),
-                    "iteration": iteration,
-                })
+            tool_call_details.extend(call_details(batch, results, iteration))
 
         # Build continuation messages - only the tool call portion, not any
         # hallucinated continuation: tc.raw_text is the Action/Action Input block.
@@ -382,7 +342,7 @@ def stream_with_tools(
         # One observation per call, in call order. A text observation goes in
         # a user message; no "answer now" nudge, so dependent work can go on.
         observations: list[str] = []
-        for (tc, _arguments, _call_id, _call), tool_result in zip(batch, results):
+        for tc, tool_result in zip(tool_calls, results):
             formatted_result = handler.format_result(
                 tc.name, tool_result, tool_call_id=getattr(tc, "tool_call_id", None))
             if isinstance(formatted_result, dict):
@@ -400,5 +360,5 @@ def stream_with_tools(
 
     log.warning(f"Max tool iterations ({max_iterations}) reached")
     # Say so rather than end the turn with an empty reply (TASK-3483).
-    from .loop import TOOL_LIMIT_REPLY
+    from .tool_round import TOOL_LIMIT_REPLY
     yield TOOL_LIMIT_REPLY

@@ -14,8 +14,11 @@ from typing import TYPE_CHECKING
 
 from . import blank_reply
 from .executor import ToolExecutor
-from .formats import ToolFormat, get_format_handler, ToolCallRequest
-from .parser import ToolCall, format_tool_result, parse_tool_arguments, tool_result_is_error
+from .formats import ToolFormat, get_format_handler
+from .tool_round import (  # noqa: F401 - the limits are re-exported for callers
+    DEFAULT_MAX_ITERATIONS, HA_MAX_ITERATIONS, TOOL_LIMIT_REPLY, UNLIMITED_ITERATIONS_CAP,
+    RoundCall, call_details, drain, native_call, run_round, text_call, tool_round_limit,
+)
 
 if TYPE_CHECKING:
     from ..models.message import Message
@@ -29,25 +32,6 @@ if TYPE_CHECKING:
     from ..adapters import ModelAdapter
 
 logger = logging.getLogger(__name__)
-
-# Default limits
-DEFAULT_MAX_ITERATIONS = 20
-UNLIMITED_ITERATIONS_CAP = 100
-HA_MAX_ITERATIONS = 3
-#: The reply when a loop runs out of rounds before the model answers
-#: (TASK-3483): never an empty reply.
-TOOL_LIMIT_REPLY = "I reached the tool limit before completing the request."
-
-
-def tool_round_limit(config, ha_mode: bool = False) -> int:
-    """The one tool-round limit every loop uses: MAX_TOOL_CALLS_PER_TURN.
-
-    0 means unlimited, capped at a sane maximum. Home Assistant voice turns
-    stay at a few rounds: a device command never needs more.
-    """
-    configured = getattr(config, "MAX_TOOL_CALLS_PER_TURN", DEFAULT_MAX_ITERATIONS) if config else DEFAULT_MAX_ITERATIONS
-    limit = configured if configured and configured > 0 else UNLIMITED_ITERATIONS_CAP
-    return min(limit, HA_MAX_ITERATIONS) if ha_mode else limit
 
 
 class ToolLoop:
@@ -125,6 +109,7 @@ class ToolLoop:
         if self.format_handler is None:
             raise ValueError(f"ToolLoop requires a valid tool format, got: {tool_format}")
         self._using_native_tools = False
+        self._tools_schema: list | None = None
         self.adapter = adapter
         self.generation_kwargs = generation_kwargs or {}
         self.ha_mode = ha_mode
@@ -204,43 +189,19 @@ class ToolLoop:
                 native_tool_calls = response["tool_calls"]
                 content = response.get("content", "")
                 
-                # Convert native tool calls to our ToolCallRequest format
-                tool_calls = []
-                for tc in native_tool_calls:
-                    func = tc.get("function", {})
-                    args, args_error = parse_tool_arguments(func.get("arguments", "{}"))
-                    tool_calls.append(ToolCallRequest(
-                        name=func.get("name", ""),
-                        arguments=args,
-                        raw_text="",
-                        tool_call_id=tc.get("id"),
-                        args_error=args_error,
-                    ))
-                
+                # Same argument checks and call ids as native streaming.
+                tool_calls = [native_call(tc, tools_schema=self._tools_schema)
+                              for tc in native_tool_calls]
+
                 if tool_calls:
                     # Log before execution so we see what's being attempted
                     for tc in tool_calls:
                         logger.debug(f"🔧 {tc.name}({tc.arguments})")
-                    
+
                     # Execute tools
                     tool_messages, tool_results = self._execute_tools(tool_calls, handler)
-                    
-                    # Track tool interactions for history/context
-                    tool_summary = "\n\n".join(tool_results)
-                    self.tool_context.append({
-                        "tools_called": [tc.name for tc in tool_calls],
-                        "results": tool_summary,
-                    })
-                    # Track per-call detail for debug logging
-                    for tc_req, result_text in zip(tool_calls, tool_results):
-                        self.tool_call_details.append({
-                            "tool": tc_req.name,
-                            "parameters": tc_req.arguments,
-                            "result": result_text,
-                            "is_error": tool_result_is_error(result_text),
-                            "iteration": iteration,
-                        })
-                    
+                    self._record_round(tool_calls, tool_results, iteration)
+
                     # Build continuation messages
                     assistant_message = self._build_assistant_message(response, tool_calls)
                     current_messages.append(assistant_message)
@@ -301,23 +262,8 @@ class ToolLoop:
             tool_messages, tool_results = self._execute_tools(
                 tool_calls, effective_handler, text_call_prefix=f"react_{run_token}_{iteration}")
             has_executed_tools = True  # Mark that we've executed tools
-            
-            # Track tool interactions for history/context
-            tool_summary = "\n\n".join(tool_results)
-            self.tool_context.append({
-                "tools_called": [tc.name for tc in tool_calls],
-                "results": tool_summary,
-            })
-            # Track per-call detail for debug logging
-            for tc_req, result_text in zip(tool_calls, tool_results):
-                self.tool_call_details.append({
-                    "tool": tc_req.name,
-                    "parameters": tc_req.arguments,
-                    "result": result_text,
-                    "is_error": tool_result_is_error(result_text),
-                    "iteration": iteration,
-                })
-            
+            self._record_round(tool_calls, tool_results, iteration)
+
             # Build continuation messages
             # For ReAct format: add assistant's action, then observation as user message
             # The model should then continue with "Thought: I now have..." or "Final Answer:"
@@ -360,40 +306,30 @@ class ToolLoop:
         call gets a result; reads from one response run side by side
         (TASK-3483), anything else in the model's order.
         """
-        from .call_batch import can_run_in_parallel, run_parallel, timed_call
-
-        def refused(tc) -> str | None:
-            if getattr(tc, "args_error", None):
-                logger.warning("Tool %s not executed: %s", tc.name, tc.args_error)
-                return tc.args_error
-            return None
-
-        def runner(index, tc):
-            call_id = getattr(tc, "tool_call_id", None) or (
-                f"{text_call_prefix}_{index}" if text_call_prefix else "")
-            tool_call = ToolCall(name=tc.name, arguments=tc.arguments, raw_text=tc.raw_text or "",
-                                 tool_use_id=call_id)
-            return lambda: self.executor.execute(tool_call)
-
-        errors = [refused(tc) for tc in tool_calls]
-        if not any(errors) and can_run_in_parallel(self.executor, [tc.name for tc in tool_calls]):
-            results = run_parallel([(tc.name, runner(i, tc)) for i, tc in enumerate(tool_calls)])
-        else:
-            results = [
-                format_tool_result(tc.name, None, error=error) if error
-                else timed_call(tc.name, runner(i, tc))
-                for i, (tc, error) in enumerate(zip(tool_calls, errors))
-            ]
+        calls = [
+            tc if isinstance(tc, RoundCall) else text_call(tc, getattr(tc, "tool_call_id", None) or (
+                f"{text_call_prefix}_{i}" if text_call_prefix else ""))
+            for i, tc in enumerate(tool_calls)
+        ]
+        results = drain(run_round(self.executor, calls))
 
         tool_messages = [
             self._result_to_message(handler.format_result(
-                tc.name, None if error else result,
-                tool_call_id=getattr(tc, "tool_call_id", None),
-                **({"error": error} if error else {}),
+                rc.name, None if rc.error else result,
+                tool_call_id=rc.call_id or None,
+                **({"error": rc.error} if rc.error else {}),
             ))
-            for tc, error, result in zip(tool_calls, errors, results)
+            for rc, result in zip(calls, results)
         ]
         return tool_messages, results
+
+    def _record_round(self, calls: list, results: list[str], iteration: int) -> None:
+        """Keep a round's results for history and its per-call debug detail."""
+        self.tool_context.append({
+            "tools_called": [tc.name for tc in calls],
+            "results": "\n\n".join(results),
+        })
+        self.tool_call_details.extend(call_details(calls, results, iteration))
 
     def _result_to_message(self, formatted_result) -> "Message":
         from ..models.message import Message
@@ -410,7 +346,7 @@ class ToolLoop:
         if self._using_native_tools:
             tool_payloads = [
                 {
-                    "id": getattr(tc, "tool_call_id", None) or "",
+                    "id": getattr(tc, "call_id", None) or getattr(tc, "tool_call_id", None) or "",
                     "name": tc.name,
                     "arguments": tc.arguments,
                 }
@@ -481,6 +417,8 @@ class ToolLoop:
             # Schemas a tool_search loaded join every later round.
             tools_schema = handler.get_tools_schema(
                 list(self.tools or []) + self.executor.mcp_tool_definitions())
+            # The schema this round's calls are checked against.
+            self._tools_schema = tools_schema
             content, tool_calls = client.query_with_tools(
                 messages,
                 tools_schema=tools_schema,
