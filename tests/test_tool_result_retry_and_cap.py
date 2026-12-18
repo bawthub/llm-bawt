@@ -59,6 +59,14 @@ def test_tools_loaded_by_an_earlier_turn_stay_loaded():
     assert list(executor.mcp_loaded) == ["tasks_board"]
 
 
+def test_restores_from_recorded_results_wrapped_in_tool_result_tags():
+    executor = ToolExecutor(user_id="u", bot_id="b", bawthub_mcp=_Mcp([_tool("tasks_board")]),
+                            turn_capability="cap")
+    wrapped = ('<tool_result name="tool_search" status="success">\n'
+               '[{"type": "tool_reference", "tool_name": "tasks_board"}]\n</tool_result>')
+    assert executor.restore_loaded_tools([Message(role="tool", content=wrapped, tool_call_id="c")]) == ["tasks_board"]
+
+
 def test_no_mcp_client_restores_nothing():
     executor = ToolExecutor(user_id="u", bot_id="b")
     assert executor.restore_loaded_tools([Message(role="tool", content="[]", tool_call_id="c")]) == []

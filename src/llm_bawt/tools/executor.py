@@ -348,16 +348,21 @@ class ToolExecutor:
             content = getattr(msg, "content", None)
             if getattr(msg, "role", None) != "tool" or not isinstance(content, str):
                 continue
-            head = content.lstrip().split("\n\n", 1)[0]
-            if '"tool_reference"' not in head:
+            if '"tool_reference"' not in content:
                 continue
-            try:
-                refs = json.loads(head)
-            except ValueError:
-                continue
-            if isinstance(refs, list):
-                names += [r["tool_name"] for r in refs if isinstance(r, dict)
-                          and r.get("type") == "tool_reference" and isinstance(r.get("tool_name"), str)]
+            # Replayed results arrive bare or wrapped in <tool_result ...> tags;
+            # the reference list is the line that is a JSON array.
+            for line in content.splitlines():
+                line = line.strip()
+                if not (line.startswith("[") and '"tool_reference"' in line):
+                    continue
+                try:
+                    refs = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(refs, list):
+                    names += [r["tool_name"] for r in refs if isinstance(r, dict)
+                              and r.get("type") == "tool_reference" and isinstance(r.get("tool_name"), str)]
         if not names:
             return []
         try:
