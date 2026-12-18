@@ -177,6 +177,35 @@ def test_bounded_clients_return_text_without_tool_execution(cls):
         client.client.close()
 
 
+@pytest.mark.parametrize("vendor, expected", [
+    ("openrouter", {"effort": "none"}),
+    ("xai", None),
+])
+def test_chat_client_sends_maintenance_reasoning_effort_only_via_openrouter(vendor, expected):
+    """TASK-3470: an OpenRouter reasoning model spent a 64-token title thinking."""
+    import json
+
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "id": "fixture", "object": "chat.completion", "created": 0, "model": "fixture-model",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "A title"}}]})
+
+    client = _client(OpenAIClient, handler)
+    client.model_definition = {"access_vendor": vendor}
+    try:
+        options = client.job_request_options("title_completion", reasoning_effort="none")
+        assert client.query_bounded([Message(role="user", content="evidence")],
+                                    timeout_seconds=7.0, max_tokens=64, **options) == "A title"
+        assert seen[0].get("reasoning") == expected
+        assert client.job_request_options("title_completion", reasoning_effort=None) == {}
+    finally:
+        client.client.close()
+
+
 def test_unsupported_client_bounded_contract_fails_closed():
     with pytest.raises(NotImplementedError):
         LLMClient.query_bounded(object(), [], timeout_seconds=1, max_tokens=1)

@@ -497,16 +497,31 @@ class OpenAIClient(LLMClient):
         if self._model_supports_temperature_top_p():
             payload["temperature"] = self._as_float(kwargs.get("temperature"), self.config.TEMPERATURE)
             payload["top_p"] = self._as_float(kwargs.get("top_p"), self.config.TOP_P)
+        reasoning = kwargs.get("reasoning")
+        if isinstance(reasoning, dict) and reasoning:
+            payload["extra_body"] = {"reasoning": reasoning}
 
         return payload
+
+    def job_request_options(self, job: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
+        """OpenRouter's ``reasoning`` object for ``maintenance_reasoning_effort`` (TASK-3470).
+
+        Without it a reasoning model behind OpenRouter's chat route thinks by
+        default and can spend a small job cap (a 64-token title) before any
+        text. Other chat-completions servers have no shared knob, so they keep
+        the provider default.
+        """
+        if reasoning_effort and self.model_definition.get("access_vendor") == "openrouter":
+            return {"reasoning": {"effort": reasoning_effort}}
+        return {}
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,
         max_tokens: int, temperature: float = 0.0, **job_options: Any,
     ) -> str:
-        # job_request_options() is the base no-op here, so job_options is empty.
         payload = self._build_query_payload(
             messages, stream=False, max_tokens=max_tokens, temperature=temperature,
+            reasoning=job_options.get("reasoning"),
         )
         # Recall never retries token/temperature compatibility errors: each
         # request is one transport-bounded call, without mutating a pooled client.
