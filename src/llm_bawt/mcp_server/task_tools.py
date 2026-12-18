@@ -47,6 +47,7 @@ from .task_step_types import (
     validate_step_inputs,
 )
 from .task_assignment_warning import busy_assignment_warning
+from mcp.types import ToolAnnotations
 from .task_api import (
     API_PREFIX as _API_PREFIX,
     NotJsonResponse,
@@ -115,7 +116,7 @@ def _task_status_docs(function):
     return function
 
 
-@mcp.tool(name="tasks_list")
+@mcp.tool(name="tasks_list", annotations=ToolAnnotations(readOnlyHint=True))
 @_task_status_docs
 async def list_tasks(
     status: str | None = None,
@@ -211,7 +212,7 @@ def _board_mismatch(reply: dict, asked: dict[str, str | None]) -> str | None:
     return None
 
 
-@mcp.tool(name="tasks_board")
+@mcp.tool(name="tasks_board", annotations=ToolAnnotations(readOnlyHint=True))
 async def tasks_board(
     view: BoardView | None = None,
     updated: BoardUpdated | None = None,
@@ -319,7 +320,7 @@ def _compact_board(reply: dict) -> dict:
     return reply
 
 
-@mcp.tool(name="tasks_search_semantic")
+@mcp.tool(name="tasks_search_semantic", annotations=ToolAnnotations(readOnlyHint=True))
 async def search_tasks_semantic(
     query: str,
     limit: int = SEMANTIC_DEFAULT_LIMIT,
@@ -374,7 +375,7 @@ def _without_descriptions(payload: Any) -> Any:
     return {**payload, "results": results}
 
 
-@mcp.tool(name="tasks_get")
+@mcp.tool(name="tasks_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_task(
     task_id: str,
     path: ReadPath = None,

@@ -32,6 +32,7 @@ from ..task_turn_context import open_task_turn_context
 from .approval_interceptor import current_approved_caller_context
 from .registry import mcp
 from .task_association import current_task_turn_capability, current_task_turn_context
+from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def _get_ops_service():
 # ops_list_operations
 # ---------------------------------------------------------------------------
 
-@mcp.tool(name="ops_list_operations")
+@mcp.tool(name="ops_list_operations", annotations=ToolAnnotations(readOnlyHint=True))
 async def ops_list_operations(include_disabled: bool = False, slug: str | None = None) -> dict:
     """List ops you can invoke via ``ops_run``: compact rows (args ``*`` =
     required). slug= returns that op's full row incl. args_schema."""
@@ -217,7 +218,7 @@ def _resolve_job_id(ops, job_id: str) -> str:
     return matches[0] if matches else job_id
 
 
-@mcp.tool(name="ops_job_status")
+@mcp.tool(name="ops_job_status", annotations=ToolAnnotations(readOnlyHint=True))
 async def ops_job_status(
     job_id: str,
     output_tail_bytes: int | None = None,

@@ -28,6 +28,7 @@ from .media_generation_tools import _sniff_image_format
 from .server import mcp
 from .task_api import api_get
 from .task_images import ImageRefError, parse_image_ref
+from mcp.types import ToolAnnotations
 
 _TASK_REF = re.compile(r"TASK-\d+", re.IGNORECASE)
 #: BawtHub's internal web address; its upload serve route needs no sign-in.
@@ -92,7 +93,7 @@ async def _task_image_refs(task_ref: str) -> list[str]:
     return [url for url in urls if isinstance(url, str)]
 
 
-@mcp.tool(name="attachment_get", structured_output=False)
+@mcp.tool(name="attachment_get", structured_output=False, annotations=ToolAnnotations(readOnlyHint=True))
 async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
     """Load an uploaded image into this turn so you can see it.
 

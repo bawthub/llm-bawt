@@ -16,6 +16,7 @@ Consolidated tools (10 total):
 """
 
 import logging
+import threading
 from itertools import zip_longest
 from datetime import datetime
 from typing import Callable, TYPE_CHECKING
@@ -41,6 +42,13 @@ if TYPE_CHECKING:
     from ..utils.config import Config
 
 logger = logging.getLogger(__name__)
+
+# Local tools that only look things up (TASK-3483): calls to these may run
+# side by side with other reads from the same model response.
+READ_ONLY_LOCAL_TOOLS = frozenset({
+    "search", "web_search", "news", "news_search", "web_fetch",
+    "time", "get_current_time", "list_models", "get_current_model",
+})
 
 # Try to get service logger for verbose tool result logging
 try:
@@ -102,6 +110,7 @@ class ToolExecutor:
         self.user_id = user_id
         self.bot_id = bot_id.lower().strip()  # Normalize to match ProfileManager
         self._call_count = 0
+        self._count_lock = threading.Lock()
         # Per-turn external-content taint (see tools/taint.py).
         self.trigger_message_id = trigger_message_id
         self.turn_id = turn_id
@@ -190,6 +199,26 @@ class ToolExecutor:
             return True
         return self._call_count < self._max_tool_calls
 
+    def is_read_only(self, name: str) -> bool:
+        """Whether a call only reads, so it may run beside other reads (TASK-3483).
+
+        Local lookups are known reads; a BawtHub MCP tool is one when its
+        server marks it readOnlyHint. tool_search changes what is loaded,
+        and HA, remote MCP and unknown tools never count as reads.
+        """
+        if name in READ_ONLY_LOCAL_TOOLS:
+            return True
+        if self.bawthub_mcp is None or name in self._handlers or name == TOOL_SEARCH_NAME:
+            return False
+        if self.remote_mcp is not None and self.remote_mcp.allows(name):
+            return False
+        if self.ha_native_client and self.ha_native_client.is_ha_tool(name):
+            return False
+        cached = getattr(self.bawthub_mcp, "cached_catalog", None)
+        tool = self.mcp_loaded.get(name) or next(
+            (t for t in (cached() if cached else []) if t.name == name), None)
+        return bool(getattr(tool, "read_only", False))
+
     def execute(self, tool_call: ToolCall) -> str:
         """Execute a tool call and return formatted result.
 
@@ -199,13 +228,14 @@ class ToolExecutor:
         Returns:
             Formatted result string for injection into conversation.
         """
-        if not self.can_execute_more():
-            return format_tool_result(
-                tool_call.name,
-                None,
-                error=f"Too many tool calls this turn (max {self._max_tool_calls})"
-            )
-        self._call_count += 1
+        with self._count_lock:  # parallel reads share the count (TASK-3483)
+            if not self.can_execute_more():
+                return format_tool_result(
+                    tool_call.name,
+                    None,
+                    error=f"Too many tool calls this turn (max {self._max_tool_calls})"
+                )
+            self._call_count += 1
 
         # An exact advertised BawtHub MCP name dispatches as itself, before
         # legacy aliases (e.g. get_model -> get_current_model) can rewrite it.

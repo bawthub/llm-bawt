@@ -165,7 +165,8 @@ class NativeToolStream:
 
         def native_stream_with_tool_loop():
             """Stream with native tool support, handling tool calls inline."""
-            from ..tools.loop import tool_round_limit
+            from ..tools.call_batch import can_run_in_parallel, run_parallel, timed_call
+            from ..tools.loop import TOOL_LIMIT_REPLY, tool_round_limit
             from ..tools.parser import (
                 ToolCall, format_tool_result, missing_required_arguments,
                 parse_tool_arguments, strip_tool_result_tags, tool_result_is_error,
@@ -270,13 +271,13 @@ class NativeToolStream:
                             # Empty tool_calls list — treat as pure text response.
                             # Text was already streamed above; nothing more to flush.
                             if final_pass and not emitted_text:
-                                yield "I reached the tool limit before completing the request."
+                                yield TOOL_LIMIT_REPLY
                             return
                         if final_pass:
                             # A provider ignoring tool_choice must never run an
                             # extra tool after either limit.
                             if not emitted_text:
-                                yield "I reached the tool limit before completing the request."
+                                yield TOOL_LIMIT_REPLY
                             return
 
                         # TASK-215: trigger_animation interception removed.
@@ -290,25 +291,26 @@ class NativeToolStream:
                             trigger_message_id=trigger_message_id,
                         )
 
-                        # Emit tool calls as OpenAI delta.tool_calls, then execute
-                        tool_results = []
+                        # Every call gets one id, used for its display events,
+                        # the continuation's tool_call and its tool message
+                        # (TASK-3483). The MCP signer sees only a provider id.
+                        prepared = []
                         for tc in real_tool_calls:
-                            if cancel_event.is_set():
-                                return
                             func = tc.get("function", {})
                             name = func.get("name", "")
-                            call_id = tc.get("id", f"call_{uuid.uuid4().hex[:8]}")
+                            call_id = tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"
                             args, args_error = parse_tool_arguments(
                                 func.get("arguments", "{}"), truncated=bool(item.get("truncated")))
                             if args_error is None:
                                 args_error = missing_required_arguments(name, args, current_tools)
+                            prepared.append((tc, name, call_id, args, args_error))
 
-                            log.debug(f"🔧 {name}({args})")
+                        def call_event(name, call_id, args):
                             # Same item contract as agent bridges: the
                             # ToolEventInterceptor flushes preceding text, stamps
                             # text_offset, persists and publishes tool_start, and
                             # the SSE layer emits delta.tool_calls.
-                            yield {
+                            return {
                                 "event": "tool_call",
                                 "name": name,
                                 "arguments": args,
@@ -317,69 +319,90 @@ class NativeToolStream:
                                 "response_id": response_id,
                             }
 
-                            tool_call_obj = ToolCall(
+                        def run_call(tc, name, args, args_error):
+                            nonlocal limit_reason
+                            if args_error:
+                                log.warning("Tool %s not executed: %s", name, args_error)
+                                return format_tool_result(name, None, error=args_error)
+                            if time.monotonic() >= deadline:
+                                limit_reason = "tool time budget"
+                                return format_tool_result(name, None, error=(
+                                    "Not executed: the tool time budget expired "
+                                    "before this call could start."
+                                ))
+                            return executor.execute(ToolCall(
                                 # Only the provider's own id; the invented
                                 # display id must never sign a tool call.
                                 name=name, arguments=args, raw_text="",
-                                tool_use_id=str(tc.get("id") or ""))
-                            if args_error:
-                                log.warning("Tool %s not executed: %s", name, args_error)
-                                raw_result = format_tool_result(name, None, error=args_error)
-                            elif time.monotonic() >= deadline:
-                                limit_reason = "tool time budget"
-                                raw_result = format_tool_result(
-                                    name, None, error=(
-                                        "Not executed: the tool time budget expired "
-                                        "before this call could start."
-                                    ),
-                                )
-                            else:
-                                raw_result = executor.execute(tool_call_obj)
-                            # Read the status before stripping its wrapper tag.
-                            is_error = tool_result_is_error(raw_result)
-                            # Strip <tool_result> XML tags — native tool path
-                            # sends results as structured function_call_output
-                            # items, not inline text.
-                            result = strip_tool_result_tags(raw_result)
-                            tool_results.append({
-                                "tool_call_id": tc.get("id", ""),
-                                "content": result,
-                                "is_error": is_error,
-                            })
-                            yield {
+                                tool_use_id=str(tc.get("id") or "")))
+
+                        def result_event(name, call_id, args, raw_result):
+                            # Read the status before stripping its wrapper tag;
+                            # the native path sends results as structured
+                            # function_call_output items, not inline text.
+                            return {
                                 "event": "tool_result",
                                 "name": name,
                                 "arguments": args,
-                                "result": result or "",
-                                "is_error": is_error,
+                                "result": strip_tool_result_tags(raw_result) or "",
+                                "is_error": tool_result_is_error(raw_result),
                                 "tool_use_id": call_id,
                                 "trigger_message_id": trigger_message_id,
                                 "response_id": response_id,
                             }
 
+                        tool_results = []
+                        if not any(p[4] for p in prepared) and can_run_in_parallel(
+                                executor, [p[1] for p in prepared]):
+                            # Reads only: start them all, report in order.
+                            for _tc, name, call_id, args, _err in prepared:
+                                yield call_event(name, call_id, args)
+                            if cancel_event.is_set():
+                                return
+                            raw_results = run_parallel([
+                                (name, lambda tc=tc, name=name, args=args: run_call(tc, name, args, None))
+                                for tc, name, _cid, args, _err in prepared
+                            ])
+                            for (_tc, name, call_id, args, _err), raw in zip(prepared, raw_results):
+                                event = result_event(name, call_id, args, raw)
+                                tool_results.append({"tool_call_id": call_id, "content": event["result"],
+                                                     "is_error": event["is_error"]})
+                                yield event
+                        else:
+                            for tc, name, call_id, args, args_error in prepared:
+                                if cancel_event.is_set():
+                                    return
+                                yield call_event(name, call_id, args)
+                                event = result_event(name, call_id, args, timed_call(
+                                    name, lambda: run_call(tc, name, args, args_error)))
+                                tool_results.append({"tool_call_id": call_id, "content": event["result"],
+                                                     "is_error": event["is_error"]})
+                                yield event
+
                         # Retain every round for the persisted tool-results history.
                         round_context = "\n\n".join(
-                            f"[{tc['function']['name']}]\n{tr['content']}"
-                            for tc, tr in zip(real_tool_calls, tool_results)
+                            f"[{p[1]}]\n{tr['content']}"
+                            for p, tr in zip(prepared, tool_results)
                         )
                         tool_context_holder[0] = "\n\n".join(
                             part for part in (tool_context_holder[0], round_context) if part
                         )
 
-                        # Build continuation messages — empty content so the
-                        # follow-up pass is grounded on tool results, not the
-                        # discarded pre-tool fallback text.
+                        # The model's own words and reasoning before the calls
+                        # go back with them (TASK-3483): DeepSeek thinking mode
+                        # rejects a continuation without its reasoning.
                         assistant_msg = Msg(
                             role="assistant",
-                            content="",
+                            content=item.get("content") or "",
                             tool_calls=[
-                                {"id": tc.get("id"), "name": tc["function"]["name"], "arguments": tc["function"]["arguments"]}
-                                for tc in real_tool_calls
+                                {"id": call_id, "name": name, "arguments": tc["function"]["arguments"]}
+                                for tc, name, call_id, _args, _err in prepared
                             ],
+                            reasoning_fields=item.get("reasoning_fields") or None,
                         )
                         current_msgs.append(assistant_msg)
 
-                        for tc, tr in zip(real_tool_calls, tool_results):
+                        for tr in tool_results:
                             current_msgs.append(Msg(
                                 role="tool",
                                 content=tr["content"],
@@ -408,7 +431,7 @@ class NativeToolStream:
                     # were already yielded inline above, so
                     # nothing left to flush.
                     if final_pass and not emitted_text:
-                        yield "I reached the tool limit before completing the request."
+                        yield TOOL_LIMIT_REPLY
                     return
 
                 if final_pass:

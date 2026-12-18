@@ -28,6 +28,7 @@ from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .registry import mcp
 from .task_association import current_task_turn_context
+from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ def _run(bot_id: str, query: str, kind: str, since: date | None, limit: int) -> 
         return _dump(search(conn, bot_id, query, kind=kind, since=since, limit=limit))
 
 
-@mcp.tool(name="companion_memory_search")
+@mcp.tool(name="companion_memory_search", annotations=ToolAnnotations(readOnlyHint=True))
 async def companion_memory_search(query: str = "",
                                   kind: Literal["all", "moments", "digests"] = "all",
                                   since: str | None = None,

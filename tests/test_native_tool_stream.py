@@ -529,3 +529,59 @@ def test_each_round_stamps_its_own_response_id_and_record(rig):
     assert [(event["response_id"], event["first_seen_seq"]) for event in observed] == [
         (ids[0], 0), (ids[1], 1),
     ]
+
+
+def test_reads_in_one_response_run_together_and_reasoning_goes_back(rig):
+    """TASK-3483: read-only calls start together; results keep call order; the
+    model's words and reasoning go back on the continuation's assistant message."""
+    import threading
+    barrier = threading.Barrier(2, timeout=5)
+
+    def execute(call):
+        barrier.wait()  # deadlocks unless both run at once
+        return f"<tool_result>{call.name} done</tool_result>"
+    rig.executor.execute = Mock(side_effect=execute)
+    rig.executor.is_read_only = lambda name: True
+    calls = {"content": "Looking", "reasoning_fields": {"reasoning_content": "Need both."},
+             "tool_calls": [
+                 {"id": "call-a", "function": {"name": "web_search", "arguments": '{"query":"a"}'}},
+                 {"function": {"name": "tasks_board", "arguments": "{}"}},  # no provider id
+             ]}
+    requests = []
+    def stream(messages, **kwargs):
+        requests.append(list(messages))
+        return iter([calls] if len(requests) == 1 else ["Both done"])
+    rig.client.stream_with_tools.side_effect = stream
+    assert list(rig.stream.stream(rig.messages, {})) == ["Both done"]
+    assert [(e["event"], e["name"]) for e in rig.queued] == [
+        ("tool_call", "web_search"), ("tool_call", "tasks_board"),
+        ("tool_result", "web_search"), ("tool_result", "tasks_board")]
+    assistant, first, second = requests[1][1:4]
+    assert assistant.content == "Looking"
+    assert assistant.reasoning_fields == {"reasoning_content": "Need both."}
+    generated = assistant.tool_calls[1]["id"]
+    assert generated.startswith("call_")
+    # The generated id is the same in the display events and the tool message.
+    assert [first.tool_call_id, second.tool_call_id] == ["call-a", generated]
+    assert rig.queued[1]["tool_use_id"] == generated
+    assert [first.content, second.content] == ["web_search done", "tasks_board done"]
+    # The MCP signer only ever sees the provider's own id.
+    signed = {c.args[0].name: c.args[0].tool_use_id for c in rig.executor.execute.call_args_list}
+    assert signed == {"web_search": "call-a", "tasks_board": ""}
+
+
+def test_a_write_in_the_batch_keeps_calls_in_order(rig):
+    order = []
+    rig.executor.execute = Mock(side_effect=lambda call: order.append(call.name) or "<tool_result>ok</tool_result>")
+    rig.executor.is_read_only = lambda name: name == "web_search"
+    calls = {"tool_calls": [
+        {"id": "call-a", "function": {"name": "tasks_update", "arguments": "{}"}},
+        {"id": "call-b", "function": {"name": "web_search", "arguments": "{}"}},
+    ]}
+    replies = iter([[calls], ["Done"]])
+    rig.client.stream_with_tools.side_effect = lambda messages, **kwargs: iter(next(replies))
+    assert list(rig.stream.stream(rig.messages, {})) == ["Done"]
+    assert order == ["tasks_update", "web_search"]
+    assert [(e["event"], e["name"]) for e in rig.queued] == [
+        ("tool_call", "tasks_update"), ("tool_result", "tasks_update"),
+        ("tool_call", "web_search"), ("tool_result", "web_search")]

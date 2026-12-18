@@ -28,6 +28,7 @@ from llm_bawt.working_memory.service import WorkingMemoryService
 
 from .registry import mcp
 from .task_association import current_task_turn_context
+from mcp.types import ToolAnnotations
 
 OpenStatus = Literal["planned", "active", "blocked"]
 Status = Literal["planned", "active", "blocked", "done", "cancelled"]
@@ -89,7 +90,7 @@ def _without_empty(listing: Any) -> Any:
     return listing
 
 
-@mcp.tool(name="working_memory_list")
+@mcp.tool(name="working_memory_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def working_memory_list(include_archived: bool = False) -> str:
     """List your working-memory items for this user; open items unless include_archived. Null/empty fields are omitted."""
     return await _call(lambda service, context: _without_empty(

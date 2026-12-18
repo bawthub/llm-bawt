@@ -38,6 +38,10 @@ class Message:
         # TASK-3482: a tool message whose call failed; Anthropic sends it as
         # tool_result is_error. Internal only, not emitted by to_api_format().
         tool_error: bool = False,
+        # TASK-3483: provider reasoning on an in-turn assistant tool-call
+        # message (``reasoning_content`` / ``reasoning_details``), sent back
+        # as-is: DeepSeek thinking mode rejects a continuation without it.
+        reasoning_fields: dict[str, Any] | None = None,
     ):
         self.role = role
         self.content = content if content is not None else ""
@@ -53,6 +57,7 @@ class Message:
         self.log_as_summary = log_as_summary
         self.replay_assistant_id = replay_assistant_id
         self.tool_error = tool_error
+        self.reasoning_fields = reasoning_fields
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Message':
@@ -137,5 +142,7 @@ class Message:
         # Include tool_call_id for tool result messages
         if self.tool_call_id:
             d["tool_call_id"] = self.tool_call_id
+        if self.reasoning_fields and api_role == "assistant":
+            d.update(self.reasoning_fields)
             
         return d

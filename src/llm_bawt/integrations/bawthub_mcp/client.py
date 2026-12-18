@@ -54,6 +54,15 @@ class McpToolDefinition:
     name: str
     description: str
     input_schema: dict[str, Any] = field(default_factory=dict)
+    # The server's readOnlyHint: safe to run beside other reads (TASK-3483).
+    read_only: bool = False
+
+
+def _read_only_hint(tool: Any) -> bool:
+    annotations = getattr(tool, "annotations", None)
+    # mcp SDK 1.x names it readOnlyHint; 2.x read_only_hint.
+    return bool(getattr(annotations, "read_only_hint", None)
+                or getattr(annotations, "readOnlyHint", None))
 
 
 # Filler words in a plain-language search ("can you message the reviewer") match
@@ -306,6 +315,7 @@ class BawtHubMcpClient:
                 # mcp SDK 2.x names it input_schema; 1.x used inputSchema.
                 input_schema=(getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)
                               or {"type": "object", "properties": {}}),
+                read_only=_read_only_hint(t),
             )
             for t in raw
             if (self._allowlist is None or t.name in self._allowlist)

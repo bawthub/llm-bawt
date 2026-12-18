@@ -19,7 +19,7 @@ from typing import Any, List
 
 from anthropic import Anthropic, BadRequestError
 
-from .base import LLMClient
+from .base import PROVIDER_MAX_RETRIES, LLMClient
 from .usage_hook import report_usage
 from ..models.message import Message
 from ..utils.config import Config
@@ -61,7 +61,8 @@ class AnthropicMessagesClient(LLMClient):
         self.base_url = base_url
         self.api_model, headers = api_model_and_headers(model)
         extra = {"default_headers": headers} if headers else {}
-        self.client = Anthropic(api_key=api_key or _NO_AUTH_KEY, base_url=base_url, **extra)
+        self.client = Anthropic(api_key=api_key or _NO_AUTH_KEY, base_url=base_url,
+                                max_retries=PROVIDER_MAX_RETRIES, **extra)
         self._rejected_fields: set[str] = set()
 
     # -- message conversion ------------------------------------------------

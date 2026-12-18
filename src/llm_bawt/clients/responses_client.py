@@ -12,7 +12,7 @@ from typing import Any, Iterator, List
 
 from openai import OpenAI, OpenAIError
 
-from .base import LLMClient, api_error_text
+from .base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text
 from .usage_hook import report_usage
 from ..models.message import Message
 from ..utils.config import Config
@@ -55,10 +55,11 @@ class ResponsesClient(LLMClient):
 
         effective_key = self.api_key or "not-needed"
         if base_url:
-            self.client = OpenAI(api_key=effective_key, base_url=base_url)
+            self.client = OpenAI(api_key=effective_key, base_url=base_url,
+                                 max_retries=PROVIDER_MAX_RETRIES)
             logger.debug("Responses client using endpoint: %s", base_url)
         else:
-            self.client = OpenAI(api_key=effective_key)
+            self.client = OpenAI(api_key=effective_key, max_retries=PROVIDER_MAX_RETRIES)
 
     def supports_native_tools(self) -> bool:
         return True

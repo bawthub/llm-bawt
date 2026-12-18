@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_ITERATIONS = 20
 UNLIMITED_ITERATIONS_CAP = 100
 HA_MAX_ITERATIONS = 3
+#: The reply when a loop runs out of rounds before the model answers
+#: (TASK-3483): never an empty reply.
+TOOL_LIMIT_REPLY = "I reached the tool limit before completing the request."
 
 
 def tool_round_limit(config, ha_mode: bool = False) -> int:
@@ -84,7 +87,7 @@ class ToolLoop:
             bot_id: Current bot ID.
             max_iterations: Maximum tool call iterations per turn (None = use config default).
             adapter: Model adapter for model-specific stop sequences and output cleaning.
-            ha_mode: If True, force tool_choice="required" on first iteration.
+            ha_mode: Home Assistant voice turn: at most HA_MAX_ITERATIONS rounds.
             trigger_message_id: Service-owned persisted user message identity.
             turn_id: Service-owned turn identity for durable content provenance.
             bawthub_mcp: BawtHub MCP client; tool_search loads its tools.
@@ -322,11 +325,9 @@ class ToolLoop:
             current_messages.append(assistant_message)
             current_messages.extend(tool_messages)
         
-        # Max iterations reached
+        # Max iterations reached: say so rather than return an empty reply.
         logger.warning(f"Tool loop: max iterations ({self.max_iterations}) reached")
-        if 'response' in dir() and isinstance(response, str):
-            return handler.sanitize_response(response)
-        return ""
+        return TOOL_LIMIT_REPLY
     
     def get_tool_context_summary(self) -> str:
         """Return a summary of tool interactions for saving to history."""
@@ -355,69 +356,54 @@ class ToolLoop:
         """Execute a list of tool calls and return formatted results.
 
         Native calls keep the provider's id (none means the MCP signer refuses);
-        text-format calls without one get ``<text_call_prefix>_<n>``.
+        text-format calls without one get ``<text_call_prefix>_<n>``. Every
+        call gets a result; reads from one response run side by side
+        (TASK-3483), anything else in the model's order.
         """
-        from ..models.message import Message
-        results = []
-        tool_messages: list[Message] = []
-        first_tool = True  # Track first tool to add guidance
-        
-        for index, tc in enumerate(tool_calls):
-            if not self.executor.can_execute_more():
-                formatted = handler.format_result(
-                    tc.name, 
-                    None,
-                    tool_call_id=getattr(tc, "tool_call_id", None),
-                    error="Too many tool calls this turn",
-                )
-                results.append(format_tool_result(tc.name, None, error="Too many tool calls this turn"))
-                tool_messages.append(self._result_to_message(formatted, tc, add_guidance=False))
-                # Every requested call needs a result, so keep going without executing.
-                continue
-            
-            args_error = getattr(tc, "args_error", None)
-            if args_error:
-                formatted = handler.format_result(
-                    tc.name, None, tool_call_id=getattr(tc, "tool_call_id", None), error=args_error)
-                results.append(format_tool_result(tc.name, None, error=args_error))
-                tool_messages.append(self._result_to_message(formatted, tc, add_guidance=False))
-                logger.warning("Tool %s not executed: %s", tc.name, args_error)
-                continue
+        from .call_batch import can_run_in_parallel, run_parallel, timed_call
 
+        def refused(tc) -> str | None:
+            if getattr(tc, "args_error", None):
+                logger.warning("Tool %s not executed: %s", tc.name, tc.args_error)
+                return tc.args_error
+            return None
+
+        def runner(index, tc):
             call_id = getattr(tc, "tool_call_id", None) or (
                 f"{text_call_prefix}_{index}" if text_call_prefix else "")
             tool_call = ToolCall(name=tc.name, arguments=tc.arguments, raw_text=tc.raw_text or "",
                                  tool_use_id=call_id)
-            result = self.executor.execute(tool_call)
-            results.append(result)
-            formatted = handler.format_result(
-                tc.name,
-                result,
+            return lambda: self.executor.execute(tool_call)
+
+        errors = [refused(tc) for tc in tool_calls]
+        if not any(errors) and can_run_in_parallel(self.executor, [tc.name for tc in tool_calls]):
+            results = run_parallel([(tc.name, runner(i, tc)) for i, tc in enumerate(tool_calls)])
+        else:
+            results = [
+                format_tool_result(tc.name, None, error=error) if error
+                else timed_call(tc.name, runner(i, tc))
+                for i, (tc, error) in enumerate(zip(tool_calls, errors))
+            ]
+
+        tool_messages = [
+            self._result_to_message(handler.format_result(
+                tc.name, None if error else result,
                 tool_call_id=getattr(tc, "tool_call_id", None),
-            )
-            # Add guidance only for first tool result to avoid repetition
-            tool_messages.append(self._result_to_message(formatted, tc, add_guidance=first_tool))
-            first_tool = False
-            logger.debug(f"Tool {tc.name} executed: {str(result)[:100]}...")
-        
+                **({"error": error} if error else {}),
+            ))
+            for tc, error, result in zip(tool_calls, errors, results)
+        ]
         return tool_messages, results
 
-    def _result_to_message(self, formatted_result, tool_call, add_guidance: bool = False) -> "Message":
+    def _result_to_message(self, formatted_result) -> "Message":
         from ..models.message import Message
         if isinstance(formatted_result, dict):
-            content = formatted_result.get("content", "")
-            # Add guidance to help model provide final answer
-            if add_guidance and content:
-                content += "\n\nBased on this information, provide your answer to the user's question."
             return Message(
                 role=formatted_result.get("role", "tool"),
-                content=content,
+                content=formatted_result.get("content", ""),
                 tool_call_id=formatted_result.get("tool_call_id"),
             )
-        content = str(formatted_result)
-        if add_guidance:
-            content += "\n\nBased on this information, provide your answer to the user's question."
-        return Message(role="user", content=content)
+        return Message(role="user", content=str(formatted_result))
 
     def _build_assistant_message(self, response, tool_calls: list) -> "Message":
         from ..models.message import Message
@@ -566,7 +552,7 @@ def query_with_tools(
         tool_format: Tool format for this model.
         tools: Tool definitions to include in schema/formatting.
         adapter: Model adapter for model-specific stop sequences.
-        ha_mode: If True, force tool_choice="required" on first iteration.
+        ha_mode: Home Assistant voice turn: at most HA_MAX_ITERATIONS rounds.
         trigger_message_id: Service-owned persisted user message identity.
         turn_id: Service-owned turn identity for durable content provenance.
 

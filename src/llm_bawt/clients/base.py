@@ -17,6 +17,14 @@ from ..utils.config import Config
 from ..utils.streaming import render_streaming_response
 
 
+#: Retries for one provider request (TASK-3483). The OpenAI and Anthropic
+#: SDKs retry 408/409/429/5xx (Anthropic's 529 overloaded included) with
+#: exponential backoff that honors Retry-After; the SDK default of 2 gave up
+#: within a couple of seconds of a rate limit. A stream is retried only
+#: before its first byte. Bounded calls (maintenance jobs) keep max_retries=0.
+PROVIDER_MAX_RETRIES = 6
+
+
 def api_error_text(error: Exception) -> str:
     """SDK error text that keeps the HTTP status for ``ERROR:`` reply strings.
 

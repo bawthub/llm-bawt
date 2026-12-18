@@ -12,6 +12,7 @@ import httpx
 
 from .server import mcp
 from .task_reads import ReadBudget, ReadCursor, ReadOffset, ReadPath, ReadVersion, read_task
+from mcp.types import ToolAnnotations
 from .task_api import (
     API_PREFIX as _API_PREFIX,
     api_delete as _api_delete,
@@ -26,7 +27,7 @@ from .task_api import (
 
 logger = logging.getLogger(__name__)
 
-@mcp.tool(name="projects_list")
+@mcp.tool(name="projects_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def list_projects() -> list[dict] | dict:
     """List all agent projects with task counts.
 
@@ -44,7 +45,7 @@ async def list_projects() -> list[dict] | dict:
         return _http_error(e)
 
 
-@mcp.tool(name="projects_get")
+@mcp.tool(name="projects_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_project(
     project_id: str,
 ) -> dict:
@@ -171,7 +172,7 @@ async def update_project(
         return _http_error(e)
 
 
-@mcp.tool(name="projects_get_context")
+@mcp.tool(name="projects_get_context", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_project_context(
     project_id: str,
 ) -> str:
@@ -244,7 +245,7 @@ def _compact_activity(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-@mcp.tool(name="activity_get")
+@mcp.tool(name="activity_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_activity(
     task_id: str | None = None,
     project_id: str | None = None,
@@ -294,7 +295,7 @@ async def get_activity(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(name="tasks_get_context")
+@mcp.tool(name="tasks_get_context", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_task_context(
     task_id: str,
     path: ReadPath = None,

@@ -37,6 +37,7 @@ from .bot_access_identity import BotAccessMiddleware
 from .agent_view import for_caller
 from .history_owner import history_caller_user
 from .system_author_fence import fenced_system_author, is_system_author_request
+from mcp.types import ToolAnnotations
 
 if TYPE_CHECKING:
     pass
@@ -113,7 +114,7 @@ def _memory_caller_authority(bot_id: str, user_id: str | None = None) -> MemoryA
     return MemoryAuthority(user_id=user, operator=user is None)
 
 
-@mcp.tool(name="messages_search_all")
+@mcp.tool(name="messages_search_all", annotations=ToolAnnotations(readOnlyHint=True))
 async def search_all_messages(
     query: str,
     n_results: int = 10,
@@ -318,7 +319,7 @@ async def forget_messages(
         bot_id=bot_id, user_id=owner, session_id=session_id, count=count, minutes=minutes)
 
 
-@mcp.tool(name="messages_get_by_id")
+@mcp.tool(name="messages_get_by_id", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_message_by_id(
     bot_id: str = "default",
     message_id: str = "",
@@ -390,7 +391,7 @@ async def mark_messages_recalled(bot_id: str = "default", message_ids: list[str]
     return await storage.mark_messages_recalled(bot_id=bot_id, message_ids=message_ids)
 
 
-@mcp.tool(name="messages_get")
+@mcp.tool(name="messages_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_messages(
     bot_id: str = "default",
     since_seconds: int | None = None,

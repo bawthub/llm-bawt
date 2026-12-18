@@ -33,7 +33,7 @@ def _x_error(query: str, exc: Exception) -> dict:
             "error_code": "internal_error", "error": "X request failed unexpectedly; check service health."}
 
 
-@mcp.tool(name="x_search")
+@mcp.tool(name="x_search", annotations=ToolAnnotations(readOnlyHint=True))
 async def x_search(
     query: str,
     max_results: int = 10,
@@ -66,7 +66,7 @@ async def x_search(
         return _x_error(query, exc)
 
 
-@mcp.tool(name="x_counts")
+@mcp.tool(name="x_counts", annotations=ToolAnnotations(readOnlyHint=True))
 async def x_counts(
     query: str,
     granularity: str = "hour",

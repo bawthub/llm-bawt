@@ -25,6 +25,7 @@ from llm_bawt.bot_access import BotAccessError
 from ..bawthub_auth import service_auth
 from .review_provenance import SIGNED_TURN, resolve_review_provenance, signed_review_turn
 from .server import mcp
+from mcp.types import ToolAnnotations
 from .task_api import (
     TIMEOUT,
     api_get as _api_get,
@@ -91,7 +92,7 @@ def _internal_path(task_id: str, *parts: str) -> str:
     return "/internal/tasks/" + "/".join(segments)
 
 
-@mcp.tool(name="tasks_reviews_list")
+@mcp.tool(name="tasks_reviews_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def list_task_reviews(
     task_id: str,
     limit: int = 20,

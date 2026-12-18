@@ -17,6 +17,7 @@ from ..bot_tags import BotTags, TagSnapshot
 from .registry import mcp
 from ..task_turn_context import require_conversation_authority
 from .task_association import current_task_turn_context
+from mcp.types import ToolAnnotations
 
 _INTERNAL_URL = os.getenv(
     "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL", "http://frontend-prod:3002"
@@ -51,7 +52,7 @@ def _error(error: httpx.HTTPStatusError) -> dict[str, Any]:
     return result
 
 
-@mcp.tool(name="initiative_state")
+@mcp.tool(name="initiative_state", annotations=ToolAnnotations(readOnlyHint=True))
 async def initiative_state(
     task_id: str,
     action: Literal["get", "acquire", "checkpoint", "hold", "resume"],

@@ -31,6 +31,7 @@ from llm_bawt.media.arr import (
 )
 
 from .server import mcp
+from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ async def _pick_root_folder(list_fn) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(name="media_lookup")
+@mcp.tool(name="media_lookup", annotations=ToolAnnotations(readOnlyHint=True))
 async def media_lookup(query: str, kind: str = "auto", limit: int = 5) -> dict:
     """Search Sonarr (TV) and/or Radarr (movies) for content to download.
 
@@ -439,7 +440,7 @@ async def media_queue(limit_per_service: int = 25) -> dict:
     return out
 
 
-@mcp.tool(name="media_history")
+@mcp.tool(name="media_history", annotations=ToolAnnotations(readOnlyHint=True))
 async def media_history(
     kind: str = "all", limit: int = 20, event: str | None = None
 ) -> dict:
@@ -502,7 +503,7 @@ async def media_history(
     return out
 
 
-@mcp.tool(name="media_pipeline_status")
+@mcp.tool(name="media_pipeline_status", annotations=ToolAnnotations(readOnlyHint=True))
 async def media_pipeline_status(query: str, kind: str = "auto") -> dict:
     """Trace one title end-to-end across Sonarr/Radarr → SAB → library.
 
@@ -599,7 +600,7 @@ async def media_pipeline_status(query: str, kind: str = "auto") -> dict:
     return out
 
 
-@mcp.tool(name="media_library_stats")
+@mcp.tool(name="media_library_stats", annotations=ToolAnnotations(readOnlyHint=True))
 async def media_library_stats() -> dict:
     """Quick snapshot of library + downloader state.
 

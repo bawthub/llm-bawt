@@ -10,9 +10,10 @@ from typing import Literal
 
 from .bot_grant_tools import _error, _forward
 from .registry import mcp
+from mcp.types import ToolAnnotations
 
 
-@mcp.tool(name="self_house")
+@mcp.tool(name="self_house", annotations=ToolAnnotations(readOnlyHint=True))
 async def self_house(action: Literal["list", "move_in", "move_out"] = "list",
                      house: str | None = None) -> str:
     """List houses, move yourself into a free one, or move out of your own.

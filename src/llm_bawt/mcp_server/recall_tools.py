@@ -20,6 +20,7 @@ from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .registry import mcp
 from .task_association import current_task_turn_context
+from mcp.types import ToolAnnotations
 
 
 @lru_cache(maxsize=1)
@@ -43,7 +44,7 @@ def _runtime() -> tuple[RecallDatabase, RecallService]:
     return database, service
 
 
-@mcp.tool(name="context_recall")
+@mcp.tool(name="context_recall", annotations=ToolAnnotations(readOnlyHint=True))
 async def context_recall(
     request: RecallRequest,
 ) -> str:

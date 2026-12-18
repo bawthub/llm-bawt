@@ -31,6 +31,7 @@ from .inter_bot_sender import SenderIdentityError, resolve_message_sender, resol
 from .server import _get_storage, mcp
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
+from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 _APP_BASE_URL = "http://localhost:8642"
@@ -682,7 +683,7 @@ async def send_message_to_bot(
     })
 
 
-@mcp.tool(name="bots_delivery_get")
+@mcp.tool(name="bots_delivery_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_delivery(delivery_id: str) -> dict:
     """Inspect one durable inter-bot delivery by stable delivery ID."""
     if access := current_bot_access():
@@ -697,7 +698,7 @@ async def get_delivery(delivery_id: str) -> dict:
         return response.json()
 
 
-@mcp.tool(name="bots_deliveries_list")
+@mcp.tool(name="bots_deliveries_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def list_deliveries(
     bot_id: str | None = None,
     sender_bot_id: str | None = None,
@@ -766,7 +767,7 @@ async def cancel_delivery(delivery_id: str) -> dict:
         return response.json()
 
 
-@mcp.tool(name="agent_context_health")
+@mcp.tool(name="agent_context_health", annotations=ToolAnnotations(readOnlyHint=True))
 async def agent_context_health(
     bot_id: str,
     user_id: str | None = None,
@@ -1157,7 +1158,7 @@ def _compact_bot(entry: dict) -> dict:
     return row
 
 
-@mcp.tool(name="bots_list_available")
+@mcp.tool(name="bots_list_available", annotations=ToolAnnotations(readOnlyHint=True))
 async def list_available_bots(
     tag: Annotated[str | None, Field(description="Only bots with this tag.")] = None,
     capability: Annotated[str | None, Field(

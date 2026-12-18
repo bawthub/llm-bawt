@@ -24,6 +24,7 @@ from llm_bawt.retrieval.find import FindRequest, MessageFinder, failure, seriali
 from .bot_access_identity import trusted_caller
 from .registry import mcp
 from .task_association import current_task_turn_context
+from mcp.types import ToolAnnotations
 
 TOOL_SECONDS = 8
 
@@ -88,7 +89,7 @@ def invalid_time(field: str) -> str:
                       "accepted": list(ACCEPTED_TIME_FORMATS)})
 
 
-@mcp.tool(name="messages_find")
+@mcp.tool(name="messages_find", annotations=ToolAnnotations(readOnlyHint=True))
 async def messages_find(
     query: str | None = None,
     bot: str | None = None,
@@ -151,7 +152,7 @@ def _context_runtime() -> MessageContext:
     return MessageContext(get_shared_engine(Config()))
 
 
-@mcp.tool(name="messages_context")
+@mcp.tool(name="messages_context", annotations=ToolAnnotations(readOnlyHint=True))
 async def messages_context(
     bot: str | None = None,
     id: str | None = None,

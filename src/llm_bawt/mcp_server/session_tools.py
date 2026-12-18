@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from .server import _get_storage, mcp
+from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -15,13 +16,13 @@ async def close_session(session_id: str, bot_id: str) -> bool:
     return await _get_storage().close_session(session_id=session_id, bot_id=bot_id)
 
 
-@mcp.tool(name="sessions_get")
+@mcp.tool(name="sessions_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_session(session_id: str, bot_id: str) -> dict | None:
     """Get one durable session record by id."""
     return await _get_storage().get_session(session_id=session_id, bot_id=bot_id)
 
 
-@mcp.tool(name="sessions_list")
+@mcp.tool(name="sessions_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def list_sessions(
     bot_id: str,
     since: float | str | None = None,
@@ -34,7 +35,7 @@ async def list_sessions(
     )
 
 
-@mcp.tool(name="sessions_get_active")
+@mcp.tool(name="sessions_get_active", annotations=ToolAnnotations(readOnlyHint=True))
 async def get_active_session(
     bot_id: str, user_id: str | None = None,
 ) -> dict | None:

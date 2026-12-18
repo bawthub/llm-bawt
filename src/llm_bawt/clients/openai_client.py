@@ -11,8 +11,9 @@ from openai import OpenAI, OpenAIError
 from typing import List, Iterator, Any
 from rich.json import JSON
 from rich.rule import Rule
-from ..clients.base import LLMClient, api_error_text as _api_error_text
+from ..clients.base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text as _api_error_text
 from .usage_hook import report_usage
+from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..models.message import Message
 from ..tools.formats.dsml import (
@@ -96,10 +97,11 @@ class OpenAIClient(LLMClient):
         
         if base_url:
             self.client = OpenAI(api_key=effective_key, base_url=base_url,
-                                 http_client=_reporting_http_client(base_url))
+                                 http_client=_reporting_http_client(base_url),
+                                 max_retries=PROVIDER_MAX_RETRIES)
             logger.debug(f"OpenAI client using custom endpoint: {base_url}")
         else:
-            self.client = OpenAI(api_key=effective_key)
+            self.client = OpenAI(api_key=effective_key, max_retries=PROVIDER_MAX_RETRIES)
 
     def _get_api_key(self) -> str | None:
         """The encrypted OpenAI connection, without deployment env fallback."""
@@ -421,6 +423,7 @@ class OpenAIClient(LLMClient):
             # opens stop streaming and parse the rest at the end.
             pending = ""
             dsml_text: str | None = None
+            reasoning = StreamedReasoning()
 
             finish_reason = None
             for chunk in self._usage_chunks(stream):
@@ -429,6 +432,11 @@ class OpenAIClient(LLMClient):
                 delta = chunk.choices[0].delta if chunk.choices else None
                 if not delta:
                     continue
+
+                # TASK-3483: show reasoning and keep it for the continuation.
+                thought = reasoning.add(delta)
+                if thought:
+                    yield {"event": "reasoning", "text": thought}
 
                 # Handle content
                 if delta.content:
@@ -488,6 +496,8 @@ class OpenAIClient(LLMClient):
             if tool_calls_acc:
                 sorted_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc.keys())]
                 calls_item = {"tool_calls": sorted_calls, "content": content_buffer}
+                if reasoning.fields():
+                    calls_item["reasoning_fields"] = reasoning.fields()
                 if finish_reason == "length":
                     # Cut off at the output limit: the last call's arguments
                     # are incomplete, so none of them may run.

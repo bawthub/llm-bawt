@@ -21,6 +21,7 @@ from urllib.parse import quote
 from ..task_turn_context import TASK_TURN_CONTEXT_HEADER
 from .registry import mcp
 from .task_association import current_task_turn_capability
+from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ async def bots_grant_set(bot_id: str, tag: str, granted: bool, reason: str) -> s
                           unknown="the write's outcome is unknown; check GET /v1/bot-grants")
 
 
-@mcp.tool(name="ops_approvals_list")
+@mcp.tool(name="ops_approvals_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def ops_approvals_list() -> str:
     """List other bots' pending ops approvals you may decide (approve_ops holders).
 
@@ -105,7 +106,7 @@ async def ops_approvals_list() -> str:
                           unknown="the approvals list is unavailable; try again")
 
 
-@mcp.tool(name="ops_approvals_get")
+@mcp.tool(name="ops_approvals_get", annotations=ToolAnnotations(readOnlyHint=True))
 async def ops_approvals_get(request_id: str) -> str:
     """Read one ops approval you may decide by ID, pending or resolved (approve_ops holders).
 

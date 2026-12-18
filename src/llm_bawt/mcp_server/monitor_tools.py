@@ -14,6 +14,7 @@ import httpx
 
 from .registry import mcp
 from .task_api import get_client, http_error, json_body
+from mcp.types import ToolAnnotations
 
 _CHECKS = "/api/system/health/checks"
 
@@ -26,7 +27,7 @@ async def _find(monitor: str) -> dict | None:
     return next((c for c in await _checks() if monitor in (c.get("id"), c.get("slug"))), None)
 
 
-@mcp.tool(name="monitors_list")
+@mcp.tool(name="monitors_list", annotations=ToolAnnotations(readOnlyHint=True))
 async def monitors_list() -> dict:
     """List monitor definitions (slug, kind, enabled, config) with their current verdicts."""
     try:
