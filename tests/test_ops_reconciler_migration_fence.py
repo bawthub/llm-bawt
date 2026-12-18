@@ -101,7 +101,7 @@ def test_break_glass_dirty_migration_refused_even_when_committed_trees_match(rep
     monkeypatch.setattr(executor, "_check_spec_capabilities", lambda *a: None, raising=False)
     monkeypatch.setattr(executor, "execution_settings", lambda s: {}, raising=False)
     monkeypatch.setattr(executor, "_render_api_factory", lambda: None, raising=False)
-    executor.client = Client()
+    executor._client = Client()
     full = {"action": "restart", "container_name": "app", "runtime_source": {
         "project_dir": str(repo), "checker_image": "x", "paths": ["src", "migrations"],
         "mounts": {}, "data_mounts": []}}
