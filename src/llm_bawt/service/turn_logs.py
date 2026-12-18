@@ -597,7 +597,17 @@ class TurnLogStore:
             if finished:
                 from .turn_terminal_effects import record_terminal_effects
                 record_terminal_effects(session, row)
+            failed = (prior_status not in ("error", "timeout")
+                      and row.status in ("error", "timeout"))
+            failure = (row.bot_id, row.model, row.status, row.end_reason, row.error_text)
             session.commit()
+        if failed:
+            # Every failed turn names its reason in the service log (TASK-3471).
+            bot, model, status, reason, text = failure
+            logger.warning(
+                "Turn %s (bot=%s model=%s) ended %s/%s: %s", turn_id, bot, model,
+                status, reason or "-", (text or "no output and no upstream error")[:500],
+            )
         if finished:
             reconcile_finished_tool_safely(self.engine, turn_id=turn_id)
 
