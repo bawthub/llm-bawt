@@ -117,6 +117,21 @@ def test_0007_adds_revision_columns_to_a_0006_table(make_db):
     assert inspect(engine).has_table(store.RETIRED_TABLE)
 
 
+def test_0013_adds_version_history_to_a_0012_table(make_db):
+    engine = make_db()
+    store.PlaygroundStore(engine)
+    seed(engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE playground_artifacts DROP COLUMN revised_by_bot_id"))
+        conn.execute(text("DROP TABLE playground_versions"))
+    stamp(engine, "0012_ops_job_progress")
+    assert alembic_state.upgrade_on_startup(engine) == HEAD
+    names = {c["name"] for c in inspect(engine).get_columns(store.TABLE_NAME)}
+    assert "revised_by_bot_id" in names
+    assert inspect(engine).has_table(store.VERSIONS_TABLE)
+    assert len(rows(engine)) == 2
+
+
 def test_runtime_bootstrap_only_runs_before_ownership(make_db, monkeypatch):
     calls = []
     real = store.bootstrap_playground_schema

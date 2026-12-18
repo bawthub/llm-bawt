@@ -385,8 +385,9 @@ def test_tool_sends_inline_for_the_signed_caller(tool, pg, monkeypatch):
     result = _run(bot_id="Vex", title="Notes", content="# Hi", format="markdown")
     assert result["status"] == "unopened" and result["kind"] == "markdown"
     assert result["title"] == "Notes" and result["sender_bot_id"] == "vex"
-    assert "Don't open, fetch or screenshot" in result["notice"]
-    assert "Don't open, fetch or screenshot" in playground_tools.playground_send.__doc__
+    assert "Don't open or screenshot" in result["notice"] and "bh-playground pull" in result["notice"]
+    assert "Don't open or screenshot" in playground_tools.playground_send.__doc__
+    assert "bh-playground pull" in playground_tools.playground_send.__doc__
     # TASK-3034: the receipt links this artifact, for reuse in a later reply.
     assert result["link"] == f"/bots/playground?open={result['id']}"
     assert "[Title](link)" in playground_tools.playground_send.__doc__
@@ -495,32 +496,42 @@ def _age_retired(pg, minutes=11):
             retired_at=datetime.now(timezone.utc) - timedelta(minutes=minutes)))
 
 
-def test_revise_retires_replaced_blobs_and_the_sweep_deletes_them_after_grace(pg):
+def test_revise_keeps_every_earlier_version_readable(pg):
+    """TASK-3487: replaced content stays recoverable, with who made each version."""
     row = _send_png(pg)
     first_blob = _blob_path(pg, row)
-    revised = pg.revise(row["id"], user_id=USER, bot_id="vex", title="t", note=None,
+    revised = pg.revise(row["id"], user_id=USER, bot_id="nyx", title="t2", note=None,
                         source=Source(kind="image", mime="image/png", filename="b.png",
                                       data=PNG + b"2"))
     assert revised["blob_key"] != row["blob_key"]
-    assert _blob_path(pg, revised).read_bytes() == PNG + b"2"
-    # A read that selected v1 just before the swap still completes.
-    assert pg.read(row, None).data == PNG
-    inline = pg.revise(row["id"], user_id=USER, bot_id="vex", title="t", note=None,
+    assert revised["sender_bot_id"] == "vex" and revised["revised_by_bot_id"] == "nyx"
+    assert public_view(revised)["revised_by_bot_id"] == "nyx"
+    inline = pg.revise(row["id"], user_id=USER, bot_id="byte", title="t3", note=None,
                        source=_inline("text", "text"))
     assert inline["blob_key"] is None and pg.read(inline, None) == "text"
-    assert pg.sweep(30)["retired_blobs_deleted"] == 0  # still in grace
-    assert first_blob.exists() and _blob_path(pg, revised).exists()
+    history = pg.store.versions(row["id"], USER)
+    assert [(v["revision"], v["author_bot_id"], v["title"]) for v in history] == [
+        (1, "vex", "A picture"), (2, "nyx", "t2")]
+    assert pg.read(pg.store.version(row["id"], USER, 1), None).data == PNG
+    assert pg.read(pg.store.version(row["id"], USER, 2), None).data == PNG + b"2"
+    assert pg.store.version(row["id"], USER, 3) is None  # current lives on the row
+    assert pg.store.versions(row["id"], "someone-else") is None
+    assert pg.store.version(row["id"], "someone-else", 1) is None
     _age_retired(pg)
-    assert pg.sweep(30)["retired_blobs_deleted"] == 2
-    assert not first_blob.exists() and not _blob_path(pg, revised).exists()
-    assert pg.store.retired_before(datetime.now(timezone.utc)) == []
+    assert pg.sweep(30)["retired_blobs_deleted"] == 0  # versions own their blobs
+    assert first_blob.exists()
 
 
-def test_failed_retired_delete_is_retried_and_delete_forever_leaves_nothing(pg, monkeypatch):
+def test_delete_forever_retires_version_blobs_and_retries_failures(pg, monkeypatch):
     row = _send_png(pg)
     revised = pg.revise(row["id"], user_id=USER, bot_id="vex", title="t", note=None,
                         source=Source(kind="image", mime="image/png", filename="b.png",
                                       data=PNG + b"2"))
+    pg.store.set_state(row["id"], USER, "trash")
+    pg.expire(row["id"], USER, in_trash=True)
+    assert pg.store.versions(row["id"], USER) == []
+    assert not _blob_path(pg, revised).exists()
+    assert _blob_path(pg, row).exists()  # retired, still in grace
     _age_retired(pg)
     real_delete = pg.backend.delete
 
@@ -531,26 +542,62 @@ def test_failed_retired_delete_is_retried_and_delete_forever_leaves_nothing(pg, 
     assert pg.sweep(30)["blob_delete_failures"] == 1
     assert _blob_path(pg, row).exists()
     monkeypatch.setattr(pg.backend, "delete", real_delete)
-    pg.store.set_state(row["id"], USER, "trash")
-    pg.expire(row["id"], USER, in_trash=True)
-    pg.sweep(30)
-    assert not _blob_path(pg, row).exists() and not _blob_path(pg, revised).exists()
+    assert pg.sweep(30)["retired_blobs_deleted"] == 1
     assert not list((pg.backend.root / "playground").glob("*"))
 
 
-@pytest.mark.parametrize("user,bot,code", [
-    ("someone-else", "vex", "not_found"),
-    (USER, "byte", "not_found"),
-])
-def test_revise_is_scoped_to_the_sender_and_user(pg, user, bot, code):
+def test_batch_delete_retires_version_blobs(client, pg):
+    row = _send_png(pg)
+    pg.revise(row["id"], user_id=USER, bot_id="vex", title="t", note=None,
+              source=_inline("v2", "text"))
+    pg.store.set_state(row["id"], USER, "trash")
+    assert client.post("/v1/playground/batch", json={
+        "view": "trash", "action": "delete", "ids": [row["id"]]}).status_code == 200
+    assert pg.store.versions(row["id"], USER) == []
+    _age_retired(pg)
+    pg.sweep(30)
+    assert not list((pg.backend.root / "playground").glob("*"))
+
+
+def test_another_bot_can_revise_but_another_user_cannot(pg):
     from llm_bawt.playground.store import ReviseRefused
 
     row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>1</p>"))
     with pytest.raises(ReviseRefused) as refused:
-        pg.revise(row["id"], user_id=user, bot_id=bot, title="x", note=None,
+        pg.revise(row["id"], user_id="someone-else", bot_id="vex", title="x", note=None,
                   source=_inline("<p>x</p>"))
-    assert refused.value.code == code
+    assert refused.value.code == "not_found"
     assert pg.read(pg.store.get(row["id"], USER), None) == "<p>1</p>"
+    revised = pg.revise(row["id"], user_id=USER, bot_id="byte", title="Mock", note=None,
+                        source=_inline("<p>2</p>"))
+    assert revised["sender_bot_id"] == "vex" and revised["revised_by_bot_id"] == "byte"
+
+
+def test_source_route_serves_any_revision_without_marking_read(client, pg):
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>1</p>"))
+    pg.revise(row["id"], user_id=USER, bot_id="nyx", title="Mock", note=None,
+              source=_inline("<p>2</p>"))
+    current = client.get(f"/v1/playground/{row['id']}/source")
+    assert current.status_code == 200 and current.text == "<p>2</p>"
+    assert current.headers["x-playground-revision"] == "2"
+    assert current.headers["x-playground-kind"] == "html"
+    assert current.headers["content-security-policy"] == "sandbox"
+    old = client.get(f"/v1/playground/{row['id']}/source?revision=1")
+    assert old.text == "<p>1</p>" and old.headers["x-playground-revision"] == "1"
+    assert client.get(f"/v1/playground/{row['id']}/source?revision=2").text == "<p>2</p>"
+    assert client.get(f"/v1/playground/{row['id']}/source?revision=9").status_code == 404
+    assert client.get("/v1/playground/pg_missing/source").status_code == 404
+    assert pg.store.get(row["id"], USER)["opened_at"] is None
+    listed = client.get(f"/v1/playground/{row['id']}/versions").json()["items"]
+    assert [(v["revision"], v["author_bot_id"]) for v in listed] == [(1, "vex")]
+    assert "inline_content" not in listed[0] and "blob_key" not in listed[0]
+    assert client.get("/v1/playground/pg_missing/versions").status_code == 404
+    image = _send_png(pg)
+    raw = client.get(f"/v1/playground/{image['id']}/source")
+    assert raw.content == PNG and raw.headers["content-type"] == "image/png"
+    pg.store.set_state(image["id"], USER, "trash")
+    pg.expire(image["id"], USER, in_trash=True)
+    assert client.get(f"/v1/playground/{image['id']}/source").status_code == 410
 
 
 def test_revise_refuses_trash_and_deleted_and_removes_the_new_blob(pg):

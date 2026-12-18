@@ -16,8 +16,14 @@ stays set until the blob is really gone, so a failed delete is retried.
 Revisions (TASK-2625). The sender can replace a live artifact's content in
 place. ``revision`` counts versions (NULL on older rows means 1) and
 ``updated_at`` is when the last revision landed. Read and folder state are
-kept, so a revision never re-notifies. A replaced blob goes to
-``playground_retired_blobs`` and the sweep deletes it after a grace period.
+kept, so a revision never re-notifies.
+
+History (TASK-3487). Any bot may revise the user's artifact; the original
+sender stays and ``revised_by_bot_id`` names the last reviser. Each revision
+first copies the replaced content into ``playground_versions``, so earlier
+versions stay readable until the artifact is deleted forever. Then their
+blobs go to ``playground_retired_blobs`` and the sweep deletes them after a
+grace period.
 """
 
 from __future__ import annotations
@@ -84,6 +90,7 @@ artifacts = Table(
     Column("trashed_at", DateTime(timezone=True)),
     Column("revision", Integer),
     Column("updated_at", DateTime(timezone=True)),
+    Column("revised_by_bot_id", String(64)),
     Index(f"idx_{TABLE_NAME}_user_created", "user_id", "created_at"),
     Index(f"idx_{TABLE_NAME}_opened_live", "opened_at"),
 )
@@ -102,12 +109,34 @@ retired_blobs = Table(
     Index(f"idx_{RETIRED_TABLE}_retired", "retired_at"),
 )
 
+VERSIONS_TABLE = "playground_versions"
+#: Content a revision replaced (TASK-3487), one row per earlier revision. The
+#: version owns its blob until the artifact is deleted forever.
+versions = Table(
+    VERSIONS_TABLE,
+    metadata,
+    Column("artifact_id", String(40), primary_key=True),
+    Column("revision", Integer, primary_key=True),
+    Column("author_bot_id", String(64), nullable=False),
+    Column("title", String(200), nullable=False),
+    Column("note", String(300)),
+    Column("kind", String(16), nullable=False),
+    Column("mime", String(200), nullable=False),
+    Column("filename", String(255)),
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("blob_key", String(80)),
+    Column("inline_content", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
 #: Columns safe to return to any reader: never content or the token hash.
 PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
     "size_bytes", "created_at", "opened_at", "expired_at", "archived_at", "trashed_at",
-    "revision", "updated_at",
+    "revision", "updated_at", "revised_by_bot_id",
 )
+VERSION_COLUMNS = ("revision", "author_bot_id", "title", "note", "kind", "mime", "filename",
+                   "size_bytes", "created_at")
 
 #: Inbox views. ``None`` (the default list) is the Inbox, so unread counts
 #: built from the default list follow the Inbox.
@@ -119,6 +148,7 @@ _ADDED_COLUMNS = {
     "trashed_at": "timestamp",
     "revision": "INTEGER",
     "updated_at": "timestamp",
+    "revised_by_bot_id": "VARCHAR(64)",
 }
 
 
@@ -180,7 +210,7 @@ def _add_columns(conn) -> None:
 
 #: The newest revision whose DDL this bootstrap covers; older states keep the
 #: runtime bootstrap so the added columns exist before any query uses them.
-PLAYGROUND_SCHEMA_REVISION = "0007_playground_revisions"
+PLAYGROUND_SCHEMA_REVISION = "0013_playground_versions"
 
 
 def bootstrap_playground_schema(conn) -> None:
@@ -228,44 +258,77 @@ class PlaygroundStore:
             conn.execute(insert(artifacts).values(**values))
         return values
 
-    def revise(self, artifact_id: str, *, user_id: str, sender_bot_id: str,
+    def revise(self, artifact_id: str, *, user_id: str, bot_id: str,
                values: dict[str, Any]) -> dict[str, Any]:
         """Replace a live artifact's content and bump its revision (TASK-2625).
 
-        Only the sender of that user's artifact may revise it. Read and folder
-        state are kept. A replaced blob is recorded as retired in the same
-        transaction; the sweep deletes it after a grace period. Raises
-        ``ReviseRefused`` with ``not_found`` (also for another sender's
-        artifact), ``trashed`` or ``expired``.
+        Any bot may revise the user's artifact (TASK-3487); ``bot_id`` is
+        recorded as ``revised_by_bot_id`` and the original sender stays. The
+        replaced content is kept as a version row in the same transaction.
+        Read and folder state are kept. Raises ``ReviseRefused`` with
+        ``not_found`` (also another user's artifact), ``trashed`` or ``expired``.
         """
-        mine = [artifacts.c.id == artifact_id, artifacts.c.user_id == user_id,
-                artifacts.c.sender_bot_id == sender_bot_id]
+        c = artifacts.c
+        mine = [c.id == artifact_id, c.user_id == user_id]
         with self.engine.begin() as conn:
-            current = conn.execute(
-                select(artifacts.c.blob_key, artifacts.c.expired_at, artifacts.c.trashed_at)
-                .where(*mine).with_for_update()
-            ).mappings().first()
+            current = conn.execute(select(*c).where(*mine).with_for_update()).mappings().first()
             if current is None:
                 raise ReviseRefused("not_found")
             if current["expired_at"] is not None:
                 raise ReviseRefused("expired")
             if current["trashed_at"] is not None:
                 raise ReviseRefused("trashed")
+            conn.execute(insert(versions).values(
+                artifact_id=artifact_id, revision=current["revision"] or 1,
+                author_bot_id=current["revised_by_bot_id"] or current["sender_bot_id"],
+                created_at=current["updated_at"] or current["created_at"],
+                **{name: current[name] for name in (
+                    "title", "note", "kind", "mime", "filename", "size_bytes", "blob_key",
+                    "inline_content")}))
             notify_in_transaction(conn)  # open viewers and mailboxes refresh (topic ``playground``)
             row = conn.execute(
                 update(artifacts)
-                .where(*mine, artifacts.c.expired_at.is_(None), artifacts.c.trashed_at.is_(None))
-                .values(**values, revision=func.coalesce(artifacts.c.revision, 1) + 1,
-                        updated_at=_now())
-                .returning(*artifacts.c)
+                .where(*mine, c.expired_at.is_(None), c.trashed_at.is_(None))
+                .values(**values, revision=func.coalesce(c.revision, 1) + 1,
+                        updated_at=_now(), revised_by_bot_id=bot_id)
+                .returning(*c)
             ).mappings().first()
             if row is None:  # unreachable while the row lock is held
                 raise ReviseRefused("not_found")
-            previous = current["blob_key"]
-            if previous and previous != row["blob_key"]:
-                conn.execute(insert(retired_blobs).values(
-                    blob_key=previous, artifact_id=artifact_id, retired_at=_now()))
         return dict(row)
+
+    def versions(self, artifact_id: str, user_id: str) -> list[dict[str, Any]] | None:
+        """Earlier versions' metadata, oldest first; None when not this user's artifact."""
+        if self.get(artifact_id, user_id) is None:
+            return None
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(*[versions.c[name] for name in VERSION_COLUMNS])
+                .where(versions.c.artifact_id == artifact_id)
+                .order_by(versions.c.revision)
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def version(self, artifact_id: str, user_id: str, revision: int) -> dict[str, Any] | None:
+        """One earlier version, readable like a row (``id``, ``blob_key``, ``inline_content``)."""
+        if self.get(artifact_id, user_id) is None:
+            return None
+        with self.engine.connect() as conn:
+            row = conn.execute(select(*versions.c).where(
+                versions.c.artifact_id == artifact_id, versions.c.revision == revision)
+            ).mappings().first()
+        return {**dict(row), "id": artifact_id} if row is not None else None
+
+    @staticmethod
+    def _retire_versions(conn, ids: list[str]) -> None:
+        """Content deleted forever: version blobs go to the sweep, rows go now."""
+        now = _now()
+        rows = conn.execute(select(versions.c.artifact_id, versions.c.blob_key).where(
+            versions.c.artifact_id.in_(ids), versions.c.blob_key.is_not(None))).all()
+        for artifact_id, blob_key in rows:
+            conn.execute(insert(retired_blobs).values(
+                blob_key=blob_key, artifact_id=artifact_id, retired_at=now))
+        conn.execute(versions.delete().where(versions.c.artifact_id.in_(ids)))
 
     def retired_before(self, cutoff: datetime, limit: int = 500) -> list[str]:
         """Retired blob keys past their grace period (the sweep's work list)."""
@@ -330,6 +393,8 @@ class PlaygroundStore:
                 .where(*cond, *guard)
                 .values(expired_at=_now(), inline_content=None, view_token_hash=None)
             ).rowcount > 0
+            if changed:
+                self._retire_versions(conn, [artifact_id])
             row = conn.execute(select(*artifacts.c).where(*cond)).mappings().first()
         return (dict(row) if row is not None else None), changed
 
@@ -386,6 +451,7 @@ class PlaygroundStore:
                     return None
                 if action == "delete":
                     blobs.update((key, blob) for key, blob in rows if blob)
+                    self._retire_versions(conn, chunk)
             notify_in_transaction(conn)
         return blobs
 

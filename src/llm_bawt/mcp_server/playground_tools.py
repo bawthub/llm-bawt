@@ -6,9 +6,9 @@ caller's user. Exactly one source: an existing media ``asset_id`` (its bytes
 are copied, so the source stays untouched) or inline ``content`` with a
 ``format``.
 
-``replaces`` revises an artifact this bot already sent to the same user
-(TASK-2625): its content is swapped in place, an open viewer reloads it live,
-and no new bell entry is made. An artifact in the user's Trash or deleted
+``replaces`` revises any of the same user's artifacts, whichever bot sent it
+(TASK-2625, TASK-3487): its content is swapped in place, the replaced version
+is kept, an open viewer reloads it live, and no new bell entry is made. An artifact in the user's Trash or deleted
 forever is refused with an error; the bot sends a new one instead.
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ MAX_NOTE = 300
 MAX_ID = 64
 
 _REVISE_REFUSALS = {
-    "not_found": "replaces: no artifact with that id was sent by you to this user",
+    "not_found": "replaces: no artifact with that id for this user",
     "trashed": "replaces: the user moved that artifact to Trash; send a new artifact without replaces",
     "expired": "replaces: the user deleted that artifact; send a new artifact without replaces",
 }
@@ -98,15 +98,18 @@ async def playground_send(
 ) -> dict:
     """Send the user an artifact; it shows as a card in this chat and in their Playground.
 
-    To revise an artifact you sent, pass its id as ``replaces`` with the full new
-    content: it updates in place, live if the user has it open, with no new
-    notification. Iterate on one artifact this way instead of sending copies.
+    To revise any artifact, yours or another bot's, don't rewrite it here:
+    ``bh-playground pull <id>`` saves it to a file, Edit the file, then
+    ``bh-playground push <file>`` prints an ``asset_id`` to send with
+    ``replaces=<id>``. It updates in place, live if the user has it open, with
+    no new notification, and earlier versions stay recoverable. Inline
+    ``content`` is only for a small first send.
 
     The receipt's ``link`` opens this artifact. To point the user at it in a
     later reply, write it as a Markdown link: ``[Title](link)``.
 
-    Don't open, fetch or screenshot an artifact you sent. The chat card is the
-    delivery, and opening it marks it read for the user.
+    Don't open or screenshot an artifact you sent: opening marks it read for
+    the user, and the chat card is the delivery. ``bh-playground pull`` doesn't.
     """
     # The signed caller check binds the call exactly as made, before cleanup.
     arguments = {"bot_id": bot_id, "title": title, "note": note, "asset_id": asset_id,
@@ -147,5 +150,6 @@ async def playground_send(
             "status": status_of(row), "revision": row.get("revision") or 1,
             "link": playground_bell.artifact_link(row["id"]),
             "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
-            "notice": "Don't open, fetch or screenshot an artifact you sent. The chat card "
-                      "is the delivery, and opening it marks it read for the user."}
+            "revised_by_bot_id": row.get("revised_by_bot_id"),
+            "notice": "Don't open or screenshot an artifact you sent; the chat card is the "
+                      "delivery. To revise it: bh-playground pull, Edit, push, replaces."}

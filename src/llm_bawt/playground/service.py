@@ -2,8 +2,9 @@
 
 Bytes from an existing media asset are copied into Playground's own blob at
 send time, so expiry never touches the source asset or a chat attachment that
-shares its bytes. Inline text is kept in the row until expiry. The sender can
-revise a live artifact in place (TASK-2625).
+shares its bytes. Inline text is kept in the row until expiry. Any bot can
+revise a live artifact in place (TASK-2625, TASK-3487); earlier versions stay
+readable.
 """
 
 from __future__ import annotations
@@ -132,13 +133,12 @@ class Playground:
 
     def revise(self, artifact_id: str, *, user_id: str, bot_id: str, title: str,
                note: str | None, source: Source) -> dict[str, Any]:
-        """Replace the content of an artifact this bot sent (TASK-2625).
+        """Replace an artifact's content; any bot may (TASK-2625, TASK-3487).
 
-        A file source gets a fresh blob key. The replaced blob is recorded as
-        retired with the swap and the sweep deletes it after
-        ``RETIRED_GRACE``, so a read that selected it just before the swap
-        still completes. Raises ``ReviseRefused`` when the artifact is
-        unknown, not this bot's, in Trash or deleted forever.
+        A file source gets a fresh blob key. The replaced content stays as a
+        version (``store.version``) until the artifact is deleted forever.
+        Raises ``ReviseRefused`` when the artifact is unknown, another
+        user's, in Trash or deleted forever.
         """
         assert source.kind in KINDS
         blob_key = None
@@ -151,8 +151,8 @@ class Playground:
             "blob_key": blob_key, "inline_content": source.inline,
         }
         try:
-            return self.store.revise(artifact_id, user_id=user_id,
-                                     sender_bot_id=bot_id, values=values)
+            return self.store.revise(artifact_id, user_id=user_id, bot_id=bot_id,
+                                     values=values)
         except Exception:
             if blob_key:
                 self._delete_blob_quietly(blob_key)

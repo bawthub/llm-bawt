@@ -14,6 +14,7 @@ frame), and every content response except PDF carries ``CSP: sandbox`` and
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
@@ -136,6 +137,55 @@ def artifact_content(
         status = 206
         headers["Content-Range"] = f"bytes {content.start}-{content.end}/{content.total_size}"
     return Response(content=content.data, status_code=status, headers=headers, media_type=mime)
+
+
+@router.get("/{artifact_id}/source")
+def artifact_source(
+    artifact_id: str,
+    revision: int | None = Query(None, ge=1),
+    user: str | None = Query(None),
+):
+    """The full content of the current or an earlier revision, for a bot to edit (TASK-3487).
+
+    Unlike ``/open`` it never marks the artifact read and needs no view token.
+    ``X-Playground-Revision`` names the revision served. Deleted forever: 410.
+    """
+    user_id = _resolve_user(user)
+    playground = _playground()
+    row = _row_or_404(playground, artifact_id, user_id)
+    if row["expired_at"] is not None:
+        raise HTTPException(status_code=410, detail="expired")
+    current = row.get("revision") or 1
+    if revision is not None and revision != current:
+        row = playground.store.version(artifact_id, user_id, revision)
+        if row is None:
+            raise HTTPException(status_code=404, detail="no_such_revision")
+    headers = {**_NO_STORE, "Content-Security-Policy": "sandbox",
+               "X-Playground-Kind": row["kind"], "X-Playground-Revision": str(revision or current)}
+    if row.get("filename"):
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(row['filename'])}"
+    try:
+        content = playground.read(row, None)
+    except FileNotFoundError:
+        raise HTTPException(status_code=410, detail="expired") from None
+    except BlobBackendUnavailable:
+        raise HTTPException(status_code=503, detail="storage_unavailable") from None
+    data = content.encode("utf-8") if isinstance(content, str) else content.data
+    mime = "text/plain; charset=utf-8" if row["kind"] in _TEXT_KINDS else row["mime"]
+    return Response(content=data, headers=headers, media_type=mime)
+
+
+@router.get("/{artifact_id}/versions")
+def artifact_versions(artifact_id: str, user: str | None = Query(None)):
+    """Earlier revisions (oldest first) with who made each; read one with ``/source?revision=``."""
+    user_id = _resolve_user(user)
+    items = _playground().store.versions(artifact_id, user_id)
+    if items is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    for item in items:
+        if isinstance(item["created_at"], datetime):
+            item["created_at"] = item["created_at"].isoformat()
+    return {"items": items}
 
 
 PREVIEW_TEXT_CHARS = {"text": 1200, "markdown": 1200, "html": 200_000}
