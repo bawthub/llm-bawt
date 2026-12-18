@@ -553,6 +553,12 @@ class TurnStreamFinalizer:
             status, reason, error_text = "error", "empty_response", EMPTY_RESPONSE_ERROR
         else:
             status, reason = "timeout", "error"
+        if status in ("error", "timeout"):
+            # A failed turn names its reason in the service log (TASK-3471).
+            log.warning(
+                "Turn %s (bot=%s) ended %s/%s: %s", ctx.turn_log_id, ctx.bot_id,
+                status, reason, error_text or "no output and no upstream error",
+            )
 
         content = prepare_terminal_content(
             ctx.svc, ctx.llm_bawt, response_text=response,

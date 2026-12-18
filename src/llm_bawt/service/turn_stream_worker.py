@@ -432,9 +432,26 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     # creates a random bridge request that cannot consume the
                     # exact approval grant bound to this continuation.
                     extra_kwargs["bridge_request_id"] = request.inter_bot_bridge_request_id
-                stream_iter = llm_bawt.client.stream_raw(
-                    messages, stop=adapter_stops or None, **gen_kwargs, **extra_kwargs
-                )
+                def _open_plain_stream():
+                    return llm_bawt.client.stream_raw(
+                        messages, stop=adapter_stops or None, **gen_kwargs, **extra_kwargs
+                    )
+
+                if is_agent_backend:
+                    stream_iter = _open_plain_stream()
+                else:
+                    # A tool-less chat reply that is reasoning only (no text)
+                    # gets the tool path's one silent retry and is recorded as
+                    # an empty reply with its reason, not a bare "timeout"
+                    # (TASK-3471).
+                    from .native_tool_stream import retry_empty_reply
+
+                    stream_iter = retry_empty_reply(
+                        _open_plain_stream,
+                        may_retry=lambda: not cancel_event.is_set(),
+                        on_empty=lambda: setattr(ctx, "empty_response", True),
+                        turn_id=turn_log_id,
+                    )
 
             # Wrap stream to publish tool events directly to Redis
             # from this thread (survives SSE generator cancellation).
