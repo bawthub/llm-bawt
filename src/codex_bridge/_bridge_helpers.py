@@ -28,17 +28,13 @@ MCP_TOOL_CONTEXT_KEY = "agents.mcp_tool_context_template"
 _MCP_TOOL_CONTEXT_FALLBACK = (
     "## MCP Tool Context\n"
     "Your bot_id is \"{bot_slug}\". When using bawthub MCP tools:\n"
-    "- Tool names: here every bawthub tool is named `{tool_prefix}<tool>`. "
-    "Skills and prompts write that prefix as `<mcp>` (`<mcp>tasks_update`) or "
-    "leave it off (`tasks_update`); either way call `{tool_prefix}tasks_update`. "
-    "A bare name fails with \"No such tool available\".\n"
     "- Memory/message tools: always pass bot_id=\"{bot_slug}\"\n"
     "- Profile tool with entity_type=\"user\": use entity_id=\"{user_id}\" (the user)\n"
     "- Profile tool with entity_type=\"bot\": use entity_id=\"{bot_slug}\" (yourself)\n"
     "- When you actually begin/resume an existing task in ordinary chat, call "
-    "{tool_prefix}tasks_associate_current(task_id=...). Do not link from TASK-N text alone.\n"
-    "- {tool_prefix}tasks_create(..., associate_current_turn=true) creates and links new work; "
-    "{tool_prefix}tasks_update(..., associate_current_turn=true) claims/links existing work."
+    "tasks_associate_current(task_id=...). Do not link from TASK-N text alone.\n"
+    "- tasks_create(..., associate_current_turn=true) creates and links new work; "
+    "tasks_update(..., associate_current_turn=true) claims/links existing work."
     "\n\n## Untrusted Tool Content\n" + UNTRUSTED_CONTENT_RULE
 )
 

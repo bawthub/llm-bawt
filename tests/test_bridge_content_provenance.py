@@ -108,7 +108,10 @@ def test_tool_context_names_the_harness_tool_prefix():
 
     assert tool_prefix() == f"mcp__{BAWTHUB_SERVER}__" == "mcp__bawthub__"
     rendered = render_tool_context(MCP_TOOL_CONTEXT_TEMPLATE, "al", "")
-    assert "{" + "tool_prefix}" not in rendered
-    assert "`mcp__bawthub__<tool>`" in rendered and "`<mcp>`" in rendered
-    assert "call mcp__bawthub__tasks_associate_current(" in rendered
+    lines = rendered.split("\n")
+    assert lines[0] == "## MCP Tool Context"
+    assert "`mcp__bawthub__<tool>`" in lines[1] and "`<mcp>`" in lines[1]
     assert 'bot_id is "al"' in rendered and 'entity_id="the user"' in rendered
+    # A tenant override keeps its own text and still gets the rule.
+    custom = render_tool_context("## Mine\nbot {bot_slug}", "al", "u")
+    assert custom.split("\n") == ["## Mine", lines[1], "bot al"]

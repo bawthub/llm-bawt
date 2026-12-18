@@ -46,13 +46,28 @@ def tool_prefix(server: str = BAWTHUB_SERVER) -> str:
     return f"mcp__{server}__"
 
 
-def render_tool_context(body: str, bot_slug: str, user_id: str) -> str:
-    """Fill the MCP tool context template (literal replace: overrides may hold braces)."""
+def tool_names_rule(prefix: str | None = None) -> str:
+    """The harness fact behind ``<mcp>``; added to every tool context, override or not."""
+    p = prefix or tool_prefix()
     return (
-        body.replace("{tool_prefix}", tool_prefix())
-        .replace("{bot_slug}", bot_slug)
-        .replace("{user_id}", user_id or "the user")
+        f"Tool names: here every bawthub tool is named `{p}<tool>`. Skills and "
+        f"prompts write that prefix as `<mcp>` (`<mcp>tasks_update`) or leave it off "
+        f"(`tasks_update`); either way call `{p}tasks_update`. A bare name fails "
+        f"with \"No such tool available\"."
     )
+
+
+def render_tool_context(body: str, bot_slug: str, user_id: str) -> str:
+    """Fill the MCP tool context template and add the tool-name rule (TASK-3475).
+
+    Literal replace: overrides may hold braces. The rule goes after the first
+    line (the heading) so a tenant override keeps its text and still gets it.
+    """
+    filled = body.replace("{bot_slug}", bot_slug).replace("{user_id}", user_id or "the user")
+    head, sep, rest = filled.partition("\n")
+    if not sep:
+        return f"{filled}\n{tool_names_rule()}"
+    return f"{head}\n{tool_names_rule()}\n{rest}"
 
 
 def inventory_key(slot: str, backend: str) -> str:
