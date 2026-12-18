@@ -92,6 +92,22 @@ def test_access_filter_drops_polling_and_keeps_errors(capture):
     assert out[1].endswith("WARN http http_access method=GET path=/v1/campus status=503")
 
 
+def test_access_filter_drops_routine_reads_but_keeps_real_failures(capture):
+    """TASK-3498: question hydration and cached credential reads (whose 404
+    means "not configured") stay out of the log; other failures stay in."""
+    access = logging.getLogger("uvicorn.access")
+    msg = '%s - "%s %s HTTP/%s" %d'
+    access.info(msg, "1.2.3.4:5", "GET", "/v1/chat/pending-questions?bot_id=a", "1.1", 200)
+    access.info(msg, "1.2.3.4:5", "GET", "/v1/internal/connections/provider/x", "1.1", 200)
+    access.info(msg, "1.2.3.4:5", "GET", "/v1/internal/connections/integration/y", "1.1", 404)
+    access.info(msg, "1.2.3.4:5", "GET", "/v1/internal/connections/integration/y", "1.1", 409)
+    access.info(msg, "1.2.3.4:5", "GET", "/v1/chat/pending-questions", "1.1", 404)
+    out = lines(capture)
+    assert len(out) == 2
+    assert out[0].endswith("path=/v1/internal/connections/integration/y status=409")
+    assert out[1].endswith("path=/v1/chat/pending-questions status=404")
+
+
 def test_debug_stays_out_of_stdout_but_reaches_debug_file(tmp_path):
     root = logging.getLogger()
     saved = (root.handlers[:], root.level)

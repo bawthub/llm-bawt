@@ -238,8 +238,11 @@ class LogfmtFormatter(logging.Formatter):
 QUIET_ACCESS_PATHS = re.compile(
     r"^/(?:v1/)?(?:health(?:/|$)|providers/(?:claude/token|health)|campus|models|turn-logs|"
     r"tool-approval-policies/bundle|tool-approval-requests|tool-calls|admin/gates|ops/jobs/live|"
-    r"inter-bot-deliveries/[^/]+$|history|mcp$)"
+    r"inter-bot-deliveries/[^/]+$|history|mcp$|chat/pending-questions$|internal/connections/)"
 )
+# TASK-3498: a 404 here is the normal "not configured" answer to a cached
+# credential read (about once a minute per connection), not an error.
+QUIET_NOT_FOUND_PATHS = re.compile(r"^/v1/internal/connections/")
 
 
 class AccessLogFilter(logging.Filter):
@@ -256,6 +259,8 @@ class AccessLogFilter(logging.Filter):
             code = 0
         path = str(full_path).split("?", 1)[0]
         if code < 400 and QUIET_ACCESS_PATHS.match(path):
+            return False
+        if code == 404 and QUIET_NOT_FOUND_PATHS.match(path):
             return False
         record.msg = "http_access method=%s path=%s status=%s"
         record.args = (method, path, code)
