@@ -292,9 +292,13 @@ def stream_with_tools(
         call_id = getattr(tc, "tool_call_id", None) or f"react_{run_token}_{iteration}"
         tool_call = ToolCall(name=tc.name, arguments=tc.arguments, raw_text=tc.raw_text or "",
                              tool_use_id=call_id)
+        # TASK-3477: each ReAct round is one model call; its id splits the
+        # tool cards per call like an agent's response ids.
+        response_id = f"resp_{run_token}_{iteration}"
         if emit_tool_events:
             yield {"event": "tool_call", "name": tc.name, "arguments": arguments,
-                   "tool_use_id": call_id, "trigger_message_id": trigger_message_id}
+                   "tool_use_id": call_id, "trigger_message_id": trigger_message_id,
+                   "response_id": response_id}
         tool_result = executor.execute(tool_call)
         has_executed_tools = True  # Mark that we've executed tools
         log.debug(f"Tool result: {len(tool_result)} chars")
@@ -303,7 +307,8 @@ def stream_with_tools(
             yield {"event": "tool_result", "name": tc.name, "arguments": arguments,
                    "result": strip_tool_result_tags(tool_result),
                    "is_error": tool_result_is_error(tool_result),
-                   "tool_use_id": call_id, "trigger_message_id": trigger_message_id}
+                   "tool_use_id": call_id, "trigger_message_id": trigger_message_id,
+                   "response_id": response_id}
         elif tool_call_details is not None:
             tool_call_details.append(
                 {

@@ -456,3 +456,30 @@ def test_cancelled_turn_is_not_retried(rig):
     rig.client.stream_with_tools.side_effect = stream
     assert list(rig.stream.stream(rig.messages, {})) == []
     rig.client.stream_with_tools.assert_called_once()
+
+
+def test_each_round_stamps_its_own_response_id_and_record(rig):
+    """TASK-3477: chat-bot tool calls carry one response id per model call, so
+    the UI draws a divider before each round like it does for agents."""
+    observed = []
+    publish = rig.publish
+    def capture(event):
+        if event.get("_type") == "llm_response_observed":
+            observed.append(event)
+        publish(event)
+    rig.publish = capture
+    calls = []
+    def stream(messages, **kwargs):
+        calls.append(1)
+        return iter([tool_result()] if len(calls) < 3 else ["Done"])
+    rig.client.stream_with_tools.side_effect = stream
+    assert list(rig.stream.stream(rig.messages, {})) == ["Done"]
+    starts = [event for event in rig.events if event["event"] == "tool_start"]
+    ids = [event["response_id"] for event in starts]
+    assert len(ids) == 2 and all(ids) and ids[0] != ids[1]
+    calls_out = [item for item in rig.queued if item["event"] in ("tool_call", "tool_result")]
+    assert [item["response_id"] for item in calls_out] == [ids[0], ids[0], ids[1], ids[1]]
+    # One response record per tool round, ordered by round, none for the text-only answer.
+    assert [(event["response_id"], event["first_seen_seq"]) for event in observed] == [
+        (ids[0], 0), (ids[1], 1),
+    ]
