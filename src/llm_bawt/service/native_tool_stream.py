@@ -52,6 +52,53 @@ def retry_empty_reply(open_stream, *, may_retry, on_empty, turn_id=None):
         return
 
 
+# Normalized usage keys -> the llm_response record's counter names.
+_RESPONSE_USAGE_KEYS = {
+    "input_tokens": "input_tokens",
+    "cache_read_tokens": "cache_read_input_tokens",
+    "cache_write_tokens": "cache_creation_input_tokens",
+    "output_tokens": "output_tokens",
+}
+
+
+def round_response_item(client, *, response_id, round_index, requests_before,
+                        wait_ms, trigger_message_id):
+    """The ``llm_response`` item for one tool-loop model call (TASK-3477).
+
+    Agent bridges get a provider response id per LLM call; the native loop
+    names each round itself so its tool calls split into per-call groups
+    and the divider shows that call's model and usage. Usage is attached
+    only when this round's request was measured.
+    """
+    from ..clients.direct_usage import current_direct_turn_usage
+
+    item = {
+        "event": "llm_response",
+        "response_id": response_id,
+        "first_seen_seq": round_index,
+        "model": getattr(client, "model", None) or None,
+        "trigger_message_id": trigger_message_id,
+    }
+    if isinstance(wait_ms, int) and wait_ms >= 0:
+        item["wait_ms"] = wait_ms
+    turn_usage = current_direct_turn_usage(client)
+    if turn_usage is not None and turn_usage.requests > requests_before and turn_usage.last:
+        item["usage"] = {
+            target: turn_usage.last[source]
+            for source, target in _RESPONSE_USAGE_KEYS.items()
+            if isinstance(turn_usage.last.get(source), int)
+        }
+        item["usage_state"] = "final"
+    return item
+
+
+def _usage_requests(client) -> int:
+    from ..clients.direct_usage import current_direct_turn_usage
+
+    turn_usage = current_direct_turn_usage(client)
+    return turn_usage.requests if turn_usage is not None else 0
+
+
 class NativeToolStream:
     """Per-turn native-tool iteration using the worker's shared context."""
 
@@ -159,6 +206,11 @@ class NativeToolStream:
                 # is acceptable.
 
                 emitted_text = False
+                # TASK-3477: one id per model call, stamped on its tool events.
+                response_id = f"resp_{uuid.uuid4().hex[:16]}"
+                requests_before = _usage_requests(llm_bawt.client)
+                round_started = time.monotonic()
+                first_item_at = None
                 for item in retry_empty_reply(
                     lambda: llm_bawt.client.stream_with_tools(
                         current_msgs,
@@ -173,6 +225,8 @@ class NativeToolStream:
                 ):
                     if cancel_event.is_set():
                         return
+                    if first_item_at is None:
+                        first_item_at = time.monotonic()
                     if isinstance(item, str):
                         # Stream immediately — no buffering.
                         emitted_text = emitted_text or bool(item.strip())
@@ -202,6 +256,12 @@ class NativeToolStream:
                         # All tool calls in this stream are real.
                         real_tool_calls = tool_calls
                         turn_streamed = True
+                        yield round_response_item(
+                            llm_bawt.client, response_id=response_id,
+                            round_index=iteration, requests_before=requests_before,
+                            wait_ms=int((first_item_at - round_started) * 1000),
+                            trigger_message_id=trigger_message_id,
+                        )
 
                         # Emit tool calls as OpenAI delta.tool_calls, then execute
                         tool_results = []
@@ -228,6 +288,7 @@ class NativeToolStream:
                                 "arguments": args,
                                 "tool_use_id": call_id,
                                 "trigger_message_id": trigger_message_id,
+                                "response_id": response_id,
                             }
 
                             tool_call_obj = ToolCall(
@@ -263,6 +324,7 @@ class NativeToolStream:
                                 "is_error": is_error,
                                 "tool_use_id": call_id,
                                 "trigger_message_id": trigger_message_id,
+                                "response_id": response_id,
                             }
 
                         # Retain every round for the persisted tool-results history.
