@@ -205,3 +205,19 @@ def test_rejection_naming_thinking_in_passing_drops_only_temperature():
     assert "temperature" not in sent[1]
     assert sent[1]["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert client._rejected_fields == {"temperature"}
+
+
+def test_failed_tool_result_carries_is_error():
+    """TASK-3482: a failed call reaches Anthropic as tool_result is_error."""
+    client = AnthropicChatClient("m", Config(), base_url="https://a.example", api_key="k")
+    _, turns = client._chat_turns([
+        Message(role="user", content="go"),
+        Message(role="assistant", content="", tool_calls=[
+            {"id": "t1", "name": "a", "arguments": "{}"}, {"id": "t2", "name": "b", "arguments": "{}"}]),
+        Message(role="tool", content="bad id", tool_call_id="t1", tool_error=True),
+        Message(role="tool", content="ok", tool_call_id="t2"),
+    ])
+    assert turns[-1]["content"] == [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "bad id", "is_error": True},
+        {"type": "tool_result", "tool_use_id": "t2", "content": "ok"},
+    ]

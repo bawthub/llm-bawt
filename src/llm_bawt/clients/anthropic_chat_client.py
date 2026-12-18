@@ -144,10 +144,13 @@ class AnthropicChatClient(AnthropicMessagesClient):
                 else:
                     system_parts.append(text)
             elif role == "tool":
-                add("user", [{
+                block = {
                     "type": "tool_result", "tool_use_id": api.get("tool_call_id") or "",
                     "content": str(api.get("content") or ""),
-                }])
+                }
+                if getattr(msg, "tool_error", False):
+                    block["is_error"] = True
+                add("user", [block])
             elif role == "assistant":
                 add("assistant", self._assistant_blocks(api))
             else:

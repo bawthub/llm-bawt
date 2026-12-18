@@ -35,6 +35,9 @@ class Message:
         # assistant reply it belongs to, so a native tool loop can replay the
         # recorded calls as structured tool_calls + tool messages.
         replay_assistant_id: str | None = None,
+        # TASK-3482: a tool message whose call failed; Anthropic sends it as
+        # tool_result is_error. Internal only, not emitted by to_api_format().
+        tool_error: bool = False,
     ):
         self.role = role
         self.content = content if content is not None else ""
@@ -49,6 +52,7 @@ class Message:
         self.summary_start = summary_start
         self.log_as_summary = log_as_summary
         self.replay_assistant_id = replay_assistant_id
+        self.tool_error = tool_error
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Message':

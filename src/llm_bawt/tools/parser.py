@@ -117,6 +117,25 @@ def strip_tool_result_tags(text: str) -> str:
     return text
 
 
+# TASK-3482: one cap for every tool result, like Claude Code's 50k-char
+# system limit, so one large board/history read can't fill a small model.
+TOOL_RESULT_MAX_CHARS = 50_000
+_TRUNCATED_MARK = "[... truncated:"
+
+
+def cap_tool_text(text: str, limit: int = TOOL_RESULT_MAX_CHARS) -> str:
+    """Cut ``text`` to ``limit`` chars with a marker naming what was dropped.
+
+    Text already carrying the marker passes through, so re-wrapping a capped
+    result (provenance labels) never cuts its envelope.
+    """
+    if len(text) <= limit or _TRUNCATED_MARK in text:
+        return text
+    omitted = len(text) - limit
+    return (text[:limit] + f"\n{_TRUNCATED_MARK} {omitted} more characters not shown. "
+            "Narrow the request (filters, a smaller limit, paging) to see the rest.]")
+
+
 def format_tool_result(tool_name: str, result: Any, error: str | None = None) -> str:
     """Format a tool result for injection back into the conversation.
     
@@ -131,9 +150,8 @@ def format_tool_result(tool_name: str, result: Any, error: str | None = None) ->
     if error:
         return (
             f"<tool_result name=\"{tool_name}\" status=\"error\">\n"
-            f"{escape_tool_body(str(error))}\n"
-            f"</tool_result>\n"
-            f"[IMPORTANT: The tool failed. Report this error to the user accurately.]"
+            f"{escape_tool_body(cap_tool_text(str(error)))}\n"
+            f"</tool_result>"
         )
     
     # Format result nicely
@@ -141,6 +159,7 @@ def format_tool_result(tool_name: str, result: Any, error: str | None = None) ->
         result_str = json.dumps(result, indent=2, default=str)
     else:
         result_str = str(result)
+    result_str = cap_tool_text(result_str)
     # Content must not be able to close its own envelope.
     result_str = escape_tool_body(result_str)
 

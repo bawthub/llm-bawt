@@ -172,6 +172,10 @@ class NativeToolStream:
             )
 
             current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
+            # TASK-3482: tools an earlier turn loaded stay loaded.
+            restored = executor.restore_loaded_tools(current_msgs)
+            if restored:
+                log.info("Restored %d loaded tools from history: %s", len(restored), ", ".join(restored))
             max_iterations = tool_round_limit(llm_bawt.config, llm_bawt._ha_mode)
             deadline = (
                 time.monotonic() + HA_TOOL_LOOP_BUDGET_SECONDS
@@ -340,6 +344,7 @@ class NativeToolStream:
                             tool_results.append({
                                 "tool_call_id": tc.get("id", ""),
                                 "content": result,
+                                "is_error": is_error,
                             })
                             yield {
                                 "event": "tool_result",
@@ -379,6 +384,7 @@ class NativeToolStream:
                                 role="tool",
                                 content=tr["content"],
                                 tool_call_id=tr["tool_call_id"],
+                                tool_error=tr["is_error"],
                             ))
 
                         # Ground the next decision on results without forcing

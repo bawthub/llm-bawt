@@ -107,7 +107,9 @@ def warm_mcp_catalog(bot, turn_capability: str | None) -> None:
     try:
         mcp.catalog(turn_capability)
     except Exception as error:  # noqa: BLE001 - discovery reports it on use
-        logger.debug("BawtHub tool catalog not warmed: %s", error)
+        # TASK-3482: visible, since core memory tools vanish from the turn's
+        # tool list when the catalog is cold (TASK-3194).
+        logger.warning("BawtHub tool catalog not warmed: %s", error)
 
 
 def mcp_tool_kwargs(bot, turn_capability: str | None) -> dict:

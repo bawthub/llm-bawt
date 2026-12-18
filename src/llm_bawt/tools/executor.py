@@ -297,6 +297,45 @@ class ToolExecutor:
 
         return mcp_tools_to_tool_definitions(list(self.mcp_loaded.values()))
 
+    def restore_loaded_tools(self, messages) -> list[str]:
+        """Reload schemas an earlier turn's tool_search loaded (TASK-3482).
+
+        Like Claude Code deriving loaded tools from ``tool_reference`` blocks
+        in history: replayed tool results that list tool_references keep those
+        tools callable, so the model doesn't re-run tool_search every turn.
+        Names the catalog no longer offers are skipped.
+        """
+        import json
+
+        if self.bawthub_mcp is None:
+            return []
+        names: list[str] = []
+        for msg in messages or []:
+            content = getattr(msg, "content", None)
+            if getattr(msg, "role", None) != "tool" or not isinstance(content, str):
+                continue
+            head = content.lstrip().split("\n\n", 1)[0]
+            if '"tool_reference"' not in head:
+                continue
+            try:
+                refs = json.loads(head)
+            except ValueError:
+                continue
+            if isinstance(refs, list):
+                names += [r["tool_name"] for r in refs if isinstance(r, dict)
+                          and r.get("type") == "tool_reference" and isinstance(r.get("tool_name"), str)]
+        if not names:
+            return []
+        try:
+            catalog = {t.name: t for t in self._mcp_catalog()}
+        except Exception as error:  # noqa: BLE001 - tool_search reports it on use
+            logger.warning("Loaded tools not restored: %s", error)
+            return []
+        restored = [n for n in dict.fromkeys(names) if n in catalog]
+        for name in restored:
+            self.mcp_loaded[name] = catalog[name]
+        return restored
+
     def _execute_tool_search(self, tool_call: ToolCall) -> str:
         """Deferred discovery: load matching tool schemas for the next step.
 

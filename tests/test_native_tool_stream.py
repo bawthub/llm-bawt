@@ -18,7 +18,8 @@ def rig(monkeypatch):
     schema = [{"type": "function", "function": {"name": "GetLiveContext"}}]
     events, queued = [], []
     executor = SimpleNamespace(execute=Mock(return_value="<tool_result>72 degrees</tool_result>"),
-                               mcp_loaded={}, mcp_tool_definitions=Mock(return_value=[]))
+                               mcp_loaded={}, mcp_tool_definitions=Mock(return_value=[]),
+                               restore_loaded_tools=Mock(return_value=[]))
     factory = Mock(return_value=executor)
     monkeypatch.setattr("llm_bawt.tools.executor.ToolExecutor", factory)
     monkeypatch.setattr("llm_bawt.tools.formats.get_format_handler", lambda _format:
