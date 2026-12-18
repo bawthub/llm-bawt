@@ -21,7 +21,7 @@ def test_retry_of_queued_new_does_not_rotate_durable_thread_twice(monkeypatch):
     """
     service = _service(Mock(side_effect=AssertionError("no bridge execution")))
     llm = service._get_llm_bawt.return_value
-    service._resolve_active_thread_binding.side_effect = lambda *_: {
+    service._resolve_active_thread_binding.side_effect = lambda *_, **__: {
         "thread_session_id": f"session-{service._rotate_chat_session.call_count}",
     }
     service._rotate_chat_session = Mock(side_effect=["session-1", "session-2"])

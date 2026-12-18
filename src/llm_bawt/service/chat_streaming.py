@@ -483,7 +483,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                     # join), seed build and rotation are blocking DB/LLM
                     # work; the caller runs this in a worker thread.
                     if binding is None:
-                        binding = self._resolve_active_thread_binding(llm_bawt)
+                        binding = self._resolve_active_thread_binding(
+                            llm_bawt, retry_transient=True,
+                        )
                     binding, delivery_new_id = prepare_delivery_new_binding(
                         self, llm_bawt, request, bot_id=bot_id, user_id=user_id,
                         user_prompt=user_prompt, thread_binding=binding,

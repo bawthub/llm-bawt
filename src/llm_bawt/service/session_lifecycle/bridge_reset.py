@@ -6,6 +6,7 @@ introduced. BackgroundService supplies cross-mixin dependencies through self.
 from __future__ import annotations
 
 import json
+import time
 
 from ..logging import get_service_logger
 
@@ -230,7 +231,28 @@ class BridgeSessionResetMixin:
             log.info("Task session route: delivery=%s -> session %s", delivery_id, routed)
         return routed
 
-    def _resolve_active_thread_binding(self, llm_bawt) -> dict | None:
+    # TASK-3484: a turn dispatched while the session store restarts (app/MCP
+    # restart) must not lose its user message to a one-shot lookup failure.
+    ACTIVE_BINDING_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
+
+    def _resolve_active_thread_binding(
+        self, llm_bawt, *, retry_transient: bool = False,
+    ) -> dict | None:
+        """Resolve the active binding; ``retry_transient`` (worker threads
+        only: it sleeps) retries a failed lookup before giving up."""
+        delays = self.ACTIVE_BINDING_RETRY_DELAYS if retry_transient else ()
+        for delay in (*delays, None):
+            try:
+                return self._resolve_active_thread_binding_once(llm_bawt)
+            except Exception as e:
+                if delay is None:
+                    log.warning("Active-thread binding failed: %s", e)
+                    return None
+                log.warning("Active-thread binding failed (%s); retrying in %.1fs", e, delay)
+                time.sleep(delay)
+        return None
+
+    def _resolve_active_thread_binding_once(self, llm_bawt) -> dict | None:
         """Resolve the ACTIVE thread's SDK binding for an unscoped turn.
 
         TASK-638: per-thread keys are canonical — every turn (not just
@@ -245,48 +267,44 @@ class BridgeSessionResetMixin:
         ``explicit_thread`` is absent (falsy) — the bridge uses this to gate
         ``/new`` processing (explicit threads never process ``/new``).
         """
-        try:
-            backend_name = (getattr(llm_bawt.bot, "agent_backend", "") or "").strip()
-            if backend_name not in ("claude-code", "codex"):
-                return None
-            bot_id = getattr(llm_bawt.bot, "slug", None) or getattr(llm_bawt.bot, "name", "")
-            user_id = getattr(llm_bawt, "user_id", None) or ""
-            db_backend = getattr(llm_bawt.history_manager, "_db_backend", None)
-            get_active = getattr(db_backend, "get_active_session", None) if db_backend else None
-            if not callable(get_active):
-                log.warning("Active-thread binding: no get_active_session on backend")
-                return None
-            row = get_active(bot_id=bot_id, user_id=user_id)
-            if not row:
-                # Binding is resolved before the worker persists the user row.
-                # On a first-ever turn there is therefore no active thread yet,
-                # but the bridge still needs a durable write-back target for the
-                # SDK session it is about to mint. Create that target now.
-                get_or_create = getattr(
-                    db_backend, "get_or_create_active_session", None
+        backend_name = (getattr(llm_bawt.bot, "agent_backend", "") or "").strip()
+        if backend_name not in ("claude-code", "codex"):
+            return None
+        bot_id = getattr(llm_bawt.bot, "slug", None) or getattr(llm_bawt.bot, "name", "")
+        user_id = getattr(llm_bawt, "user_id", None) or ""
+        db_backend = getattr(llm_bawt.history_manager, "_db_backend", None)
+        get_active = getattr(db_backend, "get_active_session", None) if db_backend else None
+        if not callable(get_active):
+            log.warning("Active-thread binding: no get_active_session on backend")
+            return None
+        row = get_active(bot_id=bot_id, user_id=user_id)
+        if not row:
+            # Binding is resolved before the worker persists the user row.
+            # On a first-ever turn there is therefore no active thread yet,
+            # but the bridge still needs a durable write-back target for the
+            # SDK session it is about to mint. Create that target now.
+            get_or_create = getattr(
+                db_backend, "get_or_create_active_session", None
+            )
+            if not callable(get_or_create):
+                log.warning(
+                    "Active-thread binding: no active thread or creator for %s/%s",
+                    bot_id, user_id,
                 )
-                if not callable(get_or_create):
-                    log.warning(
-                        "Active-thread binding: no active thread or creator for %s/%s",
-                        bot_id, user_id,
-                    )
-                    return None
-                sid = get_or_create(bot_id=bot_id, user_id=user_id)
-                if not sid:
-                    return None
-                log.info(
-                    "Active-thread binding: created fresh thread %s for %s/%s",
-                    sid, bot_id, user_id,
-                )
-                return {"thread_session_id": str(sid)}
-            sid = row.get("id")
+                return None
+            sid = get_or_create(bot_id=bot_id, user_id=user_id)
             if not sid:
                 return None
-            binding: dict = {"thread_session_id": str(sid)}
-            return self._resolve_thread_sdk_key(llm_bawt, binding, backend_name)
-        except Exception as e:
-            log.warning("Active-thread binding failed: %s", e)
+            log.info(
+                "Active-thread binding: created fresh thread %s for %s/%s",
+                sid, bot_id, user_id,
+            )
+            return {"thread_session_id": str(sid)}
+        sid = row.get("id")
+        if not sid:
             return None
+        binding: dict = {"thread_session_id": str(sid)}
+        return self._resolve_thread_sdk_key(llm_bawt, binding, backend_name)
 
     def _resolve_thread_sdk_key(
         self, llm_bawt, binding: dict, backend_name: str,
