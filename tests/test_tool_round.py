@@ -14,6 +14,7 @@ def _executor(read_only=False):
     executor = Mock()
     executor.execute.side_effect = lambda call: f"<tool_result>{call.name} ok</tool_result>"
     executor.is_read_only.return_value = read_only
+    executor.restore_loaded_tools.return_value = []
     return executor
 
 
