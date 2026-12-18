@@ -209,6 +209,13 @@ def test_missing_required_argument_is_named_and_not_run(rig):
     assert "missing required parameter: room" in rig.events[-1]["result"]
 
 
+def test_executor_filled_required_parameters_still_run(rig):
+    rig.schema[0]["function"]["parameters"] = {"type": "object", "required": ["bot_id", "room"]}
+    rig.client.stream_with_tools.side_effect = [iter([tool_result()]), iter(["Done"])]
+    assert list(rig.stream.stream(rig.messages, {})) == ["Done"]
+    rig.executor.execute.assert_called_once()
+
+
 def test_dependent_second_round_receives_results_then_answers(rig):
     rig.executor.execute.side_effect = [
         "<tool_result>72 degrees</tool_result>",

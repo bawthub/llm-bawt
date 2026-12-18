@@ -53,14 +53,23 @@ def parse_tool_arguments(raw: Any, *, truncated: bool = False) -> tuple[dict[str
     return args, None
 
 
+# Parameters the executor fills in itself when a call omits them: chat bots
+# aren't told their own slug, and "my profile" defaults to this bot or user.
+EXECUTOR_FILLED_PARAMETERS = frozenset({"bot_id", "entity_id"})
+
+
 def missing_required_arguments(name: str, args: dict[str, Any], tools_schema: list[dict] | None) -> str | None:
-    """Error naming required parameters the call left out, per its schema."""
+    """Error naming required parameters the call left out, per its schema.
+
+    Parameters the executor defaults (``EXECUTOR_FILLED_PARAMETERS``) never count.
+    """
     for tool in tools_schema or ():
         spec = tool.get("function", tool) if isinstance(tool, dict) else {}
         if spec.get("name") != name:
             continue
         params = spec.get("parameters") or spec.get("input_schema") or {}
-        missing = [key for key in params.get("required") or () if key not in args]
+        missing = [key for key in params.get("required") or ()
+                   if key not in args and key not in EXECUTOR_FILLED_PARAMETERS]
         if missing:
             return (
                 "Not executed: missing required parameter"
