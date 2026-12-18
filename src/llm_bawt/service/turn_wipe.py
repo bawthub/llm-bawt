@@ -17,6 +17,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from ..utils.bot_partition import sanitize_table_name
+
 # A turn still writing would re-create its reply after the wipe.
 ACTIVE_STATUSES = frozenset({"streaming", "running", "pending"})
 
@@ -50,7 +52,9 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
                 "AND assistant_message_id = ANY(:ids)"),
                 {"id": turn_id, "bot": turn.bot_id, "ids": ids})}
             ids = [i for i in ids if i not in shared]
-        params = {"bot": turn.bot_id, "ids": ids, "turn": turn_id}
+        # Message rows store the partition key (slug sanitized, e.g. "a-b" ->
+        # "ab"), not the turn log's raw bot id.
+        params = {"bot": sanitize_table_name(turn.bot_id), "ids": ids, "turn": turn_id}
         messages = conn.execute(text(
             "DELETE FROM messages WHERE bot_id = :bot AND id = ANY(:ids) RETURNING id"),
             params).fetchall() if ids else []
