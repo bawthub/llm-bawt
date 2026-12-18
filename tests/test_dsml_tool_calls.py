@@ -1,4 +1,5 @@
-"""TASK-3471: DeepSeek DSML tool calls left in reply text run as tool calls."""
+"""TASK-3471: DeepSeek DSML tool calls left in reply text run as tool calls;
+web_fetch errors carry Crawl4AI's reason."""
 
 import json
 from types import SimpleNamespace
@@ -78,3 +79,21 @@ def test_stream_plain_text_passes_through():
     text = "Use a < b, then <b>bold</b>."
     items = list(_client([text[i:i + 2] for i in range(0, len(text), 2)]).stream_with_tools([]))
     assert "".join(items) == text
+
+
+def test_web_fetch_error_names_crawl4ai_detail():
+    import httpx
+
+    from llm_bawt.integrations.web_fetch.client import WebFetchClient
+
+    request = httpx.Request("POST", "http://crawl4ai/crawl")
+    response = httpx.Response(
+        500, request=request,
+        json={"detail": "Crawl request failed: Blocked by anti-bot protection: HTTP 403"})
+    error = httpx.HTTPStatusError("500", request=request, response=response)
+    client = WebFetchClient.__new__(WebFetchClient)
+    assert client._handle_http_error(error) == (
+        "Error: Crawl4AI HTTP 500: Crawl request failed: Blocked by anti-bot protection: HTTP 403")
+    bare = httpx.HTTPStatusError(
+        "502", request=request, response=httpx.Response(502, request=request, text="bad gateway"))
+    assert client._handle_http_error(bare) == "Error: Crawl4AI HTTP 502"

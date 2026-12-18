@@ -141,7 +141,16 @@ class WebFetchClient:
             return "Error: Crawl4AI rate limit exceeded. Try again later."
         else:
             logger.error(f"Crawl4AI HTTP error: {e}")
-            return f"Error: Crawl4AI HTTP {status}"
+            # Say why (TASK-3471): a site's anti-bot 403 reaches us as a 500
+            # whose detail is the only hint that another URL may work.
+            detail = ""
+            try:
+                body = e.response.json()
+                detail = str(body.get("detail") or body.get("error") or "") if isinstance(body, dict) else ""
+            except Exception:
+                detail = ""
+            detail = " ".join(detail.split())[:200]
+            return f"Error: Crawl4AI HTTP {status}" + (f": {detail}" if detail else "")
 
     def is_available(self) -> bool:
         """Check if the Crawl4AI service is reachable (cached briefly, TASK-2672)."""
