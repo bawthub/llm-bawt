@@ -150,8 +150,13 @@ def test_missing_settings_model_falls_back_to_backup_and_flags_it(monkeypatch):
 
 def test_missing_model_flag_clears_once_the_primary_serves_again(monkeypatch):
     svc, health, _backup, settings, endpoints, patches = _missing_primary_service(monkeypatch, "backup-model")
+    from llm_bawt.service.instance_manager import InstanceManagerMixin
+
     primary = MagicMock()
-    with patches[0], patches[1]:
+    # The spending-limit wrapper needs Redis; it is not what this test is about.
+    no_wrapper = patch.object(InstanceManagerMixin, "_with_maintenance_fallback",
+                              side_effect=lambda monitored, *_a, **_k: monitored)
+    with patches[0], patches[1], no_wrapper:
         svc._get_background_client(job="title_completion", allow_fallback=True)
         settings["maintenance_model"] = "fixed-model"
         endpoints["fixed-model"] = (primary, "fixed-model", {})
