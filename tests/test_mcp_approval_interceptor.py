@@ -123,7 +123,7 @@ def _server(store, order, executed, *, approval_required=True):
     return mcp
 
 
-def _stamped_args(capability):
+def _stamped_args(capability, backend="claude-code"):
     clean = {"operation": "llm-bawt.restart-app", "args": {}}
     stamp = mint_mcp_call_context(
         capability=capability,
@@ -132,7 +132,7 @@ def _stamped_args(capability):
         tool_use_id="toolu_123",
         agent_request_id="req_123",
         session_key="snark:operator",
-        backend="claude-code",
+        backend=backend,
     )
     return {**clean, MCP_CALL_CONTEXT_KEY: stamp}
 
@@ -271,6 +271,18 @@ def test_valid_ops_run_shape_still_files_card(capability):
     store = FakeStore(_policy(PolicyAction.REQUIRE_APPROVAL), order)
     mcp = _server(store, order, executed)
     assert _call(mcp, capability, _stamped_args(capability)).structured_content["status"] == "approval_required"
+    assert len(store.rows) == 1 and executed == []
+
+
+def test_regular_chat_ops_run_files_card(capability):
+    """TASK-3486: a regular chat turn's stamp (llm-bawt-chat) passes attestation."""
+    from llm_bawt.integrations.bawthub_mcp.client import CALL_CONTEXT_BACKEND
+
+    order, executed = [], []
+    store = FakeStore(_policy(PolicyAction.REQUIRE_APPROVAL), order)
+    mcp = _server(store, order, executed)
+    result = _call(mcp, capability, _stamped_args(capability, backend=CALL_CONTEXT_BACKEND))
+    assert result.structured_content["status"] == "approval_required"
     assert len(store.rows) == 1 and executed == []
 
 

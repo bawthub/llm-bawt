@@ -31,7 +31,7 @@ class Caller(BaseModel):
     issued_at: int = Field(ge=0)
     agent_request_id: str
     session_key: str
-    backend: Literal["claude-code", "codex"]
+    backend: Literal["claude-code", "codex", "llm-bawt-chat"]
     tool_use_id: str
 
 
