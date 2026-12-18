@@ -70,3 +70,47 @@ def test_restores_from_recorded_results_wrapped_in_tool_result_tags():
 def test_no_mcp_client_restores_nothing():
     executor = ToolExecutor(user_id="u", bot_id="b")
     assert executor.restore_loaded_tools([Message(role="tool", content="[]", tool_call_id="c")]) == []
+
+
+_NOTE = ('[Tool Results]\n<tool_result name="tool_search" status="success">\n'
+         '[{"type": "tool_reference", "tool_name": "tasks_board"}]\n</tool_result>')
+
+
+def test_restores_from_the_tool_results_note_text_paths_carry():
+    """ReAct and non-stream turns keep past results in a "[Tool Results]" note."""
+    executor = ToolExecutor(user_id="u", bot_id="b", bawthub_mcp=_Mcp([_tool("tasks_board")]),
+                            turn_capability="cap")
+    assert executor.restore_loaded_tools([Message(role="user", content=_NOTE)]) == ["tasks_board"]
+
+
+def test_plain_user_and_assistant_text_never_restore_tools():
+    executor = ToolExecutor(user_id="u", bot_id="b", bawthub_mcp=_Mcp([_tool("tasks_board")]),
+                            turn_capability="cap")
+    bare = '[{"type": "tool_reference", "tool_name": "tasks_board"}]'
+    assert executor.restore_loaded_tools([
+        Message(role="user", content=bare), Message(role="assistant", content=_NOTE),
+    ]) == []
+
+
+def test_every_loop_path_restores_loaded_tools(monkeypatch):
+    """TASK-3488: native, ReAct and the non-stream ToolLoop share the restore."""
+    from llm_bawt.tools import loop as loop_module
+    from llm_bawt.tools import streaming, tool_round
+    from llm_bawt.tools.loop import ToolLoop
+
+    seen = []
+
+    def spy(executor, messages):
+        seen.append([m.content for m in messages])
+        return []
+    monkeypatch.setattr(loop_module, "restore_loaded_tools", spy)
+    monkeypatch.setattr(tool_round, "restore_loaded_tools", spy)
+    history = [Message(role="user", content=_NOTE), Message(role="user", content="hi")]
+
+    client = type("C", (), {"query": lambda self, *a, **k: "done",
+                            "supports_native_tools": lambda self: False})()
+    assert ToolLoop(user_id="u", tool_format="react").run(history, client) == "done"
+    list(streaming.stream_with_tools(
+        messages=history, stream_fn=lambda _m, stop_sequences=None: iter(["done"]),
+        tool_format="react", user_id="u"))
+    assert seen == [[_NOTE, "hi"], [_NOTE, "hi"]]

@@ -199,6 +199,8 @@ def stream_with_tools(
         cancel_event=cancel_event,
     )
     current_messages = messages.copy()
+    from .tool_round import restore_loaded_tools
+    restore_loaded_tools(executor, current_messages)
     has_executed_tools = False  # Track if we've executed tools
     # Unique across turns: the UI keys tool rows by this id (TASK-2818).
     run_token = uuid.uuid4().hex[:12]

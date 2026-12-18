@@ -168,14 +168,11 @@ class NativeToolStream:
             """Stream with native tool support, handling tool calls inline."""
             from ..tools.parser import strip_tool_result_tags, tool_result_is_error
             from ..tools.tool_round import (
-                TOOL_LIMIT_REPLY, native_call, run_round, tool_round_limit,
+                TOOL_LIMIT_REPLY, native_call, restore_loaded_tools, run_round, tool_round_limit,
             )
 
             current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
-            # TASK-3482: tools an earlier turn loaded stay loaded.
-            restored = executor.restore_loaded_tools(current_msgs)
-            if restored:
-                log.info("Restored %d loaded tools from history: %s", len(restored), ", ".join(restored))
+            restore_loaded_tools(executor, current_msgs)
             max_iterations = tool_round_limit(llm_bawt.config, llm_bawt._ha_mode)
             deadline = (
                 time.monotonic() + HA_TOOL_LOOP_BUDGET_SECONDS

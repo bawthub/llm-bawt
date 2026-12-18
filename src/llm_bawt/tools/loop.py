@@ -17,7 +17,8 @@ from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
 from .tool_round import (  # noqa: F401 - the limits are re-exported for callers
     DEFAULT_MAX_ITERATIONS, HA_MAX_ITERATIONS, TOOL_LIMIT_REPLY, UNLIMITED_ITERATIONS_CAP,
-    RoundCall, call_details, drain, native_call, run_round, text_call, tool_round_limit,
+    RoundCall, call_details, drain, native_call, restore_loaded_tools, run_round, text_call,
+    tool_round_limit,
 )
 
 if TYPE_CHECKING:
@@ -139,6 +140,7 @@ class ToolLoop:
         self.tool_context = []  # Reset tool context
         self.tool_call_details = []  # Reset per-call details
         current_messages = messages.copy()
+        restore_loaded_tools(self.executor, current_messages)
         handler = self.format_handler
         self._using_native_tools = self._should_use_native_tools() and client.supports_native_tools()
         

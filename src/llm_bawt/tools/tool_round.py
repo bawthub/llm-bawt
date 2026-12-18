@@ -41,6 +41,16 @@ def tool_round_limit(config, ha_mode: bool = False) -> int:
     return min(limit, HA_MAX_ITERATIONS) if ha_mode else limit
 
 
+def restore_loaded_tools(executor, messages) -> list[str]:
+    """Start-of-turn step every loop runs: tools an earlier turn's tool_search
+    loaded stay loaded (TASK-3482), whichever path the turn takes."""
+    restore = getattr(executor, "restore_loaded_tools", None)
+    restored = restore(messages) if restore else []
+    if restored:
+        logger.info("Restored %d loaded tools from history: %s", len(restored), ", ".join(restored))
+    return restored
+
+
 @dataclass
 class RoundCall:
     """One call of a round, ready to run or already refused."""
