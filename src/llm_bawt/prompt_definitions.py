@@ -460,7 +460,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.mcp_tool_context_template",
         title="Agent MCP Tool Context Block",
         category="agent_execution",
-        required_vars=("bot_slug", "user_id"),
+        required_vars=("bot_slug", "user_id", "tool_prefix"),
         loader=lambda: MCP_TOOL_CONTEXT_TEMPLATE,
         metadata={
             "notes": (
@@ -468,7 +468,10 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "(gated on MCP servers being configured). Tells the agent its "
                 "bot_id for bawthub MCP calls. Requires {bot_slug}. The bridge "
                 "cannot import llm_bawt, so it fetches this via GET /v1/prompts/"
-                "{key} with a byte-identical local fallback. TASK-490."
+                "{key} with a byte-identical local fallback. TASK-490. "
+                "The bridge also fills {tool_prefix} with the harness's tool-name "
+                "prefix (mcp__bawthub__) and defines the <mcp> placeholder "
+                "skills use for it. TASK-3475."
             ),
         },
     ),

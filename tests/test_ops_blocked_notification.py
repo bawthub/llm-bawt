@@ -58,8 +58,8 @@ def test_product_default_preserves_delivered_text(resolver):
     assert delivered_message() == (
         "The approved job is still queued because preflight failed. No action "
         "was submitted by that preflight attempt. Do not submit another job or "
-        "re-issue ops_run. Report the blocker; inspect this same job with "
-        "ops_job_status. The existing job may run after prerequisites recover. "
+        "re-issue <mcp>ops_run. Report the blocker; inspect this same job with "
+        "<mcp>ops_job_status. The existing job may run after prerequisites recover. "
         "Its terminal receipt will be delivered separately."
     )
 

@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 from agent_bridge import crawl4ai_token
+from agent_bridge.mcp_inventory import BAWTHUB_SERVER
 
 # Codex requires plugin contents to live at
 # ``<codex_home>/plugins/cache/<marketplace>/<plugin>/<version>/``.
@@ -397,7 +398,7 @@ def ensure_bawthub_mcp_config(
     url = os.getenv("CODEX_BAWTHUB_MCP_URL", _DEFAULT_BAWTHUB_MCP_URL)
     _upsert_mcp_server_config(
         config_path=codex_home / "config.toml",
-        name="bawthub",
+        name=BAWTHUB_SERVER,
         url=url,
         logger=logger,
         extra_lines=[

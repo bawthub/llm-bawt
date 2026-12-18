@@ -99,3 +99,16 @@ def test_registry_default_and_bridge_fallbacks_share_stable_rule():
 
     assert MCP_TOOL_CONTEXT_TEMPLATE == claude == codex
     assert UNTRUSTED_CONTENT_RULE in MCP_TOOL_CONTEXT_TEMPLATE
+
+
+def test_tool_context_names_the_harness_tool_prefix():
+    # TASK-3475: the block tells the agent the real prefix behind `<mcp>`.
+    from agent_bridge.mcp_inventory import BAWTHUB_SERVER, render_tool_context, tool_prefix
+    from llm_bawt.chat_prompt_defaults import MCP_TOOL_CONTEXT_TEMPLATE
+
+    assert tool_prefix() == f"mcp__{BAWTHUB_SERVER}__" == "mcp__bawthub__"
+    rendered = render_tool_context(MCP_TOOL_CONTEXT_TEMPLATE, "al", "")
+    assert "{" + "tool_prefix}" not in rendered
+    assert "`mcp__bawthub__<tool>`" in rendered and "`<mcp>`" in rendered
+    assert "call mcp__bawthub__tasks_associate_current(" in rendered
+    assert 'bot_id is "al"' in rendered and 'entity_id="the user"' in rendered

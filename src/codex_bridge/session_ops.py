@@ -4,6 +4,8 @@ import logging
 
 import httpx
 
+from agent_bridge.mcp_inventory import render_tool_context
+
 from ._bridge_helpers import (
     MCP_TOOL_CONTEXT_KEY,
     _MCP_TOOL_CONTEXT_FALLBACK,
@@ -53,7 +55,7 @@ class CodexSessionMixin:
                     "MCP tool context fetch failed for %s (%s); using local fallback",
                     bot_slug, e,
                 )
-        rendered = body.replace("{bot_slug}", bot_slug).replace("{user_id}", user_id or "the user")
+        rendered = render_tool_context(body, bot_slug, user_id)
         cache[cache_key] = rendered
         return rendered
 

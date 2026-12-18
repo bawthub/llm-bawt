@@ -35,7 +35,7 @@ DEFAULT_END_TURN_NO_RECEIPT = (
     "This operation waits for your current turn to exit before it runs. End your turn "
     "now and do not poll in this turn: polling keeps the turn alive until "
     "quiesce_timeout fails the job with no action. No receipt will be pushed to you "
-    "for this job. To learn its outcome, call ops_job_status with its job_id in a "
+    "for this job. To learn its outcome, call <mcp>ops_job_status with its job_id in a "
     "later turn."
 )
 
@@ -72,7 +72,7 @@ DEFAULT_QUIESCE_REQUEST = (
     "runs. New work is held until it finishes. Bring the step you are on to a safe "
     "stopping point, save or note anything that would be lost, and end your turn "
     "now. Do not start new work and do not poll. If you can, first call "
-    "ops_quiesce_ack with status \"finished\" or \"stopping\" and a note, or "
+    "<mcp>ops_quiesce_ack with status \"finished\" or \"stopping\" and a note, or "
     "\"cannot_stop\" with a short note saying what you are waiting on. A \"stopping\" "
     "bot is woken with its note when the operation ends; a \"finished\" bot is not.\n"
     + FINISHED_DEFINITION + "\n" + FINISHED_NOTE_RULE + "]"

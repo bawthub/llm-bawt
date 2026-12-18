@@ -19,6 +19,7 @@ from agent_bridge.continuity import (
 )
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_new_command, new_command_follow_up
+from agent_bridge.mcp_inventory import render_tool_context
 from agent_bridge.publisher import COMMANDS_STREAM
 
 from ._bridge_helpers import (
@@ -225,7 +226,7 @@ class ClaudeSessionMixin:
                     bot_slug, e,
                 )
         # Bridge-side substitution (robust against stray braces in overrides).
-        rendered = body.replace("{bot_slug}", bot_slug).replace("{user_id}", user_id or "the user")
+        rendered = render_tool_context(body, bot_slug, user_id)
         # TASK-2286: cache only an answered fetch, so one app blip at a cold
         # start does not pin the local fallback for the process lifetime.
         if fetched_ok:

@@ -13,8 +13,8 @@ PROMPT_KEY = "ops.blocked_notification"
 DEFAULT_BLOCKED_INSTRUCTIONS = (
     "The approved job is still queued because preflight failed. No action "
     "was submitted by that preflight attempt. Do not submit another job or "
-    "re-issue ops_run. Report the blocker; inspect this same job with "
-    "ops_job_status. The existing job may run after prerequisites recover. "
+    "re-issue <mcp>ops_run. Report the blocker; inspect this same job with "
+    "<mcp>ops_job_status. The existing job may run after prerequisites recover. "
     "Its terminal receipt will be delivered separately."
 )
 

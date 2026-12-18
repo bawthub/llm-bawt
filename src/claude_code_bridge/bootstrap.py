@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from agent_bridge import crawl4ai_token
+from agent_bridge.mcp_inventory import BAWTHUB_SERVER
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ def _normalize_mcp_settings(settings: dict) -> dict:
 
     # "http" is the only URL-based type the Agent SDK/CLI accepts here —
     # "url" is silently dropped (server never registers).
-    mcp_servers["bawthub"] = {
+    mcp_servers[BAWTHUB_SERVER] = {
         "type": "http",
         "url": bawthub_url,
     }

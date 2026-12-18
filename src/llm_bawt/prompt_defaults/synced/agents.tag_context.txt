@@ -10,4 +10,4 @@ Agent bots (tags; provider):
 Custom tags (capabilities):
 {tag_catalog}
 
-Route work by capability with bots_list_available. A bot without a matching capability is never pulled in by default.
+Route work by capability with <mcp>bots_list_available. A bot without a matching capability is never pulled in by default.

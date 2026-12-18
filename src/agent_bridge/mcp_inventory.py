@@ -26,13 +26,33 @@ logger = logging.getLogger(__name__)
 
 SCHEMA = 1
 MANSION = "mansion"
+#: The name both bridge bootstraps register the BawtHub MCP server under.
+BAWTHUB_SERVER = "bawthub"
 #: Servers the bridge bootstrap writes itself; anything else was added by hand.
 MANAGED = {
-    "claude": frozenset({"bawthub", "playwright", "crawl4ai"}),
-    "codex": frozenset({"bawthub", "crawl4ai"}),
+    "claude": frozenset({BAWTHUB_SERVER, "playwright", "crawl4ai"}),
+    "codex": frozenset({BAWTHUB_SERVER, "crawl4ai"}),
 }
 MAX_SERVERS = 100
 _SSH_OPTS_WITH_VALUE = frozenset("bcDEeFIiJLlmOopQRSWw")
+
+
+def tool_prefix(server: str = BAWTHUB_SERVER) -> str:
+    """What the agent harness puts before an MCP server's tool names (TASK-3475).
+
+    Claude Code and Codex both expose a server's tools as
+    ``mcp__<server>__<tool>``; skills write the prefix as ``<mcp>``.
+    """
+    return f"mcp__{server}__"
+
+
+def render_tool_context(body: str, bot_slug: str, user_id: str) -> str:
+    """Fill the MCP tool context template (literal replace: overrides may hold braces)."""
+    return (
+        body.replace("{tool_prefix}", tool_prefix())
+        .replace("{bot_slug}", bot_slug)
+        .replace("{user_id}", user_id or "the user")
+    )
 
 
 def inventory_key(slot: str, backend: str) -> str:

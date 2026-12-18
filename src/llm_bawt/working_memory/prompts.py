@@ -35,18 +35,18 @@ DEFAULT_SECTION = (
 DEFAULT_SECTION_EMPTY = (
     "## Working Memory\n"
     "Your working memory for this user was empty when this session started. Track "
-    "multi-step work with `working_memory_create`, and re-read it with `working_memory_list`."
+    "multi-step work with `<mcp>working_memory_create`, and re-read it with `<mcp>working_memory_list`."
 )
 
 DEFAULT_SECTION_UNAVAILABLE = (
     "## Working Memory\n"
     "Working memory couldn't be loaded when this session started. That doesn't mean it "
-    "is empty: call `working_memory_list` before relying on it."
+    "is empty: call `<mcp>working_memory_list` before relying on it."
 )
 
 DEFAULT_NOTICE = (
     "[Working memory changed since your system prompt was pinned. Re-read it with "
-    "`working_memory_list` before relying on the list in your system prompt.]"
+    "`<mcp>working_memory_list` before relying on the list in your system prompt.]"
 )
 
 DEFAULT_SCHEDULED_NOTE = (
