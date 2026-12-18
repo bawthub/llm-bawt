@@ -8,7 +8,6 @@ Handles the iterative process of:
 5. Repeating until final response
 """
 
-import json
 import logging
 import uuid
 from typing import TYPE_CHECKING
@@ -16,7 +15,7 @@ from typing import TYPE_CHECKING
 from . import blank_reply
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler, ToolCallRequest
-from .parser import ToolCall, format_tool_result, tool_result_is_error
+from .parser import ToolCall, format_tool_result, parse_tool_arguments, tool_result_is_error
 
 if TYPE_CHECKING:
     from ..models.message import Message
@@ -33,6 +32,19 @@ logger = logging.getLogger(__name__)
 
 # Default limits
 DEFAULT_MAX_ITERATIONS = 20
+UNLIMITED_ITERATIONS_CAP = 100
+HA_MAX_ITERATIONS = 3
+
+
+def tool_round_limit(config, ha_mode: bool = False) -> int:
+    """The one tool-round limit every loop uses: MAX_TOOL_CALLS_PER_TURN.
+
+    0 means unlimited, capped at a sane maximum. Home Assistant voice turns
+    stay at a few rounds: a device command never needs more.
+    """
+    configured = getattr(config, "MAX_TOOL_CALLS_PER_TURN", DEFAULT_MAX_ITERATIONS) if config else DEFAULT_MAX_ITERATIONS
+    limit = configured if configured and configured > 0 else UNLIMITED_ITERATIONS_CAP
+    return min(limit, HA_MAX_ITERATIONS) if ha_mode else limit
 
 
 class ToolLoop:
@@ -99,13 +111,9 @@ class ToolLoop:
         )
         # Use config value if not explicitly provided (0 = unlimited, cap at reasonable max)
         if max_iterations is None:
-            config_max = getattr(config, 'MAX_TOOL_CALLS_PER_TURN', DEFAULT_MAX_ITERATIONS) if config else DEFAULT_MAX_ITERATIONS
-            self.max_iterations = config_max if config_max > 0 else 100
+            self.max_iterations = tool_round_limit(config, ha_mode)
         else:
-            self.max_iterations = max_iterations
-        # HA-mode: cap iterations — device commands need at most a few tool calls
-        if ha_mode and self.max_iterations > 3:
-            self.max_iterations = 3
+            self.max_iterations = min(max_iterations, HA_MAX_ITERATIONS) if ha_mode else max_iterations
         self.tool_context: list[dict] = []  # Track tool interactions for history
         self.tool_call_details: list[dict] = []  # Per-call detail for debug logging
         self.tool_format = tool_format
@@ -197,20 +205,13 @@ class ToolLoop:
                 tool_calls = []
                 for tc in native_tool_calls:
                     func = tc.get("function", {})
-                    args = func.get("arguments", "{}")
-                    # Parse JSON string arguments into dict
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except json.JSONDecodeError:
-                            args = {}
-                    elif not isinstance(args, dict):
-                        args = {}
+                    args, args_error = parse_tool_arguments(func.get("arguments", "{}"))
                     tool_calls.append(ToolCallRequest(
                         name=func.get("name", ""),
                         arguments=args,
                         raw_text="",
                         tool_call_id=tc.get("id"),
+                        args_error=args_error,
                     ))
                 
                 if tool_calls:
@@ -374,6 +375,15 @@ class ToolLoop:
                 # Every requested call needs a result, so keep going without executing.
                 continue
             
+            args_error = getattr(tc, "args_error", None)
+            if args_error:
+                formatted = handler.format_result(
+                    tc.name, None, tool_call_id=getattr(tc, "tool_call_id", None), error=args_error)
+                results.append(format_tool_result(tc.name, None, error=args_error))
+                tool_messages.append(self._result_to_message(formatted, tc, add_guidance=False))
+                logger.warning("Tool %s not executed: %s", tc.name, args_error)
+                continue
+
             call_id = getattr(tc, "tool_call_id", None) or (
                 f"{text_call_prefix}_{index}" if text_call_prefix else "")
             tool_call = ToolCall(name=tc.name, arguments=tc.arguments, raw_text=tc.raw_text or "",

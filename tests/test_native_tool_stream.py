@@ -90,7 +90,7 @@ def tool_result(arguments='{"room":"office"}'):
 
 
 @pytest.mark.parametrize("arguments,expected", [('{"room":"office"}', {"room": "office"}),
-                                               ("broken-json", {})])
+                                               ("", {})])
 def test_tool_execution_and_synthesis_preserve_events_and_context(rig, arguments, expected):
     requests = []
     def stream(messages, **kwargs):
@@ -159,9 +159,13 @@ def test_tool_failure_propagates_without_false_end_event(rig):
     assert [d.get("result") for d in rig.ctx.tool_call_details_holder] == [None]
 
 
-@pytest.mark.parametrize("ha_mode,limit", [(False, 5), (True, 3)])
-def test_round_limit_runs_one_final_text_synthesis(rig, ha_mode, limit):
+@pytest.mark.parametrize("ha_mode,configured,limit", [
+    (False, None, 20), (False, 7, 7), (False, 0, 100), (True, None, 3), (True, 7, 3),
+])
+def test_round_limit_runs_one_final_text_synthesis(rig, ha_mode, configured, limit):
     rig.llm._ha_mode = ha_mode
+    if configured is not None:
+        rig.llm.config = SimpleNamespace(MAX_TOOL_CALLS_PER_TURN=configured)
     requests = []
     def stream(messages, **kwargs):
         requests.append((list(messages), kwargs))
@@ -175,6 +179,34 @@ def test_round_limit_runs_one_final_text_synthesis(rig, ha_mode, limit):
     assert all(kwargs["tools_schema"] == rig.schema for _, kwargs in requests)
     assert "tool-round limit" in requests[-1][0][-1].content
     assert requests[-1][0][-1].role == "user"
+
+
+@pytest.mark.parametrize("call,expected", [
+    (tool_result("broken-json"), "not valid JSON"),
+    (tool_result('["office"]'), "must be a JSON object"),
+    ({**tool_result('{"room": "off'), "truncated": True}, "output token limit"),
+])
+def test_unusable_arguments_return_an_error_instead_of_running(rig, call, expected):
+    requests = []
+    def stream(messages, **kwargs):
+        requests.append(list(messages))
+        return iter([call] if len(requests) == 1 else ["Retried"])
+    rig.client.stream_with_tools.side_effect = stream
+    assert list(rig.stream.stream(rig.messages, {})) == ["Retried"]
+    rig.executor.execute.assert_not_called()
+    end = rig.events[-1]
+    assert end["event"] == "tool_end" and end["is_error"] is True
+    assert "Not executed" in end["result"] and expected in end["result"]
+    tool_msg = requests[1][2]
+    assert tool_msg.role == "tool" and expected in tool_msg.content
+
+
+def test_missing_required_argument_is_named_and_not_run(rig):
+    rig.schema[0]["function"]["parameters"] = {"type": "object", "required": ["room"]}
+    rig.client.stream_with_tools.side_effect = [iter([tool_result("{}")]), iter(["Asked"])]
+    assert list(rig.stream.stream(rig.messages, {})) == ["Asked"]
+    rig.executor.execute.assert_not_called()
+    assert "missing required parameter: room" in rig.events[-1]["result"]
 
 
 def test_dependent_second_round_receives_results_then_answers(rig):
@@ -214,7 +246,8 @@ def test_dependent_second_round_receives_results_then_answers(rig):
 def test_elapsed_budget_prevents_next_round_and_synthesizes(rig, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("llm_bawt.service.native_tool_stream.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("llm_bawt.service.native_tool_stream.TOOL_LOOP_BUDGET_SECONDS", 1.0)
+    rig.llm._ha_mode = True  # only Home Assistant turns keep a time budget
+    monkeypatch.setattr("llm_bawt.service.native_tool_stream.HA_TOOL_LOOP_BUDGET_SECONDS", 1.0)
     def execute(_call):
         clock[0] = 2.0
         return "<tool_result>72 degrees</tool_result>"
@@ -233,7 +266,8 @@ def test_elapsed_budget_prevents_next_round_and_synthesizes(rig, monkeypatch):
 def test_budget_expiring_during_model_wait_never_executes_tool(rig, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("llm_bawt.service.native_tool_stream.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("llm_bawt.service.native_tool_stream.TOOL_LOOP_BUDGET_SECONDS", 1.0)
+    rig.llm._ha_mode = True  # only Home Assistant turns keep a time budget
+    monkeypatch.setattr("llm_bawt.service.native_tool_stream.HA_TOOL_LOOP_BUDGET_SECONDS", 1.0)
     def stream(_messages, **kwargs):
         if kwargs["tool_choice"] == "none":
             return iter(["Could not finish"])
@@ -249,7 +283,8 @@ def test_budget_expiring_during_model_wait_never_executes_tool(rig, monkeypatch)
 def test_budget_is_checked_between_calls_in_same_round(rig, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("llm_bawt.service.native_tool_stream.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("llm_bawt.service.native_tool_stream.TOOL_LOOP_BUDGET_SECONDS", 1.0)
+    rig.llm._ha_mode = True  # only Home Assistant turns keep a time budget
+    monkeypatch.setattr("llm_bawt.service.native_tool_stream.HA_TOOL_LOOP_BUDGET_SECONDS", 1.0)
     def execute(_call):
         clock[0] = 2.0
         return "<tool_result>72 degrees</tool_result>"
@@ -266,7 +301,8 @@ def test_budget_is_checked_between_calls_in_same_round(rig, monkeypatch):
 
 
 def test_final_pass_cannot_execute_provider_ignored_tool_choice(rig, monkeypatch):
-    monkeypatch.setattr("llm_bawt.service.native_tool_stream.TOOL_LOOP_BUDGET_SECONDS", 0.0)
+    rig.llm._ha_mode = True  # only Home Assistant turns keep a time budget
+    monkeypatch.setattr("llm_bawt.service.native_tool_stream.HA_TOOL_LOOP_BUDGET_SECONDS", 0.0)
     rig.client.stream_with_tools.return_value = iter([tool_result()])
     assert list(rig.stream.stream(rig.messages, {})) == [
         "I reached the tool limit before completing the request.",

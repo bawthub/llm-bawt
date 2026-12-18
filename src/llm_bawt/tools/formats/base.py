@@ -12,6 +12,9 @@ class ToolCallRequest:
     arguments: dict
     raw_text: str | None = None
     tool_call_id: str | None = None
+    # Set when the arguments couldn't be used; the call returns this error
+    # instead of running.
+    args_error: str | None = None
 
 
 class ToolFormatHandler(ABC):

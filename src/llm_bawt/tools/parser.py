@@ -22,6 +22,54 @@ class ToolCall:
         return f"ToolCall({self.name}, {self.arguments})"
 
 
+def parse_tool_arguments(raw: Any, *, truncated: bool = False) -> tuple[dict[str, Any], str | None]:
+    """Parse a model's tool-call arguments, or say why they can't be used.
+
+    Returns ``(args, None)`` on success and ``({}, error)`` when the call must
+    not run: arguments that are not valid JSON, not a JSON object, or that the
+    provider cut off at its output limit. The error goes back to the model as
+    the tool's result so it can retry with corrected arguments.
+    """
+    if truncated:
+        return {}, (
+            "Not executed: your reply hit the output token limit while writing this "
+            "call, so its arguments are incomplete. Retry with shorter arguments."
+        )
+    if isinstance(raw, dict):
+        return raw, None
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return {}, None
+    if not isinstance(raw, str):
+        return {}, f"Not executed: arguments must be a JSON object, got {type(raw).__name__}."
+    try:
+        args = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return {}, (
+            f"Not executed: the arguments are not valid JSON ({exc.msg} at character {exc.pos}). "
+            "Retry with a valid JSON object."
+        )
+    if not isinstance(args, dict):
+        return {}, f"Not executed: arguments must be a JSON object, got {type(args).__name__}."
+    return args, None
+
+
+def missing_required_arguments(name: str, args: dict[str, Any], tools_schema: list[dict] | None) -> str | None:
+    """Error naming required parameters the call left out, per its schema."""
+    for tool in tools_schema or ():
+        spec = tool.get("function", tool) if isinstance(tool, dict) else {}
+        if spec.get("name") != name:
+            continue
+        params = spec.get("parameters") or spec.get("input_schema") or {}
+        missing = [key for key in params.get("required") or () if key not in args]
+        if missing:
+            return (
+                "Not executed: missing required parameter"
+                f"{'s' if len(missing) > 1 else ''}: {', '.join(missing)}."
+            )
+        return None
+    return None
+
+
 _TOOL_RESULT_RE = re.compile(
     r'^<tool_result\b[^>]*>\n?(.*?)\n?</tool_result>',
     re.DOTALL,

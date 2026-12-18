@@ -13,9 +13,9 @@ from .turn_stream_context import TurnStreamContext
 
 log = get_service_logger(__name__)
 
-# An elapsed-time budget stops new tool work; it cannot safely undo an
-# already-running tool. The final text-only synthesis is a separate last pass.
-TOOL_LOOP_BUDGET_SECONDS = 60.0
+# Home Assistant voice turns keep an elapsed-time budget so a spoken device
+# command stays snappy; other turns are bounded by the round limit alone. The
+# budget stops new tool work; it cannot safely undo an already-running tool.
 HA_TOOL_LOOP_BUDGET_SECONDS = 20.0
 
 #: Label on loop guidance sent as a user-role note (TASK-3480); matches the
@@ -165,15 +165,18 @@ class NativeToolStream:
 
         def native_stream_with_tool_loop():
             """Stream with native tool support, handling tool calls inline."""
-            import json as _json
+            from ..tools.loop import tool_round_limit
             from ..tools.parser import (
-                ToolCall, format_tool_result, strip_tool_result_tags, tool_result_is_error,
+                ToolCall, format_tool_result, missing_required_arguments,
+                parse_tool_arguments, strip_tool_result_tags, tool_result_is_error,
             )
 
             current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
-            max_iterations = 3 if llm_bawt._ha_mode else 5
-            budget = HA_TOOL_LOOP_BUDGET_SECONDS if llm_bawt._ha_mode else TOOL_LOOP_BUDGET_SECONDS
-            deadline = time.monotonic() + budget
+            max_iterations = tool_round_limit(llm_bawt.config, llm_bawt._ha_mode)
+            deadline = (
+                time.monotonic() + HA_TOOL_LOOP_BUDGET_SECONDS
+                if llm_bawt._ha_mode else float("inf")
+            )
             limit_reason = None
             turn_streamed = False  # any visible text or tool call so far
 
@@ -291,11 +294,10 @@ class NativeToolStream:
                             func = tc.get("function", {})
                             name = func.get("name", "")
                             call_id = tc.get("id", f"call_{uuid.uuid4().hex[:8]}")
-                            args_str = func.get("arguments", "{}")
-                            try:
-                                args = _json.loads(args_str) if args_str else {}
-                            except _json.JSONDecodeError:
-                                args = {}
+                            args, args_error = parse_tool_arguments(
+                                func.get("arguments", "{}"), truncated=bool(item.get("truncated")))
+                            if args_error is None:
+                                args_error = missing_required_arguments(name, args, current_tools)
 
                             log.debug(f"🔧 {name}({args})")
                             # Same item contract as agent bridges: the
@@ -316,7 +318,10 @@ class NativeToolStream:
                                 # display id must never sign a tool call.
                                 name=name, arguments=args, raw_text="",
                                 tool_use_id=str(tc.get("id") or ""))
-                            if time.monotonic() >= deadline:
+                            if args_error:
+                                log.warning("Tool %s not executed: %s", name, args_error)
+                                raw_result = format_tool_result(name, None, error=args_error)
+                            elif time.monotonic() >= deadline:
                                 limit_reason = "tool time budget"
                                 raw_result = format_tool_result(
                                     name, None, error=(

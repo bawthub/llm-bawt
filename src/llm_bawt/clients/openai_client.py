@@ -422,7 +422,10 @@ class OpenAIClient(LLMClient):
             pending = ""
             dsml_text: str | None = None
 
+            finish_reason = None
             for chunk in self._usage_chunks(stream):
+                if chunk.choices and getattr(chunk.choices[0], "finish_reason", None):
+                    finish_reason = chunk.choices[0].finish_reason
                 delta = chunk.choices[0].delta if chunk.choices else None
                 if not delta:
                     continue
@@ -484,7 +487,12 @@ class OpenAIClient(LLMClient):
             # If we accumulated tool calls, yield them as final item
             if tool_calls_acc:
                 sorted_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc.keys())]
-                yield {"tool_calls": sorted_calls, "content": content_buffer}
+                calls_item = {"tool_calls": sorted_calls, "content": content_buffer}
+                if finish_reason == "length":
+                    # Cut off at the output limit: the last call's arguments
+                    # are incomplete, so none of them may run.
+                    calls_item["truncated"] = True
+                yield calls_item
 
         except Exception as e:
             if self._is_stream_disconnect_error(e):

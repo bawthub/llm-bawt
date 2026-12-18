@@ -233,3 +233,36 @@ class TestToolLoopWithMockedExecutor:
         # Final response should be sanitized
         assert "Here are your results" in result
         assert "Thought:" not in result
+
+
+class TestUnusableArguments:
+    """A call whose arguments can't be used returns an error and never runs."""
+
+    def test_malformed_arguments_skip_execution(self):
+        from llm_bawt.tools.formats import get_format_handler
+        loop = ToolLoop(user_id="test_user", tool_format=ToolFormat.NATIVE_OPENAI)
+        loop.executor = Mock()
+        loop.executor.can_execute_more.return_value = True
+        call = ToolCallRequest(name="search", arguments={}, tool_call_id="call-1",
+                               args_error="Not executed: the arguments are not valid JSON.")
+        _messages, results = loop._execute_tools([call], get_format_handler(ToolFormat.NATIVE_OPENAI))
+        loop.executor.execute.assert_not_called()
+        assert 'status="error"' in results[0] and "not valid JSON" in results[0]
+
+    def test_ha_mode_caps_the_shared_round_limit(self):
+        assert ToolLoop(user_id="test_user", ha_mode=True).max_iterations == 3
+
+
+@pytest.mark.parametrize("raw,ok", [
+    ('{"q": "x"}', True), ("", True), ({"q": "x"}, True),
+    ("{bad", False), ("[1]", False), ("3", False),
+])
+def test_parse_tool_arguments(raw, ok):
+    from llm_bawt.tools.parser import parse_tool_arguments
+    _args, error = parse_tool_arguments(raw)
+    assert (error is None) is ok
+
+
+def test_truncated_arguments_never_parse():
+    from llm_bawt.tools.parser import parse_tool_arguments
+    assert "output token limit" in parse_tool_arguments('{"q": "x"}', truncated=True)[1]

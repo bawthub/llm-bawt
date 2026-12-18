@@ -159,8 +159,8 @@ def stream_with_tools(
 
     # Use config value if not explicitly provided (0 = unlimited, cap at reasonable max)
     if max_iterations is None:
-        config_max = getattr(config, 'MAX_TOOL_CALLS_PER_TURN', DEFAULT_MAX_ITERATIONS) if config else DEFAULT_MAX_ITERATIONS
-        max_iterations = config_max if config_max > 0 else 100
+        from .loop import tool_round_limit
+        max_iterations = tool_round_limit(config)
 
     if adapter is None:
         log.warning("No adapter provided, using DefaultAdapter")
