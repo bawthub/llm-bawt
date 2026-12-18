@@ -138,6 +138,39 @@ def test_only_the_newest_saved_reply_is_kept(store, engine):
     assert store.get_for_message("m1", OWNER) is None
 
 
+def test_superseded_audio_is_deleted_right_away(store, engine, monkeypatch):
+    """TASK-3507: a superseded recording's asset goes now, not after the GC grace.
+
+    Assets still held by another row, or not saved-reply audio, are kept.
+    """
+    from llm_bawt.media import store as media_store
+
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS media_assets"))
+        conn.execute(text("CREATE TABLE media_assets (id text PRIMARY KEY, source text)"))
+        conn.execute(text("INSERT INTO media_assets VALUES ('ma_1','tts_response'), ('ma_s','tts_response'), "
+                          "('ma_u','chat_upload'), ('ma_2','tts_response'), ('ma_3','tts_response')"))
+    deleted: list[str] = []
+    monkeypatch.setattr(media_store, "get_media_store", lambda: SimpleNamespace(delete=deleted.append))
+    for turn, asset, owner in (("t1", "ma_1", OWNER), ("tu", "ma_u", OWNER), ("ts", "ma_s", OWNER),
+                               ("t-other", "ma_s", OTHER)):
+        r = _reserve(store, turn=turn, owner=owner)
+        store.finalize(turn_id=turn, lease_token=r.lease_token, status="finalized", media_asset_id=asset)
+    new = _reserve(store, turn="t2")
+    store.finalize(turn_id="t2", lease_token=new.lease_token, status="finalized", media_asset_id="ma_2")
+    # ma_1/ma_u went when their successors landed; ma_s is still held by OTHER's row.
+    assert sorted(deleted) == ["ma_1"]
+
+    # A broken media store never breaks finalize; the GC stays the backstop.
+    def boom(_aid):
+        raise RuntimeError("blob backend down")
+    monkeypatch.setattr(media_store, "get_media_store", lambda: SimpleNamespace(delete=boom))
+    nxt = _reserve(store, turn="t3")
+    assert store.finalize(turn_id="t3", lease_token=nxt.lease_token, status="finalized", media_asset_id="ma_3")
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE media_assets"))
+
+
 def test_reap_follows_message_lifetime(store, engine):
     for turn, msg in (("live", "m-live"), ("forgot", "m-forgot"), ("gone", "m-gone"), ("pending", None)):
         _reserve(store, turn=turn, msg=msg)

@@ -315,19 +315,49 @@ class ResponseAudioStore:
     def _drop_older(self, row: dict[str, Any]) -> None:
         """Keep only the newest saved reply per bot and owner (TASK-2746).
 
-        Older finished rows are deleted; their assets lose this reference and
-        the media GC collects them. Older replies stay readable by
-        re-synthesis in the client. A row still recording is left alone.
+        Older finished rows are deleted, and their audio with them (TASK-3507):
+        leaving it for the media GC's 7-day grace kept about a week of WAVs
+        (~1 GB) on disk. Older replies stay readable by re-synthesis in the
+        client. A row still recording is left alone.
         """
         with self.engine.begin() as conn:
-            conn.execute(
+            dropped = conn.execute(
                 text(
                     f"DELETE FROM {TABLE_NAME} WHERE bot_id = :b AND owner_user_id = :o "
-                    "AND turn_id <> :t AND status <> 'recording' AND created_at <= :c"
+                    "AND turn_id <> :t AND status <> 'recording' AND created_at <= :c "
+                    "RETURNING media_asset_id"
                 ),
                 {"b": row["bot_id"], "o": row["owner_user_id"], "t": row["turn_id"],
                  "c": row["created_at"]},
-            )
+            ).scalars().all()
+        self._delete_audio_assets([a for a in dropped if a])
+
+    def _delete_audio_assets(self, asset_ids: list[str]) -> None:
+        """Delete saved-reply assets nothing else holds; best effort.
+
+        Only ``tts_response`` assets no remaining row points at are removed
+        (dedup can share one asset). Any failure leaves the asset for the
+        media GC, which still collects it after its grace period.
+        """
+        if not asset_ids:
+            return
+        try:
+            with self.engine.connect() as conn:
+                free = conn.execute(
+                    text(
+                        "SELECT a.id FROM media_assets a WHERE a.id = ANY(:ids) "
+                        "AND a.source = 'tts_response' "
+                        f"AND NOT EXISTS (SELECT 1 FROM {TABLE_NAME} r WHERE r.media_asset_id = a.id)"
+                    ),
+                    {"ids": list(asset_ids)},
+                ).scalars().all()
+            from .store import get_media_store
+
+            media = get_media_store()
+            for asset_id in free:
+                media.delete(asset_id)
+        except Exception as e:  # nonfatal: the media GC is the backstop
+            logger.warning("response_audio: superseded audio left for GC: %s", e)
 
 
 def reap_orphans(conn, *, dry_run: bool = False) -> int:
