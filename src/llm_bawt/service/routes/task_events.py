@@ -386,3 +386,49 @@ async def publish_look_at_changed(event: LookAtChangedEvent):
     if stream_id is None:
         raise HTTPException(status_code=503, detail="look-at event stream unavailable")
     return {"stream_id": stream_id}
+
+
+class AvatarPresetRow(BaseModel):
+    """One saved avatar preset, shaped like BawtHub's GET /api/avatar/presets row (TASK-3460)."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    meshVisibility: dict[str, bool]
+    morphOverrides: dict[str, float]
+    materialOverrides: dict | None = None
+
+
+class AvatarPresetChangedEvent(BaseModel):
+    """``{"_type": "avatar_preset_changed", user_id, at, modelPath, preset, by}``.
+
+    A bot put a saved preset on the user's avatar; open viewers of ``modelPath``
+    apply ``preset`` as if picked in the Presets panel. Only ``user_id``'s windows.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["avatar_preset_changed"] = Field(alias="_type")
+    user_id: UserId
+    at: int = Field(ge=0)
+    modelPath: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    preset: AvatarPresetRow
+    by: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True)
+        event["_type"] = "avatar_preset_changed"
+        return event
+
+
+@router.post("/v1/events/avatar-preset-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_avatar_preset_changed(event: AvatarPresetChangedEvent):
+    """Tell one user's open avatar viewers a bot changed the preset. Best-effort."""
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    if subscriber is None:
+        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
+    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
+    if stream_id is None:
+        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
+    return {"stream_id": stream_id}
