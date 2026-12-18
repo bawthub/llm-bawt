@@ -36,8 +36,6 @@ logger = logging.getLogger(__name__)
 
 # Backend label in the per-call stamp for regular (non-agent) chat turns.
 CALL_CONTEXT_BACKEND = "llm-bawt-chat"
-# Tools the server holds for operator approval; see approval_interceptor.
-APPROVAL_GATED_TOOLS = frozenset({"ops_run"})
 
 DEFAULT_MCP_BASE_URL = "http://127.0.0.1:8001"
 CATALOG_TTL_SECONDS = 300.0
@@ -211,10 +209,9 @@ class BawtHubMcpClient:
         """Call one tool. Setting ``stop`` (the user's Stop) abandons the call."""
         if self._allowlist is not None and name not in self._allowlist:
             raise BawtHubMcpToolError(f"Tool '{name}' is not enabled for this bot")
-        if name in APPROVAL_GATED_TOOLS:
-            # A regular turn has no way to resume a held approval, so never
-            # start one from here.
-            raise BawtHubMcpToolError(f"{name} needs an approval that regular chat turns can't wait for")
+        # Approval-gated tools (ops_run, gated sends) go through like any other:
+        # the server holds the call, publishes the approval card and returns
+        # approval_required; the decision comes back as a continuation turn.
         headers = self._headers(capability)
         stamped = {**arguments, MCP_CALL_CONTEXT_KEY: self._call_context(capability, name, arguments, tool_use_id)}
         try:
@@ -323,8 +320,7 @@ class BawtHubMcpClient:
                 read_only=_read_only_hint(t),
             )
             for t in raw
-            if (self._allowlist is None or t.name in self._allowlist)
-            and t.name not in APPROVAL_GATED_TOOLS
+            if self._allowlist is None or t.name in self._allowlist
         ]
         self._catalog_at = now
         return self._catalog

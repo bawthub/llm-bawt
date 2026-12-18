@@ -247,7 +247,7 @@ async def add_message(
     return message.to_dict()
 
 
-@mcp.tool(name="system_stats")
+@mcp.tool(name="system_stats", annotations=ToolAnnotations(readOnlyHint=True))
 async def stats(bot_id: str = "default") -> dict:
     """Get message stats."""
     logger.debug("MCP tool invoked: tools/stats bot_id=%s", bot_id)

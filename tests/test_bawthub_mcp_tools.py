@@ -157,10 +157,24 @@ def full_client(client):
     return client
 
 
-def test_no_allowlist_offers_every_tool_but_the_approval_gated_one(full_client):
+def test_no_allowlist_offers_every_tool_including_the_approval_gated_one(full_client):
     full_client._catalog = []
-    assert [t.name for t in full_client.catalog("turn-token")] == ["memory_search", "messages_find"]
-    assert full_client.allows("messages_find") and not full_client.allows("ops_run")
+    assert [t.name for t in full_client.catalog("turn-token")] == [
+        "memory_search", "messages_find", "ops_run"]
+    assert full_client.allows("ops_run")
+
+
+def test_approval_gated_call_reaches_the_server_and_returns_its_hold(full_client):
+    # TASK-3486: the server holds the call and publishes the approval card;
+    # the chat turn gets approval_required back instead of a local refusal.
+    held = '{"status": "approval_required", "approval_request_id": "req-1", "tool": "ops_run"}'
+    full_client.result.content = [SimpleNamespace(type="text", text=held)]
+    full_client._catalog = []
+    result = _executor(full_client).execute(ToolCall(
+        name="ops_run", arguments={"operation": "x.restart"}, raw_text="", tool_use_id="toolu_9"))
+    assert not tool_result_is_error(result)
+    assert "approval_required" in result and "req-1" in result
+    assert full_client.calls[-1][0] == "call" and full_client.calls[-1][3][0] == "ops_run"
 
 
 def test_no_allowlist_cold_cache_dispatches_a_known_name_after_discovery(full_client):
@@ -531,19 +545,19 @@ def test_missing_malformed_or_mismatched_stamp_is_refused(monkeypatch, stamp, st
     assert executed == []
 
 
-def test_without_provider_call_id_or_for_gated_tools_nothing_is_sent(monkeypatch):
+def test_without_provider_call_id_nothing_is_sent(monkeypatch):
     client, capability, executed, sent = _interceptor_rig(monkeypatch)
-    for name, call_id in (("memory_search", ""), ("ops_run", "call_2")):
-        with pytest.raises(mcp_client.BawtHubMcpToolError):
-            client.call_tool(capability, name, {"query": "x"}, tool_use_id=call_id)
+    with pytest.raises(mcp_client.BawtHubMcpToolError):
+        client.call_tool(capability, "memory_search", {"query": "x"}, tool_use_id="")
     assert sent == [] and executed == []
 
 
-def test_gated_tool_stays_out_of_discovery_even_when_allowlisted(monkeypatch):
+def test_gated_tool_is_discoverable_when_allowlisted(monkeypatch):
+    # TASK-3486: the server asks for approval; the client no longer hides it.
     client, capability, _, _ = _interceptor_rig(monkeypatch)
     monkeypatch.setattr(BawtHubMcpClient, "_list_async",
                         lambda self, headers: _return(CATALOG))
-    assert [t.name for t in client.search_tools(capability, "", limit=10)] == ["memory_search"]
+    assert [t.name for t in client.search_tools(capability, "", limit=10)] == ["memory_search", "ops_run"]
 
 
 async def _return(value):
