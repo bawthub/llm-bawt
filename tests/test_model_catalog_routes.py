@@ -149,6 +149,50 @@ def test_delete_catalog_model_removes_normalized_row():
     assert conn.execute.call_args.args[1] == {"key": "grok-old"}
 
 
+def _settings_conn(rows, endpoint_count=1):
+    """Fake connection: runtime_settings rows, then the model's endpoint count."""
+    conn = MagicMock()
+
+    def execute(stmt, params=None):
+        result = MagicMock()
+        sql = str(stmt)
+        if "FROM runtime_settings" in sql:
+            assert "maintenance_model" in params["keys"]
+            result.all.return_value = rows
+        else:
+            result.scalar.return_value = endpoint_count
+        return result
+
+    conn.execute.side_effect = execute
+    return conn
+
+
+@pytest.mark.parametrize("value, access_path, endpoints, expected", [
+    ('"old-model@old-path"', None, 1, "maintenance_model"),        # model delete, endpoint ref
+    ('"old-model"', None, 2, "maintenance_model"),                 # model delete, bare ref
+    ('"old-model@old-path"', "old-path", 2, "maintenance_model"),  # that endpoint
+    ('"old-model@other-path"', "old-path", 2, None),               # another endpoint of it
+    ('"old-model"', "old-path", 2, None),                          # bare ref, other endpoints remain
+    ('"old-model"', "old-path", 1, "maintenance_model"),           # bare ref, last endpoint
+    ('"old-model-2@old-path"', None, 1, None),                     # different model
+])
+def test_setting_using_matches_model_and_endpoint_refs(value, access_path, endpoints, expected):
+    from llm_bawt.service.routes.model_catalog import _setting_using
+
+    conn = _settings_conn([("global", "*", "maintenance_model", value)], endpoints)
+    assert _setting_using(conn, "old-model", access_path) == expected
+
+
+def test_delete_refuses_a_model_a_setting_still_uses():
+    from llm_bawt.service.routes.model_catalog import _refuse_if_setting_uses
+
+    conn = _settings_conn([("global", "*", "maintenance_model", '"old-model@old-path"')])
+    with pytest.raises(HTTPException) as caught:
+        _refuse_if_setting_uses(conn, "old-model")
+    assert caught.value.status_code == 409
+    assert "maintenance_model" in caught.value.detail
+
+
 # ---------------------------------------------------------------------------
 # Access-path list: agent_backend filter + provider connection (TASK-1297)
 # ---------------------------------------------------------------------------

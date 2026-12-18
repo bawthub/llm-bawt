@@ -172,6 +172,13 @@ class MaintenanceHealth:
         log.error("Maintenance job %s failed (%s) on %s/%s: %s",
                   job, error_class, provider or "?", model or "?", detail[:200])
 
+    def clear(self, job: str) -> None:
+        """Drop ``job``'s row (its condition is over); no-op when absent."""
+        with self._lock:
+            removed = self._jobs.pop(job, None)
+        if removed is not None:
+            _publish(f"maintenance {job} cleared")
+
     def snapshot(self) -> list[JobState]:
         with self._lock:
             return [JobState(**vars(state)) for state in self._jobs.values()]

@@ -21,6 +21,10 @@ from .logging import get_service_logger
 
 log = get_service_logger(__name__)
 
+# Health row raised while background jobs run on the backup because the
+# configured maintenance model can't be served (TASK-3470).
+MISSING_PRIMARY_ROW = "maintenance_model"
+
 
 class InstanceManagerMixin:
     """Mixin providing model/bot instance management for BackgroundService."""
@@ -535,6 +539,10 @@ class InstanceManagerMixin:
         call on ``maintenance_model_fallback``. See ``maintenance_fallback``.
         ``use_backup=False`` keeps that switch state but fails the call with
         ``PrimaryDown`` instead of using the backup (TASK-3291).
+
+        A settings-resolved model that can't be served at all (deleted from
+        the catalog, no client) also goes to the backup, and the
+        ``maintenance_model`` health row says so until it serves again (TASK-3470).
         """
         from .maintenance_health import (
             UNAVAILABLE, MonitoredClient, maintenance_health, record_unconfigured,
@@ -546,6 +554,12 @@ class InstanceManagerMixin:
             return None, None
         client, model_alias, model_def = self._resolve_background_endpoint(preferred)
         provider, credential = self._background_credential_labels(model_alias, model_def)
+        if client is None and allow_fallback and use_backup:
+            backup = self._unusable_primary_backup(job, preferred)
+            if backup is not None:
+                return backup
+        elif client is not None and allow_fallback:
+            maintenance_health().clear(MISSING_PRIMARY_ROW)
         if client is None:
             maintenance_health().record_failure(
                 job, UNAVAILABLE, "no usable background client for the configured job model",
@@ -559,6 +573,34 @@ class InstanceManagerMixin:
             return monitored, model_alias
         return self._with_maintenance_fallback(monitored, job, model_alias, provider,
                                                use_backup=use_backup), model_alias
+
+    def _unusable_primary_backup(self, job: str, preferred: str) -> tuple[Any, str] | None:
+        """Serve ``job`` on ``maintenance_model_fallback`` when the primary can't be built.
+
+        Any provider will do: unlike a spending limit, nothing about the primary's
+        provider is exhausted. Returns ``None`` when the backup is unusable too.
+        """
+        from ..runtime_settings import resolve_job_model
+        from .maintenance_fallback import FALLBACK_SETTING
+        from .maintenance_health import MonitoredClient, maintenance_health
+
+        alias = resolve_job_model(self.config, FALLBACK_SETTING)
+        if not alias:
+            return None
+        client, backup_alias, backup_def = self._resolve_background_endpoint(alias)
+        if client is None or backup_alias is None:
+            return None
+        provider, credential = self._background_credential_labels(backup_alias, backup_def)
+        maintenance_health().record_unconfigured(
+            MISSING_PRIMARY_ROW,
+            f"maintenance model '{preferred}' is not in the catalog or has no client; "
+            f"background jobs are using the backup '{backup_alias}'. Pick a model in settings",
+        )
+        log.warning("Maintenance job %s: model '%s' unusable, using backup '%s'",
+                    job, preferred, backup_alias)
+        return MonitoredClient(client, job=job, model=backup_alias, provider=provider,
+                               credential=credential,
+                               reasoning_effort=self._maintenance_reasoning_effort), backup_alias
 
     def _with_maintenance_fallback(self, primary: Any, job: str, model_alias: str,
                                    provider: str, *, use_backup: bool = True) -> Any:

@@ -217,6 +217,55 @@ def _check_endpoint_cas(existing_id: int | None, expected_id: int | None) -> Non
         )
 
 
+def _setting_using(conn, model_key: str, access_path_key: str | None = None) -> str | None:
+    """A model-picker runtime setting that names this model (or this endpoint of it).
+
+    TASK-3470: deleting the model ``maintenance_model`` pointed at left every
+    background job without a model. A setting names a model as ``key`` or
+    ``key@access_path``; with ``access_path_key`` only that endpoint (or the
+    bare key, when it is the model's last endpoint) counts.
+    """
+    from ...setting_definitions import SETTING_DEFINITIONS
+
+    keys = [k for k, d in SETTING_DEFINITIONS.items() if getattr(d, "ui_widget", None) == "model"]
+    if not keys:
+        return None
+    rows = conn.execute(
+        text("SELECT scope_type, scope_id, key, value_json FROM runtime_settings"
+             " WHERE key = ANY(:keys)"),
+        {"keys": keys},
+    ).all()
+    bare_counts = True
+    if access_path_key is not None:
+        bare_counts = conn.execute(text("""
+            SELECT COUNT(*) FROM model_endpoints e JOIN models m ON m.id = e.model_id
+            WHERE m.key = :key
+        """), {"key": model_key}).scalar() <= 1
+    for scope_type, scope_id, key, value_json in rows:
+        try:
+            value = json.loads(value_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(value, str):
+            continue
+        name, _, path = value.strip().partition("@")
+        if name != model_key:
+            continue
+        if access_path_key is None or path == access_path_key or (not path and bare_counts):
+            return key if scope_type == "global" else f"{key} ({scope_type} {scope_id})"
+    return None
+
+
+def _refuse_if_setting_uses(conn, model_key: str, access_path_key: str | None = None) -> None:
+    setting = _setting_using(conn, model_key, access_path_key)
+    if setting:
+        what = "Endpoint" if access_path_key is not None else "Model"
+        raise HTTPException(
+            status_code=409,
+            detail=f"{what} is used by setting '{setting}'; pick another model there first",
+        )
+
+
 def _delete_catalog_model(conn, model_key: str):
     """Delete one normalized model and cascade its unassigned endpoints."""
     return conn.execute(
@@ -314,6 +363,7 @@ def delete_catalog_model(model_key: str):
             """), {"key": model_key}).scalar()
             if bot:
                 raise HTTPException(status_code=409, detail=f"Model is used by bot '{bot}'")
+            _refuse_if_setting_uses(conn, model_key)
             row = _delete_catalog_model(conn, model_key)
     except HTTPException:
         raise
@@ -611,6 +661,13 @@ def delete_endpoint(endpoint_id: int):
         ).scalar()
         if bot:
             raise HTTPException(status_code=409, detail=f"Endpoint is used by bot '{bot}'")
+        endpoint = conn.execute(text("""
+            SELECT m.key AS model_key, a.key AS access_key FROM model_endpoints e
+            JOIN models m ON m.id = e.model_id JOIN access_paths a ON a.id = e.access_path_id
+            WHERE e.id = :id
+        """), {"id": endpoint_id}).first()
+        if endpoint is not None:
+            _refuse_if_setting_uses(conn, endpoint.model_key, endpoint.access_key)
         # TASK-2836: the column has no FK; a deleted quota-fallback route is
         # cleared, so it never blocks the bot's next profile save.
         conn.execute(

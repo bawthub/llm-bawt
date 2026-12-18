@@ -112,6 +112,67 @@ def test_background_client_is_wrapped_with_job_labels(monkeypatch):
     assert _only(health) == [{"name": "profile_maintenance", "status": "ok", "reason": None}]
 
 
+def _missing_primary_service(monkeypatch, backup_setting: str | None):
+    """TASK-3470: maintenance_model names a catalog entry that was deleted."""
+    from llm_bawt.service.instance_manager import InstanceManagerMixin
+
+    health = MaintenanceHealth()
+    monkeypatch.setattr(mh, "_registry", health)
+    settings = {"maintenance_model": "gone-model@old-path", "maintenance_model_fallback": backup_setting}
+    monkeypatch.setattr("llm_bawt.runtime_settings.resolve_job_model",
+                        lambda _config, key: settings.get(key))
+    backup = MagicMock()
+    backup.query.return_value = "a title"
+    endpoints = {"gone-model@old-path": (None, None, None), "backup-model": (backup, "backup-model", {})}
+    svc = InstanceManagerMixin.__new__(InstanceManagerMixin)
+    svc.config = SimpleNamespace()
+    patches = (
+        patch.object(InstanceManagerMixin, "_resolve_background_endpoint",
+                     side_effect=lambda alias: endpoints.get(alias, (None, None, None))),
+        patch.object(InstanceManagerMixin, "_background_credential_labels",
+                     side_effect=lambda alias, _def=None: ("backupco", "Default") if alias else (None, None)),
+    )
+    return svc, health, backup, settings, endpoints, patches
+
+
+def test_missing_settings_model_falls_back_to_backup_and_flags_it(monkeypatch):
+    svc, health, backup, *_rest, patches = _missing_primary_service(monkeypatch, "backup-model")
+    with patches[0], patches[1]:
+        client, alias = svc._get_background_client(job="title_completion", allow_fallback=True)
+    assert alias == "backup-model" and client.wrapped is backup
+    assert client.query(messages=[]) == "a title"
+    rows = {row["name"]: row for row in health.checks_payload()["checks"]}
+    assert rows["title_completion"]["status"] == "ok"
+    assert rows["maintenance_model"]["status"] == "degraded"
+    assert "gone-model@old-path" in rows["maintenance_model"]["reason"]
+    assert "backup-model" in rows["maintenance_model"]["reason"]
+
+
+def test_missing_model_flag_clears_once_the_primary_serves_again(monkeypatch):
+    svc, health, _backup, settings, endpoints, patches = _missing_primary_service(monkeypatch, "backup-model")
+    primary = MagicMock()
+    with patches[0], patches[1]:
+        svc._get_background_client(job="title_completion", allow_fallback=True)
+        settings["maintenance_model"] = "fixed-model"
+        endpoints["fixed-model"] = (primary, "fixed-model", {})
+        client, alias = svc._get_background_client(job="title_completion", allow_fallback=True)
+    assert alias == "fixed-model" and client.wrapped is primary
+    assert "maintenance_model" not in {row["name"] for row in health.checks_payload()["checks"]}
+
+
+@pytest.mark.parametrize("kwargs, backup_setting", [
+    ({"allow_fallback": False}, "backup-model"),   # caller named its own model
+    ({"allow_fallback": True, "use_backup": False}, "backup-model"),  # opted out of backup
+    ({"allow_fallback": True}, None),               # no backup configured
+])
+def test_missing_model_without_usable_backup_still_fails_visibly(monkeypatch, kwargs, backup_setting):
+    svc, health, *_rest, patches = _missing_primary_service(monkeypatch, backup_setting)
+    with patches[0], patches[1]:
+        assert svc._get_background_client(job="title_completion", **kwargs) == (None, None)
+    row = {r["name"]: r for r in health.checks_payload()["checks"]}["title_completion"]
+    assert row["status"] == "down" and "gone-model@old-path" in row["reason"]
+
+
 def test_429_is_rate_limit_even_when_text_mentions_spending():
     err = _StatusError(429, "Error code: 429 - {'code': 'team:spending-limit'} credit balance low")
     assert classify_failure(err) == mh.RATE_LIMIT
