@@ -199,6 +199,11 @@ class ToolEventInterceptor:
                 yield from self.flush_reasoning()
                 self.flush_text()
                 continue
+            if isinstance(item, dict) and item.get("event") == "speech_idle":
+                # TASK-3455: text went quiet (thinking): speak the held block.
+                self.flush_text()
+                self._publish_tts("", end_block=True)
+                continue
             if not (isinstance(item, dict) and item.get("event") == "reasoning"):
                 yield from self.flush_reasoning()
             if isinstance(item, dict) and item.get("event") == "steer_lifecycle":

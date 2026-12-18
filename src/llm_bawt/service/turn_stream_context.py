@@ -19,6 +19,10 @@ _TEXT_DELTA_FLUSH_CHARS = 80
 # sub-threshold text tail is published instead of waiting for the tool_call.
 STREAM_IDLE_FLUSH_S = 0.25
 STREAM_IDLE_ITEM = {"event": "stream_idle"}
+# TASK-3455: text that stops this long without a paragraph break or tool call
+# (the model is thinking) ends the speech block so the voice says it now.
+SPEECH_IDLE_S = 1.0
+SPEECH_IDLE_ITEM = {"event": "speech_idle"}
 # TASK-306 Section A: bounded retry for the confirmed approval-row commit.
 _APPROVAL_PERSIST_MAX_ATTEMPTS = 3
 _APPROVAL_PERSIST_BACKOFF_S = 0.25

@@ -479,3 +479,29 @@ def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
     assert pending["call_id"] == real["call_id"]
     assert pending["text_offset"] == real["text_offset"] == js_len("Writing.")
     assert len(h.ctx.tool_call_details_holder) == 1
+
+
+def test_speech_idle_speaks_held_text_while_the_model_thinks():
+    """TASK-3455: text without a paragraph break stays unspoken through a
+    thinking pause unless the quiet stream ends the speech block."""
+    import queue
+
+    from llm_bawt.agent_backends.agent_bridge import drain_with_idle_flush
+    from llm_bawt.bots import StreamingTTSScrubber
+
+    now = [0.0]
+    script = iter(["I'll trace what's pulling her gaze down", queue.Empty, queue.Empty, None])
+
+    class _Q:
+        def get(self, timeout):
+            step = next(script)
+            if step is queue.Empty:
+                now[0] += timeout
+                raise queue.Empty
+            now[0] += 0.05
+            return step
+
+    h = _make(tts=StreamingTTSScrubber())
+    list(h.it.run(drain_with_idle_flush(_Q(), lambda: True, clock=lambda: now[0])))
+    spoken = [e["delta"] for e in h.published if e["_type"] == "tts_delta"]
+    assert spoken == ["I'll trace what's pulling her gaze down\n"]

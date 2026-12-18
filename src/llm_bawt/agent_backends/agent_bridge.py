@@ -27,7 +27,12 @@ from .base import AgentBackend
 from ..seed_framing import resolve_seed_framing
 from ..room_freeze_notice import room_freeze_state, with_room_freeze_notice
 from ..turn_cutoff_notice import with_cutoff_notice
-from ..service.turn_stream_context import STREAM_IDLE_FLUSH_S, STREAM_IDLE_ITEM
+from ..service.turn_stream_context import (
+    SPEECH_IDLE_ITEM,
+    SPEECH_IDLE_S,
+    STREAM_IDLE_FLUSH_S,
+    STREAM_IDLE_ITEM,
+)
 from ..service.upstream_status import upstream_status_queue_item
 from ..utils.config import Config
 
@@ -37,7 +42,14 @@ logger = logging.getLogger(__name__)
 _TEXT_FLUSHING_EVENTS = frozenset({"tool_call", "tool_result", "steer_lifecycle"})
 
 
-def drain_with_idle_flush(result_queue, producer_alive, *, idle_s: float = STREAM_IDLE_FLUSH_S, clock=time.monotonic):
+def drain_with_idle_flush(
+    result_queue,
+    producer_alive,
+    *,
+    idle_s: float = STREAM_IDLE_FLUSH_S,
+    speech_idle_s: float = SPEECH_IDLE_S,
+    clock=time.monotonic,
+):
     """Yield queued stream items until the ``None`` sentinel (TASK-2613).
 
     The first text after a flush arms a deadline ``idle_s`` later. Only the
@@ -49,15 +61,22 @@ def drain_with_idle_flush(result_queue, producer_alive, *, idle_s: float = STREA
     import queue as queue_mod
 
     deadline: float | None = None
+    # TASK-3455: every text item pushes this out; when text then stays quiet
+    # (thinking before a tool call), one ``speech_idle`` ends the speech block.
+    speech_deadline: float | None = None
     while True:
         if deadline is not None and clock() >= deadline:
             deadline = None
             yield dict(STREAM_IDLE_ITEM)
-        timeout = 2.0 if deadline is None else max(0.0, deadline - clock())
+        if speech_deadline is not None and clock() >= speech_deadline:
+            speech_deadline = None
+            yield dict(SPEECH_IDLE_ITEM)
+        pending = [d for d in (deadline, speech_deadline) if d is not None]
+        timeout = 2.0 if not pending else max(0.0, min(pending) - clock())
         try:
             item = result_queue.get(timeout=timeout)
         except queue_mod.Empty:
-            if deadline is None and not producer_alive():
+            if deadline is None and speech_deadline is None and not producer_alive():
                 break
             continue
         if item is None:
@@ -65,8 +84,10 @@ def drain_with_idle_flush(result_queue, producer_alive, *, idle_s: float = STREA
         if isinstance(item, str):
             if deadline is None:
                 deadline = clock() + idle_s
+            speech_deadline = clock() + speech_idle_s
         elif isinstance(item, dict) and item.get("event") in _TEXT_FLUSHING_EVENTS:
             deadline = None
+            speech_deadline = None
         yield item
 
 # Module-level subscriber singleton — set by service startup
