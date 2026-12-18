@@ -49,10 +49,13 @@ def _chunk(text):
     return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
 
 
+class _Client(OpenAIClient):
+    effective_max_tokens = 100
+
+
 def _client(pieces):
-    client = OpenAIClient.__new__(OpenAIClient)
+    client = _Client.__new__(_Client)
     client.model = "deepseek-test"
-    client.effective_max_tokens = 100
     client.config = SimpleNamespace(TEMPERATURE=0.5, TOP_P=1.0)
     client._prepare_api_messages = lambda messages: []
     client._initial_token_param_key = lambda: "max_tokens"
