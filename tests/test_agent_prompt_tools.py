@@ -135,3 +135,12 @@ def test_chat_prompt_still_receives_its_model_format_instructions():
 )
 def test_retired_xml_configuration_degrades_to_react(model_definition):
     assert Config.get_tool_format(object(), model_def=model_definition) == "react"
+
+
+def test_catalog_chat_completions_models_use_native_tools():
+    # OpenRouter/custom chat-completions endpoints resolve to this type; text
+    # (ReAct) tools there made models print fake tool calls (TASK-3471).
+    model_def = {"type": "openai-compatible", "access_vendor": "openrouter"}
+    assert Config.get_tool_format(object(), model_def=model_def) == "native"
+    assert Config.get_tool_format(
+        object(), model_def={**model_def, "tool_support": "react"}) == "react"

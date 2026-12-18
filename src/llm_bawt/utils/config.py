@@ -25,6 +25,7 @@ PROVIDER_VLLM = "vllm"
 PROVIDER_GROK = "grok"
 PROVIDER_AGENT_BACKEND = "agent_backend"
 PROVIDER_ANTHROPIC_MESSAGES = "anthropic-messages"  # chat bots on a Messages API key (TASK-3175)
+PROVIDER_OPENAI_COMPATIBLE = "openai-compatible"  # catalog chat-completions paths (OpenRouter, custom)
 PROVIDER_UNKNOWN = "Unknown"
 
 # BawtHub production frontend's stable service name on the shared llm-bawt
@@ -579,6 +580,10 @@ class Config(RuntimeTunables, BaseSettings):
         if model_type == PROVIDER_GROK:
             return "native"  # Grok supports native tool calling
         if model_type == PROVIDER_ANTHROPIC_MESSAGES:
+            return "native"
+        if model_type == PROVIDER_OPENAI_COMPATIBLE:
+            # Catalog chat-completions paths (OpenRouter, Kimi, custom) run on
+            # OpenAIClient, which sends tools natively (TASK-3471).
             return "native"
         if model_type == PROVIDER_VLLM:
             return "native"  # tools passed via chat template, parsed from output
