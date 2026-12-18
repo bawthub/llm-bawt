@@ -948,6 +948,33 @@ async def cut_to_heard(message_id: str, request: Request):
     return {"ok": True, "applied": stored is not None, "content": stored}
 
 
+@mutation_router.post("/v1/turn-logs/{turn_id}/wipe", tags=["History"])
+def wipe_turn_route(turn_id: str):
+    """TASK-3469: permanently delete a turn, its prompt, reply and tool calls.
+
+    Hard delete, not the recoverable forget. See ``service/turn_wipe.py``.
+    """
+    from ..dependencies import get_turn_log_store
+    from ..turn_wipe import TurnNotFound, TurnStillRunning, wipe_turn
+
+    engine = getattr(get_turn_log_store(), "engine", None)
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Turn log storage unavailable")
+    try:
+        result = wipe_turn(engine, turn_id)
+    except TurnNotFound:
+        raise HTTPException(status_code=404, detail=f"Turn '{turn_id}' not found") from None
+    except TurnStillRunning:
+        raise HTTPException(status_code=409, detail="That turn is still running") from None
+    except Exception as e:
+        raise internal_error(e, f"Failed to wipe turn {turn_id}") from e
+    # Cached instances would otherwise keep serving the wiped messages.
+    get_service().invalidate_bot_instances(result["bot_id"])
+    log.info("Wiped turn %s for bot %s: %d messages, %d tool calls", turn_id,
+             result["bot_id"], len(result["message_ids"]), result["tool_calls_deleted"])
+    return {"ok": True, **result}
+
+
 @mutation_router.delete("/v1/history/{message_id}", response_model=HistoryClearResponse, tags=["History"])
 def delete_message(
     message_id: str,

@@ -18,6 +18,7 @@ MUTATIONS = [
     ("DELETE", "/v1/history/abcdef12?bot_id=b"),
     ("POST", "/v1/memory/forget?bot_id=b"),
     ("POST", "/v1/memory/restore?bot_id=b"),
+    ("POST", "/v1/turn-logs/turn-x/wipe"),  # TASK-3469 permanent wipe
 ]
 # TASK-2369: summary mutations share the switch (refusal only; their handlers
 # need more service than this fixture stubs).
@@ -103,3 +104,27 @@ def test_count_or_minutes_still_requires_user(app, body):
     assert http.post("/v1/memory/forget?bot_id=b", json=body, headers=ok).status_code == 400
     client.forget_recent_messages.assert_not_called()
     client.forget_messages_since_minutes.assert_not_called()
+
+
+def test_wipe_turn_maps_outcomes(app, monkeypatch):
+    """TASK-3469: wipe invalidates the bot's cache; missing/running turns refuse."""
+    from llm_bawt.service import turn_wipe
+
+    http, svc, _ = app
+    ok = {"Authorization": "Bearer good"}
+    monkeypatch.setattr(dependencies, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
+    monkeypatch.setattr(turn_wipe, "wipe_turn", lambda engine, tid: {
+        "turn_id": tid, "bot_id": "b", "message_ids": ["m1", "m2"],
+        "archived_copies_deleted": 0, "tool_calls_deleted": 1})
+    resp = http.post("/v1/turn-logs/t1/wipe", headers=ok)
+    assert resp.status_code == 200 and resp.json()["message_ids"] == ["m1", "m2"]
+    svc.invalidate_bot_instances.assert_called_with("b")
+
+    def refuse(exc):
+        def _raise(engine, tid):
+            raise exc(tid)
+        return _raise
+    monkeypatch.setattr(turn_wipe, "wipe_turn", refuse(turn_wipe.TurnNotFound))
+    assert http.post("/v1/turn-logs/t1/wipe", headers=ok).status_code == 404
+    monkeypatch.setattr(turn_wipe, "wipe_turn", refuse(turn_wipe.TurnStillRunning))
+    assert http.post("/v1/turn-logs/t1/wipe", headers=ok).status_code == 409
