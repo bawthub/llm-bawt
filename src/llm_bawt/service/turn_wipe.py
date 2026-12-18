@@ -6,8 +6,9 @@ trigger (user prompt) and its assistant reply; tool calls live in
 ``tool_call_records`` keyed by the turn. Any archived copies of those message
 rows are removed too, then the turn log row itself, so nothing re-injects them.
 
-Not touched: summaries, extracted profile traits or companion moments that were
-derived from the messages earlier. Agent bots (Claude/Codex bridges) also keep
+Derived rows go too: summaries covering the turn (their other sources are
+marked unsummarized to rebuild), traits and companion moments sourced from the
+wiped messages, and the companion digests over a deleted summary. Agent bots (Claude/Codex bridges) also keep
 their own SDK transcript, which this does not rewrite.
 """
 
@@ -64,10 +65,66 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
         tools = conn.execute(text(
             "DELETE FROM tool_call_records WHERE turn_id = :turn RETURNING id"), params).fetchall()
         conn.execute(text("DELETE FROM turn_logs WHERE id = :turn"), params)
+        derived = _wipe_derived(conn, turn.bot_id, params["bot"], [str(i) for i in ids])
     return {
         "turn_id": turn_id,
         "bot_id": turn.bot_id,
         "message_ids": sorted(str(r[0]) for r in messages),
         "archived_copies_deleted": len(archived),
         "tool_calls_deleted": len(tools),
+        **derived,
     }
+
+
+def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dict[str, Any]:
+    """Remove what was derived from the wiped messages.
+
+    Summaries covering them are deleted and their other source messages marked
+    unsummarized, so the normal summarizer rebuilds them without the wiped turn.
+    Traits and companion moments pointing at a wiped message (or at a deleted
+    summary) are deleted, and the companion digests built over a deleted
+    summary are dropped so they rebuild from what's left.
+    """
+    empty = {"summaries_deleted": 0, "messages_resummarize": 0, "traits_deleted": 0,
+             "moments_deleted": 0, "digests_deleted": 0}
+    if not ids:
+        return empty
+    bots = list({bot_id, partition})
+    summaries = conn.execute(text(
+        "DELETE FROM messages WHERE bot_id = :bot AND role = 'summary' "
+        "AND jsonb_typeof(summary_metadata::jsonb->'message_ids') = 'array' "
+        "AND summary_metadata::jsonb->'message_ids' ?| CAST(:ids AS text[]) "
+        "RETURNING id, timestamp, summary_metadata::jsonb->'message_ids' AS mids"),
+        {"bot": partition, "ids": ids}).fetchall()
+    summary_ids = [str(r.id) for r in summaries]
+    others = sorted({str(m) for r in summaries for m in (r.mids or [])} - set(ids))
+    if others:
+        conn.execute(text(
+            "UPDATE messages SET summarized = FALSE WHERE bot_id = :bot AND id = ANY(:ids)"),
+            {"bot": partition, "ids": others})
+    traits = conn.execute(text(
+        "DELETE FROM entity_profile_attributes WHERE source_message_id = ANY(:ids) RETURNING id"),
+        {"ids": ids}).fetchall()
+    moments = conn.execute(text(
+        "DELETE FROM companion_moments WHERE bot_id = ANY(:bots) AND ("
+        "(jsonb_typeof(source_message_ids) = 'array' AND source_message_ids ?| CAST(:ids AS text[])) "
+        "OR source_summary_id = ANY(:sids)) RETURNING id"),
+        {"bots": bots, "ids": ids, "sids": summary_ids or [""]}).fetchall() if _has(conn, "companion_moments") else []
+    digests = 0
+    if summaries and _has(conn, "companion_digests"):
+        from datetime import UTC, datetime, timedelta
+        for r in summaries:
+            if r.timestamp is None:
+                continue
+            day = datetime.fromtimestamp(float(r.timestamp), tz=UTC).date()
+            digests += conn.execute(text(
+                "DELETE FROM companion_digests WHERE bot_id = ANY(:bots) AND ("
+                "(period = 'week' AND period_start = :week) OR (period = 'month' AND period_start = :month))"),
+                {"bots": bots, "week": day - timedelta(days=day.weekday()),
+                 "month": day.replace(day=1)}).rowcount or 0
+    return {"summaries_deleted": len(summary_ids), "messages_resummarize": len(others),
+            "traits_deleted": len(traits), "moments_deleted": len(moments), "digests_deleted": digests}
+
+
+def _has(conn: Any, table: str) -> bool:
+    return bool(conn.execute(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}).scalar())

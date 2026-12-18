@@ -26,6 +26,17 @@ def _viewer() -> str | None:
     return (caller.bot_id or None) if caller else None
 
 
+def _turn_message_id() -> str | None:
+    from .bot_access_identity import current_turn_trigger_message_id, trusted_caller
+    try:
+        caller = trusted_caller("profile", {})
+        if not caller or not caller.bot_id:
+            return None
+        return current_turn_trigger_message_id(caller.bot_id, getattr(caller, "user_id", None))
+    except Exception:
+        return None
+
+
 @mcp.tool(name="profile")
 async def profile(
     action: str,
@@ -106,7 +117,9 @@ async def profile(
         if not key or value is None:
             return "Error: 'key' and 'value' are required for action='set'."
         selected = category or AttributeCategory.FACT
-        manager.set_attribute(entity, entity_id, selected, key, value)
+        # Link the trait to the turn that set it, so wiping that turn removes it (TASK-3469).
+        manager.set_attribute(entity, entity_id, selected, key, value,
+                              source_message_id=_turn_message_id())
         if entity == EntityType.USER and selected == AttributeCategory.FACT and key.strip().lower() == "name":
             # A stored legacy summary hides attributes in the default render,
             # but display_name always shows, so a confirmed name fills it if
