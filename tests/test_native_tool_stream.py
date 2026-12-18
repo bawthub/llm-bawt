@@ -119,7 +119,8 @@ def test_tool_execution_and_synthesis_preserve_events_and_context(rig, arguments
     assert rig.ctx.tool_context_holder == ["[GetLiveContext]\n72 degrees"]
     assert rig.ctx.tool_call_details_holder[0]["result"] == "72 degrees"
     continuation = requests[1][0]
-    assert [message.role for message in continuation] == ["user", "assistant", "tool", "system"]
+    # TASK-3480: guidance is a user-role note after the results, not a system row.
+    assert [message.role for message in continuation] == ["user", "assistant", "tool", "user"]
     assert continuation[1].content == ""
     assert continuation[2].tool_call_id == "call-fixture"
     assert continuation[2].content == "72 degrees"
@@ -173,6 +174,7 @@ def test_round_limit_runs_one_final_text_synthesis(rig, ha_mode, limit):
     assert [kwargs["tool_choice"] for _, kwargs in requests] == ["auto"] * limit + ["none"]
     assert all(kwargs["tools_schema"] == rig.schema for _, kwargs in requests)
     assert "tool-round limit" in requests[-1][0][-1].content
+    assert requests[-1][0][-1].role == "user"
 
 
 def test_dependent_second_round_receives_results_then_answers(rig):

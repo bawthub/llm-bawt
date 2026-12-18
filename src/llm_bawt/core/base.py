@@ -48,6 +48,14 @@ _SLASH_COMMAND_RE = re.compile(r"^\s*/[a-zA-Z][\w-]*\b")
 
 
 
+def _following_assistant_id(history, index: int) -> str | None:
+    """Db id of the assistant reply right after a tool-evidence row, if any."""
+    following = history[index + 1] if index + 1 < len(history) else None
+    if following is not None and following.role == "assistant":
+        return getattr(following, "db_id", None)
+    return None
+
+
 def is_operator_turn(message) -> bool:
     """A real user turn on the outbound list, not a persona-switch marker's
     user-role copy (TASK-2733): per-turn stamps belong on the operator's message."""
@@ -614,11 +622,16 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 max_tokens=max_context_tokens
             )
             ha_msgs = []
-            for msg in history:
+            for i, msg in enumerate(history):
                 if msg.role in ("user", "assistant"):
                     ha_msgs.append(msg)
                 elif _is_tool_result_system(msg):
-                    ha_msgs.append(msg)
+                    # TASK-3480: a user-role note at its place, never hoisted
+                    # into the system prompt.
+                    ha_msgs.append(Message(
+                        role="user", content=msg.content, timestamp=msg.timestamp,
+                        replay_assistant_id=_following_assistant_id(history, i),
+                    ))
                 # Skip 'summary' role entirely
             messages.extend(ha_msgs[-6:])
         else:
@@ -656,15 +669,20 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # merge every system row into the one system prompt, so these
             # changing rows made it differ every turn and the prompt cache
             # missed everything after the bot's own prompt.
+            history = payload.inline_history
             messages.extend(
                 Message(
                     role="user", content=msg.content, timestamp=msg.timestamp,
                     log_as_summary=msg.role == "summary",
                     summary_start=getattr(msg, "summary_start", None),
+                    # TASK-3480: a native tool loop swaps this note for the
+                    # recorded calls of the reply that follows it.
+                    replay_assistant_id=_following_assistant_id(history, i)
+                    if _is_tool_result_system(msg) else None,
                 )
                 if is_persona_marker(msg) or msg.role == "summary" or _is_tool_result_system(msg)
                 else msg
-                for msg in payload.inline_history
+                for i, msg in enumerate(history)
             )
 
         # TASK-2502: lineage marker on the OUTBOUND copy only (same copy rule

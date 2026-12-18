@@ -18,6 +18,24 @@ log = get_service_logger(__name__)
 TOOL_LOOP_BUDGET_SECONDS = 60.0
 HA_TOOL_LOOP_BUDGET_SECONDS = 20.0
 
+#: Label on loop guidance sent as a user-role note (TASK-3480); matches the
+#: Anthropic client's label for a mid-conversation system note.
+_LOOP_NOTE_PREFIX = "[System note]\n"
+
+
+def _replay_past_tool_calls(messages, llm_bawt):
+    """Past turns' tool evidence as structured calls where recorded (TASK-3480)."""
+    from ..utils.db import get_shared_engine
+    from .tool_history_replay import load_recorded_calls, replay_tool_history
+
+    def loader(ids):
+        engine = get_shared_engine(llm_bawt.config)
+        if engine is None:
+            return {}
+        return load_recorded_calls(engine, llm_bawt.bot_id, ids)
+
+    return replay_tool_history(messages, loader)
+
 
 def retry_empty_reply(open_stream, *, may_retry, on_empty, turn_id=None):
     """Yield one model call's items, re-asking once if it produced nothing.
@@ -152,7 +170,7 @@ class NativeToolStream:
                 ToolCall, format_tool_result, strip_tool_result_tags, tool_result_is_error,
             )
 
-            current_msgs = list(messages)
+            current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
             max_iterations = 3 if llm_bawt._ha_mode else 5
             budget = HA_TOOL_LOOP_BUDGET_SECONDS if llm_bawt._ha_mode else TOOL_LOOP_BUDGET_SECONDS
             deadline = time.monotonic() + budget
@@ -169,9 +187,11 @@ class NativeToolStream:
                 final_pass = limit_reason is not None
                 if final_pass:
                     log.warning(f"Tool loop: {limit_reason} reached; final text synthesis")
+                    # TASK-3480: a user-role note after the results, never a
+                    # system row that clients hoist into the system prompt.
                     current_msgs.append(Msg(
-                        role="system",
-                        content=(
+                        role="user",
+                        content=_LOOP_NOTE_PREFIX + (
                             f"The {limit_reason} has been reached. No more tools may run. "
                             "Give a final answer using only the results already available. "
                             "Clearly state any unfinished work; do not promise another tool call "
@@ -359,8 +379,8 @@ class NativeToolStream:
                         # Ground the next decision on results without forcing
                         # an answer before dependent tool work is complete.
                         current_msgs.append(Msg(
-                            role="system",
-                            content=(
+                            role="user",
+                            content=_LOOP_NOTE_PREFIX + (
                                 "Use the tool results above. Call additional tools if needed "
                                 "to complete the request, or answer when you have enough "
                                 "information. Do not claim that an action succeeded unless "

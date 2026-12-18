@@ -31,6 +31,10 @@ class Message:
         # Internal provenance only; never part of provider messages.
         summary_start: float | None = None,
         log_as_summary: bool = False,
+        # TASK-3480: on a past turn's tool-evidence note, the db id of the
+        # assistant reply it belongs to, so a native tool loop can replay the
+        # recorded calls as structured tool_calls + tool messages.
+        replay_assistant_id: str | None = None,
     ):
         self.role = role
         self.content = content if content is not None else ""
@@ -44,6 +48,7 @@ class Message:
         self.author_entity_id = author_entity_id
         self.summary_start = summary_start
         self.log_as_summary = log_as_summary
+        self.replay_assistant_id = replay_assistant_id
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Message':
