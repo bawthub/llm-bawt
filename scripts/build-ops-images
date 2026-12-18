@@ -7,12 +7,13 @@
 #
 #   scripts/build-ops-images <sha> [--python-base TAG] [--write-env FILE]
 #
-# Prints the three .env pins. --write-env rewrites them in FILE (a .bak copy is
-# kept); nothing is recreated: apply the pins with one app + ops-reconciler
-# recreate.
+# Prints the three .env pins. --write-env rewrites them in FILE atomically and
+# prints the previous pins to stderr as the undo (no .bak copy: it would hold
+# every secret); nothing is recreated: apply the pins with one app +
+# ops-reconciler recreate.
 set -euo pipefail
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] || usage
 ref=$1; shift
 base=python:3.12-slim
@@ -51,11 +52,16 @@ LLM_BAWT_OPS_RECONCILER_SOURCE_SHA=$sha"
 echo "$pins"
 
 if [ -n "$env_file" ]; then
-  cp -p "$env_file" "$env_file.bak"
+  # Never copy the env file (secret guard): the undo is the previous three pins.
+  pin_re='^(LLM_BAWT_OPS_WORKER_IMAGE|LLM_BAWT_OPS_RECONCILER_IMAGE|LLM_BAWT_OPS_RECONCILER_SOURCE_SHA)='
+  echo "build-ops-images: previous pins (undo):" >&2
+  grep -E "$pin_re" "$env_file" >&2 || echo "  (none set)" >&2
   tmp=$(mktemp "$env_file.XXXXXX")
-  grep -vE '^(LLM_BAWT_OPS_WORKER_IMAGE|LLM_BAWT_OPS_RECONCILER_IMAGE|LLM_BAWT_OPS_RECONCILER_SOURCE_SHA)=' "$env_file" > "$tmp" || true
-  printf '%s\n' "$pins" >> "$tmp"
+  trap 'rm -f "$tmp"' EXIT
   chmod --reference="$env_file" "$tmp"
+  grep -vE "$pin_re" "$env_file" > "$tmp" || true
+  printf '%s\n' "$pins" >> "$tmp"
   mv "$tmp" "$env_file"
-  echo "build-ops-images: wrote the pins to $env_file (previous in $env_file.bak); recreate app + ops-reconciler to apply" >&2
+  trap - EXIT
+  echo "build-ops-images: wrote the pins to $env_file; recreate app + ops-reconciler to apply" >&2
 fi
