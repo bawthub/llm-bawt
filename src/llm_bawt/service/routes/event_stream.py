@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from typing import List
 
+from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
 from agent_bridge.subscriber import RedisSubscriber
 from agent_bridge.ui_stream import SINCE_REPLAY_TYPE
 
@@ -31,6 +32,65 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
+# TASK-3497 lite mode: per-turn transcript frames a window skips for bots it
+# doesn't show. Everything else (lifecycle, approvals, relays, questions,
+# deliveries) still passes, so badges, prompts and relays keep working.
+LITE_DROPPED_TYPES = frozenset({
+    "text_delta", "reasoning_delta", "tool_event", "file_changed",
+    "subagent_started", "subagent_progress", "subagent_done", "subagent_model",
+    "llm_response", "upstream_status", "steer_message", "response_audio", "turn_usage",
+})
+CURSOR_CHECKPOINT_TYPE = "cursor_checkpoint"
+
+
+class LiteFilter:
+    """Drops heavy frames of unfocused bots and owes the client a cursor checkpoint.
+
+    The reader's cursor moves past a dropped frame, so the client is told the
+    newest dropped id (``cursor_checkpoint``) before the next frame on that
+    stream or at the next heartbeat. Its resume cursor then never lags what the
+    server skipped, and a reconnect can't rewind into dropped frames.
+    """
+
+    def __init__(self, focus: list[str] | None) -> None:
+        self.enabled = focus is not None
+        self.focus = frozenset(focus or [])
+        self._owed: dict[str, str] = {}
+
+    def drops(self, event: dict, cursor: list | None) -> bool:
+        if not self.enabled or event.get("_type") not in LITE_DROPPED_TYPES:
+            return False
+        bot = event.get("bot_id")
+        if not bot or bot in self.focus:
+            return False
+        if cursor and len(cursor) == 2:
+            self._owed[str(cursor[0])] = str(cursor[1])
+        return True
+
+    def checkpoint_before(self, cursor: list | None) -> dict | None:
+        """A checkpoint owed on this frame's stream, to send just before it."""
+        if not cursor or len(cursor) != 2:
+            return None
+        last = self._owed.pop(str(cursor[0]), None)
+        return {"_type": CURSOR_CHECKPOINT_TYPE, "cursor": [str(cursor[0]), last]} if last else None
+
+    def flush(self) -> list[dict]:
+        """Every owed checkpoint, sent at an idle heartbeat."""
+        out = [{"_type": CURSOR_CHECKPOINT_TYPE, "cursor": [sk, last]} for sk, last in self._owed.items()]
+        self._owed.clear()
+        return out
+
+
+def lite_watermarks(positions: dict[str, str], focus: list[str], user_id: str) -> dict[str, str]:
+    """Effective read position of each focused bot's stream, for hello (TASK-3497)."""
+    out = {}
+    for bot in focus:
+        key = f"{UNIFIED_EVENTS_PREFIX}{bot}:{user_id}"
+        if key in positions:
+            out[key] = positions[key]
+    return out
+
+
 @router.get("/v1/ws", tags=["Event Stream"])
 async def event_stream(
     bot_id: List[str] = Query(None, description="Bot ID(s) to stream (repeatable)"),
@@ -40,6 +100,8 @@ async def event_stream(
     resume: str = Query(None, description="JSON {stream: last received id} from the client (TASK-2029)"),
     since: int = Query(None, description="Page load time (ms epoch) on a page's first connect (TASK-3181)"),
     rows: bool = Query(False, description="Also read user_id's row events; BawtHub sets this only for a bound user (TASK-3183)"),
+    lite: bool = Query(False, description="Lite mode: drop transcript frames of bots not in lite_focus (TASK-3497)"),
+    lite_focus: List[str] = Query(None, description="Bots this window shows in lite mode (repeatable)"),
 ):
     """Expose agent events as SSE via the Redis subscriber.
 
@@ -79,6 +141,7 @@ async def event_stream(
             redis_url, bot_id, user_id, consumer_id, _parse_resume(resume),
             _accept_since(since) if user_id else None,
             include_user_rows=rows and bool(user_id),
+            lite_focus=[b for b in (lite_focus or []) if b in bot_id] if lite and user_id else None,
         ),
         media_type="text/event-stream",
         headers={
@@ -126,6 +189,7 @@ async def _unified_event_stream(
     since_ms: int | None = None,
     *,
     include_user_rows: bool = False,
+    lite_focus: list[str] | None = None,
 ):
     """Resumable event stream for one UI window, over one or more bots.
 
@@ -166,9 +230,16 @@ async def _unified_event_stream(
         # ``since_replay`` frame says whether it was gapless, and only then may
         # the client skip its first-connect resync.
         await reader.claim(resume, since_ms=since_ms)
+        lite = LiteFilter(lite_focus)
+        lite_hello = {}
+        if lite.enabled:
+            positions = reader.read_positions() if hasattr(reader, "read_positions") else {}
+            lite_hello = {"lite_focus": sorted(lite.focus),
+                          "watermarks": lite_watermarks(positions, sorted(lite.focus), user_id)}
         yield _sse(
             "hello",
             {
+                **lite_hello,
                 "bot_ids": bot_ids,
                 "user_id": user_id,
                 "consumer_id": consumer_id,
@@ -191,6 +262,13 @@ async def _unified_event_stream(
             if event_data is not None:
                 replayed = event_data.pop("_replayed", False)
                 cursor = event_data.pop("_cursor", None)
+                if lite.drops(event_data, cursor):
+                    event_data = None
+                else:
+                    owed = lite.checkpoint_before(cursor)
+                    if owed:
+                        yield _sse("event", owed)
+            if event_data is not None:
                 if event_data.get("_type") == "system_event":
                     # Redis can replay an event after its bot became private.
                     # Re-read the committed projection off-loop and fail closed.
@@ -219,6 +297,8 @@ async def _unified_event_stream(
 
             now = asyncio.get_running_loop().time()
             if now - last_ping >= HEARTBEAT_INTERVAL_S:
+                for owed in lite.flush():
+                    yield _sse("event", owed)
                 yield _sse("heartbeat", {"ts": datetime.now(timezone.utc).isoformat()})
                 last_ping = now
     except asyncio.CancelledError:

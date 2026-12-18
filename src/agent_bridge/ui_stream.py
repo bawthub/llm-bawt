@@ -152,6 +152,10 @@ class UiStreamReader:
         self._since_floor: str | None = None
         self._since_covered = True
 
+    def read_positions(self) -> dict[str, str]:
+        """The effective read position per stream (after ``claim`` applied any client resume)."""
+        return dict(self._cursors)
+
     async def claim(self, resume: dict[str, str] | None = None, *, since_ms: int | None = None) -> None:
         """Take the cursor from any older connection and load the resume point.
 
