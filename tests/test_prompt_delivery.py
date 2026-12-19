@@ -1152,18 +1152,22 @@ def test_unpinned_card_wakeup_runs_as_an_ordinary_turn(rig, monkeypatch):
     request = ChatCompletionRequest(**{k: v for k, v in payload.items()
                                        if k not in {"prefer_steer", "inter_bot_delivery_id"}},
                                     inter_bot_delivery_id=record.id)
-    resolved = []
-    rig.service._resolve_request_model = lambda model, bot, local: (resolved.append(model) or (model, []))
+    # codex r1: the ordinary resolver warns on a valid canonical ref (it
+    # compares against the backend alias); the validated ref is used instead.
+    def no_ordinary_resolve(*_args, **_kwargs):
+        raise AssertionError("ordinary model resolution must not run")
+
+    rig.service._resolve_request_model = no_ordinary_resolve
+    built, sentinel = [], object()
+    rig.service._get_llm_bawt = lambda *args, **kwargs: (built.append((args, kwargs)) or sentinel)
     model, warnings, instance, prompt_record = select_stream_execution(
         rig.service, request, BOT, local_mode=False)
-    assert (warnings, instance, prompt_record) == ([], None, None)
-    assert resolved == [payload["model"]] and model == payload["model"]
+    assert (model, warnings, instance, prompt_record) == (payload["model"], [], sentinel, None)
+    # Pinned: the user's pending model switch is neither used nor consumed.
+    assert built == [((payload["model"], BOT, OWNER, False), {"pinned": True})]
     with pytest.raises(ValueError):
         select_stream_execution(rig.service, request.model_copy(update={"session_id": "personal"}),
                                 BOT, local_mode=False)
-    rig.service._resolve_request_model = lambda model, bot, local: ("first", ["fell back"])
-    with pytest.raises(ValueError, match="bound model"):
-        select_stream_execution(rig.service, request, BOT, local_mode=False)
 
 
 def test_unrouted_wakeup_still_refuses_an_active_thread(rig):

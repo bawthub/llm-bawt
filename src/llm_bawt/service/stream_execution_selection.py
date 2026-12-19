@@ -32,12 +32,12 @@ def select_stream_execution(service, request, bot_id: str, local_mode: bool):
         if is_unpinned_card_wakeup(prompt_record):
             # TASK-3261: an ordinary agent turn in the session dispatch picks
             # (the card's warm one, else the current one), not an automation
-            # thread. Its bound model must still resolve without fallback.
-            resolve_prompt_target(service, request.bot_id, request.model, request.user)
-            model, warnings = service._resolve_request_model(request.model, bot_id, local_mode)
-            if warnings:
-                raise ValueError("Scheduled card wake-up could not use its bound model")
-            return model, [], None, None
+            # thread. Its validated bound ref runs pinned, so neither the
+            # user's pending model switch nor a fallback model is consumed.
+            model = resolve_prompt_target(service, request.bot_id, request.model, request.user)
+            instance = service._get_llm_bawt(
+                model, bot_id, request.user or service.config.DEFAULT_USER, local_mode, pinned=True)
+            return model, [], instance, None
         model, instance = create_prompt_instance(service, request)
         return model, [], instance, prompt_record
     if route_record:
