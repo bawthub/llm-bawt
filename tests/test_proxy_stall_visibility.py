@@ -72,7 +72,9 @@ def test_request_with_no_output_item_times_out_as_first_output():
     (True, "productive", 90),
 ])
 def test_incident_heading_or_keepalive_silence_uses_existing_deadlines(heading, phase, seconds):
-    """TASK-1915: metadata traffic isn't generation or a running tool."""
+    """TASK-1915: metadata traffic isn't generation or a running tool, so the
+    retry/failure deadlines still fire. TASK-3554: while bytes keep arriving the
+    model may be working out of sight, so no "stalled" notice before that."""
     async def run():
         async def events():
             yield NS(type="response.created")
@@ -93,10 +95,7 @@ def test_incident_heading_or_keepalive_silence_uses_existing_deadlines(heading, 
                     seen.append(event.type)
             assert error.value.phase == phase
             assert asyncio.get_running_loop().time() - started == pytest.approx(seconds)
-            assert [s["state"] for s in statuses] == ["stalled"]
-            assert statuses[0]["productive_idle_seconds"] == 30
-            assert statuses[0]["message"] == (
-                "Model stopped responding" if heading else "Waiting on model; no output yet")
+            assert [s["state"] for s in statuses] == []
             assert "keepalive" in seen
             assert not any("function_call" in kind for kind in seen)
         finally:
@@ -158,7 +157,7 @@ def test_stall_notice_reports_once_then_recovers_on_the_same_stream():
 
         statuses = []
         before = chatgpt_transport.time.time()  # the stream's own (virtual) wall clock
-        stream = _stream(events(), statuses, stall_notice_after=.03)
+        stream = _stream(events(), statuses, stall_notice_after=.03, stall_notice_quiet=.03)
         kinds = [event.type for event in await _drain(stream)]
         assert kinds[-1] == "response.completed"
         assert [s["state"] for s in statuses] == ["stalled", "recovered"]

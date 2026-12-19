@@ -223,8 +223,8 @@ def test_raw_sdk_metadata_only_keeps_incident_watchdogs(heading, phase, seconds)
                 assert error.value.phase == phase
                 assert error.value.productive_idle_seconds == seconds
                 assert asyncio.get_running_loop().time() == seconds
-                assert [s["state"] for s in statuses] == ["stalled"]
-                assert statuses[0]["productive_idle_seconds"] == 30
+                # TASK-3554: chatter every 10s keeps the wire live, so no notice.
+                assert [s["state"] for s in statuses] == []
             finally:
                 await stream.close()
         assert wire.closed

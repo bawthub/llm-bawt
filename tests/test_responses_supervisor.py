@@ -230,7 +230,10 @@ def test_first_output_then_no_progress_is_a_stall_retried_once(monkeypatch, afte
         [HTTPStream(stalled()), HTTPStream(done())], monkeypatch)
     assert attempts == 2
     assert b"message_stop" in output
-    assert [s["state"] for s in statuses][:3] == ["waiting", "stalled", "retrying"]
+    # TASK-3554: chatter every 5s keeps the wire live, so no "stalled" notice.
+    assert [s["state"] for s in statuses][:3] == (
+        ["waiting", "stalled", "retrying"] if after_output == "silent"
+        else ["waiting", "retrying", "recovered"])
     # Detected on the 90s productive deadline, far inside the app's 600s watchdog.
     assert elapsed == pytest.approx(DEFAULT_PRODUCTIVE_IDLE_TIMEOUT, abs=1)
 
