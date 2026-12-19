@@ -680,7 +680,7 @@ wheels = [
 
 [[package]]
 name = "claude-agent-sdk"
-version = "0.2.199"
+version = "0.2.200"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -688,13 +688,13 @@ dependencies = [
     { name = "mcp" },
     { name = "sniffio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/b9/e9dbeabe707580b48be1343fe42e9f111879a0edc6af8ef8862cd74f9fec/claude_agent_sdk-0.2.199.tar.gz", hash = "sha256:88d372eb67a46f765ec48a7cf8ce661409906d7ff2e774d12501bb6bd4030321", size = 459044, upload-time = "2026-12-17T19:26:13.881Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2b/77/e84a39df2479c34d4a4b8b0371b175036a627934f86a82fd4d23f51fd880/claude_agent_sdk-0.2.200.tar.gz", hash = "sha256:bc3d07fb0597def9b53e18eaf3f2abd9f6358220617e431e8e3bb4ce23ca880c", size = 459033, upload-time = "2026-12-18T21:17:39.699Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/32/74ba75151a2ddfa340c2baf567ab1a8c35964d0407727c3db35a8635ea5e/claude_agent_sdk-0.2.199-py3-none-macosx_11_0_arm64.whl", hash = "sha256:15bca381dfcd3fc8fad68ff83a158f77544ffa438b0fc588cb0378aee396f7db", size = 148203361, upload-time = "2026-12-17T19:26:20.883Z" },
-    { url = "https://files.pythonhosted.org/packages/c6/e3/7f0e0ffec7de8cb2b96d496dd2bc1892f68191527e31a79c088ac2acfd43/claude_agent_sdk-0.2.199-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:5f539e9a797501285316e2cffa70520141f1e5f738bee41f13f1a79a1e5c067f", size = 149524095, upload-time = "2026-12-17T19:26:27.335Z" },
-    { url = "https://files.pythonhosted.org/packages/77/c2/1a22ffb454e0ca937b982e78406d727082ccaec9908a72ccfe90540fd717/claude_agent_sdk-0.2.199-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:90cca5d4f9cd2e688f327ed0f7c0728ce64e24d3cb19d6992cec1221a52961c0", size = 157282049, upload-time = "2026-12-17T19:26:34.754Z" },
-    { url = "https://files.pythonhosted.org/packages/54/24/fd99728c08003c18701bc1994d224a72f403bf89e598066dfaebdccf20d1/claude_agent_sdk-0.2.199-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:bca8dac87bbc664baeb65aa163175d54714d6c300cc54041cbfd2a450747563b", size = 155245519, upload-time = "2026-12-17T19:26:41.962Z" },
-    { url = "https://files.pythonhosted.org/packages/85/50/50c738763f3b9f1576139065b3877cbb16041265630cea9c9e11721b72ff/claude_agent_sdk-0.2.199-py3-none-win_amd64.whl", hash = "sha256:cf5d51411ffb192803a21d648aae1c830ca9cb39b267344164abf1e6db44952f", size = 157795228, upload-time = "2026-12-17T19:26:50.022Z" },
+    { url = "https://files.pythonhosted.org/packages/04/0d/995eff4a3ab3d610c7ec3bed4e883638596e8d8c0cf06a17d0fcc76dfcb1/claude_agent_sdk-0.2.200-py3-none-macosx_11_0_arm64.whl", hash = "sha256:08258e931d3835b7ff3cf5d5e8fd9bc12e1464cd2a8183ab3d65f5ad9144414b", size = 150352931, upload-time = "2026-12-18T21:17:44.946Z" },
+    { url = "https://files.pythonhosted.org/packages/08/7c/25a67248f47caa70098d2aadcb487a6e0e90980dd4b2330a791f25734abb/claude_agent_sdk-0.2.200-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:c3ac4d729f1655200d5612c9aa9b45f60c17793e25c2fd39cbe4094edbaa04bf", size = 151627763, upload-time = "2026-12-18T21:17:50.228Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/fa/38f60347b0846fcfd478a97b375bf1515b52d66842a8aaffeff34065fe77/claude_agent_sdk-0.2.200-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:d286b63b54dc1325d0e6741f72a4375af0b4d8784d19b6301881fb3ce7deb87b", size = 159455817, upload-time = "2026-12-18T21:17:55.57Z" },
+    { url = "https://files.pythonhosted.org/packages/51/39/f6ae2c79c7ff2bc57b5885ba90a60d3acd1f6270a988d27d4ae9c878fc76/claude_agent_sdk-0.2.200-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:344b9033b3568ca50ba00b19dea6ed6fbb59dedc8dc3a6c47ab5697d978af210", size = 157318550, upload-time = "2026-12-18T21:18:00.71Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/89/9d5cf83754a096b1c1a2fa7fa681074fe06586e9085b4cd7f1021f2def5d/claude_agent_sdk-0.2.200-py3-none-win_amd64.whl", hash = "sha256:101e5e498a33af57119bd0ba6555ecbc927c2ad79f867c287ecf1cdb64e7f5d6", size = 160060452, upload-time = "2026-12-18T21:18:05.635Z" },
 ]
 
 [[package]]
@@ -2391,7 +2391,7 @@ requires-dist = [
     { name = "authlib", specifier = ">=1.6.9,<2" },
     { name = "bitsandbytes", marker = "extra == 'huggingface'", specifier = ">=0.42.0" },
     { name = "boto3", specifier = ">=1.34.0" },
-    { name = "claude-agent-sdk", specifier = ">=0.2.199" },
+    { name = "claude-agent-sdk", specifier = ">=0.2.200" },
     { name = "click", specifier = ">=8.0.0" },
     { name = "croniter", specifier = "==6.2.4" },
     { name = "cryptography", specifier = ">=42.0.0" },

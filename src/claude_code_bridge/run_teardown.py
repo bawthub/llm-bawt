@@ -63,7 +63,7 @@ logger = logging.getLogger(__name__)
 # claude-agent-sdk versions whose private layout this module was verified
 # against (``client._transport._process``, ``close()`` escalation). The
 # claude-code-bridge image floor and uv.lock must agree; the dependency-lock
-# test enforces this (TASK-1269). 0.2.189, 0.2.190 (argv --flag=value only) 0.2.193 (sandbox settings merge, --await-initialize on resume), 0.2.194 (opt-in wait_for_background_agents; close() only adds a warning before SIGTERM), 0.2.195 (set_permission_mode returns the mode; transport untouched), 0.2.198 (close() also stops the CLI when a raw asyncio cancel hits it; _transport._process unchanged, our SIGKILL backstop still wins) and 0.2.199 (bundled CLI bump only; Python identical to 0.2.198) leave teardown unchanged.
+# test enforces this (TASK-1269). 0.2.189, 0.2.190 (argv --flag=value only) 0.2.193 (sandbox settings merge, --await-initialize on resume), 0.2.194 (opt-in wait_for_background_agents; close() only adds a warning before SIGTERM), 0.2.195 (set_permission_mode returns the mode; transport untouched), 0.2.198 (close() also stops the CLI when a raw asyncio cancel hits it; _transport._process unchanged, our SIGKILL backstop still wins) 0.2.199 and 0.2.200 (bundled CLI bumps only; Python identical to 0.2.198) leave teardown unchanged.
 VERIFIED_SDK_VERSIONS = frozenset(
     {
         "0.2.160",
@@ -80,6 +80,7 @@ VERIFIED_SDK_VERSIONS = frozenset(
         "0.2.195",
         "0.2.198",
         "0.2.199",
+        "0.2.200",
     }
 )
 
