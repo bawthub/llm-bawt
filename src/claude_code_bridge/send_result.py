@@ -10,6 +10,7 @@ from agent_bridge.events import AgentEventKind
 
 from ._bridge_helpers import _fmt_tokens, _read_latest_compact_metadata
 from .context_breakdown import compact_context_breakdown
+from .local_command import result_fallback_text
 from .reasoning_ledger import record_thinking, resident_reasoning
 from .send_usage import CONTEXT_BREAKDOWN_UNAVAILABLE, apply_provider_reported_cost
 from .send_errors import retry_exhausted_text
@@ -49,6 +50,9 @@ class ClaudeResultMixin:
         full_text = "".join(text_parts)
         if not full_text and assistant_snapshot_text:
             full_text = assistant_snapshot_text
+        if not full_text:
+            # A local slash command (/recap) answers in the result only.
+            full_text = result_fallback_text(msg)
         if not full_text and api_retry_count > 0:
             full_text = retry_exhausted_text(api_retry_count, api_last_error)
 

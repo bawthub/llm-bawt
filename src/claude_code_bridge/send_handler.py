@@ -31,6 +31,7 @@ from ._bridge_helpers import (
 )
 from .active_run import STEER_INTERRUPTED_TOOL_RESULT, ClaudeActiveRun
 from .inbox_consumer import InboxRun
+from .local_command import local_command_text
 from .native_auth import resolve_native_route
 from .send_errors import (
     AuthRetryPolicy,
@@ -709,6 +710,13 @@ class ClaudeSendMixin(
                             except StopAsyncIteration:
                                 break
                             phase_tracker.on_sdk_message()
+                            # TASK-3539: a local slash command (/recap) prints
+                            # its answer instead of streaming one.
+                            local_stdout = local_command_text(msg)
+                            if local_stdout and not getattr(msg, "parent_tool_use_id", None):
+                                text_parts.append(
+                                    ("\n\n" if text_parts else "") + local_stdout
+                                )
 
                             # Session-mirror write failure. MirrorErrorMessage is a
                             # SystemMessage subclass the SDK emits when its
