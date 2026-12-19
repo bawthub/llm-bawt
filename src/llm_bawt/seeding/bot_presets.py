@@ -397,15 +397,22 @@ class EndpointChoice:
     endpoint_id: int
     label: str
     vendor: str
+    #: Runs on a subscription login (flat rate), so it is the natural chat default.
+    subscription: bool = False
+    #: Registered automatically for background jobs only; never an automatic chat pick.
+    jobs_only: bool = False
 
 
 def choose_endpoint(preset: BotPreset, usable: list[EndpointChoice]) -> EndpointChoice | None:
-    """The first usable endpoint from the preset's preferred vendors, else any usable one."""
+    """The automatic model for *preset*: subscriptions first, then the preset's
+    preferred vendors, never a model registered only for background jobs (TASK-3524).
+    """
+    candidates = sorted((c for c in usable if not c.jobs_only), key=lambda c: not c.subscription)
     for vendor in preset.provider_preference:
-        for choice in usable:
+        for choice in candidates:
             if choice.vendor == vendor:
                 return choice
-    return usable[0] if usable else None
+    return candidates[0] if candidates else None
 
 
 def plan(selection: list[str], known: Mapping[str, BotPreset], usable: list[EndpointChoice],
@@ -427,7 +434,7 @@ def plan(selection: list[str], known: Mapping[str, BotPreset], usable: list[Endp
             row.update(action="blocked", reason="The chosen model is not usable by an agent on this install.")
         elif choice is None:
             wants = ", ".join(preset.provider_preference) or "any provider"
-            row.update(action="blocked",
+            row.update(action="blocked", code="no_chat_model",
                        reason=("No model in your library can run this agent yet. Connect a provider "
                                f"({wants}), then add one of its models in Setup."))
         else:

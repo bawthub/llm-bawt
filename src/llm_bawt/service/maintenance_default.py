@@ -31,6 +31,9 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SETTING_KEY = "maintenance_model"
+#: The model this module registered for jobs, so Setup never makes it every
+#: bot's chat model by default (TASK-3524).
+AUTO_REGISTERED_KEY = "setup.jobs_only_model"
 _MISS_TTL_SECONDS = 60.0
 
 _lock = threading.Lock()
@@ -245,6 +248,15 @@ def _reload_catalog(config: Any) -> None:
         config.install_model_catalog(ModelCatalogStore(get_model_catalog_engine(config)).load())
 
 
+def _mark_auto_registered(config: Any, ref: str) -> None:
+    try:
+        from ..runtime_settings import RuntimeSettingsStore
+
+        RuntimeSettingsStore(config).set_value("global", "*", AUTO_REGISTERED_KEY, ref)
+    except Exception as error:
+        log.warning("could not record %s as jobs-only: %s", ref, error)
+
+
 def register_small_model_on_empty_connection(config: Any) -> str | None:
     """Register and return the best small model on a connected key route that has no models yet."""
     from .model_discovery import discover_models
@@ -277,6 +289,7 @@ def register_small_model_on_empty_connection(config: Any) -> str | None:
             _reload_catalog(config)
             ref = f"{model_id}@{path_key}"
             log.info("maintenance default: registered %s from the live model list", ref)
+            _mark_auto_registered(config, ref)
             if _usable(config, ref, "registered small model"):
                 return ref
     return None

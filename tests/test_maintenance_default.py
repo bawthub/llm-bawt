@@ -29,6 +29,11 @@ class _Store:
         _Store.writes.append(args)
         return args[-1]
 
+    def set_value(self, *args):
+        _Store.marks.append(args)
+
+    marks: list = []
+
 
 def _setup(monkeypatch, bots, defs, keys=None):
     _Store.writes = []
@@ -210,6 +215,8 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
     assert md.ensure_default_maintenance_model(config) == "acme/tiny-2-mini@keyed-chat"
     assert registered == ["acme/tiny-2-mini@keyed-chat"]
     assert _Store.writes == [("global", "*", "maintenance_model", "acme/tiny-2-mini@keyed-chat")]
+    # Setup must not offer it as every bot's chat model (TASK-3524).
+    assert ("global", "*", md.AUTO_REGISTERED_KEY, "acme/tiny-2-mini@keyed-chat") in _Store.marks
 
 
 def _probe(monkeypatch, reachable):

@@ -130,6 +130,21 @@ def test_plan_prefers_vendor_skips_existing_and_blocks_without_endpoint():
     assert override[0]["action"] == "blocked"
 
 
+def test_plan_never_defaults_to_jobs_only_model_and_prefers_subscription():
+    """TASK-3524: a subscription then an API key added for jobs; the jobs model
+    sorted first and became every bot's model."""
+    known = bp.presets_by_ref([bp.parse_pack(_pack(provider_preference=[]))])
+    jobs = bp.EndpointChoice(2, "haiku@openrouter-chat", "openrouter", jobs_only=True)
+    key = bp.EndpointChoice(3, "flash@openrouter", "openrouter")
+    sub = bp.EndpointChoice(1, "gpt@openai-oauth", "openai", subscription=True)
+    rows = bp.plan(["extra/alpha"], known, [jobs, key, sub], set(), None)
+    assert rows[0]["endpoint_id"] == 1
+    only_jobs = bp.plan(["extra/alpha"], known, [jobs], set(), None)
+    assert only_jobs[0]["action"] == "blocked" and only_jobs[0]["code"] == "no_chat_model"
+    chosen = bp.plan(["extra/alpha"], known, [jobs], set(), None, {"extra/alpha": 2})
+    assert chosen[0]["action"] == "create" and chosen[0]["endpoint_id"] == 2
+
+
 def test_setup_preset_routes_registered():
     from llm_bawt.service.routes import setup_presets_router
 
