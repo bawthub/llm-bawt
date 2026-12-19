@@ -22,6 +22,12 @@ from typing import Any
 # reads as a stall. Detection resolution is the watchdog health interval.
 STALL_AFTER_SECONDS = 90.0
 
+# While a tool_use block is open the model is writing its argument. The
+# Anthropic API emits tool input one complete key/value at a time, so a large
+# argument (a whole HTML page) is minutes of silence that is still progress.
+# Only a much longer silence there means a dead stream.
+TOOL_INPUT_STALL_AFTER_SECONDS = 600.0
+
 PhasePublisher = Callable[[str, dict[str, Any]], None]
 
 
@@ -86,12 +92,16 @@ class TurnPhaseTracker:
         model: str | None = None,
         context_tokens: Callable[[], int | None] | None = None,
         stall_after: float = STALL_AFTER_SECONDS,
+        tool_input_stall_after: float = TOOL_INPUT_STALL_AFTER_SECONDS,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._publish = publish
         self.model = model
         self._context_tokens = context_tokens
         self._stall_after = stall_after
+        self._tool_input_stall_after = tool_input_stall_after
+        # Index of the tool_use block whose input the model is still writing.
+        self._open_tool_block: int | None = None
         self._clock = clock
         self.phase: TurnPhase | None = None
         self.since: float | None = None
@@ -149,20 +159,30 @@ class TurnPhaseTracker:
         self.transition(TurnPhase.WAITING_MODEL)
 
     def on_stream_event(self, event: dict) -> None:
-        if event.get("type") != "content_block_start":
+        kind = event.get("type")
+        if kind == "content_block_stop":
+            if event.get("index") == self._open_tool_block:
+                self._open_tool_block = None
             return
+        if kind == "message_start":
+            self._open_tool_block = None
+            return
+        if kind != "content_block_start":
+            return
+        block_type = (event.get("content_block") or {}).get("type")
+        self._open_tool_block = event.get("index") if block_type == "tool_use" else None
         # Compaction runs its own model call; its stream blocks (a thinking
         # block first) must not relabel the turn "Thinking" until the SDK
         # reports compact_result.
         if self.phase == TurnPhase.COMPACTING:
             return
-        block_type = (event.get("content_block") or {}).get("type")
         phase = _BLOCK_PHASES.get(block_type or "")
         if phase is not None:
             self.transition(phase)
 
     def on_tool_results(self, open_tools: int) -> None:
         """All tool results are in: the next model call is pending."""
+        self._open_tool_block = None
         if open_tools == 0:
             self.transition(TurnPhase.WAITING_MODEL)
 
@@ -228,7 +248,9 @@ class TurnPhaseTracker:
         if self.phase is None or self.phase in _SILENCE_EXPLAINED:
             return
         waited = health.get("wait_elapsed_seconds")
-        if isinstance(waited, (int, float)) and waited >= self._stall_after:
+        limit = (self._tool_input_stall_after if self._open_tool_block is not None
+                 else self._stall_after)
+        if isinstance(waited, (int, float)) and waited >= limit:
             self.transition(TurnPhase.STALLED)
 
     def on_sdk_message(self) -> None:

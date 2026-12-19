@@ -204,3 +204,35 @@ def test_proxy_status_without_tracker_keeps_legacy_event():
 
     assert len(harness.events) == 1
     assert harness.events[0]["kind"] is AgentEventKind.UPSTREAM_STATUS
+
+
+def test_open_tool_input_is_not_a_stall_until_the_long_bound():
+    """A big tool argument streams no deltas for minutes; that is writing."""
+    tracker, published, _clock = _tracker(stall_after=90, tool_input_stall_after=600)
+    tracker.on_turn_start()
+    tracker.on_stream_event({"type": "content_block_start", "index": 1,
+                             "content_block": {"type": "tool_use", "name": "playground_send"}})
+    tracker.on_health({"phase": "sdk_idle", "wait_elapsed_seconds": 300.0})
+    assert _phases(published) == ["waiting_model", "streaming"]
+
+    tracker.on_health({"phase": "sdk_idle", "wait_elapsed_seconds": 600.0})
+    assert _phases(published)[-1] == "stalled"
+
+
+def test_closed_tool_block_restores_the_normal_stall_bound():
+    tracker, published, _clock = _tracker(stall_after=90, tool_input_stall_after=600)
+    tracker.on_turn_start()
+    tracker.on_stream_event({"type": "content_block_start", "index": 0,
+                             "content_block": {"type": "tool_use"}})
+    tracker.on_stream_event({"type": "content_block_stop", "index": 0})
+    tracker.on_health({"phase": "sdk_idle", "wait_elapsed_seconds": 90.0})
+    assert _phases(published)[-1] == "stalled"
+
+    # A new model message also clears a block whose stop never arrived.
+    tracker, published, _clock = _tracker(stall_after=90, tool_input_stall_after=600)
+    tracker.on_turn_start()
+    tracker.on_stream_event({"type": "content_block_start", "index": 0,
+                             "content_block": {"type": "tool_use"}})
+    tracker.on_stream_event({"type": "message_start"})
+    tracker.on_health({"phase": "sdk_idle", "wait_elapsed_seconds": 90.0})
+    assert _phases(published)[-1] == "stalled"
