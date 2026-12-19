@@ -53,6 +53,11 @@ class PromptLLMBawt(BoundAgentLLMBawt):
         self.load_history()
 
 
+def is_unpinned_card_wakeup(record) -> bool:
+    """TASK-3261: a card wake-up left unpinned at prepare, run as an ordinary turn."""
+    return (record.metadata.get("prompt_schedule") or {}).get("card_session") == "current"
+
+
 def prompt_delivery_record(service, request):
     """Identify automation only from the already validated durable receipt."""
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
@@ -63,8 +68,9 @@ def prompt_delivery_record(service, request):
     if record and (getattr(record, "metadata", None) or {}).get("prompt_schedule"):
         payload = dispatcher.store.payload(record.id) or {}
         chat = record.metadata["prompt_schedule"].get("execution") == CHAT_EXECUTION
-        if chat:
-            # An ordinary chat turn in the owner's active conversation (TASK-2817).
+        if chat or is_unpinned_card_wakeup(record):
+            # An ordinary chat turn in the owner's active conversation (TASK-2817),
+            # or an unpinned card wake-up whose session dispatch picks (TASK-3261).
             if request.session_id is not None or not request.model:
                 raise ValueError("Scheduled chat delivery requires its bound model and no thread")
         elif not request.session_id or not request.model:

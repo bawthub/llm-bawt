@@ -185,6 +185,9 @@ class PromptDeliveryWorker:
                         # The audience user; a bot-created run's author is the bot.
                         "owner_user_id": snapshot["owner_user_id"],
                         **({"execution": CHAT_EXECUTION} if chat else {}),
+                        # TASK-3261: an unpinned card wake-up runs as an ordinary
+                        # turn; dispatch picks its session under the target lock.
+                        **({"card_session": CARD_CURRENT} if unpinned and not chat else {}),
                     }, **({NATIVE_TURN: True} if chat else {})},
                     producer="schedule", connection=session.connection(),
                     # schedule_held above already waited out any live gate; hold

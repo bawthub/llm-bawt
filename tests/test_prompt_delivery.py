@@ -1137,6 +1137,35 @@ def test_unpinned_card_wakeup_enqueues_and_claims_without_a_thread(rig, monkeypa
         assert load_claim_head(conn, BOT, rig.service.config)["id"] == record.id
 
 
+def test_unpinned_card_wakeup_runs_as_an_ordinary_turn(rig, monkeypatch):
+    # Live regression: every unpinned card wake-up failed at stream selection
+    # with "requires its explicit thread". It runs as an ordinary agent turn
+    # (no automation instance), so bind routes it to the current session.
+    from llm_bawt.service.schemas import ChatCompletionRequest
+    from llm_bawt.service.stream_execution_selection import select_stream_execution
+
+    _route_card_to(rig, monkeypatch, "personal", {})
+    _, run = reserve(rig, clear=False, task="TASK-7", model=None)
+    record = enqueue(rig, run)
+    assert rig.delivery.get(record.id).metadata["prompt_schedule"]["card_session"] == CARD_CURRENT
+    payload = rig.delivery.payload(record.id)
+    request = ChatCompletionRequest(**{k: v for k, v in payload.items()
+                                       if k not in {"prefer_steer", "inter_bot_delivery_id"}},
+                                    inter_bot_delivery_id=record.id)
+    resolved = []
+    rig.service._resolve_request_model = lambda model, bot, local: (resolved.append(model) or (model, []))
+    model, warnings, instance, prompt_record = select_stream_execution(
+        rig.service, request, BOT, local_mode=False)
+    assert (warnings, instance, prompt_record) == ([], None, None)
+    assert resolved == [payload["model"]] and model == payload["model"]
+    with pytest.raises(ValueError):
+        select_stream_execution(rig.service, request.model_copy(update={"session_id": "personal"}),
+                                BOT, local_mode=False)
+    rig.service._resolve_request_model = lambda model, bot, local: ("first", ["fell back"])
+    with pytest.raises(ValueError, match="bound model"):
+        select_stream_execution(rig.service, request, BOT, local_mode=False)
+
+
 def test_unrouted_wakeup_still_refuses_an_active_thread(rig):
     _, run = reserve(rig)
     record = enqueue(rig, run)
