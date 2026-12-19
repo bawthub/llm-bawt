@@ -62,6 +62,12 @@ FINISHED_NOTE_RULE = (
     "\"finished\" requires a non-empty note naming what wakes you next for your task "
     "(e.g. \"gate receipt\", \"a reviewer's reply\", \"none: task closed\")."
 )
+# TASK-3553: the resume after a "stopping" ack is the wake-up; a bot that also
+# schedules one (or messages itself) gets a redundant second turn.
+STOPPING_WAKE_RULE = (
+    "A \"stopping\" bot is woken with its note when the operation ends, so do not "
+    "schedule a wake-up or send yourself a message for it; a \"finished\" bot is not woken."
+)
 
 # The control steer (B3) the app's quiesce control pump sends into each held
 # running turn, at the next tool boundary.
@@ -73,8 +79,8 @@ DEFAULT_QUIESCE_REQUEST = (
     "stopping point, save or note anything that would be lost, and end your turn "
     "now. Do not start new work and do not poll. If you can, first call "
     "<mcp>ops_quiesce_ack with status \"finished\" or \"stopping\" and a note, or "
-    "\"cannot_stop\" with a short note saying what you are waiting on. A \"stopping\" "
-    "bot is woken with its note when the operation ends; a \"finished\" bot is not.\n"
+    "\"cannot_stop\" with a short note saying what you are waiting on. "
+    + STOPPING_WAKE_RULE + "\n"
     + FINISHED_DEFINITION + "\n" + FINISHED_NOTE_RULE + "]"
 )
 
@@ -161,7 +167,7 @@ def render_quiesce_interrupt_frame(bot_id: str | None) -> str:
 
 __all__ = [
     "DEFAULT_END_TURN_NEW_TURN", "DEFAULT_END_TURN_NO_RECEIPT", "DEFAULT_QUIESCE_INTERRUPT_FRAME",
-    "DEFAULT_QUIESCE_REQUEST", "DEFAULT_RECEIPT", "FINISHED_DEFINITION", "FINISHED_NOTE_RULE", "DEFAULT_RESUME", "DEFAULT_RESUME_BLOCKED", "END_TURN_NEW_TURN_KEY", "END_TURN_NO_RECEIPT_KEY",
+    "DEFAULT_QUIESCE_REQUEST", "DEFAULT_RECEIPT", "FINISHED_DEFINITION", "FINISHED_NOTE_RULE", "DEFAULT_RESUME", "DEFAULT_RESUME_BLOCKED", "STOPPING_WAKE_RULE", "END_TURN_NEW_TURN_KEY", "END_TURN_NO_RECEIPT_KEY",
     "QUIESCE_INTERRUPT_FRAME_KEY", "QUIESCE_INTERRUPT_SLOT", "QUIESCE_REQUEST_KEY", "RECEIPT_KEY", "RESUME_BLOCKED_KEY", "RESUME_KEY", "SEEDS",
     "render_quiesce_interrupt_frame", "resolve",
 ]

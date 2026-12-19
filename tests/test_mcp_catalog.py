@@ -242,7 +242,8 @@ async def test_catalog_token_budgets():
     descriptions = [len(encoder.encode(tool.description or "")) for tool in tools]
     # TASK-2121: the user required their "finished" definition verbatim in
     # ops_quiesce_ack's description, so that one tool has its own cap.
-    exempt = {"ops_quiesce_ack": 303}
+    # TASK-3553 added "needs no wake-up of its own" for a stopping ack.
+    exempt = {"ops_quiesce_ack": 313}
     for tool, size in zip(tools, descriptions):
         assert size <= exempt.get(tool.name, 100), f"{tool.name}: {size} description tokens"
     # x_counts + x_search relevancy/operator hints: measured 3,251 (was <=3,200).

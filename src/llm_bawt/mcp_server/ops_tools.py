@@ -309,7 +309,8 @@ async def ops_quiesce_ack(status: QuiesceAckStatus, note: QuiesceAckNote = None)
     An operation is waiting for your turn to end before it runs. ``"finished"``:
     nothing is left to resume (TASK-2121; the user's definition is in the catalog description), so you are
     not woken when the operation ends; it needs a ``note`` naming what wakes
-    you next. ``"stopping"``: you pause mid-work and are resumed with your note.
+    you next. ``"stopping"``: you pause mid-work and are resumed with your note, so
+    you need no wake-up or message to yourself for it.
     ``"cannot_stop"``: you cannot stop safely; the note says why.
 
     Returns:

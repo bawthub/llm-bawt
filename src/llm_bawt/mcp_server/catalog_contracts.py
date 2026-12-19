@@ -121,7 +121,8 @@ TOOL_SUMMARIES: dict[str, str] = {
     # description; it is the one tool exempt from the 100-token cap.
     "ops_quiesce_ack": (
         "Answer the quiesce holding this turn: finished|stopping|cannot_stop, with a note. "
-        "A stopping bot is resumed with its note; a finished bot is not.\n"
+        "A stopping bot is resumed with its note, so it needs no wake-up of its own; "
+        "a finished bot is not.\n"
         + FINISHED_DEFINITION + "\n" + FINISHED_NOTE_RULE
     ),
     "media_lookup": "Search movie/series titles before media_add; returns exact external IDs and existing-library status. kind: auto|movie|series.",
