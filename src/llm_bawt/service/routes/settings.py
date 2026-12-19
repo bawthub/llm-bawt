@@ -301,8 +301,11 @@ async def _end_voice_calls(service, slug: str) -> None:
 _BAWTHUB_CLEANUP_DELAYS = (0.0, 1.0, 3.0)
 
 
-async def _remove_bawthub_rows(slug: str, before: str) -> dict:
+async def _remove_bawthub_rows(slug: str, before: str, *, keep_data: bool = False) -> dict:
     """TASK-3403: after a purge, BawtHub removes its own rows naming the bot.
+
+    ``keep_data`` (a profile-only delete, TASK-3536): BawtHub only unassigns
+    the bot's open task cards and keeps everything else.
 
     Its notifications, task-chat links, workspaces and the like, from before
     ``before`` (ISO time the delete began), so a bot recreated under the slug
@@ -318,6 +321,7 @@ async def _remove_bawthub_rows(slug: str, before: str) -> dict:
     from ...mcp_server.task_api import BASE_URL
 
     url = BASE_URL.rstrip("/") + f"/api/system/bots/{quote(slug, safe='')}/deleted"
+    params = {"before": before, **({"keep_data": "1"} if keep_data else {})}
     error = "unknown"
     for delay in _BAWTHUB_CLEANUP_DELAYS:
         if delay:
@@ -325,7 +329,7 @@ async def _remove_bawthub_rows(slug: str, before: str) -> dict:
         try:
             async with httpx.AsyncClient() as http:
                 response = await http.post(
-                    url, params={"before": before}, headers={"X-Agent-Cron": "bot-delete"},
+                    url, params=params, headers={"X-Agent-Cron": "bot-delete"},
                     timeout=10, auth=service_auth())
             if response.status_code in (409, 422):
                 error = f"HTTP {response.status_code}"
@@ -339,7 +343,8 @@ async def _remove_bawthub_rows(slug: str, before: str) -> dict:
             error = type(exc).__name__
     logger.warning("Deleted bot %s but could not remove its BawtHub rows (%s)", slug, error)
     return {"status": "failed", "error": error,
-            "retry": f"POST /v1/bots/{quote(slug, safe='')}/bawthub-cleanup?before={quote(before)}"}
+            "retry": f"POST /v1/bots/{quote(slug, safe='')}/bawthub-cleanup?before={quote(before)}"
+                     + ("&keep_data=true" if keep_data else "")}
 
 
 def _reload_bot_registry() -> None:
@@ -1236,13 +1241,16 @@ async def delete_bot_profile(
 
     await _publish_bot_profile_changed(service, normalized_slug)
     await _end_voice_calls(service, normalized_slug)
-    return {"success": True, "slug": normalized_slug}
+    # TASK-3536: the data stays, but its open cards can't stay owned by a missing bot.
+    cleanup = await _remove_bawthub_rows(normalized_slug, started, keep_data=True)
+    return {"success": True, "slug": normalized_slug, "bawthub_cleanup": cleanup}
 
 
 @router.post("/v1/bots/{slug}/bawthub-cleanup", tags=["System"])
 async def retry_bawthub_cleanup(
     slug: str,
     before: str = Query(..., description="The `before` from the delete's failed bawthub_cleanup"),
+    keep_data: bool = Query(False, description="Profile-only delete: only unassign open cards"),
 ):
     """TASK-3403: retry BawtHub's cleanup after a purge whose cleanup failed.
 
@@ -1257,7 +1265,7 @@ async def retry_bawthub_cleanup(
         datetime.fromisoformat(before)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="before must be an ISO 8601 time") from exc
-    return {"slug": normalized_slug, "bawthub_cleanup": await _remove_bawthub_rows(normalized_slug, before)}
+    return {"slug": normalized_slug, "bawthub_cleanup": await _remove_bawthub_rows(normalized_slug, before, keep_data=keep_data)}
 
 
 @router.post("/v1/bots/{slug}/purge-data", tags=["System"])

@@ -104,6 +104,17 @@ async def test_purge_reports_the_bot_to_bawthub(voice_backend):
 
 
 @pytest.mark.asyncio
+async def test_profile_only_delete_asks_bawthub_to_unassign_open_cards(voice_backend, monkeypatch):
+    # TASK-3536: keep_data=1 tells BawtHub to keep the data and only unassign open cards.
+    monkeypatch.setattr(settings_routes, "_BAWTHUB_CLEANUP_DELAYS", (0.0,))
+    calls, install = voice_backend
+    install(lambda _r: httpx.Response(503))
+    result = await settings_routes._remove_bawthub_rows("gone-bot", BEFORE, keep_data=True)
+    assert calls[0].url.params["keep_data"] == "1"
+    assert result["retry"].endswith("&keep_data=true")
+
+
+@pytest.mark.asyncio
 async def test_a_transient_bawthub_failure_is_retried(voice_backend, monkeypatch):
     monkeypatch.setattr(settings_routes, "_BAWTHUB_CLEANUP_DELAYS", (0.0, 0.0, 0.0))
     calls, install = voice_backend

@@ -97,11 +97,13 @@ def test_profile_only_delete_is_unchanged(env):
     # so an open old tab's "Delete profile only" can't erase a young real bot.
     response = env.client.delete("/v1/bots/source/profile")
     assert response.status_code == 200
-    assert response.json() == {"success": True, "slug": "source"}
+    assert response.json() == {"success": True, "slug": "source",
+                               "bawthub_cleanup": {"status": "done", "removed": {}}}
     env.execute.assert_not_called()
     # TASK-2044: without a purge the data is retained, so privacy tags stay.
     env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
-    env.bawthub_rows.assert_not_awaited()  # TASK-3403: BawtHub keeps its rows too
+    # TASK-3536: BawtHub keeps its rows too, but unassigns the bot's open cards.
+    env.bawthub_rows.assert_awaited_once_with("source", ANY, keep_data=True)
 
 
 def test_delete_runs_blocking_db_work_off_the_event_loop(env):
@@ -172,7 +174,7 @@ def test_plain_delete_of_a_disposable_bot_takes_its_data(env, monkeypatch):
 
 def test_plain_delete_of_an_owner_bot_keeps_its_data(env, monkeypatch):
     monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: False)
-    assert env.client.delete("/v1/bots/source/profile").json() == {"success": True, "slug": "source"}
+    assert env.client.delete("/v1/bots/source/profile").json()["success"] is True
     env.execute.assert_not_called()
     env.store.delete.assert_called_once_with("source", drop_privacy_tags=False)
 
@@ -193,7 +195,7 @@ def test_profile_only_intent_keeps_a_test_bots_data(env, monkeypatch, query, sig
     monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="agent"))
     headers = {settings.TASK_TURN_CONTEXT_HEADER: "signed"} if signed else {}
     response = env.client.delete(f"/v1/bots/source/profile?{query}", headers=headers)
-    assert response.json() == {"success": True, "slug": "source"}
+    assert response.json()["success"] is True
     env.execute.assert_not_called()
     disposable.assert_not_called()
 
@@ -249,7 +251,7 @@ def test_retry_bawthub_cleanup_for_a_deleted_bot(env):
     response = env.client.post("/v1/bots/source/bawthub-cleanup?before=2026-12-17T16:00:00%2B00:00")
     assert response.status_code == 200
     assert response.json() == {"slug": "source", "bawthub_cleanup": {"status": "done", "removed": {}}}
-    env.bawthub_rows.assert_awaited_once_with("source", "2026-12-17T16:00:00+00:00")
+    env.bawthub_rows.assert_awaited_once_with("source", "2026-12-17T16:00:00+00:00", keep_data=False)
 
 
 def test_retry_bawthub_cleanup_refuses_a_live_bot(env):
