@@ -523,8 +523,14 @@ def test_silent_websocket_recovers_over_http_without_outer_cli_retry(monkeypatch
 CHATTER_INTERVAL_S = 1.0
 
 
+@pytest.mark.parametrize("chatter_for", [None, 10.0])
 @pytest.mark.parametrize("committed_kind", ["reasoning", "text", "tool"])
-def test_productive_stall_after_committed_output_never_replays(monkeypatch, committed_kind):
+def test_productive_stall_after_committed_output_never_replays(
+    monkeypatch, committed_kind, chatter_for,
+):
+    # TASK-3554: while keepalives flow the model is busy out of sight (hidden
+    # reasoning, a tool call sent whole), so no "stalled" notice; it shows
+    # only once the wire is quiet too. chatter_for=None chatters forever.
     from claude_code_bridge.proxy.adapters.openai_chatgpt import OpenAIChatGPTAdapter
     from claude_code_bridge.proxy import retry
     from claude_code_bridge.proxy.request_context import ProxyRequestContext
@@ -573,7 +579,10 @@ def test_productive_stall_after_committed_output_never_replays(monkeypatch, comm
                 # Non-productive keepalive traffic: the socket never goes
                 # idle, but no output arrives, so only the productive-idle
                 # deadline can end the stream.
-                while True:
+                began = asyncio.get_running_loop().time()
+                while chatter_for is None or (
+                    asyncio.get_running_loop().time() - began < chatter_for
+                ):
                     await socket.events.put({"type": "response.in_progress"})
                     await asyncio.sleep(CHATTER_INTERVAL_S)
 
@@ -607,9 +616,10 @@ def test_productive_stall_after_committed_output_never_replays(monkeypatch, comm
             joined = b"".join(chunks)
             assert adapter._chatgpt_transport.connector.await_count == 1
             assert b'"type":"api_error"' in joined
-            assert [status["state"] for status in statuses] == [
-                "waiting", "stalled", "failed",
-            ]
+            assert [status["state"] for status in statuses] == (
+                ["waiting", "failed"] if chatter_for is None
+                else ["waiting", "stalled", "failed"]
+            )
             # One-sided: the production productive-idle deadline was honored.
             # timing-ok: virtual clock (run_timing): loop.time() is exact and never waits
             assert (loop.time() - began

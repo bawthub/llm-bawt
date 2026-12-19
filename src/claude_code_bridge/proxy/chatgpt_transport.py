@@ -62,6 +62,12 @@ DEFAULT_ARGUMENT_STREAM_TIMEOUT = 240.0
 # Report a live "stalled" status this long into a productive-idle stretch,
 # well before the retry decision, so the UI never sits silent.
 DEFAULT_STALL_NOTICE_AFTER = 30.0
+# TASK-3554. A productive-idle stretch is often the model working out of
+# sight: hidden reasoning, or a tool call whose arguments arrive in one delta
+# at the end (observed 30-62s of only SSE keepalive comments, then the whole
+# call). The upstream keeps sending bytes then, so the notice also waits for
+# this long with nothing at all on the wire: it means "no reply", not "busy".
+DEFAULT_STALL_NOTICE_QUIET = 15.0
 
 
 def lite_request(body: dict, scope: str) -> dict:
@@ -435,12 +441,20 @@ class ChatGPTStream:
                 "arguments",
             ))
         if not self.stall_noticed and self.context is not None:
-            candidates.append((
-                self.last_productive_activity_at
-                + self._limit("stall_notice_after", DEFAULT_STALL_NOTICE_AFTER),
-                "notice",
-            ))
+            candidates.append((self._notice_at(), "notice"))
         return min(candidates, key=lambda candidate: candidate[0])
+
+    def _notice_at(self) -> float:
+        """When to say the model sent nothing: productive-idle and wire-quiet."""
+        last_wire = self.last_transport_activity_at
+        body_ms = getattr(self.progress, "last_body_ms", None)
+        if isinstance(body_ms, (int, float)):
+            last_wire = max(last_wire, self.started_at + body_ms / 1000.0)
+        return max(
+            self.last_productive_activity_at
+            + self._limit("stall_notice_after", DEFAULT_STALL_NOTICE_AFTER),
+            last_wire + self._limit("stall_notice_quiet", DEFAULT_STALL_NOTICE_QUIET),
+        )
 
     def _report_stall_notice(self, now: float) -> None:
         """Tell the UI the upstream has gone quiet; keep waiting on it."""
@@ -516,7 +530,9 @@ class ChatGPTStream:
                     return pending.result()
                 now = time.monotonic()
                 if phase == "notice":
-                    self._report_stall_notice(now)
+                    # Keepalive bytes may have arrived during the wait.
+                    if self._notice_at() <= now:
+                        self._report_stall_notice(now)
                     continue
                 raise self._timeout(phase, now)
         finally:
