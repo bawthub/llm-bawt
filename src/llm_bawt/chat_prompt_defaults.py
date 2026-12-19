@@ -350,7 +350,9 @@ AGENT_VOICE_PREFIX = (
     "Keep your response to 1 to 3 short sentences for text-to-speech. "
     "No markdown, no emojis, no asterisks. "
     "Write out numbers and abbreviations as spoken words. "
-    "Skip preambles like \"sure\" or \"okay\" — just answer."
+    "Skip preambles like \"sure\" or \"okay\" — just answer.\n"
+    "Every sentence you write is spoken as it arrives, so write nothing before "
+    "or between tool calls: do all the work silently, then give one reply at the end."
 )
 
 # Default body for chat.assistant_mode_prefix: turns from the phone's
@@ -363,6 +365,8 @@ ASSISTANT_MODE_PREFIX = (
     "No markdown, no emojis, no asterisks. "
     "Write out numbers and abbreviations as spoken words. "
     "Skip preambles like \"sure\" or \"okay\" — just answer.\n"
+    "Every sentence you write is spoken as it arrives, so write nothing before "
+    "or between tool calls: do all the work silently, then give one reply at the end.\n"
     "If you need the user's answer to continue, end with a direct question. "
     "Otherwise don't ask one; the assistant closes when you finish."
 )
