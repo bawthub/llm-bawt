@@ -250,6 +250,22 @@ def test_falls_back_to_well_known_without_www_authenticate(store):
     assert params["resource"] == MCP_URL and "mcp" in params["scope"]
 
 
+def test_a_website_address_is_named_as_a_website(store):
+    """A web app's SPA answers every path with HTML, so there is no metadata to find."""
+    page = lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text="<html></html>")
+    oauth = McpOAuth(None, store=store,
+                     client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(page), **kw))
+    with pytest.raises(IntegrationError, match="not_mcp_server"):
+        oauth.start(SERVER, ORIGIN, SETTINGS)
+
+
+def test_a_server_without_metadata_still_says_so(store):
+    oauth = McpOAuth(None, store=store,
+                     client_factory=lambda **kw: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404)), **kw))
+    with pytest.raises(IntegrationError, match="oauth_metadata_not_found"):
+        oauth.start(SERVER, ORIGIN, SETTINGS)
+
+
 @pytest.mark.parametrize("pkce", [("plain",), "S256", ("s256",)])
 def test_refuses_server_without_s256(store, pkce):
     with pytest.raises(IntegrationError, match="pkce_unsupported"):

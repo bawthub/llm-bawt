@@ -73,6 +73,10 @@ def owned_by(record: ConnectionRecord, server: McpServer) -> bool:
             and record.meta.get("server_url") == server.url)
 
 
+def _is_html(response: httpx.Response) -> bool:
+    return "text/html" in response.headers.get("content-type", "").lower()
+
+
 def _json(response: httpx.Response) -> dict | None:
     if response.status_code != 200:
         return None
@@ -174,6 +178,9 @@ def discover(http: httpx.Client, server_url: str) -> dict:
                           headers={"Accept": "application/json, text/event-stream"})
     except httpx.HTTPError as exc:
         raise IntegrationError("server_unreachable") from exc
+    # A web app answers its own address and /.well-known/* with HTML pages; seeing
+    # that tells the operator they entered a website rather than an MCP endpoint.
+    website = _is_html(probe)
     www_auth_url = extract_resource_metadata_from_www_auth(probe) if probe.status_code == 401 else None
     scope = extract_scope_from_www_auth(probe) if probe.status_code == 401 else None
     if www_auth_url:
@@ -181,9 +188,11 @@ def discover(http: httpx.Client, server_url: str) -> dict:
     resource, auth_server = resource_url_from_server_url(server_url), None
     for url in build_protected_resource_metadata_discovery_urls(www_auth_url, server_url):
         try:
-            prm = _json(http.get(url))
+            response = http.get(url)
         except httpx.HTTPError:
-            prm = None
+            response = None
+        website = website or (response is not None and _is_html(response))
+        prm = _json(response) if response is not None else None
         servers = prm.get("authorization_servers") if prm else None
         if isinstance(servers, list) and servers and isinstance(servers[0], str):
             named = prm.get("resource")
@@ -199,14 +208,17 @@ def discover(http: httpx.Client, server_url: str) -> dict:
     metadata = None
     for url in build_oauth_authorization_server_metadata_discovery_urls(auth_server, server_url):
         try:
-            metadata = _json(http.get(url))
+            response = http.get(url)
         except httpx.HTTPError:
-            metadata = None
+            response = None
+        website = website or (response is not None and _is_html(response))
+        metadata = _json(response) if response is not None else None
         if metadata and metadata.get("authorization_endpoint") and metadata.get("token_endpoint"):
             break
         metadata = None
     if metadata is None:
-        raise IntegrationError("oauth_metadata_not_found")
+        raise IntegrationError("not_mcp_server" if website and auth_server is None
+                               else "oauth_metadata_not_found")
     issuer = metadata.get("issuer")
     if not isinstance(issuer, str) or not _same_issuer(issuer, expected_issuer):
         raise IntegrationError("issuer_mismatch")
