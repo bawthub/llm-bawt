@@ -30,6 +30,46 @@ if TYPE_CHECKING:
 router = APIRouter()
 log = get_service_logger(__name__)
 _DISMISSED_QUESTION_RESULT = "[Question dismissed by user.]"
+# TASK-3516: a user message sent while a live question form waits answers the
+# form with this, so the run reaches its next boundary and gets the message.
+_SUPERSEDED_QUESTION_RESULT = (
+    "[The user did not answer this form; they sent a new message instead, "
+    "which follows. Treat the question as dismissed and respond to that message.]"
+)
+
+
+async def _dismiss_live_question_for_message(service: Any, turn_id: str, bot_id: str, user_id: str) -> bool:
+    """Release a live question form held on ``turn_id`` (TASK-3516).
+
+    A steer queues at the next tool boundary, which never comes while the
+    AskUserQuestion call waits for its answer. Dismissing the form lets the
+    run continue and deliver the user's message at once.
+    """
+    pq_store = getattr(service, "_pending_question_store", None)
+    if pq_store is None:
+        return False
+    row = await asyncio.to_thread(pq_store.get_by_turn, turn_id)
+    if row is None or row.status != "awaiting_live" or not row.session_key:
+        return False
+    if not await asyncio.to_thread(pq_store.dismiss_live, row.tool_use_id):
+        return False
+    from ...agent_backends.agent_bridge import get_agent_subscriber
+    sub = get_agent_subscriber()
+    if sub is None:
+        return False
+    try:
+        await sub.send_tool_result(
+            row.session_key, row.tool_use_id, _SUPERSEDED_QUESTION_RESULT, backend="claude-code",
+        )
+        await sub.publish_user_event(bot_id, user_id, json.dumps({
+            "_type": "question_answered", "bot_id": bot_id, "user_id": user_id,
+            "question_id": row.tool_use_id, "turn_id": row.turn_id, "answer": "", "ts": time.time(),
+        }))
+    except Exception:
+        log.exception("Superseding live question %s failed", row.tool_use_id)
+        return False
+    log.info("Live question %s dismissed by a new user message on turn %s", row.tool_use_id, turn_id)
+    return True
 
 
 def _internal_inter_bot_sender(http_request: Request) -> str | None:
@@ -446,6 +486,10 @@ async def steer_active_turn(
         # final result, so callers send the message as a fresh turn.
         status = 409 if detail in STEER_DEFINITE_409 else 502
         raise HTTPException(status_code=status, detail=detail)
+
+    if author.entity_type == "user":
+        # Composer steers and the user's own durable deliveries alike.
+        await _dismiss_live_question_for_message(service, turn.id, bot_id, user_id)
 
     from ..steer_persistence import SteerDestination, persist_accepted_input
 

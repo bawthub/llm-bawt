@@ -655,3 +655,30 @@ def test_losing_to_a_tap_reports_the_race_not_the_spoken_label(store, app, monke
     out = asyncio.run(chat.answer_spoken(chat.SpokenAnswerRequest(
         bot_id="loopy", user_id="operator", text="yes", question_id="r")))
     assert out.answered and out.already_answered and out.label is None
+
+
+def test_user_message_releases_live_question_form(store, app):
+    """TASK-3516: a new user message dismisses a held form so it can arrive."""
+    bridge = app.bridge = FakeBridge(store)
+
+    async def scenario():
+        cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=5)
+        pending = asyncio.create_task(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
+        await asyncio.sleep(0)
+        service = SimpleNamespace(_pending_question_store=store)
+        assert await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
+        assert (await pending).message == chat._SUPERSEDED_QUESTION_RESULT
+        assert store.get("t1").status == "skipped"
+        assert '"question_answered"' in app._redis.events[-1][0][1]["payload"]
+        # Already released: a second message leaves it alone.
+        assert not await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
+
+    asyncio.run(scenario())
+
+
+def test_user_message_leaves_deferred_question_alone(store, app):
+    add(store, live=False)
+    service = SimpleNamespace(_pending_question_store=store)
+    assert not asyncio.run(chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
+    assert store.get("t1").status == "awaiting"
+    assert app.sent == []
