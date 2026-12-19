@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import base64
 import imaplib
 import re
 import smtplib
@@ -53,9 +54,30 @@ class EmailAccount:
     smtp_tls: bool  # implicit TLS (smtps); False means STARTTLS
     username: str
     password: str
+    oauth_token: str = ""  # Google sign-in: XOAUTH2 instead of a password
+
+    def login_imap(self, client) -> None:
+        if self.oauth_token:
+            client.authenticate("XOAUTH2", lambda _: _xoauth2(self.username, self.oauth_token))
+        else:
+            client.login(self.username, self.password)
+
+    def login_smtp(self, server) -> None:
+        if self.oauth_token:
+            server.ehlo()
+            code, _ = server.docmd("AUTH", "XOAUTH2 " + base64.b64encode(
+                _xoauth2(self.username, self.oauth_token)).decode())
+            if code != 235:
+                raise smtplib.SMTPAuthenticationError(code, b"xoauth2 refused")
+        else:
+            server.login(self.username, self.password)
 
     def __repr__(self) -> str:  # never show the password
         return f"EmailAccount(address={self.address!r}, password=<set>)"
+
+
+def _xoauth2(user: str, token: str) -> bytes:
+    return f"user={user}\x01auth=Bearer {token}\x01\x01".encode()
 
 
 def _server(url: str, default_port: int) -> tuple[str, int]:
@@ -94,9 +116,11 @@ def load_account(config) -> EmailAccount | None:
     try:
         found = read_connection(config, "integration", INTEGRATION_ID, integration_spec(INTEGRATION_ID))
     except ConnectionUnavailable as error:
+        if error.code == "not_connected" and (google := _google_account(config)) is not None:
+            return google
         raise EmailError("not_connected" if error.code == "not_connected" else "unavailable") from None
     if found is None:
-        return None
+        return _google_account(config)
     meta = found.meta
     address = meta["address"].strip()
     imap_url, smtp_url = server_urls(address, meta.get("imap_url") or "", meta.get("smtp_url") or "")
@@ -108,6 +132,28 @@ def load_account(config) -> EmailAccount | None:
         imap_host=imap_host, imap_port=imap_port, smtp_host=smtp_host, smtp_port=smtp_port,
         smtp_tls=smtp_tls, username=(meta.get("username") or "").strip() or address,
         password=found.secret["password"],
+    )
+
+
+GMAIL_INTEGRATION_ID = "gmail"
+
+
+def _google_account(config) -> EmailAccount | None:
+    """The mailbox connected with Google sign-in, when no password mailbox is saved."""
+    from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError
+    connections = IntegrationConnections(config)
+    record = connections.store.load(GMAIL_INTEGRATION_ID)
+    if not record or record.status != "connected" or "@" not in (record.account or ""):
+        return None
+    try:
+        token = connections.access_token(GMAIL_INTEGRATION_ID)
+    except IntegrationError:
+        raise EmailError("unavailable", "Google sign-in for email needs reconnecting") from None
+    address = record.account.strip()
+    return EmailAccount(
+        address=address, display_name="", imap_host="imap.gmail.com", imap_port=993,
+        smtp_host="smtp.gmail.com", smtp_port=465, smtp_tls=True, username=address,
+        password="", oauth_token=token,
     )
 
 
@@ -124,7 +170,7 @@ def _imap(account: EmailAccount) -> imaplib.IMAP4_SSL:
     try:
         client = imaplib.IMAP4_SSL(account.imap_host, account.imap_port,
                                    ssl_context=ssl.create_default_context(), timeout=TIMEOUT_S)
-        client.login(account.username, account.password)
+        account.login_imap(client)
         return client
     except imaplib.IMAP4.error:
         raise EmailError("imap_login_failed") from None
@@ -367,7 +413,7 @@ def send(account: EmailAccount, message: EmailMessage) -> dict:
             server = smtplib.SMTP(account.smtp_host, account.smtp_port, timeout=TIMEOUT_S)
             server.starttls(context=context)
         with server:
-            server.login(account.username, account.password)
+            account.login_smtp(server)
             refused = server.send_message(message, from_addr=parseaddr(account.address)[1],
                                           to_addrs=recipients)
     except smtplib.SMTPAuthenticationError:
@@ -414,7 +460,7 @@ def check(account: EmailAccount) -> dict:
             server = smtplib.SMTP(account.smtp_host, account.smtp_port, timeout=TIMEOUT_S)
             server.starttls(context=context)
         with server:
-            server.login(account.username, account.password)
+            account.login_smtp(server)
     except smtplib.SMTPAuthenticationError:
         raise EmailError("smtp_login_failed") from None
     except (smtplib.SMTPException, OSError, ssl.SSLError):

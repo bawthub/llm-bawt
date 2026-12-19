@@ -38,6 +38,8 @@ YOUTUBE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly
 # Analytics reports.query needs youtube.readonly alongside yt-analytics.readonly.
 YOUTUBE_READONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 YOUTUBE_SCOPES = [YOUTUBE_SCOPE, YOUTUBE_READONLY_SCOPE, YOUTUBE_ANALYTICS_SCOPE]
+# Gmail (TASK-3070): full mail scope, the only one IMAP/SMTP accept over XOAUTH2.
+GMAIL_SCOPE = "https://mail.google.com/"
 
 
 def _youtube_channel(body: dict) -> tuple[str | None, str]:
@@ -94,6 +96,22 @@ REGISTRY = {
         "admin_scopes": [*YOUTUBE_SCOPES, *IDENTITY_SCOPES],
         "setup_url": "https://developers.google.com/youtube/v3/guides/uploading_a_video",
     },
+    "gmail": {
+        "id": "gmail", "label": "Gmail", "auth_method": "oauth_redirect",
+        "supported_account_types": ["google", "google_workspace"],
+        "description": "Bots read, draft and send email from a Google mailbox. Sign in with Google instead of an app password.",
+        "scopes": [GMAIL_SCOPE],
+        "capabilities": {"read": True, "draft": True, "send_with_approval": True},
+        "limitations": "Every send waits for your approval. Google limits a Workspace mailbox to about 2,000 sends a day (500 for a personal Gmail account).",
+        "requirements": "Sign in with the Google account whose mailbox the bots should use.",
+        "setup_steps": [
+            "In the Google Cloud project that contains this OAuth client, enable the Gmail API.",
+            "Add the callback URL shown below to the OAuth client's authorized redirect URIs.",
+            "If the OAuth consent screen is External and in Testing, add the mailbox's Google account as a test user. Google then expires the sign-in after 7 days, so use an Internal (Workspace) consent screen or publish it for a lasting connection.",
+        ],
+        "admin_scopes": [GMAIL_SCOPE, *IDENTITY_SCOPES],
+        "setup_url": "https://developers.google.com/gmail/imap/xoauth2-protocol",
+    },
 }
 # Per-integration browser OAuth contract: the scope a grant must include, the
 # read that proves it works, and the prefix for bounded probe error codes.
@@ -106,6 +124,8 @@ OAUTH = {
                 "probe_params": {"part": "id,snippet", "mine": "true"}, "error_prefix": "youtube",
                 "read_only": False, "probe_account": _youtube_channel,
                 "also_required": [YOUTUBE_READONLY_SCOPE, YOUTUBE_ANALYTICS_SCOPE]},
+    "gmail": {"required_scope": GMAIL_SCOPE, "probe_url": "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+              "probe_params": {}, "error_prefix": "gmail", "read_only": False},
 }
 REFRESH_MARGIN_S = 120
 

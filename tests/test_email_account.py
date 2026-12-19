@@ -170,3 +170,44 @@ def test_reply_needs_a_parent_message_id(monkeypatch):
         ea.compose(ACCOUNT, to=["friend@example.org"], subject="Re: x", body="b",
                    reply_to_uid="7", expected_parent_id="")
     assert err.value.code == "thread_changed"
+
+
+def test_google_signin_uses_xoauth2_not_a_password():
+    import base64
+    from dataclasses import replace
+    account = replace(ACCOUNT, password="", oauth_token="tok123")
+    seen = {}
+
+    class Imap:
+        def authenticate(self, mech, cb):
+            seen["imap"] = (mech, cb(b""))
+
+        def login(self, *a):
+            raise AssertionError("password login used")
+
+    class Smtp:
+        def ehlo(self):
+            pass
+
+        def docmd(self, cmd, arg):
+            seen["smtp"] = (cmd, arg)
+            return 235, b"ok"
+
+        def login(self, *a):
+            raise AssertionError("password login used")
+
+    account.login_imap(Imap())
+    account.login_smtp(Smtp())
+    raw = f"user={account.username}\x01auth=Bearer tok123\x01\x01".encode()
+    assert seen["imap"] == ("XOAUTH2", raw)
+    assert seen["smtp"] == ("AUTH", "XOAUTH2 " + base64.b64encode(raw).decode())
+    assert "tok123" not in repr(account)
+
+
+def test_no_password_mailbox_falls_back_to_google_signin(monkeypatch):
+    monkeypatch.setattr(ea, "read_connection", lambda *a, **k: None)
+    monkeypatch.setattr(ea, "integration_spec", lambda i: None)
+    google = ea.EmailAccount("bots@example.com", "", "imap.gmail.com", 993, "smtp.gmail.com", 465,
+                             True, "bots@example.com", "", oauth_token="t")
+    monkeypatch.setattr(ea, "_google_account", lambda config: google)
+    assert ea.load_account(object()) is google
