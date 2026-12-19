@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from functools import lru_cache
 from typing import Annotated
 
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
-from llm_bawt.retrieval.find import failure
+from llm_bawt.retrieval.find import failure, serialize
 from llm_bawt.retrieval.tool_calls import CallRequest, ToolCallLookup
 from .find_tools import TOOL_SECONDS, InvalidTime, _caller, invalid_time, parse_find_time
 from .registry import mcp
@@ -20,6 +21,11 @@ def _runtime():
     from llm_bawt.utils.db import get_shared_engine
     engine = get_shared_engine(Config())
     return BotPolicyResolver(engine), ToolCallLookup(engine)
+
+
+# Models guess ids (1, 2, 999999999) or pass one alongside list filters; tell them once, in-turn.
+ID_HINT = ("id is a record id copied from a list result, never a guess or counter. "
+           "To list, call again without id; id cannot be combined with list filters.")
 
 
 @mcp.tool()
@@ -53,12 +59,17 @@ async def tool_calls(
                                      "until": parse_find_time("until", until)})
             resolver, lookup = _runtime()
             access = await resolver.resolve(caller)
-            return await asyncio.to_thread(lookup.lookup, access, request, trigger_id=trigger_id)
+            result = await asyncio.to_thread(lookup.lookup, access, request, trigger_id=trigger_id)
+            if id is not None and json.loads(result).get("status") == "not_found":
+                return serialize({"status": "not_found", "hint": ID_HINT})
+            return result
     except InvalidTime as error:
         return invalid_time(error.field)
     except BotAccessError as error:
         return failure(error.code)
     except (ValueError, OverflowError):
+        if id is not None:
+            return serialize({"status": "unavailable", "reason": "invalid_request", "hint": ID_HINT})
         return failure("invalid_request")
     except TimeoutError:
         return failure("timeout")

@@ -111,3 +111,21 @@ def test_invalid_combinations_fail_before_io(values):
     from llm_bawt.retrieval.tool_calls import CallRequest, ToolCallLookup
     with pytest.raises(ValueError):
         ToolCallLookup(None).lookup(None, CallRequest(**values))
+
+
+@pytest.mark.anyio
+async def test_guessed_or_filtered_id_gets_hint(monkeypatch):
+    """TASK-3579: models guessed ids or mixed id with filters; the reply says how to list."""
+    monkeypatch.setattr(tools, "_caller", lambda *args: ("caller", None))
+    async def resolve(value):
+        return "access"
+    monkeypatch.setattr(tools, "_runtime", lambda: (
+        SimpleNamespace(resolve=resolve),
+        SimpleNamespace(lookup=lambda *a, **k: '{"status":"not_found"}')))
+    missing = json.loads(await tools.tool_calls(id=999999999))
+    assert missing == {"status": "not_found", "hint": tools.ID_HINT}
+    monkeypatch.setattr(tools, "_runtime", lambda: (
+        SimpleNamespace(resolve=resolve), tools.ToolCallLookup(engine=None)))
+    mixed = json.loads(await tools.tool_calls(id=1, tool_name="Bash"))
+    assert mixed["reason"] == "invalid_request" and mixed["hint"] == tools.ID_HINT
+    assert "hint" not in json.loads(await tools.tool_calls(since="bad"))
