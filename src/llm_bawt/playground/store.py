@@ -15,8 +15,10 @@ stays set until the blob is really gone, so a failed delete is retried.
 
 Revisions (TASK-2625). The sender can replace a live artifact's content in
 place. ``revision`` counts versions (NULL on older rows means 1) and
-``updated_at`` is when the last revision landed. Read and folder state are
-kept, so a revision never re-notifies.
+``updated_at`` is when the last revision landed (the modified time). Folder
+state is kept and a revision adds no new bell, but it marks the artifact
+unread again so the user sees there is something new (TASK-3487). Lists sort
+by the modified time, falling back to ``created_at``.
 
 History (TASK-3487). Any bot may revise the user's artifact; the original
 sender stays and ``revised_by_bot_id`` names the last reviser. Each revision
@@ -265,8 +267,8 @@ class PlaygroundStore:
         Any bot may revise the user's artifact (TASK-3487); ``bot_id`` is
         recorded as ``revised_by_bot_id`` and the original sender stays. The
         replaced content is kept as a version row in the same transaction.
-        Read and folder state are kept. Raises ``ReviseRefused`` with
-        ``not_found`` (also another user's artifact), ``trashed`` or ``expired``.
+        Folder state is kept; the artifact becomes unread again. Raises
+        ``ReviseRefused`` with ``not_found`` (also another user's artifact), ``trashed`` or ``expired``.
         """
         c = artifacts.c
         mine = [c.id == artifact_id, c.user_id == user_id]
@@ -290,7 +292,7 @@ class PlaygroundStore:
                 update(artifacts)
                 .where(*mine, c.expired_at.is_(None), c.trashed_at.is_(None))
                 .values(**values, revision=func.coalesce(c.revision, 1) + 1,
-                        updated_at=_now(), revised_by_bot_id=bot_id)
+                        updated_at=_now(), revised_by_bot_id=bot_id, opened_at=None)
                 .returning(*c)
             ).mappings().first()
             if row is None:  # unreachable while the row lock is held
@@ -522,7 +524,7 @@ class PlaygroundStore:
             q = q.where(or_(func.lower(c.title).like(like, escape="\\"),
                             func.lower(func.coalesce(c.note, "")).like(like, escape="\\"),
                             func.lower(c.sender_bot_id).like(like, escape="\\")))
-        q = q.order_by(c.created_at.desc(), c.id.desc()).limit(limit)
+        q = q.order_by(func.coalesce(c.updated_at, c.created_at).desc(), c.id.desc()).limit(limit)
         with self.engine.connect() as conn:
             return [dict(r) for r in conn.execute(q).mappings().all()]
 

@@ -470,7 +470,7 @@ def _inline(text, fmt="html"):
     return source_from_inline(text, fmt)
 
 
-def test_revise_swaps_content_keeps_read_and_folder_state(pg):
+def test_revise_swaps_content_keeps_folder_and_marks_unread(pg):
     row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>1</p>"))
     assert public_view(row)["revision"] == 1
     opened, token = pg.open(row["id"], USER)
@@ -479,7 +479,8 @@ def test_revise_swaps_content_keeps_read_and_folder_state(pg):
                         source=_inline("<p>2</p>"))
     view = public_view(revised)
     assert view["revision"] == 2 and view["updated_at"] and view["title"] == "Mock v2"
-    assert view["status"] == "opened" and view["folder"] == "archive"
+    # TASK-3487: a revision is unread again but stays in its folder.
+    assert view["status"] == "unopened" and view["folder"] == "archive"
     # The open viewer's token still reads, and now gets the new content.
     live = pg.store.viewable(row["id"], USER, token)
     assert pg.read(live, None) == "<p>2</p>"
@@ -619,13 +620,23 @@ def test_revise_refuses_trash_and_deleted_and_removes_the_new_blob(pg):
 def test_tool_revises_without_a_new_bell(tool, pg, monkeypatch):
     _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
     sent = _run(bot_id="vex", title="Mock", content="<p>1</p>", format="html")
-    assert sent["revision"] == 1 and tool == [sent["id"]]
+    newer = _run(bot_id="vex", title="Newer", content="<p>n</p>", format="html")
+    assert sent["revision"] == 1 and tool == [sent["id"], newer["id"]]
+    assert [r["id"] for r in pg.store.list(USER)] == [newer["id"], sent["id"]]
     pg.open(sent["id"], USER)
+    pg.store.set_state(sent["id"], USER, "archive")
     revised = _run(bot_id="vex", title="Mock", content="<p>2</p>", format="html",
                    replaces=f" {sent['id']} ")
     assert revised["id"] == sent["id"] and revised["revision"] == 2
-    assert revised["status"] == "opened"
-    assert tool == [sent["id"]]  # no second bell
+    # TASK-3487: a revision is unread again, keeps its folder, carries its
+    # modified time and sorts by it.
+    assert revised["status"] == "unopened"
+    row = public_view(pg.store.get(sent["id"], USER))
+    assert row["status"] == "unopened" and row["folder"] == "archive"
+    assert row["updated_at"] and row["updated_at"] > row["created_at"]
+    pg.store.set_state(sent["id"], USER, "unarchive")
+    assert [r["id"] for r in pg.store.list(USER)] == [sent["id"], newer["id"]]
+    assert tool == [sent["id"], newer["id"]]  # no second bell for the revision
     assert "replaces" in playground_tools.playground_send.__doc__
 
 
