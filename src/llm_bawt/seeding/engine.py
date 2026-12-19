@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 STARTER_SKILL_INJECTS: tuple[tuple[str, str, str], ...] = (
     ("global", "*", "agent-system"),
     ("global", "*", "bawthub"),
+    ("global", "*", "bawthub-mcp"),
     # Role skills come from starter_roles.json: role slugs stay out of source.
     *(("tag", role, skill) for role, skills in STARTER_ROLE_SKILLS for skill in skills),
 )
