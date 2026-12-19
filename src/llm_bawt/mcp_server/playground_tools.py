@@ -105,6 +105,10 @@ async def playground_send(
     no new notification, and earlier versions stay recoverable. Inline
     ``content`` is only for a small first send.
 
+    A BawtHub UI mockup should opt into the app's own CSS: put
+    ``<meta name="bawthub-styles" content="app">`` in the HTML and use the
+    app's real classes and markup. Without it the page renders plain.
+
     The receipt's ``link`` opens this artifact. To point the user at it in a
     later reply, write it as a Markdown link: ``[Title](link)``.
 
