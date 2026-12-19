@@ -185,7 +185,7 @@ def _run_atomic(engine, *, bot_id, user_id, protected, extra_protected, drafter,
         with engine.begin() as conn:
             guidance.lock_key(conn, user_id)
             now_protected = resolve_protected(conn, extra_protected)
-            if not now_protected or slug in now_protected:
+            if slug in now_protected:
                 raise _Abort("bot is now protected")
             cur = guidance.current_version(conn, user_id)
             if (cur and cur["row_id"]) != (b0 and b0["row_id"]):
