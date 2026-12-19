@@ -1110,6 +1110,17 @@ def test_card_routed_wakeup_runs_in_the_active_card_session(rig, monkeypatch):
         assert load_claim_head(conn, BOT, rig.service.config)["id"] == record.id
 
 
+def test_card_wakeup_defaults_to_the_active_session(rig, monkeypatch):
+    # No warm card session: a card wake-up runs in the bot's active session,
+    # unless it is pinned to its own model.
+    _route_card_to(rig, monkeypatch, None, {})
+    snapshot = {"task_id": "TASK-7", "bot_id": BOT, "owner_user_id": OWNER}
+    with rig.engine.begin() as conn:
+        assert rig.worker._card_session_for(conn, snapshot, aliases=["TASK-7"]) == "personal"
+        assert rig.worker._card_session_for(conn, {**snapshot, "model": "second"},
+                                            aliases=["TASK-7"]) is None
+
+
 def test_unrouted_wakeup_still_refuses_an_active_thread(rig):
     _, run = reserve(rig)
     record = enqueue(rig, run)

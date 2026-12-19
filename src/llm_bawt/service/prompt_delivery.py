@@ -313,22 +313,30 @@ class PromptDeliveryWorker:
         return int(value or 0)
 
     def _card_session_for(self, conn, snapshot, *, model=None, aliases=None) -> str | None:
-        """TASK-3261: the card's usable session for a card-tagged wake-up, else None."""
+        """TASK-3261: where a card-tagged wake-up runs, else None (its automation thread).
+
+        The warm session that last worked the card, else the bot's active
+        session; a wake-up pinned to another model keeps its own thread.
+        """
         task = snapshot.get("task_id")
         if not task:
             return None
         try:
             from ..runtime_setting_resolution import resolve_global_runtime_setting
-            from .task_session_route import Delivery, choose, model_key
+            from .task_session_route import Delivery, choose, model_key, wakeup_session
 
             config = getattr(self.service, "config", None)
             percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
             threshold = self._compact_threshold(model)
             with conn.begin_nested():
-                return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
-                              bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
-                              threshold=threshold, percent=percent, aliases=aliases,
-                              model=model_key(config, model))
+                routed = choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
+                                bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
+                                threshold=threshold, percent=percent, aliases=aliases,
+                                model=model_key(config, model))
+                if routed or snapshot.get("model"):
+                    return routed
+                return wakeup_session(conn, bot_id=snapshot["bot_id"],
+                                      user_id=snapshot["owner_user_id"])
         except Exception:
             logger.warning("card session lookup failed for wake-up on %s", task, exc_info=True)
             return None
@@ -451,8 +459,8 @@ class PromptDeliveryWorker:
                                self._card_aliases(session.connection(), snapshot["task_id"]))
                     lock_target(session.connection(), snapshot["bot_id"])
                     # TASK-3261: a wake-up tagged with a card runs in the
-                    # session that last worked the card when it is usable;
-                    # otherwise in its own automation thread as before.
+                    # bot's active session (or the card's warm one), which
+                    # its turn makes active; else its own automation thread.
                     routed = (None if occurrence.session_id else
                               self._card_session_for(session.connection(), snapshot,
                                                      model=model, aliases=aliases))

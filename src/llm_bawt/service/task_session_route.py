@@ -1,31 +1,26 @@
-"""Run a card's delivered turn in the session that last worked that card (TASK-3261 stage 2b).
+"""Which session a delivered card turn runs in (TASK-3261).
 
-A bot has one main session, the one its user's own messages land in. A
-delivery tied to a card can instead run in the card's own session
-(``origin=task``, made here for that card). The delivery's
-``metadata["session"]`` chooses:
+Every delivery runs in the bot's current (active) session by default:
+handoffs, receipts, reviews, wake-ups and messages alike. A switch costs a
+full-price read of the other session's context, so it happens only when it is
+cheap or asked for. The delivery's ``metadata["session"]`` chooses:
 
-- ``auto`` (default): a card's handoff (the marker or BawtHub's assignment
-  text) runs in the card's session when usable, else a fresh one. Any other
-  automatic card event (review findings, chain notices, ops receipts and
-  decisions, card-tagged wake-ups) runs where the bot last worked the card:
-  its usable card session, or the main session when main last worked it and
-  is still the active one; otherwise the current session. Free-text bot
-  messages run in the current session as before.
-- ``task``: the same for any delivery on the card.
-- ``fresh``: always a fresh session for the card.
-- ``current``: the current session, as before.
+- ``auto`` (default): the current session, unless the session that last
+  worked the card is another one whose prompt cache is still warm (a turn ran
+  in it within ``CACHE_WARM_SECONDS``); then that one.
+- ``task``: the session that last worked the card (within ``MAX_AGE_HOURS``),
+  else the current one.
+- ``fresh``: a new session for the card, seeded from it.
+- ``current``: the current session.
 
-A card's session is usable while a turn ran in it within ``MAX_AGE_HOURS``,
-its last resident context is under the auto-new limit
-(``agent_auto_new_percent`` of the model's compact threshold, TASK-3279), no
-``/new`` started a main session after it, and the bot's model is the one it
-was made for. Card sessions are born ``archived`` (background threads, as
-automation runs are); only ``deleted`` retires a row for good.
+A session is resumed only while it is under the auto-new limit
+(``agent_auto_new_percent`` of the model's compact threshold, TASK-3279) and
+was made for the bot's current model; ``auto`` also never returns to a session
+a ``/new`` left behind. There are no background sessions: a turn that runs in
+another session makes it the bot's active one (``activate``), so the user's
+own messages, typed while watching, land in the session doing the work.
 
 The user's own messages never route here: only bot and system deliveries do.
-A delivered turn bound to a session that is not the active one stays in the
-background (TASK-2144), so the main session pointer never moves.
 """
 from __future__ import annotations
 
@@ -38,12 +33,10 @@ from sqlalchemy import text
 log = logging.getLogger(__name__)
 
 MAX_AGE_HOURS = 12
+# The SDK prompt cache TTL: a session idle longer is re-read at full price.
+CACHE_WARM_SECONDS = 300
 MODES = ("auto", "task", "current", "fresh")
 TASK_ORIGIN = "task"
-# Automatic notices about a card; their turn is work on that card.
-CARD_EVENT_KINDS = frozenset({
-    "TASK_CHAIN_EVENT", "TASK_CHAIN_BREAK", "OPS_RECEIPT", "OPS_CATALOG_DECISION",
-})
 
 
 @dataclass(frozen=True)
@@ -59,40 +52,51 @@ def requested_mode(metadata: Mapping[str, Any] | None) -> str:
     return value if value in MODES else "auto"
 
 
-def is_card_event(delivery: Delivery) -> bool:
-    meta = delivery.metadata or {}
-    return bool(
-        (delivery.message_kind or "").upper() in CARD_EVENT_KINDS
-        or meta.get("card_event")
-        or meta.get("review_callback")
-        or meta.get("prompt_schedule")
-        or is_handoff(delivery)
-    )
-
-
-def is_handoff(delivery: Delivery) -> bool:
-    """A card assignment, marked ``card_event=handoff`` by BawtHub."""
-    return (delivery.metadata or {}).get("card_event") == "handoff"
-
-
 def _last_worked(conn, *, bot_id: str, user_id: str,
                  names: list[str]) -> Mapping[str, Any] | None:
-    """The session of this bot's latest turn on the card (any origin), within the age limit.
+    """The session of this bot's latest turn on the card (any origin), with its state.
 
     A turn only guessed onto the card because the bot holds it
     (``active_assignment``, e.g. the user's unrelated chat) is not work on it.
+    ``warm`` is whether any turn ran in that session within the cache TTL,
+    ``resident`` its latest context gauge, ``after_new`` whether a ``/new``
+    started the bot's active session after the card was last worked there.
     """
     return conn.execute(text("""
-        SELECT s.id AS session_id, s.status, s.session_metadata->>'origin' AS origin
-        FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
-        JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
-        WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
-          AND upper(t.task_ref) = ANY(CAST(:names AS text[]))
-          AND COALESCE(t.task_attribution_source, '') <> 'active_assignment'
-          AND t.created_at > now() - make_interval(hours => :hours)
-        ORDER BY t.created_at DESC LIMIT 1
-    """), {"bot": bot_id, "user": user_id, "names": names,
-           "hours": MAX_AGE_HOURS}).mappings().first()
+        WITH last AS (
+          SELECT s.id, s.status, s.session_metadata->>'model' AS model,
+                 t.created_at AS worked_at
+          FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
+          JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
+          WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
+            AND NOT COALESCE(s.is_private, FALSE)
+            AND upper(t.task_ref) = ANY(CAST(:names AS text[]))
+            AND COALESCE(t.task_attribution_source, '') <> 'active_assignment'
+            AND t.created_at > now() - make_interval(hours => :hours)
+          ORDER BY t.created_at DESC LIMIT 1
+        ), turns AS (
+          SELECT t.created_at, t.token_usage_json
+          FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id, last
+          WHERE t.bot_id = :bot
+            AND COALESCE(t.history_session_id, m.session_id) = last.id
+            AND t.created_at > now() - make_interval(hours => :hours)
+        )
+        SELECT last.id AS session_id, last.status, last.model,
+               EXISTS (SELECT 1 FROM turns
+                        WHERE created_at > now() - make_interval(secs => :warm)) AS warm,
+               (SELECT (token_usage_json::jsonb->>'resident_tokens')::bigint FROM turns
+                 WHERE token_usage_json IS NOT NULL
+                   AND token_usage_json::jsonb ? 'resident_tokens'
+                 ORDER BY created_at DESC LIMIT 1) AS resident,
+               EXISTS (SELECT 1 FROM sessions a WHERE a.bot_id = :bot
+                 AND a.user_id = :user AND a.status = 'active' AND a.id <> last.id
+                 AND a.started_at > last.worked_at
+                 AND jsonb_array_length(COALESCE(
+                       a.session_metadata::jsonb->'reset_predecessor_ids',
+                       '[]'::jsonb)) > 0) AS after_new
+        FROM last
+    """), {"bot": bot_id, "user": user_id, "names": names, "hours": MAX_AGE_HOURS,
+           "warm": CACHE_WARM_SECONDS}).mappings().first()
 
 
 def card_aliases(conn, task_ref: str) -> list[str]:
@@ -116,55 +120,6 @@ def card_aliases(conn, task_ref: str) -> list[str]:
     return sorted(names)
 
 
-def _card_session(conn, *, bot_id: str, user_id: str, task_ref: str,
-                  aliases: list[str] | None = None) -> Mapping[str, Any] | None:
-    """The card's own session (``origin=task``), newest first, with its state.
-
-    Only a session made for this card counts; a card worked in the bot's main
-    session has none yet, and its next card event starts one. ``last_at`` is
-    the session's latest turn (its start when it has none), ``resident`` its
-    own latest gauge, ``main_started`` the bot's active main session start
-    when its rotation metadata names a predecessor (a ``/new`` after the card
-    session retires it; a bot's first main session is no ``/new``) and
-    ``model`` the model the
-    session was made for.
-    """
-    names = aliases or card_aliases(conn, task_ref)
-    return conn.execute(text("""
-        WITH card AS (
-          SELECT s.id, s.status, s.started_at, s.session_metadata->>'model' AS model
-          FROM sessions s
-          WHERE s.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
-            AND s.session_metadata->>'origin' = :origin
-            AND upper(s.session_metadata->>'task_ref') = ANY(CAST(:names AS text[]))
-          ORDER BY s.started_at DESC LIMIT 1
-        ), turns AS (
-          SELECT t.created_at, t.token_usage_json
-          FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id, card
-          WHERE t.bot_id = :bot
-            AND COALESCE(t.history_session_id, m.session_id) = card.id
-            AND t.created_at > now() - make_interval(hours => :hours)
-        )
-        SELECT card.id AS session_id, card.status, 'task' AS origin, card.model,
-               COALESCE((SELECT max(created_at) FROM turns), card.started_at) AS last_at,
-               (SELECT (token_usage_json::jsonb->>'resident_tokens')::bigint FROM turns
-                 WHERE token_usage_json IS NOT NULL
-                   AND token_usage_json::jsonb ? 'resident_tokens'
-                 ORDER BY created_at DESC LIMIT 1) AS resident,
-               (SELECT a.started_at FROM sessions a WHERE a.bot_id = :bot
-                 AND a.user_id = :user AND a.status = 'active'
-                 AND jsonb_array_length(COALESCE(
-                       a.session_metadata::jsonb->'reset_predecessor_ids',
-                       '[]'::jsonb)) > 0
-                 LIMIT 1) AS main_started,
-               card.started_at,
-               (card.started_at > now() - make_interval(hours => :hours)
-                OR EXISTS (SELECT 1 FROM turns)) AS recent
-        FROM card
-    """), {"bot": bot_id, "user": user_id, "names": names, "origin": TASK_ORIGIN,
-           "hours": MAX_AGE_HOURS}).mappings().first()
-
-
 def model_key(config, ref) -> str | None:
     """The catalog model key for an endpoint id or model ref; None when unknown.
 
@@ -183,37 +138,28 @@ def model_key(config, ref) -> str | None:
 
 def routes_to_card(task_ref: str | None, message_kind: str | None,
                    metadata: Mapping[str, Any] | None) -> bool:
-    """Whether a delivery with these fields runs in a card session.
+    """Whether a delivery with these fields asks for a session of its own.
 
     Such a delivery never takes the main session's automatic health reset and
-    never shares a batched turn: its session is the card's, chosen at claim.
+    never shares a batched turn: its session is chosen at claim. An ``auto``
+    delivery batches and steers as an ordinary one; its warm resume applies
+    only when it runs on its own.
     """
     if not (task_ref or "").strip():
         return False
     meta = metadata or {}
     if meta.get("ordinary_chat") is not None:
         return False
-    mode = requested_mode(meta)
-    if mode in ("task", "fresh"):
-        return True
-    return mode == "auto" and is_card_event(Delivery(task_ref, message_kind, "", meta))
+    return requested_mode(meta) in ("task", "fresh")
 
 
-def usable(row: Mapping[str, Any] | None, *, threshold: int, percent: int,
-           model: str | None = None) -> bool:
-    """The card's session may take this turn.
+def resumable(row: Mapping[str, Any] | None, *, threshold: int, percent: int,
+              model: str | None = None) -> bool:
+    """The session that last worked the card may take this turn.
 
-    Retired by age (no turn within ``MAX_AGE_HOURS``), size (auto-new limit),
-    a ``/new`` since it started, or a model change since it was made.
+    Not when it is gone, over the auto-new limit, or made for another model.
     """
-    if not row or not row.get("session_id"):
-        return False
-    if row.get("status") == "deleted" or row.get("origin") != TASK_ORIGIN:
-        return False
-    if row.get("recent") is False:
-        return False
-    main_started, started = row.get("main_started"), row.get("started_at")
-    if main_started is not None and started is not None and main_started > started:
+    if not row or not row.get("session_id") or row.get("status") == "deleted":
         return False
     if model and row.get("model") and row["model"] != model:
         return False
@@ -224,9 +170,10 @@ def usable(row: Mapping[str, Any] | None, *, threshold: int, percent: int,
 
 def fresh_session(conn, *, bot_id: str, user_id: str, task_ref: str,
                   model: str | None = None) -> str:
+    """A new session row for the card; the turn binding makes it the active one."""
     from ..memory.postgresql_short_term import PostgreSQLShortTermManager
 
-    meta = {"created_inactive": True, "origin": TASK_ORIGIN, "task_ref": task_ref.upper(),
+    meta = {"origin": TASK_ORIGIN, "task_ref": task_ref.upper(),
             "title": task_ref.upper(), "title_source": "task"}
     if model:
         meta["model"] = model
@@ -238,41 +185,26 @@ def fresh_session(conn, *, bot_id: str, user_id: str, task_ref: str,
 def choose(conn, delivery: Delivery, *, bot_id: str, user_id: str,
            threshold: int, percent: int, aliases: list[str] | None = None,
            model: str | None = None) -> str | None:
-    """The session id this delivered turn runs in, or None for the current one.
-
-    A card event (``auto``) or ``task`` runs in the card's own session when it
-    is usable, else in a fresh one made for the card; the bot's main session
-    is never borrowed. ``current`` and free-text messages under ``auto`` stay
-    where they are.
-    """
-    # The user's own chat (ordinary_chat rows) is filtered out by the caller;
-    # a user-authored card handoff is card work like any other.
+    """The session id this delivered turn runs in, or None for the current one."""
+    # The user's own chat (ordinary_chat rows) is filtered out by the caller.
     task_ref = (delivery.task_ref or "").strip()
     if not task_ref:
         return None
     mode = requested_mode(delivery.metadata)
-    if mode == "current" or (mode == "auto" and not is_card_event(delivery)):
+    if mode == "current":
         return None
     names = aliases or card_aliases(conn, task_ref)
-    if mode != "fresh":
-        last = _last_worked(conn, bot_id=bot_id, user_id=user_id, names=names)
-        if last is not None and last.get("origin") != TASK_ORIGIN:
-            # The card was last worked outside a card session (main): an auto
-            # card event stays there while it is still the bot's main session,
-            # named explicitly so the wake path marks it card_session. A handoff
-            # or an explicit ``task`` choice gets the card's own session instead.
-            if (mode == "auto" and last.get("status") == "active"
-                    and not is_handoff(delivery) and last.get("session_id")):
-                return str(last["session_id"])
-        if mode == "task" or last is None or last.get("origin") == TASK_ORIGIN:
-            row = _card_session(conn, bot_id=bot_id, user_id=user_id, task_ref=task_ref,
-                                aliases=names)
-            if usable(row, threshold=threshold, percent=percent, model=model):
-                return str(row["session_id"])
-        if not is_handoff(delivery) and mode == "auto":
-            return None
-    named = next((n for n in (aliases or []) if n.upper().startswith("TASK-")), task_ref)
-    return fresh_session(conn, bot_id=bot_id, user_id=user_id, task_ref=named, model=model)
+    if mode == "fresh":
+        named = next((n for n in names if n.upper().startswith("TASK-")), task_ref)
+        return fresh_session(conn, bot_id=bot_id, user_id=user_id, task_ref=named, model=model)
+    last = _last_worked(conn, bot_id=bot_id, user_id=user_id, names=names)
+    if not last or last.get("status") == "active":
+        return None
+    if not resumable(last, threshold=threshold, percent=percent, model=model):
+        return None
+    if mode == "task" or (last.get("warm") and not last.get("after_new")):
+        return str(last["session_id"])
+    return None
 
 
 def _remote_aliases(task_ref: str) -> list[str]:
@@ -309,8 +241,7 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
     try:
         with engine.connect() as conn:
             row = conn.execute(text("""
-                SELECT task_id, message_kind, author_entity_type, metadata_json,
-                       payload_json::jsonb->'messages'->-1->>'content' AS body
+                SELECT task_id, message_kind, author_entity_type, metadata_json
                 FROM inter_bot_deliveries WHERE id = :id AND target_bot_id = :bot
             """), {"id": delivery_id, "bot": bot_id}).mappings().first()
             if row is None or not row["task_id"]:
@@ -319,13 +250,10 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
             if isinstance(meta, str):
                 import json
                 meta = json.loads(meta)
-            if meta.get("ordinary_chat") is not None:
+            if meta.get("ordinary_chat") is not None or requested_mode(meta) == "current":
                 return None
             delivery = Delivery(task_ref=row["task_id"], message_kind=row["message_kind"],
                                 author_type=row["author_entity_type"], metadata=meta)
-            mode = requested_mode(meta)
-            if mode == "current" or (mode == "auto" and not is_card_event(delivery)):
-                return None
             aliases = card_aliases(conn, row["task_id"])
         if len(aliases) < 2:
             aliases = sorted(set(aliases) | set(_remote_aliases(row["task_id"])))
@@ -337,6 +265,51 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
         log.warning("task session routing failed for delivery %s; current session", delivery_id,
                     exc_info=True)
         return None
+
+
+def wakeup_session(conn, *, bot_id: str, user_id: str) -> str | None:
+    """The bot's active session, where a card-tagged wake-up runs by default."""
+    return conn.execute(text("""
+        SELECT id FROM sessions WHERE bot_id = :bot AND user_id = :user
+          AND status = 'active' AND ended_at IS NULL
+        ORDER BY started_at DESC LIMIT 1
+    """), {"bot": bot_id, "user": user_id}).scalar()
+
+
+def is_card_wakeup(engine, delivery_id: str | None) -> bool:
+    """Whether this delivery is a card-tagged wake-up routed at prepare (``card_session``)."""
+    if engine is None or not delivery_id:
+        return False
+    try:
+        with engine.connect() as conn:
+            snap = conn.execute(text(
+                "SELECT snapshot_json FROM prompt_occurrences WHERE delivery_id = :id"
+            ), {"id": delivery_id}).scalar()
+        if isinstance(snap, str):
+            import json
+            snap = json.loads(snap)
+        return bool((snap or {}).get("card_session"))
+    except Exception:
+        log.debug("card wake-up lookup failed for %s", delivery_id, exc_info=True)
+        return False
+
+
+def activate(db_backend, *, session_id: str, bot_id: str, user_id: str) -> bool:
+    """Make the routed session the bot's active one; True when it switched.
+
+    No-op (False) when it already is. Never raises.
+    """
+    try:
+        get_sess = getattr(db_backend, "get_session", None)
+        row = get_sess(session_id) if callable(get_sess) else None
+        if not row or row.get("status") == "active":
+            return False
+        switch = getattr(db_backend, "activate_session", None)
+        return bool(callable(switch) and switch(session_id, bot_id=bot_id, user_id=user_id))
+    except Exception:
+        log.warning("activating routed session %s for %s failed", session_id, bot_id,
+                    exc_info=True)
+        return False
 
 
 _SIDE_WORK_SQL = """

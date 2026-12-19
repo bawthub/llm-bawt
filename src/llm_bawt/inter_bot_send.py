@@ -568,8 +568,8 @@ class DeliverySender:
             if (target_bot and policy.value == "continue" and not policy_was_explicit
                     and body.session_id is None and body.user_message_id is None
                     and not body.steer_only
-                    # TASK-3261: card work runs in the card's session, so the
-                    # main session's health never resets on its behalf.
+                    # TASK-3261: a send asking for another session (task or
+                    # fresh) never takes the current session's health reset.
                     and not routes_to_card(body.task_id, body.message_kind, metadata)):
                 from .runtime_settings import RuntimeSettingsResolver
                 from .setting_definitions import setting_default

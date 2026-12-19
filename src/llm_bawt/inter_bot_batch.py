@@ -99,7 +99,7 @@ def plain(row: dict[str, Any], *, user_id: str, config) -> bool:
         return False
     if payload.get("reply_mode") == "waited" or any(payload.get(key) for key in _SOLO_PAYLOAD):
         return False
-    # TASK-3261: card work runs alone, in the card's own session.
+    # TASK-3261: a send asking for another session (task or fresh) runs alone.
     from .service.task_session_route import routes_to_card
 
     if routes_to_card(row.get("task_id"), row.get("message_kind"), meta):

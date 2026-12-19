@@ -410,6 +410,21 @@ class TestBindAgentThread:
         _Bridge()._bind_agent_thread(lb, SimpleNamespace(session_id="t-1"))
         assert bc == {}  # untouched — binding travels by value
 
+    def test_a_routed_card_turn_makes_its_session_active(self, monkeypatch):
+        # TASK-3261: no background sessions; the user's next message follows.
+        switched, published = [], []
+        lb = _fake_llm_bawt(session_row={"status": "archived", "session_metadata": {}})
+        lb.history_manager._db_backend.activate_session = (
+            lambda sid, bot_id=None, user_id=None: switched.append((sid, bot_id, user_id)) or True)
+        bridge = _Bridge()
+        monkeypatch.setattr(bridge, "_route_task_session", lambda *a: "card-thread", raising=False)
+        monkeypatch.setattr(bridge, "_publish_thread_switched",
+                            lambda *a, **k: published.append((a, k)), raising=False)
+        out = bridge._bind_agent_thread(lb, SimpleNamespace(session_id=None))
+        assert out["thread_session_id"] == "card-thread"
+        assert switched == [("card-thread", "byte", "operator")]
+        assert published == [(("byte", "operator", "card-thread"), {"source": "task_route"})]
+
     def test_never_raises_on_broken_backend(self):
         lb = SimpleNamespace(
             bot=SimpleNamespace(agent_backend="claude-code"),

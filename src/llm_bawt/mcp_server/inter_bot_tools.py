@@ -487,11 +487,13 @@ async def send_message_to_bot(
     resets, and is limited to 3 new batches per 10 minutes.
 
     ``session`` (with ``task_id``) picks where the target's turn runs:
-    ``auto`` (default) runs automatic card events in the session that last
-    worked the card and everything else in the current one; ``task`` uses the
-    card's session (a fresh one if it is stale or too big); ``fresh`` always
-    starts one for the card; ``current`` keeps the current session. Pass
-    ``task`` when you hand a bot real work on a card.
+    ``auto`` (default) runs in the target's current session, or in the
+    session that last worked the card while its prompt cache is warm (~5
+    min); ``task`` resumes the session that last worked the card (else the
+    current one); ``fresh`` starts a new session for the card; ``current``
+    keeps the current session. Switching re-reads a whole context at full
+    price, so leave ``auto`` unless a switch is clearly worth it. A turn that
+    runs in another session makes it the target's active session.
 
     ``force=True`` with no ``delivery`` means ``steer_or_idle`` (steer any
     running turn); it never permits concurrency.

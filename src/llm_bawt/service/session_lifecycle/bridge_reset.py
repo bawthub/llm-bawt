@@ -182,6 +182,8 @@ class BridgeSessionResetMixin:
             sid = sid.strip() if isinstance(sid, str) and sid.strip() else None
             if not sid:
                 return None
+            if routed or self._is_card_wakeup(request):
+                self._activate_routed(llm_bawt, sid)
             # A claimed reset-policy delivery carries its server-owned successor
             # in request.session_id. It is not a user-selected archived thread:
             # treating it as explicit would suppress the provider reset and
@@ -198,6 +200,27 @@ class BridgeSessionResetMixin:
         except Exception as e:
             log.warning("Agent thread binding failed: %s", e)
             return None
+
+    def _is_card_wakeup(self, request) -> bool:
+        from ..task_session_route import is_card_wakeup
+
+        engine = getattr(getattr(self, "_turn_log_store", None), "engine", None)
+        return is_card_wakeup(engine, getattr(request, "inter_bot_delivery_id", None))
+
+    def _activate_routed(self, llm_bawt, session_id: str) -> None:
+        """TASK-3261: a card turn routed to another session makes it the active one.
+
+        No background sessions: the user's own messages, typed while watching
+        the bot work, must land in the session doing that work.
+        """
+        from ..task_session_route import activate
+
+        bot_id = getattr(llm_bawt.bot, "slug", None) or getattr(llm_bawt.bot, "name", "")
+        user_id = getattr(llm_bawt, "user_id", None) or ""
+        db_backend = getattr(llm_bawt.history_manager, "_db_backend", None)
+        if activate(db_backend, session_id=session_id, bot_id=bot_id, user_id=user_id):
+            log.info("Task session route: %s is now %s's active session", session_id, bot_id)
+            self._publish_thread_switched(bot_id, user_id, session_id, source="task_route")
 
     def _route_task_session(self, llm_bawt, request) -> str | None:
         """TASK-3261: the card's session for a delivered card turn, else None.
