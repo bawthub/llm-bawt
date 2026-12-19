@@ -248,8 +248,9 @@ async def tasks_board(
               Done, Archived) keep their counts with rowsOmitted. "all"
               sends every lane's cards, including completed/history matches.
               Default: "active", even when q is supplied.
-        waiting: Keep only WAITING tasks on this event (RESTART, RELEASE,
-                 DECISION or EXTERNAL). WAITING tasks sit in Doing (kanban)
+        waiting: Omit normally. Set only to list WAITING tasks parked on one
+                 event (RESTART, RELEASE, DECISION or EXTERNAL); it hides
+                 every other task. WAITING tasks sit in Doing (kanban)
                  or their own Waiting lane (status view).
 
     Returns:
@@ -291,7 +292,36 @@ async def tasks_board(
     if rows_scope == "active" and reply.get("rows") != rows_scope:
         # A BawtHub build before TASK-1555 ignores rows and sends every card.
         reply["note"] = f"this BawtHub build ignores rows={rows_scope}; every lane's cards are included."
+    _note_empty_board(reply, {"q": q, "bot": bot, "project": project, "priority": priority, "waiting": waiting})
     return _compact_board(reply)
+
+
+def _note_empty_board(reply: dict, filters: dict[str, Any]) -> None:
+    """TASK-3528: say plainly when nothing matched, so a model stops re-polling.
+
+    A model handed an all-zero board kept calling it with small variations of
+    the same narrowing filters (one run passed waiting=EXTERNAL every time).
+    The result is final: name the filters that narrowed it and the next move.
+    """
+    lanes = reply.get("lanes")
+    if not isinstance(lanes, list) or not lanes:
+        return
+    if any(
+        not isinstance(lane, dict) or lane.get("rows") or lane.get("shown") or lane.get("older")
+        for lane in lanes
+    ):
+        return
+    applied = [f"{key}={value!r}" for key, value in filters.items() if value]
+    if applied:
+        hint = (
+            f"No tasks match {', '.join(applied)}. This answer is final; calling again "
+            "with similar filters returns the same. Drop the narrowing filters "
+            "(waiting in particular) only if you need them gone, otherwise "
+            "answer or act without a task."
+        )
+    else:
+        hint = "The board is empty: this installation has no tasks. Answer or act without one."
+    reply["empty"] = hint
 
 
 BOARD_WAITING_REASON_CHARS = 120

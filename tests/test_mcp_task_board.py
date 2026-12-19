@@ -196,3 +196,28 @@ def test_every_task_api_call_rejects_a_web_page_reply(monkeypatch: pytest.Monkey
 
     with pytest.raises(task_api.NotJsonResponse, match="PATCH /api/tasks/tasks/x with text/html"):
         _run(task_api.api_patch("/tasks/x", json={}))
+
+
+EMPTY_BOARD = {**BOARD, "lanes": [
+    {"id": "todo", "label": "To do", "windowed": False, "shown": 0, "older": 0, "rows": []},
+    {"id": "done", "label": "Done", "windowed": True, "shown": 0, "older": 0, "rows": []},
+]}
+
+
+def test_empty_board_names_filters_and_says_final(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-3528: an all-zero board says it is final and names the narrowing filters."""
+    body = {**EMPTY_BOARD, "filters": {**BOARD["filters"], "waiting": "EXTERNAL"}}
+    _stub(monkeypatch, body=lambda _r: body)
+    reply = asyncio.run(task_tools.tasks_board(q="Vosk", waiting="EXTERNAL"))
+    assert "q='Vosk'" in reply["empty"] and "waiting='EXTERNAL'" in reply["empty"]
+    assert "final" in reply["empty"]
+
+
+def test_empty_board_without_filters_says_no_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub(monkeypatch, body=lambda _r: EMPTY_BOARD)
+    assert "no tasks" in asyncio.run(task_tools.tasks_board())["empty"]
+
+
+def test_nonempty_board_has_no_empty_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub(monkeypatch)
+    assert "empty" not in asyncio.run(task_tools.tasks_board(bot="alpha"))
