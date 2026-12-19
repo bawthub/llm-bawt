@@ -176,6 +176,25 @@ class AnthropicDiscoveryProvider(ExistingFetcherProvider):
     to unlock that window. Unknown models retain the historical API shaping.
     """
 
+    def fetch(self) -> list[dict[str, Any]]:
+        """API-key catalog; without a key, the connected Claude subscription's.
+
+        A user who connected only a Claude subscription still picks Claude
+        models through this alias (TASK-3523), so a missing key falls back to
+        the subscription catalog. With neither, the missing-key error stands.
+        """
+        try:
+            return super().fetch()
+        except ModelDiscoveryError as exc:
+            if str(exc) != self._missing_key_message:
+                raise
+            from .usage.claude_oauth import get_access_token
+
+            cred = get_access_token()
+            if cred.state != "ok" or not cred.token:
+                raise
+        return ClaudeSubscriptionDiscoveryProvider().fetch()
+
     def _postprocess(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return claude_code_slugs(rows)
 

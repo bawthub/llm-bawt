@@ -672,3 +672,36 @@ def test_codex_bridge_provider_is_not_alias_addressable():
     from llm_bawt.service.model_discovery import CodexBridgeDiscoveryProvider
 
     assert CodexBridgeDiscoveryProvider.aliases == ()
+
+
+def _no_anthropic_key(monkeypatch):
+    monkeypatch.setattr(
+        "llm_bawt.service.providers.api_key.resolve_api_key",
+        lambda *_args, **_kwargs: None,
+    )
+    for name in ("LLM_BAWT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.parametrize("alias", ["anthropic", "claude-code"])
+def test_anthropic_alias_without_key_uses_connected_subscription(monkeypatch, alias):
+    _no_anthropic_key(monkeypatch)
+    _claude_token(monkeypatch)
+    monkeypatch.setattr(
+        "llm_bawt.service.model_discovery.httpx.get",
+        lambda url, *, headers, timeout: _Resp(200, {"data": [
+            {"id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5", "max_input_tokens": 1_000_000},
+        ]}),
+    )
+
+    ids = [row["id"] for row in discover_models(alias, object())]
+
+    assert ids == ["claude-sonnet-5-5", "claude-sonnet-5-5[1m]"]
+
+
+def test_anthropic_alias_without_key_or_subscription_still_asks_for_key(monkeypatch):
+    _no_anthropic_key(monkeypatch)
+    _claude_token(monkeypatch, state="missing")
+
+    with pytest.raises(ModelDiscoveryError, match="Anthropic API key"):
+        discover_models("claude-code", object())
