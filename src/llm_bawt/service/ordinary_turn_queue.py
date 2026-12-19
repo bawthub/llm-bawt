@@ -162,9 +162,11 @@ class OrdinaryTurnQueue:
         # TASK-3406: the user's own typed text (a `/msg` from another chat, or a
         # composer send that queued behind one) joins a running turn at its next
         # step, like a spoken line. The claim fences it to the same conversation.
-        # Media, Send anyway and resets keep waiting for the turn to end.
+        # Media, Send anyway, resets and "Send after this turn" (TASK-3514)
+        # keep waiting for the turn to end.
         user_text_steer = (
             allow_steer and not voice_input and not chat_reset
+            and not bool(getattr(request, "after_turn", False))
             and not (isinstance(raw_sender, str) and raw_sender.strip())
             and not bool(getattr(request, "send_past_freeze", False))
             and not payload_has_media(payload)
