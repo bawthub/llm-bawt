@@ -54,13 +54,13 @@ PUBLISHED_FIELDS = {
         "task_id", "status", "response", "outcome", "waiting_on", "waiting_reason",
         "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id",
         "add_image_urls", "image_role", "image_captions", "replace_current_results",
-        "check_links", "release", "release_components",
+        "check_links", "add_spec_artifacts", "release", "release_components",
     }),
     "tasks_create": frozenset({
         "title", "description", "priority", "status", "bot_id", "agent_bot_id",
         "associate_current_turn", "image_urls", "image_role", "image_captions",
         "outcome", "steps", "project_id", "blocked_reason", "waiting_on",
-        "waiting_reason",
+        "waiting_reason", "spec_artifacts",
     }),
 }
 

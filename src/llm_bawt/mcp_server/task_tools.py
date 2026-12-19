@@ -38,9 +38,11 @@ from .task_images import (
 from .task_step_types import (
     BLOCKED_DEFINITION,
     CHECK_LINKS_DOC,
+    SPEC_ARTIFACTS_DOC,
     TASK_STATUSES,
     WAITING_DEFINITION,
     CheckLinkInput,
+    SpecArtifactInput,
     TaskStepInput,
     WaitingOn,
     normalize_step_inputs,
@@ -112,6 +114,7 @@ def _task_status_docs(function):
         .replace("{blocked_definition}", BLOCKED_DEFINITION)
         .replace("{waiting_definition}", WAITING_DEFINITION)
         .replace("{check_links_doc}", CHECK_LINKS_DOC)
+        .replace("{spec_artifacts_doc}", SPEC_ARTIFACTS_DOC)
     )
     return function
 
@@ -506,6 +509,8 @@ async def update_task(
     image_role: ImageRole | None = None,
     image_captions: dict[str, str] | None = None,
     replace_current_results: bool = False,
+    add_spec_artifacts: list[SpecArtifactInput] | None = None,
+    remove_spec_artifacts: list[str] | None = None,
     release: str | None = None,
     release_components: list[str] | None = None,
     hold: bool = False,
@@ -600,6 +605,9 @@ async def update_task(
         waiting_reason: The event that releases a WAITING task. Same rules
                         as waiting_on.
         check_links: {check_links_doc}
+        add_spec_artifacts: {spec_artifacts_doc} Adds to the list; an id
+                  already listed gets the new revision/caption.
+        remove_spec_artifacts: Playground ids (pg_...) to drop from the spec.
         focus: "on" or "off". "on" without a position puts an unfocused task
                at the bottom and leaves a focused task where it is.
         focus_position: "top", "bottom", "before" or "after"; implies "on".
@@ -676,6 +684,11 @@ async def update_task(
         body["waitingReason"] = waiting_reason
     if check_links is not None:
         body["checkLinks"] = check_links
+    # TASK-3558: applied to the stored list under the row lock.
+    if add_spec_artifacts:
+        body["specArtifactsAdd"] = add_spec_artifacts
+    if remove_spec_artifacts:
+        body["specArtifactsRemove"] = remove_spec_artifacts
     focus_body, focus_error = _focus_patch(focus, focus_position, focus_anchor)
     if focus_error:
         return {"error": focus_error}
@@ -999,6 +1012,7 @@ async def create_task(
     image_role: ImageRole = "requirement",
     image_captions: dict[str, str] | None = None,
     check_links: list[CheckLinkInput] | None = None,
+    spec_artifacts: list[SpecArtifactInput] | None = None,
     hold: bool = False,
 ) -> dict:
     """Create a new agent task.
@@ -1048,6 +1062,7 @@ async def create_task(
                     as in tasks_update.
         image_captions: Caption per image ref, as in tasks_update.
         check_links: As in tasks_update; required for a REVIEW create.
+        spec_artifacts: {spec_artifacts_doc}
         hold: With agent_bot_id, assign without handing the card over
               (deliberately parked; it is not delivered later either).
 
@@ -1082,6 +1097,8 @@ async def create_task(
     if check_links is not None:
         # A bot-created REVIEW task requires them; the backend validates.
         body["checkLinks"] = check_links
+    if spec_artifacts:
+        body["specArtifacts"] = spec_artifacts
     if steps is not None:
         validation_error = validate_step_inputs(steps)
         if validation_error:

@@ -108,6 +108,15 @@ def _summary(task: dict, reviews: Any, project: Any, size: int) -> dict:
         out[key] = {"total": len(rows), "path": f"/task/{key}",
                     "preview": _preview(_json(rows[:RECENT_LIMIT]), f"/task/{key}", size)}
     out["imageUrls"] = _attachments(task, size)
+    # TASK-3558: the Playground artifacts the work follows, with how to get the file.
+    specs = [s for s in task.get("specArtifacts") or [] if isinstance(s, dict) and s.get("id")]
+    if specs:
+        out["specArtifacts"] = {
+            "total": len(specs), "path": "/task/specArtifacts",
+            "items": [{k: s[k] for k in ("id", "revision", "caption") if s.get(k) is not None}
+                      for s in specs],
+            "pull": "bh-playground pull <id> [FILE] [--revision N] saves the exact file to read or build from.",
+        }
     if isinstance(reviews, dict) and isinstance(reviews.get("reviews"), list):
         out["reviews"] = {"total": reviews.get("total"), "shown": min(len(reviews["reviews"]), RECENT_LIMIT),
                           "path": "/reviews", "next_cursor": reviews.get("nextCursor"),

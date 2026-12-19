@@ -123,6 +123,10 @@ def compact_task(task: dict) -> dict:
         "dependencyCount": len(dependencies),
         "dependentCount": len(dependents),
     }
+    # TASK-3558: the design-spec artifacts' ids, so an update shows what it now lists.
+    specs = [s.get("id") for s in task.get("specArtifacts") or [] if isinstance(s, dict)]
+    if specs:
+        compact["specArtifacts"] = specs
     compact.update(_state_fields(task))
     return compact
 

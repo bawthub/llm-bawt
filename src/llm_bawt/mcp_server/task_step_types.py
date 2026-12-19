@@ -104,6 +104,20 @@ class CheckLinkInput(TypedDict):
     steps: list[str]
 
 
+class SpecArtifactInput(TypedDict):
+    """A Playground artifact that is the task's design spec (TASK-3558)."""
+
+    id: Required[str]
+    revision: NotRequired[int]
+    caption: NotRequired[str]
+
+
+SPEC_ARTIFACTS_DOC = (
+    "Playground artifacts that are the design spec: [{id \"pg_...\", revision?, caption?}]. "
+    "Shown on the card as links; the coder pulls each with bh-playground pull <id>."
+)
+
+
 CHECK_LINKS_DOC = (
     'Required for REVIEW: [{label, path "/app/path", steps: 1-4 checks}]; replaces.'
 )

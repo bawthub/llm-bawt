@@ -713,3 +713,34 @@ def test_remove_dependency_returns_compact_receipt(monkeypatch: pytest.MonkeyPat
 
 def test_dependency_error_passes_through() -> None:
     assert task_tools._dependency_receipt({"error": "cycle"}) == {"error": "cycle"}
+
+
+def test_spec_artifacts_pass_through_and_show_in_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    # TASK-3558: adds/removes go to BawtHub as one edit it applies under the
+    # row lock; create sends the list; the briefing lists them with the pull hint.
+    spec = {"id": "pg_01MA7D2NAK5ECDVZE3JREFK3K5", "revision": 2, "caption": "Approved mockup"}
+    stored = {**_full_task(), "specArtifacts": [spec]}
+    patches: list[dict[str, Any]] = []
+
+    async def fake_patch(path: str, json: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
+        patches.append(json)
+        return stored
+
+    monkeypatch.setattr(task_tools, "_api_patch", fake_patch)
+    result = _run(task_tools.update_task(
+        "TASK-1", add_spec_artifacts=[spec], remove_spec_artifacts=["pg_01OLDOLDOLDOLDOLDOLDOLDOLD"]))
+    assert patches[0] == {"specArtifactsAdd": [spec], "specArtifactsRemove": ["pg_01OLDOLDOLDOLDOLDOLDOLDOLD"]}
+    assert result["task"]["specArtifacts"] == [spec["id"]]
+    assert "{spec_artifacts_doc}" not in (task_tools.update_task.__doc__ or "")
+
+    calls = _capture_post(monkeypatch)
+    _run(task_tools.create_task("t", spec_artifacts=[spec]))
+    _run(task_tools.create_task("u"))
+    assert calls[0]["json"]["specArtifacts"] == [spec]
+    assert "specArtifacts" not in calls[1]["json"]
+
+    from llm_bawt.mcp_server import task_reads
+    summary = task_reads._summary(stored, None, None, 400)
+    assert summary["specArtifacts"]["items"] == [spec]
+    assert "bh-playground pull" in summary["specArtifacts"]["pull"]
+    assert "specArtifacts" not in task_reads._summary(_full_task(), None, None, 400)
