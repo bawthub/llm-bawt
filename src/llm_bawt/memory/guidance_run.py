@@ -60,8 +60,7 @@ def _authorize(engine, bot_id: str, extras: Sequence[str]) -> list[str]:
                              {"b": bot_id}).first()
     if known is None:
         raise ValueError(f"bot {bot_id!r} has no profile; unknown bots are protected")
-    if not protected:
-        raise ValueError("no protected bots resolved; refusing to read history")
+    # No protected bot is valid: every profiled bot's history with the user is readable.
     _partitions([bot_id], protected)  # refuses protected targets and partition collisions
     return protected
 

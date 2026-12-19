@@ -64,14 +64,12 @@ def get_utility_usage(
 
 
 def tool_waste_report(conn, days: int) -> dict[str, Any]:
-    """Protected bots are resolved first; an empty set fails closed."""
+    """Protected bots are resolved first and excluded; an install may protect none."""
     from llm_bawt.memory.guidance_run import resolve_protected
 
     from ..usage import tool_waste
 
     protected = resolve_protected(conn)
-    if not protected:
-        raise HTTPException(status_code=503, detail="protected bots unresolved")
     return {"days": days, **tool_waste.report(conn, days=days, protected=protected)}
 
 

@@ -112,8 +112,10 @@ def _partitions(bot_ids: Sequence[str], excluded_bot_ids: Sequence[str]) -> dict
     slug. Ambiguous aliases (two slugs on one partition, or an authorized slug
     sharing a protected bot's partition) are refused, not guessed.
     """
-    if not excluded_bot_ids:
-        raise ValueError("excluded_bot_ids must name the protected bots")
+    # An empty set is valid (an install that protects no bot); a missing or bare
+    # string argument is a caller bug and is refused.
+    if excluded_bot_ids is None or isinstance(excluded_bot_ids, str):
+        raise ValueError("excluded_bot_ids must be the resolved protected-bot list")
     excluded_canon = {b.lower() for b in excluded_bot_ids}
     excluded_parts = {sanitize_table_name(b) for b in excluded_canon}
     out: dict[str, str] = {}

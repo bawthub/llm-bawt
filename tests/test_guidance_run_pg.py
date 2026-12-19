@@ -78,6 +78,14 @@ def test_partition_collision_with_tagged_bot_is_refused(rig):
         gr.run_pair(rig.engine, bot_id=twin, user_id=rig.user)
 
 
+def test_install_without_protected_bots_runs(rig, monkeypatch):
+    # A fresh install protects no bot: the run reads history and proposes.
+    monkeypatch.setattr(gr, "resolve_protected", lambda conn, extras=(): [])
+    rig.msg()
+    out = _run(rig)
+    assert out["proposal"]["status"] == "pending" and _receipts(rig) == ["committed"]
+
+
 def test_unknown_bot_is_refused(rig):
     with pytest.raises(ValueError, match="no profile"):
         gr.run_pair(rig.engine, bot_id=f"nobot{uuid.uuid4().hex[:6]}", user_id=rig.user)

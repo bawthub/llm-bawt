@@ -62,7 +62,11 @@ def test_deliveries_wakeups_and_continuations():
 
 def test_partitions_refuse_unauthorized_or_protected_sets():
     with pytest.raises(ValueError):
-        _partitions(["a"], [])
+        _partitions(["a"], None)
+    with pytest.raises(ValueError):
+        _partitions(["a"], "prot")
+    # No protected bots is a valid install: the bot reads normally.
+    assert _partitions(["A"], []) == {"a": "a"}
     # An authorized set that is only protected bots reads nothing.
     with pytest.raises(ValueError):
         _partitions(["Prot"], ["prot"])

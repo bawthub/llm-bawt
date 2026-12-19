@@ -96,9 +96,7 @@ async def get_guidance(user_id: str):
 
     def read():
         with _engine().connect() as conn:
-            # A fresh install has no protected bots. The page still loads: the
-            # user's own guidance shows, and excerpts fail closed (unavailable)
-            # because _partitions refuses an empty protected list.
+            # A fresh install may protect no bot; then every excerpt is readable.
             protected = resolve_protected(conn)
             return guidance_view.dumps(guidance_view.view(conn, user_id=user_id, protected=protected))
     return await run_in_threadpool(read)

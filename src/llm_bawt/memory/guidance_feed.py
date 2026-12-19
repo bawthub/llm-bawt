@@ -87,8 +87,6 @@ def load(engine, *, bot_id: str, user_id: str, max_chars: int = MAX_CHARS) -> Re
     """Protection check, then the current approved version, then render."""
     with engine.connect() as conn:
         protected = resolve_protected(conn)
-        if not protected:
-            return Rendered(None, {"reason": "protection_unresolved"})
         if bot_id.lower() in protected:
             return Rendered(None, {"reason": "protected_bot"})
         known = conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug = lower(:b)"),

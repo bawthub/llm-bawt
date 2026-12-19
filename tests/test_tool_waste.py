@@ -5,7 +5,6 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine
 
 from agent_bridge.tool_results import TOOL_RESULT_ACCOUNTING_VERSION as V
@@ -201,8 +200,8 @@ def test_route_excludes_protected_and_returns_aggregates_only(engine, monkeypatc
     assert "SECRET" not in json.dumps(out, default=str) and '"h"' not in json.dumps(out)
 
 
-def test_route_fails_closed_when_protected_unresolved(engine, monkeypatch):
+def test_route_reports_every_bot_when_none_is_protected(engine, monkeypatch):
     monkeypatch.setattr("llm_bawt.memory.guidance_run.resolve_protected", lambda conn: [])
-    with engine.connect() as conn, pytest.raises(HTTPException) as err:
-        usage_routes.tool_waste_report(conn, 7)
-    assert err.value.status_code == 503
+    with engine.connect() as conn:
+        out = usage_routes.tool_waste_report(conn, 7)
+    assert "guarded" in [b["bot_id"] for b in out["bots"]]
