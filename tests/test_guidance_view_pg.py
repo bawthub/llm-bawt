@@ -52,6 +52,16 @@ def test_view_shows_pending_change_with_excerpt(rig, client):  # noqa: F811
     assert ch[0]["evidence"][0]["unavailable"] is False
 
 
+def test_view_loads_without_protected_bots_and_hides_excerpts(rig, client, monkeypatch):  # noqa: F811
+    # A fresh install has no protected bots: the page loads, excerpts fail closed.
+    pid, _ = _pending(rig)
+    monkeypatch.setattr(route, "resolve_protected", lambda conn: [])
+    r = client.get("/v1/guidance", params={"user_id": rig.user})
+    assert r.status_code == 200
+    ev = r.json()["pending"][0]["changes"][0]["evidence"][0]
+    assert ev["unavailable"] is True and "text" not in ev
+
+
 def test_view_is_empty_for_a_user_without_guidance(rig, client):  # noqa: F811
     body = client.get("/v1/guidance", params={"user_id": rig.other}).json()
     assert body["pending"] == [] and body["history"] == [] and body["current"] is None
