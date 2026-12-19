@@ -54,6 +54,7 @@ from typing import Any
 
 from .tool_discovery import model_tool_description
 from .reasoning import ReasoningCodec
+from .repeat_call_fuse import repeat_call_note
 from .strict_tools import to_strict_parameters
 from . import apply_patch as ap
 from .tool_sanitizers import normalize_skill_arguments
@@ -591,6 +592,13 @@ def anthropic_to_responses(
             "content": [{"type": "input_text", "text": _SKILL_RETRY_FUSE_MESSAGE}],
         })
         logger.warning("Disabled Skill tool after two identical unknown selectors")
+    repeat_note = repeat_call_note(messages)
+    if repeat_note:
+        input_items.append({
+            "role": "user",
+            "content": [{"type": "input_text", "text": repeat_note}],
+        })
+        logger.warning("Repeat-call fuse: %s", repeat_note[:80])
 
     payload: dict[str, Any] = {
         "model": upstream_model,

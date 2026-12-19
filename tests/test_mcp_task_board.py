@@ -130,7 +130,10 @@ def test_waiting_filter_is_forwarded_and_must_be_applied(monkeypatch: pytest.Mon
     # (a build before WAITING) would return every task, so that is an error.
     applied = {**BOARD, "filters": {**BOARD["filters"], "waiting": "RESTART"}}
     requests = _stub(monkeypatch, body=applied)
-    assert _run(task_tools.tasks_board(waiting="RESTART")) == _compact(applied)
+    assert _run(task_tools.tasks_board(waiting="RESTART")) == {
+        **_compact(applied),
+        "filtered": "Only WAITING tasks parked on RESTART are shown. "
+                    "Call again without waiting for the whole board."}
     assert requests[0].url.params["waiting"] == "RESTART"
 
     _stub(monkeypatch)

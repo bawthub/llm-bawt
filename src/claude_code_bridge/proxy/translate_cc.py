@@ -51,6 +51,7 @@ from .translate import (
     inline_system_text,
     should_disable_skill_tool,
 )
+from .repeat_call_fuse import repeat_call_note
 from .tool_discovery import model_tool_description
 
 logger = logging.getLogger(__name__)
@@ -333,6 +334,10 @@ def anthropic_to_chat_completions(
     if disable_skill:
         messages.append({"role": "user", "content": _SKILL_RETRY_FUSE_MESSAGE})
         logger.warning("Disabled Skill tool after two identical unknown selectors")
+    repeat_note = repeat_call_note(body.get("messages"))
+    if repeat_note:
+        messages.append({"role": "user", "content": repeat_note})
+        logger.warning("Repeat-call fuse: %s", repeat_note[:80])
 
     payload_out: dict[str, Any] = {"model": upstream_model, "messages": messages}
 

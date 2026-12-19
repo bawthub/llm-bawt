@@ -201,6 +201,11 @@ BoardView = Literal["kanban", "status"]
 #: schema rejects one up front and the reply-echo check below catches drift.
 BoardUpdated = Literal["1h", "6h", "24h", "48h", "7d", "30d", "all"]
 BoardRows = Literal["active", "all"]
+#: TASK-3532: the published schema carries no docstring Args, so a model saw a
+#: bare optional enum and filled it on every call. Say "omit" in the schema.
+BoardWaiting = Annotated[WaitingOn | None, Field(description=(
+    "Omit for the whole board. Setting it shows ONLY WAITING cards parked on that event."
+))]
 
 
 def _board_mismatch(reply: dict, asked: dict[str, str | None]) -> str | None:
@@ -222,7 +227,7 @@ async def tasks_board(
     priority: str | None = None,
     limit: int = 5,
     rows: BoardRows | None = None,
-    waiting: WaitingOn | None = None,
+    waiting: BoardWaiting = None,
 ) -> dict:
     """The task board as data: the lanes BawtHub's /tasks/board lays out.
 
@@ -292,6 +297,11 @@ async def tasks_board(
     if rows_scope == "active" and reply.get("rows") != rows_scope:
         # A BawtHub build before TASK-1555 ignores rows and sends every card.
         reply["note"] = f"this BawtHub build ignores rows={rows_scope}; every lane's cards are included."
+    if waiting:
+        reply["filtered"] = (
+            f"Only WAITING tasks parked on {waiting} are shown. "
+            "Call again without waiting for the whole board."
+        )
     _note_empty_board(reply, {"q": q, "bot": bot, "project": project, "priority": priority, "waiting": waiting})
     return _compact_board(reply)
 
