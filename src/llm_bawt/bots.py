@@ -759,11 +759,14 @@ def scrub_for_tts(text: str) -> str:
     # NOTE: leading-indent anchors use ``[ \t]`` (never ``\s``) — ``\s`` matches
     # newlines and would swallow the blank lines that separate blocks.
 
-    # Fenced code blocks: drop the ``` fence lines (and any language tag), keep
-    # the inner content so meaning isn't lost — reading fence markers aloud is
-    # noise, deleting the code entirely could drop the answer.
-    text = re.sub(r'^[ \t]*```[^\n]*$', '', text, flags=re.MULTILINE)
-    text = re.sub(r'^[ \t]*~~~[^\n]*$', '', text, flags=re.MULTILINE)
+    # Fenced blocks (code, html-card demos, diagrams) are visual payloads:
+    # drop each whole block, body included. An unclosed fence drops to the
+    # end. The prose around a block carries what should be heard (TASK-3557).
+    for fence in ('```', '~~~'):
+        text = re.sub(
+            rf'^[ \t]*{fence}[^\n]*(?:\n|\Z)(?:.*?^[ \t]*{fence}[ \t]*$|.*\Z)',
+            '', text, flags=re.MULTILINE | re.DOTALL,
+        )
 
     # Images: ![alt](url) -> alt text (URL is unspeakable).
     text = re.sub(r'!\[([^\]]*)\]\([^)]*\)', r'\1', text)

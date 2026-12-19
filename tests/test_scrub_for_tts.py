@@ -60,12 +60,30 @@ def test_inline_code_keeps_token():
     assert out == "Run make deploy please"
 
 
-def test_fenced_code_drops_fences_keeps_body():
+def test_fenced_code_block_is_not_spoken():
     src = "Before\n```python\nx = 1\n```\nAfter"
     out = scrub_for_tts(src)
-    assert "```" not in out
-    assert "x = 1" in out
+    assert "x = 1" not in out
     assert "python" not in out
+    assert out.split() == ["Before", "After"]
+
+
+def test_html_card_demo_is_not_spoken():
+    # TASK-3557: an inline html-card demo's source was read aloud.
+    src = (
+        "Both samples use our standard glass.\n\n"
+        '```html-card title="Bot reply samples" styles="app"\n'
+        '<div class="card" style="color:red"><script>go()</script></div>\n'
+        "```\n\nTell me which one you like."
+    )
+    out = scrub_for_tts(src)
+    assert "div" not in out and "script" not in out and "Bot reply" not in out
+    assert "Both samples use our standard glass." in out
+    assert "Tell me which one you like." in out
+
+
+def test_unclosed_fence_drops_to_end():
+    assert scrub_for_tts("Here:\n~~~\nraw <b>stuff</b>").strip() == "Here:"
 
 
 def test_unordered_and_ordered_lists():
@@ -147,11 +165,10 @@ def test_terminal_speech_is_exact_stream_including_unicode_and_block_separators(
     events.append((offset, scrubber.flush()))
     assert events == [
         (0, "Hello 😀\n"),
-        (8, "value = 1\n"),
-        (18, "See docs.\n"),
-        (28, "Final sentence."),
+        (8, "See docs.\n"),
+        (18, "Final sentence."),
     ]
     assert scrubber.text == "".join(delta for _, delta in events)
     assert scrubber.offset == len(scrubber.text)
     assert scrubber.flush() == ""
-    assert scrubber.text == "Hello 😀\nvalue = 1\nSee docs.\nFinal sentence."
+    assert scrubber.text == "Hello 😀\nSee docs.\nFinal sentence."
