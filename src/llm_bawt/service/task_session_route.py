@@ -267,15 +267,6 @@ def route_delivery(engine, *, delivery_id: str, bot_id: str, user_id: str,
         return None
 
 
-def wakeup_session(conn, *, bot_id: str, user_id: str) -> str | None:
-    """The bot's active session, where a card-tagged wake-up runs by default."""
-    return conn.execute(text("""
-        SELECT id FROM sessions WHERE bot_id = :bot AND user_id = :user
-          AND status = 'active' AND ended_at IS NULL
-        ORDER BY started_at DESC LIMIT 1
-    """), {"bot": bot_id, "user": user_id}).scalar()
-
-
 def is_card_wakeup(engine, delivery_id: str | None) -> bool:
     """Whether this delivery is a card-tagged wake-up routed at prepare (``card_session``)."""
     if engine is None or not delivery_id:

@@ -23,6 +23,9 @@ from .wakeup_failure import FAILED_STATES, failed_notice, recipients
 from .wakeup_staleness import skipped_notice, wakeup_stale_reason
 
 logger = logging.getLogger(__name__)
+# TASK-3261: snapshot["card_session"] for a card wake-up left unpinned to run
+# in the session current at dispatch (True: pinned to the card's warm session).
+CARD_CURRENT = "current"
 
 
 def _notifies_after_commit(method):
@@ -158,7 +161,8 @@ class PromptDeliveryWorker:
                     transition(session, *rows, reason[0], now, error=reason[1])
                     return None
                 chat = snapshot.get("execution") == CHAT_EXECUTION
-                if not model or (not session_id and not chat) or (session_id and chat):
+                unpinned = chat or snapshot.get("card_session") == CARD_CURRENT
+                if not model or (not session_id and not unpinned) or (session_id and unpinned):
                     self._finish(session, rows, "failed", now,
                                  error="Prepared occurrence lost its bound model or session")
                     return None
@@ -315,28 +319,30 @@ class PromptDeliveryWorker:
     def _card_session_for(self, conn, snapshot, *, model=None, aliases=None) -> str | None:
         """TASK-3261: where a card-tagged wake-up runs, else None (its automation thread).
 
-        The warm session that last worked the card, else the bot's active
-        session; a wake-up pinned to another model keeps its own thread.
+        Returns ``CARD_CURRENT`` for an ordinary card wake-up: it is left
+        unpinned so dispatch routes it under the target lock (the card's warm
+        session, else the session active when it runs). Pinning one at prepare
+        would undo a session switch the user makes before the wake-up runs. A
+        wake-up pinned to another model resumes the card's warm session of that
+        model when one exists, else keeps its own thread.
         """
         task = snapshot.get("task_id")
         if not task:
             return None
+        if not snapshot.get("model"):
+            return CARD_CURRENT
         try:
             from ..runtime_setting_resolution import resolve_global_runtime_setting
-            from .task_session_route import Delivery, choose, model_key, wakeup_session
+            from .task_session_route import Delivery, choose, model_key
 
             config = getattr(self.service, "config", None)
             percent = int(resolve_global_runtime_setting(config, "agent_auto_new_percent") or 0)
             threshold = self._compact_threshold(model)
             with conn.begin_nested():
-                routed = choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
-                                bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
-                                threshold=threshold, percent=percent, aliases=aliases,
-                                model=model_key(config, model))
-                if routed or snapshot.get("model"):
-                    return routed
-                return wakeup_session(conn, bot_id=snapshot["bot_id"],
-                                      user_id=snapshot["owner_user_id"])
+                return choose(conn, Delivery(task, None, "bot", {"prompt_schedule": True}),
+                              bot_id=snapshot["bot_id"], user_id=snapshot["owner_user_id"],
+                              threshold=threshold, percent=percent, aliases=aliases,
+                              model=model_key(config, model))
         except Exception:
             logger.warning("card session lookup failed for wake-up on %s", task, exc_info=True)
             return None
@@ -455,16 +461,23 @@ class PromptDeliveryWorker:
                     from .turn_admission import lock_target
 
                     # Both card names are fetched before the target lock.
-                    aliases = (None if occurrence.session_id or not snapshot.get("task_id") else
+                    aliases = (None if occurrence.session_id or not snapshot.get("task_id")
+                               or not snapshot.get("model") else
                                self._card_aliases(session.connection(), snapshot["task_id"]))
                     lock_target(session.connection(), snapshot["bot_id"])
-                    # TASK-3261: a wake-up tagged with a card runs in the
-                    # bot's active session (or the card's warm one), which
-                    # its turn makes active; else its own automation thread.
+                    # TASK-3261: a wake-up tagged with a card runs where dispatch
+                    # routes it (the card's warm session, else the current one);
+                    # a model-pinned one in its model's warm card session, else
+                    # its own automation thread.
                     routed = (None if occurrence.session_id else
                               self._card_session_for(session.connection(), snapshot,
                                                      model=model, aliases=aliases))
-                    if routed:
+                    if routed == CARD_CURRENT:
+                        # Unpinned: dispatch picks the session under the target lock.
+                        session_id = None
+                        snapshot["card_session"] = CARD_CURRENT
+                        occurrence.snapshot_json = snapshot
+                    elif routed:
                         session_id = routed
                         # Trusted server-side marker: acceptance may then use
                         # this owned session even while it is the active one.

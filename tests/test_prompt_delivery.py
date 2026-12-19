@@ -21,7 +21,7 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.service.prompt_capabilities import resolve_prompt_target
-from llm_bawt.service.prompt_delivery import PromptDeliveryWorker
+from llm_bawt.service.prompt_delivery import CARD_CURRENT, PromptDeliveryWorker
 from llm_bawt.service.prompt_delivery_state import receipt
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.prompt_timing import PromptTiming
@@ -145,12 +145,12 @@ def rig(tmp_path, monkeypatch):
 
 
 def reserve(rig, *, clear=True, once=False, now=NOW, grace=3600, creator=None, task=None,
-            task_owner=None):
+            task_owner=None, model="second"):
     timing = (PromptTiming(kind="once", once_at=now + timedelta(seconds=1)) if once else
               PromptTiming(kind="interval", interval_seconds=60, anchor_at=now + timedelta(seconds=1)))
     job = rig.worker.store.create(owner=OWNER, bot_id=BOT, name="Automation", prompt="Literal saved prompt",
                                   now=now, timing=timing, clear_context=clear,
-                                  requested_model="second", misfire_grace_seconds=grace)
+                                  requested_model=model, misfire_grace_seconds=grace)
     if creator or task or task_owner:
         with Session(rig.engine) as session:
             row = session.get(PromptSchedule, job)
@@ -1110,15 +1110,31 @@ def test_card_routed_wakeup_runs_in_the_active_card_session(rig, monkeypatch):
         assert load_claim_head(conn, BOT, rig.service.config)["id"] == record.id
 
 
-def test_card_wakeup_defaults_to_the_active_session(rig, monkeypatch):
-    # No warm card session: a card wake-up runs in the bot's active session,
-    # unless it is pinned to its own model.
+def test_card_wakeup_is_left_for_dispatch_to_route(rig, monkeypatch):
+    # No model pin: a card wake-up is not pinned at prepare, so dispatch runs it
+    # in the session current when it runs (codex r: a pin taken at prepare
+    # undid a session switch the user made before the wake-up ran). A
+    # model-pinned one with no warm card session keeps its own thread.
     _route_card_to(rig, monkeypatch, None, {})
     snapshot = {"task_id": "TASK-7", "bot_id": BOT, "owner_user_id": OWNER}
     with rig.engine.begin() as conn:
-        assert rig.worker._card_session_for(conn, snapshot, aliases=["TASK-7"]) == "personal"
+        assert rig.worker._card_session_for(conn, snapshot) == CARD_CURRENT
         assert rig.worker._card_session_for(conn, {**snapshot, "model": "second"},
                                             aliases=["TASK-7"]) is None
+
+
+def test_unpinned_card_wakeup_enqueues_and_claims_without_a_thread(rig, monkeypatch):
+    seen = {}
+    _route_card_to(rig, monkeypatch, "personal", seen)
+    _, run = reserve(rig, clear=False, task="TASK-7", model=None)
+    record = enqueue(rig, run)
+    assert seen == {}  # nothing chosen at prepare
+    occ = occurrence(rig, run)
+    assert occ.session_id is None
+    assert occ.snapshot_json["card_session"] == CARD_CURRENT
+    assert rig.dispatcher.store.payload(record.id)["session_id"] is None
+    with rig.engine.begin() as conn:
+        assert load_claim_head(conn, BOT, rig.service.config)["id"] == record.id
 
 
 def test_unrouted_wakeup_still_refuses_an_active_thread(rig):

@@ -235,11 +235,13 @@ def load_claim_head(conn, target: str, config):
                 resolve_prompt_target(target_service,
                                       occurrence.snapshot_json["bot_id"], bound,
                                       occurrence.snapshot_json["owner_user_id"])
-                if chat:
+                if chat or occurrence.snapshot_json.get("card_session") == "current":
                     # A chat turn runs in the owner's active conversation; the
                     # immutable request above already pins user, bot and model.
+                    # TASK-3261: so does an unpinned card wake-up, whose session
+                    # dispatch resolves under the target lock.
                     if occurrence.session_id is not None or payload.get("session_id") is not None:
-                        raise ValueError("Chat scheduled delivery must not carry a thread")
+                        raise ValueError("Unpinned scheduled delivery must not carry a thread")
                     owned = True
                 else:
                     # TASK-3261: a card-routed wake-up (marker set server-side at
