@@ -101,9 +101,11 @@ def open_artifact(artifact_id: str, user: str | None = Query(None)):
 def artifact_content(
     artifact_id: str,
     token: str = Query(..., min_length=1, max_length=128),
+    version: int | None = Query(None, ge=1),
     user: str | None = Query(None),
     range_header: str | None = Header(None, alias="Range"),
 ):
+    """The viewer's content; ``version`` shows an earlier revision (TASK-3487 history)."""
     user_id = _resolve_user(user)
     playground = _playground()
     row = _row_or_404(playground, artifact_id, user_id)
@@ -111,6 +113,10 @@ def artifact_content(
         raise HTTPException(status_code=410, detail="expired")
     if playground.store.viewable(artifact_id, user_id, token) is None:
         raise HTTPException(status_code=403, detail="invalid_token")
+    if version is not None and version != (row.get("revision") or 1):
+        row = playground.store.version(artifact_id, user_id, version)
+        if row is None:
+            raise HTTPException(status_code=404, detail="no_such_revision")
     headers = dict(_NO_STORE)
     if row["mime"] != "application/pdf":
         headers["Content-Security-Policy"] = "sandbox"

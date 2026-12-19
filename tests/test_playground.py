@@ -601,6 +601,21 @@ def test_source_route_serves_any_revision_without_marking_read(client, pg):
     assert client.get(f"/v1/playground/{image['id']}/source").status_code == 410
 
 
+def test_content_route_shows_an_earlier_version_with_the_view_token(client, pg):
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>1</p>"))
+    pg.revise(row["id"], user_id=USER, bot_id="nyx", title="Mock", note=None,
+              source=_inline("<p>2</p>"))
+    token = client.post(f"/v1/playground/{row['id']}/open").json()["token"]
+    base = f"/v1/playground/{row['id']}/content?token={token}"
+    assert client.get(base).text == "<p>2</p>"
+    old = client.get(f"{base}&version=1")
+    assert old.status_code == 200 and old.text == "<p>1</p>"
+    assert old.headers["content-security-policy"] == "sandbox"
+    assert client.get(f"{base}&version=2").text == "<p>2</p>"
+    assert client.get(f"{base}&version=9").status_code == 404
+    assert client.get(f"/v1/playground/{row['id']}/content?token=nope&version=1").status_code == 403
+
+
 def test_revise_refuses_trash_and_deleted_and_removes_the_new_blob(pg):
     from llm_bawt.playground.store import ReviseRefused
 
