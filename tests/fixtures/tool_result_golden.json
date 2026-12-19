@@ -969,6 +969,19 @@
     {
       "agent": [
         {
+          "text": "{\"items\":[{\"id\":\"la-1\",\"text\":\"Review the new theme\",\"link\":\"/tasks?task=TASK-1\",\"setBy\":\"sample\",\"setAt\":\"2026-10-20T09:00:00.000Z\",\"dismissedAt\":null}],\"dismissed\":[{\"id\":\"la-0\",\"text\":\"Try the voice preview\",\"link\":null,\"setBy\":\"sample\",\"setAt\":\"2026-10-19T09:00:00.000Z\",\"dismissedAt\":\"2026-10-19T10:00:00.000Z\"}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample"
+      },
+      "chat": "{\"items\":[{\"id\":\"la-1\",\"text\":\"Review the new theme\",\"link\":\"/tasks?task=TASK-1\",\"setBy\":\"sample\",\"setAt\":\"2026-10-20T09:00:00.000Z\",\"dismissedAt\":null}],\"dismissed\":[{\"id\":\"la-0\",\"text\":\"Try the voice preview\",\"link\":null,\"setBy\":\"sample\",\"setAt\":\"2026-10-19T09:00:00.000Z\",\"dismissedAt\":\"2026-10-19T10:00:00.000Z\"}]}",
+      "tool": "home_look_at"
+    },
+    {
+      "agent": [
+        {
           "text": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
           "type": "text"
         }

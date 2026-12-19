@@ -46,6 +46,7 @@ from llm_bawt.mcp_server import notify_tools as _notify_tools
 from llm_bawt.mcp_server import recall_tools as _recall_tools
 from llm_bawt.mcp_server import attachment_tools as _attachment_tools
 from llm_bawt.mcp_server import home_audio_tools as _audio_tools
+from llm_bawt.mcp_server import look_at_tools as _look_at_tools
 from llm_bawt.mcp_server import media_tools as _media_tools
 from llm_bawt.mcp_server import initiative_tools as _initiative_tools
 from llm_bawt.mcp_server import ops_tools as _ops_tools
@@ -830,6 +831,29 @@ def _seed_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_audio_tools.HomeAudioClient, "_ha", states)
 
 
+def _seed_look_at(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = {
+        "items": [{"id": "la-1", "text": "Review the new theme", "link": "/tasks?task=TASK-1",
+                   "setBy": "sample", "setAt": "2026-10-20T09:00:00.000Z", "dismissedAt": None}],
+        "dismissed": [{"id": "la-0", "text": "Try the voice preview", "link": None, "setBy": "sample",
+                       "setAt": "2026-10-19T09:00:00.000Z", "dismissedAt": "2026-10-19T10:00:00.000Z"}],
+    }
+
+    class _Http:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_: Any) -> None:
+            return None
+
+        async def get(self, path: str, params: dict | None = None) -> Any:
+            assert path == _look_at_tools.LOOK_AT_PATH
+            return SimpleNamespace(is_success=True, json=lambda: body)
+
+    monkeypatch.setattr(_look_at_tools, "_caller", lambda bot_id, arguments: ("operator", None))
+    monkeypatch.setattr(_look_at_tools, "_http", lambda: _Http())
+
+
 def _seed_speech(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt import media
     from tests.test_home_audio import wav
@@ -1000,6 +1024,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("media_pipeline_status", _media_tools.media_pipeline_status, {"query": "Blue Relay"}, _seed_media_reads),
     ("media_library_stats", _media_tools.media_library_stats, {}, _seed_media_reads),
     ("home_audio_devices", _audio_tools.home_audio_devices, {}, _seed_devices),
+    ("home_look_at", _look_at_tools.home_look_at, {"bot_id": "sample"}, _seed_look_at),
     ("speech_generate", _audio_tools.speech_generate,
      {"text": "Widget ready", "bot_id": "sample", "voice": "test-voice"}, _seed_speech),
     ("context_recall", _recall_tools.context_recall,

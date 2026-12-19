@@ -33,6 +33,10 @@ retain detailed developer documentation; they are not the model-facing catalog.
   nodes. A property NAMED title, enum/default/const/examples data, descriptions,
   required fields, nullable types, constraints, `$defs` and `$ref` are preserved.
   Validation still uses FastMCP's original schema/callable.
+- Every tool needs a readable chat card (TASK-3551): add a renderer in BawtHub
+  `frontend/src/app/chat/toolResults/registry.tsx` (plus a golden case in
+  `tests/test_tool_result_golden.py`), or a reasoned `genericFields` entry in
+  `mcpCatalogCoverage.test.tsx`, and add the name to `mcpCatalogNames.json`.
 - Output schemas, annotations, metadata, names and order are unchanged.
 
 Names and input fields are compatibility contracts. Do not rename/remove a tool
