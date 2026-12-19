@@ -8,6 +8,7 @@ consider Tavily or another official API.
 """
 
 import logging
+import threading
 from typing import TYPE_CHECKING
 
 from .base import SearchClient, SearchError, SearchResult, SearchProvider
@@ -20,6 +21,11 @@ logger = logging.getLogger(__name__)
 # ddgs raises its base exception with this exact message when every engine ran
 # without error and found nothing; any other exception is a real failure.
 _NO_RESULTS = "No results found."
+
+# ddgs isn't safe to call concurrently: overlapping text()/news() calls from
+# parallel tool calls can deadlock its engine pool and wedge the whole server
+# (TASK-3530). Serialize every call process-wide.
+_DDGS_CALL_LOCK = threading.Lock()
 
 
 def _is_no_results(exc: Exception) -> bool:
@@ -96,11 +102,12 @@ class DuckDuckGoClient(SearchClient):
             client = self._get_client()
             
             # ddgs.text() returns list of dicts with: title, href/url, body
-            raw_results = client.text(
-                query,
-                max_results=max_results,
-                region=region or "wt-wt",  # Worldwide by default
-            )
+            with _DDGS_CALL_LOCK:
+                raw_results = client.text(
+                    query,
+                    max_results=max_results,
+                    region=region or "wt-wt",  # Worldwide by default
+                )
             
             results = []
             for raw in raw_results:
@@ -156,11 +163,12 @@ class DuckDuckGoClient(SearchClient):
             client = self._get_client()
             
             # ddgs.news() has timelimit parameter
-            raw_results = client.news(
-                query,
-                max_results=max_results,
-                timelimit=time_range,  # d, w, m, y
-            )
+            with _DDGS_CALL_LOCK:
+                raw_results = client.news(
+                    query,
+                    max_results=max_results,
+                    timelimit=time_range,  # d, w, m, y
+                )
             
             results = []
             for raw in raw_results:

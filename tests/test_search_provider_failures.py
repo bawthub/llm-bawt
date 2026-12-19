@@ -209,3 +209,47 @@ def test_real_provider_failures_reach_direct_tool_as_errors(request, provider, k
     assert 'status="error"' in response
     assert "failed" in response and "No results found" not in response
     assert PRIVATE not in response
+
+
+def test_ddgs_calls_are_serialized_across_threads():
+    """TASK-3530: overlapping ddgs calls wedged the server; they must not overlap."""
+    import threading
+    import time
+
+    from llm_bawt.search import ddgs_client as mod
+
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    class FakeDDGS:
+        def _call(self, *a, **k):
+            nonlocal active, peak
+            with guard:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.02)
+            with guard:
+                active -= 1
+            return [{"title": "t", "href": "https://example.com", "url": "https://example.com", "body": "b"}]
+
+        text = _call
+        news = _call
+
+    clients = []
+    for _ in range(4):
+        c = mod.DuckDuckGoClient()
+        c._client = FakeDDGS()
+        clients.append(c)
+    orig = mod.is_ddgs_available
+    mod.is_ddgs_available = lambda: True
+    try:
+        threads = [threading.Thread(target=c.search, args=("q",)) for c in clients]
+        threads += [threading.Thread(target=c.search_news, args=("q",)) for c in clients]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        mod.is_ddgs_available = orig
+    assert peak == 1
