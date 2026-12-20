@@ -76,8 +76,9 @@ MODEL_SWITCH_NOTICE = (
 ASSIGNED_CARDS = (
     "[Your assigned task cards, live from the board:\n"
     "{cards}{fleet}\n"
-    "If a WAITING card's release event has already happened, resume it or hand it "
-    "back; hold at most one executable card.]"
+    "Each WAITING card above shows its event, so checking them needs no board "
+    "call. If a listed WAITING card's event has already happened, resume it or hand "
+    "it back; hold at most one executable card.]"
 )
 
 SCHEDULED_RUN_NOTICE = """<scheduled-run-notice>
