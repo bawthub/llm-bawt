@@ -111,7 +111,7 @@ class Playground:
         self.backend = backend
 
     def send(self, *, user_id: str, bot_id: str, title: str, note: str | None,
-             source: Source) -> dict[str, Any]:
+             source: Source, task_id: str | None = None) -> dict[str, Any]:
         assert source.kind in KINDS
         artifact_id = new_artifact_id()
         blob_key = None
@@ -122,7 +122,7 @@ class Playground:
             "id": artifact_id, "user_id": user_id, "sender_bot_id": bot_id,
             "title": title, "note": note, "kind": source.kind, "mime": source.mime,
             "filename": source.filename, "size_bytes": source.size,
-            "blob_key": blob_key, "inline_content": source.inline,
+            "blob_key": blob_key, "inline_content": source.inline, "task_id": task_id,
         }
         try:
             return self.store.insert(row)
@@ -132,7 +132,7 @@ class Playground:
             raise
 
     def revise(self, artifact_id: str, *, user_id: str, bot_id: str, title: str,
-               note: str | None, source: Source) -> dict[str, Any]:
+               note: str | None, source: Source, task_id: str | None = None) -> dict[str, Any]:
         """Replace an artifact's content; any bot may (TASK-2625, TASK-3487).
 
         A file source gets a fresh blob key. The replaced content stays as a
@@ -150,6 +150,8 @@ class Playground:
             "filename": source.filename, "size_bytes": source.size,
             "blob_key": blob_key, "inline_content": source.inline,
         }
+        if task_id:  # a revision without a task keeps the artifact's card
+            values["task_id"] = task_id
         try:
             return self.store.revise(artifact_id, user_id=user_id, bot_id=bot_id,
                                      values=values)

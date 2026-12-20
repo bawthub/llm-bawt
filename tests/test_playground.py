@@ -682,3 +682,26 @@ def test_tool_binds_replaces_only_when_given(tool, pg, monkeypatch):
     sent = _run(bot_id="vex", title="t", content="x", format="text")
     _run(bot_id="vex", title="t", content="y", format="text", replaces=sent["id"])
     assert "replaces" not in seen[0] and seen[1]["replaces"] == sent["id"]
+
+
+def test_tool_links_the_artifact_to_a_card(tool, pg, monkeypatch):
+    """TASK-3631: task_id, else the turn's card on a new send; a revision keeps it."""
+    from llm_bawt.mcp_server import schedule_tools
+
+    async def short(ref):
+        return {"TASK-7": "TASK-7", "cabcdefghijklmnopqrstuvw": "TASK-9", "TASK-5": "TASK-5"}.get(ref)
+
+    monkeypatch.setattr(schedule_tools, "short_task_id", short)
+    monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: "TASK-5")
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    given = _run(bot_id="vex", title="A", content="a", format="text", task_id="task-7")
+    assert given["task_id"] == "TASK-7" and pg.store.get(given["id"], USER)["task_id"] == "TASK-7"
+    assert _run(bot_id="vex", title="B", content="b", format="text",
+                task_id="cabcdefghijklmnopqrstuvw")["task_id"] == "TASK-9"
+    assert _run(bot_id="vex", title="C", content="c", format="text")["task_id"] == "TASK-5"
+    assert _run(bot_id="vex", title="D", content="d", format="text", task_id="TASK-404")["error"]
+    assert _run(bot_id="vex", title="E", content="e", format="text", task_id="nope!")["error"]
+    revised = _run(bot_id="vex", title="A2", content="a2", format="text", replaces=given["id"])
+    assert revised["task_id"] == "TASK-7"
+    monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: None)
+    assert _run(bot_id="vex", title="F", content="f", format="text")["task_id"] is None

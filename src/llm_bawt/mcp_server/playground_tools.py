@@ -14,6 +14,7 @@ forever is refused with an error; the bot sends a new one instead.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Literal
 
 from llm_bawt.bot_access import BotAccessError
@@ -32,6 +33,7 @@ from .registry import mcp
 MAX_TITLE = 200
 MAX_NOTE = 300
 MAX_ID = 64
+_TASK_REF = re.compile(r"^(TASK-\d+|c[a-z0-9]{20,40})$", re.IGNORECASE)
 
 _REVISE_REFUSALS = {
     "not_found": "replaces: no artifact with that id for this user",
@@ -60,7 +62,7 @@ def _max_bytes() -> int:
 
 def _send(*, user_id: str, bot_id: str, title: str, note: str | None,
           asset_id: str | None, content: str | None, fmt: str | None,
-          replaces: str | None = None) -> dict:
+          replaces: str | None = None, task_id: str | None = None) -> dict:
     playground = get_playground()
     if asset_id:
         from llm_bawt.media import get_media_store
@@ -69,9 +71,22 @@ def _send(*, user_id: str, bot_id: str, title: str, note: str | None,
         source = source_from_inline(content or "", fmt or "")
     if replaces:
         return playground.revise(replaces, user_id=user_id, bot_id=bot_id, title=title,
-                                 note=note, source=source)
+                                 note=note, source=source, task_id=task_id)
     return playground.send(user_id=user_id, bot_id=bot_id, title=title, note=note,
-                           source=source)
+                           source=source, task_id=task_id)
+
+
+async def _task(task_id: str | None, *, revising: bool) -> tuple[str | None, str | None]:
+    """``(TASK-N, error)``: the given card, else (new sends only) the turn's card."""
+    from .schedule_tools import current_turn_task, short_task_id
+    if task_id:
+        if not _TASK_REF.match(task_id):
+            return None, "task_id must be TASK-N or a task id"
+        short = await short_task_id(task_id.upper() if task_id.upper().startswith("TASK-") else task_id)
+        return (short, None) if short else (None, f"task_id: no task {task_id}")
+    if revising:  # a revision keeps the artifact's card unless one is given
+        return None, None
+    return await short_task_id(await asyncio.to_thread(current_turn_task)), None
 
 
 async def _bell(row: dict) -> None:
@@ -95,6 +110,7 @@ async def playground_send(
     content: str | None = None,
     format: Literal["html", "markdown", "text"] | None = None,
     replaces: str | None = None,
+    task_id: str | None = None,
 ) -> dict:
     """Send the user an artifact; it shows as a card in this chat and in their Playground.
 
@@ -109,6 +125,9 @@ async def playground_send(
     ``<meta name="bawthub-styles" content="app">`` in the HTML and use the
     app's real classes and markup. Without it the page renders plain.
 
+    Pass ``task_id`` (``TASK-N``) when the artifact belongs to a card; it
+    defaults to this turn's linked card on a new send. The user's replies then name it.
+
     The receipt's ``link`` opens this artifact. To point the user at it in a
     later reply, write it as a Markdown link: ``[Title](link)``.
 
@@ -120,11 +139,14 @@ async def playground_send(
                  "content": content, "format": format}
     if replaces is not None:
         arguments["replaces"] = replaces
+    if task_id is not None:
+        arguments["task_id"] = task_id
     bot_id = (bot_id or "").strip().lower()
     title = (title or "").strip()
     note = (note or "").strip() or None
     asset_id = (asset_id or "").strip() or None
     replaces = (replaces or "").strip() or None
+    task_id = (task_id or "").strip() or None
     if not bot_id or len(bot_id) > 64:
         return {"error": "bot_id must be your bot slug"}
     if not title or len(title) > MAX_TITLE:
@@ -140,10 +162,13 @@ async def playground_send(
     refusal, caller = await asyncio.to_thread(_caller, bot_id, arguments)
     if refusal:
         return {"error": refusal}
+    task, task_error = await _task(task_id, revising=bool(replaces))
+    if task_error:
+        return {"error": task_error}
     try:
         row = await asyncio.to_thread(
             _send, user_id=caller.user_id, bot_id=bot_id, title=title, note=note,
-            asset_id=asset_id, content=content, fmt=format, replaces=replaces)
+            asset_id=asset_id, content=content, fmt=format, replaces=replaces, task_id=task)
     except PlaygroundError as error:
         return {"error": str(error)}
     except ReviseRefused as refused:
@@ -154,6 +179,6 @@ async def playground_send(
             "status": status_of(row), "revision": row.get("revision") or 1,
             "link": playground_bell.artifact_link(row["id"]),
             "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
-            "revised_by_bot_id": row.get("revised_by_bot_id"),
+            "revised_by_bot_id": row.get("revised_by_bot_id"), "task_id": row.get("task_id"),
             "notice": "Don't open or screenshot an artifact you sent; the chat card is the "
                       "delivery. To revise it: bh-playground pull, Edit, push, replaces."}

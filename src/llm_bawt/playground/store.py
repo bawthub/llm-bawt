@@ -93,6 +93,8 @@ artifacts = Table(
     Column("revision", Integer),
     Column("updated_at", DateTime(timezone=True)),
     Column("revised_by_bot_id", String(64)),
+    #: The card this artifact belongs to, ``TASK-N`` (TASK-3631); null when none.
+    Column("task_id", String(32)),
     Index(f"idx_{TABLE_NAME}_user_created", "user_id", "created_at"),
     Index(f"idx_{TABLE_NAME}_opened_live", "opened_at"),
 )
@@ -135,7 +137,7 @@ versions = Table(
 PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
     "size_bytes", "created_at", "opened_at", "expired_at", "archived_at", "trashed_at",
-    "revision", "updated_at", "revised_by_bot_id",
+    "revision", "updated_at", "revised_by_bot_id", "task_id",
 )
 VERSION_COLUMNS = ("revision", "author_bot_id", "title", "note", "kind", "mime", "filename",
                    "size_bytes", "created_at")
@@ -151,6 +153,7 @@ _ADDED_COLUMNS = {
     "revision": "INTEGER",
     "updated_at": "timestamp",
     "revised_by_bot_id": "VARCHAR(64)",
+    "task_id": "VARCHAR(32)",
 }
 
 
@@ -212,7 +215,7 @@ def _add_columns(conn) -> None:
 
 #: The newest revision whose DDL this bootstrap covers; older states keep the
 #: runtime bootstrap so the added columns exist before any query uses them.
-PLAYGROUND_SCHEMA_REVISION = "0013_playground_versions"
+PLAYGROUND_SCHEMA_REVISION = "0014_playground_task"
 
 
 def bootstrap_playground_schema(conn) -> None:
