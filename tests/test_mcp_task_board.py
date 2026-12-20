@@ -132,9 +132,14 @@ def test_waiting_filter_is_forwarded_and_must_be_applied(monkeypatch: pytest.Mon
     requests = _stub(monkeypatch, body=applied)
     assert _run(task_tools.tasks_board(waiting="RESTART")) == {
         **_compact(applied),
-        "filtered": "Only WAITING tasks parked on RESTART are shown. "
-                    "Call again without waiting for the whole board."}
+        "filtered": f"Filtered to WAITING on RESTART: {sum(l.get('shown') or 0 for l in BOARD['lanes'])} "
+                    'task(s). This is NOT the whole board; call again with waiting="ALL" for it.'}
     assert requests[0].url.params["waiting"] == "RESTART"
+
+    # TASK-3601: "ALL" (the default) is the whole board, never a filter.
+    requests = _stub(monkeypatch)
+    reply = _run(task_tools.tasks_board(waiting="ALL"))
+    assert "filtered" not in reply and "waiting" not in requests[0].url.params
 
     _stub(monkeypatch)
     assert _run(task_tools.tasks_board(waiting="RESTART")) == {

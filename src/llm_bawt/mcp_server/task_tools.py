@@ -206,8 +206,10 @@ BoardUpdated = Literal["1h", "6h", "24h", "48h", "7d", "30d", "all"]
 BoardRows = Literal["active", "all"]
 #: TASK-3532: the published schema carries no docstring Args, so a model saw a
 #: bare optional enum and filled it on every call. Say "omit" in the schema.
-BoardWaiting = Annotated[WaitingOn | None, Field(description=(
-    "Omit for the whole board. Setting it shows ONLY WAITING cards parked on that event."
+#: TASK-3601: models still filled it on nearly every call, because the sibling
+#: filters have an "all" value and this one had none. "ALL" is now the default.
+BoardWaiting = Annotated[Literal["ALL", "RESTART", "RELEASE", "DECISION", "EXTERNAL"], Field(description=(
+    "ALL (default) = the whole board. Any other value shows ONLY WAITING cards parked on that event."
 ))]
 
 
@@ -230,7 +232,7 @@ async def tasks_board(
     priority: str | None = None,
     limit: int = 5,
     rows: BoardRows | None = None,
-    waiting: BoardWaiting = None,
+    waiting: BoardWaiting = "ALL",
 ) -> dict:
     """The task board as data: the lanes BawtHub's /tasks/board lays out.
 
@@ -256,7 +258,7 @@ async def tasks_board(
               Done, Archived) keep their counts with rowsOmitted. "all"
               sends every lane's cards, including completed/history matches.
               Default: "active", even when q is supplied.
-        waiting: Omit normally. Set only to list WAITING tasks parked on one
+        waiting: "ALL" (default) for the whole board. Set only to list WAITING tasks parked on one
                  event (RESTART, RELEASE, DECISION or EXTERNAL); it hides
                  every other task. WAITING tasks sit in Doing (kanban)
                  or their own Waiting lane (status view).
@@ -273,6 +275,7 @@ async def tasks_board(
         Use tasks_get_context for one task's description and steps.
     """
     rows_scope = rows or "active"
+    waiting = None if not waiting or waiting == "ALL" else waiting
     params = {
         key: value
         for key, value in (
@@ -301,9 +304,12 @@ async def tasks_board(
         # A BawtHub build before TASK-1555 ignores rows and sends every card.
         reply["note"] = f"this BawtHub build ignores rows={rows_scope}; every lane's cards are included."
     if waiting:
+        matched = sum(
+            lane.get("shown") or 0 for lane in reply.get("lanes") or [] if isinstance(lane, dict)
+        )
         reply["filtered"] = (
-            f"Only WAITING tasks parked on {waiting} are shown. "
-            "Call again without waiting for the whole board."
+            f"Filtered to WAITING on {waiting}: {matched} task(s). This is NOT the whole board; "
+            'call again with waiting="ALL" for it.'
         )
     _note_empty_board(reply, {"q": q, "bot": bot, "project": project, "priority": priority, "waiting": waiting})
     return _compact_board(reply)
