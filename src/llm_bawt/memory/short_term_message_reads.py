@@ -32,6 +32,14 @@ def history_owner_clause(params: dict, *, bot_id: str, user_id: str) -> str:
 
 
 class ShortTermMessageReadsMixin:
+    def _with_captions(self, messages):
+        """Append stored image captions to the read's messages (TASK-3611)."""
+        if messages:
+            from .image_captions import append_captions
+
+            append_captions(messages, self._backend.engine, self._backend._messages_table_name)
+        return messages
+
     """Message reads for ``PostgreSQLShortTermManager``."""
 
     def latest_conversation_rows(self, *, user_id: str, limit: int = 2) -> list:
@@ -108,12 +116,12 @@ class ShortTermMessageReadsMixin:
                 self.get_session(sid, bot_id=self.bot_id, user_id=owner)
             )
 
-        return compose_fork_chain(
+        return self._with_captions(compose_fork_chain(
             _thread(session_id), _read(["role = 'summary'"], {}),
             session_id=session_id,
             fork_from={"session_id": parent_session_id, "at_message_id": at_message_id},
             read_rows=_thread, fork_of=_fork_of,
-        )
+        ))
 
     def load_session_scoped(
         self,
@@ -200,7 +208,7 @@ class ShortTermMessageReadsMixin:
             for r in (list(raw_rows) + list(summary_rows))
         ]
         merged.sort(key=lambda m: m.timestamp or 0.0)
-        return merged
+        return self._with_captions(merged)
 
     def get_recent_messages(self, limit: int = 20) -> list[dict]:
         """Get recent messages regardless of session (for context building)."""
@@ -343,7 +351,7 @@ class ShortTermMessageReadsMixin:
             # Mirrors ORDER BY timestamp ASC, id ASC (NULL timestamps last).
             return (row.timestamp is None, row.timestamp or 0.0, row.id or "")
 
-        return [
+        return self._with_captions([
             Message(
                 role=row.role,
                 content=row.content,
@@ -355,7 +363,7 @@ class ShortTermMessageReadsMixin:
                 summary_start=getattr(row, "summary_start", None),
             )
             for row in sorted(rows, key=order)
-        ]
+        ])
 
     def count(self) -> int:
         """Count messages in current session."""
@@ -426,7 +434,7 @@ class ShortTermMessageReadsMixin:
                 """
                 rows = conn.execute(text(sql), params).fetchall()
 
-                return [
+                return self._with_captions([
                     Message(
                         role=row.role,
                         content=row.content,
@@ -438,7 +446,7 @@ class ShortTermMessageReadsMixin:
                         summary_start=getattr(row, "summary_start", None),
                     )
                     for row in rows
-                ]
+                ])
             else:
                 # Raw messages only (no summary filtering)
                 stmt = (

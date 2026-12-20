@@ -99,9 +99,10 @@ def _attachment_dict(
     height: int | None,
     filename: str | None,
     size_bytes: int | None,
+    caption: str | None = None,
 ) -> dict:
     kind_name = kind_by_name(kind).name
-    return {
+    out = {
         "asset_id": asset_id,
         "kind": kind_name,
         "mime_type": mime_type,
@@ -111,6 +112,9 @@ def _attachment_dict(
         "size_bytes": size_bytes,
         "urls": variant_urls(asset_id, kind_name),
     }
+    if caption:
+        out["caption"] = caption  # TASK-3611: present once the captioner wrote it
+    return out
 
 
 def asset_to_attachment_dict(asset: MediaAsset) -> dict:
@@ -132,6 +136,7 @@ def asset_to_attachment_dict(asset: MediaAsset) -> dict:
         height=asset.height,
         filename=getattr(asset, "filename", None),
         size_bytes=asset.size_bytes,
+        caption=getattr(asset, "caption", None),
     )
 
 
@@ -172,6 +177,7 @@ def asset_row_to_attachment_dict(row: dict[str, Any]) -> dict:
         height=row.get("height"),
         filename=row.get("filename"),
         size_bytes=row.get("size_bytes"),
+        caption=row.get("caption"),
     )
 
 
@@ -293,6 +299,8 @@ def build_agent_image_manifest(
         if size:
             meta_bits.append(size)
         lines.append(f"{n}. " + "  ".join(meta_bits))
+        if att.get("caption"):
+            lines.append(f"   caption:  {att['caption']}")
         lines.append(f"   original: {_abs_url(urls['original'], origin)}")
         if is_image:
             lines.append(f"   preview:  {_abs_url(urls['preview'], origin)}")

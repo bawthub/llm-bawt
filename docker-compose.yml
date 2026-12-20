@@ -767,6 +767,23 @@ services:
     mem_limit: 6g
     restart: unless-stopped
 
+  captioner:
+    # TASK-3611: one-line captions for uploaded images (llm_bawt.media.captioner).
+    # llama.cpp server with LFM2-VL-1.6B on CPU only (the GPU belongs to voice):
+    # ~9 s per image with 3 cores, ~2.4 GB RAM. The app reaches it at
+    # http://captioner:8080; without this service images just stay uncaptioned.
+    # The model downloads once into the captioner-models volume.
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ["-hf", "LiquidAI/LFM2-VL-1.6B-GGUF:Q4_0", "--threads", "3", "-c", "4096",
+              "--parallel", "1", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - captioner-models:/root/.cache/llama.cpp
+    # Bounded so a burst of uploads can never take CPU or RAM from voice or the app.
+    cpus: 3
+    mem_limit: 3g
+    memswap_limit: 3g
+    restart: unless-stopped
+
   crawl4ai:
     # Stays tag-based: llm-bawt.reconcile-crawl4ai-config binds this exact tag
     # (seeds image_tag). Digest-pinning needs that op to accept digests first.
@@ -814,6 +831,7 @@ services:
 volumes:
   skill-sources:
   redis-data:
+  captioner-models:
   # TASK-1472: fixed name so BawtHub's separate compose project can mount it
   # as an external volume (bring `app` up first; it creates the volume).
   bawthub-service-token:

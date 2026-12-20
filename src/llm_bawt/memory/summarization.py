@@ -1203,6 +1203,22 @@ class HistorySummarizer:
             eligible = [s for s in eligible if s.session_id not in skip]
         return prioritize_summarizable_sessions(eligible)
 
+    def _append_image_captions(self, session: Session) -> None:
+        """Give the summarizer each image's stored caption (TASK-3611)."""
+        from .image_captions import caption_line, captions_for_rows
+
+        ids = [m.get("id") for m in session.messages if m.get("id") is not None]
+        try:
+            by_id = captions_for_rows(self._backend.engine, self._backend._messages_table_name, ids)
+        except Exception:
+            logger.warning("image captions: summary lookup failed", exc_info=True)
+            return
+        for m in session.messages:
+            caps = by_id.get(m.get("id"))
+            if caps:
+                content = (m.get("content") or "").rstrip()
+                m["content"] = (content + "\n" if content else "") + "\n".join(caption_line(c) for c in caps)
+
     def summarize_session(
         self,
         session: Session,
@@ -1220,6 +1236,8 @@ class HistorySummarizer:
         Returns:
             Dict with 'success', 'summary_id', 'summary_text', 'method'
         """
+        if summary_text_override is None:
+            self._append_image_captions(session)
         # Try LLM first - use custom function if provided, otherwise HTTP
         if summary_text_override is not None:
             summary_text = summary_text_override

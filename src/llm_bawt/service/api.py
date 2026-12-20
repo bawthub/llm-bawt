@@ -457,6 +457,9 @@ async def lifespan(app):
     from ..remote_mail.poller import run_remote_mail_poller
     service._remote_mail_task = asyncio.create_task(
         run_remote_mail_poller(config), name="remote-mail-poller")
+    # TASK-3611: one-line captions for uploaded images, off the upload path.
+    from ..media.captioner import run_captioner
+    service._captioner_task = asyncio.create_task(run_captioner(service), name="image-captioner")
     if scheduler is not None:
         scheduler.wake_hub = service._commit_wake_hub
         scheduler.on_runs_changed = lambda: mark_state(service, MAINTENANCE_JOBS)
@@ -589,6 +592,7 @@ BACKGROUND_TASK_ATTRIBUTES = (
     "_house_watcher_task",
     "_bridge_down_alert_task",
     "_remote_mail_task",
+    "_captioner_task",
     "_claude_refresh_task",
     "_codex_refresh_task",
 )

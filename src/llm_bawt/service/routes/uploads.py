@@ -434,6 +434,10 @@ async def upload_asset(
             status_code=500, detail=f"upload failed ({type(e).__name__}); see the app log"
         )
 
+    if getattr(asset, "caption_status", None) == "pending":
+        from ...media.captioner import wake
+
+        wake()  # TASK-3611: caption it in the background
     return JSONResponse(asset_to_upload_response_dict(asset))
 
 

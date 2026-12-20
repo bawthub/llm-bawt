@@ -100,6 +100,15 @@ ALTER_TABLE_SQL = [
         END IF;
     END $$
     """,
+    # TASK-3611: one-line image captions written by media.captioner.
+    # caption_status: pending -> running -> done | failed; NULL = not queued
+    # (files, spoken replies, images from before captions existed).
+    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption TEXT",
+    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption_status TEXT",
+    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption_attempts INTEGER NOT NULL DEFAULT 0",
+    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption_claimed_at TIMESTAMPTZ",
+    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_caption_queue ON {TABLE_NAME}(created_at) "
+    "WHERE caption_status IN ('pending', 'running')",
 ]
 
 # Listing assets for a given user, newest-first, is the dominant access
@@ -239,10 +248,12 @@ class MediaAssetStore:
         insert_sql = text(f"""
             INSERT INTO {TABLE_NAME}
                 (id, sha256, mime_type, original_mime_type, size_bytes,
-                 width, height, kind, filename, source, owner_user_id, expires_at)
+                 width, height, kind, filename, source, owner_user_id, expires_at,
+                 caption_status)
             VALUES
                 (:id, :sha256, :mime_type, :original_mime_type, :size_bytes,
-                 :width, :height, :kind, :filename, :source, :owner_user_id, :expires_at)
+                 :width, :height, :kind, :filename, :source, :owner_user_id, :expires_at,
+                 :caption_status)
             ON CONFLICT (sha256) WHERE storage_key IS NULL DO NOTHING
             RETURNING *
         """)
@@ -259,6 +270,8 @@ class MediaAssetStore:
             "source": source,
             "owner_user_id": owner_user_id,
             "expires_at": expires_at,
+            # TASK-3611: new images queue for a caption (media.captioner).
+            "caption_status": "pending" if kind == "image" and source != "tts_response" else None,
         }
         with self.engine.connect() as conn:
             row = conn.execute(insert_sql, params).mappings().first()
@@ -442,6 +455,13 @@ class MediaAsset(SQLModel, table=True):
     height: Optional[int] = Field(default=None)
     kind: str = Field(default="image", description="image | file (TASK-847)")
     filename: Optional[str] = Field(default=None)
+    caption: Optional[str] = Field(default=None, description="one-line image caption (TASK-3611)")
+    caption_status: Optional[str] = Field(default=None)
+    caption_attempts: int = Field(default=0)
+    caption_claimed_at: Optional[datetime] = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
     source: str = Field(description="chat_upload | tool_generated | agent_attachment | tts_response")
     owner_user_id: Optional[str] = Field(default=None, index=True)
     created_at: datetime = Field(
