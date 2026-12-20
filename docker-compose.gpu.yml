@@ -32,9 +32,19 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.playwright
+    # TASK-3644: the launcher serves each MCP session from a remote GPU browser
+    # (PLAYWRIGHT_GPU_ENDPOINT, a Playwright launchServer ws URL of this image's
+    # playwright-core version) when it answers, else from a local SwiftShader
+    # browser. Unset = always local. Its args replace the config's launchOptions.
+    entrypoint: ["node", "/etc/playwright-mcp-start.mjs"]
     command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0", "--allowed-hosts", "*", "--snapshot-mode", "none", "--viewport-size", "1280x720", "--config", "/etc/playwright-gpu.json"]
+    environment:
+      - DEBUG=pw:browser
+      - PLAYWRIGHT_MCP_TIMEOUT_ACTION=15000
+      - PLAYWRIGHT_GPU_ENDPOINT=${PLAYWRIGHT_GPU_ENDPOINT:-}
     # 0 = unlimited. 6 fits one heavy software-rendered avatar page.
     cpus: ${PLAYWRIGHT_MCP_CPUS:-0}
     cpu_shares: 256
     volumes:
       - ./playwright-gpu.config.json:/etc/playwright-gpu.json:ro
+      - ./playwright-mcp-start.mjs:/etc/playwright-mcp-start.mjs:ro
