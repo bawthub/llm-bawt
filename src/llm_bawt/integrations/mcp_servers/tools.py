@@ -21,7 +21,7 @@ from typing import Any
 
 from ..bawthub_mcp.client import BawtHubMcpClient, McpToolDefinition, rank_tools
 from ..ha_mcp.client import run_bounded
-from .service import (TOOL_SEPARATOR, McpServers, ResolvedServer, list_all_tools, open_session,
+from .service import (TOOL_SEPARATOR, McpServers, ResolvedServer, failure_reason, list_all_tools, open_session,
                       tool_name)
 
 logger = logging.getLogger(__name__)
@@ -146,7 +146,7 @@ class RemoteMcpTurn:
         try:
             return self._tools.catalog(server)
         except Exception as exc:  # noqa: BLE001 - one unreachable server never hides the others
-            logger.warning("Remote MCP server %s tool listing failed: %s", server.slug, type(exc).__name__)
+            logger.warning("Remote MCP server %s tool listing failed: %s", server.slug, failure_reason(exc)[1])
             if server.slug not in self.unavailable:
                 self.unavailable.append(server.slug)
             return []
@@ -174,8 +174,9 @@ class RemoteMcpTurn:
         try:
             result = run_bounded(_call(server, parts[1], arguments), CALL_TIMEOUT_SECONDS)
         except Exception as exc:  # never echo transport details or credentials
-            logger.warning("Remote MCP call %s failed: %s", name, type(exc).__name__)
-            raise RemoteMcpToolError(f"{server.name} could not run {parts[1]} ({type(exc).__name__})") from exc
+            _code, reason = failure_reason(exc)
+            logger.warning("Remote MCP call %s failed: %s", name, reason)
+            raise RemoteMcpToolError(f"{server.name} could not run {parts[1]}: {reason}") from exc
         text, structured = BawtHubMcpClient._result_parts(result)
         body = text or BawtHubMcpClient._serialize_structured(structured)
         if getattr(result, "isError", False) is True or getattr(result, "is_error", False) is True:

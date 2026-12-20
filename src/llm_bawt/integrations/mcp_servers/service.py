@@ -28,6 +28,48 @@ MAX_TOOL_PAGES = 20
 MAX_TOOLS = 1000
 
 
+def _leaves(exc: BaseException):
+    """Every non-group exception inside ``exc`` (the MCP SDK wraps failures in ExceptionGroups)."""
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            yield from _leaves(inner)
+    else:
+        yield exc
+        if exc.__cause__ is not None and exc.__cause__ is not exc:
+            yield from _leaves(exc.__cause__)
+
+
+def failure_reason(exc: BaseException) -> tuple[str, str]:
+    """A bounded (code, plain reason) for a remote MCP failure.
+
+    Only the HTTP status and the failure kind leave here: never the upstream
+    body, URL or credential.
+    """
+    import httpx
+
+    leaves = list(_leaves(exc))
+    for leaf in leaves:
+        response = getattr(leaf, "response", None)
+        status = getattr(response, "status_code", None)
+        if isinstance(status, int):
+            if status in (401, 403):
+                return "server_rejected_sign_in", f"the server rejected the sign-in (HTTP {status}); sign in again"
+            if status == 404:
+                return "server_not_found", "the server URL was not found (HTTP 404)"
+            return f"server_http_{status}", f"the server answered HTTP {status}"
+    for leaf in leaves:
+        if isinstance(leaf, (TimeoutError, httpx.TimeoutException)) or type(leaf).__name__ in ("TimeoutError", "TooSlowError"):
+            return "server_timeout", "the server did not answer in time"
+    for leaf in leaves:
+        if isinstance(leaf, httpx.ConnectError):
+            return "server_unreachable", "couldn't connect to the server (DNS, network or TLS)"
+    for leaf in leaves:
+        if isinstance(leaf, httpx.HTTPError):
+            return "server_unreachable", f"the connection failed ({type(leaf).__name__})"
+    name = type(leaves[0]).__name__ if leaves else type(exc).__name__
+    return "server_protocol_error", f"the server's MCP reply failed ({name})"
+
+
 @dataclass(frozen=True)
 class ResolvedServer:
     """A granted, enabled, usable server for one bot; ``headers`` carry a live credential."""
@@ -211,8 +253,9 @@ class McpServers:
         try:
             tools = run_bounded(_list_tools(server, headers), LIST_TIMEOUT_SECONDS)
         except Exception as exc:  # transport, protocol or auth: bounded code only
-            logger.warning("MCP server %s tool listing failed: %s", slug, type(exc).__name__)
-            raise IntegrationError("server_unreachable") from exc
+            code, reason = failure_reason(exc)
+            logger.warning("MCP server %s tool listing failed: %s", slug, reason)
+            raise IntegrationError(code) from exc
         return [{"name": tool_name(slug, t.name), "description": (t.description or "")[:300]} for t in tools]
 
 

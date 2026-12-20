@@ -195,7 +195,7 @@ async def test_list_failure_is_a_fixed_redacted_error(signer, fake_upstream, mon
     with caplog.at_level(logging.DEBUG):
         async with client_for(app(FakeServers())) as client:
             listed = await rpc(client, "/remote-mcp/alpha/mcp", "tools/list", headers=headers)
-    assert listed.json()["error"]["message"] == gw.LIST_FAILED
+    assert listed.json()["error"]["message"].startswith(gw.LIST_FAILED + ": ")
     assert SECRET not in listed.text and "mcp.example.com" not in listed.text
     assert SECRET not in caplog.text and "mcp.example.com" not in caplog.text
 
@@ -263,3 +263,21 @@ async def test_real_sdk_transport_logs_never_carry_the_upstream_url(monkeypatch,
     with caplog.at_level(logging.DEBUG):
         logging.getLogger("httpx2").warning("after %s", path_secret)
     assert path_secret in caplog.text  # outside a remote session nothing is touched
+
+
+def test_failure_reason_names_the_cause_without_upstream_details():
+    import httpx
+    from llm_bawt.integrations.mcp_servers.service import failure_reason
+
+    url = f"https://mcp.example.com/mcp?key={SECRET}"
+    request = httpx.Request("POST", url)
+    rejected = httpx.HTTPStatusError("401", request=request, response=httpx.Response(401, request=request, text=SECRET))
+    code, reason = failure_reason(ExceptionGroup("tg", [ExceptionGroup("inner", [rejected])]))
+    assert code == "server_rejected_sign_in" and "HTTP 401" in reason
+    assert failure_reason(ExceptionGroup("tg", [httpx.ConnectError("x", request=request)]))[0] == "server_unreachable"
+    assert failure_reason(TimeoutError())[0] == "server_timeout"
+    bad = httpx.HTTPStatusError("502", request=request, response=httpx.Response(502, request=request))
+    assert failure_reason(bad) == ("server_http_502", "the server answered HTTP 502")
+    for exc in (rejected, bad, RuntimeError(url)):
+        _c, text = failure_reason(exc)
+        assert SECRET not in text and "mcp.example.com" not in text

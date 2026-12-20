@@ -31,7 +31,7 @@ from mcp.shared.exceptions import MCPError
 
 from agent_bridge.content_provenance import label_mcp_output
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, open_task_turn_context
-from .service import McpServers, ResolvedServer, list_all_tools, open_session
+from .service import McpServers, ResolvedServer, failure_reason, list_all_tools, open_session
 from .store import McpServerError, validate_slug
 
 logger = logging.getLogger(__name__)
@@ -156,8 +156,9 @@ class RemoteMcpGateway:
                 async with open_session(server.url, server.transport, server.headers) as session:
                     tools = await list_all_tools(session)
         except Exception as exc:  # fixed error: never the upstream diagnostics or URL
-            logger.warning("Remote MCP gateway listing %s failed: %s", server.slug, type(exc).__name__)
-            raise MCPError(-32603, LIST_FAILED) from None
+            _code, reason = failure_reason(exc)
+            logger.warning("Remote MCP gateway listing %s failed: %s", server.slug, reason)
+            raise MCPError(-32603, f"{LIST_FAILED}: {reason}") from None
         # Results are relabelled (see labelled), so an upstream outputSchema no
         # longer describes what the client receives; clients must not validate against it.
         return types.ListToolsResult(tools=[t.model_copy(update={"output_schema": None}) for t in tools])
@@ -172,9 +173,9 @@ class RemoteMcpGateway:
                 async with open_session(server.url, server.transport, server.headers) as session:
                     result = await session.call_tool(params.name, arguments)
         except Exception as exc:  # never echo transport details or credentials
-            logger.warning("Remote MCP gateway call %s/%s failed: %s", server.slug, params.name,
-                           type(exc).__name__)
-            return _error(f"{server.name} could not run {params.name} ({type(exc).__name__})")
+            _code, reason = failure_reason(exc)
+            logger.warning("Remote MCP gateway call %s/%s failed: %s", server.slug, params.name, reason)
+            return _error(f"{server.name} could not run {params.name}: {reason}")
         return labelled(result, f"mcp:{server.slug}")
 
 
