@@ -26,6 +26,38 @@ def previous_message_gap(messages: Iterable, now: float | None = None) -> float 
     return max(0.0, (time.time() if now is None else now) - float(timestamp))
 
 
+def history_gaps(messages: list, threshold_seconds: float) -> list[tuple[int, float]]:
+    """``(index, seconds)`` for each earlier conversation message that follows
+    a quiet stretch of at least ``threshold_seconds`` (TASK-3609).
+
+    ``index`` is the message the gap ends at. Only user/assistant messages
+    with timestamps count; anything else between them is skipped over.
+    """
+    if threshold_seconds <= 0:
+        return []
+    gaps: list[tuple[int, float]] = []
+    previous: float | None = None
+    for i, message in enumerate(messages):
+        if getattr(message, "role", None) not in _CONVERSATION_ROLES:
+            continue
+        stamp = getattr(message, "timestamp", None)
+        if not stamp:
+            continue
+        if previous is not None and float(stamp) - previous >= threshold_seconds:
+            gaps.append((i, float(stamp) - previous))
+        previous = float(stamp)
+    return gaps
+
+
+def gap_marker(seconds: float) -> str:
+    """The note placed where an earlier quiet stretch sits in the history."""
+    return (
+        "[Context, not from the user]\n"
+        f"About {humanize_gap(seconds)} passed between the previous message and "
+        "the next one. What follows started as a new conversation."
+    )
+
+
 def humanize_gap(seconds: float) -> str:
     """Plain duration such as '45 minutes', '7 hours', '6 days', '3 weeks' or '2 months'."""
     hours = seconds / 3600

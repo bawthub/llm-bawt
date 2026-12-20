@@ -48,6 +48,22 @@ _SLASH_COMMAND_RE = re.compile(r"^\s*/[a-zA-Z][\w-]*\b")
 
 
 
+def _mark_history_gaps(bot: Any, messages: list, *, stop: int | None) -> list:
+    """Insert a marker before each earlier quiet stretch (TASK-3609)."""
+    from .conversation_gap import gap_marker, history_gaps
+
+    resolve = getattr(bot, "_resolve_setting", None)
+    if getattr(bot, "_ha_mode", False) or stop is None or not callable(resolve):
+        return messages
+    try:
+        hours = float(resolve("conversation_gap_hours", 0.5) or 0)
+    except Exception:
+        return messages
+    for index, seconds in reversed(history_gaps(messages[:stop], hours * 3600)):
+        messages.insert(index, Message(role="user", content=gap_marker(seconds)))
+    return messages
+
+
 def _following_assistant_id(history, index: int) -> str | None:
     """Db id of the assistant reply right after a tool-evidence row, if any."""
     following = history[index + 1] if index + 1 < len(history) else None
@@ -717,17 +733,22 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # about, on the same outbound copy; in the system prompt a long history
         # buried it and the model carried on the old thread. TASK-2725's
         # turn-triggered companion context shares the same block.
+        # TASK-3609: the note is its own message right before the user message
+        # it is about, never folded into that message's text.
+        trigger = next(
+            (i for i in range(len(messages) - 1, -1, -1) if is_operator_turn(messages[i])),
+            None,
+        )
         gap_note = self._turn_context_block()
-        if gap_note:
-            for i in range(len(messages) - 1, -1, -1):
-                if is_operator_turn(messages[i]):
-                    messages[i] = Message(
-                        role="user",
-                        content=f"[Context for this turn, not from the user]\n{gap_note}\n\n---\n\n{messages[i].content or ''}",
-                    )
-                    break
-
-        return messages
+        if gap_note and trigger is not None:
+            messages.insert(trigger, Message(
+                role="user",
+                content=f"[Context for this turn, not from the user]\n{gap_note}",
+            ))
+        # TASK-3609: earlier quiet stretches keep a marker at their place, so
+        # on later turns an old exchange and the new one don't read as
+        # back to back. The current turn's gap is the note above.
+        return _mark_history_gaps(self, messages, stop=trigger)
 
     def _get_tool_definitions(self) -> list:
         """Local tool definitions plus ``tool_search`` for MCP discovery.

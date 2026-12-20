@@ -22,6 +22,16 @@ def test_gap_skips_the_current_user_turn_and_non_conversation_rows():
     assert previous_message_gap([], now=NOW) is None
 
 
+def test_history_gaps_marks_each_quiet_stretch():
+    from llm_bawt.core.conversation_gap import gap_marker, history_gaps
+
+    msgs = [_msg("user", 2 * DAY + 60), _msg("assistant", 2 * DAY),
+            _msg("summary", DAY), _msg("user", 120), _msg("assistant", 60)]
+    assert history_gaps(msgs, 1800) == [(3, 2 * DAY - 120)]
+    assert history_gaps(msgs, 0) == []
+    assert "About 3 days passed" in gap_marker(3 * DAY)
+
+
 def test_humanize_gap():
     assert humanize_gap(30) == "1 minute"
     assert humanize_gap(45 * 60) == "45 minutes"
