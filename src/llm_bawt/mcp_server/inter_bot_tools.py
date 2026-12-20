@@ -263,6 +263,7 @@ async def _enqueue_durable(
     steer_only: bool = False,
     from_selector: bool = False,
     auto: bool = False,
+    image_asset_ids: list[str] | None = None,
 ) -> dict:
     """``headers`` is for first-party tool code only (the self-model continue
     forwards its signed turn capability); bots_send_message never sets it.
@@ -293,6 +294,8 @@ async def _enqueue_durable(
         "retain_history": retain_history,
         "reset_reason": reset_reason,
     }
+    if image_asset_ids:
+        body["image_asset_ids"] = image_asset_ids
     if steer_only:
         body["steer_only"] = True
     elif auto and prefer_steer:
@@ -448,8 +451,13 @@ async def send_message_to_bot(
     separate_message_reason: str | None = None,
     session: str | None = None,
     targets: dict[str, Any] | list[str] | None = None,
+    image_asset_ids: list[str] | None = None,
 ) -> dict:
     """Send a message to another bot without creating concurrent agent turns.
+
+    ``image_asset_ids`` (ma_… media asset IDs, up to 8) reach the recipient as
+    real images, like a chat upload; a Markdown link in ``message`` does not.
+    The receipt's ``image_warning`` says when its model may not read them.
 
     Every send is durable and returns a stable ``delivery_id``; an
     ``idempotency_key`` deduplicates across ALL modes, so retrying the same key
@@ -565,6 +573,7 @@ async def send_message_to_bot(
         reset_session_before_delivery=reset_session_before_delivery,
         retain_history=retain_history,
         reset_reason=reset_reason,
+        **({"image_asset_ids": image_asset_ids} if image_asset_ids else {}),
     )
     self_named = (
         target_bot_id.strip().lower() == sender_bot_id.strip().lower()

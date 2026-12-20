@@ -88,6 +88,10 @@ class _DeliveryFields(BaseModel):
     )
     author_entity_id: str | None = Field(default=None, max_length=128)
     message: str
+    image_asset_ids: list[str] | None = Field(
+        default=None,
+        description="Media asset IDs (ma_…) the recipient sees as images (TASK-3620).",
+    )
     max_tokens: int | None = None
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     timeout_seconds: float = Field(default=1800.0, ge=1.0, le=86400.0)
@@ -649,8 +653,14 @@ class DeliverySender:
             ))
         verbatim = compact_maintenance or bool(body.raw_message)
         formatted = body.message if verbatim else _format_delivery_message(body.message, author)
+        user_message: dict[str, Any] = {"role": "user", "content": formatted}
+        image_note = None
+        if body.image_asset_ids:
+            image_ids, image_note = await self._delivery_images(body.image_asset_ids, target, target_bot)
+            if image_ids:
+                user_message["attachment_ids"] = image_ids
         payload = {
-            "messages": [{"role": "user", "content": formatted}],
+            "messages": [user_message],
             "reply_mode": body.reply_mode,
             "prefer_steer": body.prefer_steer,
             "bot_id": target,
@@ -743,4 +753,26 @@ class DeliverySender:
         if system_notice or (body.owner_user_id is not None and author.entity_type == "bot"):
             # TASK-2927/3136: the owner whose chat it reached, for the caller to verify.
             result["owner_user_id"] = stored_payload.get("user")
+        if image_note:
+            result["image_warning"] = image_note
         return status_code, result
+
+    async def _delivery_images(
+        self, asset_ids: list[str], target: str, target_bot: Any,
+    ) -> tuple[list[str], str | None]:
+        """Validated image IDs plus a warning when the target may not see them."""
+        from .inter_bot_images import (
+            ImageRefError, accepts_images, clean_asset_ids, image_warning, require_images,
+        )
+        from .media import get_media_store
+
+        try:
+            ids = clean_asset_ids(asset_ids)
+            if ids:
+                await asyncio.to_thread(require_images, ids, get_media_store())
+        except ImageRefError as exc:
+            raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
+        if not ids or target_bot is None:
+            return ids, None
+        accepts = await asyncio.to_thread(accepts_images, self.service.config, target_bot)
+        return ids, image_warning(target, accepts)
