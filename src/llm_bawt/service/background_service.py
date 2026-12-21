@@ -69,7 +69,9 @@ def _ensure_mcp_server(config: Config) -> None:
         return
 
     # TASK-3694: server.sh starts its own MCP server alongside this service.
-    # Wait for it rather than start a second one on the same port.
+    # Wait for it rather than start a second one on the same port. If it never
+    # binds (crashed during import), fall through to the in-process server so
+    # the app is not left serving without MCP, as before TASK-3694.
     if os.environ.get("LLM_BAWT_MCP_EXTERNAL") == "1":
         deadline = time.monotonic() + _EXTERNAL_MCP_WAIT_SECONDS
         while time.monotonic() < deadline:
@@ -77,9 +79,8 @@ def _ensure_mcp_server(config: Config) -> None:
             if _is_tcp_listening(host, port):
                 log.info("llm-bawt MCP server listening at %s", config.MCP_SERVER_URL)
                 return
-        log.warning("llm-bawt MCP server not listening at %s after %ss; tools that need it will fail",
-                    config.MCP_SERVER_URL, _EXTERNAL_MCP_WAIT_SECONDS)
-        return
+        log.error("External llm-bawt MCP server not listening at %s after %ss; "
+                  "starting one in-process instead", config.MCP_SERVER_URL, _EXTERNAL_MCP_WAIT_SECONDS)
 
     # Start the MCP server in-process (HTTP transport) on a daemon thread.
     def _run():

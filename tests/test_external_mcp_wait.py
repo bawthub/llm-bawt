@@ -20,7 +20,7 @@ def test_external_mcp_is_awaited_not_started(monkeypatch):
     assert started == []
 
 
-def test_external_mcp_that_never_listens_still_starts_no_second_server(monkeypatch):
+def test_external_mcp_that_never_listens_falls_back_to_in_process(monkeypatch):
     clock = iter(range(0, 1000, 5))
     monkeypatch.setenv("LLM_BAWT_MCP_EXTERNAL", "1")
     monkeypatch.setattr(bs, "_is_tcp_listening", lambda host, port: False)
@@ -29,7 +29,7 @@ def test_external_mcp_that_never_listens_still_starts_no_second_server(monkeypat
     started = []
     monkeypatch.setattr(bs.threading, "Thread", lambda *a, **k: started.append(k) or SimpleNamespace(start=lambda: None))
     bs._ensure_mcp_server(_config())
-    assert started == []
+    assert len(started) == 1
 
 
 def test_without_external_mcp_the_service_starts_its_own(monkeypatch):
