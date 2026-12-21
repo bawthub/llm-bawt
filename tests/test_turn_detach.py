@@ -426,7 +426,8 @@ def _stopping_dispatcher(order):
     dispatcher._recovery = None
     dispatcher._target_tasks = {}
     dispatcher._dispatch_tasks = set()
-    dispatcher._unlaunched_turns = set()
+    dispatcher._dispatch_records = {}
+    dispatcher._unsettled_accepts = set()
     dispatcher.claim_owner = "dispatcher-old"
     dispatcher._dispatcher_lock = object()
     return dispatcher
@@ -528,6 +529,12 @@ def test_stop_releases_nothing_while_a_detached_worker_is_still_finalizing(monke
     assert dispatcher.store.expired == [] and order == ["unlock"]
 
 
+def _track(dispatcher, record):
+    task = asyncio.create_task(dispatcher._dispatch(record))
+    dispatcher._dispatch_tasks.add(task)
+    dispatcher._dispatch_records[task] = record
+
+
 @pytest.mark.parametrize("registered", [False, True])
 def test_stop_releases_a_claim_cancelled_during_setup_but_not_one_already_registered(
     monkeypatch, registry, registered,
@@ -552,7 +559,7 @@ def test_stop_releases_a_claim_cancelled_during_setup_but_not_one_already_regist
 
         dispatcher.service = SimpleNamespace(chat_completion_stream=stream)
         record = SimpleNamespace(id="delivery-setup", claim_token="token", turn_id="turn-setup", metadata={})
-        dispatcher._dispatch_tasks.add(asyncio.create_task(dispatcher._dispatch(record)))
+        _track(dispatcher, record)
         await asyncio.wait_for(in_setup.wait(), HANG_GUARD_S)
         await dispatcher.stop()
 
@@ -560,3 +567,75 @@ def test_stop_releases_a_claim_cancelled_during_setup_but_not_one_already_regist
     asyncio.run(run())
     assert dispatcher.store.expired == ([] if registered else [("dispatcher-old", ["turn-setup"])])
     assert order == (["unlock"] if registered else ["expire", "unlock"])
+
+
+@pytest.mark.parametrize("cancel_at", ["before_first_step", "payload", "accept"])
+@pytest.mark.parametrize("accepted_before", [False, True])
+def test_stop_releases_a_claim_cancelled_before_its_stream_starts(
+    monkeypatch, registry, cancel_at, accepted_before,
+):
+    """TASK-3736: every await before the stream releases the claim, and an
+    acceptance written by the cancelled attempt is undone before the release."""
+    monkeypatch.setattr(InterBotDeliveryDispatcher, "_heartbeat", lambda *_a: asyncio.sleep(HANG_GUARD_S))
+    order: list[str] = []
+    dispatcher = _stopping_dispatcher(order)
+    entered, finish = threading.Event(), threading.Event()
+
+    def hold(step):
+        if step == cancel_at:
+            entered.set()
+            assert finish.wait(HANG_GUARD_S)
+
+    def payload(_id):
+        hold("payload")
+        return {"messages": [{"role": "user", "content": "/new"}]}
+
+    def accept(_id, _token):
+        hold("accept")
+        order.append("accepted")
+        return True
+
+    dispatcher.store.payload = payload
+    dispatcher.store.mark_transport_accepted = accept
+    dispatcher.store.retract_transport_accepted = lambda _id, _token: order.append("retracted")
+    dispatcher.service = SimpleNamespace(
+        chat_completion_stream=lambda _r: pytest.fail("the stream must not start"))
+    record = SimpleNamespace(id="delivery-early", claim_token="token", turn_id="turn-early", metadata={},
+                             transport_accepted_at="earlier" if accepted_before else None)
+
+    async def run():
+        _track(dispatcher, record)
+        if cancel_at != "before_first_step":
+            assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+        asyncio.get_running_loop().call_later(0.05, finish.set)
+        await dispatcher.stop()
+
+    asyncio.run(run())
+    assert dispatcher.store.expired == [("dispatcher-old", ["turn-early"])]
+    undo = [] if accepted_before else ["retracted"]
+    assert order == [*(["accepted", *undo] if cancel_at == "accept" else []), "expire", "unlock"]
+
+
+def test_stop_keeps_the_lease_when_an_acceptance_write_never_settles(monkeypatch, registry):
+    monkeypatch.setattr(InterBotDeliveryDispatcher, "RELEASE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(InterBotDeliveryDispatcher, "_heartbeat", lambda *_a: asyncio.sleep(HANG_GUARD_S))
+    dispatcher = _stopping_dispatcher([])
+    entered, finish = threading.Event(), threading.Event()
+
+    def accept(_id, _token):
+        entered.set()
+        return finish.wait(HANG_GUARD_S)
+
+    dispatcher.store.payload = lambda _id: {"messages": [{"role": "user", "content": "/new"}]}
+    dispatcher.store.mark_transport_accepted = accept
+    record = SimpleNamespace(id="delivery-stuck", claim_token="token", turn_id="turn-stuck", metadata={},
+                             transport_accepted_at=None)
+
+    async def run():
+        _track(dispatcher, record)
+        assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+        await dispatcher.stop()
+        finish.set()
+
+    asyncio.run(run())
+    assert dispatcher.store.expired == []

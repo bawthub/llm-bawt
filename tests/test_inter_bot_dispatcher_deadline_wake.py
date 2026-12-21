@@ -90,6 +90,7 @@ def _dispatcher(store, *, side=()):
     d._task = d._leader_task = d._loop = None
     d._target_tasks = {}
     d._dispatch_tasks = set()
+    d._dispatch_records = {}
     d.claim_owner = "test-dispatcher"
     d._dispatcher_lock = object()
     d._subscriber_gap_logged = False

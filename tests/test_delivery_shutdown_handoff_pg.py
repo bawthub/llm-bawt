@@ -114,3 +114,22 @@ def test_a_dead_owners_turn_ended_by_recovery_settles_without_waiting_for_the_le
     recovered = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.id == claim.id]
     assert recovered and recovered[0].status == "FAILED" and recovered[0].claim_token is None
     assert (recovered[0].metadata or {}).get("restart_retry_pending") is True
+
+
+def test_a_retracted_acceptance_lets_an_unstarted_reset_run_again(delivery_store):
+    """TASK-3736: only the owning claim can retract, and the reset is then
+    requeued rather than settled as ambiguous."""
+    store, sender, target = delivery_store
+    record, _ = _enqueue(store, sender, target, "/new")
+    claim = store.claim_next(target, claim_owner="dispatcher-old", steer_capable=False, lease_seconds=300)
+    assert claim and claim.id == record.id
+    assert store.mark_transport_accepted(claim.id, claim.claim_token)
+
+    store.retract_transport_accepted(claim.id, "another-claim")
+    assert store.get(claim.id).transport_accepted_at is not None
+    store.retract_transport_accepted(claim.id, claim.claim_token)
+    assert store.get(claim.id).transport_accepted_at is None
+
+    assert store.expire_own_claims(claim_owner="dispatcher-old", turn_ids=[claim.turn_id]) == [claim.id]
+    recovered = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.id == claim.id]
+    assert recovered and recovered[0].status == "QUEUED"

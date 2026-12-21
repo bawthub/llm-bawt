@@ -159,8 +159,11 @@ class InterBotDeliveryDispatcher:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._target_tasks: dict[str, asyncio.Task] = {}
         self._dispatch_tasks: set[asyncio.Task] = set()
-        # Turns whose dispatch was cancelled during setup, before any worker (TASK-3736).
-        self._unlaunched_turns: set[str] = set()
+        # TASK-3736: the claim each dispatch task runs, so stop() can release one
+        # cancelled before its turn had a worker, even before its first step.
+        self._dispatch_records: dict[asyncio.Task, DeliveryRecord] = {}
+        # Turns whose acceptance write could not be undone; they keep their lease.
+        self._unsettled_accepts: set[str] = set()
         self._announce_tasks: set[asyncio.Task] = set()
         self.claim_owner = f"dispatcher-{uuid.uuid4().hex}"
         self._dispatcher_lock = None
@@ -295,10 +298,17 @@ class InterBotDeliveryDispatcher:
                               *(side_pumps.running_tasks() if side_pumps is not None else ()))
             if task is not None and not task.done()
         ]
+        dispatching = dict(self._dispatch_records)
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        unlaunched = {
+            record.turn_id for task, record in dispatching.items()
+            if task.cancelled() and record.turn_id
+            and turn_executions.get(record.turn_id) is None
+            and record.turn_id not in self._unsettled_accepts
+        }
         if side_pumps is not None:
             await side_pumps.stop()
         if self._task:
@@ -309,7 +319,7 @@ class InterBotDeliveryDispatcher:
         if recovery is not None:
             # Leader-only work: stop it before the lock is released.
             await recovery.stop()
-        await self._release_detached_claims(detached)
+        await self._release_detached_claims(detached, unlaunched)
         await self._release_leadership()
 
     async def _release_leadership(self) -> None:
@@ -328,17 +338,18 @@ class InterBotDeliveryDispatcher:
                 "this process's session", self.RELEASE_TIMEOUT_SECONDS,
             )
 
-    async def _release_detached_claims(self, detached: list) -> None:
+    async def _release_detached_claims(self, detached: list, unlaunched: set[str]) -> None:
         """Expire our claims whose detached worker has provably exited (TASK-1286).
 
         Bounded by DETACH_CONFIRM_SECONDS. Each execution's own exit proof is
         polled; no worker future is cancelled or timed out, so a timeout can
         never pass for completion (I1). A claim whose worker didn't confirm
         keeps its lease, which is the pre-TASK-1286 fallback.
+
+        ``unlaunched`` turns were cancelled during setup and their tasks have
+        ended, so they have no execution to confirm (TASK-3736).
         """
-        # TASK-3736: stop() has already waited for these dispatch tasks, so
-        # nothing is left running; they have no execution to confirm.
-        unlaunched = set(getattr(self, "_unlaunched_turns", ())) - {e.turn_id for e in detached}
+        unlaunched = unlaunched - {e.turn_id for e in detached}
         if not detached and not unlaunched:
             return
         loop = asyncio.get_running_loop()
@@ -613,11 +624,13 @@ class InterBotDeliveryDispatcher:
                 self._dispatch(record), name=f"inter-bot-dispatch:{record.id}"
             )
             self._dispatch_tasks.add(task)
+            self._dispatch_records[task] = record
             task.add_done_callback(self._dispatch_done)
         return True
 
     def _dispatch_done(self, task: asyncio.Task) -> None:
         self._dispatch_tasks.discard(task)
+        self._dispatch_records.pop(task, None)
         if not task.cancelled() and task.exception():
             logger.error("inter-bot fallback dispatch failed", exc_info=task.exception())
         self._wake_event.set()
@@ -822,6 +835,33 @@ class InterBotDeliveryDispatcher:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
 
+    async def _accept_transport(self, record: DeliveryRecord, claim_token: str) -> bool:
+        """Record transport acceptance; a cancelled dispatch takes it back.
+
+        The write runs in a thread that outlives cancellation. Left alone it
+        could mark a turn accepted whose stream never started, and an accepted
+        reset is settled as ambiguous instead of retried (TASK-3736).
+        """
+        write = asyncio.create_task(
+            asyncio.to_thread(self.store.mark_transport_accepted, record.id, claim_token)
+        )
+        try:
+            return await asyncio.shield(write)
+        except asyncio.CancelledError:
+            async def undo() -> None:
+                await asyncio.wait({write})
+                # An earlier attempt's acceptance is real evidence; keep it.
+                if record.transport_accepted_at is None:
+                    await self._db(self.store.retract_transport_accepted, record.id, claim_token)
+
+            try:
+                await asyncio.wait_for(undo(), timeout=self.RELEASE_TIMEOUT_SECONDS)
+            except Exception:
+                logger.warning("could not undo transport acceptance for delivery %s; it keeps its lease",
+                               record.id, exc_info=True)
+                self._unsettled_accepts.add(record.turn_id)
+            raise
+
     async def _dispatch(self, record: DeliveryRecord) -> None:
         claim_token = record.claim_token or ""
         payload = await self._db(self.store.payload, record.id)
@@ -869,7 +909,7 @@ class InterBotDeliveryDispatcher:
             request = ChatCompletionRequest.model_validate(payload)
             request._internal_inter_bot_delivery_ids = batch_delivery_ids
             # TASK-2814: store writes run off the event loop.
-            if not await asyncio.to_thread(self.store.mark_transport_accepted, record.id, claim_token):
+            if not await self._accept_transport(record, claim_token):
                 return
             started = False
             async for _chunk in self.service.chat_completion_stream(request):
@@ -909,12 +949,6 @@ class InterBotDeliveryDispatcher:
             )
             if delivered:
                 await self._finish_delivered(delivered)
-        except asyncio.CancelledError:
-            from .turn_execution import turn_executions
-
-            if record.turn_id and turn_executions.get(record.turn_id) is None:
-                self._unlaunched_turns.add(record.turn_id)
-            raise
         except DeliveryTargetBusy as exc:
             # save_turn, the turn's first write, refused it: another producer
             # won the target, or a system gate went live after the claim

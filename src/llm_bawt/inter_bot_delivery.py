@@ -551,6 +551,17 @@ class InterBotDeliveryStore:
                 record_event(conn, row, EventKind.ACCEPTED, {"turn_id": row.get("target_turn_id")})
         return bool(result.rowcount)
 
+    def retract_transport_accepted(self, delivery_id: str, claim_token: str) -> None:
+        """Undo this claim's acceptance when its stream never started (TASK-3736)."""
+        if self.engine is None or not claim_token:
+            return
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL lock_timeout = '2s'")
+            conn.execute(sa_text("""
+                UPDATE inter_bot_deliveries SET transport_accepted_at=NULL, updated_at=now()
+                WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim_token
+            """), {"id": delivery_id, "claim_token": claim_token})
+
     def note_start_started(self, delivery_id: str, claim_token: str) -> bool:
         """TASK-2480: a START's run produced its first frame; its attempt RAN."""
         if self.engine is None or not claim_token:
