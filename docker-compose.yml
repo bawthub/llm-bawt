@@ -770,7 +770,7 @@ services:
   captioner:
     # TASK-3611: one-line captions for uploaded images (llm_bawt.media.captioner).
     # llama.cpp server with Qwen3.5-4B on CPU only (the GPU belongs to voice):
-    # ~13 s per image with 5 cores, up to ~5.6 GB RAM (TASK-3724 bake-off).
+    # ~19 s per image with 3 cores, up to ~5.6 GB RAM (TASK-3724 bake-off).
     # `--reasoning off`: captions get 48 tokens, thinking would eat them all.
     # The low `cpu_shares` yields to voice and the app. The app reaches it at
     # http://captioner:8080; without this service images just stay uncaptioned.
@@ -780,13 +780,13 @@ services:
     # host-RAM prompt cache (default 8 GiB) only fills with dead entries and
     # crowds the mmap'd weights out of the memory cap.
     image: ghcr.io/ggml-org/llama.cpp:server
-    command: ["-hf", "unsloth/Qwen3.5-4B-GGUF:Q4_0", "--threads", "5", "-c", "4096",
+    command: ["-hf", "unsloth/Qwen3.5-4B-GGUF:Q4_0", "--threads", "3", "-c", "4096",
               "--parallel", "1", "--cache-ram", "0", "--reasoning", "off",
               "--host", "0.0.0.0", "--port", "8080"]
     volumes:
       - captioner-models:/root/.cache/huggingface
     # Bounded so a burst of uploads can never take CPU or RAM from voice or the app.
-    cpus: 5
+    cpus: 3
     cpu_shares: 256
     mem_limit: 7g
     memswap_limit: 7g

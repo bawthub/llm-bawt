@@ -144,10 +144,12 @@ def claim(engine: Any) -> dict | None:
 
 
 def existing_caption(engine: Any, sha256: str, asset_id: str) -> str | None:
+    """A finished caption for the same bytes. Only ``done`` rows count: a requeued
+    row keeps its old caption on show until the new one replaces it."""
     with engine.connect() as conn:
         return conn.execute(text("""
             SELECT caption FROM media_assets
-            WHERE sha256 = :sha AND id <> :id AND caption IS NOT NULL AND caption <> ''
+            WHERE sha256 = :sha AND id <> :id AND caption_status = 'done' AND caption <> ''
             LIMIT 1
         """), {"sha": sha256, "id": asset_id}).scalar()
 
