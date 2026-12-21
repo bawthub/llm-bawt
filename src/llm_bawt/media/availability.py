@@ -8,12 +8,15 @@ turns the provider on without a restart.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 from .clients import media_provider_registry
 from .clients.base import resolve_media_api_key
+
+logger = logging.getLogger(__name__)
 
 #: Where an operator adds a provider key.
 KEY_SETTINGS_LABEL = MODELS_SETTINGS
@@ -35,12 +38,40 @@ PROVIDER_KEYS: dict[str, ProviderKey] = {
 }
 
 
+def _lookup_key(key: ProviderKey) -> bool | None:
+    """True/False when the key is confirmed present/missing; None when the lookup failed.
+
+    ``resolve_media_api_key`` folds a failed lookup into "no key", which
+    would switch media off on a keyed tenant during a credential-store
+    outage. Store-only providers are read directly so the two stay distinct.
+    """
+    from ..service.connection_secrets import ConnectionUnavailable  # noqa: PLC0415 — keep media imports light
+    from ..service.providers.api_key import STORE_ONLY_PROVIDERS, resolve_stored_api_key  # noqa: PLC0415
+    from ..utils.config import Config  # noqa: PLC0415
+
+    if key.connection_id not in STORE_ONLY_PROVIDERS:
+        return bool(resolve_media_api_key(None, key.connection_id, key.env_vars, config_attr=key.config_attr))
+    try:
+        return bool(resolve_stored_api_key(Config(), key.connection_id))
+    except ConnectionUnavailable as error:
+        if error.code == "store_unavailable":
+            return None
+        return False  # disconnected or unreadable: the operator has to reconnect it
+    except Exception as error:  # noqa: BLE001 — unknown, not missing
+        logger.warning("Media key lookup for %s failed (%s)", key.connection_id, type(error).__name__)
+        return None
+
+
 def provider_configured(provider: str) -> bool:
-    """Whether a provider has its key; providers without one (local) are always on."""
+    """Whether a provider may run: it needs no key, has one, or the lookup failed.
+
+    A failed lookup counts as on, so a brief store outage never hides a
+    keyed provider; the generation itself then reports the real error.
+    """
     key = PROVIDER_KEYS.get(media_provider_registry.canonical_provider(provider))
     if key is None:
         return True
-    return bool(resolve_media_api_key(None, key.connection_id, key.env_vars, config_attr=key.config_attr))
+    return _lookup_key(key) is not False
 
 
 def unavailable_reason(provider: str) -> str | None:

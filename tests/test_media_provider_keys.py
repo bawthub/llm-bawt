@@ -8,14 +8,21 @@ import pytest
 
 from llm_bawt.media.clients import grok_media, openai_images
 from llm_bawt.media import availability
+from llm_bawt.service.providers import api_key
 from llm_bawt.service.routes import media
+
+
+def _stored(monkeypatch, *connected: str):
+    """Stored keys exist only for ``connected`` (availability reads the store directly)."""
+    monkeypatch.setattr(api_key, "resolve_stored_api_key",
+                        lambda _c, provider_id, *a, **k: "k" if provider_id in connected else None)
 
 
 @pytest.fixture
 def keyless(monkeypatch):
     monkeypatch.setattr(grok_media, "resolve_media_api_key", lambda *a, **k: "")
     monkeypatch.setattr(openai_images, "resolve_media_api_key", lambda *a, **k: "")
-    monkeypatch.setattr(availability, "resolve_media_api_key", lambda *a, **k: "")
+    _stored(monkeypatch)
 
 
 @pytest.mark.parametrize("client_cls", [grok_media.GrokMediaClient, openai_images.OpenAIImageClient])
@@ -33,8 +40,7 @@ def test_provider_list_reports_keyless_byok_providers_off(keyless):
 
 
 def test_provider_list_reports_keyed_provider_on(monkeypatch):
-    monkeypatch.setattr(availability, "resolve_media_api_key",
-                        lambda _c, provider_id, *a, **k: "k" if provider_id == "xai" else "")
+    _stored(monkeypatch, "xai")
     configured = {p.provider: p.configured for p in asyncio.run(media.list_media_providers(None)).providers}
     assert configured["grok"] is True and configured["openai"] is False
 
@@ -48,9 +54,7 @@ from llm_bawt.mcp_server import server as _server  # noqa: E402,F401
 from llm_bawt.mcp_server import catalog, media_generation_tools  # noqa: E402
 
 
-def _keys(monkeypatch, *connected: str):
-    monkeypatch.setattr(availability, "resolve_media_api_key",
-                        lambda _c, provider_id, *a, **k: "k" if provider_id in connected else "")
+_keys = _stored
 
 
 def test_provider_list_gives_reason_and_a_ready_default(monkeypatch):
@@ -75,6 +79,27 @@ def test_setup_check_failure_keeps_the_tool_listed(monkeypatch):
         raise RuntimeError("db down")
     monkeypatch.setattr(catalog, "SETUP_GATED_TOOLS", {"generate_image": broken})
     assert asyncio.run(catalog.unavailable_setup_tools()) == frozenset()
+
+
+def test_store_outage_keeps_image_generation_on(monkeypatch):
+    """A failed key lookup is not a missing key: the tool stays listed, no false reason."""
+    from llm_bawt.service.connection_secrets import ConnectionUnavailable
+
+    def down(*_a, **_k):
+        raise ConnectionUnavailable("store_unavailable")
+    monkeypatch.setattr(api_key, "resolve_stored_api_key", down)
+    monkeypatch.setattr(catalog, "SETUP_GATED_TOOLS", {"generate_image": catalog._image_generation_ready})
+    assert asyncio.run(catalog.unavailable_setup_tools()) == frozenset()
+    assert availability.unavailable_reason("grok") is None
+
+
+def test_disconnected_key_counts_as_missing(monkeypatch):
+    from llm_bawt.service.connection_secrets import ConnectionUnavailable
+
+    def disconnected(*_a, **_k):
+        raise ConnectionUnavailable("not_connected")
+    monkeypatch.setattr(api_key, "resolve_stored_api_key", disconnected)
+    assert availability.unavailable_reason("grok").startswith("Needs an xAI key.")
 
 
 def test_generate_image_without_a_key_says_why_and_does_not_generate(monkeypatch):
