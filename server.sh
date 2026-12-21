@@ -87,16 +87,9 @@ start_llm_service() {
     RELOAD_FLAG="--reload"
   fi
 
-  # Wait for MCP server to be ready before starting llm-service
-  echo "[llm] Waiting for MCP server..."
-  for i in {1..20}; do
-    if uv run $UV_FLAGS python -c "import socket; s=socket.socket(); s.settimeout(0.5); exit(0 if s.connect_ex(('127.0.0.1', $MCP_PORT))==0 else 1)" 2>/dev/null; then
-      echo "[llm] MCP server ready"
-      break
-    fi
-    sleep 0.5
-  done
-
+  # TASK-3694: start alongside the MCP server rather than after it; both
+  # spend seconds importing. LLM_BAWT_MCP_EXTERNAL tells the service to wait
+  # for this MCP server to listen instead of starting its own in-process.
   echo "[llm] Starting on ${SERVICE_HOST}:${SERVICE_PORT}..."
 
   # Embeddings are served by local-model-bridge; the CPU app image does not
@@ -108,11 +101,13 @@ start_llm_service() {
   if [[ "$LOG_MODE" == "stdout" ]]; then
     LLM_BAWT_LOG_PREFIX="" \
     LLM_BAWT_MCP_SERVER_URL="$MCP_URL" \
+    LLM_BAWT_MCP_EXTERNAL=1 \
     uv run $UV_FLAGS --extra service --extra search llm-service --host "$SERVICE_HOST" --port "$SERVICE_PORT" $RELOAD_FLAG $VERBOSE_FLAG $DEBUG_FLAG &
     echo $! > "$SERVICE_PID_FILE"
   else
     LLM_BAWT_LOG_PREFIX="" \
     LLM_BAWT_MCP_SERVER_URL="$MCP_URL" \
+    LLM_BAWT_MCP_EXTERNAL=1 \
     nohup uv run $UV_FLAGS --extra service --extra search llm-service --host "$SERVICE_HOST" --port "$SERVICE_PORT" $RELOAD_FLAG $VERBOSE_FLAG $DEBUG_FLAG \
       > "$LOG_DIR/llm-service.log" 2>&1 &
     echo $! > "$SERVICE_PID_FILE"

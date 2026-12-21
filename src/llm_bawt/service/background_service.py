@@ -9,6 +9,7 @@ Core orchestrator that composes focused mixins:
 """
 
 import asyncio
+import os
 import threading
 import time
 from queue import PriorityQueue
@@ -29,6 +30,8 @@ from .turn_lifecycle import TurnLifecycleMixin
 log = get_service_logger(__name__)
 
 SERVICE_VERSION = "0.1.0"
+
+_EXTERNAL_MCP_WAIT_SECONDS = 30
 
 
 def _is_tcp_listening(host: str, port: int) -> bool:
@@ -63,6 +66,19 @@ def _ensure_mcp_server(config: Config) -> None:
     # If something is already listening, assume it's the llm-bawt MCP server.
     if _is_tcp_listening(host, port):
         log.info("llm-bawt MCP server already listening at %s", config.MCP_SERVER_URL)
+        return
+
+    # TASK-3694: server.sh starts its own MCP server alongside this service.
+    # Wait for it rather than start a second one on the same port.
+    if os.environ.get("LLM_BAWT_MCP_EXTERNAL") == "1":
+        deadline = time.monotonic() + _EXTERNAL_MCP_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            if _is_tcp_listening(host, port):
+                log.info("llm-bawt MCP server listening at %s", config.MCP_SERVER_URL)
+                return
+        log.warning("llm-bawt MCP server not listening at %s after %ss; tools that need it will fail",
+                    config.MCP_SERVER_URL, _EXTERNAL_MCP_WAIT_SECONDS)
         return
 
     # Start the MCP server in-process (HTTP transport) on a daemon thread.
