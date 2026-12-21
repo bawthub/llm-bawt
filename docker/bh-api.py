@@ -24,7 +24,8 @@ APIs (picked from the path):
   /api/tasks/...    BawtHub (Hono) task and project reads (GET only),
                     reached through llm-bawt's /v1/bawthub relay as your bot.
                     Writes go through the MCP task tools; other /api routes
-                    are refused.
+                    are refused. Needs a bot turn: the API key file alone
+                    (e.g. `bh api` run from the host) gets 403 here.
                     Spec: GET /api/openapi.json
   anything else     llm-bawt (FastAPI). Spec: /openapi.json
 
