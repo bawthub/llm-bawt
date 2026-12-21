@@ -2,7 +2,9 @@
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from ...bots import BotManager, bot_registry_error
 from ...steer_capabilities import bot_steer_caps
@@ -11,6 +13,7 @@ from ...entity_presentation import stable_entity_color
 from ...message_authorship import normalize_entity_id
 from ..dependencies import get_service
 from ..providers.registry import access_path_connections, route_eligibility
+from .service_auth import require_service_token
 from ..schemas import (
     BotInfo,
     BotsResponse,
@@ -146,6 +149,35 @@ def list_upstream_models(
     if hint:
         body["empty_hint"] = hint
     return body
+
+
+class OllamaPullRequest(BaseModel):
+    model: str
+
+
+@router.post("/v1/models/ollama/pull", tags=["Models"], dependencies=[Depends(require_service_token)])
+def pull_ollama_model(request: OllamaPullRequest):
+    """Download a library model onto the configured Ollama server (TASK-3715).
+
+    Streams ``progress`` events, then ``done`` or ``error``. Closing the stream
+    cancels the download on the server.
+    """
+    from ..ollama_pull import OllamaPullError, model_name, stream_pull
+    from ..providers.ollama import resolve_api_key, server_url
+
+    try:
+        name = model_name(request.model)
+    except OllamaPullError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    config = get_service().config
+    root = server_url(config)
+    key = resolve_api_key(config)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    return StreamingResponse(
+        stream_pull(root, headers, name),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/v1/models/current", tags=["Models"])
