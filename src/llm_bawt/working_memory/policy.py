@@ -51,11 +51,12 @@ def is_protected(bot_id: str, engine=None, *, conn=None) -> bool:
 FLEET_PRINCIPAL_KINDS = frozenset({"bot", "bridge"})
 
 
-def fleet_reader_refused(bot_id: str, principal: Any, engine=None) -> bool:
-    """A fleet caller reading a namespace it doesn't own over REST.
+def fleet_reader_refused(bot_id: str, principal: Any, engine=None, *, write: bool = True) -> bool:
+    """A fleet caller using a namespace it doesn't own over REST.
 
     The REST owner paths name the namespace in the URL (TASK-2985 review).
-    A signed bot may read only its own namespace. The shared bridge
+    A signed bot may write only its own namespace, and read another bot's
+    unless that bot is private (TASK-3703). The shared bridge
     credential (a ``bridge`` principal, or the mounted ``bridge-*`` API key)
     is refused for private bots. Owner principals (other keys, service,
     user) keep access, as does an unauthenticated LAN call when API auth is
@@ -65,7 +66,9 @@ def fleet_reader_refused(bot_id: str, principal: Any, engine=None) -> bool:
     name = str(getattr(principal, "name", "") or "").strip().lower()
     slug = bot_id.strip().lower()
     if kind == "bot":
-        return name != slug
+        if name == slug:
+            return False
+        return True if write else is_protected(slug, engine)
     if kind in FLEET_PRINCIPAL_KINDS or (kind == "key" and name.startswith("bridge-")):
         return is_protected(slug, engine)
     return False

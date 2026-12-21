@@ -137,7 +137,30 @@ class WorkingMemoryService:
     # Disabled bots stay readable and editable so the user can clean up (7).
 
     def owner_list(self, bot_id: str, user_id: str) -> dict[str, Any]:
-        return self.store.list_items(bot_id, user_id, include_archived=True, include_removed=True)
+        return self.mark_in_prompt(
+            self.store.list_items(bot_id, user_id, include_archived=True, include_removed=True), bot_id, user_id)
+
+    def peer_list(self, context: TaskTurnContext, bot_id: str, *, include_archived: bool = False) -> dict[str, Any]:
+        """Read-only view of another bot's items for this user (TASK-3703); private bots are refused."""
+        from .policy import is_protected
+
+        if is_protected(bot_id, self.store.engine):
+            raise WorkingMemoryError("protected_bot", "this working memory belongs to a private bot")
+        return self.mark_in_prompt(
+            self.store.list_items(bot_id, context.user_id, include_archived=include_archived), bot_id, context.user_id)
+
+    def mark_in_prompt(self, listing: dict[str, Any], bot_id: str, user_id: str) -> dict[str, Any]:
+        """Add ``in_prompt`` to each item: how the bot's prompt section shows it (full/title/omitted/no)."""
+        from .render import prompt_placement
+
+        try:
+            open_items = self.store.render_snapshot(bot_id, user_id)["items"]
+        except WorkingMemoryError:
+            return listing
+        placed = {item["id"]: where for item, where in zip(open_items, prompt_placement(open_items))}
+        items = [{**item, "in_prompt": placed.get(item.get("id"), "no")} if isinstance(item, dict) else item
+                 for item in listing.get("items", [])]
+        return {**listing, "items": items}
 
     def owner_update(self, bot_id: str, user_id: str, item_id: Any, expected_revision: Any,
                      changes: Mapping[str, Any]) -> dict[str, Any]:

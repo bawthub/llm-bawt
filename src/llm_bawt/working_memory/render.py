@@ -123,13 +123,24 @@ def title_line(item: dict[str, Any], session_id: str | None, now: datetime) -> s
 
 def render_items(items: list[dict[str, Any]], session_id: str | None, now: datetime) -> str:
     """Item lines in store order (active, blocked, planned; by priority), within budget."""
+    return _place(items, session_id, now)[0]
+
+
+def prompt_placement(items: list[dict[str, Any]], now: datetime | None = None) -> list[str]:
+    """Per open item, in store order: ``full``, ``title`` or ``omitted`` in the prompt section (TASK-3703)."""
+    return _place(items, None, now or datetime.now(timezone.utc))[1]
+
+
+def _place(items: list[dict[str, Any]], session_id: str | None, now: datetime) -> tuple[str, list[str]]:
     lines: list[str] = []
+    placement: list[str] = []
     used = 0
     full = 0
     omitted = 0
     for index, item in enumerate(items):
         if omitted:
             omitted += 1
+            placement.append("omitted")
             continue
         candidates = []
         if item["status"] in FULL_STATUSES and full < MAX_FULL:
@@ -144,12 +155,14 @@ def render_items(items: list[dict[str, Any]], session_id: str | None, now: datet
                 lines.append(text)
                 used = size
                 full += int(is_full)
+                placement.append("full" if is_full else "title")
                 break
         else:
             omitted = 1
+            placement.append("omitted")
     if omitted:
         lines.append(_line({"omitted": omitted}))
-    return "\n".join(lines)
+    return "\n".join(lines), placement
 
 
 def _bot_policy_allows(engine, bot_id: str) -> bool:

@@ -91,10 +91,14 @@ def _without_empty(listing: Any) -> Any:
 
 
 @mcp.tool(name="working_memory_list", annotations=ToolAnnotations(readOnlyHint=True))
-async def working_memory_list(include_archived: bool = False) -> str:
-    """List your working-memory items for this user; open items unless include_archived. Null/empty fields are omitted."""
-    return await _call(lambda service, context: _without_empty(
-        service.bot_list(context, include_archived=include_archived)))
+async def working_memory_list(include_archived: bool = False, bot_id: str | None = None) -> str:
+    """List working-memory items for this user; open items unless include_archived. Null/empty fields are omitted.
+    bot_id reads another non-private bot's list (read-only); in_prompt says how its prompt shows each item."""
+    def operation(service, context):
+        if bot_id and bot_id.strip().lower() != context.bot_id.strip().lower():
+            return service.peer_list(context, bot_id.strip().lower(), include_archived=include_archived)
+        return service.bot_list(context, include_archived=include_archived)
+    return await _call(lambda service, context: _without_empty(operation(service, context)))
 
 
 @mcp.tool(name="working_memory_create")

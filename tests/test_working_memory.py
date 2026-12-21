@@ -197,7 +197,38 @@ def test_fleet_reader_refused_only_for_other_bots_on_private_targets(monkeypatch
     assert not refused("Secret", P(kind="bot", name="secret"))  # the bot itself
     for owner in (P(kind="key", name="bawthub"), P(kind="service", name="s"), P(kind="user", name="u"), None):
         assert not refused("secret", owner)
-    assert refused("public", P(kind="bot", name="other"))  # signed bots read only their own
+    assert refused("public", P(kind="bot", name="other"))  # signed bots write only their own
+    # TASK-3703: reads of a non-private bot's list are open to other bots; private stays refused.
+    assert not refused("public", P(kind="bot", name="other"), write=False)
+    assert refused("secret", P(kind="bot", name="other"), write=False)
+
+
+def test_peer_list_refuses_private_and_marks_prompt_placement(monkeypatch):
+    """TASK-3703: a bot reads another non-private bot's items, each marked by how its prompt shows it."""
+    from unittest.mock import MagicMock
+
+    import pytest
+
+    from llm_bawt.task_turn_context import TaskTurnContext
+    from llm_bawt.working_memory.contracts import WorkingMemoryError
+    from llm_bawt.working_memory.service import WorkingMemoryService
+
+    monkeypatch.setattr(policy_module, "is_protected", lambda bot, engine=None: bot == "secret")
+    service = WorkingMemoryService.__new__(WorkingMemoryService)
+    service.store = MagicMock()
+    open_items = [{"id": f"i{n}", "objective": f"o{n}", "status": "active"} for n in range(9)]
+    service.store.render_snapshot.return_value = {"items": open_items}
+    service.store.list_items.return_value = {"items": [*open_items, {"id": "old", "status": "done"}]}
+    ctx = TaskTurnContext(session_id="s", turn_id="t", trigger_message_id="m", bot_id="me", user_id="u", issued_at=0)
+
+    with pytest.raises(WorkingMemoryError) as caught:
+        service.peer_list(ctx, "secret")
+    assert caught.value.code == "protected_bot"
+    service.store.list_items.assert_not_called()
+
+    marks = [item["in_prompt"] for item in service.peer_list(ctx, "public")["items"]]
+    assert marks == ["full"] * 8 + ["title", "no"]  # MAX_FULL active items in full, then titles; archived not shown
+    assert service.store.list_items.call_args.args == ("public", "u")
 
 
 def test_private_session_working_memory_writes_are_not_saved(monkeypatch):

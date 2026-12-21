@@ -57,13 +57,13 @@ class ItemPatch(BaseModel):
         return self.model_dump(include=fields, exclude_none=False)
 
 
-def _run(operation, request: Request | None = None, bot_id: str | None = None) -> Any:
+def _run(operation, request: Request | None = None, bot_id: str | None = None, *, write: bool = True) -> Any:
     try:
         engine = get_shared_engine(get_service().config)
         if request is not None and bot_id is not None:
             from ...working_memory.policy import fleet_reader_refused
 
-            if fleet_reader_refused(bot_id, getattr(request.state, "api_principal", None), engine):
+            if fleet_reader_refused(bot_id, getattr(request.state, "api_principal", None), engine, write=write):
                 raise WorkingMemoryError("protected_bot", "this working memory belongs to another bot")
         return operation(WorkingMemoryService(engine))
     except WorkingMemoryError as error:
@@ -87,7 +87,7 @@ def health():
 @router.get("/{bot_id}/{user_id}")
 def list_items(bot_id: str, user_id: str, request: Request):
     """Every item, archived and removed included; hard-deleted items appear content-free under ``purged``."""
-    return _run(lambda service: service.owner_list(bot_id, user_id), request, bot_id)
+    return _run(lambda service: service.owner_list(bot_id, user_id), request, bot_id, write=False)
 
 
 @router.patch("/{bot_id}/{user_id}/{item_id}")
