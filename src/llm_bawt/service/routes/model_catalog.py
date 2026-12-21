@@ -532,7 +532,7 @@ def put_endpoint(model_key: str, access_key: str, request: EndpointWrite):
             raise HTTPException(status_code=404, detail="Model or access path not found")
         existing = conn.execute(
             text("""
-                SELECT id FROM model_endpoints
+                SELECT id, context_window_override FROM model_endpoints
                 WHERE model_id = :model_id AND access_path_id = :access_path_id
                 FOR UPDATE
             """),
@@ -542,7 +542,9 @@ def put_endpoint(model_key: str, access_key: str, request: EndpointWrite):
         params = {
             **ids,
             "upstream_model_id": request.upstream_model_id,
-            "serving_config": json.dumps(request.serving_config),
+            "serving_config": json.dumps(ollama_routes.note_chosen_window(
+                access_key, request.serving_config, request.context_window_override,
+                existing["context_window_override"] if existing else None)),
             "context_window_override": request.context_window_override,
             "tool_support_override": request.tool_support_override,
             "pricing": json.dumps(request.pricing) if request.pricing is not None else None,
@@ -647,7 +649,9 @@ def patch_endpoint(model_key: str, access_key: str, request: EndpointPatch):
         """), {
             "id": existing["id"],
             "upstream_model_id": merged.upstream_model_id,
-            "serving_config": json.dumps(merged.serving_config),
+            "serving_config": json.dumps(ollama_routes.note_chosen_window(
+                access_key, merged.serving_config, merged.context_window_override,
+                existing["context_window_override"])),
             "context_window_override": merged.context_window_override,
             "tool_support_override": merged.tool_support_override,
             "pricing": json.dumps(merged.pricing) if merged.pricing is not None else None,

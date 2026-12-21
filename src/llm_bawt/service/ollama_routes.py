@@ -72,6 +72,13 @@ def twin_of(conn: Any, endpoint_id: int) -> tuple[int, str] | None:
     return (int(row[0]), str(row[1])) if row else None
 
 
+def note_chosen_window(access_key: str, serving: dict[str, Any], window: int | None, previous: int | None) -> dict[str, Any]:
+    """A window someone just set is a choice, not an estimate to raise later."""
+    if access_key in PAIR and window is not None and window != previous:
+        return {**serving, "context_estimated": False}
+    return serving
+
+
 def _fold_duplicate_accesses(conn: Any) -> list[str]:
     """Move every other local agent access on Ollama's server into ``ollama-anthropic``."""
     rows = conn.execute(text("""

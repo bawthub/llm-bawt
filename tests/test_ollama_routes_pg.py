@@ -221,3 +221,21 @@ def test_a_routes_own_smaller_window_is_kept(engine, monkeypatch):
     assert windows("capped") == {"ollama": 65_536, "ollama-anthropic": 8_000}
     assert windows("shared") == {"ollama": 65_536, "ollama-anthropic": 65_536, "openai-api": 1_048_576}
     assert windows("edited") == {"ollama": 16_000, "ollama-anthropic": 16_000}
+
+
+@pytest.mark.parametrize("save", ["put", "patch"])
+def test_a_cap_equal_to_the_estimate_is_still_a_choice(engine, monkeypatch, save):
+    _model(engine, "m", 1_048_576)
+    routes.put_endpoint("m", "ollama", routes.EndpointWrite(upstream_model_id="m:1"))
+    shows = {"m:1": {"model_info": {"q.context_length": 1_048_576}}}
+    _server(monkeypatch, shows, {})
+    ollama_routes.settle_windows(object())
+    if save == "put":
+        row = _routes(engine, "m")["ollama"]
+        routes.put_endpoint("m", "ollama", routes.EndpointWrite(
+            endpoint_id=row[1], upstream_model_id="m:1", serving_config=row[3], context_window_override=32_768))
+    else:
+        routes.patch_endpoint("m", "ollama", routes.EndpointPatch(context_window_override=32_768))
+    _server(monkeypatch, shows, {"m:1": 65_536})
+    ollama_routes.settle_windows(object())
+    assert {key: row[4] for key, row in _routes(engine, "m").items()} == {"ollama": 32_768, "ollama-anthropic": 65_536}
