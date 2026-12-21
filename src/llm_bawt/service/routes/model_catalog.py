@@ -23,6 +23,7 @@ from claude_code_bridge.proxy.transport_policy import (
 from ...memory.model_catalog_migration import _derive_harness
 from ...model_catalog import AccessPath, ProtocolCompatibility
 from ..dependencies import get_model_catalog_engine, get_service
+from .. import ollama_routes
 from ..http_errors import internal_error
 from ..providers.registry import access_path_billing_mode, access_path_connections, route_eligibility
 from .service_auth import require_service_token
@@ -564,6 +565,9 @@ def put_endpoint(model_key: str, access_key: str, request: EndpointWrite):
                 updated_at = NOW()
             RETURNING *
         """), params).mappings().one()
+        if access_key in ollama_routes.PAIR:
+            # One Ollama server serves chat and agent bots alike (TASK-3734).
+            ollama_routes.add_twin(conn, ids["model_id"])
     _refresh_catalog()
     return dict(row)
 
@@ -654,30 +658,38 @@ def patch_endpoint(model_key: str, access_key: str, request: EndpointPatch):
 
 @router.delete("/endpoints/{endpoint_id}", dependencies=_SERVICE)
 def delete_endpoint(endpoint_id: int):
+    """Delete one route; an Ollama model's other route goes with it (TASK-3734)."""
     with _engine().begin() as conn:
+        twin = ollama_routes.twin_of(conn, endpoint_id)
+        ids = [endpoint_id, *([twin[0]] if twin else [])]
         bot = conn.execute(
-            text("SELECT slug FROM bot_profiles WHERE endpoint_id = :id LIMIT 1"),
-            {"id": endpoint_id},
+            text("SELECT slug FROM bot_profiles WHERE endpoint_id = ANY(:ids) LIMIT 1"),
+            {"ids": ids},
         ).scalar()
         if bot:
             raise HTTPException(status_code=409, detail=f"Endpoint is used by bot '{bot}'")
         endpoint = conn.execute(text("""
-            SELECT m.key AS model_key, a.key AS access_key FROM model_endpoints e
-            JOIN models m ON m.id = e.model_id JOIN access_paths a ON a.id = e.access_path_id
-            WHERE e.id = :id
+            SELECT m.key AS model_key, a.key AS access_key,
+                   (SELECT COUNT(*) FROM model_endpoints o WHERE o.model_id = m.id) AS routes
+              FROM model_endpoints e
+              JOIN models m ON m.id = e.model_id JOIN access_paths a ON a.id = e.access_path_id
+             WHERE e.id = :id
         """), {"id": endpoint_id}).first()
-        if endpoint is not None:
-            _refuse_if_setting_uses(conn, endpoint.model_key, endpoint.access_key)
+        if endpoint is not None and twin and endpoint.routes == len(ids):
+            _refuse_if_setting_uses(conn, endpoint.model_key)
+        elif endpoint is not None:
+            for access_key in [endpoint.access_key, *([twin[1]] if twin else [])]:
+                _refuse_if_setting_uses(conn, endpoint.model_key, access_key)
         # TASK-2836: the column has no FK; a deleted quota-fallback route is
         # cleared, so it never blocks the bot's next profile save.
         conn.execute(
             text("UPDATE bot_profiles SET secondary_endpoint_id = NULL"
-                 " WHERE secondary_endpoint_id = :id"),
-            {"id": endpoint_id},
+                 " WHERE secondary_endpoint_id = ANY(:ids)"),
+            {"ids": ids},
         )
         row = conn.execute(
-            text("DELETE FROM model_endpoints WHERE id = :id RETURNING id"),
-            {"id": endpoint_id},
+            text("DELETE FROM model_endpoints WHERE id = ANY(:ids) RETURNING id"),
+            {"ids": ids},
         ).first()
     if not row:
         raise HTTPException(status_code=404, detail="Endpoint not found")

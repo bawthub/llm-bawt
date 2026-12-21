@@ -80,6 +80,8 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
         context_length = item.get("context_length")
         if isinstance(context_length, int) and not isinstance(context_length, bool):
             row["context_length"] = context_length
+        if item.get("context_estimated") is True:
+            row["context_estimated"] = True
         # The curated marker survives normalization only when true
         # (TASK-1296 D1): it tells the wizard the row is a maintained
         # fallback, not a live catalog answer.
@@ -669,16 +671,16 @@ class OpenRouterDiscoveryProvider(ModelDiscoveryProvider):
 class OllamaDiscoveryProvider(ModelDiscoveryProvider):
     """Models installed on the configured Ollama server (TASK-2047).
 
-    ``/api/tags`` gives the list and capabilities. ``/api/show`` supplies the
-    context window: a configured ``num_ctx`` wins, because the server truncates
-    past it, then the model's maximum; tags' maximum is the last fallback.
+    ``/api/tags`` gives the list and capabilities. The context window is what
+    the server will really serve, never the model's maximum; one the server
+    can't report yet is marked ``context_estimated`` (TASK-3734).
     Embedding-only models are left out because they cannot chat.
     """
 
     aliases = ("ollama",)
     empty_hint = "No models are installed on this Ollama server. Type a model name above to download it."
     _show_limit = 40
-    #: Overall time for the /api/show lookups; models past it use tags' context.
+    #: Overall time for the /api/show lookups; models past it get an estimate.
     _show_budget_s = 15.0
 
     def __init__(self, config: Config | None = None, access: str | None = None):
@@ -686,6 +688,7 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
         self._access = access
 
     def fetch(self) -> list[dict[str, Any]]:
+        from .ollama_routes import ESTIMATED_CONTEXT, loaded_windows, served_window
         from .providers.ollama import OllamaAccessError, access_server
 
         if self._config is None:
@@ -715,6 +718,7 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
 
         rows: list[dict[str, Any]] = []
         shows = 0
+        loaded = loaded_windows(root, headers)
         deadline = time.monotonic() + self._show_budget_s
         for item in models:
             if not isinstance(item, dict) or not item.get("name"):
@@ -723,39 +727,21 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
             if isinstance(capabilities, list) and capabilities and "completion" not in capabilities:
                 continue
             details = item.get("details") if isinstance(item.get("details"), dict) else {}
-            context = None
+            maximum = details.get("context_length")
+            maximum = maximum if isinstance(maximum, int) and maximum > 0 else None
+            served = None
             if shows < self._show_limit and time.monotonic() < deadline:
                 shows += 1
-                context = self._show_context(root, headers, str(item["name"]))
-            if not isinstance(context, int):
-                context = details.get("context_length")
+                served = served_window(root, headers, str(item["name"]), loaded, maximum)
+            context, estimated, _ = served or (min(maximum or ESTIMATED_CONTEXT, ESTIMATED_CONTEXT), True, None)
             facts = [str(v) for v in (details.get("parameter_size"), details.get("quantization_level")) if v]
             rows.append({
                 "id": item["name"],
                 "description": " · ".join(facts),
-                "context_length": context if isinstance(context, int) else None,
+                "context_length": context,
+                "context_estimated": estimated,
             })
         return _normalize(rows)
-
-    @staticmethod
-    def _show_context(root: str, headers: dict[str, str], name: str) -> int | None:
-        """The window the server will actually use: the model's ``num_ctx``, else its maximum."""
-        try:
-            response = httpx.post(f"{root}/api/show", json={"model": name}, headers=headers, timeout=5.0)
-            response.raise_for_status()
-            payload = response.json()
-            info = payload.get("model_info") or {}
-            parameters = str(payload.get("parameters") or "")
-        except (httpx.HTTPError, ValueError, AttributeError):
-            return None
-        for line in parameters.splitlines():
-            parts = line.split()
-            if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit():
-                return int(parts[1])
-        for key, value in info.items():
-            if key.endswith(".context_length") and isinstance(value, int):
-                return value
-        return None
 
 
 def empty_hint(provider: str) -> str | None:

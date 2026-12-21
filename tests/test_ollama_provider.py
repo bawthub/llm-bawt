@@ -311,21 +311,38 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
         lambda url, json=None, **_k: _Response(payload=shows[json["model"]]),
     )
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
-    assert seen == ["http://box:11434/api/tags"]
+    assert seen == ["http://box:11434/api/tags", "http://box:11434/api/ps"]
     assert rows == [
         {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536},
-        {"id": "old:7b", "description": "7B", "context_length": 8192},
+        {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True},
     ]
 
 
-def test_discovery_falls_back_to_tags_context_when_show_fails(monkeypatch, path_url):
+def test_discovery_estimates_when_show_fails(monkeypatch, path_url):
     path_url["url"] = "http://box:11434/v1"
     monkeypatch.setattr(ollama, "resolve_api_key", lambda _config: None)
     tags = {"models": [{"name": "m", "details": {"context_length": 4096}, "capabilities": ["completion"]}]}
     monkeypatch.setattr(model_discovery.httpx, "get", lambda *_a, **_k: _Response(payload=tags))
     monkeypatch.setattr(model_discovery.httpx, "post", lambda *_a, **_k: _Response(status=500))
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
-    assert rows == [{"id": "m", "description": "", "context_length": 4096}]
+    assert rows == [{"id": "m", "description": "", "context_length": 4096, "context_estimated": True}]
+
+
+def test_discovery_never_offers_the_models_maximum(monkeypatch, path_url):
+    """TASK-3734: a loaded model reports its real window; otherwise it is an estimate."""
+    path_url["url"] = "http://box:11434/v1"
+    monkeypatch.setattr(ollama, "resolve_api_key", lambda _config: None)
+    tags = {"models": [{"name": "ns/Big:IQ3"}, {"name": "idle"}]}
+    ps = {"models": [{"name": "ns/big:iq3", "context_length": 65536}]}
+    monkeypatch.setattr(model_discovery.httpx, "get",
+                        lambda url, **_k: _Response(payload=ps if url.endswith("/api/ps") else tags))
+    monkeypatch.setattr(model_discovery.httpx, "post",
+                        lambda *_a, **_k: _Response(payload={"model_info": {"q.context_length": 1048576}}))
+    rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
+    assert rows == [
+        {"id": "ns/Big:IQ3", "description": "", "context_length": 65536},
+        {"id": "idle", "description": "", "context_length": 32768, "context_estimated": True},
+    ]
 
 
 def test_discovery_error_names_the_server(monkeypatch, path_url):

@@ -119,10 +119,17 @@ def recheck_reachability(config: Any) -> bool:
 
 
 def reachability_loop(config: Any, stop: threading.Event) -> None:
-    """Daemon-thread body: :func:`recheck_reachability` every interval until ``stop``."""
+    """Daemon-thread body: :func:`recheck_reachability` every interval until ``stop``.
+
+    While the server is up, each tick also settles any saved context window the
+    server can now report (TASK-3734); with none pending that is one DB read.
+    """
+    from ..ollama_routes import settle_windows  # noqa: PLC0415 — import cycle
+
     while not stop.wait(REACHABILITY_INTERVAL_SECONDS):
         try:
-            recheck_reachability(config)
+            if recheck_reachability(config) and OllamaAdapter(config).health()["state"] == HEALTH_OK:
+                settle_windows(config)
         except Exception as exc:  # noqa: BLE001 — a failed tick must not end the loop
             logger.debug("ollama reachability probe failed: %s", exc)
 
