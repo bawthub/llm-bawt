@@ -587,7 +587,40 @@ async def _persist_bot_profile(
     rotated_threads, response = await asyncio.to_thread(_finish)
     await _publish_bot_profile_changed(service, profile.slug)
     await _publish_runtime_switch_threads(service, profile.slug, rotated_threads)
+    if create_only and getattr(profile, "avatar", None) and not getattr(profile, "avatar_render", None):
+        # TASK-3686: the create stayed egress-free; fetch the render afterwards.
+        schedule_avatar_render_fill(service, [profile.slug])
     return response
+
+
+_AVATAR_FILL_TASKS: set[asyncio.Task] = set()
+
+
+async def fill_avatar_renders(service, slugs: list[str] | None = None) -> list[str]:
+    """Resolve missing avatar renders off the request path and tell open windows."""
+    from ...media.avatar_backfill import fill_missing_avatar_renders
+
+    store = get_bot_profile_store(service.config)
+    filled = await asyncio.to_thread(fill_missing_avatar_renders, store.engine, slugs)
+    if filled:
+        _reload_bot_registry()
+        for slug in filled:
+            _invalidate_bot_instance_cache(service, slug)
+            await _publish_bot_profile_changed(service, slug)
+    return filled
+
+
+def schedule_avatar_render_fill(service, slugs: list[str] | None = None) -> None:
+    """Start fill_avatar_renders in the background; failures are only logged."""
+    async def _run():
+        try:
+            await fill_avatar_renders(service, slugs)
+        except Exception:  # noqa: BLE001 - cosmetic; native glyph stays
+            logger.warning("Avatar render fill failed", exc_info=True)
+
+    task = asyncio.create_task(_run(), name="avatar-render-fill")
+    _AVATAR_FILL_TASKS.add(task)
+    task.add_done_callback(_AVATAR_FILL_TASKS.discard)
 
 
 def _rotate_threads_on_runtime_switch(engine, previous, profile) -> list[tuple[str | None, str]]:

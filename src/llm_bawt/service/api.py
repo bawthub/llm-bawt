@@ -460,6 +460,9 @@ async def lifespan(app):
     # TASK-3611: one-line captions for uploaded images, off the upload path.
     from ..media.captioner import run_captioner
     service._captioner_task = asyncio.create_task(run_captioner(service), name="image-captioner")
+    # TASK-3686: bots created without avatar egress get their render now.
+    from .routes.settings import schedule_avatar_render_fill
+    schedule_avatar_render_fill(service)
     if scheduler is not None:
         scheduler.wake_hub = service._commit_wake_hub
         scheduler.on_runs_changed = lambda: mark_state(service, MAINTENANCE_JOBS)
