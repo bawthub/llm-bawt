@@ -18,14 +18,15 @@ def store():
     with store.engine.begin() as conn:
         conn.execute(text("""CREATE TABLE media_assets (
             id TEXT, filename TEXT, mime_type TEXT, storage_key TEXT,
-            owner_user_id TEXT, kind TEXT, source TEXT, size_bytes INTEGER, created_at TEXT)
+            owner_user_id TEXT, kind TEXT, source TEXT, size_bytes INTEGER, created_at TEXT,
+            caption TEXT)
         """))
         for row in [
             ("a", "screen_100%.png", "image/webp", None, "operator", "image", "chat_upload", 20),
             ("b", "screen_1000.png", "image/webp", None, "operator", "image", "tool_generated", 30),
             ("c", "notice.mp3", "audio/mpeg", "audio/notice.mp3", None, "file", "agent_attachment", 50),
         ]:
-            conn.execute(text("INSERT INTO media_assets VALUES (:id,:name,:mime,:key,:owner,:kind,:source,:size,'2026-09-23')"),
+            conn.execute(text("INSERT INTO media_assets VALUES (:id,:name,:mime,:key,:owner,:kind,:source,:size,'2026-09-23',NULL)"),
                          dict(zip(["id", "name", "mime", "key", "owner", "kind", "source", "size"], row)))
     yield store
     store.engine.dispose()
@@ -48,6 +49,26 @@ def test_browse_filters_literal_search_and_injection(store):
     assert store.browse(kind="image", source="tool_generated")["total"] == 1
     assert store.browse(kind="file")["total_bytes"] == 50
     assert store.browse(q="missing")["total_bytes"] == 0
+
+
+def test_browse_matches_every_caption_word_in_any_order(store):
+    with store.engine.begin() as conn:
+        for asset_id, caption in [("a", "A woman with long hair in a Red dress."), ("b", "A red car, 100% electric.")]:
+            conn.execute(text("UPDATE media_assets SET caption=:c WHERE id=:id"), {"c": caption, "id": asset_id})
+
+    def found(q, **kwargs):
+        page = store.browse(q=q, **kwargs)
+        assert page["total"] == len(page["items"])
+        return [x["id"] for x in page["items"]]
+
+    assert found("red hair") == ["a"]
+    assert found("  HAIR   red ") == ["a"]
+    assert found("red") == ["b", "a"]
+    assert found("red boat") == []
+    assert found("100%") == ["b", "a"]  # b by description, a by filename
+    assert found("r_d") == [] and found("red%electric") == []
+    assert found("red", source="tool_generated") == ["b"]
+    assert store.browse(q="red", limit=1, offset=1)["total"] == 2
 
 
 def test_browse_date_range_is_inclusive_start_exclusive_end(store):

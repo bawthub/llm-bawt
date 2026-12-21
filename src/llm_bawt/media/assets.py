@@ -362,7 +362,8 @@ class MediaAssetStore:
         """Browse the tenant's registry, not raw S3 keys or image variants.
 
         Bound parameters and literal substring matching keep filenames containing
-        SQL LIKE wildcards searchable. Stable ordering breaks timestamp ties.
+        SQL LIKE wildcards searchable. An image description matches when it holds
+        every word of ``q``, in any order. Stable ordering breaks timestamp ties.
         ``since`` is inclusive and ``until`` exclusive, so adjacent ranges
         never share an asset.
         """
@@ -377,12 +378,16 @@ class MediaAssetStore:
         clauses = []
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if q.strip():
-            escaped = q.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
-            params["query"] = f"%{escaped}%"
-            clauses.append("(" + " OR ".join(
-                f"LOWER(COALESCE({column}, '')) LIKE :query ESCAPE '!'"
-                for column in ("id", "filename", "mime_type", "storage_key", "owner_user_id")
-            ) + ")")
+            def like(column: str, name: str, needle: str) -> str:
+                escaped = needle.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+                params[name] = f"%{escaped}%"
+                return f"LOWER(COALESCE({column}, '')) LIKE :{name} ESCAPE '!'"
+
+            matches = [like(column, "query", q.strip())
+                       for column in ("id", "filename", "mime_type", "storage_key", "owner_user_id")]
+            matches.append("(" + " AND ".join(
+                like("caption", f"word{i}", word) for i, word in enumerate(q.split())) + ")")
+            clauses.append("(" + " OR ".join(matches) + ")")
         if kind:
             clauses.append("kind = :kind")
             params["kind"] = kind
