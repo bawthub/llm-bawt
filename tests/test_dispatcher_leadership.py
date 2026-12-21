@@ -331,6 +331,7 @@ def _dispatcher(check=None, changes: StateChanges | None = None) -> InterBotDeli
     dispatcher._target_tasks = {}
     dispatcher._dispatch_tasks = set()
     dispatcher._dispatch_records = {}
+    dispatcher._undispatched_turns = set()
     dispatcher._announce_tasks = set()
     dispatcher.side_pumps = None
     dispatcher.claim_owner = "test-dispatcher"

@@ -76,6 +76,7 @@ def _make_dispatcher(subscriber_connected: bool = True) -> InterBotDeliveryDispa
     dispatcher._target_tasks = {}
     dispatcher._dispatch_tasks = set()
     dispatcher._dispatch_records = {}
+    dispatcher._undispatched_turns = set()
     dispatcher.claim_owner = "test-dispatcher"
     # run() is driven directly here, which is only ever done under held
     # leadership; without a lock the sweep is skipped (TASK-1311).

@@ -427,6 +427,7 @@ def _stopping_dispatcher(order):
     dispatcher._target_tasks = {}
     dispatcher._dispatch_tasks = set()
     dispatcher._dispatch_records = {}
+    dispatcher._undispatched_turns = set()
     dispatcher._unsettled_accepts = set()
     dispatcher.claim_owner = "dispatcher-old"
     dispatcher._dispatcher_lock = object()
@@ -639,3 +640,42 @@ def test_stop_keeps_the_lease_when_an_acceptance_write_never_settles(monkeypatch
 
     asyncio.run(run())
     assert dispatcher.store.expired == []
+
+
+@pytest.mark.parametrize("cancel_at", ["claim", "emit"])
+def test_stop_releases_a_claim_cancelled_before_its_dispatch_task_exists(monkeypatch, registry, cancel_at):
+    """TASK-3736: the claim commits in a thread even when its drain is cancelled."""
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _config: SimpleNamespace(
+        get_bot=lambda _bot: SimpleNamespace(agent_backend="claude-code")))
+
+    async def publish_ready(*_a):
+        return None
+
+    monkeypatch.setattr("llm_bawt.service.maintenance_queue.MaintenanceQueue.publish_ready", publish_ready)
+    dispatcher = _stopping_dispatcher([])
+    dispatcher.service = SimpleNamespace(config=None)
+    entered, finish = threading.Event(), threading.Event()
+    record = SimpleNamespace(id="delivery-claim", status="DISPATCHING", turn_id="turn-claim")
+
+    def claim_next(*_a, **_k):
+        if cancel_at == "claim":
+            entered.set()
+            assert finish.wait(HANG_GUARD_S)
+        return record
+
+    async def emit(_record):
+        entered.set()
+        await asyncio.Event().wait()
+
+    dispatcher.store.claim_next = claim_next
+    dispatcher._emit = emit
+    dispatcher._dispatch = lambda _r: pytest.fail("must not dispatch")
+
+    async def run():
+        dispatcher._target_tasks["byte"] = asyncio.create_task(dispatcher._drain_target("byte"))
+        assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+        asyncio.get_running_loop().call_later(0.05, finish.set)
+        await dispatcher.stop()
+
+    asyncio.run(run())
+    assert dispatcher.store.expired == [("dispatcher-old", ["turn-claim"])]

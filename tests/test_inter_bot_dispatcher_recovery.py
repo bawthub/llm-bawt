@@ -114,6 +114,7 @@ def _dispatcher(check: _Check, changes: StateChanges | None = None):
     dispatcher._target_tasks = {}
     dispatcher._dispatch_tasks = set()
     dispatcher._dispatch_records = {}
+    dispatcher._undispatched_turns = set()
     dispatcher.side_pumps = None
     dispatcher.claim_owner = "test-dispatcher"
     dispatcher._dispatcher_lock = object()

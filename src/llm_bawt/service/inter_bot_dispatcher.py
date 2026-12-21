@@ -162,6 +162,8 @@ class InterBotDeliveryDispatcher:
         # TASK-3736: the claim each dispatch task runs, so stop() can release one
         # cancelled before its turn had a worker, even before its first step.
         self._dispatch_records: dict[asyncio.Task, DeliveryRecord] = {}
+        # Turns claimed by a drain that was cancelled before their task existed.
+        self._undispatched_turns: set[str] = set()
         # Turns whose acceptance write could not be undone; they keep their lease.
         self._unsettled_accepts: set[str] = set()
         self._announce_tasks: set[asyncio.Task] = set()
@@ -308,7 +310,7 @@ class InterBotDeliveryDispatcher:
             if task.cancelled() and record.turn_id
             and turn_executions.get(record.turn_id) is None
             and record.turn_id not in self._unsettled_accepts
-        }
+        } | self._undispatched_turns
         if side_pumps is not None:
             await side_pumps.stop()
         if self._task:
@@ -601,14 +603,25 @@ class InterBotDeliveryDispatcher:
         from .maintenance_queue import MaintenanceQueue
         await MaintenanceQueue(self.service, dispatcher=self).publish_ready(target_bot_id)
         # Admission and rollout settings read the DB; keep them off the API loop.
-        record = await asyncio.to_thread(
+        claiming = asyncio.create_task(asyncio.to_thread(
             self.store.claim_next, target_bot_id,
             claim_owner=self.claim_owner,
             steer_capable=caps,
-        )
-        if record is None:
-            return False
-        await self._emit(record)
+        ))
+        try:
+            record = await asyncio.shield(claiming)
+            if record is None:
+                return False
+            await self._emit(record)
+        except asyncio.CancelledError:
+            # TASK-3736: the claim's thread commits even when we are cancelled.
+            # Note its turn so stop() releases it; steer rows never qualify there.
+            await asyncio.wait({claiming}, timeout=self.RELEASE_TIMEOUT_SECONDS)
+            claimed = (claiming.result() if claiming.done() and not claiming.cancelled()
+                       and claiming.exception() is None else None)
+            if claimed is not None and claimed.turn_id:
+                self._undispatched_turns.add(claimed.turn_id)
+            raise
         if record.status in SETTLED_DELIVERY_STATUSES:
             # Control refusals and already-consumed protocol identities may
             # settle at claim time. Never dispatch a terminal receipt again.
