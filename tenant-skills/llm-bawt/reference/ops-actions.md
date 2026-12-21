@@ -2,9 +2,9 @@
 
 The [operations skill](../../bawthub-ops/SKILL.md) owns authorization, dispatch, receipts and the one-time maintenance path. Discover live slugs and schemas instead of relying on examples.
 
-Typical operations: `llm-bawt.restart-app`, `llm-bawt.restart-bridge`, `llm-bawt.restart-aux`, `container.restart`, and the service-specific config-reconcile actions. A restart reloads source; it does not apply image, mount or environment changes. Reconcile actions keep the current image; do not substitute them for an upgrade.
+Typical operations: `llm-bawt.restart-app`, `llm-bawt.restart-bridge`, `llm-bawt.restart-aux`, `container.restart`, and the service-specific `recreate-<service>` actions. A restart reloads source; it does not apply image, mount or environment changes. A recreate stops and replaces the container from its current Compose config with the same image (brief outage); do not substitute it for an upgrade.
 
-Seed defaults are not live enablement: check `ops_list_operations(slug=..., include_disabled=true)` for a reconcile or `llm-bawt.recreate-app-crawl4ai-bridge` row rather than assuming it is disabled.
+Seed defaults are not live enablement: check `ops_list_operations(slug=..., include_disabled=true)` for a `recreate-*` or `llm-bawt.recreate-app-crawl4ai-bridge` row rather than assuming it is disabled.
 
 To move the GPU local-model bridge to another local image, use `llm-bawt.deploy-local-model-bridge-image` (full `sha256:` image ID; it probes `/embed` and restores the old container on failure) and `llm-bawt.rollback-local-model-bridge-image` (the deploy job ID). Seeding adds them without the install's `compose_config.interpolation_env` (e.g. `HOME`), so their first run refuses with `unset_compose_variable`. When enabling them, copy that object from the same service's live `reconcile-*-config` row with `PATCH /v1/ops/operations/{slug}`.
 
