@@ -190,3 +190,25 @@ def test_native_generation_keeps_early_stop_and_original_event_identity():
     assert not done.is_set()
     service._end_generation(cancel, done, "scope-test")
     assert done.is_set() and not service._gen_cancels
+
+
+@pytest.mark.parametrize("detached", [True, False])
+def test_only_a_detached_worker_hands_its_lease_back_after_it_returns(scope, detached):
+    admit(scope)
+    loop = DeferredLoop()
+    follower = scope.follower
+    scope.launch_worker(loop, lambda: None)
+    if detached:
+        follower.execution.detach()
+    follower.protocol.release.assert_not_called()
+    loop.worker()
+    assert follower.protocol.release.call_count == int(detached)
+
+
+def test_failed_lease_release_does_not_block_worker_cleanup(scope):
+    _, closed = admit(scope)
+    scope.follower.protocol.release.side_effect = ConnectionError("database unavailable")
+    scope.follower.execution.detach()
+    scope.close_if_unlaunched()
+    assert turn_executions.get("scope-test") is None
+    closed.assert_called_once()

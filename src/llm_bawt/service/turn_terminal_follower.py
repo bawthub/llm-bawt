@@ -125,6 +125,16 @@ class TerminalFollower:
             thread.join(timeout=timeout)
         return not thread.is_alive()
 
+    def release(self) -> None:
+        """Hand the lease back once nothing here observes or writes any more."""
+        try:
+            self.protocol.release(self.lease)
+        except FollowerFenceLost:
+            pass  # expired, committed or already another owner's
+        except Exception:
+            # Lease expiry still lets recovery take the turn, just later.
+            log.warning("Could not release follower lease for turn %s", self.lease.turn_id, exc_info=True)
+
 
 class TerminalFollowerScope:
     """Transfer lease cleanup from request setup to the actual worker.
@@ -221,6 +231,9 @@ class TerminalFollowerScope:
         self._closed = True
         follower.close()
         execution = follower.execution
+        if execution.detach_requested():
+            # Shutdown left the turn open for the next process (TASK-3736).
+            follower.release()
         # Never remove a different execution that owns the same key.
         if turn_executions.get(execution.turn_id) is execution:
             turn_executions.remove(execution.turn_id)

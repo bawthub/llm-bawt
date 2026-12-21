@@ -27,9 +27,13 @@ class RunObservation:
 
 async def observe_bound_run(
     follower, redis, *, request_id: str, session_key: str, backend: str,
-    boot_id: str | None = None,
+    boot_id: str | None = None, confirmed_live=None,
 ) -> RunObservation:
     """Retry a pending/unreachable stream for at most one 60 s observation.
+
+    ``confirmed_live`` is asked once, on the first pending read. A positive
+    answer ends the observation as ``recovery_run_live``, so a healthy long run
+    does not hold up finished turns waiting behind it (TASK-3736).
 
     No inactivity-deadline resets: a perpetually streaming or unreachable run
     must not wedge admission forever. Missing/trimmed/invalid/over-limit streams
@@ -61,6 +65,10 @@ async def observe_bound_run(
                     if replay.disposition is not ReplayDisposition.PENDING:
                         return RunObservation(replay, replay.reason)
                     reason = "recovery_run_not_terminal"
+                    if confirmed_live is not None:
+                        ask, confirmed_live = confirmed_live, None
+                        if await ask():
+                            return RunObservation(replay, "recovery_run_live")
                 follower.check()
                 await asyncio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
     except TimeoutError:

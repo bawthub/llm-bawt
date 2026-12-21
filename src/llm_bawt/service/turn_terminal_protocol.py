@@ -259,6 +259,20 @@ class TurnTerminalProtocol:
             session.commit()
             return FollowerLease(lease.turn_id, lease.token, until, lease.assistant_message_id)
 
+    def release(self, lease: FollowerLease) -> None:
+        """Expire this owner's own lease now, so recovery need not wait it out.
+
+        The timestamp stays set: discovery orders by it, and a NULL would put a
+        released row ahead of older work on every pass.
+        """
+        with Session(self.engine) as session:
+            row = self._row(session, lease.turn_id)
+            now = _db_now(session)
+            self._fence(row, lease, now)
+            row.follower_lease_until = now
+            session.add(row)
+            session.commit()
+
     def write_partial(self, lease: FollowerLease, *, text_value: str, reasoning: str | None = None) -> None:
         with Session(self.engine) as session:
             row = self._row(session, lease.turn_id)

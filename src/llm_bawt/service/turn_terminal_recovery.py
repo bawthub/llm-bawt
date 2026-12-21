@@ -62,6 +62,7 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         )
     execution = TurnExecution(turn_id, Event(), is_agent=True, store=protocol.turn_store)
     follower = TerminalFollower(protocol, lease, execution)
+    still_running = False
     try:
         await asyncio.to_thread(follower.start)
         old = turn_executions.get(turn_id)
@@ -75,11 +76,25 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         terminal = None
         incomplete = "recovery_no_resumable_run"
         bound = bool(row.agent_request_id and row.agent_session_key and row.agent_backend)
+
+        async def confirmed_live():
+            # Only a current backend/request/boot-matched positive liveness
+            # answer defers; missing/trimmed/transport failures still fall back.
+            probe = BridgeRunProbe(lambda: subscriber, timeout_seconds=5.0)
+            reply, _ = await probe.status(backend=row.agent_backend, session_key=row.agent_session_key,
+                                          request_id=row.agent_request_id, label=turn_id)
+            follower.check()
+            return (reply is not None and reply.request_id == row.agent_request_id
+                    and reply.backend == row.agent_backend
+                    and (evidence.boot_id is None or reply.boot_id == evidence.boot_id)
+                    and reply.state.value in {"running", "queued", "preflight"})
+
+        may_defer = row.status != "cancelling"
         if bound and row.terminal_protocol_state == "open":
             observation = await observe_bound_run(
                 follower, subscriber._redis, request_id=row.agent_request_id,
                 session_key=row.agent_session_key, backend=row.agent_backend,
-                boot_id=evidence.boot_id,
+                boot_id=evidence.boot_id, confirmed_live=confirmed_live if may_defer else None,
             )
             incomplete = observation.incomplete_reason
             if observation.replay is not None:
@@ -90,22 +105,14 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
                     except IncompleteReplay:
                         incomplete = "recovery_aggregate_unavailable"
         follower.check()
-        if bound and incomplete == "recovery_run_not_terminal" and row.status != "cancelling":
-            # The 60 s budget bounds one pass, not a healthy run's lifetime.
-            # Only a current backend/request/boot-matched positive liveness
-            # answer defers; missing/trimmed/transport failures still fall back.
-            probe = BridgeRunProbe(lambda: subscriber, timeout_seconds=5.0)
-            reply, _ = await probe.status(backend=row.agent_backend, session_key=row.agent_session_key,
-                                          request_id=row.agent_request_id, label=turn_id)
-            follower.check()
-            if (reply is not None and reply.request_id == row.agent_request_id
-                    and reply.backend == row.agent_backend
-                    and (evidence.boot_id is None or reply.boot_id == evidence.boot_id)
-                    and reply.state.value in {"running", "queued", "preflight"}):
-                await asyncio.to_thread(protocol.renew, follower.lease)
-                # Leave its observation row intact. The recurring recovery pump
-                # revisits after this lease expires; no inference is restarted.
-                return None
+        # The 60 s budget bounds one pass, not a healthy run's lifetime.
+        still_running = incomplete == "recovery_run_live" or (
+            bound and may_defer and incomplete == "recovery_run_not_terminal" and await confirmed_live()
+        )
+        if still_running:
+            # Leave its observation row intact. The recurring recovery pump
+            # revisits on its next pass; no inference is restarted.
+            return None
         # A missing stream may be a silent live tool whose 900 s TTL elapsed.
         # Use retained exit evidence, otherwise bounded exact-request abort.
         if terminal is None or not terminal.proves_exit:
@@ -147,6 +154,8 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         await asyncio.to_thread(reconcile_finished_tool_safely, protocol.engine, turn_id=turn_id)
     finally:
         await asyncio.to_thread(follower.close)
+        if still_running:
+            await asyncio.to_thread(follower.release)
     # A committed winner is replayed from its own bytes, including when Stop
     # won the final race. History and publication are separately idempotent.
     await project_committed_terminal(protocol, turn_id, subscriber._pub_redis, rows_for_bot=rows_for_bot)

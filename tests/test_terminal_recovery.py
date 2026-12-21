@@ -234,3 +234,19 @@ def test_candidate_without_replay_never_discards_persisted_partial(harness):
     candidate = recovery_candidate(evidence, None, incomplete_reason="transport_unavailable")
     assert candidate["response_text"] == "durable partial"
     assert candidate["status"] == "error" and candidate["end_reason"] == "error"
+
+
+def test_live_run_is_released_for_the_very_next_pass(harness):
+    h = harness
+
+    async def observe(*args, confirmed_live, **kwargs):
+        assert await confirmed_live()
+        return RunObservation(RetainedRun(ReplayDisposition.PENDING, "pending"), "recovery_run_live")
+
+    h.observer.side_effect = observe
+    h.status.return_value = (SimpleNamespace(request_id="request", backend="claude-code",
+        boot_id="boot", state=SimpleNamespace(value="running")), None)
+    assert run(h) is None
+    h.status.assert_awaited_once()
+    h.abort.assert_not_awaited()
+    assert h.turn in h.protocol.recoverable_ids()

@@ -124,3 +124,18 @@ def test_budget_timeout_without_any_read_is_observation_timeout(harness):
     # A TimeoutError from the read is transport-unavailable, not pending.
     assert harness.run().incomplete_reason in ("recovery_transport_unavailable",
                                                "recovery_observation_timeout")
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_confirmed_live_run_yields_at_once_and_is_asked_only_once(harness, live):
+    pending = RetainedRun(ReplayDisposition.PENDING, "still_running")
+    harness.reader.return_value = pending
+    ask = AsyncMock(return_value=live)
+    result = asyncio.run(mod.observe_bound_run(
+        harness.follower, harness.redis, request_id="request", session_key="session",
+        backend="bridge", boot_id="boot", confirmed_live=ask,
+    ))
+    ask.assert_awaited_once()
+    assert result.replay is pending
+    assert result.incomplete_reason == ("recovery_run_live" if live else "recovery_run_not_terminal")
+    assert harness.clock == [0.0 if live else 60.0]

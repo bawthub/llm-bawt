@@ -560,3 +560,17 @@ class TestPostgresProtocol:
         assert json.loads(row.terminal_snapshot_json) == first.snapshot
         assert row.status in {"ok", "aborted"} and row.ended_at is not None
         assert len(first.snapshot["tools_message_id"]) == 36
+
+
+def test_released_lease_is_recoverable_now_and_only_by_its_owner(protocol):
+    turn = insert_turn(protocol.engine)
+    first = protocol.claim(turn)
+    assert turn not in protocol.recoverable_ids()
+    protocol.release(first)
+    assert turn in protocol.recoverable_ids()
+    assert read(protocol.engine, turn).follower_lease_until is not None
+    second = protocol.claim(turn)
+    for stale in (protocol.release, protocol.renew):
+        with pytest.raises(FollowerFenceLost):
+            stale(first)
+    assert protocol.renew(second).token == second.token
