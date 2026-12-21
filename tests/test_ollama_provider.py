@@ -313,8 +313,8 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
     assert seen == ["http://box:11434/api/tags", "http://box:11434/api/ps"]
     assert rows == [
-        {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536},
-        {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True},
+        {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144},
+        {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True, "context_max": 8192},
     ]
 
 
@@ -340,8 +340,8 @@ def test_discovery_never_offers_the_models_maximum(monkeypatch, path_url):
                         lambda *_a, **_k: _Response(payload={"model_info": {"q.context_length": 1048576}}))
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
     assert rows == [
-        {"id": "ns/Big:IQ3", "description": "", "context_length": 65536},
-        {"id": "idle", "description": "", "context_length": 32768, "context_estimated": True},
+        {"id": "ns/Big:IQ3", "description": "", "context_length": 65536, "context_max": 1048576},
+        {"id": "idle", "description": "", "context_length": 32768, "context_estimated": True, "context_max": 1048576},
     ]
 
 

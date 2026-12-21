@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ...bots import BotManager, bot_registry_error
 from ...steer_capabilities import bot_steer_caps
@@ -222,6 +222,41 @@ async def start_ollama_pull(request: OllamaPullRequest):
 async def remove_ollama_pull(pull_id: str):
     """Cancel a running download, or clear an ended one from the list."""
     return await get_service()._ollama_pulls.remove(pull_id)
+
+
+class OllamaContextRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=300)
+    context_length: int = Field(ge=1024, le=16 * 1024 * 1024)
+    access: str | None = None
+
+
+def _ollama_context(request: OllamaContextRequest, action):
+    from ..ollama_context import OllamaContextError
+    from ..providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
+
+    try:
+        root, headers = access_server(get_service().config, (request.access or "").strip() or ACCESS_PATH_KEY)
+        return action(root, headers, request.model.strip(), request.context_length)
+    except OllamaAccessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OllamaContextError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/v1/models/ollama/context/try", tags=["Models"], dependencies=[Depends(require_service_token)])
+def try_ollama_context(request: OllamaContextRequest):
+    """Load a model at one context size and report its memory and speed (TASK-3744)."""
+    from ..ollama_context import try_size
+
+    return _ollama_context(request, try_size)
+
+
+@router.post("/v1/models/ollama/context", tags=["Models"], dependencies=[Depends(require_service_token)])
+def set_ollama_context(request: OllamaContextRequest):
+    """The name that serves the model at this context size, made on the server when needed."""
+    from ..ollama_context import set_size
+
+    return {"model": _ollama_context(request, set_size)}
 
 
 @router.get("/v1/models/current", tags=["Models"])

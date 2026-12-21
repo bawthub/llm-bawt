@@ -82,6 +82,8 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
             row["context_length"] = context_length
         if item.get("context_estimated") is True:
             row["context_estimated"] = True
+        if item.get("context_max"):
+            row["context_max"] = item["context_max"]
         # The curated marker survives normalization only when true
         # (TASK-1296 D1): it tells the wizard the row is a maintained
         # fallback, not a live catalog answer.
@@ -733,13 +735,15 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
             if shows < self._show_limit and time.monotonic() < deadline:
                 shows += 1
                 served = served_window(root, headers, str(item["name"]), loaded, maximum)
-            context, estimated, _ = served or (min(maximum or ESTIMATED_CONTEXT, ESTIMATED_CONTEXT), True, None)
+            context, estimated, limit = served or (min(maximum or ESTIMATED_CONTEXT, ESTIMATED_CONTEXT), True, None)
             facts = [str(v) for v in (details.get("parameter_size"), details.get("quantization_level")) if v]
             rows.append({
                 "id": item["name"],
                 "description": " · ".join(facts),
                 "context_length": context,
                 "context_estimated": estimated,
+                # The most this model can be set to (TASK-3744). A cloud model runs elsewhere.
+                "context_max": None if item.get("remote_host") else limit,
             })
         return _normalize(rows)
 
