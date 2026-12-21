@@ -168,6 +168,32 @@ def _app_service_call(name: str, arguments: dict) -> bool:
 SERVICE_ONLY_TOOLS = frozenset({"messages_add"})
 SERVICE_ONLY_ERROR = "Unknown tool"
 
+
+def _image_generation_ready() -> bool:
+    from llm_bawt.media.availability import configured_providers  # noqa: PLC0415 — keep catalog imports light
+
+    return bool(configured_providers("image"))
+
+
+# TASK-3682: tools that need the operator's own setup (an API key) aren't
+# listed until it exists, so a bot never offers one that can only fail.
+# Checked per listing: connecting the key turns the tool on without a restart.
+SETUP_GATED_TOOLS = {"generate_image": _image_generation_ready}
+SETUP_CHECK_TIMEOUT = 2.0  # seconds; a slow or failed check keeps the tool listed
+
+
+async def unavailable_setup_tools() -> frozenset[str]:
+    """Setup-gated tools whose setup is missing right now. Never raises."""
+    async def missing(name, ready) -> str | None:
+        try:
+            ok = await asyncio.wait_for(asyncio.to_thread(ready), SETUP_CHECK_TIMEOUT)
+        except Exception as exc:
+            logger.warning("Setup check for %s failed (%s); keeping it listed", name, type(exc).__name__)
+            return None
+        return None if ok else name
+    results = await asyncio.gather(*(missing(n, r) for n, r in SETUP_GATED_TOOLS.items()))
+    return frozenset(name for name in results if name)
+
 # JSON Schema locations that hold schemas (not arbitrary user data/defaults).
 _SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas")
 _SCHEMA_LISTS = ("allOf", "anyOf", "oneOf", "prefixItems")
@@ -312,6 +338,9 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
                  if tool.name not in APP_INTERNAL_TOOLS]
         if not service_request():
             tools = [tool for tool in tools if tool.name not in SERVICE_ONLY_TOOLS]
+        unset = await unavailable_setup_tools()
+        if unset:
+            tools = [tool for tool in tools if tool.name not in unset]
         preload = await resolve_always_loaded()
         return [
             tool.model_copy(update={

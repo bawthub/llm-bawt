@@ -271,6 +271,17 @@ def force_fs_media_backend(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def setup_gated_tools_listed(monkeypatch):
+    """Tool listings never read stored API keys (TASK-3682).
+
+    Setup gating has its own tests in test_media_provider_keys.py, which put
+    the real checks back.
+    """
+    from llm_bawt.mcp_server import catalog
+    monkeypatch.setattr(catalog, "SETUP_GATED_TOOLS", {})
+
+
+@pytest.fixture(autouse=True)
 def sessions_not_private(monkeypatch):
     """Session privacy lookups never open the configured database (TASK-3002).
 

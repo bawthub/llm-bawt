@@ -33,6 +33,7 @@ from mcp.server.mcpserver import Image
 
 from llm_bawt.media import get_media_store
 from llm_bawt.default_user import resolve_user_id
+from llm_bawt.media import availability
 from llm_bawt.media.generation_service import MediaGenerationService
 
 from .server import mcp
@@ -66,7 +67,7 @@ def _sniff_image_format(raw: bytes) -> str:
 @mcp.tool(name="generate_image", structured_output=False)
 async def generate_image(
     prompt: str,
-    provider: str = "grok",
+    provider: str | None = None,
     model: str | None = None,
     reference_asset_id: str | None = None,
     aspect_ratio: str | None = None,
@@ -80,12 +81,12 @@ async def generate_image(
     chat automatically.
 
     To refine a previous image, pass its ``reference_asset_id`` and a prompt
-    describing the change. Omit ``provider`` to preserve the historical Grok
-    default, or set it explicitly to compare providers.
+    describing the change. Omit ``provider`` to use Grok when its xAI key is
+    connected, else OpenAI; set it explicitly to compare providers.
 
     Args:
         prompt: What to draw, or how to change the referenced image.
-        provider: Stable provider ID: ``grok`` (default) or ``openai``.
+        provider: Stable provider ID: ``grok`` or ``openai``; the first with a key when omitted.
         model: Optional provider model; provider default is used when omitted.
         reference_asset_id: Optional prior generated asset used as image input.
         aspect_ratio: Provider-supported aspect ratio; provider default if omitted.
@@ -109,6 +110,16 @@ async def generate_image(
     except ValueError as e:
         return [{"error": str(e)}]
     store = get_media_store()
+
+    # A provider without its API key can only fail; say why instead (TASK-3682).
+    ready = availability.configured_providers("image")
+    if provider is None:
+        if not ready:
+            return [{"error": availability.no_image_provider_reason()}]
+        provider = "grok" if "grok" in ready else ready[0]
+    reason = availability.unavailable_reason(provider) if provider not in ready else None
+    if reason:
+        return [{"error": f"{reason} Image providers with a key: {', '.join(ready) or 'none'}."}]
 
     # 1) Resolve the reference image (iteration) into a data URL, if asked.
     source_image: str | None = None

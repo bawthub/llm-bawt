@@ -144,6 +144,8 @@ class MediaProviderCapabilitiesResponse(BaseModel):
     negative_prompt: bool = False
     # False until the provider's API key is connected in Settings → Models.
     configured: bool = True
+    # Why the provider is off, in plain words; None when it can run.
+    unavailable_reason: str | None = None
 
 
 class MediaProviderListResponse(BaseModel):

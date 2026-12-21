@@ -36,7 +36,7 @@ class OpenAIImageClient(MediaClient):
         self.api_key = resolve_media_api_key(config, "openai-api", ("OPENAI_API_KEY",), explicit=api_key)
         self.base_url = base_url.rstrip("/")
         if not self.api_key:
-            logger.warning(f"OpenAIImageClient: no OpenAI API key; connect OpenAI in {MODELS_SETTINGS}.")
+            logger.warning(f"OpenAIImageClient: no OpenAI API key; connect OpenAI API in {MODELS_SETTINGS}.")
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             headers={"Authorization": f"Bearer {self.api_key}"},
@@ -61,7 +61,7 @@ class OpenAIImageClient(MediaClient):
         if media_type != "image":
             raise ValueError("OpenAIImageClient supports image generation only")
         if not self.api_key:
-            raise RuntimeError(f"An OpenAI API key is required for the openai image provider (connect OpenAI in {MODELS_SETTINGS})")
+            raise RuntimeError(f"An OpenAI API key is required for the openai image provider (connect OpenAI API in {MODELS_SETTINGS})")
 
         size = self._image_size(aspect_ratio, resolution)
         common = {

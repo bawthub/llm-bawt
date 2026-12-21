@@ -147,7 +147,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "companion_memory_search": "Search your companion memory of this user: significant moments and weekly/monthly digests. Empty query lists top moments. Read-only.",
     "companion_remember": "Keep something the user told you in companion memory now (asked to remember, or worth keeping). One sentence about them; shows in their Memories panel.",
     "pdf_convert": "PDF in media (ma_ id or upload URL) to Markdown + figure images, stored in media; returns URLs. Cached per PDF.",
-    "generate_image":"Generate or edit an image; provider: grok (default)|openai. reference_asset_id reuses an image. Returns inline image and asset_id/URLs for iteration.",
+    "generate_image":"Generate or edit an image; provider: grok|openai, or omit for the first with a key. reference_asset_id reuses an image. Returns inline image and asset_id/URLs for iteration.",
     "web_search": "Search current web sources; provider: brave|reddit|tavily|duckduckgo, or omit for configured fan-out. max_results is per provider. Use crawl4ai for page content.",
     "x_search": "Paid X search, last 7 days, 10–100 posts/page. sort_order=relevancy for summaries; min_likes:/min_reposts: (not min_faves). include_authors adds handles at extra cost.",
     "x_counts": "Paid X post counts per minute|hour|day, last 7 days. Find peaks, then x_search them.",
