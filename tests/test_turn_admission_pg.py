@@ -549,7 +549,7 @@ def test_startup_queues_stop_swept_steers_a_restart_lost_once(rig, monkeypatch):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("case", ["other_session", "media", "new", "send_anyway"])
+@pytest.mark.parametrize("case", ["other_session", "new", "send_anyway"])
 def test_typed_sends_that_must_not_steer_wait_for_the_turn(rig, case):
     _, deliveries, queue = _voice_queue(rig)
     fields = {"tts_mode": False}
@@ -560,19 +560,27 @@ def test_typed_sends_that_must_not_steer_wait_for_the_turn(rig, case):
         message = "/new"
     elif case == "send_anyway":
         fields["send_past_freeze"] = True
-    if case == "media":
-        request = ChatCompletionRequest(
-            bot_id=rig.bot, user=rig.user, stream=True, tts_mode=False,
-            messages=[ChatMessage(role="user", content=message, attachment_ids=["ma_test"])],
-            user_message_id=str(uuid.uuid4()),
-        )
-        decision = queue.decide(request=request, bot_id=rig.bot, user_id=rig.user, user_prompt=message)
-    else:
-        _, decision = _voice_send(rig, queue, message=message, **fields)
+    _, decision = _voice_send(rig, queue, message=message, **fields)
     if case != "other_session":
         assert deliveries.payload(decision.delivery_id)["prefer_steer"] is False
     claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=True)
     assert claimed is None or claimed.status != "STEERING"
+
+
+@pytest.mark.integration
+def test_stored_images_queue_as_a_steer_the_claim_gates_on_image_caps(rig):
+    """TASK-3718: a queued send with stored images may join a run that takes images."""
+    _, deliveries, queue = _voice_queue(rig)
+    request = ChatCompletionRequest(
+        bot_id=rig.bot, user=rig.user, stream=True, tts_mode=False,
+        messages=[ChatMessage(role="user", content="look", attachment_ids=["ma_test"])],
+        user_message_id=str(uuid.uuid4()),
+    )
+    decision = queue.decide(request=request, bot_id=rig.bot, user_id=rig.user, user_prompt="look")
+    payload = deliveries.payload(decision.delivery_id)
+    assert payload["prefer_steer"] is True and payload["user_text_steer"] is True
+    claimed = deliveries.claim_next(rig.bot, claim_owner="w", steer_capable=frozenset({"next"}))
+    assert claimed is None or claimed.status != "STEERING"  # this run can't take images
 
 
 @pytest.mark.integration
