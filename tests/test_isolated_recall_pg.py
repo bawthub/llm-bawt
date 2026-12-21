@@ -442,6 +442,45 @@ def test_naming_a_bot_does_not_admit_its_one_word_replies(rig):
     assert not noise & set(hits)
 
 
+def literal_peer(rig):
+    # Letters only: a digit-bearing name would be searched as an exact literal.
+    peer = "maple" + "".join(chr(97 + int(c, 16) % 26) for c in uuid.uuid4().hex[:8])
+    return peer, rig.add_session(str(uuid.uuid4()), bot=peer)
+
+
+@pytest.mark.parametrize("copies", [1, 8, 110])
+def test_messages_repeating_the_question_do_not_hide_the_answer(rig, copies):
+    """TASK-3741 live miss: only the operator's own question held every literal;
+    the named bot's answer lacked "64k" and was never read."""
+    peer, session = literal_peer(rig)
+    question = (f"What did {peer} say about increasing context for acme-27b (num_ctx, acme-coder-256k), "
+                "and what error happened around 64k tokens?")
+    answer = rig.add("Set num_ctx on acme-27b, or pull acme-coder-256k, which has it built in.",
+                     at=rig.now - 3600, partition=peer, session=session, author=peer, author_type="bot")
+    asked = {rig.add(question, at=rig.now - 60 - i, role="user") for i in range(copies)}
+    hits = [row.id for row in rig.recall(question, allowed=frozenset({peer})) if row.follows is None]
+    assert hits[0] in asked and answer in hits
+
+
+def test_named_bot_leads_equal_partial_literal_matches(rig):
+    peer, session = literal_peer(rig)
+    body = "The num_ctx change for acme-27b is ready."
+    answer = rig.add(body, at=rig.now - 5 * DAY, partition=peer, session=session,
+                     author=peer, author_type="bot")
+    for i in range(110):
+        rig.add(body, at=rig.now - i)
+    rows = rig.recall(f"What did {peer} say about num_ctx for acme-27b at 64k?", allowed=frozenset({peer}))
+    assert rows[0].id == answer
+
+
+def test_word_matches_fill_slots_the_literals_leave(rig):
+    literal = rig.add("num_ctx was mentioned once.", at=rig.now - 60)
+    words = rig.add("Raise the context window for the local model to stop the token error.",
+                    at=rig.now - 2 * DAY)
+    rows = rig.recall("Which num_ctx context window stops the local model token error?")
+    assert [row.id for row in rows if row.follows is None] == [literal, words]
+
+
 def test_private_caller_reads_its_own_history_and_no_other_partition(rig):
     """TASK-2654: the private self-scope from owner_scope, end to end in SQL."""
     peer = f"peer{uuid.uuid4().hex[:8]}"

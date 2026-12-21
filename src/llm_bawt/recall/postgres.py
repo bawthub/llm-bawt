@@ -83,6 +83,12 @@ _WINDOW_LEXICAL_ORDER = """cardinality(ARRAY(
                        array_to_string(CAST(:terms AS text[]), ' '))))
                 INTERSECT SELECT unnest(tsvector_to_array(m.content_tsv)))) DESC,"""
 
+# Direct-hit slots a full match and a partial literal match are each sure of.
+TIER_HITS = MAX_SOURCE_RECORDS // 2
+# Word matches run only when the literal tiers cannot fill the hits themselves.
+_POOL_SHORT = """GREATEST((SELECT count(*) FROM focused),
+                           (SELECT count(*) FROM exact_rows)) < :limit"""
+
 
 def delivery_authors(scope: RecallScope) -> list[str]:
     return sorted(scope.allowed_bot_ids - scope.excluded_bot_ids - {scope.bot_id})
@@ -276,10 +282,17 @@ class MessageSource(PostgresSource):
     # newest-first: a recent recap that repeats every question word must not
     # hide the older original that uses different words (TASK-2654). No
     # excluded partition participates even in candidate limiting.
+    #
+    # Better tiers rank first but never empty the pool (TASK-3741): a message
+    # repeating the whole question holds every literal, while the answer often
+    # lacks one. Tier 2 is a full match (a numbered review, or every literal
+    # plus the topic), tier 1 some of the literals, tier 0 words only. Tiers 2
+    # and 1 each keep TIER_HITS slots before either takes the rest; words
+    # fill only what the literals leave.
     statement = f"""
         WITH focused AS MATERIALIZED (
             SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   TRUE AS exact_match
+                   2 AS tier, 0 AS literals
             FROM messages m
             JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
                  AS p(source_bot, partition) ON m.bot_id = p.partition
@@ -293,35 +306,32 @@ class MessageSource(PostgresSource):
                      ts_rank(m.content_tsv, to_tsquery('english', :query)) DESC,
                      m.timestamp DESC, m.id LIMIT :candidate_limit
         ), exact_rows AS MATERIALIZED (
-            -- One substring pass serves all three exact tiers (TASK-2738): a
-            -- topic or all-literals match is also an any-literal match, and
-            -- rescanning each bot's history per tier ran past the timeout.
+            -- One substring pass serves both exact tiers (TASK-2738): a full
+            -- match is also an any-literal match, and rescanning each bot's
+            -- history per tier ran past the timeout.
             SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   __EXACT_ALL__ AS all_match,
-                   (:topic_enabled AND m.content_tsv @@ plainto_tsquery('english', :topic)) AS topic_match,
+                   __EXACT_COUNT__ AS literals,
+                   (NOT :topic_enabled OR m.content_tsv @@ plainto_tsquery('english', :topic)) AS topic_match,
+                   (m.author_entity_type = 'bot'
+                    AND m.author_entity_id = ANY(CAST(:named_bots AS text[]))) AS named_author,
                    ts_rank(m.content_tsv, to_tsquery('english', :query)) AS rank
             FROM messages m
             JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
                  AS p(source_bot, partition) ON m.bot_id = p.partition
             JOIN sessions s ON s.id = m.session_id
             WHERE {PUBLIC_HISTORY_AUTHORITY} {_IN_WINDOW} AND __EXACT_ANY__
-              AND NOT EXISTS (SELECT 1 FROM focused)
-        ), exact_topic AS MATERIALIZED (
-            SELECT id, partition, source_bot, session_id, timestamp, TRUE AS exact_match
-            FROM exact_rows WHERE all_match AND topic_match
+        ), exact_full AS MATERIALIZED (
+            SELECT id, partition, source_bot, session_id, timestamp, 2 AS tier, literals
+            FROM exact_rows WHERE literals = :exact_count AND topic_match
             ORDER BY rank DESC, timestamp DESC, id LIMIT :candidate_limit
-        ), exact_all AS MATERIALIZED (
-            SELECT id, partition, source_bot, session_id, timestamp, TRUE AS exact_match
-            FROM exact_rows WHERE all_match AND NOT EXISTS (SELECT 1 FROM exact_topic)
-            ORDER BY rank DESC, timestamp DESC, id LIMIT :candidate_limit
-        ), exact_any AS MATERIALIZED (
-            SELECT id, partition, source_bot, session_id, timestamp, TRUE AS exact_match
-            FROM exact_rows
-            WHERE NOT EXISTS (SELECT 1 FROM exact_topic) AND NOT EXISTS (SELECT 1 FROM exact_all)
-            ORDER BY rank DESC, timestamp DESC, id LIMIT :candidate_limit
+        ), exact_part AS MATERIALIZED (
+            -- Its own pool: full matches cannot spend these slots.
+            SELECT id, partition, source_bot, session_id, timestamp, 1 AS tier, literals
+            FROM exact_rows WHERE NOT (literals = :exact_count AND topic_match)
+            ORDER BY literals DESC, named_author DESC, rank DESC, timestamp DESC, id LIMIT :candidate_limit
         ), strong AS MATERIALIZED (
             SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   FALSE AS exact_match
+                   0 AS tier, 0 AS literals
             FROM messages m
             JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
                  AS p(source_bot, partition) ON m.bot_id = p.partition
@@ -329,14 +339,11 @@ class MessageSource(PostgresSource):
             WHERE {PUBLIC_HISTORY_AUTHORITY} {_IN_WINDOW}
               AND :allow_lexical
               AND m.content_tsv @@ plainto_tsquery('english', :strong)
-              AND NOT EXISTS (SELECT 1 FROM focused)
-              AND NOT EXISTS (SELECT 1 FROM exact_topic)
-              AND NOT EXISTS (SELECT 1 FROM exact_all)
-              AND NOT EXISTS (SELECT 1 FROM exact_any)
+              AND {_POOL_SHORT}
             ORDER BY __LEXICAL_ORDER__ m.timestamp DESC, m.id LIMIT :candidate_limit
         ), loose AS MATERIALIZED (
             SELECT m.id, m.bot_id AS partition, p.source_bot, m.session_id, m.timestamp,
-                   FALSE AS exact_match
+                   0 AS tier, 0 AS literals
             FROM messages m
             JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
                  AS p(source_bot, partition) ON m.bot_id = p.partition
@@ -346,24 +353,20 @@ class MessageSource(PostgresSource):
               AND m.content_tsv @@ to_tsquery('english', :query)
               -- Its own pool: strong matches cannot spend the broad slots.
               AND NOT (m.content_tsv @@ plainto_tsquery('english', :strong))
-              AND NOT EXISTS (SELECT 1 FROM focused)
-              AND NOT EXISTS (SELECT 1 FROM exact_topic)
-              AND NOT EXISTS (SELECT 1 FROM exact_all)
-              AND NOT EXISTS (SELECT 1 FROM exact_any)
+              AND {_POOL_SHORT}
             ORDER BY __LEXICAL_ORDER__ ts_rank(m.content_tsv, to_tsquery('english', :query)) DESC,
                      m.timestamp DESC, m.id LIMIT :candidate_limit
         ), candidates AS MATERIALIZED (
             SELECT DISTINCT ON (partition, id) * FROM (
-                SELECT * FROM focused UNION ALL SELECT * FROM exact_topic
-                UNION ALL SELECT * FROM exact_all UNION ALL SELECT * FROM exact_any
-                UNION ALL SELECT * FROM strong
+                SELECT * FROM focused UNION ALL SELECT * FROM exact_full
+                UNION ALL SELECT * FROM exact_part UNION ALL SELECT * FROM strong
                 UNION ALL SELECT * FROM loose) tiers
-            ORDER BY partition, id
+            ORDER BY partition, id, tier DESC
         ), query_lexemes AS (
             SELECT ARRAY(SELECT DISTINCT unnest(tsvector_to_array(
                        to_tsvector('english', array_to_string(CAST(:terms AS text[]), ' '))))) AS lexemes
         ), scored AS MATERIALIZED (
-            SELECT c.id, c.partition, c.source_bot, c.session_id, c.timestamp, c.exact_match,
+            SELECT c.id, c.partition, c.source_bot, c.session_id, c.timestamp, c.tier, c.literals,
                    (m.author_entity_type = 'bot'
                     AND m.author_entity_id = ANY(CAST(:named_bots AS text[]))) AS named_author,
                    cardinality(ARRAY(SELECT unnest(q.lexemes)
@@ -374,19 +377,23 @@ class MessageSource(PostgresSource):
                           / 86400.0 / {RECENCY_HALF_WEIGHT_DAYS}) AS score
             FROM candidates c JOIN messages m ON m.id = c.id AND m.bot_id = c.partition
             CROSS JOIN query_lexemes q
-        ), hits AS MATERIALIZED (
-            SELECT id, partition, source_bot, session_id, timestamp,
-                   CEIL(matched * {COVERAGE_BUCKETS}::numeric / GREATEST(possible, 1)) AS coverage,
-                   score
+        ), ranked AS (
+            SELECT id, partition, source_bot, session_id, timestamp, tier,
+                   row_number() OVER (PARTITION BY tier ORDER BY literals DESC,
+                       CEIL(matched * {COVERAGE_BUCKETS}::numeric / GREATEST(possible, 1)) DESC,
+                       named_author DESC, score DESC, timestamp DESC, id) AS tier_pos
             FROM scored
             -- Broad fallback may return one generic word from a long question;
             -- only an actual exact-tier match establishes identity without a
             -- second lexical token. Having an exact token in the query does not.
-            WHERE exact_match OR matched >= LEAST(2, possible)
-            ORDER BY coverage DESC, named_author DESC, score DESC, timestamp DESC, id
-            LIMIT :limit
+            WHERE tier > 0 OR matched >= LEAST(2, possible)
+        ), hits AS MATERIALIZED (
+            SELECT id, partition, source_bot, session_id, timestamp,
+                   row_number() OVER (ORDER BY tier = 0, tier_pos > {TIER_HITS} AND tier > 0,
+                                               tier DESC, tier_pos) AS pos
+            FROM ranked ORDER BY pos LIMIT :limit
         ), follow_ons AS (
-            SELECT f.id, h.partition, h.source_bot, h.coverage, h.score, h.id AS hit_id, f.ord
+            SELECT f.id, h.partition, h.source_bot, h.pos, h.id AS hit_id, f.ord
             FROM hits h CROSS JOIN LATERAL (
                 SELECT m.id, row_number() OVER (ORDER BY m.timestamp, m.id) AS ord
                 FROM messages m
@@ -400,10 +407,10 @@ class MessageSource(PostgresSource):
                 ORDER BY m.timestamp, m.id LIMIT {MAX_FOLLOW_ONS_PER_HIT}
             ) f
         ), picked AS (
-            SELECT DISTINCT ON (partition, id) id, partition, source_bot, coverage, score, hit_id, ord
-            FROM (SELECT id, partition, source_bot, coverage, score, id AS hit_id, 0 AS ord FROM hits
-                  UNION ALL SELECT id, partition, source_bot, coverage, score, hit_id, ord FROM follow_ons) choices
-            ORDER BY partition, id, ord = 0 DESC, coverage DESC, score DESC, hit_id
+            SELECT DISTINCT ON (partition, id) id, partition, source_bot, pos, hit_id, ord
+            FROM (SELECT id, partition, source_bot, pos, id AS hit_id, 0 AS ord FROM hits
+                  UNION ALL SELECT id, partition, source_bot, pos, hit_id, ord FROM follow_ons) choices
+            ORDER BY partition, id, ord = 0 DESC, pos
         )
         SELECT m.id, p.source_bot, m.session_id, {_MESSAGE_WINDOW[0]}, m.timestamp AS at,
                CASE WHEN p.ord > 0 THEN p.hit_id END AS follows,
@@ -411,7 +418,7 @@ class MessageSource(PostgresSource):
                     THEN 'bot:' || m.author_entity_id ELSE m.role END AS speaker
         FROM picked p JOIN messages m ON m.id = p.id AND m.bot_id = p.partition
         {_MESSAGE_WINDOW[1]}
-        ORDER BY p.coverage DESC, p.score DESC, p.hit_id, p.ord
+        ORDER BY p.pos, p.ord
         LIMIT {MAX_SOURCE_RECORDS * (1 + MAX_FOLLOW_ONS_PER_HIT)}
     """
 
@@ -455,7 +462,8 @@ class MessageSource(PostgresSource):
         # A focused review cannot suppress exact search for a different task.
         # Require every explicit identity in the query before its candidate cap.
         return (self.statement.replace("__FOCUS_EXACT__", "(" + " AND ".join(clauses) + ")" if clauses else "TRUE")
-                .replace("__EXACT_ALL__", "(" + " AND ".join(clauses) + ")" if clauses else "FALSE")
+                .replace("__EXACT_COUNT__", "(" + " + ".join(f"({c})::int" for c in clauses) + ")"
+                         if clauses else "0")
                 # One regex alternation reads each message once; one ILIKE per
                 # literal re-read every long message per literal (TASK-2738).
                 .replace("__EXACT_ANY__", "m.content ~* :exact_any" if clauses else "FALSE")
@@ -487,7 +495,7 @@ class MessageSource(PostgresSource):
                 "topic_enabled": bool(topic), "topic": " ".join(topic),
                 "strong": " ".join(strong), "query": search, "terms": terms,
                 "allow_lexical": not exact or bool(parsed.parts),
-                "candidate_limit": 96, **UNBOUNDED_WINDOW,
+                "exact_count": len(exact), "candidate_limit": 96, **UNBOUNDED_WINDOW,
                 "exact_any": "|".join(regex_literal(token) for token in exact),
                 **{f"exact_{i}": like_pattern(token) for i, token in enumerate(exact)}}
 

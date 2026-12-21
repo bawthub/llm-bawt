@@ -96,7 +96,7 @@ async def test_undated_question_searches_unbounded_with_no_window_note():
     assert len(db.reads) == 1
     statement, params = db.reads[0]
     assert {key: params[key] for key in UNBOUNDED_WINDOW} == UNBOUNDED_WINDOW
-    # Every direct-hit scan is windowed (the three exact tiers share one);
+    # Every direct-hit scan is windowed (the exact tiers share one);
     # recency is measured from rank_at.
     assert statement.count("m.timestamp >= :since AND m.timestamp < :until") == 4
     assert "LEAST(extract(epoch FROM now()), :rank_at)" in statement
