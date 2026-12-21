@@ -1576,8 +1576,11 @@ def test_orphan_recovery_waits_for_the_turn_to_end_and_for_a_user_stop(delivery_
             UPDATE turn_logs SET status='aborted', end_reason='aborted', ended_at=now(),
                 request_json='{"abort_cause": "host_shutdown"}' WHERE id=:id
         """), {"id": stopping.turn_id})
-    assert not [row for row in store.recover_expired(live_owner="dispatcher-new") if row.id == stopping.id]
-    assert store.get(stopping.id).status == "DISPATCHING"  # the lease path (and TASK-1258) owns it
+    # TASK-3707: an ended turn under a dead owner settles now, the same
+    # FAILED + restart-retry result the lease path gave 5 minutes later.
+    recovered = [row for row in store.recover_expired(live_owner="dispatcher-new") if row.id == stopping.id]
+    assert recovered and recovered[0].status == "FAILED"
+    assert recovered[0].metadata.get("restart_retry_pending") is True
 
 
 def test_orphan_recovery_leaves_an_accepted_reset_to_lease_recovery(delivery_store):
