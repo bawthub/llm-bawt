@@ -146,6 +146,9 @@ class UiStreamReader:
         self._catchup_until: dict[str, tuple[int, int]] = {}
         self.superseded = False
         self.since_applied = False
+        # TASK-3691: set by ``claim``; a ``_since_replay`` verdict follows on
+        # every connection, not only a first connect with ``since``.
+        self.replay_verdict = False
         # TASK-3181: streams still replaying the window after ``since``, the
         # floor itself, and whether every read so far was gapless.
         self._since_open: set[str] = set()
@@ -156,7 +159,10 @@ class UiStreamReader:
         """The effective read position per stream (after ``claim`` applied any client resume)."""
         return dict(self._cursors)
 
-    async def claim(self, resume: dict[str, str] | None = None, *, since_ms: int | None = None) -> None:
+    async def claim(
+        self, resume: dict[str, str] | None = None, *, since_ms: int | None = None,
+        replay_verdict: bool = False,
+    ) -> None:
         """Take the cursor from any older connection and load the resume point.
 
         A stream with no stored cursor resumes from the window's retired
@@ -170,6 +176,10 @@ class UiStreamReader:
         frozen mobile page whose old connection stayed open loses everything the
         server wrote into buffers it never read. A client resume id earlier than
         the stored cursor rewinds this connection to it; it never moves forward.
+
+        ``replay_verdict`` (TASK-3691) asks for the same gapless verdict on a
+        reconnect without ``since``: ``events()`` then yields one
+        ``_since_replay`` item once every stream has replayed from its cursor.
 
         ``since_ms`` (TASK-3181) is a page's load time on its first connect. Every
         stream is also read from just before it, so events published between
@@ -218,6 +228,18 @@ class UiStreamReader:
             # ``_since_replay`` item): MAXLEN can trim at any moment until then.
             self._since_floor = floor
             self.since_applied = True
+        elif replay_verdict:
+            # TASK-3691: a reconnect gets the same gapless proof. Each stream
+            # replays from its cursor; the verdict says whether MAXLEN trimmed
+            # anything after it. A stream with no stored cursor (expired, or
+            # new to this window) started at its tail, so what it missed before
+            # this connect is unknown: not covered.
+            for sk, cursor in self._cursors.items():
+                if sk in seeds:
+                    self._since_covered = False
+                elif stream_id_key(cursor) < self._catchup_until[sk]:
+                    self._since_open.add(sk)
+        self.replay_verdict = replay_verdict
         for sk in migrated:
             try:
                 await self._redis.xgroup_destroy(sk, self._legacy_group)
@@ -266,10 +288,10 @@ class UiStreamReader:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_s
         next_owner_check = loop.time() + self._owner_check_s
-        since_pending = self.since_applied
+        since_pending = self.since_applied or self.replay_verdict
         if since_pending and not self._since_open:
             since_pending = False
-            yield {"_type": SINCE_REPLAY_TYPE, "covered": True}
+            yield {"_type": SINCE_REPLAY_TYPE, "covered": self._since_covered}
         while not self.superseded:
             remaining = deadline - loop.time()
             if remaining <= 0:

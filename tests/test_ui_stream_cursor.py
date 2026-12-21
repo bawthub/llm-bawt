@@ -374,6 +374,79 @@ def test_since_replays_events_published_after_page_load_on_first_connect():
     assert _seqs(live) == [6]
 
 
+def test_reconnect_verdict_is_covered_after_a_gapless_replay():
+    """TASK-3691: a reconnect proves its replay gapless, so the client skips its resync."""
+
+    async def scenario():
+        redis = FakeRedis()
+        first = UiStreamReader(redis, "window-1", [STREAM])
+        await first.claim()
+        await redis.publish(3)
+        gen = first.events(timeout_s=60)
+        await _take(gen, 3)
+        assert await gen.__anext__() is None
+        await gen.aclose()
+        await redis.publish(4)  # while away
+        second = UiStreamReader(redis, "window-1", [STREAM])
+        await second.claim(replay_verdict=True)
+        return await _take_since(second.events(timeout_s=60), 4)
+
+    got, verdicts = virtual_clock.run(scenario())
+    assert _seqs(got) == [4, 5, 6, 7]
+    assert verdicts == [True]
+
+
+def test_reconnect_verdict_with_nothing_missed_is_covered_at_once():
+    async def scenario():
+        redis = FakeRedis()
+        first = UiStreamReader(redis, "window-1", [STREAM])
+        await first.claim()
+        await redis.publish(2)
+        gen = first.events(timeout_s=60)
+        await _take(gen, 2)
+        assert await gen.__anext__() is None
+        await gen.aclose()
+        second = UiStreamReader(redis, "window-1", [STREAM])
+        await second.claim(replay_verdict=True)
+        return await second.events(timeout_s=60).__anext__()
+
+    assert virtual_clock.run(scenario()) == {"_type": ui_stream.SINCE_REPLAY_TYPE, "covered": True}
+
+
+def test_reconnect_verdict_after_a_trim_past_the_cursor_is_not_covered():
+    async def scenario():
+        redis = FakeRedis()
+        first = UiStreamReader(redis, "window-1", [STREAM])
+        await first.claim()
+        await redis.publish(1)
+        gen = first.events(timeout_s=60)
+        await _take(gen, 1)
+        assert await gen.__anext__() is None
+        await gen.aclose()
+        await redis.publish(5)
+        del redis.streams[STREAM][:3]  # MAXLEN dropped #1 and two the window never saw
+        second = UiStreamReader(redis, "window-1", [STREAM])
+        await second.claim(replay_verdict=True)
+        return await _take_since(second.events(timeout_s=60), 3)
+
+    got, verdicts = virtual_clock.run(scenario())
+    assert _seqs(got) == [4, 5, 6]
+    assert verdicts == [False]
+
+
+def test_reconnect_verdict_without_a_stored_cursor_is_not_covered():
+    """An expired cursor restarts at the tail: what the window missed is unknown."""
+
+    async def scenario():
+        redis = FakeRedis()
+        await redis.publish(3)
+        reader = UiStreamReader(redis, "window-1", [STREAM])
+        await reader.claim(replay_verdict=True)
+        return await reader.events(timeout_s=60).__anext__()
+
+    assert virtual_clock.run(scenario()) == {"_type": ui_stream.SINCE_REPLAY_TYPE, "covered": False}
+
+
 def test_since_trimmed_before_claim_reports_not_covered():
     """Codex review round 1: a trimmed window keeps the client's first-connect resync."""
 
@@ -608,13 +681,20 @@ def test_route_claims_before_hello_and_streams_from_the_cursor_reader(monkeypatc
         # Claimed before hello: an event published now must be delivered.
         assert redis.hashes["ui:cursor:window-1"]["owner"]
         await redis.publish(1)
+        verdict = await gen.__anext__()
         frame = await gen.__anext__()
         await gen.aclose()
-        return hello, frame
+        return hello, verdict, frame
 
-    hello, frame = virtual_clock.run(scenario())
+    hello, verdict, frame = virtual_clock.run(scenario())
     assert hello.startswith("event: hello")
-    assert json.loads(hello.split("data: ", 1)[1])["since_applied"] is False
+    hello_data = json.loads(hello.split("data: ", 1)[1])
+    assert hello_data["since_applied"] is False
+    # TASK-3691: every user connection gets a verdict; a brand-new window
+    # started at the tail, so what it missed before connecting is unproven.
+    assert hello_data["replay_verdict"] is True
+    assert verdict.startswith("event: since_replay")
+    assert json.loads(verdict.split("data: ", 1)[1]) == {"covered": False}
     assert frame.startswith("event: event")
     data = json.loads(frame.split("data: ", 1)[1])
     assert data["seq"] == 1 and data["replayed"] is False

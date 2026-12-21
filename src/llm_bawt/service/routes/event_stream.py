@@ -229,7 +229,9 @@ async def _unified_event_stream(
         # Hello's ``since_applied`` only says the replay was set up; a later
         # ``since_replay`` frame says whether it was gapless, and only then may
         # the client skip its first-connect resync.
-        await reader.claim(resume, since_ms=since_ms)
+        # TASK-3691: every connection gets the verdict, so a covered reconnect
+        # needs no client resync either.
+        await reader.claim(resume, since_ms=since_ms, replay_verdict=bool(user_id))
         lite = LiteFilter(lite_focus)
         lite_hello = {}
         if lite.enabled:
@@ -246,6 +248,8 @@ async def _unified_event_stream(
                 "mode": "unified" if user_id else "config-only",
                 "connected": True,
                 "since_applied": bool(getattr(reader, "since_applied", False)),
+                # TASK-3691: a ``since_replay`` verdict follows on this connection.
+                "replay_verdict": bool(getattr(reader, "replay_verdict", False)),
                 "ts": datetime.now(timezone.utc).isoformat(),
             },
         )
