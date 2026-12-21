@@ -23,6 +23,11 @@ RUN set -eu; apt-get update; \
     (cd /tmp && grep " node-v${NODE_VERSION}-linux-${n}.tar.xz\$" SHASUMS256.txt | sed 's/node-v.*/node.txz/' | sha256sum -c -); \
     tar -xJf /tmp/node.txz -C /usr/local --strip-components=1 --no-same-owner; rm /tmp/node.txz /tmp/SHASUMS256.txt; \
     npm install -g "corepack@${COREPACK_VERSION}"; corepack enable pnpm; npm cache clean --force
+# Browser checks measure real layout. Only a repo with a frontend/ gets a browser.
+ARG BROWSER=
+RUN set -eu; [ -n "$BROWSER" ] || exit 0; apt-get update; \
+    apt-get install -y --no-install-recommends "$BROWSER" fonts-liberation; rm -rf /var/lib/apt/lists/*; \
+    ln -sf "$(command -v "$BROWSER")" /usr/bin/google-chrome; google-chrome --version
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
 # Fail the build, not a later test run, when a tool is missing.
 RUN python3 --version && uv --version && node --version && corepack --version && make --version >/dev/null && git --version && redis-server --version && rsync --version >/dev/null && /usr/bin/python3 --version && docker --version && docker compose version

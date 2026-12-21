@@ -15,7 +15,9 @@ if [ -f "$checkout/.node-version" ]; then
   [[ "$node_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unreadable .node-version: $node_version" >&2; exit 1; }
   args+=(--build-arg "NODE_VERSION=$node_version")
 fi
+if [ -d "$checkout/frontend" ]; then args+=(--build-arg BROWSER=chromium); fi
 docker build "${args[@]}" -f "$here/docker/Dockerfile.test-toolchain" -t "$tag" "$here/docker"
 docker run --rm --network none --entrypoint /bin/sh "$tag" -c \
   'python3 --version && uv --version && node --version && corepack --version && make --version | head -1 && git --version && redis-server --version'
+if [ -d "$checkout/frontend" ]; then docker run --rm --network none --entrypoint google-chrome "$tag" --version; fi
 echo "toolchain image ready: $tag"
