@@ -21,7 +21,7 @@ KINDS = ("personal", "initiative_link")
 
 MAX_OPEN_ITEMS = 20
 MAX_OBJECTIVE = 160
-MAX_NEXT_ACTION = 400
+MAX_NEXT_ACTION = 600
 MAX_BLOCKERS = 5
 MAX_BLOCKER = 200
 MAX_CHECKPOINT = 600
@@ -39,7 +39,6 @@ _CANONICAL_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 # are fixed at create.
 UPDATABLE_FIELDS = ("objective", "status", "next_action", "blockers", "checkpoint", "priority", "refs")
 NULLABLE_FIELDS = ("next_action", "checkpoint", "priority")
-LINK_FORBIDDEN_FIELDS = ("next_action", "blockers")
 
 
 class WorkingMemoryError(Exception):
@@ -73,7 +72,10 @@ def _text(value: Any, field: str, limit: int, *, required: bool = False) -> str 
             raise _invalid(f"{field} is required")
         return None
     if len(normalized) > limit:
-        raise WorkingMemoryError("cap_exceeded", f"{field} exceeds {limit} characters", cap=field, limit=limit)
+        raise WorkingMemoryError(
+            "cap_exceeded", f"{field} is {len(normalized)} characters; the limit is {limit}",
+            cap=field, limit=limit, length=len(normalized),
+        )
     return normalized
 
 
@@ -142,7 +144,10 @@ def normalize_blockers(value: Any) -> list[str]:
         raise _invalid("blockers must be a list of strings")
     blockers = [b for b in (_text(b, "blocker", MAX_BLOCKER) for b in value) if b]
     if len(blockers) > MAX_BLOCKERS:
-        raise WorkingMemoryError("cap_exceeded", f"at most {MAX_BLOCKERS} blockers", cap="blockers", limit=MAX_BLOCKERS)
+        raise WorkingMemoryError(
+            "cap_exceeded", f"{len(blockers)} blockers sent; the limit is {MAX_BLOCKERS}",
+            cap="blockers", limit=MAX_BLOCKERS, length=len(blockers),
+        )
     return blockers
 
 
@@ -202,8 +207,6 @@ def normalize_create(fields: Mapping[str, Any]) -> dict[str, Any]:
     if kind == "initiative_link":
         if fields.get("initiative_task_id") is None:
             raise _invalid("initiative_link items require initiative_task_id")
-        if payload["next_action"] is not None:
-            raise _invalid("initiative_link items cannot set next_action; use initiative_state")
         payload["initiative_task_id"] = normalize_task_ref(fields["initiative_task_id"])
     elif fields.get("initiative_task_id") is not None:
         raise _invalid("initiative_task_id is only for kind=initiative_link")
@@ -215,15 +218,11 @@ def create_fingerprint(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical_json(dict(payload)).encode("utf-8")).hexdigest()
 
 
-def normalize_changes(kind: str, changes: Mapping[str, Any]) -> dict[str, Any]:
+def normalize_changes(changes: Mapping[str, Any]) -> dict[str, Any]:
     """Validate an update. A present key with None clears a nullable field."""
     unknown = set(changes) - set(UPDATABLE_FIELDS)
     if unknown:
         raise _invalid(f"cannot update {', '.join(sorted(unknown))}")
-    if kind == "initiative_link":
-        forbidden = [f for f in LINK_FORBIDDEN_FIELDS if f in changes]
-        if forbidden:
-            raise _invalid(f"initiative_link items cannot set {', '.join(forbidden)}; use initiative_state")
     out: dict[str, Any] = {}
     for field, value in changes.items():
         if field == "objective":

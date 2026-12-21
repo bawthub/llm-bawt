@@ -53,7 +53,7 @@ def test_fingerprint_covers_normalized_create_with_defaults():
 
 @pytest.mark.parametrize("fields, code", [
     ({"objective": "x" * 161}, "cap_exceeded"),
-    ({"objective": "ok", "next_action": "x" * 401}, "cap_exceeded"),
+    ({"objective": "ok", "next_action": "x" * 601}, "cap_exceeded"),
     ({"objective": "ok", "refs": [{"kind": "k", "id": str(n)} for n in range(21)]}, "cap_exceeded"),
     ({"objective": "ok", "refs": [{"kind": "k", "id": "i", "excerpt": "x" * 201}]}, "cap_exceeded"),
     ({"objective": "ok", "refs": [{"kind": "k", "id": "i", "body": "nope"}]}, "invalid_request"),
@@ -61,7 +61,6 @@ def test_fingerprint_covers_normalized_create_with_defaults():
     ({"objective": "ok", "status": "done"}, "invalid_request"),
     ({"objective": "ok", "priority": True}, "invalid_request"),
     ({"objective": "ok", "kind": "initiative_link"}, "invalid_request"),
-    ({"objective": "ok", "kind": "initiative_link", "initiative_task_id": "TASK-1", "next_action": "n"}, "invalid_request"),
     ({"objective": "ok", "initiative_task_id": "TASK-1"}, "invalid_request"),
     ({"objective": "ok", "kind": "initiative_link", "initiative_task_id": "not a key!"}, "invalid_request"),
 ])
@@ -74,14 +73,13 @@ def test_initiative_link_normalizes_task_key():
     assert payload["initiative_task_id"] == "TASK-12"
 
 
-def test_changes_clear_and_link_restrictions():
-    assert normalize_changes("personal", {"next_action": None, "priority": None, "checkpoint": " "}) == {
+def test_changes_clear_and_caps():
+    assert normalize_changes({"next_action": None, "priority": None, "checkpoint": " "}) == {
         "next_action": None, "priority": None, "checkpoint": None,
     }
-    assert _code(lambda: normalize_changes("personal", {"objective": None})) == "invalid_request"
-    assert _code(lambda: normalize_changes("personal", {"kind": "initiative_link"})) == "invalid_request"
-    assert _code(lambda: normalize_changes("initiative_link", {"blockers": ["b"]})) == "invalid_request"
-    assert _code(lambda: normalize_changes("personal", {"blockers": ["b"] * 6})) == "cap_exceeded"
+    assert _code(lambda: normalize_changes({"objective": None})) == "invalid_request"
+    assert _code(lambda: normalize_changes({"kind": "initiative_link"})) == "invalid_request"
+    assert _code(lambda: normalize_changes({"blockers": ["b"] * 6})) == "cap_exceeded"
 
 
 def test_bad_item_id_is_not_found():
@@ -151,7 +149,30 @@ def test_storage_failure_is_unavailable_not_empty():
 
 
 def _tool(coro) -> dict:
-    return json.loads(asyncio.run(coro))
+    """A tool's JSON payload; a refusal must be a real tool error and nothing else may be."""
+    result = asyncio.run(coro)
+    if isinstance(result, str):
+        payload = json.loads(result)
+        assert "error" not in payload
+        return payload
+    assert result.is_error is True
+    return json.loads(result.content[0].text)
+
+
+class _UpdateSpy:
+    def __init__(self, error=None):
+        self.changes, self.error = None, error
+
+    def bot_update(self, context, item_id, expected_revision, changes):
+        if self.error:
+            raise self.error
+        self.changes = changes
+        return {"changed": True}
+
+
+def _trusted(monkeypatch, service):
+    monkeypatch.setattr(tools, "current_task_turn_context", lambda: object())
+    monkeypatch.setattr(tools, "_service", lambda: service)
 
 
 def test_tools_refuse_without_capability(monkeypatch):
@@ -161,11 +182,38 @@ def test_tools_refuse_without_capability(monkeypatch):
     assert _tool(tools.working_memory_update(item_id=str(uuid.uuid4()), expected_revision=1))["error"] == "unauthorized"
 
 
-def test_update_tool_rejects_set_and_clear_of_the_same_field():
-    result = _tool(tools.working_memory_update(
-        item_id=str(uuid.uuid4()), expected_revision=1, next_action="n", clear=["next_action"],
+def test_update_tool_set_value_wins_over_clear(monkeypatch):
+    spy = _UpdateSpy()
+    _trusted(monkeypatch, spy)
+    _tool(tools.working_memory_update(
+        item_id=str(uuid.uuid4()), expected_revision=1, next_action="n", clear=["next_action", "checkpoint"],
     ))
-    assert result["error"] == "invalid_request"
+    assert spy.changes == {"next_action": "n", "checkpoint": None}
+
+
+def test_conflict_is_a_tool_error_carrying_the_current_item(monkeypatch):
+    conflict = WorkingMemoryError("revision_conflict", "stale", item={"id": "i", "revision": 7})
+    _trusted(monkeypatch, _UpdateSpy(conflict))
+    refused = _tool(tools.working_memory_update(item_id="i", expected_revision=1, checkpoint="c"))
+    assert refused["error"] == "revision_conflict" and refused["item"]["revision"] == 7
+
+
+def test_refusal_reaches_the_wire_as_an_error_with_the_actual_length(monkeypatch):
+    """Through argument validation and result conversion, as a real call goes."""
+    from llm_bawt.mcp_server.registry import mcp
+
+    class _Validates:
+        def bot_update(self, context, item_id, expected_revision, changes):
+            return normalize_changes(changes)
+
+    _trusted(monkeypatch, _Validates())
+    metadata = mcp._tool_manager.get_tool("working_memory_update").fn_metadata
+    arguments = metadata.validate_arguments({"item_id": "i", "expected_revision": 1, "next_action": "x" * 734})
+    result = metadata.convert_result(asyncio.run(tools.working_memory_update(**arguments)))
+    assert result.is_error is True
+    refused = json.loads(result.content[0].text)
+    assert (refused["error"], refused["length"], refused["limit"]) == ("cap_exceeded", 734, 600)
+    assert "734" in refused["message"] and "600" in refused["message"]
 
 
 def test_tools_are_catalogued_under_memory_history():
@@ -274,4 +322,5 @@ def test_tool_schemas_declare_caps():
     assert "idempotency_key" not in create.get("required", [])
     assert "160" in str(create["properties"]["objective"])
     assert "600" in str(update["properties"]["checkpoint"])
-    assert "400" in str(update["properties"]["next_action"])
+    for properties in (create["properties"], update["properties"]):
+        assert "'maxLength': 600" in str(properties["next_action"])

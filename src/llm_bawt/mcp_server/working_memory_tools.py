@@ -2,7 +2,8 @@
 
 No tool takes a bot or user: identity comes only from the signed turn
 capability, and a missing, expired or malformed one is refused, reads included.
-Errors come back as ``{"error": code, ...}`` JSON, never as an empty result.
+Refusals come back as tool errors (``isError``) whose text is
+``{"error": code, ...}`` JSON, never as an empty result.
 """
 from __future__ import annotations
 
@@ -28,16 +29,18 @@ from llm_bawt.working_memory.service import WorkingMemoryService
 
 from .registry import mcp
 from .task_association import current_task_turn_context
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 OpenStatus = Literal["planned", "active", "blocked"]
 Status = Literal["planned", "active", "blocked", "done", "cancelled"]
 ClearableField = Literal["next_action", "checkpoint", "priority"]
-# Caps in the schema so callers see them before they fail (TASK-3353).
-Objective = Annotated[str, Field(max_length=MAX_OBJECTIVE)]
-NextAction = Annotated[str, Field(max_length=MAX_NEXT_ACTION)]
-Checkpoint = Annotated[str, Field(max_length=MAX_CHECKPOINT)]
-Blockers = Annotated[list[Annotated[str, Field(max_length=MAX_BLOCKER)]], Field(max_length=MAX_BLOCKERS)]
+# Caps in the schema so callers see them before they fail (TASK-3353). Published
+# only: contracts.py enforces them, so the refusal states the actual length (TASK-3719).
+Objective = Annotated[str, Field(json_schema_extra={"maxLength": MAX_OBJECTIVE})]
+NextAction = Annotated[str, Field(json_schema_extra={"maxLength": MAX_NEXT_ACTION})]
+Checkpoint = Annotated[str, Field(json_schema_extra={"maxLength": MAX_CHECKPOINT})]
+Blocker = Annotated[str, Field(json_schema_extra={"maxLength": MAX_BLOCKER})]
+Blockers = Annotated[list[Blocker], Field(json_schema_extra={"maxItems": MAX_BLOCKERS})]
 
 logger = logging.getLogger(__name__)
 
@@ -66,18 +69,23 @@ def _refs(refs: list[Ref] | None) -> list[dict[str, Any]] | None:
     return None if refs is None else [ref.model_dump(exclude_none=True) for ref in refs]
 
 
-async def _call(operation) -> str:
+def _refused(error: dict[str, Any]) -> CallToolResult:
+    """A refusal as a real tool error, so callers and call records see a failure (TASK-3719)."""
+    return CallToolResult(content=[TextContent(type="text", text=_dump(error))], is_error=True)
+
+
+async def _call(operation) -> str | CallToolResult:
     try:
         context = current_task_turn_context()
     except TaskTurnContextError:
-        return _dump({"error": "unauthorized", "message": "a trusted turn capability is required"})
+        return _refused({"error": "unauthorized", "message": "a trusted turn capability is required"})
     try:
         return _dump(await asyncio.to_thread(operation, _service(), context))
     except WorkingMemoryError as error:
-        return _dump(error.as_dict())
+        return _refused(error.as_dict())
     except Exception:
         logger.exception("working memory tool failed")
-        return _dump({"error": "unavailable", "message": "working memory unavailable"})
+        return _refused({"error": "unavailable", "message": "working memory unavailable"})
 
 
 def _without_empty(listing: Any) -> Any:
@@ -106,7 +114,7 @@ async def working_memory_list(include_archived: bool = False, bot_id: str | None
             return listing
         match = [item for item in listing.get("items", []) if str(item.get("id")) == item_id.strip()]
         if not match:
-            return {"error": "not_found", "message": f"no working-memory item {item_id}"}
+            raise WorkingMemoryError("not_found", f"no working-memory item {item_id}")
         return {"version": listing.get("version"), "item": match[0]}
     return await _call(lambda service, context: _without_empty(operation(service, context)))
 
@@ -122,7 +130,7 @@ async def working_memory_create(
     kind: Literal["personal", "initiative_link"] = "personal",
     initiative_task_id: str | None = None,
 ) -> str:
-    """Create one item. Max chars: objective 160, next_action 400. Same idempotency_key replays."""
+    """Create one item. Max chars: objective 160, next_action 600. Same idempotency_key replays."""
     fields = {
         "objective": objective, "next_action": next_action, "status": status, "priority": priority,
         "refs": _refs(refs), "kind": kind, "initiative_task_id": initiative_task_id,
@@ -144,18 +152,16 @@ async def working_memory_update(
     refs: list[Ref] | None = None,
     clear: list[ClearableField] | None = None,
 ) -> str:
-    """CAS-update one item; omitted fields stay, clear nulls them. Max chars: objective 160, next_action 400, checkpoint 600."""
+    """CAS-update one item: send the revision you read, not the next one. Omitted fields stay; clear nulls
+    fields you don't also set. Max chars: objective 160, next_action 600, checkpoint 600."""
     changes: dict[str, Any] = {
         name: value for name, value in (
             ("objective", objective), ("status", status), ("next_action", next_action),
             ("blockers", blockers), ("checkpoint", checkpoint), ("priority", priority), ("refs", _refs(refs)),
         ) if value is not None
     }
-    clear = clear or []
-    both = sorted(set(clear) & set(changes))
-    if both:
-        return _dump({"error": "invalid_request", "message": f"cannot both set and clear {', '.join(both)}"})
-    changes.update({name: None for name in clear})
+    for name in clear or []:
+        changes.setdefault(name, None)  # a field both set and cleared keeps the set value
     return await _call(
         lambda service, context: service.bot_update(context, item_id, expected_revision, changes)
     )

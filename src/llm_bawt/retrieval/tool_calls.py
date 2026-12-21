@@ -17,11 +17,26 @@ DETAIL_BYTES = 16000
 ARG_READ_CHARS = 65536
 _EMPTY = {"status": "no_match", "turns": [], "next": None,
           "scrubbing": "best_effort", "partial_turns": True}
-_FROM = _SCOPE_FROM + """
-    JOIN turn_logs turns ON turns.trigger_message_id = m.id
-      AND turns.bot_id = p.bot_id AND turns.user_id = :authority_user
-    JOIN tool_call_records t ON t.turn_id = turns.id
-      AND t.bot_id = turns.bot_id AND t.user_id = turns.user_id
+# Newest matching calls first, each then checked for a readable trigger, stopping
+# at LIMIT. OFFSET 0 keeps that order: joined flat, the planner underestimates the
+# scope join and walks every message and turn, past the statement budget (TASK-3719).
+_QUERY = """
+    SELECT {columns} FROM (
+        SELECT t.id, t.created_at, t.turn_id, t.bot_id, t.user_id, t.tool_name, t.is_error,
+               t.duration_ms, t.approval_status, t.result_total_chars, t.result_total_bytes,
+               t.result_sha256, t.result_content_type, t.result_complete
+        FROM tool_call_records t
+        WHERE t.bot_id = ANY(CAST(:f_bots AS text[])) AND t.user_id = :authority_user
+          {record_filters}
+        ORDER BY t.created_at DESC, t.id DESC OFFSET 0
+    ) t CROSS JOIN LATERAL (
+        SELECT 1 """ + _SCOPE_FROM + """
+        JOIN turn_logs turns ON turns.trigger_message_id = m.id
+          AND turns.bot_id = p.bot_id AND turns.user_id = :authority_user
+        WHERE turns.id = t.turn_id AND turns.bot_id = t.bot_id AND turns.user_id = t.user_id
+          AND c.speaker IS NOT NULL {trigger_filter} OFFSET 0
+    ) readable
+    ORDER BY t.created_at DESC, t.id DESC LIMIT :limit
 """
 _COLUMNS = """
     t.id, t.created_at, t.turn_id, t.bot_id, left(t.tool_name, 128) AS tool_name,
@@ -111,9 +126,10 @@ class ToolCallLookup:
             return serialize({"status": "not_found"} if request.id else
                              _EMPTY)
         params = scope.params()
-        where = ["c.speaker IS NOT NULL"]
+        where: list[str] = []
+        trigger_filter = ""
         if trigger_id:
-            where.append("m.id <> :trigger")
+            trigger_filter = "AND m.id <> :trigger"
             params["trigger"] = trigger_id
         if request.id is not None:
             where.append("t.id = :record")
@@ -148,8 +164,8 @@ class ToolCallLookup:
         with _ReadSnapshot(self.engine) as conn:
             # Authorization precedes reading args, previews, payloads or blobs.
             rows = conn.execute(text(
-                "SELECT " + _COLUMNS + _FROM + " WHERE " + " AND ".join(where)
-                + " ORDER BY t.created_at DESC, t.id DESC LIMIT :limit"
+                _QUERY.format(columns=_COLUMNS, trigger_filter=trigger_filter,
+                              record_filters="".join(f" AND {clause}" for clause in where))
             ), params).mappings().all()
             if request.id is not None:
                 if not rows:

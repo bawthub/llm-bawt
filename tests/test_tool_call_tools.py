@@ -129,3 +129,26 @@ async def test_guessed_or_filtered_id_gets_hint(monkeypatch):
     mixed = json.loads(await tools.tool_calls(id=1, tool_name="Bash"))
     assert mixed["reason"] == "invalid_request" and mixed["hint"] == tools.ID_HINT
     assert "hint" not in json.loads(await tools.tool_calls(since="bad"))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("pgcode,reason", [("57014", "timeout"), ("08006", "source_unavailable")])
+async def test_statement_timeout_is_reported_as_timeout(monkeypatch, pgcode, reason):
+    """TASK-3719: a query past its budget said source_unavailable."""
+    from sqlalchemy.exc import OperationalError
+
+    class _Pg(Exception):
+        pass
+
+    _Pg.pgcode = pgcode
+
+    async def resolve(value):
+        return "access"
+
+    def lookup(*args, **kwargs):
+        raise OperationalError("SELECT 1", {}, _Pg("canceled"))
+
+    monkeypatch.setattr(tools, "_caller", lambda *args: ("caller", None))
+    monkeypatch.setattr(tools, "_runtime", lambda: (
+        SimpleNamespace(resolve=resolve), SimpleNamespace(lookup=lookup)))
+    assert json.loads(await tools.tool_calls(since="4d"))["reason"] == reason

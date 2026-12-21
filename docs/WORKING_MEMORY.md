@@ -65,7 +65,7 @@ The owner, verbatim (task step 15): "Alternative hasn't been discussed since eve
 
 - Working memory is personal, cross-task direction for one (bot, user). An initiative is leased run state for one task [reviewer A r1 B2].
 - Field names reuse `AgentInitiativeState`'s vocabulary: `objective`, `next_action`, `blockers` (a JSON array of short strings) [r2 B2, C9].
-- An item has kind `personal` or `initiative_link` [R7]. A link item stores a validated `initiative_task_id` (section 5.1). It can't set `next_action` or `blockers` and doesn't copy initiative fields. The section renders a pointer only, e.g. `-> initiative TASK-123, see initiative_state` [L9 OI-2].
+- An item has kind `personal` or `initiative_link` [R7]. A link item stores a validated `initiative_task_id` (section 5.1). It holds the bot's own `next_action` and `blockers` like any item (TASK-3719; r9 refused them, which lost whole updates once most items became automatic task links) and doesn't copy initiative fields. Its line in the section adds the task pointer.
 - The harness's in-turn todo list is scratch space for one turn. The registry framing says so, so bots don't mirror one into the other [r2 §7].
 
 ## 5. Data model
@@ -82,8 +82,8 @@ Storage is the llm-bawt askllm database, in a new package `src/llm_bawt/working_
 | `initiative_task_id` | Required for `initiative_link`, NULL otherwise. TASK-1530 resolves new links against BawtHub to a canonical task cuid, stores that in `canonical_task_id` and `initiative_task_id`, and caches the short ID, title and status for rendering. Legacy `TASK-N` links are resolved and backfilled before new links can be created. No cross-DB FK. |
 | `objective` | ≤ 160 characters. |
 | `status` | `planned`, `active`, `blocked`, `done`, `cancelled`. `done` and `cancelled` set `archived_at` [L9 OI-9]. |
-| `next_action` | ≤ 400 characters. Not settable on a link item. |
-| `blockers` jsonb | ≤ 5 strings × 200 characters. Not settable on a link item. |
+| `next_action` | ≤ 600 characters. |
+| `blockers` jsonb | ≤ 5 strings × 200 characters. |
 | `checkpoint` | ≤ 600 characters. |
 | `priority` int NULL | Lower number first, NULL last, then `updated_at` desc, then `id` [L9 OI-7]. |
 | `refs` jsonb | Flat list of `{kind, id, label, excerpt}`. ≤ 20 entries, ≤ 4KB serialized; kind, id and label ≤ 160 characters each, excerpt ≤ 200 characters. Label and excerpt are stored at write time; rendering never calls BawtHub [L9 OI-6, K3']. |
@@ -131,7 +131,9 @@ An append-only, content-free event log: `seq` bigserial, `bot_id`, `user_id`, `n
 Rules:
 
 - No `bot_id` or `user_id` parameter. Identity comes only from `current_task_turn_context()`. A missing, expired or malformed capability is refused, for reads too [R6].
-- CAS: a stale `expected_revision` returns the current item (scoped by id, bot and user) and writes nothing.
+- CAS: a stale `expected_revision` is refused with the current item (scoped by id, bot and user) and writes nothing. Two cases are not stale (TASK-3719): `current + 1`, sent by callers that pass the revision their write would make, counts as current; and an update that leaves the item as it already is (e.g. `done` on an item the task sync archived) succeeds with `changed: false` whatever revision was sent.
+- A field both set and listed in `clear` keeps the set value (TASK-3719).
+- Refusals are tool errors (`isError`) whose text is the `{"error": code, ...}` JSON, so call records mark them as failed (TASK-3719). An over-length refusal states the actual length and the limit.
 - Every write records `session_id` and `turn_id` from the capability on its change row.
 - **Idempotent create** [L9 OI-8, r11 reviewer B r10 B2]. `idempotency_key` is required and must be a canonical UUID (5.2) [r12]. The payload fingerprint is the sha256 of canonical JSON over the validated, normalized create fields (`kind`, `objective`, `next_action`, `status`, `priority`, `refs`, `initiative_task_id`), with defaults filled, sorted keys and NFC strings. It is compared with the immutable `create_fingerprint` on the key's `create` row, never with the item's current fields. Under the namespace lock and before the cap check:
   - no `create` row for the key: a normal create, which writes the row with key and fingerprint;
@@ -328,7 +330,7 @@ The owner, verbatim: "I did answer actually. I called out that removing it durin
 |---|---|
 | Open items (planned, active, blocked) per (bot, user) | 20, under the namespace lock; a reopen counts |
 | `objective` | 160 characters |
-| `next_action` | 400 characters |
+| `next_action` | 600 characters |
 | `blockers` | 5 × 200 characters |
 | `checkpoint` | 600 characters |
 | `refs` | 20 entries, 4KB serialized; kind, id and label ≤ 160 each; excerpt ≤ 200 |

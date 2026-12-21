@@ -732,15 +732,19 @@ class WorkingMemoryStore:
                 raise WorkingMemoryError("not_found", "no such working-memory item")
             if row["removed_at"] is not None:
                 raise WorkingMemoryError("removed", "that item was deleted", item_id=item)
-            if row["revision"] != expected_revision:
-                raise WorkingMemoryError(
-                    "revision_conflict", "the item changed; re-read it and retry", item=item_dict(row),
-                )
-            normalized = normalize_changes(row["kind"], changes)
+            normalized = normalize_changes(changes)
             current = item_dict(row)
             delta = {field: value for field, value in normalized.items() if current[field] != value}
-            if not delta:
+            if not delta:  # already as asked, so the revision doesn't matter (TASK-3719)
                 return {"item": current, "version": None, "changed": False}
+            # current + 1 is a caller sending the revision its write would make:
+            # it has seen the current item. Anything else is stale (TASK-3719).
+            if expected_revision not in (row["revision"], row["revision"] + 1):
+                raise WorkingMemoryError(
+                    "revision_conflict",
+                    f"the item is at revision {row['revision']}, not {expected_revision}; nothing was written. "
+                    "Check the current item below, then retry with its revision", item=current,
+                )
             status = delta.get("status", row["status"])
             reopening = row["status"] in ARCHIVED_STATUSES and status in OPEN_STATUSES
             if reopening and row["kind"] == "initiative_link":

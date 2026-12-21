@@ -269,6 +269,29 @@ def test_cas_conflict_and_noop_write_nothing(wm):
     assert wm.version() == before and len(wm.changes(item["id"])) == 2
 
 
+def test_next_revision_counts_as_current_but_older_and_later_conflict(wm):
+    """TASK-3719: callers send the revision their write would make; that is not a stale read."""
+    ctx = wm.context()
+    item = wm.service.bot_create(ctx, {"objective": "cas"}, _key())["item"]
+    assert wm.service.bot_update(ctx, item["id"], 2, {"checkpoint": "a"})["item"]["revision"] == 2
+    for stale in (1, 4):
+        assert _code(lambda: wm.service.bot_update(ctx, item["id"], stale, {"checkpoint": "b"})) == "revision_conflict"
+    assert wm.service.bot_list(ctx)["items"][0]["checkpoint"] == "a"
+
+
+def test_update_already_in_place_succeeds_at_any_revision(wm):
+    ctx = wm.context()
+    item = wm.service.bot_create(ctx, {"objective": "finish"}, _key())["item"]
+    wm.service.bot_update(ctx, item["id"], 1, {"checkpoint": "c"})
+    wm.service.bot_update(ctx, item["id"], 2, {"status": "done"})
+    before = wm.version()
+    again = wm.service.bot_update(ctx, item["id"], 1, {"status": "done"})
+    assert (again["changed"], again["item"]["status"], again["item"]["revision"]) == (False, "done", 3)
+    assert _code(lambda: wm.service.bot_update(ctx, item["id"], 1, {"status": "done", "checkpoint": "new"})) == (
+        "revision_conflict")
+    assert wm.version() == before
+
+
 def test_namespace_isolation(wm):
     item = wm.service.bot_create(wm.context(), {"objective": "mine"}, _key())["item"]
     other_user = wm.context(user=f"other-{uuid.uuid4().hex[:6]}")
@@ -471,7 +494,8 @@ def _tool_as(token: str, call) -> dict:
     """Run one tool coroutine factory under ``token`` as the turn capability."""
     binding = task_association.set_current_task_turn_capability(token)
     try:
-        return json.loads(asyncio.run(call()))
+        result = asyncio.run(call())
+        return json.loads(result if isinstance(result, str) else result.content[0].text)
     finally:
         task_association.reset_current_task_turn_capability(binding)
 
@@ -896,6 +920,18 @@ def test_link_canonicalizes_both_manual_and_association_orderings(wm, monkeypatc
     rows = wm.service.bot_list(ctx)["items"]
     assert len(rows) == 1 and rows[0]["canonical_task_id"] == task.id
     assert rows[0]["task_short_id"] == task.short_id
+
+
+def test_task_links_hold_next_action_and_blockers(wm, monkeypatch):
+    task, _ = _task_links(wm, monkeypatch)
+    ctx = wm.context()
+    item = wm.service.bot_create(ctx, {"kind": "initiative_link", "objective": "pointer", "next_action": "start",
+                                       "initiative_task_id": task.short_id}, _key())["item"]
+    assert item["next_action"] == "start"
+    updated = wm.service.bot_update(ctx, item["id"], item["revision"], {
+        "next_action": "review", "blockers": ["waiting on review"], "checkpoint": "built"})["item"]
+    assert (updated["next_action"], updated["blockers"], updated["checkpoint"]) == (
+        "review", ["waiting on review"], "built")
 
 
 def test_private_and_off_bots_never_resolve_or_touch_task_links(wm, monkeypatch):

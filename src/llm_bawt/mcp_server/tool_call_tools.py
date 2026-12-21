@@ -3,16 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from functools import lru_cache
 from typing import Annotated
 
 from pydantic import Field
+from sqlalchemy.exc import OperationalError
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.retrieval.find import failure, serialize
 from llm_bawt.retrieval.tool_calls import CallRequest, ToolCallLookup
 from .find_tools import TOOL_SECONDS, InvalidTime, _caller, invalid_time, parse_find_time
 from .registry import mcp
+
+logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -73,5 +77,10 @@ async def tool_calls(
         return failure("invalid_request")
     except TimeoutError:
         return failure("timeout")
-    except Exception:
+    except OperationalError as error:
+        code = getattr(getattr(error, "orig", None), "pgcode", None)
+        logger.warning("tool_calls query failed: %s (%s)", type(error).__name__, code)
+        return failure("timeout" if code == "57014" else "source_unavailable")
+    except Exception as error:
+        logger.warning("tool_calls failed: %s", type(error).__name__)
         return failure("source_unavailable")

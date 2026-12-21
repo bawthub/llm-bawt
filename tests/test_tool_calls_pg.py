@@ -165,6 +165,15 @@ def test_filters_order_null_errors_and_keyset(calls):
     assert ids(get(calls, since=NOW - 15, until=NOW - 5)) == [second, first]
 
 
+def test_unreadable_calls_do_not_use_up_the_page(calls):
+    """TASK-3719: calls are read newest first, then checked; skipped ones must not count toward limit."""
+    readable = [add(calls, age=age) for age in (300, 200)]
+    for age in range(1, 6):
+        add(calls, trigger="absent", age=age, turn=f"unreadable_{age}")
+    assert ids(get(calls, limit=1)) == [readable[1]]
+    assert ids(get(calls, limit=2)) == readable[::-1]
+
+
 def test_budgets_and_complete_paging(calls):
     expected = [add(calls, args={"command": '\x01' * 5000 + "😀" * 5000},
                     result='\x02' * 20000 + "😀" * 20000, age=60) for _ in range(26)]
