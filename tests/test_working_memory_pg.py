@@ -681,7 +681,8 @@ def test_render_states_and_order(wm, ses):
     assert [line["id"] for line in lines] == [active["id"], blocked["id"], planned["id"]]
     assert lines[0]["next_action"] == "do it" and "other_session" not in lines[0]
     assert lines[1]["other_session"] is True  # last changed by the owner, outside this session
-    assert "revision" not in lines[2]  # planned renders as a title
+    assert lines[1]["more"] == {"blockers": 1} and "blockers" not in lines[1]  # TASK-3704: detail named, not inlined
+    assert lines[2]["revision"] == 1  # every status renders the same summary line
 
     # Same state, same bytes.
     again = render_section(wm.engine, bot_id=on, user_id=wm.user, session_id=sid)
