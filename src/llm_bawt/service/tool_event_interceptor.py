@@ -99,6 +99,10 @@ class ToolEventInterceptor:
         # TASK-3378: call ids already shown as pending rows, by tool_use_id,
         # so the real tool_start reuses the id and the UI fills that row in.
         self._pending_call_ids: dict[str, str] = {}
+        # TASK-3670: the pending row's first publish, re-sent with the args
+        # the model has written so far; ids whose real start already ran.
+        self._pending_rows: dict[str, dict] = {}
+        self._started_tool_use_ids: set[str] = set()
         # Per-turn identity, read once like the closure's captured locals.
         self.turn_id = ctx.turn_log_id
         self.trigger_message_id = ctx.trigger_message_id
@@ -304,9 +308,10 @@ class ToolEventInterceptor:
                 if evt == "tool_pending":
                     # Same text-block boundary as the real call, which follows
                     # once its args are written; display-only, not yielded.
-                    st.saw_tool = True
-                    self.flush_text()
-                    self._publish_tts("", end_block=True)
+                    if item.get("tool_use_id") not in self._pending_rows:
+                        st.saw_tool = True
+                        self.flush_text()
+                        self._publish_tts("", end_block=True)
                     self._on_tool_pending(item)
                     continue
                 if evt in ("tool_call", "tool_result"):
@@ -519,11 +524,20 @@ class ToolEventInterceptor:
 
     def _on_tool_pending(self, item: dict) -> None:
         tool_use_id = item.get("tool_use_id")
-        if not tool_use_id or tool_use_id in self._pending_call_ids:
+        if not tool_use_id or tool_use_id in self._started_tool_use_ids:
+            return
+        arguments = item.get("arguments")
+        row = self._pending_rows.get(tool_use_id)
+        if row is not None:
+            # TASK-3670: same row, the command as written so far.
+            if not isinstance(arguments, dict) or not arguments:
+                return
+            row["args_seq"] += 1
+            self.publish({**row, "arguments": arguments, "ts": time.time()})
             return
         cid = f"call_{uuid.uuid4().hex[:8]}"
         self._pending_call_ids[tool_use_id] = cid
-        self.publish({
+        row = {
             "_type": "tool_event",
             "event": "tool_start",
             # Not persisted or registered; the real tool_start (same call_id)
@@ -534,7 +548,7 @@ class ToolEventInterceptor:
             "bot_id": self.bot_id,
             "user_id": self.user_id,
             "tool_name": item.get("name", "unknown"),
-            "arguments": {},
+            "arguments": arguments if isinstance(arguments, dict) else {},
             "call_id": cid,
             "tool_use_id": tool_use_id,
             "parent_tool_use_id": None,
@@ -545,10 +559,17 @@ class ToolEventInterceptor:
             "ts": time.time(),
             "text_offset": self.state.text_chars,
             "reasoning_offset": self.state.reasoning_units,
-        })
+            # Orders the partial-args updates; the UI keeps the newest.
+            "args_seq": 0,
+        }
+        self._pending_rows[tool_use_id] = row
+        self.publish(dict(row))
 
     def _on_tool_call(self, item: dict) -> None:
         text_chars = self.state.text_chars
+        if item.get("tool_use_id"):
+            self._started_tool_use_ids.add(item["tool_use_id"])
+            self._pending_rows.pop(item["tool_use_id"], None)
         cid = (
             self._pending_call_ids.pop(item.get("tool_use_id") or "", None)
             or f"call_{uuid.uuid4().hex[:8]}"

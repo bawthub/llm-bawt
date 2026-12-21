@@ -55,6 +55,51 @@ def test_stream_blocks_preserve_order_boundaries_and_side_effects() -> None:
     assert [call.args[2] for call in bridge._publish_event.call_args_list] == [1, 2, 3, 4]
 
 
+def test_tool_args_stream_into_the_pending_row_throttled(monkeypatch) -> None:
+    # TASK-3670: the box shows the command while the model is writing it.
+    import claude_code_bridge.send_stream_events as sse
+
+    clock = [100.0]
+    monkeypatch.setattr(sse.time, "monotonic", lambda: clock[0])
+    bridge = SimpleNamespace(_publish_event=Mock())
+    blocks = StreamBlockState(bridge, "req", SESSION, [])
+    blocks.on_event({"type": "content_block_start",
+                     "content_block": {"type": "tool_use", "name": "Bash", "id": "tu1"}}, 0)
+
+    def delta(text: str, dt: float) -> None:
+        clock[0] += dt
+        blocks.on_event({"type": "content_block_delta",
+                         "delta": {"type": "input_json_delta", "partial_json": text}}, 0)
+
+    delta('{"comm', 0.01)          # nothing usable yet beyond {}
+    delta('and": "ech', 0.01)      # first usable args go out at once
+    delta('o hi', 0.02)            # inside the 100 ms window: held
+    delta(' there', 0.2)           # window passed: newest args
+    delta('"}', 0.01)
+    calls = bridge._publish_event.call_args_list
+    assert [c.kwargs["kind"] for c in calls] == [AgentEventKind.TOOL_PENDING] * 3
+    assert [c.kwargs.get("tool_arguments") for c in calls] == [
+        None, {"command": "ech"}, {"command": "echo hi there"},
+    ]
+    assert {c.kwargs["tool_use_id"] for c in calls} == {"tu1"}
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("", None),
+    ("[1", None),
+    ('{"command": "a\\', {"command": "a"}),
+    ('{"command": "x\\u00', {"command": "x"}),
+    ('{"command": "x", "desc', {"command": "x"}),
+    ('{"command": "x", "timeout":', {"command": "x"}),
+    ('{"edits": [{"old": "a"}, {"new', {"edits": [{"old": "a"}, {"new": None}]}),
+    ('{"a": "b"}', {"a": "b"}),
+])
+def test_partial_tool_json_parses_best_effort(text, expected) -> None:
+    from agent_bridge.partial_json import parse_partial_object
+
+    assert parse_partial_object(text) == expected
+
+
 def test_new_reasoning_block_gets_markdown_paragraph_boundary() -> None:
     assert separator_before_new_block("**first thought**") == "\n\n"
 

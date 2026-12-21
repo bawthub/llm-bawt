@@ -748,6 +748,9 @@ class AgentBridgeBackend(AgentBackend):
                                     "trigger_message_id": event.trigger_message_id,
                                     "tool_use_id": event.tool_use_id,
                                 }
+                                # TASK-3670: args the model is still writing.
+                                if event.tool_arguments:
+                                    pending_item["arguments"] = event.tool_arguments
                                 result_queue.put(pending_item)
 
                             elif event.kind == AgentEventKind.TOOL_START:

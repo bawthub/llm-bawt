@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import time
+
 from agent_bridge.events import AgentEventKind
+from agent_bridge.partial_json import parse_partial_object
 
 from .send_boundaries import separator_before_new_block
+
+# TASK-3670: how often the tool box gets the args the model is still writing,
+# and the input size past which the preview stops (the box already shows a
+# screenful; TOOL_START still carries everything).
+PARTIAL_ARGS_INTERVAL_S = 0.1
+PARTIAL_ARGS_MAX_CHARS = 32_000
 
 
 class StreamBlockState:
@@ -17,7 +26,10 @@ class StreamBlockState:
         self.text_parts = text_parts
         self.reasoning_tail = ""
         self.current_tool_name: str | None = None
+        self.current_tool_id: str | None = None
         self.current_tool_input = ""
+        self._partial_args_at = 0.0
+        self._partial_args: dict | None = None
 
     def on_event(self, event: dict, seq: int) -> tuple[int, bool]:
         """Publish deltas and return the sequence and model-side-effect flag."""
@@ -53,6 +65,7 @@ class StreamBlockState:
                 pass
             elif delta.get("type") == "input_json_delta":
                 self.current_tool_input += delta.get("partial_json", "")
+                seq = self._publish_partial_args(seq)
 
         elif event_type == "content_block_start":
             block = event.get("content_block", {})
@@ -69,7 +82,10 @@ class StreamBlockState:
             elif block.get("type") == "tool_use":
                 model_side_effects = True
                 self.current_tool_name = block.get("name", "unknown")
+                self.current_tool_id = block.get("id") or None
                 self.current_tool_input = ""
+                self._partial_args_at = 0.0
+                self._partial_args = None
                 # TASK-3378: show the row now; TOOL_START fills in the args
                 # once the model finishes writing them (can take 10+ s).
                 if block.get("id"):
@@ -96,6 +112,30 @@ class StreamBlockState:
         elif event_type == "content_block_stop":
             if self.current_tool_name:
                 self.current_tool_name = None
+                self.current_tool_id = None
                 self.current_tool_input = ""
+                self._partial_args = None
 
         return seq, model_side_effects
+
+    def _publish_partial_args(self, seq: int) -> int:
+        """Re-send TOOL_PENDING with the args written so far (throttled)."""
+        if not self.current_tool_id or len(self.current_tool_input) > PARTIAL_ARGS_MAX_CHARS:
+            return seq
+        now = time.monotonic()
+        if self._partial_args is not None and now - self._partial_args_at < PARTIAL_ARGS_INTERVAL_S:
+            return seq
+        partial = parse_partial_object(self.current_tool_input)
+        if not partial or partial == self._partial_args:
+            return seq
+        self._partial_args_at = now
+        self._partial_args = partial
+        seq += 1
+        self.bridge._publish_event(
+            self.request_id, self.session_key, seq,
+            kind=AgentEventKind.TOOL_PENDING,
+            tool_name=self.current_tool_name,
+            tool_arguments=partial,
+            tool_use_id=self.current_tool_id,
+        )
+        return seq

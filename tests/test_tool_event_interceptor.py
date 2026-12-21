@@ -481,6 +481,34 @@ def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
     assert len(h.ctx.tool_call_details_holder) == 1
 
 
+def test_pending_tool_row_streams_partial_args_until_the_real_start():
+    # TASK-3670: args the model is still writing refill the same pending row;
+    # a stray partial after the real start never resurrects it.
+    h = _make()
+    list(h.it.run([
+        "Running.",
+        {"event": "tool_pending", "name": "Bash", "tool_use_id": "tu1", "provider": "claude"},
+        {"event": "tool_pending", "name": "Bash", "tool_use_id": "tu1", "provider": "claude",
+         "arguments": {"command": "cat <<'EOF'"}},
+        {"event": "tool_pending", "name": "Bash", "tool_use_id": "tu1", "provider": "claude",
+         "arguments": {"command": "cat <<'EOF'\nhello"}},
+        {"event": "tool_call", "name": "Bash", "arguments": {"command": "cat <<'EOF'\nhello\nEOF"},
+         "tool_use_id": "tu1", "provider": "claude"},
+        {"event": "tool_pending", "name": "Bash", "tool_use_id": "tu1", "provider": "claude",
+         "arguments": {"command": "late"}},
+    ]))
+    starts = [e for e in h.published if e.get("event") == "tool_start"]
+    assert [(e.get("pending"), e.get("args_seq"), e["arguments"]) for e in starts] == [
+        (True, 0, {}),
+        (True, 1, {"command": "cat <<'EOF'"}),
+        (True, 2, {"command": "cat <<'EOF'\nhello"}),
+        (None, None, {"command": "cat <<'EOF'\nhello\nEOF"}),
+    ]
+    assert len({e["call_id"] for e in starts}) == 1
+    assert {e["text_offset"] for e in starts} == {js_len("Running.")}
+    assert [e["_type"] for e in h.published if e["_type"] == "text_delta"] == ["text_delta"], h.published
+
+
 def test_speech_idle_speaks_held_text_while_the_model_thinks():
     """TASK-3455: text without a paragraph break stays unspoken through a
     thinking pause unless the quiet stream ends the speech block."""
