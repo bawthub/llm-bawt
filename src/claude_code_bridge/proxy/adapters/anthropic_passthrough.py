@@ -38,7 +38,7 @@ from .base import ProviderAdapter
 from ..errors import UpstreamUsageExhausted, upstream_usage_exhausted
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
-from llm_bawt.settings_locations import MODELS_SETTINGS
+from claude_code_bridge.settings_locations import MODELS_SETTINGS
 from ...provider_key_broker import (
     BrokerKeyError,
     BrokerKeyNotInstalled,

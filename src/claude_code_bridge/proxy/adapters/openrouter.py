@@ -38,7 +38,7 @@ from agent_bridge import bridge_token
 from ..openrouter_routing import normalize_openrouter_provider
 from ..request_context import ProxyRequestContext
 from .anthropic_passthrough import AnthropicPassthroughAdapter
-from llm_bawt.settings_locations import MODELS_SETTINGS
+from claude_code_bridge.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
