@@ -386,9 +386,10 @@ def test_reconnect_verdict_is_covered_after_a_gapless_replay():
         await _take(gen, 3)
         assert await gen.__anext__() is None
         await gen.aclose()
+        seen = first.read_positions()
         await redis.publish(4)  # while away
         second = UiStreamReader(redis, "window-1", [STREAM])
-        await second.claim(replay_verdict=True)
+        await second.claim(seen, replay_verdict=True)
         return await _take_since(second.events(timeout_s=60), 4)
 
     got, verdicts = virtual_clock.run(scenario())
@@ -407,10 +408,31 @@ def test_reconnect_verdict_with_nothing_missed_is_covered_at_once():
         assert await gen.__anext__() is None
         await gen.aclose()
         second = UiStreamReader(redis, "window-1", [STREAM])
-        await second.claim(replay_verdict=True)
+        await second.claim(first.read_positions(), replay_verdict=True)
         return await second.events(timeout_s=60).__anext__()
 
     assert virtual_clock.run(scenario()) == {"_type": ui_stream.SINCE_REPLAY_TYPE, "covered": True}
+
+
+def test_reconnect_verdict_without_a_client_position_is_not_covered():
+    """Codex TASK-3691: the stored cursor advances on socket write, so a frozen
+    page may never have processed what it passed. Without the client's own
+    position for a stream, the replay proves nothing."""
+
+    async def scenario():
+        redis = FakeRedis()
+        first = UiStreamReader(redis, "window-1", [STREAM])
+        await first.claim()
+        await redis.publish(2)
+        gen = first.events(timeout_s=60)
+        await _take(gen, 2)  # written to the socket, never processed by the page
+        assert await gen.__anext__() is None
+        await gen.aclose()
+        second = UiStreamReader(redis, "window-1", [STREAM])
+        await second.claim(replay_verdict=True)
+        return await second.events(timeout_s=60).__anext__()
+
+    assert virtual_clock.run(scenario()) == {"_type": ui_stream.SINCE_REPLAY_TYPE, "covered": False}
 
 
 def test_reconnect_verdict_after_a_trim_past_the_cursor_is_not_covered():
@@ -426,7 +448,7 @@ def test_reconnect_verdict_after_a_trim_past_the_cursor_is_not_covered():
         await redis.publish(5)
         del redis.streams[STREAM][:3]  # MAXLEN dropped #1 and two the window never saw
         second = UiStreamReader(redis, "window-1", [STREAM])
-        await second.claim(replay_verdict=True)
+        await second.claim(first.read_positions(), replay_verdict=True)
         return await _take_since(second.events(timeout_s=60), 3)
 
     got, verdicts = virtual_clock.run(scenario())
@@ -693,6 +715,9 @@ def test_route_claims_before_hello_and_streams_from_the_cursor_reader(monkeypatc
     # TASK-3691: every user connection gets a verdict; a brand-new window
     # started at the tail, so what it missed before connecting is unproven.
     assert hello_data["replay_verdict"] is True
+    assert hello_data["boot_id"] == event_stream.APP_BOOT_ID
+    # The page seeds its resume position for every stream from hello.
+    assert set(hello_data["positions"]) == set(redis.hashes["ui:cursor:window-1"]) - {"owner"}
     assert verdict.startswith("event: since_replay")
     assert json.loads(verdict.split("data: ", 1)[1]) == {"covered": False}
     assert frame.startswith("event: event")

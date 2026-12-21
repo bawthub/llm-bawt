@@ -233,9 +233,12 @@ class UiStreamReader:
             # replays from its cursor; the verdict says whether MAXLEN trimmed
             # anything after it. A stream with no stored cursor (expired, or
             # new to this window) started at its tail, so what it missed before
-            # this connect is unknown: not covered.
+            # this connect is unknown: not covered. So is a stream the client
+            # sent no position for: the stored cursor advances on socket write,
+            # so it can sit past an event a frozen page never processed (the
+            # client seeds every stream's position from hello's ``positions``).
             for sk, cursor in self._cursors.items():
-                if sk in seeds:
+                if sk in seeds or sk not in resume:
                     self._since_covered = False
                 elif stream_id_key(cursor) < self._catchup_until[sk]:
                     self._since_open.add(sk)

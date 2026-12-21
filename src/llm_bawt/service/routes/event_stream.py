@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query
@@ -89,6 +90,10 @@ def lite_watermarks(positions: dict[str, str], focus: list[str], user_id: str) -
         if key in positions:
             out[key] = positions[key]
     return out
+
+
+# TASK-3691: fixed for this app process; hello reports it.
+APP_BOOT_ID = secrets.token_hex(8)
 
 
 @router.get("/v1/ws", tags=["Event Stream"])
@@ -250,6 +255,12 @@ async def _unified_event_stream(
                 "since_applied": bool(getattr(reader, "since_applied", False)),
                 # TASK-3691: a ``since_replay`` verdict follows on this connection.
                 "replay_verdict": bool(getattr(reader, "replay_verdict", False)),
+                # TASK-3691: a changed boot id tells a reconnecting page the app
+                # restarted, so it does its one authoritative read even when the
+                # Redis replay is gapless. ``positions`` seeds the page's resume
+                # cursor for every stream, including ones that never sent it an event.
+                "boot_id": APP_BOOT_ID,
+                "positions": reader.read_positions() if hasattr(reader, "read_positions") else {},
                 "ts": datetime.now(timezone.utc).isoformat(),
             },
         )
