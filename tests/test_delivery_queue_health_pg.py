@@ -57,14 +57,14 @@ def rig():
                 conn.execute(sa_text(sql), {"b": slug})
 
 
-def _turn(engine, bot, *, age="1 minute"):
+def _turn(engine, bot, *, age="1 minute", turn_id=None):
     with engine.begin() as conn:
         conn.execute(sa_text("""
             INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status,
                                    user_prompt, response_text)
             VALUES (:id, now() - CAST(:age AS interval), '/test', true, :bot, 'fixture-user',
                     'streaming', '', '')
-        """), {"id": f"turn-{uuid.uuid4().hex}", "bot": bot, "age": age})
+        """), {"id": turn_id or f"turn-{uuid.uuid4().hex}", "bot": bot, "age": age})
 
 
 def _queued(rig, sender, target, *, task_id=None, age="5 minutes"):
@@ -127,6 +127,46 @@ def test_a_fresh_wait_is_not_reported(rig):
 def _rows(rig):
     row = DeliveryQueueHealth(rig.engine).check(datetime.now(UTC))
     return {item["id"]: item for item in row.get("items", ()) if item["target"] in rig.bots}
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+@pytest.mark.parametrize("protocol,age,ended,mode,running", [
+    ("open", "20 minutes", False, "turn", True),
+    ("open", "20 minutes", True, "turn", False),
+    ("open", "3 hours", False, "turn", False),
+    ("open", "20 minutes", False, "steer", False),
+    ("reserved", "20 minutes", False, "turn", False),
+    (None, "20 minutes", False, "turn", False),
+])
+def test_an_expired_lease_is_in_flight_only_while_its_reattached_turn_runs(
+        rig, protocol, age, ended, mode, running, accepted):
+    """TASK-3730: an app restart expires the lease while the bridge runs on."""
+    sender, target = rig.bot(), rig.bot()
+    head = _queued(rig, sender, target, age="20 minutes")
+    behind = _queued(rig, sender, target)
+    turn_id = f"turn-{uuid.uuid4().hex}"
+    _turn(rig.engine, target, age=age, turn_id=turn_id)
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("""
+            UPDATE turn_logs SET terminal_protocol_state=:protocol,
+                ended_at = CASE WHEN :ended THEN now() END WHERE id=:id
+        """), {"protocol": protocol, "ended": ended, "id": turn_id})
+        conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET status='DISPATCHING', delivery_mode=:mode,
+                turn_id=:turn, lease_expires_at = now() - interval '90 seconds',
+                transport_accepted_at = CASE WHEN :accepted THEN now() END WHERE id=:id
+        """), {"mode": mode, "turn": turn_id, "accepted": accepted, "id": head})
+
+    items = _rows(rig)
+
+    if running:
+        assert (items[head]["wait"], items[head]["detail"], items[head]["degraded"]) == (
+            "in_flight", "running, reattached after restart", False)
+        assert items[behind]["degraded"] is False
+    else:
+        assert (items[head]["wait"], items[head]["degraded"]) == ("lease_expired", True)
+    if not accepted:  # still the FIFO head, so the row behind takes its verdict
+        assert (items[behind]["wait"], items[behind]["behind"]) == (items[head]["wait"], head)
 
 
 def test_a_due_row_behind_a_delayed_head_waits_on_it_as_the_claim_does(rig):

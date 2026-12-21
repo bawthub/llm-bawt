@@ -9,7 +9,8 @@ the claim's own selectors and authorities:
   ahead (``user_bypass_candidate``), judged with that hold excluded exactly as
   the claim excludes it;
 * a candidate already STEERING/DISPATCHING is in flight (OK) until its lease
-  expires (Degraded); one in retry backoff is OK;
+  expires (Degraded, unless its turn still runs after an app restart and is
+  within ``BUSY_TURN_CEILING``); one in retry backoff is OK;
 * target busy: ``turn_admission.classify_targets`` sees another open turn for
   the target (the candidate's own turn id excluded, as the claim does). OK;
 * held: ``turn_gates.gate_blocks`` refuses the ``delivery_claim`` actor, i.e. a
@@ -50,11 +51,18 @@ DEGRADED_WAITS = frozenset({"idle", "long_turn", "lease_expired"})
 # reported before a sweep could claim it.
 _WAITING = text("""
     SELECT id, status, lane, target_bot_id, sender_bot_id, author_entity_type,
-           author_entity_id, task_id, turn_id, created_at, available_at, lease_expires_at
+           author_entity_id, task_id, turn_id, created_at, available_at, lease_expires_at,
+           delivery_mode
     FROM inter_bot_deliveries
     WHERE (status = 'QUEUED' AND available_at < :stale AND created_at < :stale)
        OR (status IN ('STEERING', 'DISPATCHING') AND lease_expires_at < :now)
     ORDER BY created_at, ordinal
+""")
+
+# The open turns ``DeliveryLeaseRecovery.recover_expired`` leaves to run on.
+_RECOVERY_OWNED_TURN = text("""
+    SELECT created_at FROM turn_logs
+    WHERE id = :turn AND ended_at IS NULL AND terminal_protocol_state <> 'reserved'
 """)
 
 
@@ -143,8 +151,7 @@ def _classify(conn, rows, now: datetime) -> list[WaitingDelivery]:
     for row in rows:
         age = (now - _utc(row["created_at"])).total_seconds()
         if row["status"] != "QUEUED":
-            expired = (now - _utc(row["lease_expires_at"])).total_seconds()
-            waits.append(_waiting(row, age, Verdict("lease_expired", f"lease expired {_span(expired)} ago")))
+            waits.append(_waiting(row, age, _expired_lease(conn, row, now)))
             continue
         if row["lane"] != "normal":
             # Control rows steer a pinned run outside the FIFO (TASK-1431).
@@ -176,12 +183,26 @@ def _candidates(conn, target: str, state: TargetState, now: datetime) -> dict[st
     return found
 
 
+def _expired_lease(conn, row, now: datetime) -> Verdict:
+    """Judge a claimed row past its lease by the rule ``recover_expired`` uses.
+
+    An app restart releases the claim while the bridge keeps running the turn;
+    recovery leaves that delivery alone until the turn ends, so nobody renews
+    the lease (TASK-3730).
+    """
+    if row["delivery_mode"] != "steer":
+        started = conn.execute(_RECOVERY_OWNED_TURN, {"turn": row["turn_id"]}).scalar()
+        if started is not None and now - _utc(started) <= BUSY_TURN_CEILING:
+            return Verdict("in_flight", "running, reattached after restart")
+    expired = (now - _utc(row["lease_expires_at"])).total_seconds()
+    return Verdict("lease_expired", f"lease expired {_span(expired)} ago")
+
+
 def _verdict(conn, row, state: TargetState, exempt_owner: str | None, now: datetime) -> Verdict:
     if row["status"] != "QUEUED":
         lease = row["lease_expires_at"]
         if lease is not None and _utc(lease) < now:
-            return Verdict("lease_expired", f"{row['status'].lower()} lease expired "
-                                            f"{_span((now - _utc(lease)).total_seconds())} ago")
+            return _expired_lease(conn, row, now)
         return Verdict("in_flight", f"{row['status'].lower()} in flight")
     due = _utc(row["available_at"])
     if due > now:
