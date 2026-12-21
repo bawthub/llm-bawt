@@ -227,7 +227,21 @@ def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str
             or row.get("delivery_mode") not in (None, "turn")
             or payload.get("voice_input") or is_new_command(row.get("message") or "")):
         raise SendNowRefused(409, "steer_not_possible")
-    if payload_steer_attachment_ids(payload) is None:
+    ids = payload_steer_attachment_ids(payload)
+    if ids is None:
+        raise SendNowRefused(409, "steer_images_unsupported")
+    # The running run's own pinned caps decide now, so a click the claim would
+    # leave waiting is refused here instead of acknowledged (TASK-3718 review).
+    from ..steer_capabilities import IMAGES, NEXT, run_steer_caps
+    from .turn_admission import classify_target
+
+    active = classify_target(conn, bot, exclude_turn_id=row["turn_id"]).executing
+    if active is None:
+        raise SendNowRefused(409, "not_held")  # no run to join; it starts on its own
+    caps = run_steer_caps(backend=active.get("agent_backend"), caps=active.get("agent_steer_caps"))
+    if NEXT not in caps:
+        raise SendNowRefused(409, "steer_unsupported_transport")
+    if ids and IMAGES not in caps:
         raise SendNowRefused(409, "steer_images_unsupported")
     conn.execute(sa_text("""
         UPDATE inter_bot_deliveries SET
