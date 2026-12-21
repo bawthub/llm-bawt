@@ -16,8 +16,8 @@ PAYLOAD = {"slug": "fresh", "name": "Fresh", "system_prompt": "hi"}
 
 
 @contextmanager
-def _env(*, previous=None, create_error=None):
-    profile = SimpleNamespace(slug="fresh")
+def _env(*, previous=None, create_error=None, avatar=None):
+    profile = SimpleNamespace(slug="fresh", avatar=avatar, avatar_render=None)
     store = MagicMock(engine=object())
     store.get.return_value = previous
     store.upsert.return_value = profile
@@ -48,6 +48,7 @@ def _env(*, previous=None, create_error=None):
         _profile_tags=MagicMock(return_value={}),
         _publish_bot_profile_changed=AsyncMock(),
         _publish_runtime_switch_threads=AsyncMock(),
+        schedule_avatar_render_fill=MagicMock(),
     ):
         yield provision
 
@@ -67,6 +68,13 @@ def test_bot_create_preserves_avatar_without_fetching_it(avatar):
     fetch.assert_not_called()
     assert payload["avatar"] == avatar
     assert payload["avatar_render"] is None
+
+
+def test_bot_create_with_avatar_fills_its_render_afterwards():
+    with _env(avatar="🤖"):
+        asyncio.run(routes._persist_bot_profile({**PAYLOAD, "avatar": "🤖"}, create_only=True))
+        routes.schedule_avatar_render_fill.assert_called_once()
+        assert routes.schedule_avatar_render_fill.call_args.args[1] == ["fresh"]
 
 
 def test_profile_update_does_not_provision():
