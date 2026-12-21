@@ -681,17 +681,20 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
     #: Overall time for the /api/show lookups; models past it use tags' context.
     _show_budget_s = 15.0
 
-    def __init__(self, config: Config | None = None):
+    def __init__(self, config: Config | None = None, access: str | None = None):
         self._config = config
+        self._access = access
 
     def fetch(self) -> list[dict[str, Any]]:
-        from .providers.ollama import resolve_api_key, server_url
+        from .providers.ollama import OllamaAccessError, access_server
 
         if self._config is None:
             raise ModelDiscoveryError("Ollama discovery needs the service config", status_code=500)
-        root = server_url(self._config)
-        key = resolve_api_key(self._config)
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        try:
+            # The access picked in the dialog decides the server (TASK-3715).
+            root, headers = access_server(self._config, self._access)
+        except OllamaAccessError as exc:
+            raise ModelDiscoveryError(str(exc), status_code=400) from exc
         try:
             response = httpx.get(f"{root}/api/tags", headers=headers, timeout=10.0)
             response.raise_for_status()
@@ -764,7 +767,7 @@ def empty_hint(provider: str) -> str | None:
     return None
 
 
-def _providers(config: Config | None = None) -> tuple[ModelDiscoveryProvider, ...]:
+def _providers(config: Config | None = None, access: str | None = None) -> tuple[ModelDiscoveryProvider, ...]:
     # Imports stay lazy so the model-manager's optional provider SDKs remain off
     # the service import path until discovery is actually requested.
     from ..model_manager import (
@@ -813,17 +816,20 @@ def _providers(config: Config | None = None) -> tuple[ModelDiscoveryProvider, ..
         ),
         KimiCodingDiscoveryProvider(config),
         OpenRouterDiscoveryProvider(),
-        OllamaDiscoveryProvider(config),
+        OllamaDiscoveryProvider(config, access),
     )
 
 
 def discover_models(
-    provider: str, config: Config | None = None
+    provider: str, config: Config | None = None, access: str | None = None
 ) -> list[dict[str, Any]]:
-    """Resolve a provider alias and return its normalized live catalog."""
+    """Resolve a provider alias and return its normalized live catalog.
+
+    ``access`` picks the access path for providers with one server per access (Ollama).
+    """
 
     provider_key = provider.strip().lower()
-    for adapter in _providers(config):
+    for adapter in _providers(config, access):
         if provider_key in adapter.aliases:
             return adapter.fetch()
     supported = sorted(alias for adapter in _providers() for alias in adapter.aliases)

@@ -29,13 +29,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _upstream_lookup(provider: str, config=None) -> list[dict]:
+def _upstream_lookup(provider: str, config=None, access: str | None = None) -> list[dict]:
     """Fetch one provider's current normalized catalog without stale fallback."""
     from ..model_discovery import ModelDiscoveryError, discover_models
 
     try:
         return (
-            discover_models(provider, config)
+            discover_models(provider, config, access)
             if config is not None
             else discover_models(provider)
         )
@@ -129,6 +129,7 @@ def list_upstream_models(
         ...,
         description="Provider catalog: openai | codex | grok | anthropic | kimi",
     ),
+    access: str | None = Query(None, description="Access path key; picks the Ollama server"),
 ):
     """List available models from a provider's upstream catalog.
 
@@ -143,7 +144,7 @@ def list_upstream_models(
         raise HTTPException(status_code=400, detail="provider is required")
     from ..model_discovery import empty_hint
 
-    models = _upstream_lookup(provider_key, get_service().config)
+    models = _upstream_lookup(provider_key, get_service().config, access)
     body: dict = {"provider": provider_key, "models": models}
     hint = empty_hint(provider_key) if not models else None
     if hint:
@@ -153,26 +154,28 @@ def list_upstream_models(
 
 class OllamaPullRequest(BaseModel):
     model: str
+    #: The Ollama access picked in the dialog; its server gets the model.
+    access: str | None = None
 
 
 @router.post("/v1/models/ollama/pull", tags=["Models"], dependencies=[Depends(require_service_token)])
 def pull_ollama_model(request: OllamaPullRequest):
-    """Download a library model onto the configured Ollama server (TASK-3715).
+    """Download a library model onto the selected access's Ollama server (TASK-3715).
 
     Streams ``progress`` events, then ``done`` or ``error``. Closing the stream
     cancels the download on the server.
     """
     from ..ollama_pull import OllamaPullError, model_name, stream_pull
-    from ..providers.ollama import resolve_api_key, server_url
+    from ..providers.ollama import OllamaAccessError, access_server
 
     try:
         name = model_name(request.model)
     except OllamaPullError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    config = get_service().config
-    root = server_url(config)
-    key = resolve_api_key(config)
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        root, headers = access_server(get_service().config, request.access)
+    except OllamaAccessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return StreamingResponse(
         stream_pull(root, headers, name),
         media_type="text/event-stream",

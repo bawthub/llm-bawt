@@ -97,3 +97,64 @@ def test_pull_route_needs_the_service_token_and_a_model_name():
     with pytest.raises(HTTPException) as caught:
         routes.pull_ollama_model(routes.OllamaPullRequest(model="Not A Model"))
     assert caught.value.status_code == 400
+
+
+class _Cfg:
+    OLLAMA_URL = "http://default.test:11434"
+
+
+def _patch_rows(monkeypatch, rows, key="secret"):
+    from llm_bawt.service.providers import ollama
+
+    monkeypatch.setattr(ollama, "_stored_path_url", lambda config: None)
+    monkeypatch.setattr(ollama, "_access_row", lambda config, k: rows.get(k))
+    monkeypatch.setattr(ollama, "resolve_api_key", lambda config: key)
+    return ollama
+
+
+def test_access_server_uses_the_selected_access_url(monkeypatch):
+    ollama = _patch_rows(monkeypatch, {
+        "echo-ollama": ("http://172.17.0.1:11500/v1", "ollama"),
+        "no-url": (None, "ollama"),
+        "openai-api": ("https://api.openai.com/v1", None),
+    })
+    root, headers = ollama.access_server(_Cfg(), "echo-ollama")
+    assert root == "http://172.17.0.1:11500"
+    assert headers == {}  # the default server's key never goes to another server
+    assert ollama.access_server(_Cfg(), "no-url") == ("http://default.test:11434", {"Authorization": "Bearer secret"})
+    assert ollama.access_server(_Cfg(), None)[0] == "http://default.test:11434"
+    assert ollama.access_server(_Cfg(), "ollama")[0] == "http://default.test:11434"
+    for bad in ("openai-api", "missing"):
+        with pytest.raises(ollama.OllamaAccessError):
+            ollama.access_server(_Cfg(), bad)
+
+
+def test_listing_and_pull_follow_the_access(monkeypatch):
+    from fastapi import HTTPException
+
+    from llm_bawt.service import model_discovery
+    from llm_bawt.service.routes import models as routes
+
+    _patch_rows(monkeypatch, {"echo-ollama": ("http://echo.test:11500", "ollama")})
+    seen = []
+
+    def fake_get(url, **kwargs):
+        seen.append(url)
+        return httpx.Response(200, json={"models": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(model_discovery.httpx, "get", fake_get)
+    assert model_discovery.discover_models("ollama", _Cfg(), "echo-ollama") == []
+    assert seen == ["http://echo.test:11500/api/tags"]
+
+    class _Svc:
+        config = _Cfg()
+
+    monkeypatch.setattr(routes, "get_service", lambda: _Svc())
+    captured = {}
+    monkeypatch.setattr("llm_bawt.service.ollama_pull.stream_pull",
+                        lambda root, headers, name: captured.update(root=root, name=name) or iter(()))
+    routes.pull_ollama_model(routes.OllamaPullRequest(model="smollm:135m", access="echo-ollama"))
+    assert captured == {"root": "http://echo.test:11500", "name": "smollm:135m"}
+    with pytest.raises(HTTPException) as caught:
+        routes.pull_ollama_model(routes.OllamaPullRequest(model="smollm:135m", access="missing"))
+    assert caught.value.status_code == 400

@@ -206,6 +206,54 @@ def server_url(config: Any) -> str:
     return normalize_server_url(getattr(config, "OLLAMA_URL", "") or "http://localhost:11434")
 
 
+class OllamaAccessError(LookupError):
+    """The requested access path isn't an Ollama server."""
+
+
+def _access_row(config: Any, access_key: str) -> tuple[str | None, str | None] | None:
+    """``(base_url, engine_kind)`` for one access path, None when it doesn't exist."""
+    from sqlalchemy import text  # noqa: PLC0415
+
+    engine = _catalog_engine(config)
+    if engine is None:
+        return None
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT base_url, engine_kind FROM access_paths WHERE key = :key"), {"key": access_key},
+        ).first()
+    return (row[0], row[1]) if row else None
+
+
+def access_server(config: Any, access_key: str | None) -> tuple[str, dict[str, str]]:
+    """Server root and headers for the Ollama access the Add model dialog picked (TASK-3715).
+
+    The access's own ``base_url`` wins, so listing and pulling hit the same
+    server the dialog shows. No access, or one without a URL, falls back to
+    :func:`server_url`. The stored Ollama key goes only to that default server.
+    """
+    default = server_url(config)
+    root = default
+    key = (access_key or "").strip()
+    if key and key not in (ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY):
+        row = _access_row(config, key)
+        if row is None or row[1] != "ollama":
+            raise OllamaAccessError(f"'{key}' is not an Ollama access")
+        if row[0] and str(row[0]).strip():
+            try:
+                root = normalize_server_url(str(row[0]))
+            except OllamaUrlError as exc:
+                raise OllamaAccessError(f"'{key}' has an unusable server URL: {exc}") from exc
+    elif key == AGENT_ACCESS_PATH_KEY:
+        row = _access_row(config, key)
+        if row and row[0] and str(row[0]).strip():
+            try:
+                root = normalize_server_url(str(row[0]))
+            except OllamaUrlError:
+                root = default
+    api_key = resolve_api_key(config) if root == default else None
+    return root, _headers(api_key)
+
+
 def _headers(api_key: str | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
