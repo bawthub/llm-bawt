@@ -180,3 +180,14 @@ def test_task425_payload_has_media_reads_last_user_message():
     assert not payload_has_media(p("hi"))
     assert not payload_has_media(p("", attachment_ids=[]))
     assert not payload_has_media({"messages": []})
+
+
+def test_task3718_queued_steer_carries_stored_ids_never_inline_media():
+    from llm_bawt.service.ordinary_turn_queue import payload_steer_attachment_ids
+
+    def p(content, **extra):
+        return {"messages": [{"role": "user", "content": content, **extra}]}
+
+    assert payload_steer_attachment_ids(p("look", attachment_ids=["ma_x"])) == ["ma_x"]
+    assert payload_steer_attachment_ids(p("hi")) == []
+    assert payload_steer_attachment_ids(p([{"type": "image_url", "image_url": {"url": "data:x"}}])) is None

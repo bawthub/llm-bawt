@@ -343,10 +343,11 @@ async def steer_active_turn(
         raise HTTPException(status_code=409, detail="Turn is no longer active")
     turn = copy(turn)  # immutable comparison snapshot across awaited preparation
     asset_ids = [a.strip() for a in (request.attachment_ids or []) if isinstance(a, str) and a.strip()]
-    if asset_ids and (maintenance or steer_request_id):
-        # TASK-774: images ride only a composer steer into a live run; a
-        # maintenance enqueue or bot delivery would drop them. Definite, so the
-        # caller sends them as the next turn.
+    if asset_ids and (maintenance or (steer_request_id and (author is None or author.entity_type != "user" or control))):
+        # TASK-774: images ride only the user's own steer into a live run (the
+        # composer, or their queued send, TASK-3718); a maintenance enqueue or
+        # bot delivery would drop them. Definite, so the caller sends them as
+        # the next turn.
         raise HTTPException(status_code=409, detail=STEER_IMAGES_UNSUPPORTED)
     if maintenance:
         if not request.allow_queue:

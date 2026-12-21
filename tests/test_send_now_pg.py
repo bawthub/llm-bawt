@@ -53,9 +53,8 @@ def test_send_now_refuses_bot_rows_other_users_and_unheld_rows(gated):
     user = _user_chat(gated, deliveries, bot)
     engine = gated.store.engine
 
-    with pytest.raises(SendNowRefused) as unheld:
-        stamp_send_now(engine, user.id, "operator")
-    assert unheld.value.status_code == 409 and unheld.value.detail == "not_held"
+    # TASK-3718: unheld, it joins the running turn instead of refusing.
+    assert stamp_send_now(engine, user.id, "operator")["steer"] is True
 
     _quiesce(gated, bot)
     with pytest.raises(SendNowRefused) as foreign:
@@ -199,3 +198,21 @@ def test_steer_check_passes_only_the_stamped_generations(gated):
         check_steer(engine, bot, turn_id=turn, send_now=user.id)
     with engine.connect() as conn:
         assert gate_escalations(conn, gate.id)[0]["outcome"] == "steer_admitted"
+
+
+@pytest.mark.integration
+def test_send_now_on_a_turn_end_wait_row_steers_it_into_the_running_turn(gated):
+    """TASK-3718: no system hold, only the bot's own turn: Send now steers it in."""
+    bot = gated.bot()
+    deliveries, _ = _enqueue(gated, bot, "bot callback")
+    with gated.store.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET status='CANCELLED' WHERE target_bot_id=:b"), {"b": bot})
+    user = _user_chat(gated, deliveries, bot)
+    _open(gated.store, bot)
+    assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=frozenset({"next"})) is None
+
+    result = stamp_send_now(gated.store.engine, user.id, "operator")
+
+    assert result["steer"] is True and result["gate_ids"] == []
+    payload = deliveries.payload(user.id)
+    assert payload["prefer_steer"] is True and payload["user_text_steer"] is True

@@ -183,6 +183,10 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
         blocks = blocking_gates(conn, bot, GateActor("delivery_claim", row["turn_id"]))
         if only_gate_ids is not None:
             blocks = [block for block in blocks if block.id in only_gate_ids]
+        if not blocks and only_gate_ids is None:
+            # TASK-3718: nothing holds it but the bot's own running turn; it
+            # joins that turn at its next step instead of waiting for its end.
+            return _steer_into_running_turn(conn, row, bot)
         if not blocks:
             raise SendNowRefused(409, "not_held")
         prior = SendNow.of(row)
@@ -201,6 +205,37 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
                 subject=delivery_id, actor=f"user:{user_id}", outcome="stamped",
             )
     return {"ok": True, "delivery_id": delivery_id, "bot_id": bot, "gate_ids": gate_ids}
+
+
+def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str, Any]:
+    """Mark the user's turn-end wait row to steer the running turn (TASK-3718).
+
+    The claim then steers it at ``next`` into a ready run in its conversation
+    (images only into a run that takes them), exactly like a queued typed send.
+    A reset, a pinned steer retry or inline media can't steer and is refused.
+    """
+    from agent_bridge.maintenance import is_new_command
+
+    from .ordinary_turn_queue import payload_steer_attachment_ids
+
+    payload = row["payload_json"] if isinstance(row["payload_json"], dict) else json.loads(row["payload_json"] or "{}")
+    metadata = row.get("metadata_json") or {}
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata or "{}")
+    if (metadata.get("new_session_intent") or (row.get("session_policy") or "continue") != "continue"
+            or row.get("delivery_mode") not in (None, "turn")
+            or payload.get("voice_input") or is_new_command(row.get("message") or "")):
+        raise SendNowRefused(409, "steer_not_possible")
+    if payload_steer_attachment_ids(payload) is None:
+        raise SendNowRefused(409, "steer_images_unsupported")
+    conn.execute(sa_text("""
+        UPDATE inter_bot_deliveries SET
+            payload_json = (payload_json - 'after_turn')
+                || '{"prefer_steer": true, "user_text_steer": true}'::jsonb,
+            available_at=LEAST(available_at, now()), next_retry_at=NULL, updated_at=now()
+        WHERE id=:id
+    """), {"id": row["id"]})
+    return {"ok": True, "delivery_id": row["id"], "bot_id": bot, "gate_ids": [], "steer": True}
 
 
 def send_now_exemption(conn, head: Mapping[str, Any]) -> frozenset[int]:

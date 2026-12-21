@@ -19,7 +19,7 @@ from .inter_bot_steer_only import (
     NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_steer_only, settle_not_needed,
 )
 from .maintenance_delivery import MaintenanceBarrier
-from .steer_capabilities import NEXT, NOW, run_steer_caps
+from .steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
 
 QUEUED = "QUEUED"
 STEERING = "STEERING"
@@ -200,8 +200,12 @@ class DeliveryClaim:
                     # TASK-3406: queued user text steers only a ready run in its
                     # own conversation; otherwise it is an ordinary wait row
                     # (later rows may still jump it, as before).
+                    from .service.ordinary_turn_queue import payload_steer_attachment_ids
                     from .service.steer_session import voice_steer_target_ready
 
+                    # TASK-3718: stored images ride only a run that takes them.
+                    if payload_steer_attachment_ids(payload):
+                        can_steer = can_steer and IMAGES in run_caps
                     prefer_steer = can_steer and voice_steer_target_ready(
                         conn, active, bot_id=target, user_id=payload.get("user"),
                         session_id=payload.get("session_id"),

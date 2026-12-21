@@ -136,6 +136,23 @@ def payload_has_media(payload: dict) -> bool:
     return bool(payload.get("attachment_ids"))
 
 
+def payload_steer_attachment_ids(payload: dict) -> list[str] | None:
+    """Stored asset IDs a queued steer carries, [] for plain text, or None when
+    the message holds inline media a steer cannot carry (TASK-3718)."""
+    for message in reversed(payload.get("messages") or []):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and part.get("type") in ("image_url", "file") for part in content
+        ):
+            return None
+        ids = message.get("attachment_ids") or payload.get("attachment_ids") or []
+        return [str(i) for i in ids] if isinstance(ids, list) else None
+    ids = payload.get("attachment_ids") or []
+    return [str(i) for i in ids] if isinstance(ids, list) else None
+
+
 class OrdinaryTurnQueue:
     """Enqueue the full request under the target lock, including idle work."""
 
@@ -162,14 +179,15 @@ class OrdinaryTurnQueue:
         # TASK-3406: the user's own typed text (a `/msg` from another chat, or a
         # composer send that queued behind one) joins a running turn at its next
         # step, like a spoken line. The claim fences it to the same conversation.
-        # Media, Send anyway, resets and "Send after this turn" (TASK-3514)
-        # keep waiting for the turn to end.
+        # Inline media, Send anyway, resets and "Send after this turn" (TASK-3514)
+        # keep waiting for the turn to end. Stored images ride the steer when
+        # the run takes images (TASK-3718; the claim checks the run's caps).
         user_text_steer = (
             allow_steer and not voice_input and not chat_reset
             and not bool(getattr(request, "after_turn", False))
             and not (isinstance(raw_sender, str) and raw_sender.strip())
             and not bool(getattr(request, "send_past_freeze", False))
-            and not payload_has_media(payload)
+            and payload_steer_attachment_ids(payload) is not None
         )
         # /new is an ordered reset, not a mid-run message, even when spoken.
         payload.update(bot_id=bot_id, user=user_id,

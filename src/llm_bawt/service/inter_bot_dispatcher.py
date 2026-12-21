@@ -88,6 +88,12 @@ SETTLED_DELIVERY_STATUSES = frozenset({"DELIVERED", "FAILED", "CANCELLED"})
 SETTLED_RUN_STREAM_TTL_S = 86400
 
 
+def _queued_steer_attachments(payload: dict) -> list[str] | None:
+    from .ordinary_turn_queue import payload_steer_attachment_ids
+
+    return payload_steer_attachment_ids(payload) or None
+
+
 def delivery_run_request_ids(delivery_id: str) -> list[str]:
     """The deterministic bridge run ids a delivery can use (first run and recovery)."""
     base = f"req_delivery_{delivery_id.removeprefix('delivery-')}"
@@ -652,6 +658,9 @@ class InterBotDeliveryDispatcher:
                     # Bot deliveries never kill running tools (TASK-934); only
                     # the user's own Send now may (TASK-1749, decided per run).
                     priority="next",
+                    # TASK-3718: a queued user send's stored images ride its steer.
+                    attachment_ids=(_queued_steer_attachments(payload)
+                                    if payload.get("user_text_steer") else None),
                 ),
                 steer_request_id=steer.request_id, author=record.author,
                 wire_suffix=wire_suffix, control=control,
