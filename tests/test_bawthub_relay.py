@@ -69,9 +69,10 @@ def test_refuses_path_escapes(path):
 def test_relay_path_confined_to_task_scope():
     assert bawthub_relay.relay_path("tasks/TASK-1") == "/api/tasks/TASK-1"
     assert bawthub_relay.relay_path("openapi.json") == "/api/openapi.json"
+    assert bawthub_relay.relay_path("feedback/abc/motion-recording") == "/api/feedback/abc/motion-recording"
 
 
-@pytest.mark.parametrize("path", ["system/bots/x/deleted", "v1/voice", "tasksx", "playground"])
+@pytest.mark.parametrize("path", ["system/bots/x/deleted", "v1/voice", "tasksx", "playground", "feedbackx"])
 def test_refuses_routes_outside_scope(client, path):
     res = client.get(f"/v1/bawthub/api/{path}", headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
     assert res.status_code == 403

@@ -77,7 +77,9 @@ def relay_path(path: str) -> str:
 #: bot (task_api.API_PREFIX), plus the route list. Never widen to all of /api:
 #: some routes trust any verified service caller as an admin or system job
 #: (voice proxy, deleted-bot callback), which a bot must not become.
-RELAY_SCOPE = ("/api/tasks", "/api/openapi.json")
+#: ``/api/feedback`` (TASK-3657) lets a bot read feedback items and fetch an
+#: avatar motion recording by id; those routes trust only the bound user.
+RELAY_SCOPE = ("/api/tasks", "/api/openapi.json", "/api/feedback")
 
 
 def relay_allowed(target: str) -> bool:
