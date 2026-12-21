@@ -331,7 +331,9 @@ def test_review_blockers_reach_old_authorized_delivery_past_newer_summaries(rig,
                 "This is a recap without their text.", at=rig.now - n * 2 - 31)
     rows = rig.recall(query)
     assert rows and rows[0].id == answer
-    assert unrelated not in {row.id for row in rows}
+    # Recaps may fill the slots behind the review (TASK-3741). The unrelated
+    # list is never a match itself, only context after the newest recap.
+    assert unrelated not in {row.id for row in rows if row.follows is None}
     assert rows[0].source_bot == rig.bot and rows[0].speaker == "bot:peer"
     assert "B5 session updates invert lock order" in rows[0].text
 
