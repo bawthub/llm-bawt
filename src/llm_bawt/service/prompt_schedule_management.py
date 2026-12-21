@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
+from ..utils.schema import column_flags, ensure_columns
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_schedule_store import db_utc
 from .scheduler import JobRun, JobType, ScheduledJob
@@ -48,23 +49,26 @@ def proven_wakeup_creator(owner, identifier, name):
     return creator
 
 
+_ADDED_COLUMNS = {
+    "target_mode": ("VARCHAR NOT NULL DEFAULT 'specific'", None),
+    "candidate_bot_ids": ("JSON", None),
+    "creator_bot_id": ("VARCHAR", None),
+    "task_id": ("VARCHAR", None),
+    "task_owner_bot_id": ("VARCHAR", None),
+}
+
+
 def upgrade_prompt_schedules(conn, dialect):
     """Backfill legacy provenance only in the transaction adding its column."""
     added_creator = False
-    if dialect == "postgresql":
+    # A current table takes no lock: this runs on every start, and the LOCK
+    # below would wait on (and time out behind) a running pg_dump.
+    if dialect == "postgresql" and not _ADDED_COLUMNS.keys() <= column_flags(conn, "prompt_schedules").keys():
         # Serialize the presence check with the additive DDL, including two
         # overlapping startups. Only the transaction actually adding it infers.
         conn.execute(text("LOCK TABLE prompt_schedules IN ACCESS EXCLUSIVE MODE"))
-        added_creator = not conn.execute(text(
-            "SELECT EXISTS (SELECT 1 FROM pg_attribute "
-            "WHERE attrelid='prompt_schedules'::regclass "
-            "AND attname='creator_bot_id' AND NOT attisdropped)"
-        )).scalar_one()
-        conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN IF NOT EXISTS target_mode VARCHAR NOT NULL DEFAULT 'specific'"))
-        conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN IF NOT EXISTS candidate_bot_ids JSON"))
-        conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN IF NOT EXISTS creator_bot_id VARCHAR"))
-        conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN IF NOT EXISTS task_id VARCHAR"))
-        conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN IF NOT EXISTS task_owner_bot_id VARCHAR"))
+        added_creator = "creator_bot_id" not in column_flags(conn, "prompt_schedules")
+        ensure_columns(conn, "prompt_schedules", _ADDED_COLUMNS)
     if not added_creator:
         return
     # Only pre-column wake-ups use this legacy convention. Repeated startup
