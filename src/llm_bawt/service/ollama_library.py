@@ -160,6 +160,20 @@ async def _manifest_version(client: httpx.AsyncClient, name: str, tag: str) -> d
     return {"tags": [tag], "size": _bytes_label(size), "context_length": None, "input": None}
 
 
+async def download_size(raw: str, *, transport: httpx.AsyncBaseTransport | None = None) -> int | None:
+    """Bytes the whole model takes, from the registry; None when it can't say."""
+    name, _, tag = model_name(raw).partition(":")
+    path = name if "/" in name else f"library/{name}"
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT, transport=transport) as client:
+            response = await _get(client, f"{_REGISTRY}/v2/{path}/manifests/{tag or 'latest'}", headers={"Accept": _MANIFEST})
+        manifest = response.json()
+        blobs = {str(blob["digest"]): int(blob["size"]) for blob in [manifest["config"], *manifest["layers"]]}
+    except (LibraryUnavailable, ValueError, KeyError, TypeError):
+        return None
+    return sum(blobs.values()) or None
+
+
 async def versions(raw: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     """``{name, tag, versions}`` for a typed name or ollama.com link.
 
@@ -190,5 +204,5 @@ async def versions(raw: str, *, transport: httpx.AsyncBaseTransport | None = Non
 
 
 __all__ = [
-    "LibraryNotFound", "LibraryUnavailable", "OllamaPullError", "parse_search", "parse_versions", "search", "versions",
+    "LibraryNotFound", "LibraryUnavailable", "OllamaPullError", "download_size", "parse_search", "parse_versions", "search", "versions",
 ]

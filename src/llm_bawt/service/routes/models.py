@@ -1,9 +1,9 @@
 """Model and bot listing routes."""
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from ...bots import BotManager, bot_registry_error
@@ -182,31 +182,46 @@ class OllamaPullRequest(BaseModel):
     model: str
     #: The Ollama access picked in the dialog; its server gets the model.
     access: str | None = None
+    #: The library's context window, handed back when the finished model is added.
+    context_length: int | None = None
 
 
-@router.post("/v1/models/ollama/pull", tags=["Models"], dependencies=[Depends(require_service_token)])
-def pull_ollama_model(request: OllamaPullRequest):
-    """Download a library model onto the selected access's Ollama server (TASK-3715).
+@router.get("/v1/models/ollama/pulls", tags=["Models"])
+async def list_ollama_pulls():
+    """Running and recently ended Ollama downloads (TASK-3733).
 
-    Streams ``progress`` events, then ``done`` or ``error``. Closing the stream
-    cancels the download on the server.
+    Changes arrive as ``ollama_pulls_changed`` events with this same body.
     """
-    from ..ollama_pull import OllamaPullError, model_name, stream_pull
-    from ..providers.ollama import OllamaAccessError, access_server
+    return get_service()._ollama_pulls.snapshot()
+
+
+@router.post("/v1/models/ollama/pulls", tags=["Models"], dependencies=[Depends(require_service_token)])
+async def start_ollama_pull(request: OllamaPullRequest):
+    """Download a library model onto the selected access's Ollama server.
+
+    The server owns the download: it outlives this request and an app restart.
+    A download already running for the same access and model is joined.
+    """
+    from ..ollama_pull import OllamaPullError, model_name
+    from ..providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
         name = model_name(request.model)
     except OllamaPullError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    service = get_service()
+    access = (request.access or "").strip() or ACCESS_PATH_KEY
     try:
-        root, headers = access_server(get_service().config, request.access)
+        await asyncio.to_thread(access_server, service.config, access)
     except OllamaAccessError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return StreamingResponse(
-        stream_pull(root, headers, name),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return await service._ollama_pulls.start(access, name, request.context_length)
+
+
+@router.delete("/v1/models/ollama/pulls/{pull_id}", tags=["Models"], dependencies=[Depends(require_service_token)])
+async def remove_ollama_pull(pull_id: str):
+    """Cancel a running download, or clear an ended one from the list."""
+    return await get_service()._ollama_pulls.remove(pull_id)
 
 
 @router.get("/v1/models/current", tags=["Models"])

@@ -1,9 +1,7 @@
-"""Download a model onto the configured Ollama server (TASK-3715).
+"""Ollama's ``/api/pull``: model names, progress lines and plain errors (TASK-3715).
 
-The Add model dialog lists only pulled models. This streams Ollama's
-``/api/pull`` progress back as server-sent events so the dialog can show size,
-percent and cancel; dropping the response closes the upstream request, which
-makes Ollama stop the pull.
+Closing the request makes Ollama stop the pull but keep the parts it has, so
+sending the same pull again resumes. :mod:`.ollama_pulls` owns the downloads.
 """
 
 from __future__ import annotations
@@ -22,6 +20,10 @@ _LIBRARY_URL = re.compile(r"^(?:https?://)?(?:www\.)?ollama\.com/(?:library/)?(?
 
 class OllamaPullError(ValueError):
     """The request can't start a pull (bad model name)."""
+
+
+class OllamaPullFailed(RuntimeError):
+    """The pull ended without the model; the message is written for the user."""
 
 
 def model_name(raw: str) -> str:
@@ -46,27 +48,14 @@ def plain_error(message: str, name: str) -> str:
     return f"Ollama couldn't download {name}: {text or 'unknown error'}"
 
 
-def _event(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
-
-
-def _progress(line: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {"status": str(line.get("status") or "")}
-    total, completed = line.get("total"), line.get("completed")
-    if isinstance(total, int) and total > 0:
-        done = completed if isinstance(completed, int) else 0
-        out.update(total=total, completed=done, percent=min(100, int(done * 100 / total)))
-    return out
-
-
-async def stream_pull(
+async def pull_lines(
     root: str,
     headers: dict[str, str],
     name: str,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[str]:
-    """SSE ``progress`` events, then one ``done`` or ``error`` event."""
+) -> AsyncIterator[dict[str, Any]]:
+    """Ollama's progress lines until it reports success; ``OllamaPullFailed`` otherwise."""
     timeout = httpx.Timeout(30.0, read=600.0)
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
@@ -79,11 +68,8 @@ async def stream_pull(
                         detail = str(json.loads(body).get("error") or body)
                     except (ValueError, AttributeError):
                         detail = body or f"HTTP {response.status_code}"
-                    yield _event("error", {"error": plain_error(detail, name)})
-                    return
+                    raise OllamaPullFailed(plain_error(detail, name))
                 async for raw in response.aiter_lines():
-                    if not raw.strip():
-                        continue
                     try:
                         line = json.loads(raw)
                     except ValueError:
@@ -91,13 +77,10 @@ async def stream_pull(
                     if not isinstance(line, dict):
                         continue
                     if line.get("error"):
-                        yield _event("error", {"error": plain_error(str(line["error"]), name)})
-                        return
+                        raise OllamaPullFailed(plain_error(str(line["error"]), name))
                     if line.get("status") == "success":
-                        yield _event("done", {"model": name})
                         return
-                    yield _event("progress", _progress(line))
+                    yield line
     except httpx.HTTPError as exc:
-        yield _event("error", {"error": f"Couldn't reach Ollama at {root} ({type(exc).__name__})."})
-        return
-    yield _event("error", {"error": f"Ollama stopped before {name} finished downloading."})
+        raise OllamaPullFailed(f"Couldn't reach Ollama at {root} ({type(exc).__name__}).") from exc
+    raise OllamaPullFailed(f"Ollama stopped before {name} finished downloading.")

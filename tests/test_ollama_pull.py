@@ -8,22 +8,21 @@ import json
 import httpx
 import pytest
 
-from llm_bawt.service.ollama_pull import OllamaPullError, model_name, plain_error, stream_pull
+from llm_bawt.service.ollama_library import download_size
+from llm_bawt.service.ollama_pull import OllamaPullError, OllamaPullFailed, model_name, plain_error, pull_lines
 
 
-def _events(chunks: list[str]) -> list[tuple[str, dict]]:
-    out = []
-    for chunk in chunks:
-        head, data = chunk.strip().split("\n", 1)
-        out.append((head.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
-    return out
-
-
-def _run(handler) -> list[tuple[str, dict]]:
+def _run(handler) -> list[dict]:
     async def collect():
-        return [c async for c in stream_pull("http://ollama.test", {}, "smollm:135m",
-                                             transport=httpx.MockTransport(handler))]
-    return _events(asyncio.run(collect()))
+        return [line async for line in pull_lines("http://ollama.test", {}, "smollm:135m",
+                                                  transport=httpx.MockTransport(handler))]
+    return asyncio.run(collect())
+
+
+def _failure(handler) -> str:
+    with pytest.raises(OllamaPullFailed) as caught:
+        _run(handler)
+    return str(caught.value)
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -49,54 +48,42 @@ def test_plain_error_names_the_fix():
     assert "no model named nope" in plain_error("pull model manifest: file does not exist", "nope")
 
 
-def test_stream_reports_progress_then_done():
+def test_lines_run_until_success():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["body"] = json.loads(request.content)
         seen["path"] = request.url.path
-        lines = [
-            {"status": "pulling manifest"},
-            {"status": "pulling abc", "total": 200, "completed": 50},
-            {"status": "success"},
-        ]
+        lines = [{"status": "pulling manifest"}, {"status": "pulling abc", "total": 200, "completed": 50}, {"status": "success"}]
         return httpx.Response(200, content="\n".join(json.dumps(x) for x in lines).encode())
 
-    events = _run(handler)
+    lines = _run(handler)
     assert seen == {"body": {"model": "smollm:135m", "stream": True}, "path": "/api/pull"}
-    assert events == [
-        ("progress", {"status": "pulling manifest"}),
-        ("progress", {"status": "pulling abc", "total": 200, "completed": 50, "percent": 25}),
-        ("done", {"model": "smollm:135m"}),
-    ]
+    assert [line["status"] for line in lines] == ["pulling manifest", "pulling abc"]
 
 
-def test_stream_surfaces_http_and_inline_errors():
-    events = _run(lambda r: httpx.Response(500, json={"error": "pull model manifest: file does not exist"}))
-    assert events[-1][0] == "error" and "no model named" in events[-1][1]["error"]
-    events = _run(lambda r: httpx.Response(200, content=b'{"status":"pulling manifest"}\n{"error":"requires a newer version of Ollama"}\n'))
-    assert events[-1] == ("error", {"error": "smollm:135m needs a newer Ollama. Update Ollama on the server, then try again."})
+def test_failures_read_plainly():
+    assert "no model named" in _failure(lambda r: httpx.Response(500, json={"error": "pull model manifest: file does not exist"}))
+    assert _failure(lambda r: httpx.Response(200, content=b'{"status":"pulling manifest"}\n{"error":"requires a newer version of Ollama"}\n')) \
+        == "smollm:135m needs a newer Ollama. Update Ollama on the server, then try again."
+    assert "stopped before" in _failure(lambda r: httpx.Response(200, content=b'{"status":"pulling"}\n'))
 
-
-def test_stream_reports_unreachable_and_truncated():
     def down(request):
         raise httpx.ConnectError("refused")
-    assert "Couldn't reach Ollama" in _run(down)[-1][1]["error"]
-    assert "stopped before" in _run(lambda r: httpx.Response(200, content=b'{"status":"pulling"}\n'))[-1][1]["error"]
+    assert "Couldn't reach Ollama" in _failure(down)
 
 
-def test_pull_route_needs_the_service_token_and_a_model_name():
-    from fastapi import HTTPException
+def test_download_size_counts_each_blob_once_and_survives_a_missing_registry():
+    manifest = {"config": {"digest": "c", "size": 5}, "layers": [{"digest": "a", "size": 100}, {"digest": "a", "size": 100}, {"digest": "b", "size": 20}]}
+    seen = []
 
-    from llm_bawt.service.routes import models as routes
-    from llm_bawt.service.routes.service_auth import require_service_token
+    def registry(request):
+        seen.append(request.url.path)
+        return httpx.Response(200, json=manifest)
 
-    route = next(r for r in routes.router.routes if getattr(r, "path", "") == "/v1/models/ollama/pull")
-    assert {"POST"} == route.methods
-    assert any(d.call is require_service_token for d in route.dependant.dependencies)
-    with pytest.raises(HTTPException) as caught:
-        routes.pull_ollama_model(routes.OllamaPullRequest(model="Not A Model"))
-    assert caught.value.status_code == 400
+    assert asyncio.run(download_size("smollm:135m", transport=httpx.MockTransport(registry))) == 125
+    assert seen == ["/v2/library/smollm/manifests/135m"]
+    assert asyncio.run(download_size("smollm", transport=httpx.MockTransport(lambda r: httpx.Response(404, json={})))) is None
 
 
 class _Cfg:
@@ -129,11 +116,8 @@ def test_access_server_uses_the_selected_access_url(monkeypatch):
             ollama.access_server(_Cfg(), bad)
 
 
-def test_listing_and_pull_follow_the_access(monkeypatch):
-    from fastapi import HTTPException
-
+def test_listing_follows_the_access(monkeypatch):
     from llm_bawt.service import model_discovery
-    from llm_bawt.service.routes import models as routes
 
     _patch_rows(monkeypatch, {"echo-ollama": ("http://echo.test:11500", "ollama")})
     seen = []
@@ -145,16 +129,3 @@ def test_listing_and_pull_follow_the_access(monkeypatch):
     monkeypatch.setattr(model_discovery.httpx, "get", fake_get)
     assert model_discovery.discover_models("ollama", _Cfg(), "echo-ollama") == []
     assert seen == ["http://echo.test:11500/api/tags"]
-
-    class _Svc:
-        config = _Cfg()
-
-    monkeypatch.setattr(routes, "get_service", lambda: _Svc())
-    captured = {}
-    monkeypatch.setattr("llm_bawt.service.ollama_pull.stream_pull",
-                        lambda root, headers, name: captured.update(root=root, name=name) or iter(()))
-    routes.pull_ollama_model(routes.OllamaPullRequest(model="smollm:135m", access="echo-ollama"))
-    assert captured == {"root": "http://echo.test:11500", "name": "smollm:135m"}
-    with pytest.raises(HTTPException) as caught:
-        routes.pull_ollama_model(routes.OllamaPullRequest(model="smollm:135m", access="missing"))
-    assert caught.value.status_code == 400

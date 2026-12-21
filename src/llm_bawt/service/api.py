@@ -460,6 +460,10 @@ async def lifespan(app):
     # TASK-3611: one-line captions for uploaded images, off the upload path.
     from ..media.captioner import run_captioner
     service._captioner_task = asyncio.create_task(run_captioner(service), name="image-captioner")
+    # TASK-3733: Ollama downloads run here, and unfinished ones resume.
+    from .ollama_pulls import OllamaPulls
+    service._ollama_pulls = OllamaPulls(service)
+    await service._ollama_pulls.resume()
     # TASK-3686: bots created without avatar egress get their render now.
     from .routes.settings import schedule_avatar_render_fill
     schedule_avatar_render_fill(service)
@@ -641,6 +645,8 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
     phases: list = [("home audio worker", home_audio_worker.stop)]
     if hasattr(service, "_ollama_reachability_stop"):
         phases.append(("ollama reachability stop", service._ollama_reachability_stop.set))
+    if hasattr(service, "_ollama_pulls"):
+        phases.append(("ollama downloads", service._ollama_pulls.stop))
     if hasattr(service, "_terminal_recovery_stop"):
         phases.append(("terminal recovery stop", service._terminal_recovery_stop.set))
     if scheduler:
