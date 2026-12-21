@@ -408,7 +408,10 @@ class ClaudeSendMixin(
                         use_proxy=use_proxy,
                     )
 
-                    sdk_env = self._build_sdk_env(
+                    # Off the loop: the credential read may wait out an app
+                    # restart (broker_http), and other turns must keep running.
+                    sdk_env = await asyncio.to_thread(
+                        self._build_sdk_env,
                         use_proxy=use_proxy,
                         model=model,
                         subagent_model=subagent_model,

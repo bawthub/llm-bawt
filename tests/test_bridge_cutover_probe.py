@@ -74,6 +74,8 @@ def test_the_default_fetch_is_the_broker_call(monkeypatch):
 
 
 def test_fetch_provider_api_key_still_wraps_transport_errors(monkeypatch):
+    monkeypatch.setattr("claude_code_bridge.broker_http.APP_RESTART_WAIT_S", 0)
+
     def fail(url, headers, timeout):
         raise httpx.ConnectError("refused")
 
