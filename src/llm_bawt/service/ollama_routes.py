@@ -90,6 +90,16 @@ def _fold_duplicate_accesses(conn: Any) -> list[str]:
             logger.warning("Access %s has its own prompt overrides; not merging it into Ollama", old["key"])
             continue
         ids = {"old": old["id"], "keep": keep["id"]}
+        clash = conn.execute(text("""
+            SELECT m.key FROM model_endpoints e JOIN models m ON m.id = e.model_id
+              JOIN model_endpoints k ON k.model_id = e.model_id AND k.access_path_id = :keep
+             WHERE e.access_path_id = :old
+               AND COALESCE(e.upstream_model_id, m.key) <> COALESCE(k.upstream_model_id, m.key)
+        """), ids).scalars().all()
+        if clash:
+            logger.warning("Access %s runs a different Ollama model than Ollama's own route for %s; not merging it",
+                           old["key"], ", ".join(clash))
+            continue
         # Settings name a route as "model@access".
         conn.execute(text("""
             UPDATE runtime_settings s
@@ -186,25 +196,40 @@ def served_window(
     return ESTIMATED_CONTEXT, True, maximum
 
 
-def _store_window(conn: Any, model_id: int, window: int | None, estimated: bool) -> None:
-    """Mark the model's Ollama routes as checked, and set their window when given."""
-    params = {"model": model_id, "window": window, "chat": ACCESS_PATH_KEY, "agent": AGENT_ACCESS_PATH_KEY}
+def _store_window(
+    conn: Any, model_id: int, name: str, window: int | None, estimated: bool, guess: int,
+) -> None:
+    """Mark the model's Ollama routes to ``name`` as checked, and set their window when given.
+
+    A route's own smaller override is someone's choice and stays; only ``guess``,
+    the estimate stored here earlier, is ever raised.
+    """
+    params = {"model": model_id, "name": name, "window": window, "guess": guess, "estimated": estimated,
+              "chat": ACCESS_PATH_KEY, "agent": AGENT_ACCESS_PATH_KEY}
     shared = conn.execute(text("""
         SELECT EXISTS (SELECT 1 FROM model_endpoints e JOIN access_paths a ON a.id = e.access_path_id
-                        WHERE e.model_id = :model AND a.key NOT IN (:chat, :agent))
+                        WHERE e.model_id = :model
+                          AND (a.key NOT IN (:chat, :agent) OR e.upstream_model_id IS DISTINCT FROM :name))
     """), params).scalar_one()
-    if window is not None and not shared:
-        conn.execute(text("UPDATE models SET default_context_window = :window, updated_at = NOW()"
-                          " WHERE id = :model"), params)
-    # A model that also runs elsewhere keeps its own default; only Ollama's routes differ.
-    override = "context_window_override" if window is None else (":window" if shared else "NULL")
+    override = "e.context_window_override"
+    if window is not None:
+        if not shared:
+            conn.execute(text("UPDATE models SET default_context_window = :window, updated_at = NOW()"
+                              " WHERE id = :model"), params)
+        # A model with other routes keeps its own default; only these routes differ.
+        override = f"""CASE WHEN e.context_window_override < :window
+                             AND NOT (e.context_window_override = :guess
+                                      AND COALESCE(e.serving_config ->> 'context_estimated', '') = 'true')
+                            THEN e.context_window_override
+                            ELSE {"CAST(:window AS integer)" if shared else "NULL"} END"""
     conn.execute(text(f"""
         UPDATE model_endpoints e
            SET serving_config = e.serving_config || jsonb_build_object('context_estimated', CAST(:estimated AS boolean)),
                context_window_override = {override}, updated_at = NOW()
           FROM access_paths a
-         WHERE a.id = e.access_path_id AND a.key IN (:chat, :agent) AND e.model_id = :model
-    """), {**params, "estimated": estimated})
+         WHERE a.id = e.access_path_id AND a.key IN (:chat, :agent)
+           AND e.model_id = :model AND e.upstream_model_id = :name
+    """), params)
 
 
 def settle_windows(config: Any) -> int:
@@ -222,15 +247,15 @@ def settle_windows(config: Any) -> int:
         return 0
     with engine.connect() as conn:
         rows = conn.execute(text("""
-            SELECT DISTINCT ON (m.id) m.id, e.upstream_model_id AS name,
-                   COALESCE(e.context_window_override, m.default_context_window) AS current,
-                   e.serving_config ? 'context_estimated' AS checked
+            SELECT m.id, e.upstream_model_id AS name,
+                   MAX(COALESCE(e.context_window_override, m.default_context_window)) AS current,
+                   BOOL_AND(e.serving_config ? 'context_estimated') AS checked
               FROM model_endpoints e
               JOIN models m ON m.id = e.model_id
               JOIN access_paths a ON a.id = e.access_path_id
              WHERE a.key IN (:chat, :agent) AND e.upstream_model_id IS NOT NULL
                AND COALESCE(e.serving_config ->> 'context_estimated', 'true') = 'true'
-             ORDER BY m.id, e.id
+             GROUP BY m.id, e.upstream_model_id ORDER BY m.id
         """), {"chat": ACCESS_PATH_KEY, "agent": AGENT_ACCESS_PATH_KEY}).mappings().all()
     if not rows:
         return 0
@@ -244,14 +269,16 @@ def settle_windows(config: Any) -> int:
         if served is None:
             continue
         window, estimated, maximum = served
-        # A smaller saved window is someone's choice and always safe. An
-        # estimate replaces only a window copied from the model's maximum.
-        if not row["checked"] and row["current"] <= window:
+        guess = min(ESTIMATED_CONTEXT, maximum or ESTIMATED_CONTEXT)
+        # A smaller saved window is someone's choice and always safe, unless it
+        # is our own earlier estimate. A new estimate replaces only a window
+        # copied from the model's maximum.
+        if row["current"] <= window and not (row["checked"] and row["current"] == guess):
             window, estimated = None, False
         elif not row["checked"] and estimated and row["current"] != maximum:
             window = None
         with engine.begin() as conn:
-            _store_window(conn, row["id"], window, estimated)
+            _store_window(conn, row["id"], row["name"], window, estimated, guess)
         logger.info("Ollama model %s: context window %s (estimated=%s)", row["name"], window or "kept", estimated)
         changed += 1
     if changed:

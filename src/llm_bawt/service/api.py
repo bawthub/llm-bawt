@@ -153,7 +153,10 @@ async def lifespan(app):
     catalog_result = prepare_model_catalog_on_startup(model_engine)
     log.info("normalized model catalog ready: %s", catalog_result)
     from .ollama_routes import sync_routes
-    log.info("ollama routes: %s", sync_routes(model_engine))
+    try:
+        log.info("ollama routes: %s", sync_routes(model_engine))
+    except Exception:  # rolled back whole: the saved routes still work as they were
+        log.exception("Ollama route sync failed; keeping the saved routes")
     normalized_catalog = ModelCatalogStore(model_engine).load()
     config.install_model_catalog(normalized_catalog)
     log.info("Loaded %d normalized model endpoints", len(normalized_catalog))

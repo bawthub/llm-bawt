@@ -182,3 +182,42 @@ def test_a_model_that_also_runs_elsewhere_keeps_its_default(engine, monkeypatch)
     ollama_routes.settle_windows(object())
     windows = {key: row[4] for key, row in _routes(engine, "shared").items()}
     assert windows == {"ollama": 32_768, "ollama-anthropic": 32_768, "openai-api": 1_048_576}
+
+
+def test_an_access_running_a_different_model_is_not_folded(engine):
+    _model(engine, "m")
+    old = _endpoint(engine, "m", "hand-made", "m:7b-256k")
+    _endpoint(engine, "m", "ollama-anthropic", "m:7b")
+    _bot(engine, "a", "m", old)
+    assert ollama_routes.sync_routes(engine)["folded"] == []
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT endpoint_id FROM bot_profiles")).scalar_one() == old
+    assert _routes(engine, "m")["hand-made"][2] == "m:7b-256k"
+
+
+def test_a_routes_own_smaller_window_is_kept(engine, monkeypatch):
+    big = {"model_info": {"q.context_length": 1_048_576}}
+    for name in ("capped", "shared", "edited"):
+        _model(engine, name, 1_048_576)
+        _endpoint(engine, name, "ollama", f"{name}:1")
+    _endpoint(engine, "shared", "openai-api", "shared")
+    ollama_routes.sync_routes(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE model_endpoints SET context_window_override = 8000 WHERE id = :id"),
+                     {"id": _routes(engine, "capped")["ollama-anthropic"][1]})
+    shows = {f"{name}:1": big for name in ("capped", "shared", "edited")}
+
+    def windows(name):
+        return {key: row[4] for key, row in _routes(engine, name).items()}
+
+    _server(monkeypatch, shows, {})
+    ollama_routes.settle_windows(object())
+    assert windows("capped") == {"ollama": 32_768, "ollama-anthropic": 8_000}
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE models SET default_context_window = 16000 WHERE key = 'edited'"))
+
+    _server(monkeypatch, shows, dict.fromkeys(shows, 65_536))
+    ollama_routes.settle_windows(object())
+    assert windows("capped") == {"ollama": 65_536, "ollama-anthropic": 8_000}
+    assert windows("shared") == {"ollama": 65_536, "ollama-anthropic": 65_536, "openai-api": 1_048_576}
+    assert windows("edited") == {"ollama": 16_000, "ollama-anthropic": 16_000}
