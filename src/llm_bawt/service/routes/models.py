@@ -152,6 +152,32 @@ def list_upstream_models(
     return body
 
 
+@router.get("/v1/models/ollama/library", tags=["Models"])
+async def search_ollama_library(q: str = Query("", max_length=200)):
+    """Models in Ollama's public library matching ``q`` (TASK-3715)."""
+    from .. import ollama_library
+
+    try:
+        return {"models": await ollama_library.search(q)}
+    except ollama_library.LibraryUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/v1/models/ollama/library/versions", tags=["Models"])
+async def list_ollama_library_versions(name: str = Query(..., max_length=300)):
+    """A library model's downloads with size and context window; 404 = no such model."""
+    from .. import ollama_library
+
+    try:
+        return await ollama_library.versions(name)
+    except ollama_library.OllamaPullError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ollama_library.LibraryNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ollama_library.LibraryUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 class OllamaPullRequest(BaseModel):
     model: str
     #: The Ollama access picked in the dialog; its server gets the model.
