@@ -341,7 +341,7 @@ def test_discovery_error_names_the_server(monkeypatch, path_url):
 
 
 def test_empty_catalog_hint_is_ollama_only():
-    assert "ollama pull" in model_discovery.empty_hint("ollama")
+    assert "Type a model name" in model_discovery.empty_hint("ollama")
     assert model_discovery.empty_hint("openrouter") is None
 
 

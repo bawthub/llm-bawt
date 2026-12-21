@@ -676,7 +676,7 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
     """
 
     aliases = ("ollama",)
-    empty_hint = "No models are installed on this Ollama server. Run `ollama pull <model>` on the server, then check again."
+    empty_hint = "No models are installed on this Ollama server. Type a model name above to download it."
     _show_limit = 40
     #: Overall time for the /api/show lookups; models past it use tags' context.
     _show_budget_s = 15.0
