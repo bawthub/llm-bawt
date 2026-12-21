@@ -66,6 +66,11 @@ async def observe_bound_run(
     except TimeoutError:
         # A hanging Redis call can consume the outer budget without throwing
         # its own transport error. Never mislabel that as an absent stream.
-        reason = "recovery_observation_timeout"
+        # TASK-3707: this budget and the loop deadline are the same 60 s, so
+        # it usually fires in the last poll's sleep. A stream last seen
+        # pending stays "not terminal" so the caller's liveness probe can
+        # defer a healthy long run instead of aborting it.
+        if reason != "recovery_run_not_terminal":
+            reason = "recovery_observation_timeout"
     follower.check()
     return RunObservation(last_replay, reason)

@@ -94,3 +94,23 @@ def test_a_turn_that_finished_before_shutdown_is_delivered_by_the_next_dispatche
     assert store.expire_own_claims(claim_owner="dispatcher-old", turn_ids=[claim.turn_id]) == [claim.id]
     recovered = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.id == claim.id]
     assert recovered and recovered[0].status == "DELIVERED"
+
+
+def test_a_dead_owners_turn_ended_by_recovery_settles_without_waiting_for_the_lease(delivery_store):
+    # TASK-3707: the app died before releasing the claim; terminal recovery
+    # then committed its turn as an error. The delivery must settle (and be
+    # marked for restart retry) on the next sweep, not after the 5-min lease.
+    store, sender, target = delivery_store
+    claim = _running_claim(store, sender, target)
+    with store.engine.begin() as conn:
+        conn.execute(sa_text(
+            "UPDATE turn_logs SET status='error', ended_at=now(), "
+            "error_text='Incomplete turn recovery: owner lost before history binding.' WHERE id=:id"
+        ), {"id": claim.turn_id})
+    assert _lease_live(store, claim.id)
+
+    # The owning dispatcher itself still settles its own claim in-process.
+    assert not [r for r in store.recover_expired(live_owner="dispatcher-old") if r.id == claim.id]
+    recovered = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.id == claim.id]
+    assert recovered and recovered[0].status == "FAILED" and recovered[0].claim_token is None
+    assert (recovered[0].metadata or {}).get("restart_retry_pending") is True

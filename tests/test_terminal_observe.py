@@ -104,3 +104,23 @@ def test_outer_timeout_still_checks_fence_before_return(harness, monkeypatch):
     result = harness.run()
     assert result.replay is None and result.incomplete_reason == "recovery_observation_timeout"
     harness.follower.check.assert_called_once()
+
+
+def test_budget_timeout_after_pending_stream_stays_not_terminal(harness, monkeypatch):
+    # TASK-3707: the outer 60 s timeout fires inside the last poll. A stream
+    # last seen pending must stay "not terminal" so the liveness probe can
+    # defer a healthy run instead of aborting it as an observation timeout.
+    harness.reader.return_value = RetainedRun(ReplayDisposition.PENDING, "still_running")
+    async def sleep(seconds):
+        raise TimeoutError
+    monkeypatch.setattr(mod, "asyncio", SimpleNamespace(timeout=asyncio.timeout, sleep=sleep))
+    assert harness.run().incomplete_reason == "recovery_run_not_terminal"
+
+
+def test_budget_timeout_without_any_read_is_observation_timeout(harness):
+    async def hang(*args, **kwargs):
+        raise TimeoutError
+    harness.reader.side_effect = hang
+    # A TimeoutError from the read is transport-unavailable, not pending.
+    assert harness.run().incomplete_reason in ("recovery_transport_unavailable",
+                                               "recovery_observation_timeout")

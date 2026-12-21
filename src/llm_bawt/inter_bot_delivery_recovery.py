@@ -161,8 +161,14 @@ class DeliveryLeaseRecovery:
                     # putting it back in QUEUED would authorize inference again.
                     # A later pass settles the delivery from the committed row.
                     continue
-                if not row["lease_expired"] and ((accepted and NewSessionRecovery.is_reset(row))
-                                                 or not store._explicit_stop_requested(conn, row["turn_id"])):
+                # TASK-3707: an ordinary turn already committed by terminal
+                # recovery under a dead owner settles now; holding it for the
+                # lease left the bot idle with queued work behind it.
+                orphan_ended = (is_turn and row.get("turn_ended_at") is not None
+                                and not NewSessionRecovery.is_reset(row))
+                if not row["lease_expired"] and not orphan_ended and (
+                        (accepted and NewSessionRecovery.is_reset(row))
+                        or not store._explicit_stop_requested(conn, row["turn_id"])):
                     continue
                 if is_turn and accepted:
                     if NewSessionRecovery.is_reset(row) and (
