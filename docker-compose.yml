@@ -772,12 +772,16 @@ services:
     # llama.cpp server with LFM2-VL-1.6B on CPU only (the GPU belongs to voice):
     # ~9 s per image with 3 cores, ~2.4 GB RAM. The app reaches it at
     # http://captioner:8080; without this service images just stay uncaptioned.
-    # The model downloads once into the captioner-models volume.
+    # The model downloads once into the captioner-models volume; current
+    # llama.cpp `-hf` caches under the Hugging Face cache dir, so mount that.
+    # `--cache-ram 0` (TASK-3713): every caption is a unique image, so the
+    # host-RAM prompt cache (default 8 GiB) only fills with dead entries and
+    # crowds the mmap'd weights out of the 3 GiB cap.
     image: ghcr.io/ggml-org/llama.cpp:server
     command: ["-hf", "LiquidAI/LFM2-VL-1.6B-GGUF:Q4_0", "--threads", "3", "-c", "4096",
-              "--parallel", "1", "--host", "0.0.0.0", "--port", "8080"]
+              "--parallel", "1", "--cache-ram", "0", "--host", "0.0.0.0", "--port", "8080"]
     volumes:
-      - captioner-models:/root/.cache/llama.cpp
+      - captioner-models:/root/.cache/huggingface
     # Bounded so a burst of uploads can never take CPU or RAM from voice or the app.
     cpus: 3
     mem_limit: 3g
