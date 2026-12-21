@@ -150,7 +150,7 @@ class WorkingMemoryService:
             self.store.list_items(bot_id, context.user_id, include_archived=include_archived), bot_id, context.user_id)
 
     def mark_in_prompt(self, listing: dict[str, Any], bot_id: str, user_id: str) -> dict[str, Any]:
-        """Add ``in_prompt`` to each item: how the bot's prompt section shows it (full/title/omitted/no)."""
+        """Add ``in_prompt`` to each item: how the bot's prompt section shows it (shown/omitted/no)."""
         from .render import prompt_placement
 
         try:

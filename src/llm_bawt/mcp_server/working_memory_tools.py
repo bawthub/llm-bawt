@@ -91,13 +91,23 @@ def _without_empty(listing: Any) -> Any:
 
 
 @mcp.tool(name="working_memory_list", annotations=ToolAnnotations(readOnlyHint=True))
-async def working_memory_list(include_archived: bool = False, bot_id: str | None = None) -> str:
+async def working_memory_list(include_archived: bool = False, bot_id: str | None = None,
+                              item_id: str | None = None) -> str:
     """List working-memory items for this user; open items unless include_archived. Null/empty fields are omitted.
-    bot_id reads another non-private bot's list (read-only); in_prompt says how its prompt shows each item."""
+    Prompt lines are summaries: item_id returns that one item with every field (checkpoint, blockers, refs, full next_action).
+    bot_id reads another non-private bot's list (read-only); in_prompt says whether its prompt shows each item."""
     def operation(service, context):
+        archived = include_archived or bool(item_id)
         if bot_id and bot_id.strip().lower() != context.bot_id.strip().lower():
-            return service.peer_list(context, bot_id.strip().lower(), include_archived=include_archived)
-        return service.bot_list(context, include_archived=include_archived)
+            listing = service.peer_list(context, bot_id.strip().lower(), include_archived=archived)
+        else:
+            listing = service.bot_list(context, include_archived=archived)
+        if not item_id:
+            return listing
+        match = [item for item in listing.get("items", []) if str(item.get("id")) == item_id.strip()]
+        if not match:
+            return {"error": "not_found", "message": f"no working-memory item {item_id}"}
+        return {"version": listing.get("version"), "item": match[0]}
     return await _call(lambda service, context: _without_empty(operation(service, context)))
 
 

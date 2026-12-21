@@ -5,9 +5,9 @@ metadata ``{"v": 1, "version", "state"}``. The metadata goes onto TASK-1318's
 pin pointer as ``sections.working_memory``; the notice (9.2) reads it back.
 
 Items are JSON data, one line each, so item text can't pass as instructions
-or break the layout. Active then blocked items render in full (at most
-``MAX_FULL``), the rest as titles, all within ``CHAR_BUDGET``; whatever doesn't
-fit is counted as omitted. The bytes are a function of (items, policy, mode,
+or break the layout. Each line is a summary (TASK-3704): objective, a capped
+next step and ``more`` naming the detail left out with its size, all within
+``CHAR_BUDGET``; whatever doesn't fit is counted as omitted. The bytes are a function of (items, policy, mode,
 render-time age bucket) only, so two renders with no change in between match.
 """
 from __future__ import annotations
@@ -31,9 +31,8 @@ SECTION_NAME = "working_memory"
 META_VERSION = 1
 OK, EMPTY, UNAVAILABLE = "ok", "empty", "unavailable"
 STATES = (OK, EMPTY, UNAVAILABLE, SUPPRESSED)
-MAX_FULL = 8
-CHAR_BUDGET = 6000  # about 1.5K tokens (12)
-FULL_STATUSES = ("active", "blocked")
+CHAR_BUDGET = 3000  # about 750 tokens; lines are summaries (TASK-3704)
+NEXT_ACTION_CAP = 120
 
 _AGE_BUCKETS = ((3600, "<1h"), (86400, "<1d"), (7 * 86400, "<7d"))
 
@@ -96,27 +95,36 @@ def task_pointer(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def full_line(item: dict[str, Any], session_id: str | None, now: datetime) -> str:
+def summary_line(item: dict[str, Any], session_id: str | None, now: datetime) -> str:
+    """One short line per item (TASK-3704): the objective and a capped next step.
+
+    Long detail never enters the prompt. ``more`` names each field left out
+    (or cut) with its size, chars for text and a count for lists, so the bot
+    knows to fetch the item with ``working_memory_list(item_id=...)``.
+    """
     value: dict[str, Any] = {
         "id": item["id"], "revision": item["revision"], "status": item["status"],
         "objective": item["objective"],
     }
     if item.get("kind") == "initiative_link":
         value.update(task_pointer(item))
-    for key in ("priority", "next_action", "checkpoint"):
-        if item.get(key) is not None:
-            value[key] = item[key]
+    if item.get("priority") is not None:
+        value["priority"] = item["priority"]
+    more: dict[str, int] = {}
+    step = item.get("next_action")
+    if step:
+        if len(step) > NEXT_ACTION_CAP:
+            value["next_action"] = step[:NEXT_ACTION_CAP - 1] + "\u2026"
+            more["next_action"] = len(step)
+        else:
+            value["next_action"] = step
+    if item.get("checkpoint"):
+        more["checkpoint"] = len(item["checkpoint"])
     for key in ("blockers", "refs"):
         if item.get(key):
-            value[key] = item[key]
-    value.update(_common(item, session_id, now))
-    return _line(value)
-
-
-def title_line(item: dict[str, Any], session_id: str | None, now: datetime) -> str:
-    value = {"id": item["id"], "status": item["status"], "objective": item["objective"]}
-    if item.get("kind") == "initiative_link":
-        value.update(task_pointer(item))
+            more[key] = len(item[key])
+    if more:
+        value["more"] = more
     value.update(_common(item, session_id, now))
     return _line(value)
 
@@ -127,7 +135,7 @@ def render_items(items: list[dict[str, Any]], session_id: str | None, now: datet
 
 
 def prompt_placement(items: list[dict[str, Any]], now: datetime | None = None) -> list[str]:
-    """Per open item, in store order: ``full``, ``title`` or ``omitted`` in the prompt section (TASK-3703)."""
+    """Per open item, in store order: ``shown`` or ``omitted`` in the prompt section (TASK-3703)."""
     return _place(items, None, now or datetime.now(timezone.utc))[1]
 
 
@@ -135,28 +143,21 @@ def _place(items: list[dict[str, Any]], session_id: str | None, now: datetime) -
     lines: list[str] = []
     placement: list[str] = []
     used = 0
-    full = 0
     omitted = 0
     for index, item in enumerate(items):
         if omitted:
             omitted += 1
             placement.append("omitted")
             continue
-        candidates = []
-        if item["status"] in FULL_STATUSES and full < MAX_FULL:
-            candidates.append((full_line(item, session_id, now), True))
-        candidates.append((title_line(item, session_id, now), False))
+        line = summary_line(item, session_id, now)
         remaining = len(items) - index - 1
         # If a later item does not fit, its omission count and separator must.
         reserve = 1 + len(_line({"omitted": remaining})) if remaining else 0
-        for text, is_full in candidates:
-            size = used + len(text) + int(bool(lines))
-            if size + reserve <= CHAR_BUDGET:
-                lines.append(text)
-                used = size
-                full += int(is_full)
-                placement.append("full" if is_full else "title")
-                break
+        size = used + len(line) + int(bool(lines))
+        if size + reserve <= CHAR_BUDGET:
+            lines.append(line)
+            used = size
+            placement.append("shown")
         else:
             omitted = 1
             placement.append("omitted")
@@ -226,6 +227,6 @@ def render_gap_list(engine, *, bot_id: str, user_id: str, now: datetime | None =
 
 
 __all__ = [
-    "CHAR_BUDGET", "EMPTY", "MAX_FULL", "OK", "SECTION_NAME", "STATES", "UNAVAILABLE", "SectionRender",
-    "age_bucket", "full_line", "render_gap_list", "render_items", "render_section", "title_line",
+    "CHAR_BUDGET", "EMPTY", "NEXT_ACTION_CAP", "OK", "SECTION_NAME", "STATES", "UNAVAILABLE", "SectionRender",
+    "age_bucket", "render_gap_list", "render_items", "render_section", "summary_line",
 ]

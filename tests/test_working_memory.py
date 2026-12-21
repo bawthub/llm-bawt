@@ -227,7 +227,7 @@ def test_peer_list_refuses_private_and_marks_prompt_placement(monkeypatch):
     service.store.list_items.assert_not_called()
 
     marks = [item["in_prompt"] for item in service.peer_list(ctx, "public")["items"]]
-    assert marks == ["full"] * 8 + ["title", "no"]  # MAX_FULL active items in full, then titles; archived not shown
+    assert marks == ["shown"] * 9 + ["no"]  # open items are summary lines; archived ones are not in the prompt
     assert service.store.list_items.call_args.args == ("public", "u")
 
 

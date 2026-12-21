@@ -924,12 +924,11 @@ def test_manual_task_lookup_must_verify_identity_before_writing(wm, monkeypatch)
 
 def test_task_pointer_renders_full_and_compact_json_fields(wm, monkeypatch):
     from datetime import datetime, timezone
-    from llm_bawt.working_memory.render import full_line, title_line
+    from llm_bawt.working_memory.render import summary_line
 
     task, _ = _task_links(wm, monkeypatch)
     item = wm.service.link_associated(wm.context(), task.id)["item"]
-    for line in (full_line(item, None, datetime.now(timezone.utc)),
-                 title_line(item, None, datetime.now(timezone.utc))):
+    for line in (summary_line(item, None, datetime.now(timezone.utc)),):
         pointer = json.loads(line)
         assert pointer["initiative_task_id"] == task.id
         assert (pointer["task_short_id"], pointer["task_title"], pointer["task_status"]) == (

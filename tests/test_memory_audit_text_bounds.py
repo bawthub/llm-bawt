@@ -38,7 +38,7 @@ def test_working_memory_budget_includes_omission_marker(monkeypatch):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     item = {"id": "a", "revision": 1, "status": "planned", "objective": "x" * 100,
             "updated_at": now.isoformat(), "last_session_id": "s"}
-    line = render.title_line(item, "s", now)
+    line = render.summary_line(item, "s", now)
     monkeypatch.setattr(render, "CHAR_BUDGET", len(line) + 1)
     result = render.render_items([item, dict(item, id="b")], "s", now)
     assert len(result) <= render.CHAR_BUDGET
