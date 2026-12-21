@@ -53,8 +53,9 @@ def test_send_now_refuses_bot_rows_other_users_and_unheld_rows(gated):
     user = _user_chat(gated, deliveries, bot)
     engine = gated.store.engine
 
-    # TASK-3718: unheld, it joins the running turn instead of refusing.
-    assert stamp_send_now(engine, user.id, "operator")["steer"] is True
+    with pytest.raises(SendNowRefused) as unheld:
+        stamp_send_now(engine, user.id, "operator")
+    assert unheld.value.status_code == 409 and unheld.value.detail == "not_held"
 
     _quiesce(gated, bot)
     with pytest.raises(SendNowRefused) as foreign:
@@ -73,7 +74,7 @@ def test_stamped_user_row_runs_under_a_live_quiesce_and_is_rostered(gated):
     _owner, gate = _quiesce(gated, bot)
     assert _claim(deliveries, bot) is None  # everything is held
 
-    result = stamp_send_now(gated.store.engine, user.id, "operator")
+    result = stamp_send_now(gated.store.engine, user.id, "operator", steer_turn_end_wait=True)
     assert result["gate_ids"] == [gate.id]
 
     claimed = _claim(deliveries, bot)
@@ -211,7 +212,7 @@ def test_send_now_on_a_turn_end_wait_row_steers_it_into_the_running_turn(gated):
     _open(gated.store, bot)
     assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=frozenset({"next"})) is None
 
-    result = stamp_send_now(gated.store.engine, user.id, "operator")
+    result = stamp_send_now(gated.store.engine, user.id, "operator", steer_turn_end_wait=True)
 
     assert result["steer"] is True and result["gate_ids"] == []
     payload = deliveries.payload(user.id)

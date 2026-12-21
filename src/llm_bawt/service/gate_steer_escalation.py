@@ -149,7 +149,8 @@ def _user_chat_row(row: Mapping[str, Any], user_id: str) -> bool:
 
 
 def stamp_send_now(engine, delivery_id: str, user_id: str, *,
-                   only_gate_ids: frozenset[int] | None = None) -> dict[str, Any]:
+                   only_gate_ids: frozenset[int] | None = None,
+                   steer_turn_end_wait: bool = False) -> dict[str, Any]:
     """Force the user's own held chat row past the gates holding it now.
 
     One transaction under ``lock_target``: the row must be QUEUED, the user's
@@ -183,7 +184,7 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
         blocks = blocking_gates(conn, bot, GateActor("delivery_claim", row["turn_id"]))
         if only_gate_ids is not None:
             blocks = [block for block in blocks if block.id in only_gate_ids]
-        if not blocks and only_gate_ids is None:
+        if not blocks and steer_turn_end_wait:
             # TASK-3718: nothing holds it but the bot's own running turn; it
             # joins that turn at its next step instead of waiting for its end.
             return _steer_into_running_turn(conn, row, bot)

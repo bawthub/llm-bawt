@@ -253,7 +253,9 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     from ..gate_steer_escalation import stamp_send_now
 
     dispatcher = _dispatcher()
-    result = await asyncio.to_thread(stamp_send_now, dispatcher.store.engine, delivery_id, body.user_id)
+    # TASK-3718: the user's button also adds a turn-end wait to the running turn.
+    result = await asyncio.to_thread(stamp_send_now, dispatcher.store.engine, delivery_id, body.user_id,
+                                     steer_turn_end_wait=True)
     dispatcher.wake(result["bot_id"])
     return result
 
