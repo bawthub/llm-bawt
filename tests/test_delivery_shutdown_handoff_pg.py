@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
+from llm_bawt.inter_bot_delivery_retry import restart_retry_recovered
 from llm_bawt.service.turn_logs import TurnLogStore
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
 
@@ -133,3 +134,31 @@ def test_a_retracted_acceptance_lets_an_unstarted_reset_run_again(delivery_store
     assert store.expire_own_claims(claim_owner="dispatcher-old", turn_ids=[claim.turn_id]) == [claim.id]
     recovered = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.id == claim.id]
     assert recovered and recovered[0].status == "QUEUED"
+
+
+@pytest.mark.parametrize("bound, error, retried", [
+    (False, "Incomplete turn recovery: recovery_no_resumable_run.", True),
+    (False, "Incomplete turn recovery: owner lost before history binding.", True),
+    (True, "Incomplete turn recovery: recovery_run_not_terminal.", False),
+    (False, "model is not configured", False),
+])
+def test_a_turn_recovery_ended_before_any_bridge_run_is_sent_again(delivery_store, bound, error, retried):
+    """TASK-3736: shutdown landed after the turn row opened but before its
+    command was published. Nothing ran, so the message is resent once."""
+    store, sender, target = delivery_store
+    claim = _running_claim(store, sender, target)
+    with store.engine.begin() as conn:
+        conn.execute(sa_text(
+            "UPDATE turn_logs SET status='error', ended_at=now(), terminal_protocol_state='published', "
+            "agent_request_id=:request, error_text=:error WHERE id=:id"
+        ), {"id": claim.turn_id, "error": error, "request": "req-1" if bound else None})
+
+    # The same sweep that settles the original also inserts its one retry.
+    settled = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.target_bot_id == target]
+    assert [r.status for r in settled if r.id == claim.id] == ["FAILED"]
+    children = [r for r in settled if r.id != claim.id]
+    assert len(children) == (1 if retried else 0)
+    if retried:
+        assert children[0].status == "QUEUED" and "still running at shutdown" in children[0].message
+        assert store.get(claim.id).metadata["restart_retry_outcome"]["outcome"] == "retried"
+    assert not [c for c in restart_retry_recovered(store) if c.target_bot_id == target]

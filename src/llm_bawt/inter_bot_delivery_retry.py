@@ -44,6 +44,8 @@ from .message_authorship import AuthorReference
 
 logger = logging.getLogger(__name__)
 
+# Start of the error text every terminal-recovery fallback writes.
+INCOMPLETE_RECOVERY_PREFIX = "Incomplete turn recovery: "
 RESTART_RETRY_PROMPT_KEY = "inter_bot.restart_retry.continue"
 DEFAULT_RESTART_RETRY_CONTINUE = (
     "[Restart retry: the service hosting your turn on the request below "
@@ -242,7 +244,8 @@ def _turn_row(conn, turn_id: str | None) -> Any:
     if not turn_id:
         return None
     return conn.execute(sa_text(
-        "SELECT status, ended_at, request_json FROM turn_logs WHERE id=:id"
+        "SELECT status, ended_at, request_json, error_text, agent_request_id, terminal_protocol_state"
+        " FROM turn_logs WHERE id=:id"
     ), {"id": turn_id}).mappings().first()
 
 
@@ -378,9 +381,30 @@ def started_then_torn_down(conn, delivery_id: str, turn: Any) -> bool:
     """), {"id": delivery_id}).first() is not None
 
 
+def never_reached_bridge(turn: Any) -> bool:
+    """TASK-3736: terminal recovery ended this turn and no run was ever published.
+
+    A protocol turn commits its bridge request id before the command is sent
+    and refuses to send without it, so a missing id proves nothing ran. Only
+    recovery's own ending counts: a setup error that would recur is not resent.
+    """
+    view = _RowView(turn)
+    if (view.status != "error" or view.ended_at is None or view.terminal_protocol_state is None
+            or view.agent_request_id is not None
+            or not str(view.error_text or "").startswith(INCOMPLETE_RECOVERY_PREFIX)):
+        return False
+    raw = view.request_json
+    try:
+        request = json.loads(raw) if isinstance(raw, str) and raw else raw
+    except (TypeError, ValueError):
+        return False
+    return not (isinstance(request, Mapping) and request.get("abort_request"))
+
+
 def _resend_cause(conn, delivery_id: str, turn_id: str | None) -> bool:
     turn = _turn_row(conn, turn_id)
     return (restart_abort_cause(_RowView(turn)) == HOST_SHUTDOWN
+            or never_reached_bridge(turn)
             or started_then_torn_down(conn, delivery_id, turn))
 
 
