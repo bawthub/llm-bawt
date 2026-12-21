@@ -201,6 +201,8 @@ PG_ACCEPTANCE_SUITES = (
     "test_task_chain_pg.py::",
     "test_quota_fallback_reconcile_pg.py::",
     "test_remote_mail_pg.py::",
+    "test_failed_turn_log_line_pg.py::",
+    "test_tool_result_golden_pg.py::",
 )
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)
