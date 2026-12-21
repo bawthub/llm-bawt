@@ -60,11 +60,11 @@ def test_inline_code_keeps_token():
     assert out == "Run make deploy please"
 
 
-def test_inline_command_is_not_spoken():
-    # TASK-3700: a command (flag or shell punctuation) is shown, never read.
-    assert scrub_for_tts("Run `pnpm install --frozen-lockfile` now").split() == ["Run", "now"]
-    assert scrub_for_tts("Then `cd /srv && ls` again").split() == ["Then", "again"]
-    assert scrub_for_tts("Open `settings.py` first") == "Open settings.py first"
+def test_inline_command_is_read_as_text():
+    # TASK-3700: only fenced blocks are skipped; inline code keeps its words.
+    assert scrub_for_tts("Run `pnpm install --frozen-lockfile` now") == (
+        "Run pnpm install --frozen-lockfile now"
+    )
 
 
 def test_fenced_code_block_is_not_spoken():

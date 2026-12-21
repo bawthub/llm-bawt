@@ -735,14 +735,6 @@ def _strip_emotes_settled(text: str) -> str:
     return _normalize_emote_whitespace(text)
 
 
-_COMMAND_MARK_RE = re.compile(r'\s-{1,2}\w|[|&;<>$=/\\]')
-
-
-def _is_inline_command(span: str) -> bool:
-    """A shell command in inline code, unspeakable (TASK-3700)."""
-    return bool(re.search(r'\S\s+\S', span)) and bool(_COMMAND_MARK_RE.search(span))
-
-
 def scrub_for_tts(text: str) -> str:
     """Scrub a COMPLETE assistant response into clean, speakable text for TTS.
 
@@ -781,13 +773,8 @@ def scrub_for_tts(text: str) -> str:
     # Links: [text](url) -> text.
     text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
 
-    # Inline code: strip the backticks, keep the token. An inline command
-    # (a space plus a flag or shell punctuation) is dropped (TASK-3700).
-    text = re.sub(
-        r'`+([^`]*)`+',
-        lambda m: ' ' if _is_inline_command(m.group(1)) else m.group(1),
-        text,
-    )
+    # Inline code: strip the backticks, keep the token.
+    text = re.sub(r'`+([^`]*)`+', r'\1', text)
 
     # ATX headers: strip leading #'s (and trailing closing #'s).
     text = re.sub(r'^[ \t]{0,3}#{1,6}[ \t]*', '', text, flags=re.MULTILINE)
