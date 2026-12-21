@@ -132,8 +132,14 @@ def _bootstrap_schema(conn) -> None:
     _metadata.create_all(conn)
     if conn.dialect.name == "postgresql":
         # v3 created offer_target as varchar(16); "video_calibration" is 17 chars.
-        # Widening is idempotent and create_all never alters existing columns.
-        conn.execute(text("ALTER TABLE gpu_handoff_state ALTER COLUMN offer_target TYPE varchar(32)"))
+        # create_all never alters existing columns. Widen only a narrower one:
+        # a no-op ALTER still takes ACCESS EXCLUSIVE, which pg_dump blocks.
+        width = conn.execute(text(
+            "SELECT atttypmod - 4 FROM pg_attribute"
+            " WHERE attrelid = 'gpu_handoff_state'::regclass AND attname = 'offer_target'"
+        )).scalar_one()
+        if 0 < width < 32:
+            conn.execute(text("ALTER TABLE gpu_handoff_state ALTER COLUMN offer_target TYPE varchar(32)"))
         # v6 (TASK-1171): the TTS restart fence. create_all never adds columns.
         conn.execute(text("ALTER TABLE gpu_handoff_state ADD COLUMN IF NOT EXISTS tts_restart_key varchar(160)"))
         # v7 (TASK-1844): the GPU-service reconcile reservation.

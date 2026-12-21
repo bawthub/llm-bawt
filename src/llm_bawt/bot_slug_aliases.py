@@ -27,6 +27,8 @@ from collections.abc import Iterable
 
 from sqlalchemy import text
 
+from .utils.schema import trigger_exists
+
 ALIAS_TABLE = "bot_slug_aliases"
 
 # Keep identical to sanitize_table_name() and BotCreateTransaction's mapping.
@@ -60,7 +62,6 @@ BEGIN
 END $$
 """
 _GUARD_TRIGGER = (
-    f"DROP TRIGGER IF EXISTS {ALIAS_TABLE}_guard ON {ALIAS_TABLE}; "
     f"CREATE TRIGGER {ALIAS_TABLE}_guard BEFORE INSERT OR UPDATE OF old_slug ON {ALIAS_TABLE} "
     f"FOR EACH ROW EXECUTE FUNCTION {ALIAS_TABLE}_guard()"
 )
@@ -83,7 +84,10 @@ def ensure_schema(conn) -> None:
     conn.execute(text(_INDEX_DDL))
     if conn.dialect.name == "postgresql":
         conn.execute(text(_GUARD_FN))
-        conn.execute(text(_GUARD_TRIGGER))
+        # DROP/CREATE TRIGGER lock the table, so a running pg_dump would fail
+        # the whole bot-profile bootstrap; the function above carries changes.
+        if not trigger_exists(conn, ALIAS_TABLE, f"{ALIAS_TABLE}_guard"):
+            conn.execute(text(_GUARD_TRIGGER))
 
 
 def _exists(conn) -> bool:

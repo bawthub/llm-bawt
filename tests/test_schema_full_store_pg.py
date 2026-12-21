@@ -175,3 +175,56 @@ def test_llm_response_timing_columns_upgrade_in_place(full_store_db):
             "WHERE table_name = 'llm_response_records' AND column_name IN ('wait_ms', 'stream_ms')"
         )).all()
     assert sorted(rows) == [("stream_ms", "YES", "integer"), ("wait_ms", "YES", "integer")]
+
+
+def test_restart_bootstraps_succeed_while_a_dump_holds_every_table(full_store_db):
+    """TASK-3738: pg_dump holds ACCESS SHARE on every table for its whole run.
+
+    A restart re-runs each store's bootstrap. On a current schema none may need
+    ACCESS EXCLUSIVE, or that store stays down until the dump ends.
+    """
+    from llm_bawt.schema_bootstrap import _steps
+    from llm_bawt.utils import schema
+    from llm_bawt.utils.db import get_shared_engine
+
+    config, plain_engine = full_store_db
+    engine = get_shared_engine(config)  # the service engine, with its lock_timeout
+    for _, action in _steps(config, engine):
+        action()
+    for guard in list(schema._guards):
+        guard.reset_for_tests()
+
+    blocked = {}
+    with plain_engine.connect() as dump, dump.begin():
+        tables = dump.execute(text(
+            "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname = 'public'"
+        )).scalars().all()
+        assert "public.media_assets" in tables
+        dump.exec_driver_sql(f"LOCK TABLE {', '.join(tables)} IN ACCESS SHARE MODE")
+        for label, action in _steps(config, engine):
+            try:
+                action()
+            except Exception as exc:
+                blocked[label] = str(exc)[:300]
+    assert blocked == {}
+
+
+def test_guarded_drop_constraint_still_drops_a_present_one(full_store_db):
+    """TASK-3738: only a DROP that would change nothing is skipped."""
+    from sqlalchemy.exc import ProgrammingError
+
+    from llm_bawt.utils.schema import SchemaBootstrapGuard
+
+    _, engine = full_store_db
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE dropprobe (id INT CONSTRAINT dropprobe_id_key UNIQUE)")
+    drop = text("ALTER TABLE dropprobe DROP CONSTRAINT IF EXISTS dropprobe_id_key")
+    guard = SchemaBootstrapGuard()
+    assert guard.run(engine, "first", lambda conn: conn.execute(drop))
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT count(*) FROM pg_constraint WHERE conname = 'dropprobe_id_key'")).scalar_one() == 0
+    assert guard.run(engine, "again", lambda conn: conn.execute(drop))
+    with pytest.raises(ProgrammingError, match="does not exist"):
+        guard.run(engine, "missing", lambda conn: conn.execute(text(
+            "ALTER TABLE no_such_table DROP CONSTRAINT IF EXISTS some_key")))
