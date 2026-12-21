@@ -77,7 +77,7 @@ def native_runtime(request, real_storage, rig, monkeypatch):
     # Like pool/schema bootstrap, lazy bot-profile loading is provisioning,
     # not part of the warmed request's history SQL budget.
     BotManager(rig.config).list_bots()
-    model_calls, appends, reads, admissions = [], [], [], []
+    model_calls, appends, reads, admissions, session_reads = [], [], [], [], []
     real_owned = sessions._owned_session_or_404
     measure_admission = [True]
 
@@ -118,6 +118,15 @@ def native_runtime(request, real_storage, rig, monkeypatch):
     llm.client = SimpleNamespace(model_definition=llm.model_definition,
         query=query, stream_raw=stream, get_token_usage=lambda: None)
     real_add, real_load = runtime.history.add_message, runtime.history.load_history
+    real_current = runtime.history._current_session
+
+    def current(*args, **kwargs):
+        # TASK-3394/3395: context assembly reads the current session row to
+        # size the /new seed. A measured scope of its own, not unscoped SQL.
+        with capture_sql(rig.engine) as sql:
+            result = real_current(*args, **kwargs)
+        session_reads.append(sql)
+        return result
 
     def add(*args, **kwargs):
         with capture_sql(rig.engine) as sql:
@@ -133,6 +142,7 @@ def native_runtime(request, real_storage, rig, monkeypatch):
 
     monkeypatch.setattr(runtime.history, "add_message", add)
     monkeypatch.setattr(runtime.history, "load_history", load)
+    monkeypatch.setattr(runtime.history, "_current_session", current)
     service = _service(None, model_type="openai")
     service.config.DEFAULT_USER, service.config.DEFAULT_BOT = rig.user, rig.bot
     service.config.DEBUG_TURN_LOG = False
@@ -154,6 +164,7 @@ def native_runtime(request, real_storage, rig, monkeypatch):
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, service=service, llm=llm, memory=runtime,
                               appends=appends, reads=reads, admissions=admissions,
+                              session_reads=session_reads,
                               measure_admission=measure_admission, model_calls=model_calls)
 
 
@@ -214,7 +225,12 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
     # Every statement belongs to an explicit scope; nothing in the whole
     # warmed HTTP receipt (including real pings) was filtered away.
     assert len(whole.all_statements) == sum(len(sql.all_statements) for sql in
-        [*runtime.admissions, *runtime.reads, *(entry[2] for entry in runtime.appends)])
+        [*runtime.admissions, *runtime.reads, *runtime.session_reads,
+         *(entry[2] for entry in runtime.appends)])
+    assert runtime.session_reads  # the seed-sizing read really ran
+    for sql in runtime.session_reads:
+        _record(record_property, "current_session_reads", sql)
+    session_total = sum(len(sql.all_statements) for sql in runtime.session_reads)
     for role, sid, sql in runtime.appends:
         assert sid == rig.session_id
         _record(record_property, role + "_append", sql)
@@ -234,7 +250,10 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
             # longer adds a session read + UPDATE to the user append.
             assert len(sql.all_statements) == 2, sql.all_statements
             assert not any("UPDATE sessions" in s for s in sql), sql
-    assert len(whole.all_statements) == 24, whole.all_statements
+    # Active: the pinned row is the active session (one read + ping). Archived:
+    # the active read finds nothing, so the pinned row is read by id too.
+    assert session_total == (2 if status == "active" else 14), runtime.session_reads
+    assert len(whole.all_statements) == 24 + session_total, whole.all_statements
     assert _receipt(whole)["read_bearing_owner_dml"] == 2
     # Admission and context SELECTs remain in the WHOLE HTTP receipt; do not
     # sell the append optimization as a zero-SELECT whole request.
