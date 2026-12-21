@@ -330,7 +330,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     bawthub_mcp = SimpleNamespace(
         allowlist=frozenset({"memory_store"}),
         allows=lambda name, capability=None: name == "memory_store",
-        call_tool=lambda capability, name, arguments, tool_use_id=None: (
+        call_tool=lambda capability, name, arguments, tool_use_id=None, **_kw: (
             mcp_calls.append((capability, name, arguments, tool_use_id)) or "stored"),
     )
     service = _service(None, model_type="openai")
@@ -541,7 +541,7 @@ def test_accepted_agent_new_seeds_outgoing_then_routes_to_fresh_thread(monkeypat
         {"thread_session_id": "old-thread", "thread_resume_id": "old-sdk"}
         if mode == "typed" else {"thread_session_id": "fresh-thread"}
     )
-    service._resolve_active_thread_binding.side_effect = lambda *_a: (
+    service._resolve_active_thread_binding.side_effect = lambda *_a, **_kw: (
         order.append("bind") or dict(binding)
     )
     service._maybe_summarize_on_new.side_effect = lambda *_a, **_kw: order.append("summarize")
