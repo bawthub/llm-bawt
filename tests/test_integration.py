@@ -14,6 +14,15 @@ from llm_bawt.tools.loop import ToolLoop
 from llm_bawt.tools.streaming import stream_with_tools
 
 
+def _executor_mock() -> Mock:
+    """A ToolExecutor stand-in. Every loop starts by restoring tools an earlier
+    turn loaded (TASK-3488), which returns a list of names, so a bare Mock's
+    Mock return value would not do."""
+    executor = Mock()
+    executor.restore_loaded_tools.return_value = []
+    return executor
+
+
 class MockMessage:
     """Simple mock message."""
     def __init__(self, role: str, content: str):
@@ -138,7 +147,7 @@ class TestToolLoopFullFlow:
 
         # Mock executor to avoid real tool execution
         with patch('llm_bawt.tools.loop.ToolExecutor') as mock_executor_class:
-            mock_executor = Mock()
+            mock_executor = _executor_mock()
             mock_executor.execute.return_value = "Profile: name=Operator"
             mock_executor_class.return_value = mock_executor
 
@@ -168,7 +177,7 @@ class TestToolLoopFullFlow:
         client.supports_native_tools = Mock(return_value=False)
 
         with patch('llm_bawt.tools.loop.ToolExecutor') as mock_executor_class:
-            mock_executor = Mock()
+            mock_executor = _executor_mock()
             mock_executor.execute.return_value = "Found: test data"
             mock_executor_class.return_value = mock_executor
 
@@ -200,7 +209,7 @@ class TestStreamingToolLoop:
                 yield "Your profile shows name=Operator"
 
         with patch('llm_bawt.tools.streaming.ToolExecutor') as mock_executor_class:
-            mock_executor = Mock()
+            mock_executor = _executor_mock()
             mock_executor.execute.return_value = "name=Operator, occupation=developer"
             mock_executor_class.return_value = mock_executor
 
@@ -247,7 +256,7 @@ class TestStreamingToolLoop:
                 yield "Final Answer: Got it!"
 
         with patch('llm_bawt.tools.streaming.ToolExecutor') as mock_executor_class:
-            mock_executor = Mock()
+            mock_executor = _executor_mock()
             mock_executor.execute.return_value = "profile data"
             mock_executor_class.return_value = mock_executor
 
@@ -275,7 +284,7 @@ class TestStreamingToolLoop:
                 yield "Final Answer: Done"
 
         with patch('llm_bawt.tools.streaming.ToolExecutor') as mock_executor_class:
-            mock_executor = Mock()
+            mock_executor = _executor_mock()
             mock_executor.execute.return_value = "name=Operator"
             mock_executor_class.return_value = mock_executor
 

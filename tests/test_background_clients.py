@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from llm_bawt.clients.anthropic_messages_client import AnthropicMessagesClient
+from llm_bawt.clients.base import PROVIDER_MAX_RETRIES
 from llm_bawt.model_catalog import (
     AccessPath, IncompatibleModelError, ModelCatalog, ModelEndpoint, ModelIdentity,
 )
@@ -175,7 +176,8 @@ def test_anthropic_api_key_comes_from_the_access_path_owner():
         client, kind = bc.build_background_client(cfg, model_def, "m-anthropic-api")
     owner.assert_called_with(cfg, "anthropic-api")
     assert kind == "anthropic-messages" and isinstance(client, AnthropicMessagesClient)
-    sdk.assert_called_once_with(api_key="sk-test", base_url="https://a.example")
+    sdk.assert_called_once_with(api_key="sk-test", base_url="https://a.example",
+                                max_retries=PROVIDER_MAX_RETRIES)
 
 
 def test_api_key_path_without_a_connected_key_is_rejected_visibly():
