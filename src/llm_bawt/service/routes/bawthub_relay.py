@@ -8,7 +8,8 @@ the turn capability. It adds no authority beyond the MCP tools' own: it is
 read-only (GET) and confined to the task/project reads those tools already
 make (``RELAY_SCOPE``), because some BawtHub routes treat any verified service
 caller as privileged and some task writes (reorder) are UI-only. Writes go
-through the MCP task tools.
+through the MCP task tools. The one write is PATCH ``/api/feedback/<id>``
+(TASK-3646): a bot marks a feedback item fixed with a note of what changed.
 
 * Only a valid ``X-LLM-Bawt-Task-Turn-Context`` is accepted; an API key alone
   names no bot and is refused (403).
@@ -119,3 +120,13 @@ async def relay(path: str, request: Request) -> Response:
 router.add_api_route("/v1/bawthub/api/{path:path}", relay, methods=["GET"],
                      summary="Relay a bot's read of BawtHub /api (GET only)",
                      operation_id="bawthub_relay_get")
+
+
+async def relay_feedback_patch(item_id: str, request: Request) -> Response:
+    """TASK-3646: PATCH one feedback item (a bot marks it fixed). The only relayed write."""
+    return await relay(f"feedback/{item_id}", request)
+
+
+router.add_api_route("/v1/bawthub/api/feedback/{item_id}", relay_feedback_patch, methods=["PATCH"],
+                     summary="Relay a bot's update of one BawtHub feedback item",
+                     operation_id="bawthub_relay_feedback_patch")

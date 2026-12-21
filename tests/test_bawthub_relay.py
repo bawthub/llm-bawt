@@ -87,3 +87,19 @@ def test_refuses_writes(client, method):
                          headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
     assert res.status_code == 405
     assert not SEEN
+
+
+def test_feedback_item_patch_is_the_one_relayed_write(client):
+    res = client.patch("/v1/bawthub/api/feedback/fb1", json={"status": "fixed", "fixNote": "moved it"},
+                       headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
+    assert res.status_code == 200
+    req = SEEN[-1]
+    assert (req.method, str(req.url)) == ("PATCH", "http://hub.test:3000/api/feedback/fb1")
+    assert req.headers["x-agent-bot-id"] == "examplebot"
+
+
+@pytest.mark.parametrize("path", ["feedback/fb1/motion-recording", "feedback", "tasks/TASK-1"])
+def test_no_other_patch_is_relayed(client, path):
+    res = client.patch(f"/v1/bawthub/api/{path}", json={}, headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
+    assert res.status_code in (404, 405)
+    assert not SEEN

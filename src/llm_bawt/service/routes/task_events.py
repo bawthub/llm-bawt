@@ -432,3 +432,76 @@ async def publish_avatar_preset_changed(event: AvatarPresetChangedEvent):
     if stream_id is None:
         raise HTTPException(status_code=503, detail="avatar event stream unavailable")
     return {"stream_id": stream_id}
+
+
+class AvatarClipTuningChangedEvent(BaseModel):
+    """``{"_type": "avatar_clip_tuning_changed", user_id, at, modelPath, clipId, vetoedSlots, speed}``.
+
+    TASK-3589: a vote changed one clip's stored tuning; that user's open
+    viewers of ``modelPath`` apply the row. Only ``user_id``'s windows.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["avatar_clip_tuning_changed"] = Field(alias="_type")
+    user_id: UserId
+    at: int = Field(ge=0)
+    modelPath: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    clipId: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    vetoedSlots: list[Annotated[str, StringConstraints(min_length=1, max_length=40)]] = Field(max_length=20)
+    speed: float
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True)
+        event["_type"] = "avatar_clip_tuning_changed"
+        return event
+
+
+class FeedbackChangedEvent(BaseModel):
+    """``{"_type": "feedback_changed", user_id, at, item | deletedId}`` (TASK-3646).
+
+    One feedback item was created or changed (``item``, shaped like BawtHub's
+    GET /api/feedback row) or deleted (``deletedId``); open feedback lists
+    patch it in. Only ``user_id``'s windows.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["feedback_changed"] = Field(alias="_type")
+    user_id: UserId
+    at: int = Field(ge=0)
+    item: dict | None = None
+    deletedId: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
+
+    @model_validator(mode="after")
+    def _one_change(self):
+        if (self.item is None) == (self.deletedId is None):
+            raise ValueError("send exactly one of item or deletedId")
+        if self.item is not None and len(json.dumps(self.item, default=str)) > 64_000:
+            raise ValueError("item is too large to carry")
+        return self
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True, exclude_none=True)
+        event["_type"] = "feedback_changed"
+        return event
+
+
+async def _publish_user_rows(user_id: str, event: dict, what: str) -> dict:
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    stream_id = None if subscriber is None else await subscriber.publish_user_rows_event(user_id, event)
+    if stream_id is None:
+        raise HTTPException(status_code=503, detail=f"{what} event stream unavailable")
+    return {"stream_id": stream_id}
+
+
+@router.post("/v1/events/avatar-clip-tuning-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_avatar_clip_tuning_changed(event: AvatarClipTuningChangedEvent):
+    """Tell one user's open avatar viewers a clip's tuning changed. Best-effort."""
+    return await _publish_user_rows(event.user_id, event.to_event(), "avatar")
+
+
+@router.post("/v1/events/feedback-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_feedback_changed(event: FeedbackChangedEvent):
+    """Tell one user's open feedback lists an item changed or was deleted. Best-effort."""
+    return await _publish_user_rows(event.user_id, event.to_event(), "feedback")

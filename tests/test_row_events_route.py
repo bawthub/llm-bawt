@@ -153,3 +153,41 @@ def test_malformed_look_at_events_are_refused(monkeypatch, body):
     subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="5-0"))
     assert _client(monkeypatch, subscriber).post("/v1/events/look-at-changed", json=body).status_code == 422
     subscriber.publish_user_rows_event.assert_not_awaited()
+
+
+CLIP_TUNING = {
+    "_type": "avatar_clip_tuning_changed", "user_id": "user-a", "at": 1765650000000,
+    "modelPath": "/models/sample.vrm", "clipId": "idle-3", "vetoedSlots": ["idle"], "speed": 0.9,
+}
+FEEDBACK_ITEM = {"id": "fb1", "text": "Save button is hidden", "status": "fixed", "page": "/tasks",
+                 "fixNote": "moved it up", "details": {"slot": "idle"}}
+
+
+def test_clip_tuning_goes_only_to_the_owning_users_stream(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="6-0"))
+    response = _client(monkeypatch, subscriber).post("/v1/events/avatar-clip-tuning-changed", json=CLIP_TUNING)
+    assert (response.status_code, response.json()) == (202, {"stream_id": "6-0"})
+    assert subscriber.publish_user_rows_event.await_args.args == ("user-a", CLIP_TUNING)
+
+
+@pytest.mark.parametrize("body", [
+    {"_type": "feedback_changed", "user_id": "user-a", "at": 1, "item": FEEDBACK_ITEM},
+    {"_type": "feedback_changed", "user_id": "user-a", "at": 1, "deletedId": "fb1"},
+])
+def test_feedback_change_carries_its_row_to_the_owning_user(monkeypatch, body):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="7-0"))
+    response = _client(monkeypatch, subscriber).post("/v1/events/feedback-changed", json=body)
+    assert response.status_code == 202
+    assert subscriber.publish_user_rows_event.await_args.args == ("user-a", body)
+
+
+@pytest.mark.parametrize("body", [
+    {"_type": "feedback_changed", "user_id": "user-a", "at": 1},
+    {"_type": "feedback_changed", "user_id": "user-a", "at": 1, "item": FEEDBACK_ITEM, "deletedId": "fb1"},
+    {"_type": "feedback_changed", "user_id": "", "at": 1, "deletedId": "fb1"},
+    {"_type": "feedback_changed", "user_id": "user-a", "at": 1, "item": {"t": "x" * 70_000}},
+])
+def test_malformed_feedback_events_are_refused(monkeypatch, body):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="7-0"))
+    assert _client(monkeypatch, subscriber).post("/v1/events/feedback-changed", json=body).status_code == 422
+    subscriber.publish_user_rows_event.assert_not_awaited()
