@@ -1,0 +1,23 @@
+#!/bin/sh
+# bh inside the agent bridge (TASK-3684). Bots get `bh api`, pointed at this
+# installation by the container's LLM_BAWT_API_URL and authenticated as the
+# calling bot (its turn capability) or, outside a turn, the bridge's API key
+# file. The service commands (start, status, update...) manage Docker and run
+# on the host's bh; on the host, `bh api` runs this one inside the bridge.
+set -eu
+here="$(dirname "$0")"
+case "${1:-}" in
+  api)
+    shift
+    exec python3 "$here/bh-api.py" "$@" ;;
+  ''|-h|--help|help)
+    printf '%s\n' \
+      'Usage: bh api COMMAND ...   (bh api --help)' \
+      '' \
+      'Inside the agent bridge bh offers the API client only. Service commands' \
+      '(status, start, logs, update...) run on the machine that hosts BawtHub.'
+    exit 0 ;;
+  *)
+    printf 'bh: inside the agent bridge only bh api is available; run bh %s on the machine that hosts BawtHub.\n' "$1" >&2
+    exit 2 ;;
+esac

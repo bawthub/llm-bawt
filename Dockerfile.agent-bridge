@@ -192,6 +192,13 @@ RUN chmod 0755 /usr/local/bin/git-credential-bawthub
 # separate house image to pin), so the preview launcher ships here too.
 COPY docker/house-preview /usr/local/bin/house-preview
 RUN chmod 0755 /usr/local/bin/house-preview
+# TASK-3684: `bh api` for bots, pre-pointed at this installation by the
+# container's LLM_BAWT_API_URL; auth is the calling turn's capability, else
+# LLM_BAWT_API_KEY_FILE. bh-api stays as the older name for the same client.
+COPY docker/bh docker/bh-api.py /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/bh /usr/local/bin/bh-api.py \
+    && ln -s bh-api.py /usr/local/bin/bh-api \
+    && /usr/local/bin/bh api --help >/dev/null
 # TASK-2130: the general-use product skills (exported from agent-skills; see
 # tenant-skills/BUNDLE.json). Inert until CLAUDE_CODE_SKILLS_PATH names it, as
 # the tenant compose does; dev bridges keep their mounted skill tree.
