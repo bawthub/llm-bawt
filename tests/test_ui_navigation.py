@@ -249,3 +249,29 @@ def test_tool_reports_publish_failure_without_claiming_a_move(monkeypatch):
     monkeypatch.setattr(ui_tools, "_publish", broken)
     result = asyncio.run(ui_tools.ui_navigate(bot_id="vex", path="/tasks"))
     assert "not moved" in result["error"]
+
+
+def test_task_opens_the_card_popup_in_place_without_a_path(monkeypatch):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    sent = _tool(monkeypatch, "navigated")
+    result = asyncio.run(ui_tools.ui_navigate(bot_id="vex", task=" task-12 ", path="/tasks"))
+    assert result["task"] == "TASK-12" and result["path"] is None
+    assert "TASK-12 popup" in result["message"]
+    assert sent[0]["task"] == "TASK-12" and sent[0]["path"] == ""
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("TASK-3705", "TASK-3705"), ("task-7", "TASK-7"),
+    ("cm1abcdefghijklmnopqrstu", "cm1abcdefghijklmnopqrstu"),
+    ("/tasks/tasks/TASK-1", None), ("TASK-", None), ("", None),
+])
+def test_clean_task(raw, expected):
+    assert nav.clean_task(raw) == expected
+
+
+def test_tool_refuses_a_bad_task_or_no_target(monkeypatch):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    sent = _tool(monkeypatch)
+    assert "task must be" in asyncio.run(ui_tools.ui_navigate(bot_id="vex", task="../x"))["error"]
+    assert "task=TASK-N" in asyncio.run(ui_tools.ui_navigate(bot_id="vex"))["error"]
+    assert sent == []

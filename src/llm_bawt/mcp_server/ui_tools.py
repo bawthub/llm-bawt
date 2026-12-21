@@ -55,27 +55,41 @@ async def _publish(event: dict) -> str:
 
 
 @mcp.tool()
-async def ui_navigate(bot_id: str, path: str, reason: str | None = None) -> dict:
-    """Move the user's app view to an in-app page beside your chat."""
+async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None = None,
+                      task: str | None = None) -> dict:
+    """Move the user's app view to an in-app page beside your chat, or open a task card's popup in place."""
     # The signed caller check binds the call exactly as made, before cleanup.
-    arguments = {"bot_id": bot_id, "path": path, "reason": reason}
+    arguments = {"bot_id": bot_id, "path": path, "reason": reason, "task": task}
     bot_id = (bot_id or "").strip().lower()
     reason = (reason or "").strip() or None
     if not bot_id or len(bot_id) > 64:
         return {"error": "bot_id must be your bot slug"}
-    clean = nav.clean_path(path)
-    if clean is None:
-        return {"error": "path must be an in-app path such as /tasks?view=board"}
+    ref = None
+    if task is not None and str(task).strip():
+        # A card opens as its popup over the user's current page (TASK-3705);
+        # any path is ignored so the page under it stays.
+        ref = nav.clean_task(task)
+        if ref is None:
+            return {"error": "task must be a TASK-N or task id"}
+        clean = ""
+    else:
+        clean = nav.clean_path(path or "")
+        if clean is None:
+            return {"error": "give task=TASK-N for a card, or path as an in-app path such as /tasks?view=board"}
     if reason and len(reason) > nav.MAX_REASON:
         return {"error": f"reason must be at most {nav.MAX_REASON} characters"}
     refusal, caller = await asyncio.to_thread(_caller, bot_id, arguments)
     if refusal:
         return {"error": refusal}
-    event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason)
+    event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref)
     try:
         outcome = await _publish(event)
     except Exception:
         log.warning("ui_navigate: live publish failed", exc_info=True)
         return {"error": "live events unavailable; the user was not moved"}
-    return {"outcome": outcome, "path": clean, "reason": reason,
-            "message": _RESULTS[outcome].format(path=clean)}
+    target = f"the {ref} popup" if ref else clean
+    result = {"outcome": outcome, "path": clean or None, "reason": reason,
+              "message": _RESULTS[outcome].format(path=target)}
+    if ref:
+        result["task"] = ref
+    return result

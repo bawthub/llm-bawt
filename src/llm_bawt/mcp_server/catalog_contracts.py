@@ -142,7 +142,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "playground_send": "Send the user an artifact (chat card + Playground). Revise any artifact by `bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in the HTML for the app's CSS. Don't open/screenshot one you sent.",
     "home_look_at": "User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). link: app path.",
     "avatar_preset": "Your avatar's saved presets (outfits). Omit preset to list them and see the active one; preset=<name> puts it on, live.",
-    "ui_navigate": "Move the user's app view to an in-app path beside your chat; phones get a link instead. outcome says if they moved.",
+    "ui_navigate": "Move the user's app view to an in-app path beside your chat. For a task card pass task=TASK-N (no path): its popup opens over their current page. Phones get a link instead. outcome says if it happened.",
     "attachment_get": "See an uploaded image: ma_ id, upload URL/path, or TASK-N for its card images.",
     "companion_memory_search": "Search your companion memory of this user: significant moments and weekly/monthly digests. Empty query lists top moments. Read-only.",
     "companion_remember": "Keep something the user told you in companion memory now (asked to remember, or worth keeping). One sentence about them; shows in their Memories panel.",
