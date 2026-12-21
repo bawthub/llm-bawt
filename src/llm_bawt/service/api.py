@@ -400,11 +400,15 @@ async def lifespan(app):
         from .turn_terminal_protocol import TurnTerminalProtocol
         from .turn_terminal_pump import run_terminal_recovery_pump
 
+        from .turn_terminal_resume import TurnRunResumer
+
         service._terminal_recovery_stop = asyncio.Event()
+        terminal_protocol = TurnTerminalProtocol(service._turn_log_store)
         service._terminal_recovery_task = asyncio.create_task(
             run_terminal_recovery_pump(
-                TurnTerminalProtocol(service._turn_log_store), redis_subscriber,
+                terminal_protocol, redis_subscriber,
                 service._terminal_recovery_stop,
+                resume=TurnRunResumer(service, terminal_protocol, service._terminal_recovery_stop),
                 mode_resolver=lambda: resolve_global_runtime_setting(config, "terminal_recovery_mode"),
                 subscriber_factory=lambda: RedisSubscriber(config.REDIS_URL),
             ),

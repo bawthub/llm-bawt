@@ -14,7 +14,7 @@ import json
 from redis.exceptions import ResponseError
 
 from .events import AgentEvent, AgentEventKind
-from .publisher import RUN_STREAM_PREFIX
+from .publisher import RUN_STREAM_MAXLEN, RUN_STREAM_PREFIX
 from .run_contract import DONE_FIELD, RunAccepted, RunTerminal
 
 
@@ -47,7 +47,7 @@ def _decode(value):
 
 async def read_retained_run(
     redis, *, request_id: str, session_key: str, backend: str,
-    boot_id: str | None = None, max_entries: int = 10_000,
+    boot_id: str | None = None, max_entries: int = RUN_STREAM_MAXLEN,
     max_payload_bytes: int = 16 * 1024 * 1024,
 ) -> RetainedRun:
     """Read one atomic snapshot; never wait on or mutate the bridge run stream.
@@ -58,8 +58,8 @@ async def read_retained_run(
     """
     if not all(isinstance(value, str) and value.strip() for value in (request_id, session_key, backend)):
         raise ValueError("replay requires pinned request, session and backend")
-    if type(max_entries) is not int or not 1 <= max_entries <= 10_000:
-        raise ValueError("replay max_entries must be between 1 and 10000")
+    if type(max_entries) is not int or not 1 <= max_entries <= RUN_STREAM_MAXLEN:
+        raise ValueError(f"replay max_entries must be between 1 and {RUN_STREAM_MAXLEN}")
     if type(max_payload_bytes) is not int or not 1 <= max_payload_bytes <= 16 * 1024 * 1024:
         raise ValueError("replay max_payload_bytes must be between 1 and 16 MiB")
     key = f"{RUN_STREAM_PREFIX}{request_id}"

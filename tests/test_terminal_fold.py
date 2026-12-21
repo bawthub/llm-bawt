@@ -31,6 +31,18 @@ def test_full_aggregate_not_delta_sum_is_content_authority(deltas):
     assert result.assistant_done and not result.cancelled
 
 
+def test_text_after_a_tool_keeps_the_live_paragraph_break():
+    result = fold_retained_run(replay(
+        event(Kind.ASSISTANT_DELTA, text="Looking."),
+        event(Kind.TOOL_START, tool_use_id="child", parent_tool_use_id="agent"),
+        event(Kind.ASSISTANT_DELTA, text=" Still."),
+        event(Kind.TOOL_START, tool_use_id="t1"), event(Kind.TOOL_END, tool_use_id="t1", tool_result="ok"),
+        event(Kind.ASSISTANT_DELTA, text="Do"), event(Kind.ASSISTANT_DELTA, text="ne."),
+        event(Kind.ASSISTANT_DONE, text="Looking. Still.Done."),
+    ))
+    assert result.response_text == "Looking. Still.\n\nDone."
+
+
 @pytest.mark.parametrize("events", [
     [], [event(Kind.ASSISTANT_DELTA, text="cannot prove this is all")],
     [event(Kind.ERROR, text="failed")], [event(Kind.ASSISTANT_DONE, text=None)],

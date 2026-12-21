@@ -129,6 +129,15 @@ class TurnExecution:
             self.backend, self.session_key, self.request_id = backend, session_key, request_id
         self.check_cancelled()
 
+    def resume_bridge(self, *, backend: str, session_key: str, request_id: str) -> None:
+        """Adopt a run an earlier process dispatched (TASK-3745), so Stop reaches it.
+
+        The turn row already holds this binding; nothing is written or sent.
+        """
+        with self._lock:
+            self.backend, self.session_key, self.request_id = backend, session_key, request_id
+            self._dispatched = True
+
     def record_exit(self, terminal: Mapping[str, Any] | None) -> bool:
         """Stamp this run's terminal on the turn row (B1 source (a), at settle).
 

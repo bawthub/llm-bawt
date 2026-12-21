@@ -81,6 +81,7 @@ class ToolEventInterceptor:
         tool_calls: Any,
         exec_stamps: Any,
         confirmed_start_reaped: list[bool],
+        known_call_ids: dict[str, str] | None = None,
     ) -> None:
         self.ctx = ctx
         self.svc = svc
@@ -98,7 +99,8 @@ class ToolEventInterceptor:
         self._protocol_partial_text = ""
         # TASK-3378: call ids already shown as pending rows, by tool_use_id,
         # so the real tool_start reuses the id and the UI fills that row in.
-        self._pending_call_ids: dict[str, str] = {}
+        # A resumed run (TASK-3745) seeds the ids its recorded calls already have.
+        self._pending_call_ids: dict[str, str] = dict(known_call_ids or {})
         # TASK-3670: the pending row's first publish, re-sent with the args
         # the model has written so far; ids whose real start already ran.
         self._pending_rows: dict[str, dict] = {}
@@ -535,8 +537,7 @@ class ToolEventInterceptor:
             row["args_seq"] += 1
             self.publish({**row, "arguments": arguments, "ts": time.time()})
             return
-        cid = f"call_{uuid.uuid4().hex[:8]}"
-        self._pending_call_ids[tool_use_id] = cid
+        cid = self._pending_call_ids.setdefault(tool_use_id, f"call_{uuid.uuid4().hex[:8]}")
         row = {
             "_type": "tool_event",
             "event": "tool_start",
@@ -622,7 +623,7 @@ class ToolEventInterceptor:
             "exec_tracked": bool(item.get("exec_tracked")),
             # TASK-2110: requesting LLM response (None = unknown).
             "response_id": item.get("response_id"),
-            "ts": time.time(),
+            "ts": item.get("ts") or time.time(),
             "text_offset": text_chars,
             # TASK-3118: reasoning units before this call (see ToolCallRecord).
             "reasoning_offset": self.state.reasoning_units,
@@ -675,7 +676,7 @@ class ToolEventInterceptor:
             "parent_tool_use_id": item.get("parent_tool_use_id"),
             "iteration": 1,
             "provider": item.get("provider"),
-            "ts": time.time(),
+            "ts": item.get("ts") or time.time(),
             # SDK failure flag, persisted so the red error ring survives reload.
             "is_error": item.get("is_error"),
             # Enriched screenshot refs for the live tool card (TASK-483).

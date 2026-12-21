@@ -323,14 +323,17 @@ class AgentBridgeBackend(AgentBackend):
                 "Ensure REDIS_URL is set and the bridge is running."
             )
 
-        session_key = self._resolve_session_key(config)
+        # TASK-3745: reattach to a run an earlier app process started. It sends
+        # no command and binds nothing; it only reads the run's retained stream.
+        resume = config.get("resume_run")
+        session_key = resume.session_key if resume is not None else self._resolve_session_key(config)
         timeout = int(config.get("timeout_seconds", 600))
         configured_request_id = str(config.get("request_id") or "").strip()
         request_id = configured_request_id or f"req_{uuid.uuid4().hex}"
         self._active_request_id = request_id  # diagnostics only; never abort authority
         execution = config.get("turn_execution")
         pinned_steer_caps = self.steer_capabilities(config)
-        if execution is not None:
+        if execution is not None and resume is None:
             from ..steer_capabilities import encode_caps
 
             # TASK-1243: the run's steer capabilities are pinned with its binding.
@@ -348,22 +351,24 @@ class AgentBridgeBackend(AgentBackend):
         # TASK-1738: after a restart or watchdog cut-off, the resumed session
         # holds the SDK's "user rejected" text for the killed tool call; say
         # plainly that it was the system, before the agent reads it as a person.
-        prompt = with_cutoff_notice(
-            prompt, engine=_turn_log_engine(),
-            bot_id=str(config.get("bot_id") or "").strip() or None,
-            session_key=session_key, request_id=request_id,
-            reset_action=config.get("bridge_reset_action"),
-        )
-        # TASK-1692: while the user is "in the room", say so on every turn, and
-        # tell the bridge's git hook whether this turn's message asked to commit.
-        room_freeze = room_freeze_state(
-            prompt, engine=_turn_log_engine(),
-            bot_id=str(config.get("bot_id") or "").strip() or None,
-        )
-        prompt = with_room_freeze_notice(
-            prompt, room_freeze, bot_id=str(config.get("bot_id") or "").strip() or None,
-            reset_action=config.get("bridge_reset_action"),
-        )
+        room_freeze = None
+        if resume is None:
+            prompt = with_cutoff_notice(
+                prompt, engine=_turn_log_engine(),
+                bot_id=str(config.get("bot_id") or "").strip() or None,
+                session_key=session_key, request_id=request_id,
+                reset_action=config.get("bridge_reset_action"),
+            )
+            # TASK-1692: while the user is "in the room", say so on every turn, and
+            # tell the bridge's git hook whether this turn's message asked to commit.
+            room_freeze = room_freeze_state(
+                prompt, engine=_turn_log_engine(),
+                bot_id=str(config.get("bot_id") or "").strip() or None,
+            )
+            prompt = with_room_freeze_notice(
+                prompt, room_freeze, bot_id=str(config.get("bot_id") or "").strip() or None,
+                reset_action=config.get("bridge_reset_action"),
+            )
 
         # TASK-1579: a non-empty seed carries its registry framing, resolved
         # here at dispatch so bot overrides apply and bridges hold no copy.
@@ -417,7 +422,8 @@ class AgentBridgeBackend(AgentBackend):
                     local_sub = RedisSubscriber(subscriber._redis_url)
                     await local_sub.connect()
                     pending_error: RuntimeError | None = None
-                    try:
+
+                    async def _dispatch():
                         if execution is not None:
                             execution.check_cancelled()
                             # A worker detached before publication never starts the run.
@@ -571,11 +577,18 @@ class AgentBridgeBackend(AgentBackend):
                             session_key, request_id,
                         )
 
+                    try:
+                        if resume is None:
+                            await _dispatch()
+                        else:
+                            await resume.locate(local_sub._redis)
                         nonlocal first_delta_at, run_terminal_seen
                         async for event in local_sub.subscribe_run(
                             request_id, timeout_s=timeout,
                             should_stop=execution.detach_requested if execution is not None else None,
                         ):
+                            if resume is not None and resume.handled(event):
+                                continue
                             if event.kind == AgentEventKind.ASSISTANT_DELTA:
                                 delta = event.text or ""
                                 if delta:
@@ -787,6 +800,8 @@ class AgentBridgeBackend(AgentBackend):
                                     # that requested this call (None = unknown).
                                     "response_id": (event.raw or {}).get("response_id") or None,
                                 }
+                                if resume is not None:
+                                    tool_item["ts"] = event.timestamp.timestamp()
                                 _notify_event(tool_item)
                                 result_queue.put(tool_item)
 
@@ -832,6 +847,8 @@ class AgentBridgeBackend(AgentBackend):
                                         # unchanged and still backs history/reload.
                                         "attachments": event.attachments or None,
                                     }
+                                    if resume is not None:
+                                        tool_item["ts"] = event.timestamp.timestamp()
                                     _notify_event(tool_item)
                                     result_queue.put(tool_item)
 
@@ -1041,7 +1058,8 @@ class AgentBridgeBackend(AgentBackend):
                         # Never cancel a run this process is handing to its
                         # successor on shutdown (TASK-1286).
                         detached = execution is not None and execution.detach_requested()
-                        if self.name == "claude-code" and not detached:
+                        # A resumed run that is only quiet goes back to recovery.
+                        if self.name == "claude-code" and not detached and resume is None:
                             try:
                                 receipt = await local_sub.send_rpc(
                                     "chat.cancel",

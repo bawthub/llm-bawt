@@ -48,8 +48,11 @@ async def retained_terminal(redis, row, boot_id):
         return None
 
 
-async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=None):
+async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=None, resume=None):
     """Recover only an expired protocol owner, or finish an existing projection.
+
+    ``resume(turn_id)`` is called, with the lease already released, when the run
+    is confirmed still going, so its live activity can be followed again.
 
     Blocking database/heartbeat work stays off the API loop. The follower is
     private to this attempt; it never replaces a real worker's registry handle
@@ -105,13 +108,17 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
                     except IncompleteReplay:
                         incomplete = "recovery_aggregate_unavailable"
         follower.check()
-        # The 60 s budget bounds one pass, not a healthy run's lifetime.
+        # The 60 s budget bounds one pass, not a healthy run's lifetime; nor does
+        # a stream too big to read back in one pass mean the run has ended.
         still_running = incomplete == "recovery_run_live" or (
-            bound and may_defer and incomplete == "recovery_run_not_terminal" and await confirmed_live()
+            bound and may_defer and incomplete in {
+                "recovery_run_not_terminal", "run_stream_entry_limit", "run_stream_payload_limit",
+            } and await confirmed_live()
         )
         if still_running:
-            # Leave its observation row intact. The recurring recovery pump
-            # revisits on its next pass; no inference is restarted.
+            # Leave its observation row intact; ``resume`` follows the run again,
+            # and otherwise the recurring recovery pump revisits on its next
+            # pass. No inference is restarted.
             return None
         # A missing stream may be a silent live tool whose 900 s TTL elapsed.
         # Use retained exit evidence, otherwise bounded exact-request abort.
@@ -156,6 +163,8 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         await asyncio.to_thread(follower.close)
         if still_running:
             await asyncio.to_thread(follower.release)
+            if resume is not None:
+                resume(turn_id)
     # A committed winner is replayed from its own bytes, including when Stop
     # won the final race. History and publication are separately idempotent.
     await project_committed_terminal(protocol, turn_id, subscriber._pub_redis, rows_for_bot=rows_for_bot)

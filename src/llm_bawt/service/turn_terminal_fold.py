@@ -34,6 +34,46 @@ class IncompleteReplay(ValueError):
     """Use the durable-partial error path, never promote deltas to success."""
 
 
+def _live_text(events, aggregate: str) -> str:
+    """The aggregate with the paragraph breaks the live stream puts after tools.
+
+    The live path stores a blank line between a top-level tool call and the text
+    that follows it, and every recorded tool offset counts those breaks. The
+    deltas only place the breaks; when they do not match the start of the
+    aggregate, the aggregate is used as is. Same rule as ``ToolEventInterceptor``.
+    """
+    parts: list[str] = []
+    raw = 0
+    saw_tool = saw_text = False
+    pending: set[str] = set()
+
+    def add(chunk: str) -> None:
+        nonlocal saw_tool, saw_text
+        if chunk.strip():
+            if saw_tool and saw_text:
+                parts.append("\n\n")
+            saw_tool, saw_text = False, True
+        parts.append(chunk)
+
+    for event in events:
+        if event.kind is Kind.ASSISTANT_DELTA and event.text:
+            if not aggregate.startswith(event.text, raw):
+                return aggregate
+            raw += len(event.text)
+            add(event.text)
+        elif event.kind is Kind.TOOL_PENDING:
+            if event.tool_use_id not in pending:
+                saw_tool = True
+                pending.add(event.tool_use_id)
+        elif event.kind in (Kind.TOOL_START, Kind.TOOL_END):
+            pending.discard(event.tool_use_id)
+            if not event.parent_tool_use_id:
+                saw_tool = True
+    if raw < len(aggregate):
+        add(aggregate[raw:])
+    return "".join(parts)
+
+
 def fold_retained_run(replay: RetainedRun) -> ReplayContent:
     """Rebuild from the aggregate, without model, tool, DB or UI calls.
 
@@ -92,7 +132,7 @@ def fold_retained_run(replay: RetainedRun) -> ReplayContent:
                 if isinstance(ref, dict) and ref.get("asset_id"):
                     attachments[str(ref["asset_id"])] = deepcopy(ref)
     return ReplayContent(
-        response_text=aggregate.text, reasoning="".join(reasoning),
+        response_text=_live_text(replay.events, aggregate.text), reasoning="".join(reasoning),
         tools=tuple(tools.values()), token_usage=token_usage,
         attachments=tuple(attachments.values()), assistant_done=assistant_done,
         cancelled=cancelled, abort_cause=abort_cause_of(aggregate.raw) if cancelled else None,
