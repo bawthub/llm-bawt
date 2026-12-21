@@ -132,10 +132,12 @@ def cache_dir() -> Path:
 def load_spec(api: str) -> dict:
     ttl = int(os.environ.get("BH_API_CACHE_TTL", "120") or 0)
     cached = cache_dir() / f"{api}.json"
-    if ttl > 0 and cached.exists() and time.time() - cached.stat().st_mtime < ttl:
+    if ttl > 0:
+        # An unreadable cache (another user's home, a read-only one) is a miss.
         try:
-            return json.loads(cached.read_text())
-        except ValueError:
+            if time.time() - cached.stat().st_mtime < ttl:
+                return json.loads(cached.read_text())
+        except (OSError, ValueError):
             pass
     status, raw, _ = request("GET", SPECS[api])
     if status != 200:

@@ -128,6 +128,13 @@ class BhApiTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(Handler.seen, [])
 
+    def test_unreadable_spec_cache_is_a_miss(self):
+        with patch.dict(os.environ, {"BH_API_CACHE_TTL": "120"}), \
+                patch.object(bh.Path, "stat", side_effect=PermissionError(13, "denied")):
+            code, out, _ = self.run_cli("endpoints", "--api", "llm", "playground")
+        self.assertEqual(code, 0)
+        self.assertIn("/v1/playground", out)
+
     def test_key_file_used_outside_a_turn(self):
         key = Path(os.environ["XDG_CACHE_HOME"]) / "api-key"
         key.write_text("install-key\n")
