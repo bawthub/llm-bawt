@@ -61,7 +61,7 @@ def test_conditional_recovery_sends_digest_not_bearer(monkeypatch):
 
     monkeypatch.setenv("LLM_BAWT_API_URL", "http://app-fixture")
     monkeypatch.setenv("BRIDGE_CLAUDE_TOKEN_SECRET", "guard-fixture")
-    monkeypatch.setattr(helpers.httpx, "get", get)
+    monkeypatch.setattr(httpx, "get", get)
     assert helpers._fetch_broker_token(force=True, rejected_token_sha256=digest) == ("current", 2000)
     url, kwargs = captured[0]
     assert url == "http://app-fixture/v1/providers/claude/token"

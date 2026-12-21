@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-import httpx
-
 from agent_bridge import bridge_token
 from agent_bridge.content_provenance import UNTRUSTED_CONTENT_RULE
 
 # Shared with the codex bridge's seed acknowledgement (TASK-1579).
 from agent_bridge.continuity import fmt_tokens as _fmt_tokens  # noqa: F401
+
+from .broker_http import broker_get
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -411,6 +411,7 @@ def _token_expired_or_stale(expires_at: int | None) -> bool:
 
 def _fetch_broker_token(
     *, force: bool = False, rejected_token_sha256: str | None = None, account: int = 1,
+    wait_s: float | None = None,
 ) -> tuple[str | None, int | None]:
     """Read the app-owned token; optionally recover a specific rejected token.
 
@@ -427,11 +428,12 @@ def _fetch_broker_token(
     if account != 1:
         params["account"] = str(account)  # TASK-3033: a later Claude subscription
     try:
-        resp = httpx.get(
+        resp = broker_get(
             f"{api_url}/v1/providers/claude/token",
             params=params or None,
             headers=headers,
             timeout=25.0,  # a broker-side upstream refresh can take ~15s
+            wait_s=wait_s,
         )
         if resp.is_error:
             logger.warning(
@@ -456,6 +458,7 @@ def _fetch_broker_token(
 
 def _get_fresh_oauth_token(
     *, force_refresh: bool = False, rejected_token_sha256: str | None = None,
+    wait_s: float | None = None,
 ) -> str | None:
     """Return the app-owned Claude token without ever refreshing locally.
 
@@ -469,6 +472,7 @@ def _get_fresh_oauth_token(
     # 1. Broker endpoint — the app owns the refresh chain (DB row is truth).
     token, _expires_at = _fetch_broker_token(
         force=force_refresh, rejected_token_sha256=rejected_token_sha256,
+        **({} if wait_s is None else {"wait_s": wait_s}),
     )
     if token:
         return token

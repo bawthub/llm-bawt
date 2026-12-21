@@ -13,6 +13,7 @@ import os
 import httpx
 
 from agent_bridge import bridge_token
+from claude_code_bridge.broker_http import broker_get
 
 from .base import ProviderAdapter
 from .openai_chatgpt import _prompt_cache_key
@@ -43,7 +44,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
         if not app:
             raise retry_mod.BrokerAuthorizationError("App token broker is not configured")
         try:
-            response = httpx.get(
+            response = broker_get(
                 f"{app}/v1/providers/chatgpt-app/token", headers=bridge_token.headers(), timeout=30.0,
             )
             if response.status_code != 200:

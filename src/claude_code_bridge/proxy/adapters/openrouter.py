@@ -34,6 +34,7 @@ from typing import ClassVar
 import httpx
 
 from agent_bridge import bridge_token
+from claude_code_bridge.broker_http import broker_get
 
 from ..openrouter_routing import normalize_openrouter_provider
 from ..request_context import ProxyRequestContext
@@ -86,7 +87,7 @@ class OpenRouterAdapter(AnthropicPassthroughAdapter):
             )
         headers = bridge_token.headers()
         try:
-            resp = httpx.get(
+            resp = broker_get(
                 f"{api_url}/v1/providers/openrouter/token",
                 headers=headers,
                 timeout=15.0,

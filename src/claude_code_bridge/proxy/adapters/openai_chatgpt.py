@@ -23,6 +23,7 @@ from typing import ClassVar
 import httpx
 
 from agent_bridge import bridge_token
+from claude_code_bridge.broker_http import broker_get
 
 from .base import ProviderAdapter
 from .. import retry as retry_mod
@@ -178,7 +179,7 @@ class OpenAIChatGPTAdapter(ProviderAdapter):
             )
         headers = bridge_token.headers()
         try:
-            resp = httpx.get(
+            resp = broker_get(
                 f"{api_url}/v1/providers/openai_chatgpt/token",
                 params={"force": "true"} if force else None,
                 headers=headers,

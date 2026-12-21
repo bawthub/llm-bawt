@@ -82,7 +82,7 @@ def main() -> None:
     # app's token broker, but the SDK still needs *some* ANTHROPIC_AUTH_TOKEN
     # to send (the proxy ignores its value).
     from .bridge import _get_fresh_oauth_token
-    if not _get_fresh_oauth_token():
+    if not _get_fresh_oauth_token(wait_s=0):  # only a boot warning; don't hold up startup
         # TASK-835: warn, don't exit. A fresh tenant boots this stack BEFORE
         # anyone has run the setup wizard, so there is legitimately no Claude
         # credential yet. Exiting here turned that into a crash-loop with no

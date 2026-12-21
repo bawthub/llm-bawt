@@ -19,6 +19,7 @@ from typing import ClassVar
 import httpx
 
 from agent_bridge import bridge_token
+from claude_code_bridge.broker_http import broker_get
 
 from .base import ProviderAdapter
 from claude_code_bridge.settings_locations import MODELS_SETTINGS
@@ -44,7 +45,7 @@ class OpenAIAdapter(ProviderAdapter):
             )
         headers = bridge_token.headers()
         try:
-            response = httpx.get(
+            response = broker_get(
                 f"{api_url}/v1/providers/openai-api/token",
                 headers=headers,
                 timeout=15.0,
