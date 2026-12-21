@@ -211,13 +211,13 @@ def policy_status():
     return {
         "database_available": available, "bundle_etag": etag, "default_action": "allow",
         "coverage": [
-            {"backend": "mcp", "enforcement": "server", "scope": "first-party bawthub tools", "configured": True},
+            {"backend": "mcp", "enforcement": "not covered by these rules", "scope": "operations use their own approval setting; a few tools, such as sending email, always ask", "configured": True},
             {"backend": "claude-code", "enforcement": "bridge_hooks", "scope": "shell tools (Bash, BashOutput, Shell)", "configured": None},
             {"backend": "codex", "enforcement": "unsupported", "configured": None},
             {"backend": "direct", "enforcement": "unsupported", "configured": None},
         ],
         "notes": ["Bridge runtime configuration and reload acknowledgements are not reported by this API.",
-                  "Decision audit covers first-party MCP evaluations and Claude bridge gate events; Codex native tools and direct clients are uncovered.",
+                  "Decision audit covers Claude bridge gate events and BawtHub tools that always ask; other BawtHub tools, Codex native tools and direct clients are uncovered.",
                   "Claude audit uses best-effort Redis delivery and app-side database commits; transport outages, app loss or exhausted persistence retries can leave gaps. Audit failure never changes a bridge gate decision.",
                   "Audit subjects are fully redacted; invocation hashes correlate exact calls without storing their inputs.",
                   "Published reload means Redis accepted invalidation, not that any bridge installed this bundle.",

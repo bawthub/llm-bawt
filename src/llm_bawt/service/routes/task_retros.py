@@ -31,6 +31,8 @@ class RetroRead(BaseModel):
     task_refs: list[str] | None = Field(default=None, min_length=1, max_length=2)
     start: AwareDatetime | None = None
     end: AwareDatetime | None = None
+    # A caller reading a long range in weekly slices needs the quota week once.
+    include_quota: bool = True
 
     @model_validator(mode="after")
     def bounded_window(self):
@@ -55,9 +57,10 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
     try:
         with get_shared_engine(get_service().config).connect() as conn:
             # Bound query runtime as well as returned rows; no full-turn detail
-            # or provider call is hidden behind this aggregate read.
+            # or provider call is hidden behind this aggregate read. A busy week
+            # on a cold cache takes over 4 s; BawtHub gives up at 20 s.
             from sqlalchemy import text
-            conn.execute(text("SET LOCAL statement_timeout = '4000ms'"))
+            conn.execute(text("SET LOCAL statement_timeout = '15000ms'"))
             result = read_retro_turns(
                 conn, user=body.user_id, bots=bots, links=links, refs=body.task_refs,
                 start=body.start, end=body.end,
@@ -66,7 +69,7 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
                 conn, user=body.user_id, bots=bots, refs=body.task_refs,
                 start=body.start, end=body.end,
             ))
-            snapshot = cached_claude_quota()
+            snapshot = cached_claude_quota() if body.include_quota else None
             result["claude_quota"] = None
             if snapshot is not None:
                 quota = read_retro_turns(

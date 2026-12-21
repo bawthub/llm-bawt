@@ -125,6 +125,8 @@ def test_missing_subscriber_and_status_coverage(client, store, monkeypatch):
     monkeypatch.setattr(routes, "get_tool_approval_policy_store", lambda cfg: store)
     body = client.get("/v1/tool-approval-policies/status").json()
     assert all(r["enforcement"] == "unsupported" for r in body["coverage"] if r["backend"] == "codex")
+    # Rules cover shell tools only; operations have their own approval setting.
+    assert [r["enforcement"] for r in body["coverage"] if r["backend"] == "mcp"] == ["not covered by these rules"]
     assert "best-effort" in " ".join(body["notes"])
 
 
