@@ -76,6 +76,10 @@ ignore = os.environ.get("FAKE_IGNORE_TERM") == role
 
 def on_term(signum, frame):
     (d / f"{role}.term").touch()
+    if role == "service":
+        # Finishing replies are saved through the MCP server (TASK-3736).
+        time.sleep(0.6)
+        (d / "mcp_stopped_early").write_text(str((d / "mcp.term").exists()))
     if not ignore:
         sys.exit(0)
 
@@ -200,6 +204,7 @@ def test_a_shutdown_signal_reaches_both_services_and_exits_cleanly(stack, sig):
 
     assert proc.returncode == 0, out
     assert (fake / "service.term").exists() and (fake / "mcp.term").exists()
+    assert (fake / "mcp_stopped_early").read_text() == "False"
     assert not _alive(service_pid) and not _alive(mcp_pid)
     assert f"[server] {signal.Signals(sig).name} received" in out
     assert "[server] Shutdown complete" in out
@@ -226,6 +231,7 @@ def test_a_service_that_ignores_sigterm_is_killed_after_the_wait_and_exit_is_non
     # outlast communicate's own 8s timeout, and the KILL line below names it.
     assert elapsed >= 1, (elapsed, out)
     assert (fake / "service.term").exists(), "the stubborn service still got TERM first"
+    assert (fake / "mcp.term").exists(), "a stuck service must not cost the MCP server its TERM"
     assert f"force killing: {service_pid}" in out
     assert not _alive(service_pid) and not _alive(mcp_pid)
     assert "[server] Shutdown complete" in out

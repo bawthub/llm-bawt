@@ -185,19 +185,28 @@ shutdown_foreground() {
   if [[ -n "$MONITOR_SLEEP_PID" ]]; then
     kill "$MONITOR_SLEEP_PID" 2>/dev/null || true
   fi
-  local pids=() alive=() pid_file pid
-  for pid_file in "$SERVICE_PID_FILE" "$MCP_PID_FILE"; do
-    if is_running "$pid_file"; then
-      pids+=("$(cat "$pid_file")")
-    fi
-  done
-  if (( ${#pids[@]} )); then
-    kill -TERM "${pids[@]}" 2>/dev/null || true
+  local pids=() alive=() pid service_pid="" mcp_pid=""
+  if is_running "$SERVICE_PID_FILE"; then
+    service_pid="$(cat "$SERVICE_PID_FILE")"
+    pids+=("$service_pid")
+    kill -TERM "$service_pid" 2>/dev/null || true
+  fi
+  if is_running "$MCP_PID_FILE"; then
+    mcp_pid="$(cat "$MCP_PID_FILE")"
+    pids+=("$mcp_pid")
   fi
   # Count 0.2s polls rather than reading $SECONDS: that is whole seconds, so a
   # deadline taken just before a tick boundary would cut the wait short.
   local ticks=0 rc=0 max_ticks=$((SHUTDOWN_WAIT_SECONDS * 5))
   while (( ${#pids[@]} )); do
+    # The service saves finishing replies through the MCP server, so that one
+    # is stopped only once the service is gone, or in the last second of the
+    # shared deadline (TASK-3736).
+    if [[ -n "$mcp_pid" ]] && { [[ -z "$service_pid" ]] \
+        || ! kill -0 "$service_pid" 2>/dev/null || (( ticks >= max_ticks - 5 )); }; then
+      kill -TERM "$mcp_pid" 2>/dev/null || true
+      mcp_pid=""
+    fi
     alive=()
     for pid in "${pids[@]}"; do
       if kill -0 "$pid" 2>/dev/null; then

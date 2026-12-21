@@ -426,6 +426,7 @@ def _stopping_dispatcher(order):
     dispatcher._recovery = None
     dispatcher._target_tasks = {}
     dispatcher._dispatch_tasks = set()
+    dispatcher._unlaunched_turns = set()
     dispatcher.claim_owner = "dispatcher-old"
     dispatcher._dispatcher_lock = object()
     return dispatcher
@@ -525,3 +526,37 @@ def test_stop_releases_nothing_while_a_detached_worker_is_still_finalizing(monke
 
     asyncio.run(run())
     assert dispatcher.store.expired == [] and order == ["unlock"]
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_stop_releases_a_claim_cancelled_during_setup_but_not_one_already_registered(
+    monkeypatch, registry, registered,
+):
+    """TASK-3736: a turn cancelled before it registers an execution has no
+    worker to confirm, so it used to wait out its whole lease after a restart."""
+    monkeypatch.setattr(InterBotDeliveryDispatcher, "DETACH_CONFIRM_SECONDS", 0.1)
+    order: list[str] = []
+    dispatcher = _stopping_dispatcher(order)
+    dispatcher.store.payload = lambda _id: {"messages": [{"role": "user", "content": "hi"}]}
+    dispatcher.store.mark_transport_accepted = lambda _id, _token: True
+
+    async def run():
+        in_setup = asyncio.Event()
+
+        async def stream(_request):
+            if registered:
+                registry.register(_execution("turn-setup"))
+            in_setup.set()
+            await asyncio.Event().wait()
+            yield ""
+
+        dispatcher.service = SimpleNamespace(chat_completion_stream=stream)
+        record = SimpleNamespace(id="delivery-setup", claim_token="token", turn_id="turn-setup", metadata={})
+        dispatcher._dispatch_tasks.add(asyncio.create_task(dispatcher._dispatch(record)))
+        await asyncio.wait_for(in_setup.wait(), HANG_GUARD_S)
+        await dispatcher.stop()
+
+    monkeypatch.setattr(InterBotDeliveryDispatcher, "_heartbeat", lambda *_a: asyncio.sleep(HANG_GUARD_S))
+    asyncio.run(run())
+    assert dispatcher.store.expired == ([] if registered else [("dispatcher-old", ["turn-setup"])])
+    assert order == (["unlock"] if registered else ["expire", "unlock"])

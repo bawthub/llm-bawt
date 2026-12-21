@@ -159,6 +159,8 @@ class InterBotDeliveryDispatcher:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._target_tasks: dict[str, asyncio.Task] = {}
         self._dispatch_tasks: set[asyncio.Task] = set()
+        # Turns whose dispatch was cancelled during setup, before any worker (TASK-3736).
+        self._unlaunched_turns: set[str] = set()
         self._announce_tasks: set[asyncio.Task] = set()
         self.claim_owner = f"dispatcher-{uuid.uuid4().hex}"
         self._dispatcher_lock = None
@@ -334,7 +336,10 @@ class InterBotDeliveryDispatcher:
         never pass for completion (I1). A claim whose worker didn't confirm
         keeps its lease, which is the pre-TASK-1286 fallback.
         """
-        if not detached:
+        # TASK-3736: stop() has already waited for these dispatch tasks, so
+        # nothing is left running; they have no execution to confirm.
+        unlaunched = set(getattr(self, "_unlaunched_turns", ())) - {e.turn_id for e in detached}
+        if not detached and not unlaunched:
             return
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.DETACH_CONFIRM_SECONDS
@@ -345,7 +350,7 @@ class InterBotDeliveryDispatcher:
         if unconfirmed:
             logger.warning("Detached turn workers still running after %.0fs; their claims keep "
                            "their lease: %s", self.DETACH_CONFIRM_SECONDS, unconfirmed)
-        stopped = sorted(turn for turn, done in confirmed.items() if done)
+        stopped = sorted(unlaunched | {turn for turn, done in confirmed.items() if done})
         if not stopped:
             return
         try:
@@ -904,6 +909,12 @@ class InterBotDeliveryDispatcher:
             )
             if delivered:
                 await self._finish_delivered(delivered)
+        except asyncio.CancelledError:
+            from .turn_execution import turn_executions
+
+            if record.turn_id and turn_executions.get(record.turn_id) is None:
+                self._unlaunched_turns.add(record.turn_id)
+            raise
         except DeliveryTargetBusy as exc:
             # save_turn, the turn's first write, refused it: another producer
             # won the target, or a system gate went live after the claim
