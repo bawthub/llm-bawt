@@ -10,6 +10,18 @@ from .agent_context import SessionPolicy
 from .message_authorship import AuthorReference, normalize_author
 
 
+def _last_user_attachment_ids(payload: Any) -> tuple[str, ...]:
+    """Asset IDs on the payload's last user message (TASK-3660)."""
+    messages = payload.get("messages") if isinstance(payload, dict) else None
+    if not isinstance(messages, list):
+        return ()
+    for message in reversed(messages):
+        if isinstance(message, dict) and message.get("role") == "user":
+            ids = message.get("attachment_ids")
+            return tuple(i for i in ids if isinstance(i, str) and i) if isinstance(ids, list) else ()
+    return ()
+
+
 def _steer_uncertain(record: "DeliveryRecord") -> dict[str, Any] | None:
     # Deferred: the steer fence imports DeliveryRecord from this module.
     from .inter_bot_delivery_steer_fence import steer_uncertain
@@ -63,6 +75,8 @@ class DeliveryRecord:
     lane: str = "normal"
     # TASK-1249: the sender's signed turn at admission; never caller-supplied.
     sender_turn_id: str | None = None
+    # TASK-3660: images/files on a user's held chat send, so a restored row shows them.
+    user_attachment_ids: tuple[str, ...] = ()
 
     @classmethod
     def from_mapping(cls, row: Any) -> "DeliveryRecord":
@@ -121,6 +135,7 @@ class DeliveryRecord:
             assistant_message_id=payload.get("assistant_message_id") if isinstance(payload, dict) else None,
             revision=int(row.get("revision") or 0),
             lane=row.get("lane") or "normal",
+            user_attachment_ids=_last_user_attachment_ids(payload),
         )
 
     @property
@@ -223,6 +238,11 @@ class DeliveryRecord:
             # TASK-1822: a user's own held chat message isn't in history until it
             # dispatches, so a reloaded client rebuilds its row from this text.
             "user_text": self.message if self.is_user_chat_queued else None,
+            # TASK-3660: tiny refs; the list route resolves them to URL blocks.
+            "user_attachments": (
+                [{"asset_id": aid} for aid in self.user_attachment_ids]
+                if self.is_user_chat_queued else []
+            ),
         }
 
     @property

@@ -189,7 +189,25 @@ def list_deliveries(
     )
     project = (lambda row: row.to_compact()) if view == "compact" else (lambda row: row.to_api())
     views = annotate_rows(_dispatcher().store.engine, rows, [project(row) for row in rows])
+    _resolve_user_attachments(views)
     return {"deliveries": views, "total": len(rows)}
+
+
+def _resolve_user_attachments(views: list[dict]) -> None:
+    """TASK-3660: a held send's images render in its restored row. Best effort."""
+    held = [view for view in views if view.get("user_attachments")]
+    if not held:
+        return
+    from ...media.serializers import enrich_attachments_for_messages
+    from ..dependencies import get_media_asset_store
+
+    shells = [{"attachments": view["user_attachments"]} for view in held]
+    try:
+        enrich_attachments_for_messages(shells, get_media_asset_store(get_service().config))
+    except Exception:
+        shells = [{} for _ in held]  # the row still restores, without thumbnails
+    for view, shell in zip(held, shells):
+        view["user_attachments"] = shell.get("attachments") or []
 
 
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/retry", tags=["Inter-Bot Deliveries"], status_code=202)

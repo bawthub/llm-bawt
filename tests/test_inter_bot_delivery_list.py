@@ -78,6 +78,15 @@ def test_full_row_carries_text_only_for_a_users_queued_chat_message():
     assert _record().to_api()["user_text"] is None  # bot-to-bot traffic
 
 
+def test_held_chat_send_carries_its_attachment_refs():
+    payload = {"messages": [{"role": "user", "content": "look", "attachment_ids": ["ma_1", "ma_2"]}]}
+    chat = {"author_entity_type": "user", "author_entity_id": "u", "payload_json": payload,
+            "metadata_json": {"ordinary_chat": {"user": "u"}}, "message": "look"}
+    assert _record(**chat).to_api()["user_attachments"] == [{"asset_id": "ma_1"}, {"asset_id": "ma_2"}]
+    assert _record(**chat, status="DELIVERED").to_api()["user_attachments"] == []
+    assert _record().to_api()["user_attachments"] == []
+
+
 # --- filter -------------------------------------------------------------------
 
 def test_parse_statuses_accepts_single_comma_and_iterable():
