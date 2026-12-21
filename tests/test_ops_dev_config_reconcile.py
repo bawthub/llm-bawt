@@ -29,7 +29,7 @@ from tests.test_ops_app_config_reconcile import (  # noqa: F401  (source: autous
 )
 from tests.test_ops_image_deploy import JOB_ID, RENDERER, RENDERER_ID
 
-SEED = next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-dev-frontend-config")
+SEED = next(s for s in SEEDS if s["slug"] == "bawthub.recreate-dev-frontend")
 SEED_SPEC = json.loads(SEED["command_script"])
 NAME = "bawthub-frontend-1"
 DEV_DIR = "/srv/compose/bawthub"

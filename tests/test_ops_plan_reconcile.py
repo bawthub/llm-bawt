@@ -40,7 +40,7 @@ from tests.test_ops_image_deploy import JOB_ID
 NAMES = credential_names()
 PROJECT = "proj"
 SECRET = "sk-never-in-a-receipt"
-PLAN_SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.cutover-plan")
+PLAN_SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-app-crawl4ai-bridge")
 
 
 def _records(*connected):
@@ -666,11 +666,11 @@ def test_the_cutover_seed_orders_disabled_argument_free_config_rows():
     assert spec["action"] == PLAN_ACTION and PLAN_SEED["enabled"] is False
     assert PLAN_SEED["risk_level"] == "critical" and "KILLS ACTIVE AGENTS" in PLAN_SEED["approval_prompt_prefix"]
     by_slug = {s["slug"]: s for s in SEEDS}
-    retired = "llm-bawt.reconcile-codex-bridge-config"
+    retired = "llm-bawt.recreate-codex-bridge"
     assert retired not in by_slug
     assert spec["targets"] == [
-        "llm-bawt.reconcile-app-config", "llm-bawt.reconcile-crawl4ai-config",
-        "llm-bawt.reconcile-claude-code-bridge-config",
+        "llm-bawt.recreate-app", "llm-bawt.recreate-crawl4ai",
+        "llm-bawt.recreate-claude-code-bridge",
     ]
     kinds = []
     for slug in spec["targets"]:

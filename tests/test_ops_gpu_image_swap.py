@@ -104,7 +104,7 @@ def gpu_api(**kwargs):
 # ── catalog ────────────────────────────────────────────────────────────────
 
 def test_deploy_and_rollback_rows_are_the_gpu_reconcile_plus_one_argument():
-    base = json.loads(_seed("llm-bawt.reconcile-local-model-bridge-config")["command_script"])
+    base = json.loads(_seed("llm-bawt.recreate-local-model-bridge")["command_script"])
     for slug, mode, arg, good, bad in (
             ("llm-bawt.deploy-local-model-bridge-image", "deploy", "image_id", NEW_ID, "llm-bawt-local:latest"),
             ("llm-bawt.rollback-local-model-bridge-image", "rollback", "deploy_job_id", DEPLOY_JOB, "x" * 32)):

@@ -102,7 +102,7 @@ def test_target_lock_busy_from_another_process_fails_known_with_no_calls(tmp_pat
 
 # ── one Compose identity check for every consumer ─────────────────────────
 
-CONFIG_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-prod-config")["command_script"])
+CONFIG_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.recreate-prod-frontend")["command_script"])
 
 
 @pytest.mark.parametrize("label, value", [

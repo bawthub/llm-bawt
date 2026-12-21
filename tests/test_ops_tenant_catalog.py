@@ -53,7 +53,7 @@ def test_classify_enables_once_and_never_overrides_the_operator(project):
     for slug in first["classified"]:
         row = store.get_operation_by_slug(slug)
         assert row.enabled and row.updated_by == tenant_catalog.ACTOR
-    assert not store.get_operation_by_slug("llm-bawt.reconcile-app-config").enabled
+    assert not store.get_operation_by_slug("llm-bawt.recreate-app").enabled
 
     for slug in ("llm-bawt.restart-app", "llm-bawt.restart-house"):
         store.update_operation(slug, {"enabled": False}, actor="operator")
@@ -93,3 +93,35 @@ def test_main_seeds_a_fresh_catalog_before_classifying(monkeypatch, capsys):
     assert tenant_catalog.main(["--project", "t1"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert len(out["classified"]) == 6 and not out["missing"]
+
+
+def test_reconcile_rows_are_renamed_to_recreate_in_place():
+    """TASK-3695: existing "reconcile-*-config" rows (and the plan's targets)
+    become "recreate-*", keeping operator edits; reseeding adds no duplicate."""
+    store = object.__new__(OpsStore)
+    store.events = None
+    store.engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                                 poolclass=StaticPool)
+    store._ensure_tables_exist()
+    seed_all(store)
+    from sqlalchemy import text
+    with store.engine.begin() as conn:
+        for new, old in (("llm-bawt.recreate-app", "llm-bawt.reconcile-app-config"),
+                         ("llm-bawt.recreate-app-crawl4ai-bridge", "llm-bawt.cutover-plan")):
+            conn.execute(text("UPDATE ops_operations SET slug = :old WHERE slug = :new"), {"old": old, "new": new})
+            conn.execute(text("UPDATE ops_operations SET command_script = replace(command_script, :n, :o)"),
+                         {"n": f'"{new}"', "o": f'"{old}"'})
+        conn.execute(text("UPDATE ops_operations SET title = 'Reconcile llm-bawt app configuration',"
+                          " approval_prompt_prefix = 'Reconcile llm-bawt app configuration with the same image (x)',"
+                          " timeout_seconds = 4321 WHERE slug = 'llm-bawt.reconcile-app-config'"))
+    before = len(store.list_operations(include_disabled=True))
+    seed_all(store)
+    assert len(store.list_operations(include_disabled=True)) == before
+    assert store.get_operation_by_slug("llm-bawt.reconcile-app-config") is None
+    row = store.get_operation_by_slug("llm-bawt.recreate-app")
+    assert row.timeout_seconds == 4321
+    assert row.title == "Recreate llm-bawt app (same image, current config)"
+    assert row.approval_prompt_prefix == "Recreate llm-bawt app with the same image (x)"
+    plan = store.get_operation_by_slug("llm-bawt.recreate-app-crawl4ai-bridge")
+    assert '"llm-bawt.recreate-app"' in plan.command_script
+    assert "reconcile-app-config" not in plan.command_script

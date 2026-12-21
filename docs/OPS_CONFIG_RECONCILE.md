@@ -98,7 +98,7 @@ drift.
 - **Preflight** checks only cheap prerequisites (worker capability, renderer
   image); it never renders, so a queued job does not churn renderer containers.
 
-## `bawthub.reconcile-prod-config`
+## `bawthub.recreate-prod-frontend`
 
 A disabled-by-default Docker operation with **no arguments**
 (`reconcile_frontend_config`, `ops/config_reconcile.py`). It recreates the
@@ -141,7 +141,7 @@ bridges or Redis.**
 4. PATCH the live `bawthub.deploy-prod-image` row to add `compose_config` (seeds
    never update existing rows). Between steps 3 and 4 the deploy is refused, and
    the old app rejects the key, so keep this order and keep the gap short.
-5. Create `bawthub.reconcile-prod-config` disabled through the operator API,
+5. Create `bawthub.recreate-prod-frontend` disabled through the operator API,
    install and preview its `require_approval` policy, reload policies, and enable
    it only with approval. Run it through `ops_run` if a deploy reports drift.
 
@@ -157,8 +157,8 @@ serves.
 - **App kind** (`reconcile_app_config`, `ops/app_config_reconcile.py`): a
   Compose-built service with a bind-mounted source checkout. The checkout must be
   exactly the published branch head (source guard). The image is bound by ID,
-  never by tag. Current rows: `llm-bawt.reconcile-app-config` and
-  `llm-bawt.reconcile-claude-code-bridge-config`. The native
+  never by tag. Current rows: `llm-bawt.recreate-app` and
+  `llm-bawt.recreate-claude-code-bridge`. The native
   `reconcile-codex-bridge-config` row and cutover target were retired with that
   mansion service (TASK-2117); historical cutovers may still name it.
   For a bridge, the source guard
@@ -178,7 +178,7 @@ serves.
   bridge recreation ends every agent session it hosts, even with no config drift.
 - **Tagged kind** (`reconcile_tagged_config`, `ops/tagged_config_reconcile.py`):
   a service that runs a public image by moving tag (Crawl4AI,
-  `llm-bawt.reconcile-crawl4ai-config`). It binds and swaps to the **running
+  `llm-bawt.recreate-crawl4ai`). It binds and swaps to the **running
   image ID** and never re-resolves the tag, so a reconcile is never an upgrade. A
   tag that now names another local image shows on the card as `image_tag_moved`
   and is not drift. It renders with the pinned process profile
@@ -188,7 +188,7 @@ serves.
 Both kinds check `depends_on` as a precondition and verify the target's own
 in-container health URL. A failed verify restores the previous container.
 
-### The plan (`llm-bawt.cutover-plan`, `ops/plan_reconcile.py`)
+### The plan (`llm-bawt.recreate-app-crawl4ai-bridge`, `ops/plan_reconcile.py`)
 
 The spec (`reconcile_service_plan`) is an ordered list of existing catalog
 rows plus a closed probe list. The rows stay the allowlist: their env names and
@@ -271,7 +271,7 @@ Each step needs the operator's authorization.
 
 ## Dev frontend kind (TASK-1649)
 
-`bawthub.reconcile-dev-frontend-config` (`reconcile_dev_config`,
+`bawthub.recreate-dev-frontend` (`reconcile_dev_config`,
 `ops/dev_config_reconcile.py`) recreates the BawtHub hot-reload dev frontend
 from its own Compose service at the **same running image**. It never builds or
 pulls, and it binds the image by ID, never by tag.
@@ -310,7 +310,7 @@ pulls, and it binds the image by ID, never by tag.
 
 ## GPU service kind (TASK-1844)
 
-`llm-bawt.reconcile-local-model-bridge-config` is an app reconcile with
+`llm-bawt.recreate-local-model-bridge` is an app reconcile with
 `gpu: true`. It ships disabled.
 
 - **Profile** (`GPU_BUILT_PROFILE`): the built profile plus `runtime`,

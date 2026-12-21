@@ -80,7 +80,7 @@ before another action. No automatic retries or rollback are performed.
    `llm-bawt.restart-aux {"service":"crawl4ai"}`. It reads the server export at
    boot. A config reconcile may be **verify-only** and must not be substituted
    for a proven reload. If container configuration itself requires correction,
-   separately use `llm-bawt.reconcile-crawl4ai-config` under its own card; it
+   separately use `llm-bawt.recreate-crawl4ai` under its own card; it
    binds the current image, not an upgrade. Check its actual terminal receipt.
 6. Verify using the fixed app-environment command:
 

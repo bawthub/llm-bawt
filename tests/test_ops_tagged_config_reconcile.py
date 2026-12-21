@@ -502,7 +502,7 @@ GSPEC = {**{k: v for k, v in SPEC.items() if k not in _URL_KEYS}, "health_probe"
 from llm_bawt.ops.health_probe import WORKER_LABEL as PROBE_WORKER_LABEL  # noqa: E402
 
 GUARD_WORKER = {**TAGGED_WORKER, TAGGED_GUARD_LABEL: "1", PROBE_WORKER_LABEL: "1"}
-REDIS_SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.reconcile-redis-config")
+REDIS_SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-redis")
 NEW_ENV = {"CRAWL4AI_API_TOKEN": "", "NEW": "1"}
 
 

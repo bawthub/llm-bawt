@@ -23,7 +23,7 @@ from tests.test_ops_image_deploy import (
     SPEC as DEPLOY_SPEC, TOKEN_TARGET, FakeDocker, _labels, _worker_request, compose_project,
 )
 
-SEED = next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-prod-config")
+SEED = next(s for s in SEEDS if s["slug"] == "bawthub.recreate-prod-frontend")
 SPEC = json.loads(SEED["command_script"])
 REF = REPO + "@sha256:" + "a" * 64
 WORKER = "sha256:" + "0" * 64

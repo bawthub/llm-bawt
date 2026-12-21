@@ -307,9 +307,9 @@ def test_config_approval_displays_names_mounts_and_enum_values_only(capability):
     store = FakeStore(_policy(PolicyAction.REQUIRE_APPROVAL), order)
     mcp = _server(store, order, executed)
     approved = snapshot(ConfigDocker(compose=DRIFTED))
-    approved["operation"] = {"slug": "bawthub.reconcile-prod-config", "risk_level": "high"}
+    approved["operation"] = {"slug": "bawthub.recreate-prod-frontend", "risk_level": "high"}
     mcp._test_ops.prepare_invocation = lambda operation, args: approved
-    clean = {"operation": "bawthub.reconcile-prod-config", "args": {}}
+    clean = {"operation": "bawthub.recreate-prod-frontend", "args": {}}
     stamp = mint_mcp_call_context(
         capability=capability, tool_name="ops_run", tool_input=clean,
         tool_use_id="toolu_config", agent_request_id="req_config",

@@ -28,7 +28,7 @@ from tests.test_ops_app_config_reconcile import (
 )
 from tests.test_ops_image_deploy import JOB_ID, RENDERER_ID, compose_project
 
-SEED = next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-backend-config")
+SEED = next(s for s in SEEDS if s["slug"] == "bawthub.recreate-backend")
 SPEC = json.loads(SEED["command_script"])
 NAME = SPEC["container_name"]
 BACKEND_DIR = "/srv/compose/bawthub"
@@ -271,7 +271,7 @@ def test_a_pulling_policy_refuses(policy):
 
 def test_the_frontend_profile_still_refuses_build_and_its_own_pull_policies_are_unchanged():
     ref = "ghcr.io/bawthub/frontend@sha256:" + "a" * 64
-    frontend = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-prod-config")["command_script"])
+    frontend = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.recreate-prod-frontend")["command_script"])
 
     def rendered(**service):
         return json.loads(json.dumps(compose_project(**service)).replace("${BAWTHUB_FRONTEND_IMAGE}", ref))
@@ -568,7 +568,7 @@ def test_seed_classifies_every_app_mount_the_compose_files_declare():
     # The worker refuses an unclassified mount (source_mount_unclassified), so a
     # mount added to Compose without a seed entry blocks every app reconcile
     # and the cutover plan at the approval card. Fail here instead.
-    spec = json.loads(next(s for s in SEEDS if s["slug"] == "llm-bawt.reconcile-app-config")["command_script"])
+    spec = json.loads(next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-app")["command_script"])
     classified = set(spec["source_mounts"]) | set(spec["data_mounts"])
     destinations = _compose_app_destinations()
     assert {"/app/src", "/run/bawthub-service-token"} <= set(destinations)  # parser reads the real files

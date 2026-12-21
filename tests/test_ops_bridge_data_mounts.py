@@ -13,7 +13,7 @@ from tests.ops_install_rows import SEEDS
 
 HOME = "/home/operator"
 PROJECT = f"{HOME}/dev/llm-bawt"
-SLUGS = ("llm-bawt.reconcile-claude-code-bridge-config", "llm-bawt.deploy-claude-code-bridge-image",
+SLUGS = ("llm-bawt.recreate-claude-code-bridge", "llm-bawt.deploy-claude-code-bridge-image",
          "llm-bawt.rollback-claude-code-bridge-image")
 
 

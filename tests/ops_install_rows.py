@@ -117,8 +117,8 @@ _IMAGE_SEEDS: list[dict[str, Any]] = [
 
 # Install-only reconcile rows split out of the product _CONFIG_SEEDS list.
 _CONFIG_ROWS: list[dict[str, Any]] = [{
-    "slug": "bawthub.reconcile-prod-config",
-    "title": "Reconcile production frontend configuration",
+    "slug": "bawthub.recreate-prod-frontend",
+    "title": "Recreate production frontend (same image, current config)",
     "description": (
         "Recreate frontend-prod from its declared Compose service using the SAME pinned image. "
         "No build or pull. Approval binds the running container and the rendered configuration "
@@ -145,13 +145,13 @@ _CONFIG_ROWS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_HIGH,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile production configuration with the same image (brief interruption)",
+    "approval_prompt_prefix": "Recreate production with the same image (brief interruption)",
 }, {
     # TASK-1474 step 4: the BawtHub backend, also Compose-built, recreated at
     # the same image. Not a self-target (the app serves the approval), so no
     # start delay. Same refusals and trust block as the app row.
-    "slug": "bawthub.reconcile-backend-config",
-    "title": "Reconcile BawtHub backend configuration",
+    "slug": "bawthub.recreate-backend",
+    "title": "Recreate BawtHub backend (same image, current config)",
     "description": (
         "Recreate the BawtHub backend from its declared Compose service using the SAME running image. "
         "Always recreates to load the approved bind-mounted source, even when configuration matches. "
@@ -197,13 +197,13 @@ _CONFIG_ROWS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_HIGH,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile BawtHub backend configuration with the same image (cuts voice sessions)",
+    "approval_prompt_prefix": "Recreate BawtHub backend with the same image (cuts voice sessions)",
 }, {
     # TASK-1649: the BawtHub hot-reload DEV frontend, Compose-built and
     # recreated at the same image. It serves its live working tree, so there is
     # no source guard; it is never a production target.
-    "slug": "bawthub.reconcile-dev-frontend-config",
-    "title": "Reconcile BawtHub dev frontend configuration",
+    "slug": "bawthub.recreate-dev-frontend",
+    "title": "Recreate BawtHub dev frontend (same image, current config)",
     "description": (
         "Recreate the BawtHub hot-reload dev frontend from its declared Compose service using the SAME "
         "running image. No build or pull; the image is bound by ID, never by tag. Approval shows changed "
@@ -233,7 +233,7 @@ _CONFIG_ROWS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_MEDIUM,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile the BawtHub dev frontend configuration with the same image (dev only)",
+    "approval_prompt_prefix": "Recreate the BawtHub dev frontend with the same image (dev only)",
 }]
 
 
@@ -331,8 +331,8 @@ _POCKET_SEEDS: list[dict[str, Any]] = [
         "approval_prompt_prefix": "Roll back Pocket TTS worker image",
     },
     {
-        "slug": "bawthub.reconcile-pocket-tts-config",
-        "title": "Reconcile Pocket TTS worker configuration",
+        "slug": "bawthub.recreate-pocket-tts",
+        "title": "Recreate Pocket TTS worker (same image, current config)",
         "description": (
             "Recreate the Pocket TTS worker from its declared Compose service using the SAME pinned image. "
             "No build or pull. Approval shows changed names only, never values. Verifies health and "
@@ -358,7 +358,7 @@ _POCKET_SEEDS: list[dict[str, Any]] = [
         "max_concurrent": 1,
         "risk_level": RISK_HIGH,
         "category": "configuration",
-        "approval_prompt_prefix": "Reconcile Pocket TTS worker configuration with the same image",
+        "approval_prompt_prefix": "Recreate Pocket TTS worker with the same image",
     },
 ]
 

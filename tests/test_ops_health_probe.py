@@ -31,7 +31,7 @@ from tests.test_ops_image_deploy import (
 )
 
 POCKET = {slug: json.loads(SEED[slug]["command_script"]) for slug in (
-    "bawthub.deploy-pocket-tts", "bawthub.rollback-pocket-tts", "bawthub.reconcile-pocket-tts-config")}
+    "bawthub.deploy-pocket-tts", "bawthub.rollback-pocket-tts", "bawthub.recreate-pocket-tts")}
 POCKET_DEPLOY = POCKET["bawthub.deploy-pocket-tts"]
 POCKET_REPO = POCKET_DEPLOY["image_repository"]
 POCKET_REF = f"{POCKET_REPO}@{DIGEST}"
@@ -80,7 +80,7 @@ def test_every_image_family_seed_declares_a_valid_probe():
         "deploy_image", "rollback_image", "reconcile_frontend_config", "reconcile_frontend_routing"}]
     assert {s["slug"] for s in image_family} >= {
         "bawthub.deploy-prod-image", "bawthub.deploy-pocket-tts", "bawthub.rollback-pocket-tts",
-        "bawthub.reconcile-pocket-tts-config"}
+        "bawthub.recreate-pocket-tts"}
     for seed in image_family:
         spec = json.loads(seed["command_script"])
         validate_health_probe(spec["health_probe"])
@@ -600,7 +600,7 @@ def test_worker_dockerfile_ships_the_probe_module_and_both_labels():
 # ── TASK-1811: the app requires the probe ───────────────────────────────────
 
 FRONTEND_SLUGS = ("bawthub.deploy-prod-image", "bawthub.rollback-prod-image",
-                  "bawthub.reconcile-prod-config")
+                  "bawthub.recreate-prod-frontend")
 
 
 @pytest.mark.parametrize("slug", FRONTEND_SLUGS + tuple(POCKET))
@@ -622,7 +622,7 @@ def _store_with(tmp_path, slug):
 
 
 def test_store_refuses_a_patch_that_drops_the_probe(tmp_path):
-    slug = "bawthub.reconcile-prod-config"
+    slug = "bawthub.recreate-prod-frontend"
     store = _store_with(tmp_path, slug)
     spec = json.loads(SEED[slug]["command_script"])
     spec.pop("health_probe")
@@ -634,7 +634,7 @@ def test_dispatch_refuses_a_legacy_row_without_a_probe(tmp_path):
     from sqlalchemy import text
 
     from llm_bawt.ops.service import OpsDispatchError, OpsService
-    slug = "bawthub.reconcile-prod-config"
+    slug = "bawthub.recreate-prod-frontend"
     store = _store_with(tmp_path, slug)
     spec = json.loads(SEED[slug]["command_script"])
     spec.pop("health_probe")

@@ -30,6 +30,6 @@ def test_enabled_restart_tts_is_a_restart_capability_of_bawthub_tts():
 
 
 def test_backend_reconcile_row_no_longer_carries_docker_access():
-    spec = json.loads(BY_SLUG["bawthub.reconcile-backend-config"]["command_script"])
+    spec = json.loads(BY_SLUG["bawthub.recreate-backend"]["command_script"])
     assert not any("docker.sock" in mount for mount in spec["data_mounts"])
     assert not {"BAWTHUB_TTS_DOCKER_CONTAINER", "BAWTHUB_COMPOSE_PROJECT"} & set(spec["env_names"])

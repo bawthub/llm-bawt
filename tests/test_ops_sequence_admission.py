@@ -289,8 +289,8 @@ def test_unsupported_and_nested_children_are_refused_before_child_admission(acti
 
 
 @pytest.mark.parametrize("slug", [
-    "llm-bawt.cutover-plan", "bawthub.deploy-prod-image",
-    "bawthub.reconcile-prod-config", "bawthub.reconcile-dev-frontend-config",
+    "llm-bawt.recreate-app-crawl4ai-bridge", "bawthub.deploy-prod-image",
+    "bawthub.recreate-prod-frontend", "bawthub.recreate-dev-frontend",
 ])
 def test_other_catalog_plans_deploys_and_config_kinds_cannot_be_nested(slug):
     row = next(row for row in SEEDS if row["slug"] == slug)

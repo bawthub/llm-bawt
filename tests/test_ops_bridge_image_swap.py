@@ -70,7 +70,7 @@ def preflight(monkeypatch):
 # ── catalog ────────────────────────────────────────────────────────────────
 
 def test_rows_are_the_bridge_reconcile_plus_one_argument_and_quiesce():
-    base = json.loads(_seed("llm-bawt.reconcile-claude-code-bridge-config")["command_script"])
+    base = json.loads(_seed("llm-bawt.recreate-claude-code-bridge")["command_script"])
     for slug, mode, arg, good, bad in (
             ("llm-bawt.deploy-claude-code-bridge-image", "deploy", "image_id", NEW_ID, "llm-bawt-agent-bridge:latest"),
             ("llm-bawt.rollback-claude-code-bridge-image", "rollback", "deploy_job_id", DEPLOY_JOB, "x" * 32)):

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from .models import (
@@ -384,8 +385,8 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     # TASK-1474: the same for the llm-bawt app, whose image Compose builds.
     # The app serves the approval itself, so the worker waits start_delay
     # for the reply to drain; the ops reconciler records the outcome.
-    "slug": "llm-bawt.reconcile-app-config",
-    "title": "Reconcile llm-bawt app configuration",
+    "slug": "llm-bawt.recreate-app",
+    "title": "Recreate llm-bawt app (same image, current config)",
     "description": (
         "Recreate the llm-bawt app from its declared Compose service using the SAME running image. "
         "Always recreates to load the approved bind-mounted source, even when configuration matches. "
@@ -442,13 +443,13 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_HIGH,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile llm-bawt app configuration with the same image (cuts in-flight turns)",
+    "approval_prompt_prefix": "Recreate llm-bawt app with the same image (cuts in-flight turns)",
 }, {
     # TASK-1844: the GPU local-model bridge, Compose-built from the CUDA image.
     # ``gpu: true`` selects the native-CDI GPU profile; the job reserves the
     # GPU handoff row from insert until its outcome is known.
-    "slug": "llm-bawt.reconcile-local-model-bridge-config",
-    "title": "Reconcile local-model-bridge configuration",
+    "slug": "llm-bawt.recreate-local-model-bridge",
+    "title": "Recreate local-model-bridge (same image, current config)",
     "description": (
         "Recreate the GPU local-model bridge from its declared Compose service using the SAME running image. "
         "Always recreates to load the approved bind-mounted source. No build or pull; the image is bound by "
@@ -498,12 +499,12 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_HIGH,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile local-model-bridge configuration with the same image (unloads local models)",
+    "approval_prompt_prefix": "Recreate local-model-bridge with the same image (unloads local models)",
 }, {
     # TASK-1476: Crawl4AI runs a public image by tag; recreated at the SAME
     # local image (never pulled). A cutover plan target.
-    "slug": "llm-bawt.reconcile-crawl4ai-config",
-    "title": "Reconcile Crawl4AI configuration",
+    "slug": "llm-bawt.recreate-crawl4ai",
+    "title": "Recreate Crawl4AI (same image, current config)",
     "description": (
         "Recreate Crawl4AI from its declared Compose service using the SAME local image the running "
         "container uses. No pull; a moved tag is reported, never followed. Approval shows changed names, "
@@ -529,14 +530,14 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_HIGH,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile Crawl4AI configuration with the same image (cuts page fetches)",
+    "approval_prompt_prefix": "Recreate Crawl4AI with the same image (cuts page fetches)",
 }, {
     # TASK-1831: Redis carries the agent bridge transport and runs a public
     # tagged image with no HTTP endpoint, so its own Docker healthcheck is the
     # probe. Shared infrastructure: the Compose source guard binds the rendered
     # service to the published branch head and a clean tree.
-    "slug": "llm-bawt.reconcile-redis-config",
-    "title": "Reconcile Redis configuration",
+    "slug": "llm-bawt.recreate-redis",
+    "title": "Recreate Redis (same image, current config)",
     "description": (
         "Recreate Redis from its declared Compose service using the SAME local image the running "
         "container uses. No pull; a moved tag is reported, never followed. Refuses unless the checkout "
@@ -565,15 +566,15 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_CRITICAL,
     "category": "configuration",
-    "approval_prompt_prefix": "Reconcile Redis configuration with the same image (interrupts the bridge transport)",
+    "approval_prompt_prefix": "Recreate Redis with the same image (interrupts the bridge transport)",
 }, *(
     # TASK-1476: the agent bridges, Compose-built from the shared bridge image
     # and recreated at the same image. Same refusals and trust block as the
     # app row. The source guard binds the bridge's OWN source; the agents it
     # hosts run code from the mounted workspace by design.
     {
-        "slug": f"llm-bawt.reconcile-{bridge}-config",
-        "title": f"Reconcile {bridge} configuration",
+        "slug": f"llm-bawt.recreate-{bridge}",
+        "title": f"Recreate {bridge} (same image, current config)",
         "description": (
             f"Recreate {bridge} from its declared Compose service using the SAME running image. "
             "Always recreates to load the approved bind-mounted source, even when configuration matches. No build "
@@ -608,7 +609,7 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
         "max_concurrent": 1,
         "risk_level": RISK_CRITICAL,
         "category": "configuration",
-        "approval_prompt_prefix": f"Reconcile {bridge} configuration with the same image (KILLS ACTIVE AGENTS)",
+        "approval_prompt_prefix": f"Recreate {bridge} with the same image (KILLS ACTIVE AGENTS)",
     }
     for bridge, port, data_mounts, env_names in (
         ("claude-code-bridge", 8681,
@@ -639,7 +640,7 @@ def _gpu_image_swap_seed(mode: str, slug: str, title: str, arg: dict, descriptio
     """TASK-2299: the local-model-bridge GPU reconcile, recreating onto another
     LOCAL image by ID (deploy) or back to a deploy's recorded previous image
     (rollback). Same target, guard and verification as the reconcile row."""
-    base = next(s for s in _CONFIG_SEEDS if s["slug"] == "llm-bawt.reconcile-local-model-bridge-config")
+    base = next(s for s in _CONFIG_SEEDS if s["slug"] == "llm-bawt.recreate-local-model-bridge")
     spec = json.loads(base["command_script"])
     spec["image_swap"] = mode
     name = next(iter(arg))
@@ -676,7 +677,7 @@ def _bridge_image_swap_seed(mode: str, slug: str, title: str, arg: dict, descrip
     LOCAL image by ID (deploy) or back to a deploy's recorded previous image
     (rollback). Same guards as the reconcile; the image is built beforehand
     from published source and its pinned constraints, never by this op."""
-    base = next(s for s in _CONFIG_SEEDS if s["slug"] == "llm-bawt.reconcile-claude-code-bridge-config")
+    base = next(s for s in _CONFIG_SEEDS if s["slug"] == "llm-bawt.recreate-claude-code-bridge")
     spec = json.loads(base["command_script"])
     spec["image_swap"] = mode
     # TASK-3216: houses run this bridge's image; move them with it.
@@ -725,8 +726,8 @@ _DESTINATIONS = sorted(DESTINATION_PROBES)
 # app had; any failure reverts every recreated target in reverse. Every
 # target is its own catalog row and must itself be enabled.
 _PLAN_SEEDS: list[dict[str, Any]] = [{
-    "slug": "llm-bawt.cutover-plan",
-    "title": "Cut over llm-bawt services to their declared configuration",
+    "slug": "llm-bawt.recreate-app-crawl4ai-bridge",
+    "title": "Recreate the app, Crawl4AI and claude-code-bridge (same images, current config)",
     "description": (
         "Recreate the app, Crawl4AI and the claude-code bridge in that order, each at "
         "its SAME image and each only after the previous one is verified. Approval shows every target's "
@@ -742,13 +743,13 @@ _PLAN_SEEDS: list[dict[str, Any]] = [{
     "working_directory": None,
     "command_script": _spec(
         action="reconcile_service_plan",
-        targets=["llm-bawt.reconcile-app-config", "llm-bawt.reconcile-crawl4ai-config",
-                 "llm-bawt.reconcile-claude-code-bridge-config"],
-        records_target="llm-bawt.reconcile-app-config",
-        probes=[{"id": "crawl4ai_bearer", "target": "llm-bawt.reconcile-app-config"},
-                {"id": "web_fetch", "target": "llm-bawt.reconcile-app-config"},
-                {"id": "anthropic_models", "target": "llm-bawt.reconcile-app-config"},
-                {"id": "broker", "target": "llm-bawt.reconcile-claude-code-bridge-config"}],
+        targets=["llm-bawt.recreate-app", "llm-bawt.recreate-crawl4ai",
+                 "llm-bawt.recreate-claude-code-bridge"],
+        records_target="llm-bawt.recreate-app",
+        probes=[{"id": "crawl4ai_bearer", "target": "llm-bawt.recreate-app"},
+                {"id": "web_fetch", "target": "llm-bawt.recreate-app"},
+                {"id": "anthropic_models", "target": "llm-bawt.recreate-app"},
+                {"id": "broker", "target": "llm-bawt.recreate-claude-code-bridge"}],
     ),
     "args_schema_json": _schema({
         "accept_loss": {"type": "array", "maxItems": len(_DESTINATIONS),
@@ -761,7 +762,7 @@ _PLAN_SEEDS: list[dict[str, Any]] = [{
     "max_concurrent": 1,
     "risk_level": RISK_CRITICAL,
     "category": "configuration",
-    "approval_prompt_prefix": "Cut over llm-bawt services (KILLS ACTIVE AGENTS, cuts chat turns)",
+    "approval_prompt_prefix": "Recreate the app, Crawl4AI and claude-code-bridge (KILLS ACTIVE AGENTS, cuts chat turns)",
     # Off until an operator enables it: holds every agent's turns first.
     "quiesce_enabled": False,
     "quiesce_timeout_seconds": 600,
@@ -775,9 +776,9 @@ _PLAN_SEEDS: list[dict[str, Any]] = [{
 _SEQUENCE_OPERATIONS = [
     "llm-bawt.restart-app",
     "bawthub.restart-frontend",
-    "llm-bawt.reconcile-app-config",
-    "llm-bawt.reconcile-crawl4ai-config",
-    "llm-bawt.reconcile-claude-code-bridge-config",
+    "llm-bawt.recreate-app",
+    "llm-bawt.recreate-crawl4ai",
+    "llm-bawt.recreate-claude-code-bridge",
 ]
 
 _SEQUENCE_SEEDS: list[dict[str, Any]] = [{
@@ -1107,6 +1108,7 @@ def seed_all(store) -> tuple[list[str], list[str]]:
     """
     inserted: list[str] = []
     skipped: list[str] = []
+    rename_recreate_slugs(store)
     for seed in SEEDS:
         row = store.seed_operation_if_missing(seed)
         if row is None:
@@ -1115,6 +1117,58 @@ def seed_all(store) -> tuple[list[str], list[str]]:
             inserted.append(seed["slug"])
     _adopt_host_key_container(store)
     return inserted, skipped
+
+
+_RENAMED_SLUGS = {"llm-bawt.cutover-plan": "llm-bawt.recreate-app-crawl4ai-bridge",
+                  "bawthub.reconcile-prod-config": "bawthub.recreate-prod-frontend"}
+_RECONCILE_SLUG = re.compile(r"^(llm-bawt|bawthub)\.reconcile-(.+)-config$")
+
+
+def _renamed_slug(slug: str) -> str | None:
+    if slug in _RENAMED_SLUGS:
+        return _RENAMED_SLUGS[slug]
+    match = _RECONCILE_SLUG.match(slug)
+    return f"{match[1]}.recreate-{match[2]}" if match else None
+
+
+def _recreate_wording(text: str, suffix: str) -> str:
+    """"Reconcile X configuration[ with …]" -> "Recreate X …"; the plan's "Cut over llm-bawt services"."""
+    text = re.sub(r"^Cut over llm-bawt services( to their declared configuration)?",
+                  "Recreate the app, Crawl4AI and claude-code-bridge", text)
+    text = re.sub(r"^Reconcile (.*?) configuration with", r"Recreate \1 with", text)
+    return re.sub(r"^Reconcile (.*) configuration$", lambda m: f"Recreate {m[1]}{suffix}", text)
+
+
+def rename_recreate_slugs(store) -> list[tuple[str, str]]:
+    """TASK-3695: "reconcile-*-config" rows recreate containers, so they are
+    named ``recreate-*``. Renames existing rows in place, keeping their
+    operator edits and revisions; job history keeps the slug it ran under.
+    Targets named inside other rows (plans, sequences) follow."""
+    engine = getattr(store, "engine", None)
+    if engine is None:
+        return []
+    from sqlalchemy import text
+
+    renames: list[tuple[str, str]] = []
+    with engine.begin() as conn:
+        rows = conn.execute(text("SELECT slug, title, approval_prompt_prefix FROM ops_operations")).all()
+        existing = {row[0] for row in rows}
+        for old, title, prefix in rows:
+            new = _renamed_slug(old)
+            if not new or new in existing:
+                continue
+            renames.append((old, new))
+            conn.execute(text("UPDATE ops_operations SET slug = :new, title = :title, approval_prompt_prefix = :prefix"
+                              " WHERE slug = :old"),
+                         {"old": old, "new": new, "title": _recreate_wording(title or "", " (same image, current config)"),
+                          "prefix": _recreate_wording(prefix, "") if prefix else prefix})
+            for table in ("ops_operation_revisions", "ops_catalog_proposals"):
+                conn.execute(text(f"UPDATE {table} SET operation_slug = :new WHERE operation_slug = :old"),
+                             {"old": old, "new": new})
+            conn.execute(text("UPDATE ops_operations SET command_script = replace(command_script, :q_old, :q_new)"
+                              " WHERE command_script LIKE :like"),
+                         {"q_old": f'"{old}"', "q_new": f'"{new}"', "like": f'%"{old}"%'})
+    return renames
 
 
 def _adopt_host_key_container(store) -> None:

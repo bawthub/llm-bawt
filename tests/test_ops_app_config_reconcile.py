@@ -33,13 +33,13 @@ from tests.test_ops_image_deploy import (
 )
 from llm_bawt.service.routes.service_auth import require_service_token
 
-SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.reconcile-app-config")
+SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-app")
 SEED_SPEC = json.loads(SEED["command_script"])
 # An install lists its app-data env names; the generic seed lists none.
 SPEC = {**SEED_SPEC, "env_names": ["LLM_BAWT_SERVICE_PORT", "NEW", "XAI_API_KEY"]}
 APP_OP = {**SEED, "enabled": True, "command_script": json.dumps(SPEC)}
 OPERATION = {"version": 7, "updated_at": "2026-10-27T01:02:03+00:00", "updated_by": "catalog-editor"}
-FRONTEND_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.reconcile-prod-config")["command_script"])
+FRONTEND_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "bawthub.recreate-prod-frontend")["command_script"])
 APP_NAME = SPEC["container_name"]
 TAG = f"{SPEC['compose_project']}-{SPEC['compose_service']}"
 APP_DIR = "/srv/compose/llm-bawt"
@@ -860,10 +860,10 @@ def test_env_names_are_distinct_plain_names_never_a_runtime_variable(names, matc
 def test_a_first_run_card_lists_everything_it_trusts():
     bound = binding(AppDocker(compose=app_compose(environment={"LLM_BAWT_SERVICE_PORT": "8642",
                                                                "XAI_API_KEY": SECRET})))
-    text = card(bound, "Run llm-bawt.reconcile-app-config?")
+    text = card(bound, "Run llm-bawt.recreate-app?")
     lines = text.splitlines()
     assert lines[:6] == [
-        "Run llm-bawt.reconcile-app-config?",
+        "Run llm-bawt.recreate-app?",
         "FIRST RUN: every mount and environment name below is newly trusted.",
         "Catalog revision: v7, updated 2026-10-27T01:02:03+00:00 by catalog-editor (self-reported)",
         "Source mounts (verified against the commit): /app/alembic.ini, /app/migrations, /app/server.sh, /app/src",

@@ -22,7 +22,7 @@ def _compose_names(service: str) -> set[str]:
 
 @pytest.mark.parametrize("bridge", ["claude-code-bridge"])
 def test_bridge_seed_classifies_every_compose_env_name(bridge):
-    seed = next(s for s in SEEDS if s["slug"] == f"llm-bawt.reconcile-{bridge}-config")
+    seed = next(s for s in SEEDS if s["slug"] == f"llm-bawt.recreate-{bridge}")
     spec = seed["command_script"]
     spec = json.loads(spec) if isinstance(spec, str) else spec
     unclassified = _compose_names(bridge) - set(PRODUCT_ENV) - set(spec["env_names"])

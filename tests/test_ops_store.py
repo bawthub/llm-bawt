@@ -406,7 +406,7 @@ def _seed(slug):
 def test_seed_inherits_install_interpolation_env_from_sibling_row():
     """TASK-2305: new rows for a Compose service take the install's HOME."""
     store = _store()
-    sibling = _seed("llm-bawt.reconcile-local-model-bridge-config")
+    sibling = _seed("llm-bawt.recreate-local-model-bridge")
     spec = json.loads(sibling["command_script"])
     spec["compose_config"]["interpolation_env"] = {"HOME": "/home/operator"}
     store.seed_operation_if_missing({**sibling, "command_script": json.dumps(spec)})

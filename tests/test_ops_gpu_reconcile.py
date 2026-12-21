@@ -115,7 +115,7 @@ def set_state(engine, **values):
         conn.execute(_state.update().where(_state.c.id == 1).values(**values))
 
 
-def reserve(store, key="k1", slug="llm-bawt.reconcile-local-model-bridge-config"):
+def reserve(store, key="k1", slug="llm-bawt.recreate-local-model-bridge"):
     with Session(store.engine) as session, session.begin():
         GpuHandoffFence.gpu_reconcile(key, slug)(session)
 
@@ -256,7 +256,7 @@ def test_settle_releases_known_and_holds_uncertain(store):
 
 # ── The seeded target passes the production source guard ────────────────────
 
-SEED_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "llm-bawt.reconcile-local-model-bridge-config")
+SEED_SPEC = json.loads(next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-local-model-bridge")
                        ["command_script"])
 PROJECT = "/srv/compose/llm-bawt"
 # The NVIDIA CUDA base image's own Config.Env, as the running target inherits it.

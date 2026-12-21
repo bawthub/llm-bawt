@@ -157,6 +157,6 @@ def test_probe_counts_only_required_imports(tmp_path, source, ok):
 def test_bridge_seeds_carry_the_preflight():
     rows = {row["slug"]: row["command_script"] for row in SEEDS}
     modules = {"claude_code_bridge.__main__", "codex_bridge.__main__", "agent_bridge.house_preview_supervisor"}
-    for slug in ("llm-bawt.restart-bridge", "llm-bawt.reconcile-claude-code-bridge-config"):
+    for slug in ("llm-bawt.restart-bridge", "llm-bawt.recreate-claude-code-bridge"):
         config = validate_spec(rows[slug])["import_preflight"]
         assert config["source_mount"] == "/app/src" and set(config["modules"]) == modules

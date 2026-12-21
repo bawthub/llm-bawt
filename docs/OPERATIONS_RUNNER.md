@@ -341,7 +341,7 @@ classification. Image-only tenants need no runtime-source binding.
 See [OPS_CONFIG_RECONCILE.md](OPS_CONFIG_RECONCILE.md). `deploy_image` specs
 require `compose_config`; a deploy refuses with `config_drift` (names only) when
 the running target differs from its rendered Compose service, at approval and
-again in the worker under the target lock. `bawthub.reconcile-prod-config`
+again in the worker under the target lock. `bawthub.recreate-prod-frontend`
 (disabled seed, no arguments) recreates the target from its Compose service at
 the same pinned image. Both need a worker image labelled
 `llm-bawt.ops.config-reconcile="1"`; without it they refuse with
@@ -1012,7 +1012,7 @@ approval, not an automatic test of the enabled action.
 ### CI-published images, row health probes and the hardened profile (TASK-1801; not activated)
 
 `bawthub.deploy-pocket-tts` / `bawthub.rollback-pocket-tts` /
-`bawthub.reconcile-pocket-tts-config` reuse the same worker for the CPU
+`bawthub.recreate-pocket-tts` reuse the same worker for the CPU
 pocket-tts worker. They seed **disabled** with `require_approval` policies.
 
 * **Binding `ci_publish`.** A deploy spec with `binding: "ci_publish"` binds to

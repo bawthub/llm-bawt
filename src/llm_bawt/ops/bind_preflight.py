@@ -7,7 +7,7 @@ every refusal it reports. It creates no job and opens no approval, so it can
 run before a cutover window instead of discovering refusals inside it::
 
     docker exec llm-bawt-app python -m llm_bawt.ops.bind_preflight \\
-        llm-bawt.reconcile-app-config [--args '{"name": "value"}']
+        llm-bawt.recreate-app [--args '{"name": "value"}']
 
 Exit status: 0 when the binding would be prepared, 1 on a refusal, 2 on usage.
 """
@@ -42,7 +42,7 @@ def run(operation: str, args: dict | None, prepare, out=sys.stdout) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="bind_preflight", description=__doc__.split("\n\n")[0])
-    parser.add_argument("operation", help="operation slug, e.g. llm-bawt.reconcile-app-config")
+    parser.add_argument("operation", help="operation slug, e.g. llm-bawt.recreate-app")
     parser.add_argument("--args", dest="args", default=None, help="operation arguments as a JSON object")
     ns = parser.parse_args(argv)
     try:
