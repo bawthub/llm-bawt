@@ -28,7 +28,7 @@ from .. import bridge_gate
 from ..dependencies import get_service
 from ..health_changes import health_changes, publish
 from ..http_errors import internal_error
-from ..providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH
+from ..providers.base import AUTH_API_KEY, AUTH_CLI_OAUTH, AUTH_DEVICE_OAUTH, STATUS_CONNECTED
 from ..providers.ollama import AUTH_ENDPOINT
 from ..providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
 from ..providers.registry import all_adapters, get_adapter
@@ -289,6 +289,7 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
         raise HTTPException(
             status_code=400, detail="Invalid provider credential", headers={"Cache-Control": "no-store"},
         ) from None
+    previous = await run_in_threadpool(_stored_secret, adapter, provider_id)
     try:
         result = await run_in_threadpool(adapter.set_api_key, body.api_key.get_secret_value())
     except Exception:  # noqa: BLE001 — storage/upstream errors may contain credentials
@@ -297,12 +298,24 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
     if not result.ok:
         raise HTTPException(status_code=400, detail=result.detail or "invalid API key")
     record = adapter.store.load(provider_id)
+    from ..usage import credential_saved
+
+    await credential_saved(provider_id, key_changed=previous is None or record is None or record.secret != previous)
     return {
         "status": "connected",
         "account": result.account,
         "connection": record.public() if record else None,
         "background_model": await run_in_threadpool(_background_model_after_connect),
     }
+
+
+def _stored_secret(adapter, provider_id: str) -> dict | None:
+    """The connected key's secret before a save, to tell a replacement from a re-save."""
+    try:
+        record = adapter.store.load(provider_id)
+    except Exception:  # noqa: BLE001 — unknown prior key counts as a change
+        return None
+    return dict(record.secret or {}) if record is not None and record.status == STATUS_CONNECTED else None
 
 
 def _background_model_after_connect() -> str | None:

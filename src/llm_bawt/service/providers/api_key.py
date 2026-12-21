@@ -106,6 +106,11 @@ class ApiKeyAdapter(ProviderAdapter):
         account, detail, meta = self._probe_with_metadata(key)
         if account is None:
             return ValidateResult(ok=False, detail=detail)
+        # Re-saving the same key is not a new connection: keep its connected_at,
+        # which floors its spend and keeps its balance anchor valid.
+        prior = self.store.load(self.id)
+        same_key = (prior is not None and prior.status == STATUS_CONNECTED
+                    and (prior.secret or {}).get(_SECRET_FIELD) == key)
         record = ConnectionRecord(
             provider=self.id,
             status=STATUS_CONNECTED,
@@ -113,6 +118,7 @@ class ApiKeyAdapter(ProviderAdapter):
             account=account,
             meta=meta,
             secret={_SECRET_FIELD: key},
+            connected_at=prior.connected_at if same_key else None,
         )
         self.store.save(record)
         logger.info("%s API key connected (account=%s)", self.label, account)

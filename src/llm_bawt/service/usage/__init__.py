@@ -221,6 +221,31 @@ def clear_balance(provider: str) -> bool:
     return _balance_store().clear(provider)
 
 
+async def credential_saved(connection_id: str, *, key_changed: bool) -> None:
+    """A provider key was saved: drop what belonged to the old key, push fresh reports.
+
+    A different key may bill another account, so an anchored balance and its
+    counted spend are cleared (the page asks for the new balance) and every
+    balance report paid by that connection is re-read and pushed to open
+    windows, which never refetch on their own. Re-saving the same key keeps
+    the anchor. Never raises: the key is saved either way.
+    """
+    adapters = [a for a in list(_REGISTRY.values()) if getattr(a, "connection_id", None) == connection_id]
+    for adapter in adapters:
+        try:
+            mode = await asyncio.to_thread(getattr, adapter, "balance_mode")
+            if not mode:
+                continue
+            if key_changed and mode == BALANCE_ANCHOR:
+                await asyncio.to_thread(clear_balance, adapter.provider)
+            invalidate_cache(adapter.provider)
+            from .usage_push import publish_report
+
+            await publish_report(await get_usage(adapter.provider, force=True))
+        except Exception as exc:  # noqa: BLE001 — open windows resync; the page can still be refreshed
+            logger.warning("Balance reset after key save failed for %s: %s", adapter.provider, type(exc).__name__)
+
+
 def get_adapter(provider: str) -> UsageAdapter | None:
     _ensure_claude_provider(provider)
     return _REGISTRY.get(provider)
