@@ -1147,10 +1147,13 @@ def rename_recreate_slugs(store) -> list[tuple[str, str]]:
     engine = getattr(store, "engine", None)
     if engine is None:
         return []
-    from sqlalchemy import text
+    from sqlalchemy import inspect, text
 
     renames: list[tuple[str, str]] = []
     with engine.begin() as conn:
+        # An install that never proposed a catalog edit has no proposals table.
+        slug_tables = [t for t in ("ops_operation_revisions", "ops_catalog_proposals")
+                       if inspect(conn).has_table(t)]
         rows = conn.execute(text("SELECT slug, title, approval_prompt_prefix FROM ops_operations")).all()
         existing = {row[0] for row in rows}
         for old, title, prefix in rows:
@@ -1162,7 +1165,7 @@ def rename_recreate_slugs(store) -> list[tuple[str, str]]:
                               " WHERE slug = :old"),
                          {"old": old, "new": new, "title": _recreate_wording(title or "", " (same image, current config)"),
                           "prefix": _recreate_wording(prefix, "") if prefix else prefix})
-            for table in ("ops_operation_revisions", "ops_catalog_proposals"):
+            for table in slug_tables:
                 conn.execute(text(f"UPDATE {table} SET operation_slug = :new WHERE operation_slug = :old"),
                              {"old": old, "new": new})
             conn.execute(text("UPDATE ops_operations SET command_script = replace(command_script, :q_old, :q_new)"
