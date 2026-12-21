@@ -42,6 +42,9 @@ def test_provider_list_reports_keyed_provider_on(monkeypatch):
 # TASK-3682: the provider list says why a provider is off, bots don't get
 # generate_image without an image key, and the tool says why if called anyway.
 
+# Load the server first: it registers media_generation_tools itself, and
+# importing that module first loops back through attachment_tools.
+from llm_bawt.mcp_server import server as _server  # noqa: E402,F401
 from llm_bawt.mcp_server import catalog, media_generation_tools  # noqa: E402
 
 
