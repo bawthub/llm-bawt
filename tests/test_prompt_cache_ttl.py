@@ -163,3 +163,13 @@ def test_native_turn_unset_leaves_cli_default(monkeypatch, ttl) -> None:
 def test_proxy_turn_never_emits_ttl() -> None:
     env = _env(use_proxy=True, ttl="5m", model="local/qwen3.8:27b-64k")
     assert PROMPT_CACHE_TTL_ENV not in env
+
+
+def test_native_turn_streams_tool_args_while_written(monkeypatch) -> None:
+    # TASK-3670: without the flag a Bash command arrives whole at the end.
+    monkeypatch.setattr(
+        "claude_code_bridge.native_auth._get_fresh_oauth_token", lambda **_: None
+    )
+    flag = "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"
+    assert _env(use_proxy=False, ttl=None)[flag] == "1"
+    assert flag not in _env(use_proxy=True, ttl=None, model="local/qwen3.8:27b-64k")

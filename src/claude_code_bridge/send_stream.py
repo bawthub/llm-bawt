@@ -289,6 +289,11 @@ class ClaudeStreamMixin:
             # Native only: proxy upstreams have their own (or no) prompt cache,
             # so the TTL knob is not sent where it has no verified meaning.
             sdk_env.update(prompt_cache_ttl_env(prompt_cache_ttl))
+            # TASK-3670: without this the API sends a string tool argument
+            # (a Bash command, a file body) whole after the model finishes
+            # writing it, so the tool box can't show it as it is written.
+            # The CLI drops the flag on its own if an endpoint refuses it.
+            sdk_env["CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"] = "1"
         # Both paths: the app-resolved compact threshold drives when the CLI
         # auto-compacts (the CLI caps it at the model's window).
         sdk_env.update(compact_window_env(compact_threshold))
