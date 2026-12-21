@@ -764,7 +764,7 @@ class DeliverySender:
         from .inter_bot_images import (
             ImageRefError, accepts_images, clean_asset_ids, image_warning, require_images,
         )
-        from .media import get_media_store
+        from .media import MediaRegistryUnavailable, get_media_store
 
         try:
             ids = clean_asset_ids(asset_ids)
@@ -772,6 +772,8 @@ class DeliverySender:
                 await asyncio.to_thread(require_images, ids, get_media_store())
         except ImageRefError as exc:
             raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
+        except MediaRegistryUnavailable as exc:
+            raise DeliveryRefused(status_code=503, detail=str(exc)) from exc
         if not ids or target_bot is None:
             return ids, None
         accepts = await asyncio.to_thread(accepts_images, self.service.config, target_bot)

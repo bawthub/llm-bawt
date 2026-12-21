@@ -150,6 +150,17 @@ class MediaAssetNotFound(LookupError):
     """Raised by :meth:`MediaStore.read_variant` when no DB row matches the id."""
 
 
+class MediaRegistryUnavailable(BlobBackendUnavailable):
+    """The running service has no ``media_assets`` DB right now; it retries by itself.
+
+    Not "not found": the asset may well exist. A subclass so every route that
+    maps an unreachable backend to 503 covers this too.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("image store unavailable, retry shortly")
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -190,6 +201,8 @@ class MediaStore:
         root: Path | None = None,
         db: MediaAssetStore | None = None,
         backend: BlobBackend | None = None,
+        *,
+        registry_required: bool = False,
     ):
         self.root = Path(root) if root is not None else resolve_media_root()
         if backend is None:
@@ -200,6 +213,13 @@ class MediaStore:
             backend = get_blob_backend("media_store", fs_root=self.root)
         self.backend = backend
         self.db = db
+        # The service's store must never answer "unknown asset" or hand out an
+        # unregistered ID while its DB is down (TASK-3738). Tests may go DB-less.
+        self.registry_required = registry_required
+
+    def _check_registry(self) -> None:
+        if self.db is None and self.registry_required:
+            raise MediaRegistryUnavailable()
 
     # ------------------------------------------------------------------
     # Upload
@@ -239,6 +259,7 @@ class MediaStore:
             raise ValueError(
                 f"source must be one of {ALLOWED_SOURCES!r}, got {source!r}"
             )
+        self._check_registry()
         strategy = self._resolve_kind(kind, original_mime)
         if replace_key is not None:
             # Internal opt-in, never accepted from the public upload route.
@@ -435,6 +456,7 @@ class MediaStore:
 
     def stat(self, asset_id: str) -> MediaAsset | None:
         """Return the asset row without reading any bytes, or ``None``."""
+        self._check_registry()
         if self.db is None:
             return None
         row = self.db.get_by_id(asset_id)
@@ -460,6 +482,7 @@ class MediaStore:
         :raises BlobBackendUnavailable: if the backend can't be reached
             at all. The DB row is left in place so the GC pass can retry.
         """
+        self._check_registry()
         if self.db is None:  # tests
             return
         row = self.db.get_by_id(asset_id)
@@ -504,6 +527,7 @@ class MediaStore:
             return False
 
     def _require_row(self, asset_id: str) -> dict:
+        self._check_registry()
         if self.db is None:
             raise MediaAssetNotFound(
                 f"MediaStore has no DB attached; cannot resolve asset_id={asset_id!r}"
@@ -525,7 +549,7 @@ _singleton_lock = threading.Lock()
 # the runtime schema bootstrap) must not leave the process DB-less until a
 # restart, so later calls retry with a capped exponential backoff.
 _DB_RETRY_INITIAL_S = 5.0
-_DB_RETRY_MAX_S = 300.0
+_DB_RETRY_MAX_S = 30.0
 _db_retry_at: float = 0.0
 _db_retry_delay: float = _DB_RETRY_INITIAL_S
 
@@ -548,8 +572,7 @@ def _attach_db_if_due(store: MediaStore) -> None:
     try:
         db = _build_media_asset_db()
     except Exception as e:
-        # Keep serving the blob path (tests + early boot), but log loudly
-        # so prod doesn't silently lose metadata, and try again later.
+        # Calls refuse with MediaRegistryUnavailable until a retry succeeds.
         logger.warning(
             "MediaStore has no DB (retrying in %.0fs): %s", _db_retry_delay, e
         )
@@ -580,7 +603,7 @@ def get_media_store() -> MediaStore:
         return store
     with _singleton_lock:
         if _singleton is None:
-            _singleton = MediaStore(db=None)
+            _singleton = MediaStore(db=None, registry_required=True)
         if _singleton.db is None:
             _attach_db_if_due(_singleton)
         return _singleton

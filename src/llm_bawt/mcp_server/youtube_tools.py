@@ -43,13 +43,15 @@ async def _run(fn) -> dict:
 def _media(asset_id: str) -> tuple[bytes, str]:
     """An uploaded file's bytes and type, from the media store by ma_ id."""
     from llm_bawt.integrations.connections import IntegrationError
-    from llm_bawt.media import get_media_store
+    from llm_bawt.media import MediaRegistryUnavailable, get_media_store
 
     ref = (asset_id or "").strip()
     if not ref.startswith("ma_"):
         raise IntegrationError("youtube_invalid_asset")
     try:
         data, mime = get_media_store().read_variant(ref, "original")
+    except MediaRegistryUnavailable as exc:
+        raise IntegrationError(str(exc)) from None
     except Exception:  # noqa: BLE001 - missing or unreadable asset
         raise IntegrationError("youtube_asset_not_found") from None
     return data, (mime or "").lower()

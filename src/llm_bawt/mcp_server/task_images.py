@@ -87,11 +87,11 @@ def _key(url: str) -> str:
 
 
 def _lookup_assets(asset_ids: list[str]) -> dict[str, dict[str, Any]]:
-    from llm_bawt.media import get_media_store
+    from llm_bawt.media import MediaRegistryUnavailable, get_media_store
 
     db = get_media_store().db
     if db is None:
-        raise ImageRefError("the upload registry is unavailable")
+        raise MediaRegistryUnavailable()
     return {row["id"]: row for row in db.get_many(asset_ids)}
 
 

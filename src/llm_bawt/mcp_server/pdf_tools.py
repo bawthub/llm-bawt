@@ -255,11 +255,11 @@ async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES) -> dict[str,
 
 
 def _get_row(asset_id: str) -> dict[str, Any]:
-    from llm_bawt.media import get_media_store
+    from llm_bawt.media import MediaRegistryUnavailable, get_media_store
 
     db = get_media_store().db
     if db is None:
-        raise PdfConvertError("the media registry is unavailable")
+        raise MediaRegistryUnavailable()
     row = db.get_by_id(asset_id)
     if row is None:
         raise PdfConvertError(f"unknown upload id: {asset_id}")

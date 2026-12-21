@@ -97,6 +97,32 @@ def test_retry_backoff_doubles_and_caps(isolated_store, monkeypatch):
     assert media_store._db_retry_delay == media_store._DB_RETRY_MAX_S
 
 
+def test_service_store_without_db_says_unavailable(isolated_store, monkeypatch):
+    """TASK-3738: never "unknown asset", and never an ID nobody registered."""
+    from llm_bawt.mcp_server.task_images import _lookup_assets
+    from llm_bawt.media import MediaRegistryUnavailable
+    from llm_bawt.playground.service import source_from_asset
+
+    def build():
+        raise RuntimeError("lock timeout")
+
+    monkeypatch.setattr(media_store, "_build_media_asset_db", build)
+    store = media_store.get_media_store()
+    for call in (
+        lambda: store.stat("ma_1"),
+        lambda: store.read_variant("ma_1", "original"),
+        lambda: store.upload(b"x", "text/plain", "tool_generated", None),
+        lambda: source_from_asset(store, "ma_1", 1000),
+        lambda: _lookup_assets(["ma_1"]),
+    ):
+        with pytest.raises(MediaRegistryUnavailable, match="image store unavailable, retry shortly"):
+            call()
+
+
+def test_backoff_never_exceeds_thirty_seconds():
+    assert media_store._DB_RETRY_MAX_S <= 30
+
+
 def test_concurrent_callers_build_db_once(isolated_store, monkeypatch):
     calls = {"n": 0}
     gate = threading.Event()
