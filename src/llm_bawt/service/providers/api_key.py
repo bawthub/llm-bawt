@@ -20,6 +20,7 @@ import os
 from collections.abc import Sequence
 
 from ...utils.config import Config
+from llm_bawt.settings_locations import PROVIDER_SETTINGS
 from .base import (
     AUTH_API_KEY,
     HEALTH_BROKEN,
@@ -247,7 +248,7 @@ def resolve_stored_api_key(config: Config, provider_id: str, env_vars: Sequence[
                 logger.warning(
                     "Using %s from the environment for provider '%s' because no "
                     "connection is stored (deprecated; connect the key in "
-                    "Settings → Providers). Checked: %s.",
+                    f"{PROVIDER_SETTINGS}). Checked: %s.",
                     var, provider_id, ", ".join(env_vars),
                 )
             return value

@@ -222,7 +222,7 @@ class TestBraveFailuresAreErrors:
         message = str(caught.value)
         assert caught.value.provider is SearchProvider.BRAVE
         assert caught.value.status_code == status
-        assert "rejected the API key" in message and "Settings → Providers" in message
+        assert "rejected the API key" in message and "Settings → Integrations (/settings/integrations)" in message
         assert f"HTTP {status}" in message
         assert "test-key" not in message
 

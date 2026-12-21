@@ -10,6 +10,7 @@ import logging
 
 from .responses_client import ResponsesClient
 from ..utils.config import Config
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ class GrokClient(ResponsesClient):
         if not effective_key:
             raise ValueError(
                 "xAI API key not found. Connect the xAI provider in the UI "
-                "(Settings → Providers)."
+                f"({MODELS_SETTINGS})."
             )
 
         super().__init__(

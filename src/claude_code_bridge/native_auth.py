@@ -28,6 +28,7 @@ import llm_bawt.claude_accounts as claude_accounts
 
 from ._bridge_helpers import _fetch_broker_token, _get_fresh_oauth_token
 from .provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled, fetch_provider_api_key
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 
@@ -137,7 +138,7 @@ class AnthropicOAuthRoute(NativeAuthRoute):
             raise NativeCredentialUnavailable(
                 f"endpoint is {self.access_path} but {claude_accounts.label(self.account)} "
                 "is not connected (the app's Claude token broker returned nothing); "
-                "connect it in Settings → Providers"
+                f"connect it in {MODELS_SETTINGS}"
             )
         self._last_oauth_token = token
         env = self._cleared()

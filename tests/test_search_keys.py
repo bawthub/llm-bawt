@@ -173,7 +173,7 @@ def test_web_search_skips_a_provider_whose_record_is_unusable(monkeypatch, code)
     assert SearchProvider.BRAVE not in providers and SearchProvider.TAVILY not in providers
     assert SearchProvider.DUCKDUCKGO in providers
     assert not isinstance(client, BraveSearchClient)
-    assert "Settings → Providers" in reason or "credential store" in reason
+    assert "Settings → Integrations (/settings/integrations)" in reason or "credential store" in reason
     assert "config-key" not in reason
 
 
@@ -341,7 +341,7 @@ def test_web_search_for_an_unusable_brave_says_why_and_never_serves_ddg(monkeypa
     assert result["providers"] == [] and result["count"] == 0
     assert set(result["errors"]) == {"brave"}
     assert result["error"] == result["errors"]["brave"]
-    assert "Settings → Providers" in result["error"] or "credential store" in result["error"]
+    assert "Settings → Integrations (/settings/integrations)" in result["error"] or "credential store" in result["error"]
     assert "config-key" not in str(result)
 
 
@@ -457,4 +457,4 @@ def test_the_search_tool_says_when_ddg_stood_in_for_the_configured_provider(monk
     stood_in = search()
     assert "https://d.example" in stood_in
     assert "These results are from duckduckgo instead." in stood_in
-    assert "Settings → Providers" in stood_in
+    assert "Settings → Integrations (/settings/integrations)" in stood_in

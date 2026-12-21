@@ -22,6 +22,7 @@ from ..tools.formats.dsml import (
     parse_dsml_tool_calls,
 )
 import logging
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ class OpenAIClient(LLMClient):
         if not self.api_key and not base_url:
             raise ValueError(
                 "OpenAI API key not found. Connect the OpenAI API provider in "
-                "the UI (Settings → Providers)."
+                f"the UI ({MODELS_SETTINGS})."
             )
         
         # Use dummy key for local servers if none provided

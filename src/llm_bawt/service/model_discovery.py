@@ -25,6 +25,7 @@ from agent_bridge.chatgpt_models import (
 
 from ..utils.config import Config
 from .curated_models import CURATED_CLAUDE_MODELS, CURATED_KEY, curated_claude_rows
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -549,13 +550,13 @@ class KimiCodingDiscoveryProvider(ModelDiscoveryProvider):
         except ConnectionUnavailable as exc:
             raise ModelDiscoveryError(
                 f"The stored Kimi For Coding key is unusable ({exc.code}); "
-                "reconnect it in Settings → Providers",
+                f"reconnect it in {MODELS_SETTINGS}",
                 status_code=503,
             ) from None
         if not key:
             raise ModelDiscoveryError(
                 "Kimi discovery requires a Kimi For Coding key; connect it in "
-                "Settings → Providers",
+                f"{MODELS_SETTINGS}",
                 status_code=503,
             )
         return key

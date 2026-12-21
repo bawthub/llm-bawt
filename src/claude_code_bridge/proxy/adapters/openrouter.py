@@ -38,6 +38,7 @@ from agent_bridge import bridge_token
 from ..openrouter_routing import normalize_openrouter_provider
 from ..request_context import ProxyRequestContext
 from .anthropic_passthrough import AnthropicPassthroughAdapter
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ class OpenRouterAdapter(AnthropicPassthroughAdapter):
             raise RuntimeError(
                 f"OpenRouter key broker returned {resp.status_code}: "
                 f"{(resp.text or '')[:200]} — connect an OpenRouter API key "
-                "in Settings → Providers."
+                f"in {MODELS_SETTINGS}."
             )
         key = (resp.json() or {}).get("access_token")
         if not key:

@@ -9,6 +9,7 @@ import logging
 from typing import Any
 
 import httpx
+from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ class NewsAPIClient:
             Formatted string of articles
         """
         if not self._api_key:
-            return "Error: NewsAPI key not configured. Connect it in Settings → Providers."
+            return f"Error: NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}."
 
         try:
             client = self._get_client()
@@ -176,7 +177,7 @@ class NewsAPIClient:
             Formatted string of headlines
         """
         if not self._api_key:
-            return "Error: NewsAPI key not configured. Connect it in Settings → Providers."
+            return f"Error: NewsAPI key not configured. Connect it in {INTEGRATIONS_SETTINGS}."
 
         try:
             client = self._get_client()

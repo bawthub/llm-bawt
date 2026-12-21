@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
+from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +286,7 @@ class BraveSearchClient(SearchClient):
         """GET ``path`` and return the JSON body, or raise :class:`SearchError`."""
         if not self._api_key:
             logger.error("Brave API key not configured")
-            raise SearchError(self.PROVIDER, "Brave Search has no API key. Connect it in Settings → Providers.")
+            raise SearchError(self.PROVIDER, f"Brave Search has no API key. Connect it in {INTEGRATIONS_SETTINGS}.")
         try:
             for attempt in range(2):
                 _PACER.wait()
@@ -437,7 +438,7 @@ def _status_error(response: httpx.Response) -> SearchError:
 
     if status in (401, 403) or code == "SUBSCRIPTION_TOKEN_INVALID":
         logger.error("Brave rejected the API key (%s)", detail)
-        message = f"Brave Search rejected the API key ({detail}). Reconnect it in Settings → Providers."
+        message = f"Brave Search rejected the API key ({detail}). Reconnect it in {INTEGRATIONS_SETTINGS}."
     elif status == 429:
         logger.warning("Brave rate limit exceeded (%s)", detail)
         message = f"Brave Search rate limit exceeded ({detail})."

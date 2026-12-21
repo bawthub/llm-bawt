@@ -16,6 +16,7 @@ from .base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text
 from .usage_hook import report_usage
 from ..models.message import Message
 from ..utils.config import Config
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ class ResponsesClient(LLMClient):
         if not self.api_key and not base_url:
             raise ValueError(
                 "OpenAI API key not found. Connect the OpenAI API provider in "
-                "the UI (Settings → Providers)."
+                f"the UI ({MODELS_SETTINGS})."
             )
 
         effective_key = self.api_key or "not-needed"

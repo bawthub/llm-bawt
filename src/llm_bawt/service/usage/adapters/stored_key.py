@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..canonical import STATUS_ERROR, STATUS_UNAUTHORIZED
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 
 @dataclass(frozen=True)
@@ -29,9 +30,9 @@ def _unusable(label: str, code: str) -> StoredKey:
         return StoredKey(status=STATUS_ERROR, error=f"Couldn't read the stored {label} key.")
     if code == "not_connected":
         return StoredKey(status=STATUS_UNAUTHORIZED,
-                         error=f"{label} is disconnected. Connect it in Settings → Providers.")
+                         error=f"{label} is disconnected. Connect it in {MODELS_SETTINGS}.")
     return StoredKey(status=STATUS_UNAUTHORIZED,
-                     error=f"The stored {label} key can't be read. Reconnect it in Settings → Providers.")
+                     error=f"The stored {label} key can't be read. Reconnect it in {MODELS_SETTINGS}.")
 
 
 async def stored_api_key(provider_id: str, label: str, env_vars: Sequence[str]) -> StoredKey:
@@ -53,7 +54,7 @@ async def stored_api_key(provider_id: str, label: str, env_vars: Sequence[str]) 
         return _unusable(label, exc.code)
     if not key:
         return StoredKey(status=STATUS_UNAUTHORIZED,
-                         error=f"No {label} key connected. Connect it in Settings → Providers.")
+                         error=f"No {label} key connected. Connect it in {MODELS_SETTINGS}.")
     return StoredKey(key=key)
 
 

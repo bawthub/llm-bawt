@@ -38,6 +38,7 @@ from llm_bawt.utils.config import (
     PROVIDER_UNKNOWN,
 )
 from .utils.config import Config
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 
 def is_service_mode_enabled(config: Config) -> bool:
@@ -450,7 +451,7 @@ class ModelManager:
                 self.config, "xai", ("XAI_API_KEY", "LLM_BAWT_XAI_API_KEY"), config_attr="XAI_API_KEY",
             )
             if not api_key:
-                console.print("[bold red]Error:[/bold red] No xAI API key. Connect xAI in Settings → Providers.")
+                console.print(f"[bold red]Error:[/bold red] No xAI API key. Connect xAI in {MODELS_SETTINGS}.")
                 return False, []
             return fetch_grok_api_models(api_key)
         if provider_type == PROVIDER_OLLAMA:
@@ -834,7 +835,7 @@ def fetch_openai_api_models(api_key: str | None = None) -> Tuple[bool, List[Dict
     if not api_key:
         api_key = _resolve_discovery_key(None, "openai-api", ())
     if not api_key:
-        console.print("[bold red]Error:[/bold red] No OpenAI API key. Connect OpenAI in Settings → Providers.")
+        console.print(f"[bold red]Error:[/bold red] No OpenAI API key. Connect OpenAI in {MODELS_SETTINGS}.")
         return False, []
     from openai import OpenAI  # Import lazily
     details = []

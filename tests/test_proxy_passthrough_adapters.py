@@ -139,13 +139,13 @@ def test_moonshot_sends_bearer():
     assert headers["x-api-key"] == "K"  # harmless compatibility mirror
 
 
-def test_missing_key_error_points_at_the_providers_page(monkeypatch):
+def test_missing_key_error_points_at_the_models_page(monkeypatch):
     for env in ("ZAI_API_KEY", "Z_AI_API_KEY"):
         monkeypatch.delenv(env, raising=False)
     with pytest.raises(RuntimeError) as exc:
         ZaiAdapter()._api_key()
     assert str(exc.value) == (
-        "Z.AI API key required: connect it in Settings → Providers."
+        "Z.AI API key required: connect it in Settings → Models (/settings/models)."
     )
 
 

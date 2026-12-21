@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .base import SearchProvider
+from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 if TYPE_CHECKING:
     from ..service.providers.search_keys import SearchKeyAdapter
@@ -83,7 +84,7 @@ def resolve_key(config: Config, provider_id: str) -> SearchKey:
                 _legacy_warned.add(provider_id)
                 logger.warning(
                     "Using %s for %s because no connection is stored (deprecated; "
-                    "connect the key in Settings → Providers). Checked: %s.",
+                    f"connect the key in {INTEGRATIONS_SETTINGS}). Checked: %s.",
                     source, cls.label, ", ".join(name for name, _ in legacy),
                 )
             return SearchKey(value=value.strip())
@@ -134,12 +135,8 @@ def reddit_credentials(config: Config) -> RedditCredentials:
     return RedditCredentials(client_id=found.meta["client_id"], client_secret=found.secret["client_secret"])
 
 
-PROVIDERS_SETTINGS = "Settings → Providers"
-INTEGRATIONS_SETTINGS = "Settings → Integrations"
-
-
 def unusable_reason(label: str, key: SearchKey | RedditCredentials,
-                    where: str = PROVIDERS_SETTINGS) -> str | None:
+                    where: str = INTEGRATIONS_SETTINGS) -> str | None:
     """User-facing text for a stored credential that can't be used, else None."""
     if key.problem == "not_connected":
         return f"{label} is disconnected. Connect it in {where}."
@@ -152,7 +149,6 @@ def unusable_reason(label: str, key: SearchKey | RedditCredentials,
 
 __all__ = [
     "INTEGRATIONS_SETTINGS",
-    "PROVIDERS_SETTINGS",
     "RedditCredentials",
     "SearchKey",
     "reddit_credentials",

@@ -16,6 +16,7 @@ import logging
 import httpx
 
 from .base import GenerationResult, MediaClient, resolve_media_api_key
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ XAI_BASE_URL = "https://api.x.ai/v1"
 DEFAULT_TIMEOUT = 60.0
 
 
-NO_XAI_KEY = "An xAI API key is required for the grok media provider (connect xAI in Settings → Providers)"
+NO_XAI_KEY = f"An xAI API key is required for the grok media provider (connect xAI in {MODELS_SETTINGS})"
 
 class GrokMediaClient(MediaClient):
     """xAI media generation client using httpx."""

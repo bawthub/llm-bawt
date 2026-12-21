@@ -339,7 +339,7 @@ def get_search_unavailable_reason(
         api_key = search_key(config, SearchProvider.TAVILY)
         if not api_key:
             return unusable_reason("Tavily", api_key) or (
-                "Tavily needs an API key. Connect it in Settings → Providers."
+                f"Tavily needs an API key. Connect it in {INTEGRATIONS_SETTINGS}."
             )
         if not is_tavily_available():
             return (
@@ -361,7 +361,7 @@ def get_search_unavailable_reason(
         api_key = search_key(config, SearchProvider.BRAVE)
         if not api_key:
             return unusable_reason("Brave Search", api_key) or (
-                "Brave Search needs an API key. Connect it in Settings → Providers "
+                f"Brave Search needs an API key. Connect it in {INTEGRATIONS_SETTINGS} "
                 "(get one at https://api.search.brave.com/)."
             )
         from .brave_client import is_brave_available

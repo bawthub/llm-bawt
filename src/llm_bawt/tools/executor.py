@@ -32,6 +32,7 @@ from .taint import (
     needs_confirmation_reason,
 )
 from .definitions import TOOL_SEARCH_NAME, normalize_legacy_tool_call
+from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 if TYPE_CHECKING:
     from ..integrations.ha_mcp.client import HomeAssistantNativeClient
@@ -634,7 +635,7 @@ class ToolExecutor:
             return format_tool_result(
                 tool_call.name,
                 None,
-                error="NewsAPI not available. Connect a NewsAPI key in Settings → Providers.",
+                error=f"NewsAPI not available. Connect a NewsAPI key in {INTEGRATIONS_SETTINGS}.",
             )
 
         action = tool_call.arguments.get("action", "search").lower()

@@ -21,6 +21,7 @@ import httpx
 from agent_bridge import bridge_token
 
 from .base import ProviderAdapter
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class OpenAIAdapter(ProviderAdapter):
             raise RuntimeError(
                 f"OpenAI API-key broker returned {response.status_code}: "
                 f"{(response.text or '')[:200]} — connect an OpenAI API key "
-                "in Settings → Providers."
+                f"in {MODELS_SETTINGS}."
             )
         key = (response.json() or {}).get("access_token")
         if not key:

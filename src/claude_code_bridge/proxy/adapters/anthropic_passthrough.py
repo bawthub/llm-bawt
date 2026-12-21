@@ -38,6 +38,7 @@ from .base import ProviderAdapter
 from ..errors import UpstreamUsageExhausted, upstream_usage_exhausted
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
+from llm_bawt.settings_locations import MODELS_SETTINGS
 from ...provider_key_broker import (
     BrokerKeyError,
     BrokerKeyNotInstalled,
@@ -143,7 +144,7 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
                 return key
         if self.BROKER_PROVIDER_ID:
             raise RuntimeError(
-                f"{self.LABEL} API key required: connect it in Settings → Providers."
+                f"{self.LABEL} API key required: connect it in {MODELS_SETTINGS}."
             )
         primary, *aliases = self.API_KEY_ENVS
         names = primary
