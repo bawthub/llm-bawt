@@ -216,7 +216,7 @@ def test_peer_list_refuses_private_and_marks_prompt_placement(monkeypatch):
     monkeypatch.setattr(policy_module, "is_protected", lambda bot, engine=None: bot == "secret")
     service = WorkingMemoryService.__new__(WorkingMemoryService)
     service.store = MagicMock()
-    open_items = [{"id": f"i{n}", "objective": f"o{n}", "status": "active"} for n in range(9)]
+    open_items = [{"id": f"i{n}", "objective": f"o{n}", "status": "active", "revision": 1} for n in range(9)]
     service.store.render_snapshot.return_value = {"items": open_items}
     service.store.list_items.return_value = {"items": [*open_items, {"id": "old", "status": "done"}]}
     ctx = TaskTurnContext(session_id="s", turn_id="t", trigger_message_id="m", bot_id="me", user_id="u", issued_at=0)

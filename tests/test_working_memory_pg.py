@@ -386,7 +386,9 @@ def test_owner_rest_refuses_fleet_callers_on_a_private_bot(wm, monkeypatch):
         caller["p"] = who
         assert [i["id"] for i in client.get(base).json()["items"]] == [item["id"]]
     caller["p"] = Principal(wm.bots["protected"], "bot")
-    assert client.get(f"/v1/working-memory/{wm.bots['on']}/{wm.user}").status_code == 403  # not its own
+    other = f"/v1/working-memory/{wm.bots['on']}/{wm.user}"
+    assert client.get(other).status_code == 200  # TASK-3703: a non-private bot's list is readable
+    assert client.delete(f"{other}/{item['id']}").status_code == 403  # but never writable by another bot
 
 
 def test_setting_validation_single_and_batch(wm, monkeypatch):
