@@ -417,8 +417,9 @@ class ToolLoop:
         """
         if use_native and hasattr(handler, "get_tools_schema"):
             # Schemas a tool_search loaded join every later round.
+            offered = list(self.tools or [])
             tools_schema = handler.get_tools_schema(
-                list(self.tools or []) + self.executor.mcp_tool_definitions())
+                offered + self.executor.mcp_tool_definitions(offered))
             # The schema this round's calls are checked against.
             self._tools_schema = tools_schema
             content, tool_calls = client.query_with_tools(

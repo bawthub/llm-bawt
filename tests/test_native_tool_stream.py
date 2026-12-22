@@ -419,7 +419,8 @@ def test_schemas_loaded_by_tool_search_join_later_rounds(rig):
     assert list(rig.stream.stream(rig.messages, {})) == ["Done"]
     assert requests[0] == rig.schema
     assert requests[1] == rig.schema + rig.schema  # base + loaded definitions
-    rig.executor.mcp_tool_definitions.assert_called()
+    # Told what the turn already has, so no tool is defined twice (TASK-3762).
+    rig.executor.mcp_tool_definitions.assert_called_with(rig.llm._get_tool_definitions.return_value)
 
 
 @pytest.mark.parametrize("call_id, expected", [("call-fixture", "call-fixture"), (None, "")])

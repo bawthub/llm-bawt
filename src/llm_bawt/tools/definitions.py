@@ -228,7 +228,8 @@ CHAT_CORE_MCP_TOOLS = frozenset({
     "working_memory_list", "working_memory_create", "working_memory_update",
 })
 # Tools that refuse every call from a bot whose setting is off, by the bot
-# method that reads the setting: such a bot is never offered them (TASK-3762).
+# method that reads the setting: such a bot is never offered them, up front or
+# through tool_search (TASK-3762).
 SETTING_GATED_TOOLS = {
     "_companion_memory_on": frozenset({"companion_memory_search", "companion_remember"}),
     "_chat_working_memory_on": frozenset({

@@ -137,7 +137,7 @@ def test_an_absent_allowlist_offers_the_full_catalog():
     def init(allowlist):
         settings = {"bawthub_mcp_tool_allowlist": allowlist}
         bot = SimpleNamespace(bot=SimpleNamespace(uses_tools=True), model_definition={},
-                              bot_id="fixture-bot",
+                              bot_id="fixture-bot", _tools_switched_off=frozenset,
                               _resolve_setting=lambda key, fallback=None: settings.get(key, fallback))
         OrchestratorInitializationMixin._init_bawthub_mcp(
             bot, SimpleNamespace(MCP_SERVER_URL="http://mcp.example:8001"))
@@ -409,27 +409,44 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     ("_chat_working_memory_on",
      ("working_memory_create", "working_memory_list", "working_memory_update")),
 ])
-def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated):
+def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated, monkeypatch):
     # TASK-3762: they refuse every call from a bot without it.
-    from llm_bawt.core.base import BaseLLMBawt
+    from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
+    from llm_bawt.tools.definitions import SETTING_GATED_TOOLS
 
     names = (*gated, "context_recall")
-    catalog = [SimpleNamespace(name=n, description=n, input_schema={"type": "object", "properties": {}})
-               for n in names]
+    monkeypatch.setattr(BawtHubMcpClient, "_list_async", lambda self, headers: _async_value(
+        [mcp_types.Tool(name=n, description=n, input_schema=_EMPTY) for n in names]))
     on = [False]
     bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
-                          model_lifecycle=None, ha_native_client=None,
-                          bawthub_mcp=SimpleNamespace(cached_catalog=lambda: catalog),
+                          model_lifecycle=None, ha_native_client=None, bot_id="fixture-bot",
+                          model_definition={}, _resolve_setting=lambda key, default: default,
                           bot=SimpleNamespace(uses_tools=True), tool_format="native",
-                          _prompt_bot_type="chat", **{setting: lambda: on[0]})
+                          _prompt_bot_type="chat",
+                          **{**{name: lambda: True for name in SETTING_GATED_TOOLS}, setting: lambda: on[0]})
     bot._get_tool_definitions = lambda: BaseLLMBawt._get_tool_definitions(bot)
+    bot._tools_switched_off = lambda: BaseLLMBawt._tools_switched_off(bot)
+    BaseLLMBawt._init_bawthub_mcp(bot, SimpleNamespace(MCP_SERVER_URL="http://mcp.example:8001"))
+    warm_mcp_catalog(bot, "turn-token")
 
     def offered():
         return [n for n in names if BaseLLMBawt._offers_tool(bot, n)]
 
-    assert offered() == ["context_recall"]
+    def loaded():
+        """What a search, then a later turn's restore of its result, makes callable."""
+        executor, later = _executor(bot.bawthub_mcp), _executor(bot.bawthub_mcp)
+        executor.execute(ToolCall(name="tool_search", raw_text="",
+                                  arguments={"query": "select:" + ",".join(names)}))
+        refs = json.dumps([{"type": "tool_reference", "tool_name": n} for n in names])
+        later.restore_loaded_tools([SimpleNamespace(role="tool", content=refs)])
+        assert list(later.mcp_loaded) == list(executor.mcp_loaded)
+        return executor
+
+    assert offered() == list(loaded().mcp_loaded) == ["context_recall"]
     on[0] = True
-    assert offered() == list(names)
+    assert offered() == list(loaded().mcp_loaded) == list(names)
+    # A search that finds tools the bot always has must not define them twice.
+    assert loaded().mcp_tool_definitions(bot._get_tool_definitions()) == []
     bot.tool_format = "none"
     assert offered() == []
 

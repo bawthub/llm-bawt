@@ -330,11 +330,17 @@ class ToolExecutor:
 
         return result
 
-    def mcp_tool_definitions(self) -> list:
-        """Tools a tool_search loaded this turn, for the next round's schema."""
+    def mcp_tool_definitions(self, offered=()) -> list:
+        """Tools a tool_search loaded this turn, for the next round's schema.
+
+        Skips tools already in ``offered``: a search can find a tool the bot
+        always has, and providers reject a request that defines one twice.
+        """
         from .definitions import mcp_tools_to_tool_definitions
 
-        return mcp_tools_to_tool_definitions(list(self.mcp_loaded.values()))
+        names = {tool.name for tool in offered}
+        return mcp_tools_to_tool_definitions(
+            [tool for name, tool in self.mcp_loaded.items() if name not in names])
 
     def restore_loaded_tools(self, messages) -> list[str]:
         """Reload schemas an earlier turn's tool_search loaded (TASK-3482).

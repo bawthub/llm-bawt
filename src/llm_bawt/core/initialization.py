@@ -279,9 +279,17 @@ class OrchestratorInitializationMixin:
         allowlist = parse_allowlist(
             self._resolve_setting("bawthub_mcp_tool_allowlist", None)
         )
-        self.bawthub_mcp = BawtHubMcpClient(config.MCP_SERVER_URL, allowlist)
+        self.bawthub_mcp = BawtHubMcpClient(config.MCP_SERVER_URL, allowlist,
+                                            hidden=self._tools_switched_off)
         logger.info("BawtHub MCP tools enabled for %s (%s)", self.bot_id,
                     "all offered" if allowlist is None else f"{len(allowlist)} allowed")
+
+    def _tools_switched_off(self) -> frozenset[str]:
+        """Tools that would refuse this bot because their setting is off (TASK-3762)."""
+        from ..tools.definitions import SETTING_GATED_TOOLS
+
+        return frozenset().union(*(
+            tools for setting, tools in SETTING_GATED_TOOLS.items() if not getattr(self, setting)()))
 
     def _init_remote_mcp(self, config: Config) -> None:
         """Owner-added remote MCP servers granted to this bot (TASK-2610).

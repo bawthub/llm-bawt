@@ -18,7 +18,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -151,11 +151,14 @@ class BawtHubMcpClient:
     """Turn-authenticated access to the app's MCP tools.
 
     ``allowlist=None`` offers every tool the server lists for the caller;
-    a set narrows discovery and calls to those names.
+    a set narrows discovery and calls to those names. ``hidden`` names the
+    tools the bot's settings switch off right now; it is asked on every
+    listing, so a setting change applies without a new client.
     """
 
     def __init__(self, server_url: str | None, allowlist: frozenset[str] | None = None, *,
-                 timeout: float = 20.0):
+                 timeout: float = 20.0, hidden: Callable[[], frozenset[str]] = frozenset):
+        self._hidden = hidden
         base = (server_url or DEFAULT_MCP_BASE_URL).rstrip("/")
         self._url = base if base.endswith("/mcp") else f"{base}/mcp"
         self._allowlist = None if allowlist is None else frozenset(allowlist)
@@ -185,22 +188,26 @@ class BawtHubMcpClient:
 
     def catalog(self, capability: str | None) -> list[McpToolDefinition]:
         """Every tool this bot may discover."""
-        return list(self._load_catalog(capability))
+        return self._visible(self._load_catalog(capability))
 
     def cached_names(self) -> list[str]:
         """Names from the last discovered catalog, without a server call."""
-        return sorted(t.name for t in self._catalog)
+        return sorted(t.name for t in self.cached_catalog())
 
     def cached_catalog(self) -> list[McpToolDefinition]:
         """The last discovered catalog, without a server call."""
-        return list(self._catalog)
+        return self._visible(self._catalog)
+
+    def _visible(self, tools: list[McpToolDefinition]) -> list[McpToolDefinition]:
+        hidden = self._hidden() if tools else ()
+        return [t for t in tools if t.name not in hidden]
 
     def search_tools(self, capability: str | None, query: str = "", limit: int = 5) -> list[McpToolDefinition]:
         """Offered tools ranked by how many query words they match.
 
         An empty query lists the catalog (bounded by ``limit``).
         """
-        return rank_tools(self._load_catalog(capability), query, limit)
+        return rank_tools(self.catalog(capability), query, limit)
 
     def call_tool(
         self, capability: str | None, name: str, arguments: dict[str, Any], *, tool_use_id: str = "",

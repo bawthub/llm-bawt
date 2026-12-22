@@ -209,7 +209,7 @@ class NativeToolStream:
                 if executor.mcp_loaded:
                     # Schemas a tool_search loaded join every later round.
                     current_tools = tools_schema + handler.get_tools_schema(
-                        executor.mcp_tool_definitions())
+                        executor.mcp_tool_definitions(tool_definitions))
                 current_tool_choice = "none" if final_pass else "auto"
 
                 # TASK-216: stream text tokens immediately instead
