@@ -190,9 +190,10 @@ class ClaudeStreamMixin:
         # 2.1.191: flag on → tool_result carries the agent's answer,
         # single ResultMessage; flag off → "running in background"
         # stub + task-notification + second ResultMessage).
-        # TASK-595: ``LLM_BAWT_CLAUDE_BACKGROUND_TASKS=1`` lets subagents run in
-        # the background; ``ClaudeActiveRun`` then holds the first result and
-        # finishes on the task-notification turn. Unset keeps this kill switch.
+        # TASK-595: by default subagents may run in the background;
+        # ``ClaudeActiveRun`` then holds the first result and finishes on the
+        # task-notification turn. ``LLM_BAWT_CLAUDE_BACKGROUND_TASKS=0`` turns
+        # that off and restores the synchronous behavior above.
         if not background_tasks_enabled():
             sdk_env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
         # TASK-1691: the skills this turn's system prompt already carries, for
@@ -890,7 +891,8 @@ class ClaudeStreamMixin:
 
 
 def background_tasks_enabled() -> bool:
-    """True when the bridge consumes background subagents (TASK-595)."""
+    """True unless the deployment turns background subagents off (TASK-595, TASK-3813)."""
     import os
 
-    return os.environ.get("LLM_BAWT_CLAUDE_BACKGROUND_TASKS", "").strip().lower() in ("1", "true", "yes")
+    return os.environ.get("LLM_BAWT_CLAUDE_BACKGROUND_TASKS", "").strip().lower() not in (
+        "0", "false", "no", "off")

@@ -430,7 +430,7 @@ services:
       - LOCAL_ANTHROPIC_BASE_URL=${LOCAL_ANTHROPIC_BASE_URL:-http://localhost:11434}
       - LOCAL_ANTHROPIC_API_KEY_FILE=/run/secrets/LOCAL_ANTHROPIC_API_KEY
       - ENABLE_TOOL_SEARCH=true
-      - LLM_BAWT_CLAUDE_BACKGROUND_TASKS=${LLM_BAWT_CLAUDE_BACKGROUND_TASKS:-0}
+      - LLM_BAWT_CLAUDE_BACKGROUND_TASKS=${LLM_BAWT_CLAUDE_BACKGROUND_TASKS:-1}
       # TASK-2683: Claude Code / Codex usage telemetry and error reporting are
       # off by default; set to 1 to send them to Anthropic / OpenAI again.
       - LLM_BAWT_HARNESS_TELEMETRY=${LLM_BAWT_HARNESS_TELEMETRY:-0}
