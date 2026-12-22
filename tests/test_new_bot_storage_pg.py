@@ -86,6 +86,58 @@ def test_provisioning_is_idempotent(new_bot):
                                 {"p": partition_name(parent, new_bot.bot)}).scalar()
 
 
+def test_new_bot_first_write_succeeds_while_a_backup_and_other_bots_hold_the_parents(new_bot):
+    """TASK-3769: pg_dump holds ACCESS SHARE and live turns ROW EXCLUSIVE on the parents."""
+    with new_bot.engine.connect() as dump:
+        for parent in PARENT_TABLES:
+            dump.execute(text(f"LOCK TABLE {parent} IN ACCESS SHARE MODE"))
+            dump.execute(text(f"LOCK TABLE {parent} IN ROW EXCLUSIVE MODE"))
+        PostgreSQLMemoryBackend(new_bot.config, bot_id=new_bot.bot)
+        with new_bot.engine.begin() as conn:
+            conn.execute(text(f"INSERT INTO {new_bot.table} (id, role, content, timestamp) "
+                              "VALUES ('m1', 'user', 'hello', 1)"))
+        dump.rollback()
+    with new_bot.engine.connect() as conn:
+        assert conn.execute(text("SELECT content FROM messages WHERE bot_id=:b"),
+                            {"b": new_bot.bot}).scalar() == "hello"
+
+
+def test_new_partition_matches_one_created_by_partition_of(new_bot):
+    """TASK-3769: attaching a standalone table loses no index, trigger, key or default."""
+    reference_bot = f"ref{uuid.uuid4().hex[:12]}"
+    PostgreSQLMemoryBackend(new_bot.config, bot_id=new_bot.bot)
+
+    def shape(conn, parent, bot):
+        table = partition_name(parent, bot)
+
+        def rows(sql):
+            return sorted(str(tuple(row)).replace(bot, "BOT")
+                          for row in conn.execute(text(sql), {"t": table}))
+
+        return {
+            "columns": rows("SELECT a.attnum, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,"
+                            " a.attstorage::text, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a"
+                            " LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum"
+                            " WHERE a.attrelid = to_regclass(:t) AND a.attnum > 0 AND NOT a.attisdropped"),
+            "indexes": rows("SELECT pg_get_indexdef(x.indexrelid), x.indisvalid, i.inhparent::regclass::text"
+                            " FROM pg_index x LEFT JOIN pg_inherits i ON i.inhrelid = x.indexrelid"
+                            " WHERE x.indrelid = to_regclass(:t)"),
+            "constraints": rows("SELECT conname, pg_get_constraintdef(oid), conparentid, coninhcount, conislocal"
+                                " FROM pg_constraint WHERE conrelid = to_regclass(:t)"),
+            "triggers": rows("SELECT tgname, tgparentid FROM pg_trigger"
+                             " WHERE tgrelid = to_regclass(:t) AND NOT tgisinternal"),
+            "bound": rows("SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE oid = to_regclass(:t)"),
+        }
+
+    with new_bot.engine.connect() as conn:  # rolled back: the reference never persists
+        for parent in PARENT_TABLES:
+            reference = partition_name(parent, reference_bot)
+            conn.execute(text(f"CREATE TABLE {reference} PARTITION OF {parent} FOR VALUES IN ('{reference_bot}')"))
+            conn.execute(text(f"ALTER TABLE {reference} ALTER COLUMN bot_id SET DEFAULT '{reference_bot}'"))
+            assert shape(conn, parent, new_bot.bot) == shape(conn, parent, reference_bot)
+        conn.rollback()
+
+
 def test_repeat_shared_bootstrap_takes_no_table_locks(new_bot):
     """TASK-3320: a restart on a set-up DB runs no ALTER or CREATE INDEX.
 

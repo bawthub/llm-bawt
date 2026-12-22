@@ -113,8 +113,8 @@ def ensure_bot_partitions(conn, bot_id: str) -> None:
     write fails loudly instead of silently pooling — and this function makes
     that unreachable in practice (it runs at every backend init).
 
-    Concurrent init of the same new bot races CREATE TABLE IF NOT EXISTS —
-    PG serializes on the parent lock; duplicate errors are swallowed.
+    Concurrent init of the same new bot races CREATE TABLE — PG serializes on
+    the table name; the loser's duplicate error is swallowed.
     """
     sanitized = _sanitize_table_name(bot_id)
     for base in PARENT_TABLES:
@@ -132,13 +132,23 @@ def ensure_bot_partitions(conn, bot_id: str) -> None:
         try:
             # SAVEPOINT so a create race doesn't abort the enclosing txn
             # before the existence re-check below.
+            #
+            # Build the table standalone, then attach it. ``CREATE TABLE ...
+            # PARTITION OF`` takes ACCESS EXCLUSIVE on the parent, so a running
+            # pg_dump failed a new bot's first message, and the queued lock
+            # stalled every other bot's reads. ATTACH takes only SHARE UPDATE
+            # EXCLUSIVE; it adopts the copied indexes and adds the parent's
+            # triggers and foreign keys (TASK-3769).
             with conn.begin_nested():
                 conn.execute(text(
-                    f"CREATE TABLE {part} "
-                    f"PARTITION OF {base} FOR VALUES IN ('{sanitized}')"
+                    f"CREATE TABLE {part} (LIKE {base} INCLUDING ALL)"
                 ))
                 conn.execute(text(
                     f"ALTER TABLE {part} ALTER COLUMN bot_id SET DEFAULT '{sanitized}'"
+                ))
+                conn.execute(text(
+                    f"ALTER TABLE {base} ATTACH PARTITION {part} "
+                    f"FOR VALUES IN ('{sanitized}')"
                 ))
         except Exception as e:
             # Duplicate-table race from a concurrent backend init, or the
