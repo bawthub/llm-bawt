@@ -91,8 +91,6 @@ def rig(monkeypatch):
     monkeypatch.setattr(tools, "_resolve_access", resolve)
     monkeypatch.setattr(tools, "_app", app)
     monkeypatch.setattr(tools, "_protected_roles", lambda: frozenset({"fixture-manager"}))
-    switchers = {CALLER}
-    monkeypatch.setattr(tools, "_may_switch_models", lambda slug: slug in switchers)
     monkeypatch.setattr(tools, "_registered_backends",
                         lambda: frozenset({"fixture-harness", "fixture-proxy"}))
     catalog_reads: list[str | None] = []
@@ -102,7 +100,7 @@ def rig(monkeypatch):
         return ENDPOINTS
 
     monkeypatch.setattr(tools, "_picker_endpoints", picker)
-    return SimpleNamespace(app=app, access=access, switchers=switchers,
+    return SimpleNamespace(app=app, access=access,
                            catalog_reads=catalog_reads)
 
 
@@ -321,27 +319,14 @@ def test_a_matching_default_model_is_accepted_with_its_endpoint(rig):
     assert result["changed"]["endpoint_id"]["after"] == 2
 
 
-def test_a_caller_without_the_model_switch_capability_is_refused(rig):
-    rig.switchers.clear()
+def test_switching_a_model_needs_no_role(rig, monkeypatch):
+    """TASK-3746: no tag or setting is consulted for the caller."""
+    monkeypatch.setattr(tools, "_global_settings", lambda: pytest.fail("no setting gates a model switch"))
 
-    for changes in ({"endpoint_id": 2}, {"endpoint_id": 2, "description": "new"}):
-        assert _call(changes=changes)["error"] == "capability_required"
-    assert rig.app.calls == [] and rig.catalog_reads == []
-    # Other fields stay open to every bot.
-    assert _call(changes={"description": "new"})["changed"]
+    assert _call(changes={"endpoint_id": 2})["changed"]["endpoint_id"]["after"] == 2
 
 
-def test_an_unreadable_capability_fails_closed(rig, monkeypatch):
-    def down(_slug):
-        raise RuntimeError("settings store down")
-
-    monkeypatch.setattr(tools, "_may_switch_models", down)
-
-    assert _call(changes={"endpoint_id": 2})["error"] == "unavailable"
-    assert rig.app.calls == []
-
-
-def test_a_model_switcher_may_switch_its_own_model(rig):
+def test_a_bot_may_switch_its_own_model(rig):
     rig.app.profile = _profile(slug=CALLER)
 
     assert _call(bot_id=CALLER, changes={"endpoint_id": 2})["changed"]["endpoint_id"]["after"] == 2
@@ -423,7 +408,7 @@ def test_a_stale_model_switch_is_a_conflict(rig):
     (["inactive"], ["inactive", "fixture-coordinator"]),
     (["inactive", "fixture-coordinator"], ["inactive"]),
 ])
-def test_a_model_switch_role_can_be_added_or_removed(rig, monkeypatch, held, wanted):
+def test_a_coordinator_role_can_be_added_or_removed(rig, monkeypatch, held, wanted):
     """TASK-3353: only grant tags stay locked; coordinator-style roles are editable."""
     monkeypatch.setattr(tools, "_protected_roles", lambda: frozenset({"fixture-manager"}))
     rig.app.profile = _profile(tags=held)
@@ -437,21 +422,19 @@ def test_protected_roles_are_only_grant_manager_roles(monkeypatch):
     from llm_bawt.bot_tags import grants
 
     monkeypatch.setattr(tools, "_global_settings", lambda: {
-        grants.MANAGER_CAPABILITY_SETTING: "fixture-manage",
-        tools.MODEL_SWITCH_CAPABILITY_SETTING: "fixture-coordinate"})
+        grants.MANAGER_CAPABILITY_SETTING: "fixture-manage"})
     monkeypatch.setattr(grants, "manager_roles", lambda _conn, cap, **_kw: frozenset({"fixture-manager"}))
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _cfg: _Engine())
 
     assert tools._protected_roles() == {"fixture-manager"}
 
 
-def test_unset_capabilities_protect_nothing_and_let_no_bot_switch(monkeypatch):
+def test_an_unset_manager_capability_protects_nothing(monkeypatch):
     monkeypatch.setattr(tools, "_global_settings", lambda: {})
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine",
                         lambda _cfg: pytest.fail("no capability configured, nothing to read"))
 
     assert tools._protected_roles() == frozenset()
-    assert tools._may_switch_models(CALLER) is False
 
 
 # --- agent runtime (TASK-1581) ---
@@ -507,14 +490,6 @@ def test_an_unknown_backend_is_refused_before_anything_is_read(rig):
     assert out["error"] == "unknown_backend"
     assert out["backends"] == ["fixture-harness", "fixture-proxy"]
     assert rig.app.calls == []
-
-
-def test_a_backend_switch_needs_the_model_switch_capability(rig):
-    rig.switchers.clear()
-    out = _call(changes={"agent_backend": "fixture-proxy", "endpoint_id": 2})
-
-    assert out["error"] == "capability_required"
-    assert rig.app.writes == []
 
 
 def test_a_chat_to_agent_switch_returns_a_usable_rollback(rig):

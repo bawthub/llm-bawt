@@ -43,7 +43,6 @@ KNOWN_CAPABILITIES: tuple[Capability, ...] = (
 SETTING_CAPABILITIES: Mapping[str, str] = {
     "ops_grant_manager_capability":
         "May grant or revoke ops approver and other grants on other bots.",
-    "bots_model_switch_capability": "May switch another bot's model.",
     "bots_house_assign_capability": "May assign or pin another bot's house.",
     "ops_resume_coordinator_capability":
         "Is told when bots held for an ops job could not be resumed.",

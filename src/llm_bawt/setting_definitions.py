@@ -267,20 +267,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "Bots with this capability can grant or remove approval roles on other bots. Empty means only a person can."
         ),
     ),
-    # TASK-1818: global only; read live by mcp_server.bot_profile_tools. No
-    # default: unset means no bot can switch another bot's model.
-    "bots_model_switch_capability": SettingDefinition(
-        key="bots_model_switch_capability",
-        type="str",
-        default=None,
-        applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
-        storage=STORAGE_RUNTIME_SETTING,
-        group=GROUP_SYSTEM,
-        label="Model switch capability",
-        help=(
-            "Bots with this capability can change another bot's model. Empty means only a person can."
-        ),
-    ),
     # TASK-1798: global only; read live by ops.resume_sender. No default: unset
     # means a failed quiesce job's held bots are logged as unresumed, nobody told.
     "ops_resume_coordinator_capability": SettingDefinition(

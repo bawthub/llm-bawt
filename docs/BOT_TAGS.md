@@ -186,7 +186,7 @@ instructions detaches the key without deleting registry history; a later save
 can allocate a suffixed key. Catalog writes reject shared prompt ownership.
 
 Capability tokens are opaque to discovery, but consumers can give configured
-tokens real authority, such as grant management, model switching or house
+tokens real authority, such as grant management or house
 assignment. A role description alone grants none of those actions.
 
 ## 8. Mutation surfaces

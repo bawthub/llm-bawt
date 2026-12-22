@@ -8,17 +8,14 @@ the bot lock. What this tool adds:
   stamped from it, never from an argument. A caller can't change its own tags
   (``self_tag_edit_refused``): another bot or a person does that.
 - Private bots and unknown bots get the same ``access_denied``. The private
-  tag can't be added or removed here, nor can a role carrying a protected
-  capability (the grant-manager and model-switch capabilities, both global
-  runtime settings): a person assigns those.
-- A model switch (TASK-1818) needs a caller holding a role with the
-  ``bots_model_switch_capability`` capability; unset means no bot may. The
-  caller names an endpoint; the tool looks it up in the same catalog list the
+  tag can't be added or removed here, nor can a role carrying the
+  grant-manager capability (a global runtime setting): a person assigns those.
+- Any bot may switch another bot's model (TASK-1818, TASK-3746). The caller names an endpoint; the tool looks it up in the same catalog list the
   UI model picker shows for the bot's runtime and writes what a pick writes
   (``default_model``, ``endpoint_id`` and the runtime's ``harness``), so the
   app route applies the same session and prompt handling as a UI switch.
 - The agent runtime (TASK-1581): ``agent_backend`` (null is the chat runtime)
-  is a model switch with the same capability, and names the endpoint from the
+  is a model switch too, and names the endpoint from the
   new runtime's picker. ``agent_backend_config`` is a full replace (null
   clears). A caller may change its own runtime like its own model: the route
   reloads the profile and rotates threads on a runtime switch, so the change
@@ -66,7 +63,7 @@ HARNESS = "harness"
 #: The model switch: an endpoint (and optionally the model it must serve).
 MODEL_FIELDS = frozenset({MODEL, ENDPOINT})
 #: The agent runtime (TASK-1581). A backend change is a runtime switch: it
-#: needs the model-switch capability and names the new runtime's endpoint.
+#: names the new runtime's endpoint.
 BACKEND = "agent_backend"
 #: The runtime's settings object, a full replace validated by the app route.
 BACKEND_CONFIG = "agent_backend_config"
@@ -82,8 +79,6 @@ ALLOWED_FIELDS = frozenset({
 #: Another bot's house tenancy: coordinators only (TASK-2175). A bot moves
 #: itself with ``self_house``, never through this tool.
 HOUSE_FIELDS = frozenset({"house", "house_pinned"})
-#: Global runtime setting naming the role capability whose holders switch models.
-MODEL_SWITCH_CAPABILITY_SETTING = "bots_model_switch_capability"
 #: Global runtime setting naming the role capability whose holders assign or
 #: pin another bot's house (TASK-2175); unset falls back to coordinators.
 HOUSE_ASSIGN_CAPABILITY_SETTING = "bots_house_assign_capability"
@@ -159,19 +154,6 @@ def _may_assign_houses(bot_slug: str) -> bool:
 
     capability = (_setting(_global_settings(), HOUSE_ASSIGN_CAPABILITY_SETTING)
                   or DEFAULT_HOUSE_ASSIGN_CAPABILITY)
-    with get_shared_engine(Config()).connect() as conn:
-        return grants.holds_capability(conn, bot_slug, capability)
-
-
-def _may_switch_models(bot_slug: str) -> bool:
-    """Whether ``bot_slug`` holds a role carrying the model-switch capability."""
-    from llm_bawt.bot_tags import grants
-    from llm_bawt.utils.config import Config
-    from llm_bawt.utils.db import get_shared_engine
-
-    capability = _setting(_global_settings(), MODEL_SWITCH_CAPABILITY_SETTING)
-    if capability is None:
-        return False
     with get_shared_engine(Config()).connect() as conn:
         return grants.holds_capability(conn, bot_slug, capability)
 
@@ -370,7 +352,7 @@ async def bots_profile_patch(
             Field -> new value. ``tags`` is a full-set replace; the
             private tag and protected roles can't be added or removed.
             ``endpoint_id`` (with optional ``default_model`` it must serve)
-            switches the model; it needs the model-switch capability.
+            switches the model.
             ``agent_backend`` switches the runtime and must come with an
             ``endpoint_id`` from that runtime's catalog.
             ``agent_backend_config`` replaces the runtime settings object.
@@ -414,15 +396,6 @@ async def bots_profile_patch(
         if not allowed:
             return _error("capability_required",
                           "assigning or pinning another bot's house needs a coordinator role")
-    if MODEL_FIELDS & set(changes):
-        try:
-            allowed = await asyncio.to_thread(_may_switch_models, turn.bot_id.strip().lower())
-        except Exception:
-            logger.exception("bots_profile_patch: model switch capability unreadable")
-            return _error("unavailable", "bot tag policy unavailable")
-        if not allowed:
-            return _error("capability_required",
-                          "switching a model needs a role with the model-switch capability")
 
     try:
         access = await _resolve_access()

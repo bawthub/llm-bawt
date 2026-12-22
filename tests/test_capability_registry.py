@@ -46,12 +46,12 @@ def test_starter_role_capabilities_are_known():
 
 def test_registry_merges_setting_named_capabilities():
     entries = {e["slug"]: e for e in registry({
-        "bots_model_switch_capability": " lead ",
+        "bots_house_assign_capability": " lead ",
         "ops_grant_manager_capability": "grant_admin",
-        "bots_house_assign_capability": "",
+        "ops_resume_coordinator_capability": "",
     })}
-    assert entries["lead"]["description"] == SETTING_CAPABILITIES["bots_model_switch_capability"]
-    assert entries["lead"]["settings"] == ["bots_model_switch_capability"]
+    assert entries["lead"]["description"] == SETTING_CAPABILITIES["bots_house_assign_capability"]
+    assert entries["lead"]["settings"] == ["bots_house_assign_capability"]
     assert entries["grant_admin"]["settings"] == ["ops_grant_manager_capability"]
     assert entries["mediate"]["description"] == LABEL_ONLY
     assert entries["coordinate"]["settings"] == []
