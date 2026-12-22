@@ -717,11 +717,11 @@ def test_postgres_sidecars_add_back_only_the_bootstrap_caps():
     assert "CapAdd" not in suite["HostConfig"]
 
 
-def test_two_pre_start_grants_cannot_both_admit_on_17_gib(tmp_path):
-    """17 GiB free, two 6 GiB units not yet started, 8 GiB headroom: the
-    first fits (6 + 8 <= 17); the second must wait (6 + 6 + 8 > 17)."""
+def test_two_pre_start_grants_cannot_both_admit_on_16_gib(tmp_path):
+    """16 GiB free, two 6 GiB units not yet started, 5 GiB headroom: the
+    first fits (6 + 5 <= 16); the second must wait (6 + 6 + 5 > 16)."""
     ledger = _ledger(tmp_path)
-    free = lambda: 17 * 1024  # noqa: E731 - nothing has started, so MemAvailable is unchanged
+    free = lambda: 16 * 1024  # noqa: E731 - nothing has started, so MemAvailable is unchanged
     assert ledger.reserve("a", "ja", memory_mb=6144, cpus=1, host_cpus=16, available=free) == 0
     with pytest.raises(StopIteration):
         ledger.reserve("b", "jb", memory_mb=6144, cpus=1, host_cpus=16, available=free,
