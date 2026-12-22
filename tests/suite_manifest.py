@@ -1,5 +1,7 @@
 """One source of truth for PostgreSQL acceptance selection and coverage."""
 
+from pathlib import Path
+
 # A trailing :: means every selected test in that file/class. Keep individual
 # cases only where the surrounding file contains hermetic tests as well.
 PG_ACCEPTANCE_SUITES = (
@@ -211,3 +213,9 @@ PG_ACCEPTANCE_SUITES = (
 )
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)
+
+
+def unregistered_pg_files(tests_dir: Path) -> list[str]:
+    """``test_*_pg.py`` files no suite selects; the full gate refuses to start with one."""
+    registered = {suite.split("::", 1)[0] for suite in PG_ACCEPTANCE_SUITES}
+    return sorted(path.name for path in tests_dir.glob("test_*_pg.py") if path.name not in registered)

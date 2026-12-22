@@ -32,7 +32,7 @@ from scripts.heavy_guard import guard_pytest
 from tests import git_env_guard
 from tests import pg_connection_guard
 from tests import time_budget
-from tests.suite_manifest import PG_ACCEPTANCE_SUITES
+from tests.suite_manifest import PG_ACCEPTANCE_SUITES, unregistered_pg_files
 
 _DURATIONS = defaultdict(float)
 _REAL_PROCESS: set[str] = set()  # nodeids marked real_process; judged on their own budget
@@ -68,6 +68,10 @@ def _require_pg_acceptance(config):
 
 
 def pytest_configure(config):
+    # Every run checks this, so a focused run catches it before the change lands.
+    if unregistered := unregistered_pg_files(Path(__file__).parent):
+        raise pytest.UsageError("add these PostgreSQL test files to PG_ACCEPTANCE_SUITES in "
+                                f"tests/suite_manifest.py: {', '.join(unregistered)}")
     guard_pytest(config.args, Path(config.invocation_params.dir), Path(__file__).resolve().parents[1])
     if config.getoption("--require-pg-acceptance"):
         pg_connection_guard.require_private_only()
