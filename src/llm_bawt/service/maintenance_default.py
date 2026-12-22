@@ -126,9 +126,9 @@ def background_ref_for_bot(config: Any, bot: Any) -> str | None:
 # Name markers of a provider's small, cheap tier, best first. Matched against
 # the models the connection actually lists, so no model IDs are hardcoded.
 _SMALL_MARKERS = ("haiku", "mini", "flash-lite", "flash", "nano", "small", "lite")
-_NOT_SMALL = re.compile(r"(realtime|audio|transcribe|tts|image|search|embed|vision)")
-# Never a stand-in when a connection names no small tier: not plain chat models.
-_NOT_CHAT = re.compile(r"(imagine|video|moderation|multi-agent)")
+# Not plain chat models, so never a job model, whatever tier or price they name.
+_NOT_CHAT = re.compile(
+    r"(realtime|audio|transcribe|tts|image|imagine|video|search|embed|vision|moderation|multi-agent)")
 _PREMIUM = {"pro", "max", "ultra", "opus", "heavy"}  # only decides between models without a price
 
 
@@ -150,7 +150,7 @@ def _rank_small(endpoints: Any) -> list[str]:
             # A bracketed variant ("claude-haiku-5-5[1m]") is a context alias of
             # the same model; its "1" read as a newer version and won (TASK-3161).
             continue
-        if _NOT_SMALL.search(name):
+        if _NOT_CHAT.search(name):
             continue
         tokens = re.split(r"[^a-z0-9]+", name)
         joined = "-".join(tokens)
@@ -280,7 +280,7 @@ def _small_ids(rows: dict[str, dict]) -> list[str]:
 
 def _cheapest_ids(rows: dict[str, dict]) -> list[str]:
     """Chat models by listed price, unpriced ones last; ties go to a non-reasoning model, then the newest."""
-    ids = [i for i in rows if not _NOT_SMALL.search(i.lower()) and not _NOT_CHAT.search(i.lower())]
+    ids = [i for i in rows if not _NOT_CHAT.search(i.lower())]
     ids.sort(key=lambda i: _version_key(i.lower()), reverse=True)
 
     def cost(model_id: str) -> tuple:
