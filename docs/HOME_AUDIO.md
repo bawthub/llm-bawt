@@ -27,7 +27,8 @@ the reference automation. Entity IDs and device names are deployment configurati
    send an API key, so with `api_auth_mode=enforce` the middleware admits a
    GET/HEAD of exactly that asset while the signature is valid (playback length
    plus 10 minutes, at most 1 hour). Every other `/v1/uploads` request still
-   needs credentials.
+   needs credentials. A request carrying a `sig` is refused if the signature is
+   wrong or expired, in every auth mode.
    Mutable responses use `Cache-Control: no-store`, never immutable caching/304.
 6. The worker observes the exact media URL playing, then idle/off. Status is not
    completed just because HA accepted the service call.
@@ -38,26 +39,37 @@ reference for calling examples and hazards.
 
 ## Configuration
 
-Global DB runtime setting `home_audio` (object; omitted fields use implementation
-defaults). This is an illustrative configuration, not deployed values: replace
-the example origins and entity IDs with the installation's reachable services
-and explicitly selected targets.
+The owner chooses speakers in BawtHub: Settings → Integrations → Home Assistant →
+Announcement speakers. No speaker is allowed by default, and clearing the last one
+turns announcements off. The page reads and writes
+`GET|PUT /v1/integrations/home-assistant/speakers`, which list every player in the
+connected Home Assistant that supports `play_media`.
+
+The choice is saved in the global DB runtime setting `home_audio`:
 
 ```json
 {
-  "tts_url": "http://tts.example/api",
-  "media_base_url": "http://media.example:8642",
-  "targets": [
-    "media_player.example_display",
-    "media_player.example_speaker"
-  ]
+  "targets": ["media_player.example_display", "media_player.example_speaker"],
+  "home": "https://homeassistant.example"
 }
 ```
 
-HA base/token reuse `HA_NATIVE_MCP_URL` / `HA_NATIVE_MCP_TOKEN`; the native-MCP
-feature flag does not gate this REST integration. No credentials in runtime JSON.
-Discover the installation's entity IDs rather than assuming a device's display
-name matches its entity ID. Target selection is explicit; All is never a default.
+`home` is the Home Assistant address the speakers were chosen for. The list does not
+apply to any other address, so connecting a different home starts with none allowed.
+
+Addresses need no entry. An install that needs different ones can add them to the
+setting, and saving speakers keeps them:
+
+| Field | Default | Used for |
+|---|---|---|
+| `tts_url` | `LLM_BAWT_VOICE_URL` | rendering speech; its origin must also be in `LLM_BAWT_VOICE_BACKEND_ORIGINS` if it needs the voice credential |
+| `media_base_url` | `LLM_BAWT_PUBLIC_ORIGIN` | the URL speakers fetch audio from; BawtHub's web server forwards signed `/v1/uploads/<id>` requests to this app |
+
+A `localhost` media address can't work, because the speaker would look on itself; the
+page and `home_audio_enqueue` both say so.
+
+Home Assistant's address and token come only from its saved integration record. No
+credentials in the runtime setting. Entity IDs need not match display names.
 
 The reference TTS base was verified via `/api/v1/tts/providers`. The media base must
 be accessible directly by Cast clients with no OAuth/cookies and valid LAN routing.

@@ -52,7 +52,7 @@ async def verify_voice_park(ledger: GpuHandoffStore) -> None:
         raise HandoffConflict("Video ownership has no recorded voice lease")
     settings = await asyncio.to_thread(HomeAudioSettings.load, Config())
     async with httpx.AsyncClient() as client:
-        response = await client.get(settings.tts_url.rstrip("/") + "/v1/internal/voice/sessions", timeout=3,
+        response = await client.get(settings.voice_url() + "/v1/internal/voice/sessions", timeout=3,
                                     auth=voice_backend_auth())
         response.raise_for_status()
         voice = response.json()

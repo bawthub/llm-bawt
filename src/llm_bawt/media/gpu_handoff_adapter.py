@@ -117,7 +117,7 @@ class LocalHandoffAdapter(HandoffAdapter):
     async def voice_url(self):
         if self._voice_url is None:
             settings = await asyncio.to_thread(HomeAudioSettings.load, self.config)
-            self._voice_url = settings.tts_url.rstrip("/")
+            self._voice_url = settings.voice_url()
         return self._voice_url
 
     async def _services(self):

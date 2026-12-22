@@ -64,7 +64,7 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
 from ...media import (
@@ -577,7 +577,19 @@ def list_assets(
     return page
 
 
-@router.get("/v1/uploads/{asset_id}")
+def _signed_playback(request: Request) -> None:
+    """A URL carrying a playback signature is only ever as good as that signature.
+
+    BawtHub's web server forwards signed speaker URLs without a sign-in
+    (TASK-3818), so a bad one is refused in every API auth mode.
+    """
+    from ...api_auth import playback
+
+    if "sig" in request.query_params and not playback.admits(request.scope):
+        raise HTTPException(status_code=403, detail="This playback link is invalid or has expired")
+
+
+@router.get("/v1/uploads/{asset_id}", dependencies=[Depends(_signed_playback)])
 def get_original(
     asset_id: str,
     if_none_match: Optional[str] = Header(default=None, alias="If-None-Match"),

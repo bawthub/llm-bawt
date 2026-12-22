@@ -41,7 +41,7 @@ def _voice(bot_id: str, voice: str | None) -> str:
 async def home_audio_devices() -> dict:
     """List allowed home audio targets and available voice catalog location."""
     config = Config()
-    settings = await asyncio.to_thread(HomeAudioSettings.load, config)
+    settings = (await asyncio.to_thread(HomeAudioSettings.load, config)).require_targets(config)
     async with httpx.AsyncClient() as http:
         client = HomeAudioClient(config, settings, http)
         return {"devices": await client.devices(),
@@ -82,7 +82,7 @@ async def home_audio_enqueue(target: Identifier, bot_id: Identifier, idempotency
     if asset_id and voice:
         raise ValueError("voice cannot modify an existing asset")
     config = Config()
-    settings = await asyncio.to_thread(HomeAudioSettings.load, config)
+    settings = (await asyncio.to_thread(HomeAudioSettings.load, config)).require_ready(config)
     if target not in settings.targets:
         raise ValueError("Target is not allowed; use home_audio_devices")
     resolved = await asyncio.to_thread(_voice, bot_id, voice) if text else None

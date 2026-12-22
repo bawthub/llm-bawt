@@ -1,7 +1,8 @@
 """BawtHub speech rendering and Home Assistant Cast transport.
 
-Configuration is DB-backed: global runtime setting `home_audio`. Credentials
-reuse the existing HA integration; no keys or tokens belong in this setting.
+The allowed speakers are chosen on the Home Assistant integration page and saved
+in the global runtime setting `home_audio`; addresses default to this install's
+own. Credentials reuse the HA integration; no keys or tokens belong here.
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import asyncio
 import io
 import re
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 import httpx
@@ -19,32 +20,202 @@ from llm_bawt.integrations.ha_credentials import HomeAssistantUnavailable, resol
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 
 
+SETTING = "home_audio"
+SETUP_PATH = "/settings/integrations/home-assistant"
+_ENTITY = re.compile(r"media_player\.[a-z0-9_]+")
+_PLAY_MEDIA = 512  # Home Assistant's MediaPlayerEntityFeature.PLAY_MEDIA
+
+
+def setup_message(config) -> str:
+    """Where the owner turns announcements on; a link when the install knows its address."""
+    origin = (getattr(config, "PUBLIC_ORIGIN", "") or "").strip().rstrip("/")
+    return ("To use announcements, open Settings → Integrations → Home Assistant "
+            f"({origin}{SETUP_PATH}), connect if needed, choose Announcement speakers and save.")
+
+
 @dataclass(frozen=True)
 class HomeAudioSettings:
-    # Deployment data: the global ``home_audio`` runtime setting supplies all
-    # three. Targets are an explicit allowlist, not every HA media player.
+    """What the global ``home_audio`` setting says, with this install's own addresses as defaults.
+
+    ``targets`` is an explicit allowlist, not every HA media player; empty
+    means announcements are off. ``home`` is the Home Assistant address the
+    targets were chosen for: they never apply to a different one.
+    """
+
     tts_url: str = ""
     media_base_url: str = ""
     targets: tuple[str, ...] = ()
+    home: str = ""
 
     @classmethod
     def load(cls, config):
-        raw = RuntimeSettingsStore(config).get_scope_settings("global", "*").get("home_audio")
+        raw = RuntimeSettingsStore(config).get_scope_settings("global", "*").get(SETTING)
         if raw is None:
-            raise ValueError("home audio is not configured: set the global home_audio runtime setting")
+            raw = {}
         if not isinstance(raw, dict):
             raise ValueError("home_audio runtime setting must be an object")
         result = cls(**raw)
-        for url in (result.tts_url, result.media_base_url):
+        result = replace(
+            result,
+            tts_url=result.tts_url or getattr(config, "VOICE_URL", "") or "",
+            media_base_url=result.media_base_url or getattr(config, "PUBLIC_ORIGIN", "") or "",
+        )
+        for url in filter(None, (result.tts_url, result.media_base_url)):
             parsed = urlsplit(url)
             if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
                 raise ValueError("home_audio URLs must be HTTP(S) base URLs without credentials/query/fragment")
-        if not isinstance(result.targets, (tuple, list)) or not result.targets or not all(
-            isinstance(target, str) and re.fullmatch(r"media_player\.[a-z0-9_]+", target)
-            for target in result.targets
+        if not isinstance(result.targets, (tuple, list)) or not all(
+            isinstance(target, str) and _ENTITY.fullmatch(target) for target in result.targets
         ):
-            raise ValueError("home_audio targets must be a nonempty media_player allowlist")
-        return result
+            raise ValueError("home_audio targets must be a media_player allowlist")
+        targets = tuple(result.targets)
+        if targets and result.home and result.home != _current_home(config):
+            targets = ()
+        return replace(result, targets=targets)
+
+    def voice_url(self) -> str:
+        """The voice backend's base URL, without a trailing slash."""
+        if not self.tts_url:
+            raise ValueError("Voice is turned off on this install, so there is nothing to speak with. "
+                             "Turn voice on in the installer's settings.")
+        return self.tts_url.rstrip("/")
+
+    def address_problem(self) -> str | None:
+        """Why speakers can't play an announcement from this install, or None."""
+        if not self.tts_url:
+            return "Voice is turned off on this install, so announcements can't be spoken."
+        host = urlsplit(self.media_base_url).hostname or ""
+        if not host:
+            return "This install has no address speakers can reach, so announcements can't play."
+        if host == "localhost" or host.startswith("127.") or host == "::1":
+            return (f"Speakers can't reach BawtHub at {self.media_base_url.rstrip('/')}: that address only works "
+                    "on the computer it runs on. Give BawtHub a network address in the installer first.")
+        return None
+
+    def require_targets(self, config) -> HomeAudioSettings:
+        """These settings, or a ValueError saying where speakers are chosen."""
+        if not self.targets:
+            raise ValueError(setup_message(config))
+        return self
+
+    def require_ready(self, config) -> HomeAudioSettings:
+        """These settings, or a ValueError saying what stops an announcement."""
+        self.require_targets(config)
+        problem = self.address_problem()
+        if problem:
+            raise ValueError(problem)
+        return self
+
+
+def _current_home(config) -> str | None:
+    try:
+        credentials = resolve_ha_credentials(config)
+    except HomeAssistantUnavailable:
+        return None
+    return credentials.base_url if credentials else None
+
+
+def remember_home(config) -> None:
+    """Tie an older saved choice, which names no home, to the current one.
+
+    Called before the connection changes, so those speakers are not carried
+    over to a different Home Assistant.
+    """
+    store = RuntimeSettingsStore(config)
+    raw = store.get_value("global", "*", SETTING)
+    if not isinstance(raw, dict) or not raw.get("targets") or raw.get("home"):
+        return
+    home = _current_home(config)
+    if home:
+        store.set_value("global", "*", SETTING, {**raw, "home": home})
+
+
+class SpeakerError(ValueError):
+    """Speakers couldn't be listed or saved; ``code`` is a stable public code."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+async def _players(config, http: httpx.AsyncClient) -> dict[str, dict]:
+    """Every media player in the connected Home Assistant that can play a given clip."""
+    try:
+        states = await HomeAudioClient(config, HomeAudioSettings(), http)._ha("GET", "states")
+    except httpx.HTTPStatusError as error:
+        raise SpeakerError("ha_token_rejected" if error.response.status_code in (401, 403)
+                           else "ha_unreachable") from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise SpeakerError("ha_unreachable") from None
+    except ValueError:  # no usable connection, or an answer that isn't JSON
+        raise SpeakerError("ha_unreachable" if await asyncio.to_thread(_current_home, config)
+                           else "ha_not_connected") from None
+    if not isinstance(states, list):
+        raise SpeakerError("ha_unreachable")
+    players = {}
+    for state in states:
+        entity_id = state.get("entity_id") if isinstance(state, dict) else None
+        if not isinstance(entity_id, str) or not _ENTITY.fullmatch(entity_id):
+            continue
+        attributes = state.get("attributes") or {}
+        features = attributes.get("supported_features")
+        players[entity_id] = {
+            "entity_id": entity_id,
+            "name": str(attributes.get("friendly_name") or entity_id),
+            "available": state.get("state") not in {"unavailable", "unknown"},
+            "compatible": isinstance(features, int) and bool(features & _PLAY_MEDIA),
+        }
+    return players
+
+
+async def list_speakers(config, http: httpx.AsyncClient) -> dict:
+    """The speakers an owner can allow, plus saved ones Home Assistant no longer has.
+
+    A failed lookup still returns the saved choice, with ``error`` set.
+    """
+    settings = await asyncio.to_thread(HomeAudioSettings.load, config)
+    allowed = list(settings.targets)
+    error, players = None, {}
+    try:
+        players = await _players(config, http)
+    except SpeakerError as exc:
+        error = exc.code
+    shown = [p for p in players.values() if p["compatible"] or p["entity_id"] in allowed]
+    shown += [{"entity_id": t, "name": t, "available": False} for t in allowed if t not in players]
+    speakers = [{key: p[key] for key in ("entity_id", "name", "available")}
+                for p in sorted(shown, key=lambda p: (p["name"].casefold(), p["entity_id"]))]
+    return {"speakers": speakers, "allowed": allowed, "error": error, "problem": settings.address_problem()}
+
+
+async def save_speakers(config, http: httpx.AsyncClient, targets: list[str]) -> dict:
+    """Replace the allowlist; an empty one turns announcements off.
+
+    Every added speaker must exist in the connected home. Removing needs no
+    lookup, so it works while Home Assistant is down.
+    """
+    targets = list(dict.fromkeys(targets))
+    settings = await asyncio.to_thread(HomeAudioSettings.load, config)
+    added = set(targets) - set(settings.targets)
+    if added:
+        players = await _players(config, http)
+        if any(not players.get(t, {}).get("compatible") for t in added):
+            raise SpeakerError("unknown_speaker")
+
+    def write():
+        store = RuntimeSettingsStore(config)
+        raw = store.get_value("global", "*", SETTING)
+        raw = dict(raw) if isinstance(raw, dict) else {}
+        home = _current_home(config)
+        if targets and not home:
+            raise SpeakerError("ha_not_connected")
+        raw["targets"] = targets
+        raw.pop("home", None)
+        if targets:
+            raw["home"] = home
+        store.set_value("global", "*", SETTING, raw)
+
+    await asyncio.to_thread(write)
+    return await list_speakers(config, http)
 
 
 def wav_duration(raw: bytes) -> float:
@@ -91,11 +262,11 @@ class HomeAudioClient:
 
     async def state(self, target: str) -> dict:
         if target not in self.settings.targets:
-            raise ValueError("Target is not in the home_audio allowlist; use home_audio_devices")
+            raise ValueError("That speaker is not allowed for announcements; use home_audio_devices")
         return await self._ha("GET", f"states/{target}")
 
     async def render(self, text: str, voice: str) -> bytes:
-        response = await self.http.post(self.settings.tts_url.rstrip("/") + "/v1/tts/render",
+        response = await self.http.post(self.settings.voice_url() + "/v1/tts/render",
                                         json={"text": text, "voice": voice}, timeout=190,
                                         auth=voice_backend_auth())
         response.raise_for_status()

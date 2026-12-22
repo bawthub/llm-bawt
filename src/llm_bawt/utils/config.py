@@ -211,6 +211,14 @@ class Config(RuntimeTunables, BaseSettings):
             "Set via LLM_BAWT_PUBLIC_ORIGIN."
         ),
     )
+    VOICE_URL: str = Field(
+        default="",
+        description=(
+            "Base URL of this install's voice backend, used to speak "
+            "announcements unless the home_audio setting names another. "
+            "Empty = voice is off. Set via LLM_BAWT_VOICE_URL."
+        ),
+    )
 
     # --- ChatGPT subscription discovery (TASK-1296) --- #
     CODEX_CLIENT_VERSION: str = Field(

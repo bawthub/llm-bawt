@@ -1,11 +1,14 @@
 """Connection configuration for external integrations; secrets stay server-side."""
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from llm_bawt.integrations import home_audio
 from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError, OAUTH, REGISTRY
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegrations
+from llm_bawt.integrations.ha_credentials import INTEGRATION_ID as HOME_ASSISTANT
 from ..dependencies import get_service
 from .service_auth import require_service_token
 
@@ -104,8 +107,30 @@ async def credential_values(request: Request) -> dict[str, str]:
 async def configure_credentials(integration_id: str, request: Request):
     service = credential_manager(integration_id)
     values = await credential_values(request)
+    if integration_id == HOME_ASSISTANT:
+        await run_in_threadpool(home_audio.remember_home, get_service().config)
     result = await call(service.configure, integration_id, values)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+class SpeakerChoice(BaseModel):
+    targets: list[str] = Field(max_length=500)
+
+
+@router.get("/home-assistant/speakers")
+async def announcement_speakers():
+    """Speakers bots could announce on, and which ones the owner allows (TASK-3818)."""
+    async with httpx.AsyncClient() as http:
+        return await home_audio.list_speakers(get_service().config, http)
+
+
+@router.put("/home-assistant/speakers", dependencies=_SERVICE)
+async def save_announcement_speakers(body: SpeakerChoice):
+    try:
+        async with httpx.AsyncClient() as http:
+            return await home_audio.save_speakers(get_service().config, http, body.targets)
+    except home_audio.SpeakerError as exc:
+        raise HTTPException(400, exc.code) from exc
 
 
 @router.post("/email/test", dependencies=_SERVICE)
@@ -153,6 +178,8 @@ async def callback(integration_id: str, request: Request, state: str = "", code:
 
 @router.delete("/{integration_id}", dependencies=_SERVICE)
 async def disconnect(integration_id: str):
+    if integration_id == HOME_ASSISTANT:
+        await run_in_threadpool(home_audio.remember_home, get_service().config)
     if integration_id in CREDENTIAL_INTEGRATIONS:
         return {"disconnected": await call(credential_manager(integration_id).disconnect, integration_id)}
     return {"disconnected": await call(manager(integration_id).disconnect, integration_id)}
