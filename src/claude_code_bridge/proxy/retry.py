@@ -233,6 +233,8 @@ class _BudgetEntry:
     credential_scope: str | None = None
     auth_failed: bool = False
     auth_recovery_used: bool = False
+    #: TASK-3748: the model server's permanent refusal, repeated to any resend.
+    rejected: str | None = None
 
 
 class RetryLease:
@@ -292,6 +294,9 @@ class RetryLease:
     def mark_tool_committed(self) -> None:
         self._registry._mark(self, tool=True)
 
+    def mark_rejected(self, reason: str) -> None:
+        self._registry._mark(self, rejected=reason)
+
     def mark_success(self) -> None:
         self._registry._mark(self, success=True)
 
@@ -350,6 +355,8 @@ class RetryBudgetRegistry:
                 self._entries[key] = entry
             if entry.active:
                 raise CallInFlightError("Identical model call already running")
+            if entry.rejected:
+                raise ReplayRefusedError(entry.rejected)
             if entry.tool_committed:
                 raise ReplayRefusedError("Completed or partial tool call cannot be replayed")
             if entry.output_committed:
@@ -376,7 +383,7 @@ class RetryBudgetRegistry:
 
     def _mark(
         self, lease: RetryLease, *, tool: bool = False,
-        output: bool = False, success: bool = False,
+        output: bool = False, success: bool = False, rejected: str | None = None,
     ) -> None:
         with self._lock:
             entry = self._current(lease)
@@ -384,6 +391,7 @@ class RetryBudgetRegistry:
                 entry.tool_committed |= tool
                 entry.output_committed |= output
                 entry.successful |= success
+                entry.rejected = rejected or entry.rejected
                 if tool or output:
                     entry.auth_failed = False
 

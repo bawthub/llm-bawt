@@ -35,9 +35,14 @@ from typing import AsyncIterator, ClassVar
 import httpx
 
 from .base import ProviderAdapter
-from ..errors import UpstreamUsageExhausted, upstream_usage_exhausted
+from ..errors import (
+    UpstreamUsageExhausted,
+    upstream_request_rejected,
+    upstream_usage_exhausted,
+)
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
+from ..text_only_images import without_images
 from claude_code_bridge.settings_locations import MODELS_SETTINGS
 from ...provider_key_broker import (
     BrokerKeyError,
@@ -199,6 +204,11 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
         if not self._supports_deferral(upstream_model):
             self._strip_tool_deferral(body)
         self._apply_request_policy(body, upstream_model, context)
+        messages, images = without_images(body.get("messages"))
+        if images and await self._accepts_images(upstream_model, context) is False:
+            body["messages"] = messages
+            logger.info("%s: left %d image(s) out for text-only model %s",
+                        self.LABEL, images, upstream_model)
 
         headers = {
             **self._auth_headers(api_key),
@@ -230,6 +240,9 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
                     raise UpstreamUsageExhausted(
                         f"{self.LABEL} upstream {resp.status_code}: {detail[:500]}"
                     )
+                rejected = upstream_request_rejected(self.LABEL, detail, resp.status_code)
+                if rejected is not None:
+                    raise rejected
                 raise RuntimeError(
                     f"{self.LABEL} upstream {resp.status_code}: {detail[:500]}"
                 )
@@ -276,6 +289,15 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
     def _supports_deferral(self, upstream_model: str) -> bool:
         """Hook so adapters can decide per-model (OpenRouter overrides)."""
         return self.SUPPORTS_TOOL_DEFERRAL
+
+    async def _accepts_images(
+        self, upstream_model: str, context: ProxyRequestContext | None,
+    ) -> bool | None:
+        """Whether the model reads images; None when unknown (images are sent).
+
+        Asked only when a request holds an image.
+        """
+        return None
 
     def _apply_request_policy(
         self,

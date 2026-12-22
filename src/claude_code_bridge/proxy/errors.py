@@ -101,6 +101,29 @@ class UpstreamUsageExhausted(RuntimeError):
     """TASK-2836: a passthrough upstream reported spent quota (structured code)."""
 
 
+#: Upstream answers that the same request can only get again.
+_PERMANENT_STATUSES = frozenset({400, 404, 413, 422})
+
+
+class UpstreamRequestRejected(RuntimeError):
+    """TASK-3748: the model server refused this request; resending can't help."""
+
+
+def upstream_request_rejected(label: str, detail: str, status: int) -> UpstreamRequestRejected | None:
+    """The model server's own reason in plain words, or None if a retry may help."""
+    if status not in _PERMANENT_STATUSES:
+        return None
+    reason = detail.strip()
+    try:
+        error = json.loads(detail).get("error")
+        reason = (error.get("message") if isinstance(error, dict) else error) or reason
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return UpstreamRequestRejected(
+        f"{label} upstream {status}: the model server rejected this request: {str(reason)[:500]}"
+    )
+
+
 def upstream_usage_exhausted(detail: str, status: int) -> bool:
     """Classify a passthrough upstream error body with the shared classifier."""
     try:

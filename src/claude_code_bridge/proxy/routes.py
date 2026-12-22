@@ -23,7 +23,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .adapters import lookup
-from .errors import UpstreamUsageExhausted, anthropic_error, auth_failed_error, final_error_frame
+from .errors import (
+    UpstreamRequestRejected, UpstreamUsageExhausted, anthropic_error, auth_failed_error,
+    final_error_frame,
+)
 from agent_bridge.usage_exhaustion import PROXY_MARKER
 from .retry import (
     BrokerAuthorizationError, CallInFlightError, ReplayRefusedError, RetryAdmissionError,
@@ -417,6 +420,17 @@ async def _proxy_iter(
         logger.warning("proxy_usage_exhausted request_id=%s provider=%s", context.request_id, provider)
         context.report_status({"state": "failed", "provider": provider})
         yield final_error_frame("rate_limit_error", str(e), usage_exhausted=True)
+    except UpstreamRequestRejected as e:
+        # Final for this body: 400 stops the CLI's resends, and the lease
+        # repeats the same reason if one arrives anyway.
+        if lease is not None:
+            lease.clear_auth_failure()
+            lease.mark_rejected(str(e))
+        status_code = 400
+        OBSERVABILITY.record_error(provider, status_code)
+        logger.warning("proxy_upstream_rejected request_id=%s reason=%s", context.request_id, e)
+        context.report_status({"state": "failed", "provider": provider})
+        yield final_error_frame("invalid_request_error", str(e))
     except RuntimeError as e:
         if lease is not None:
             lease.clear_auth_failure()
