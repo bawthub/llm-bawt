@@ -38,8 +38,8 @@ import uuid
 from pathlib import Path
 
 PROG = "bh-playground"
-# The `bh api` client that ships in the agent-bridge image (TASK-3684).
-_CLIENT = os.environ.get("BH_API_CLIENT") or "/usr/local/bin/bh-api.py"
+# The `bh api` client, installed beside this file (TASK-3684).
+_CLIENT = os.environ.get("BH_API_CLIENT") or str(Path(__file__).resolve().parent / "bh-api.py")
 if not Path(_CLIENT).is_file():
     sys.stderr.write(f"{PROG}: the bh api client is not installed ({_CLIENT}); "
                      "it ships in the agent-bridge image\n")
