@@ -5,9 +5,6 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
-import re
-import shutil
-import subprocess
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -67,17 +64,12 @@ class ModelStatusInfo:
 
 @dataclass
 class DependencyInfo:
-    """Optional dependency availability."""
+    """Optional keys and search. Local-model libraries are not listed: the app
+    loads no model, the local-model-bridge does."""
 
-    cuda_version: str | None = None
-    llama_cpp_available: bool = False
-    llama_cpp_gpu: bool | None = None
-    hf_hub_available: bool = False
-    torch_available: bool = False
     openai_key_set: bool = False
     newsapi_key_set: bool = False
     search_provider: str | None = None
-    embeddings_available: bool = False
 
 
 @dataclass
@@ -118,7 +110,6 @@ class ConfigInfo:
     scheduler_enabled: bool = False
     scheduler_interval: int = 0
     ha_native_mcp_url: str | None = None
-    ha_native_mcp_tools: int = 0
     bind_host: str = "0.0.0.0"
 
 
@@ -245,10 +236,11 @@ def _collect_memory_info(config: Config, default_bot_slug: str | None) -> Memory
     Only called from the service process (BackgroundService.get_status() and
     collect_system_status()). CLI gets memory info via _status_from_service().
     """
+    from llm_bawt.memory.embeddings import embeddings_ready
     from llm_bawt.utils.config import has_database_credentials
 
     info = MemoryInfo()
-    info.embeddings_available = importlib.util.find_spec("sentence_transformers") is not None
+    info.embeddings_available = embeddings_ready()
 
     if not has_database_credentials(config):
         return info
@@ -357,106 +349,7 @@ def _collect_model_info(config: Config, model_alias: str) -> ModelStatusInfo | N
 
 def _collect_dependencies(config: Config) -> DependencyInfo:
     """Collect optional dependency availability."""
-    from llm_bawt.utils.config import is_huggingface_available, is_llama_cpp_available
-
     info = DependencyInfo()
-
-    # CUDA — try multiple detection strategies so we work both with and
-    # without the CUDA toolkit (nvcc) in the PATH (common in runtime-only
-    # Docker images).
-    def _detect_cuda() -> str | None:
-        # 1. PyTorch reports CUDA version when compiled with GPU support
-        try:
-            import torch  # type: ignore[import]
-            cuda_ver = torch.version.cuda  # type: ignore[attr-defined]
-            if cuda_ver:
-                return cuda_ver
-        except Exception:
-            pass
-
-        # 2. CUDA_VERSION env var (set by NVIDIA base images)
-        cuda_env = os.environ.get("CUDA_VERSION") or os.environ.get("CUDA_VERSION_TAG")
-        if cuda_env:
-            return cuda_env.split("-")[0]  # strip suffixes like "12.4.0-rc"
-
-        # 3. nvcc (full toolkit installed)
-        nvcc_path = shutil.which("nvcc")
-        if nvcc_path:
-            try:
-                result = subprocess.run(
-                    ["nvcc", "--version"], capture_output=True, text=True, timeout=5
-                )
-                if result.returncode == 0:
-                    match = re.search(r"release ([\d.]+)", result.stdout)
-                    if match:
-                        return match.group(1)
-            except Exception:
-                pass
-
-        # 4. nvidia-smi (driver installed, no toolkit)
-        smi_path = shutil.which("nvidia-smi")
-        if smi_path:
-            try:
-                result = subprocess.run(
-                    ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
-                    capture_output=True, text=True, timeout=5,
-                )
-                if result.returncode == 0 and result.stdout.strip():
-                    return f"driver {result.stdout.strip().splitlines()[0]}"
-            except Exception:
-                pass
-
-        # 5. /usr/local/cuda/version.txt or version.json
-        for path in ("/usr/local/cuda/version.txt", "/usr/local/cuda-12/version.txt"):
-            try:
-                with open(path) as fh:
-                    line = fh.readline().strip()
-                    match = re.search(r"([\d]+\.[\d.]+)", line)
-                    if match:
-                        return match.group(1)
-            except OSError:
-                pass
-        try:
-            import json as _json
-            with open("/usr/local/cuda/version.json") as fh:
-                data = _json.load(fh)
-                ver = data.get("cuda", {}).get("version")
-                if ver:
-                    return ver
-        except Exception:
-            pass
-
-        return None
-
-    info.cuda_version = _detect_cuda()
-
-    # llama-cpp-python
-    info.llama_cpp_available = is_llama_cpp_available()
-    if info.llama_cpp_available:
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            old_stdout_fd = os.dup(1)
-            old_stderr_fd = os.dup(2)
-            try:
-                os.dup2(devnull, 1)
-                os.dup2(devnull, 2)
-                from llama_cpp import llama_supports_gpu_offload
-
-                info.llama_cpp_gpu = llama_supports_gpu_offload()
-            finally:
-                os.dup2(old_stdout_fd, 1)
-                os.dup2(old_stderr_fd, 2)
-                os.close(devnull)
-                os.close(old_stdout_fd)
-                os.close(old_stderr_fd)
-        except (ImportError, AttributeError, OSError):
-            pass
-
-    # huggingface-hub
-    info.hf_hub_available = importlib.util.find_spec("huggingface_hub") is not None
-
-    # torch
-    info.torch_available = is_huggingface_available()
 
     # OpenAI
     from ..service.providers.api_key import resolve_stored_api_key  # noqa: PLC0415
@@ -500,9 +393,6 @@ def _collect_dependencies(config: Config) -> DependencyInfo:
     else:
         if importlib.util.find_spec("ddgs"):
             info.search_provider = "duckduckgo"
-
-    # Embeddings
-    info.embeddings_available = importlib.util.find_spec("sentence_transformers") is not None
 
     return info
 
@@ -562,7 +452,6 @@ def _status_from_service(config: Config) -> SystemStatus | None:
             scheduler_enabled=cfg.get("scheduler_enabled", False),
             scheduler_interval=cfg.get("scheduler_interval", 0),
             ha_native_mcp_url=cfg.get("ha_native_mcp_url"),
-            ha_native_mcp_tools=cfg.get("ha_native_mcp_tools", 0),
             bind_host=cfg.get("bind_host", "0.0.0.0"),
         )
 
@@ -615,15 +504,9 @@ def _status_from_service(config: Config) -> SystemStatus | None:
         )
 
         dep_info = DependencyInfo(
-            cuda_version=dep.get("cuda_version"),
-            llama_cpp_available=dep.get("llama_cpp_available", False),
-            llama_cpp_gpu=dep.get("llama_cpp_gpu"),
-            hf_hub_available=dep.get("hf_hub_available", False),
-            torch_available=dep.get("torch_available", False),
             openai_key_set=dep.get("openai_key_set", False),
             newsapi_key_set=dep.get("newsapi_key_set", False),
             search_provider=dep.get("search_provider"),
-            embeddings_available=dep.get("embeddings_available", False),
         )
 
         return SystemStatus(

@@ -53,15 +53,9 @@ class ModelStatusInfoSchema(BaseModel):
 
 class DependencyInfoSchema(BaseModel):
     """Optional dependency availability."""
-    cuda_version: str | None = None
-    llama_cpp_available: bool = False
-    llama_cpp_gpu: bool | None = None
-    hf_hub_available: bool = False
-    torch_available: bool = False
     openai_key_set: bool = False
     newsapi_key_set: bool = False
     search_provider: str | None = None
-    embeddings_available: bool = False
 
 class McpInfoSchema(BaseModel):
     """llm-bawt MCP server status."""
@@ -93,7 +87,6 @@ class ConfigInfoSchema(BaseModel):
     scheduler_enabled: bool = False
     scheduler_interval: int = 0
     ha_native_mcp_url: str | None = None
-    ha_native_mcp_tools: int = 0
     bind_host: str = "0.0.0.0"
 
 class SystemStatusResponse(BaseModel):

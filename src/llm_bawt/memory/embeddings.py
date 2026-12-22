@@ -87,6 +87,19 @@ def _log_outage(msg: str) -> None:
         logger.warning(msg)
 
 
+def embeddings_ready() -> bool:
+    """Can the embed service serve right now? For status pages.
+
+    Reads the bridge's ``/health`` (200 only once its model is loaded), so it
+    never loads a model, and gives up quickly when the bridge is down.
+    """
+    try:
+        return _get_client().get("/health", timeout=1.0).status_code == 200
+    except Exception as exc:  # noqa: BLE001 - status must render without the bridge
+        logger.debug("embed health check failed: %s", exc)
+        return False
+
+
 def embed_with_status(texts: list[str], model_name: str) -> EmbedOutcome:
     """Expose permanent 4xx separately from temporary bridge failures."""
     payload = {"texts": texts, "model": model_name}

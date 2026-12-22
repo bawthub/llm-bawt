@@ -118,15 +118,21 @@ def slot_holders(conn, operation_slug, *, exclude_job_id=None):
     return [row[1] for row in rows if row[0] != exclude_job_id]
 
 
-def slot_cap_reached(holders, own_cap):
-    """Is the strictest cap among this job's and every holder's snapshot reached?"""
+def slot_cap(holders, own_cap):
+    """The strictest cap among this job's and every holder's snapshot, or None."""
     limits = [own_cap] if own_cap is not None else []
     for raw in holders:
         if raw:
             cap = json.loads(raw)["execution"].get("max_concurrent")
             if cap is not None:
                 limits.append(cap)
-    return bool(limits) and len(holders) >= min(limits)
+    return min(limits, default=None)
+
+
+def slot_cap_reached(holders, own_cap):
+    """Is the strictest applicable cap (:func:`slot_cap`) reached?"""
+    cap = slot_cap(holders, own_cap)
+    return cap is not None and len(holders) >= cap
 
 
 def is_sequence_snapshot(snapshot):

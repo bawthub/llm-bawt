@@ -122,6 +122,42 @@ def test_queue_stale_with_a_free_slot_or_stuck_hold_stays_degraded():
     assert row["status"] == DEGRADED and row["reason"] == "a queued but unclaimed"
 
 
+def test_queue_at_operation_cap_is_waiting_but_a_free_slot_is_degraded():
+    """TASK-3824, on real rows: the claim's own cap rule decides."""
+    import json
+
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine("sqlite://")
+    snapshot = json.dumps({"execution": {"max_concurrent": 2}})
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE ops_jobs (id TEXT, operation_slug TEXT, state TEXT,"
+                          " quiesce_gate_id INTEGER, invocation_snapshot_json TEXT)"))
+        for job_id in ("r1", "r2"):
+            conn.execute(text("INSERT INTO ops_jobs VALUES (:id, 'x.test-run', :state, NULL, :snap)"),
+                         {"id": job_id, "state": JOB_RUNNING, "snap": snapshot})
+    queued = []
+    for age in (600, 700, 800):
+        job = _job("x.test-run", submitted=age)
+        job.invocation_snapshot_json = snapshot
+        queued.append(job)
+    store = _store({JOB_QUEUED: queued})
+    store.engine = engine
+
+    def check():
+        return check_ops_queue(store, NOW, worker_pool=lambda _store: None)
+
+    row = check()
+    assert row["status"] == OK
+    assert row["reason"] == "x.test-run: 3 jobs waiting their turn, 2 of 2 running"
+
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM ops_jobs WHERE id='r2'"))
+    row = check()
+    assert row["status"] == DEGRADED
+    assert row["reason"] == "x.test-run queued but unclaimed (3 jobs)"
+
+
 def test_worker_pool_full_only_when_busy(monkeypatch):
     from contextlib import contextmanager
 

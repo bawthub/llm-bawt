@@ -17,10 +17,12 @@ doesn't know, so ``reason`` must stand on its own.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -119,13 +121,33 @@ def _worker_pool(store) -> tuple[int, int] | None:
     return (busy, limit) if busy >= limit else None
 
 
-def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_pool) -> dict:
+def _operation_cap(store, job) -> tuple[int, int] | None:
+    """(running, cap) when the job's operation is at its own max_concurrent,
+    by the same rule that refuses the claim, else None."""
+    from ..ops.store import slot_cap, slot_holders
+
+    try:
+        snapshot = json.loads(job.invocation_snapshot_json or "{}")
+        with store.engine.begin() as conn:
+            holders = slot_holders(conn, job.operation_slug)
+        cap = slot_cap(holders, (snapshot.get("execution") or {}).get("max_concurrent"))
+    except Exception:  # noqa: BLE001 - unknown cap: keep the stale report
+        logger.debug("ops.queue: operation cap unavailable", exc_info=True)
+        return None
+    return (len(holders), cap) if cap is not None and len(holders) >= cap else None
+
+
+def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_pool,
+                    operation_cap=_operation_cap) -> dict:
     """Jobs the pipeline should have moved but has not.
 
     blocked  = QUEUED with a preflight error (operator must fix prerequisites)
-    stale    = QUEUED, no error, unclaimed past QUEUED_STALE_SECONDS while a
-               worker slot is free (a full pool is waiting, TASK-2855)
+    stale    = QUEUED, no error, unclaimed past QUEUED_STALE_SECONDS while it
+               could run: its operation is below its own cap (TASK-3824) and a
+               worker slot is free (TASK-2855). Otherwise it is only waiting.
     stranded = active but not reconciled recently (reconciler not running)
+
+    Jobs of one operation with the same problem share one line.
     """
     from ..ops.models import JOB_ACCEPTED, JOB_DISPATCHING, JOB_QUEUED, JOB_RUNNING
 
@@ -141,6 +163,19 @@ def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_p
             problems.append(f"{job.operation_slug} blocked: {job.error_text}")
         elif (_age_seconds(job.submitted_at, now) or 0) > QUEUED_STALE_SECONDS:
             stale.append(job)
+    at_cap: dict[str, list] = {}
+    free = []
+    for job in stale:
+        cap = operation_cap(store, job)
+        if cap is None:
+            free.append(job)
+        else:
+            at_cap.setdefault(job.operation_slug, []).append(cap)
+    for slug, caps in at_cap.items():
+        running, limit = caps[0]
+        waiting = "1 job waiting its turn" if len(caps) == 1 else f"{len(caps)} jobs waiting their turn"
+        problems.append(f"{slug}: {waiting}, {running} of {limit} running")
+    stale = free
     pool = worker_pool(store) if stale else None
     if pool is not None:
         busy, limit = pool
@@ -155,7 +190,8 @@ def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_p
             if (_age_seconds(seen, now) or 0) > ACTIVE_UNRECONCILED_SECONDS:
                 status = max(status, DEGRADED, key=_RANK.__getitem__)
                 problems.append(f"{job.operation_slug} {state} but not reconciled (is the reconciler running?)")
-    return _check("ops.queue", status, "; ".join(problems) or None)
+    lines = [text if n == 1 else f"{text} ({n} jobs)" for text, n in Counter(problems).items()]
+    return _check("ops.queue", status, "; ".join(lines) or None)
 
 
 def check_ops_admission(approvals, now: datetime | None = None) -> dict:
