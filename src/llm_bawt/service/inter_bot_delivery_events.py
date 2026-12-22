@@ -21,7 +21,7 @@ _MAINTENANCE_STATES = {QUEUED: "queued", DISPATCHING: "started", DELIVERED: "com
                        FAILED: "refused", "CANCELLED": "cancelled"}
 
 
-async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str) -> dict[str, Any]:
+async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str | None) -> dict[str, Any]:
     """:func:`delivery_event` plus a waiting chat row's ``wait_reason``.
 
     A failed gate read publishes the event without it; the UI keeps its turn wording.
@@ -36,7 +36,7 @@ async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str) 
     return delivery_event(record, default_user=default_user, wait_reason=reason)
 
 
-def delivery_event(record: DeliveryRecord, *, default_user: str,
+def delivery_event(record: DeliveryRecord, *, default_user: str | None,
                    wait_reason: dict[str, Any] | None = None) -> dict[str, Any]:
     """The ``inter_bot_delivery`` event for ``record``, routed to its owning user."""
     event = {

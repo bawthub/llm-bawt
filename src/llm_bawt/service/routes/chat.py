@@ -1127,9 +1127,7 @@ async def session_reset(request: SessionResetRequest) -> SessionResetResponse:
         raise HTTPException(status_code=404, detail=f"Bot '{request.bot_id}' not found")
     if not getattr(bot, "agent_backend", None):
         raise HTTPException(status_code=400, detail=f"Bot '{request.bot_id}' is not an agent backend bot")
-    user_id = (request.user_id or "").strip() or (
-        getattr(service.config, "DEFAULT_USER", "") or ""
-    ).strip()
+    user_id = (request.user_id or "").strip() or default_user_id(service.config)
     result = await NewSessionAPI.submit(
         service, bot_id=bot.slug, user_id=user_id,
         continuity=Continuity.CLEAN, origin=Origin.SESSION_API,

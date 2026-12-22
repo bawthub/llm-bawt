@@ -31,6 +31,7 @@ from .inter_bot_sender import SenderIdentityError, resolve_message_sender, resol
 from .server import _get_storage, mcp
 from ..task_turn_context import TaskTurnContextError, is_delivery_turn_id
 from .task_association import with_sender_turn
+from .turn_user import current_user_id
 from mcp.types import ToolAnnotations
 
 logger = logging.getLogger(__name__)
@@ -787,7 +788,7 @@ async def agent_context_health(
     async with httpx.AsyncClient() as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/agent-context/health",
-            params={k: v for k, v in {"bot_id": bot_id, "user": user_id}.items() if v is not None},
+            params={k: v for k, v in {"bot_id": bot_id, "user": user_id or current_user_id()}.items() if v},
             timeout=10.0,
         )
         response.raise_for_status()
@@ -807,7 +808,7 @@ async def agent_context_reset(
             f"{_APP_BASE_URL}/v1/agent-context/reset",
             json={
                 "bot_id": bot_id,
-                "user": user_id,
+                "user": user_id or current_user_id() or None,
                 "session_policy": session_policy,
                 "reason": reason,
             },

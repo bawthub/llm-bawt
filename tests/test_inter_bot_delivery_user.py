@@ -8,6 +8,11 @@ from llm_bawt.inter_bot_delivery_user import resolve_delivery_user
 from llm_bawt.utils.config import Config
 
 
+@pytest.fixture(autouse=True)
+def no_owner(monkeypatch):
+    monkeypatch.setattr("llm_bawt.inter_bot_delivery_user.install_owner_id", lambda: "")
+
+
 @pytest.mark.parametrize("configured", [None, "", "   "])
 def test_missing_delivery_owner_fails_closed(monkeypatch, configured):
     if configured is None:
@@ -34,7 +39,7 @@ def test_configured_delivery_owner_is_used_when_payload_is_blank():
     assert resolve_delivery_user(config, "  ") == "casey"
 
 
-def test_turn_user_is_the_last_resort():
+def test_turn_user_follows_the_configured_user():
     # TASK-2898: an install without DEFAULT_USER still delivers for the sender's turn.
     assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER=None), None, " casey ") == "casey"
     assert resolve_delivery_user(SimpleNamespace(DEFAULT_USER="owner"), None, "casey") == "owner"

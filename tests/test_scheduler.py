@@ -254,7 +254,7 @@ class TestJobActivityGates:
             job_type=JobType.PROFILE_MAINTENANCE,
             bot_id="*",
             last_run_at=last_run,
-            config_json='{"entity_id":"user","entity_type":"user"}',
+            config_json='{"entity_id":"sam","entity_type":"user"}',
         )
 
         scheduler._profile_needs_rebuild = lambda _entity_id, _entity_type: (False, "No profile attribute changes since last summary build")  # type: ignore[method-assign]

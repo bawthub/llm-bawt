@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import time
 
+from ...default_user import default_user_id
 from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -100,9 +101,7 @@ class BridgeSessionResetMixin:
         try:
             import threading
 
-            uid = (user_id or "").strip() or (
-                getattr(self.config, "DEFAULT_USER", "") or ""
-            ).strip()
+            uid = (user_id or "").strip() or default_user_id(self.config)
             if not uid:
                 log.warning("thread_switched for %s has no user; not published", bot_id)
                 return

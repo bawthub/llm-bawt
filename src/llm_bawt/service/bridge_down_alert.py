@@ -88,12 +88,13 @@ class BridgeDownAlert:
 
 async def run_bridge_down_alert(config) -> None:
     """App lifespan loop; cancelled at shutdown."""
+    from ..default_user import default_user_id
     from ..house_fallback import push_system_notice
 
-    user_id = str(getattr(config, "DEFAULT_USER", "") or "") or None
-
     async def send(title: str, message: str, dedupe_key: str):
-        return await push_system_notice(bot_id="system", user_id=user_id, title=title,
+        # Resolved per notice: the owner account may be created after startup.
+        user_id = await asyncio.to_thread(default_user_id, config)
+        return await push_system_notice(bot_id="system", user_id=user_id or None, title=title,
                                         message=message, dedupe_key=dedupe_key)
 
     alert = BridgeDownAlert(probe_health, send)

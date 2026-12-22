@@ -14,9 +14,13 @@ from sqlalchemy import Column, DateTime, Text, text
 from sqlalchemy import delete as sa_delete, update as sa_update
 from ..bot_identities import SYSTEM_BOT_ID, WILDCARD_BOT_ID
 from ..bot_tags import BehaviorTag, BotTags
+from ..default_user import default_user_id
 from ..runtime_settings import RuntimeSettingsResolver
 
 logger = logging.getLogger(__name__)
+
+# What a profile maintenance job names until the owner account exists.
+PROFILE_OWNER_PLACEHOLDER = "user"
 
 # Longest observed maintenance run is ~10 min; anything RUNNING past this died.
 ORPHANED_RUN_TIMEOUT = timedelta(hours=1)
@@ -758,8 +762,10 @@ class JobScheduler:
                 return False, "No new conversation activity since last run"
 
             if job.job_type == JobType.PROFILE_MAINTENANCE:
-                entity_id = config.get("entity_id", "user")
                 entity_type = config.get("entity_type", "user")
+                entity_id = profile_entity(config.get("entity_id"), entity_type)
+                if not entity_id:
+                    return False, "This install has no owner account yet"
                 return self._profile_needs_rebuild(entity_id, entity_type)
 
             if job.job_type == JobType.MEDIA_GC:
@@ -812,7 +818,8 @@ class JobScheduler:
         )
 
         if job.job_type == JobType.PROFILE_MAINTENANCE:
-            entity_id = config["entity_id"]
+            entity_id = profile_entity(config["entity_id"], config["entity_type"]) or config["entity_id"]
+            config["entity_id"] = entity_id  # the payload is built from both
             return create_profile_maintenance_task(
                 entity_id=entity_id,
                 entity_type=config["entity_type"],
@@ -909,6 +916,34 @@ def _ensure_wildcard_job(session: Session, job_type: JobType, make_wildcard) -> 
         logger.debug("Created wildcard %s job", job_type.value)
 
 
+def profile_entity(entity_id: str | None, entity_type: str) -> str:
+    """Whose profile a maintenance job covers; ``""`` when there is no owner yet.
+
+    A job seeded before the owner account existed names a placeholder.
+    """
+    if entity_type == "user" and (entity_id or PROFILE_OWNER_PLACEHOLDER) == PROFILE_OWNER_PLACEHOLDER:
+        return default_user_id()
+    return entity_id or ""
+
+
+def _name_profile_owner(session: Session, job: ScheduledJob, config) -> None:
+    """Replace a stored placeholder with the owner, so the job shows a real person."""
+    try:
+        stored = json.loads(job.config_json) if job.config_json else {}
+    except ValueError:
+        return  # reported by the job API; never overwritten here
+    if not isinstance(stored, dict) or stored.get("entity_type", "user") != "user":
+        return
+    owner = default_user_id(config)
+    if not owner or stored.get("entity_id") != PROFILE_OWNER_PLACEHOLDER \
+            or owner == PROFILE_OWNER_PLACEHOLDER:
+        return
+    job.config_json = json.dumps({**stored, "entity_id": owner})
+    session.add(job)
+    session.commit()
+    logger.info("Profile maintenance now covers the install owner")
+
+
 def init_default_jobs(engine, config) -> None:
     """Initialize default scheduled jobs if they don't exist."""
     global_settings = RuntimeSettingsResolver(config=config)
@@ -935,7 +970,6 @@ def init_default_jobs(engine, config) -> None:
         ).first()
         
         if not existing:
-            default_user = config.DEFAULT_USER or "user"
             job = ScheduledJob(
                 job_type=JobType.PROFILE_MAINTENANCE,
                 bot_id=WILDCARD_BOT_ID,  # All bots
@@ -946,11 +980,16 @@ def init_default_jobs(engine, config) -> None:
                         config.PROFILE_MAINTENANCE_INTERVAL_MINUTES,
                     )
                 ),
-                config_json=json.dumps({"entity_id": default_user, "entity_type": "user"}),
+                config_json=json.dumps({
+                    "entity_id": default_user_id(config) or PROFILE_OWNER_PLACEHOLDER,
+                    "entity_type": "user",
+                }),
             )
             session.add(job)
             session.commit()
             logger.debug("Created default profile maintenance job")
+        else:
+            _name_profile_owner(session, existing, config)
 
         # Ensure a single wildcard history summarization job exists.
         # At execution time, _execute_job expands bot_id="*" to all bots

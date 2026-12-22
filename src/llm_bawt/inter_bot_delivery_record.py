@@ -77,6 +77,8 @@ class DeliveryRecord:
     sender_turn_id: str | None = None
     # TASK-3660: images/files on a user's held chat send, so a restored row shows them.
     user_attachment_ids: tuple[str, ...] = ()
+    # TASK-3812: whose conversation the row runs in, resolved at admission.
+    delivery_user_id: str | None = None
 
     @classmethod
     def from_mapping(cls, row: Any) -> "DeliveryRecord":
@@ -136,6 +138,7 @@ class DeliveryRecord:
             revision=int(row.get("revision") or 0),
             lane=row.get("lane") or "normal",
             user_attachment_ids=_last_user_attachment_ids(payload),
+            delivery_user_id=(payload.get("user") or None) if isinstance(payload, dict) else None,
         )
 
     @property

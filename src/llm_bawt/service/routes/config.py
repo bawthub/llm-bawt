@@ -10,6 +10,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Query
 
+from ...default_user import default_user_id
 from ..dependencies import get_service
 from ..http_errors import internal_error
 
@@ -21,7 +22,7 @@ router = APIRouter()
 @router.get("/v1/config/effective", tags=["System"])
 def get_effective_config(
     bot: str = Query(..., description="Bot slug (e.g. helper)"),
-    user: str | None = Query(None, description="User id; defaults to service DEFAULT_USER"),
+    user: str | None = Query(None, description="User id; defaults to the default user"),
     prompt: str = Query("", description="Optional user prompt to reflect per-turn gates"),
 ):
     """Return the effective assembled prompt + resolved settings for a bot/user.
@@ -33,9 +34,9 @@ def get_effective_config(
     bot_id = (bot or "").strip().lower()
     if not bot_id:
         raise HTTPException(status_code=400, detail="bot is required")
-    user_id = (user or getattr(service.config, "DEFAULT_USER", "") or "").strip()
+    user_id = (user or "").strip() or default_user_id(service.config)
     if not user_id:
-        raise HTTPException(status_code=400, detail="user is required (no DEFAULT_USER configured)")
+        raise HTTPException(status_code=400, detail="user is required (this install has no owner account yet)")
 
     try:
         # Resolve the model the same way the chat path does so the inspected

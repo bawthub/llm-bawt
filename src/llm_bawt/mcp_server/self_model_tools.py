@@ -18,7 +18,7 @@ attributed correctly. A bot tagged ``private`` (TASK-1329) is refused unless it
 is the trusted caller; an unreadable tag snapshot refuses every cross-bot call.
 
 Continuation scope (review, TASK-1047): a bot-authored delivery always
-runs as DEFAULT_USER in the target's ACTIVE thread. ``continue_prompt`` is
+runs as the delivery user in the target's ACTIVE thread. ``continue_prompt`` is
 therefore accepted only when that is where the follow-up belongs: a trusted
 caller context, the default user, and, for a self-switch, the caller's own
 active thread (not a task/archived thread). Anything else is refused BEFORE
@@ -66,10 +66,15 @@ def _trusted_caller() -> TaskTurnContext | None:
 
 
 async def _get_active_session(bot_id: str) -> dict:
-    """The DEFAULT_USER's active thread for ``bot_id`` (where deliveries run)."""
+    """The active thread for ``bot_id`` where this turn's deliveries run."""
+    from ..inter_bot_delivery_user import resolve_delivery_user
+    from ..utils.config import Config
+
+    context = _trusted_caller()
+    user = resolve_delivery_user(Config(), None, context.user_id if context else None)
     async with httpx.AsyncClient() as client:
         resp = await client.get(
-            f"{_APP_BASE_URL}/v1/sessions/active", params={"bot_id": bot_id}, timeout=10.0,
+            f"{_APP_BASE_URL}/v1/sessions/active", params={"bot_id": bot_id, "user": user}, timeout=10.0,
         )
         resp.raise_for_status()
         return resp.json()

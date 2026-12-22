@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ...agent_context import AgentContextStore, normalize_session_policy
 from ...bots import BotManager
+from ...default_user import default_user_id
 from ...model_catalog import bot_model_ref
 from ..dependencies import get_service
 
@@ -42,7 +43,7 @@ def _resolve(bot_id: str, user: str | None):
     bot = BotManager(service.config).get_bot(slug)
     if bot is None:
         raise HTTPException(status_code=404, detail="Bot not found")
-    user_id = (user or getattr(service.config, "DEFAULT_USER", None) or "").strip()
+    user_id = (user or "").strip() or default_user_id(service.config)
     if not user_id:
         raise HTTPException(status_code=422, detail="user is required")
     backend = bot.agent_backend or bot.harness

@@ -22,6 +22,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from ...default_user import default_user_id
 from ...mcp_server.storage import get_storage
 from ...sessions.first_message import fetch_first_messages
 from ...sessions.session_events import publish_session_updated
@@ -214,11 +215,11 @@ class ActivateSessionResponse(BaseModel):
 def _resolve_user(user: str | None) -> str:
     """Resolve the effective user id or 400 (mirrors routes/config.py)."""
     service = get_service()
-    user_id = (user or getattr(service.config, "DEFAULT_USER", "") or "").strip()
+    user_id = (user or "").strip() or default_user_id(service.config)
     if not user_id:
         raise HTTPException(
             status_code=400,
-            detail="user is required (no DEFAULT_USER configured)",
+            detail="user is required (this install has no owner account yet)",
         )
     return user_id
 
