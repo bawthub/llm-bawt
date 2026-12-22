@@ -96,6 +96,19 @@ def test_runtime_changes_after_approval_are_refused(repo, tmp_path, change):
     assert expected_path in caught.value.names
 
 
+def test_a_missing_checker_image_is_named_not_reported_as_changed_source(repo, tmp_path):
+    api, snapshot, container = prepared(repo, tmp_path)
+    api.image_present = False
+    with pytest.raises(SourceStateError) as at_approval:
+        bind_runtime_source(api, snapshot["spec"], snapshot["resolved_args"], container, tag="test")
+    with pytest.raises(SourceStateError) as at_run:
+        verify_runtime_source(api, snapshot, container, tag="test")
+    for caught in (at_approval, at_run):
+        assert caught.value.code == "source_unverifiable"
+        assert f"checker image {IMAGE} is not on this host" in str(caught.value)
+        assert "tree_changed" not in str(caught.value)
+
+
 def test_bytecode_uses_inspected_env(repo, tmp_path):
     api, snapshot, container = prepared(repo, tmp_path)
     (repo / "src/pkg/__pycache__").mkdir()

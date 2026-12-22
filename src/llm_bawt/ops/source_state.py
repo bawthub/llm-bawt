@@ -489,13 +489,19 @@ class SourceChecker:
     def __init__(self, api, image: str, *, tag: str):
         self.sealed = SealedContainer(api, image, role=SOURCE_ROLE, tag=tag, labels={SOURCE_CHECK_LABEL: "1"})
 
+    def _unverifiable(self, exc: SealedRunError) -> SourceStateError:
+        detail = f"sealed git {exc.kind}"
+        if exc.kind == "image_missing":
+            detail = f"checker image {self.sealed.image} is not on this host; pull it, then retry"
+        return SourceStateError("source_unverifiable", detail=detail)
+
     def check(self, project_dir: str, plan: dict) -> str:
         """The ``HEAD`` commit the source mounts are exactly; raises SourceStateError."""
         try:
             with self.sealed.session(env=list(_GIT_ENV), directory=project_dir) as run:
                 return _Steps(run, project_dir, plan).verify()
         except SealedRunError as exc:
-            raise SourceStateError("source_unverifiable", detail=f"sealed git {exc.kind}") from None
+            raise self._unverifiable(exc) from None
 
     def check_revision(self, project_dir: str, plan: dict, revision: str, *, allow_dirty=False) -> dict:
         """Verify only runtime paths against a tested revision, not mutable HEAD.
@@ -509,7 +515,7 @@ class SourceChecker:
             with self.sealed.session(env=list(_GIT_ENV), directory=project_dir) as run:
                 return _Steps(run, project_dir, plan, revision=revision, allow_dirty=allow_dirty).verify()
         except SealedRunError as exc:
-            raise SourceStateError("source_unverifiable", detail=f"sealed git {exc.kind}") from None
+            raise self._unverifiable(exc) from None
 
 
 class _Steps:

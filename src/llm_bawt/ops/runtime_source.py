@@ -158,6 +158,9 @@ def source_revision(api, spec, container, revision, *, tag, allow_dirty=False):
             guard["project_dir"], {"paths": guard["paths"], "compose_files": [],
                                    "bytecode_ok": bytecode_ok}, revision, allow_dirty=allow_dirty)
     except SourceStateError as exc:
+        # The check could not run, so it says nothing about the source: keep its reason.
+        if exc.code == "source_unverifiable":
+            raise
         raise SourceStateError("tree_changed", exc.names, detail=f"runtime check refused: {exc.code}") from None
 
 
