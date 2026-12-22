@@ -793,6 +793,7 @@ class ClaudeSendMixin(
                                     prompt_cache.suppress_estimate()
                                 if cr == "success":
                                     compact_status = "success"
+                                    live_usage.on_compacted()
                                 elif cr == "failed":
                                     compact_status = "failed"
                                     compact_error_msg = (
@@ -1006,6 +1007,7 @@ class ClaudeSendMixin(
                                     limits=live_usage.limits,
                                     compact_status=compact_status,
                                     compact_error_msg=compact_error_msg,
+                                    continued_after_compaction=live_usage.continued_after_compaction,
                                     turn_session_id=turn_session_id,
                                     turn_screenshot_assets=turn_screenshot_assets,
                                     reset_ack=_reset_ack(),
@@ -1025,6 +1027,7 @@ class ClaudeSendMixin(
                                     session_id=turn_session_id,
                                     thinking_by_message=live_usage.thinking_by_message(),
                                     limits=live_usage.limits,
+                                    continued_after_compaction=live_usage.continued_after_compaction,
                                 )
                                 break
                         aborted = aborted or (cancel_event is not None and cancel_event.is_set())

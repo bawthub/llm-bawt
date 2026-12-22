@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge.context_breakdown import compact_context_breakdown
 from claude_code_bridge.send_result import ClaudeResultMixin
-from claude_code_bridge.send_usage import ClaudeUsageMixin
+from claude_code_bridge.send_usage import ClaudeUsageMixin, LiveUsagePublisher
 import claude_code_bridge.send_result as send_result_module
 
 
@@ -280,6 +280,111 @@ def test_successful_compact_without_metadata_still_records_the_boundary(monkeypa
     assert "context_action_post_tokens" not in usage
 
 
+def _call(live, seq, message_id, input_tokens, cache_read):
+    """One main-thread model call as the stream reports it."""
+    usage = {"input_tokens": input_tokens, "cache_read_input_tokens": cache_read,
+             "cache_creation_input_tokens": 0, "output_tokens": 1}
+    live.observe_stream_event({"type": "message_start", "message": {"id": message_id, "usage": usage}})
+    seq = live.publish(seq, assistant_usage=usage, stream_usage=usage)
+    return seq, usage
+
+
+def _compacted_turn(monkeypatch, *, text, calls_before=(), calls_after=()):
+    """Finish a turn that compacted between the given calls."""
+    harness = _Harness()
+    monkeypatch.setattr(harness, "_model_provider_prefix", lambda _model: None, raising=False)
+    monkeypatch.setattr(send_result_module, "_read_latest_compact_metadata",
+                        lambda _session: {"preTokens": 234_500, "postTokens": 21_100})
+    live = LiveUsagePublisher(
+        bridge=harness, request_id="req", session_key="session", actual_model="claude-direct",
+        requested_model="claude-direct", context_window=200_000,
+    )
+    seq, usage = 0, None
+    for index, (fresh, cached) in enumerate(calls_before):
+        seq, usage = _call(live, seq, f"before-{index}", fresh, cached)
+    live.on_compacted()
+    for index, (fresh, cached) in enumerate(calls_after):
+        seq, usage = _call(live, seq, f"after-{index}", fresh, cached)
+    harness.events.clear()
+    asyncio.run(harness._finalize_result_message(
+        SimpleNamespace(
+            usage={"input_tokens": 900_000, "output_tokens": 70}, total_cost_usd=0.0, text="", content=[],
+            model_usage={"claude-direct": {"contextWindow": 200_000, "maxOutputTokens": 32_000}},
+        ),
+        request_id="req", session_key="session", seq=seq,
+        text_parts=[text] if text else [], assistant_snapshot_text="",
+        api_retry_count=0, api_last_error=None,
+        actual_model="claude-direct", model="claude-direct", bot_context_window=200_000,
+        latest_assistant_usage=usage, latest_stream_usage=live.stream_usage,
+        cost_baseline_usd=0.0, compact_status="success", compact_error_msg=None,
+        continued_after_compaction=live.continued_after_compaction,
+        turn_session_id="sdk", turn_screenshot_assets=[],
+    ))
+    done = harness.events[-1][3]
+    deltas = [e[3]["text"] for e in harness.events if e[3]["kind"] == AgentEventKind.ASSISTANT_DELTA]
+    assert done["kind"] == AgentEventKind.ASSISTANT_DONE
+    for key, value in {"context_action": "compact", "context_action_outcome": "success",
+                       "context_action_pre_tokens": 234_500, "context_action_post_tokens": 21_100}.items():
+        assert done["token_usage"][key] == value
+    return live, done, deltas
+
+
+def test_manual_compact_replies_with_the_note_and_the_compacted_size(monkeypatch):
+    live, done, deltas = _compacted_turn(monkeypatch, text="")
+    assert not live.continued_after_compaction
+    assert "Compacted: 234.5k → 21.1k tokens (91% freed)." in done["text"]
+    assert len(deltas) == 1
+    assert done["token_usage"]["resident_tokens"] == 21_100
+    assert done["token_usage"]["resident_source"] == "claude_compact_metadata"
+
+
+def test_mid_turn_compaction_reports_the_last_call_and_adds_no_text(monkeypatch):
+    live, done, deltas = _compacted_turn(
+        monkeypatch, text="All files read.",
+        calls_before=[(9_000, 210_000)], calls_after=[(30_000, 6_100), (31_600, 28_000)],
+    )
+    assert live.continued_after_compaction
+    assert done["text"] == "All files read."
+    assert deltas == []
+    usage = done["token_usage"]
+    assert (usage["input_tokens"], usage["cache_read_tokens"]) == (31_600, 28_000)
+    assert usage["resident_tokens"] == 59_600
+    assert usage["resident_source"] == "final_iteration_total_input"
+    assert usage["output_tokens"] == 70
+
+
+def test_compaction_at_the_end_of_a_turn_keeps_the_compacted_size(monkeypatch):
+    live, done, deltas = _compacted_turn(
+        monkeypatch, text="Done.", calls_before=[(9_000, 210_000)],
+    )
+    assert not live.continued_after_compaction
+    assert done["text"] == "Done."
+    assert deltas == []
+    assert done["token_usage"]["resident_tokens"] == 21_100
+    assert done["token_usage"]["resident_source"] == "claude_compact_metadata"
+
+
+def test_first_call_after_compaction_drops_older_stream_counts():
+    """A sparse frame must not inherit the larger pre-compaction cache count."""
+    live = LiveUsagePublisher(
+        bridge=_Harness(), request_id="req", session_key="session", actual_model="openai_chatgpt/gpt",
+        requested_model="openai_chatgpt/gpt", context_window=200_000,
+    )
+    _call(live, 0, "before", 9_000, 210_000)
+    live.on_compacted()
+    # A worker's call neither counts as the turn carrying on nor resets anything.
+    live.observe_stream_event(
+        {"type": "message_start", "message": {"usage": {"input_tokens": 50}}}, "toolu_worker")
+    assert not live.continued_after_compaction
+    live.observe_stream_event({"type": "message_start", "message": {"id": "after", "usage": {"input_tokens": 0}}})
+    assert not live.continued_after_compaction
+    delta = {"input_tokens": 30_000, "output_tokens": 5}
+    live.observe_stream_event({"type": "message_delta", "usage": delta})
+    live.publish(1, assistant_usage=None, stream_usage=delta)
+    assert live.continued_after_compaction
+    assert live.resident_tokens == 30_000
+
+
 def test_context_breakdown_keeps_bounded_facts_not_raw_payloads():
     raw = {
         "totalTokens": 53000,
@@ -456,6 +561,14 @@ def test_post_done_failed_read_marks_reason_and_compact_skips_read():
     )) == 1
     assert not harness.events
     assert calls == [True, True]
+    # A turn that carried on after compacting reads its breakdown like any other.
+    asyncio.run(harness._publish_post_done_context(
+        object(), request_id="req", session_key="session", seq=1,
+        model="claude-direct", final_usage={"context_action": "compact"},
+        continued_after_compaction=True,
+    ))
+    assert calls == [True, True, True]
+    assert harness.events[-1][3]["token_usage"]["context_action"] == "compact"
 
 
 def test_fully_cached_final_request_keeps_zero_fresh_input():

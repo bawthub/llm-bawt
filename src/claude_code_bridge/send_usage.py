@@ -123,6 +123,31 @@ class LiveUsagePublisher:
     prompt_cache: TurnPromptCache | None = None
     # TASK-3780: the CLI's own window and compact point, same as the final meter.
     limits: TurnNativeLimits | None = None
+    # TASK-3781: how many requests had started when the last compaction ended;
+    # None = this turn has not compacted.
+    _requests_at_compaction: int | None = None
+    _stream_usage_stale: bool = False
+
+    def on_compacted(self) -> None:
+        """Remember where the turn's last successful compaction happened."""
+        self._requests_at_compaction = len(self.request_usages)
+        self._stream_usage_stale = True
+
+    @property
+    def continued_after_compaction(self) -> bool:
+        """Whether a main-thread call has measured the compacted context.
+
+        If so, that call's usage is the real context size, not the
+        compaction's own ``postTokens``.
+        """
+        start = self._requests_at_compaction
+        return start is not None and any(
+            source is None and any(
+                self.request_usages[index].get(key, 0) > 0
+                for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+            )
+            for index, source in self._request_sources.items() if index >= start
+        )
 
     def observe_stream_event(self, event: dict, source: str | None = None) -> None:
         """Track each upstream request: message_start opens one, deltas update it.
@@ -142,6 +167,11 @@ class LiveUsagePublisher:
             return
         if kind == "message_start":
             message = event.get("message")
+            if source is None and self._stream_usage_stale:
+                # The first call after a compaction must not merge its sparse
+                # usage frames into the larger, pre-compaction ones.
+                self.stream_usage = None
+                self._stream_usage_stale = False
             self.request_usages.append({})
             self._open_requests[source] = len(self.request_usages) - 1
             self._request_sources[len(self.request_usages) - 1] = source

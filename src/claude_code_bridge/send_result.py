@@ -48,10 +48,12 @@ class ClaudeResultMixin:
         prompt_cache: dict | None = None,
         estimate_reasoning: Callable[[int], tuple[int, str] | None] | None = None,
         limits: TurnNativeLimits | None = None,
+        continued_after_compaction: bool = False,
     ) -> int:
         full_text = "".join(text_parts)
         if not full_text and assistant_snapshot_text:
             full_text = assistant_snapshot_text
+        has_own_text = bool(full_text.strip())
         if not full_text:
             # A local slash command (/recap) answers in the result only.
             full_text = result_fallback_text(msg)
@@ -87,8 +89,9 @@ class ClaudeResultMixin:
                     f"\n\n✅ Compacted: {_fmt_tokens(pre)} → "
                     f"{_fmt_tokens(post)} tokens{freed}."
                 )
-                token_usage_payload = {
-                    **(token_usage_payload or {}),
+                # When the turn carried on after compacting, its last call already
+                # measured the context; postTokens is right only when nothing did.
+                compacted_size = {} if continued_after_compaction else {
                     "input_tokens": int(post),
                     "cache_read_tokens": 0,
                     "cache_creation_tokens": 0,
@@ -97,8 +100,12 @@ class ClaudeResultMixin:
                     "resident_source": "claude_compact_metadata",
                     "context_window": ctx_window,
                     "max_output_tokens": max_output,
+                }
+                token_usage_payload = {
                     # total_cost_usd / session_cost_usd ride through from the
-                    # spread above: the turn delta, never the session total.
+                    # spread: the turn delta, never the session total.
+                    **(token_usage_payload or {}),
+                    **compacted_size,
                     "context_action": "compact",
                     "context_action_outcome": "success",
                     "context_action_pre_tokens": pre,
@@ -115,14 +122,17 @@ class ClaudeResultMixin:
                     "context_action": "compact",
                     "context_action_outcome": "success",
                 }
-            seq += 1
-            text_parts.append(note)
-            self._publish_event(
-                request_id, session_key, seq,
-                kind=AgentEventKind.ASSISTANT_DELTA,
-                text=note,
-            )
-            full_text = "".join(text_parts)
+            # The note is the reply of a manual /compact. A reply with its own
+            # text already shows the compaction as a marker (TASK-3781).
+            if not has_own_text:
+                seq += 1
+                text_parts.append(note)
+                self._publish_event(
+                    request_id, session_key, seq,
+                    kind=AgentEventKind.ASSISTANT_DELTA,
+                    text=note,
+                )
+                full_text = "".join(text_parts)
         elif compact_status == "failed":
             token_usage_payload = {
                 **(token_usage_payload or {}),
@@ -177,6 +187,7 @@ class ClaudeResultMixin:
         session_id: str | None = None,
         thinking_by_message: dict[str, int] | None = None,
         limits: TurnNativeLimits | None = None,
+        continued_after_compaction: bool = False,
     ) -> int:
         """Read /context after DONE on the still-owned SDK client.
 
@@ -189,7 +200,10 @@ class ClaudeResultMixin:
         if not use_proxy and thinking_by_message:
             # TASK-2343: before the read, so this turn's thinking counts as resident.
             await asyncio.to_thread(record_thinking, session_id, thinking_by_message)
-        if isinstance(final_usage, dict) and final_usage.get("context_action") == "compact":
+        if (
+            isinstance(final_usage, dict) and final_usage.get("context_action") == "compact"
+            and not continued_after_compaction
+        ):
             return seq
         started = time.monotonic()
         native = await self._read_native_context_usage(sdk_client)
