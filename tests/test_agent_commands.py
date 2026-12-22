@@ -10,7 +10,6 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import subprocess
 import threading
 import tomllib
@@ -18,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+
+from tests.host_only import host_only
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "Dockerfile.agent-bridge").read_text()
@@ -104,11 +105,6 @@ class _App(BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = _reply
 
 
-# The image has both; the test runner image does not have to.
-needs_tools = pytest.mark.skipif(
-    not (shutil.which("jq") and shutil.which("curl")), reason="the helper scripts need jq and curl")
-
-
 @pytest.fixture
 def run():
     _App.seen.clear()
@@ -125,7 +121,7 @@ def run():
     server.server_close()
 
 
-@needs_tools
+@host_only  # needs jq and curl; the test container has no jq
 def test_upload_belongs_to_the_calling_bot(run, tmp_path):
     file = tmp_path / "note.txt"
     file.write_text("hi")
@@ -138,7 +134,7 @@ def test_upload_belongs_to_the_calling_bot(run, tmp_path):
     assert headers["x-llm-bawt-task-turn-context"] == "turn-cap"
 
 
-@needs_tools
+@host_only  # needs jq and curl; the test container has no jq
 def test_upload_outside_a_turn_needs_an_owner(run, tmp_path):
     file = tmp_path / "note.txt"
     file.write_text("hi")
@@ -149,7 +145,7 @@ def test_upload_outside_a_turn_needs_an_owner(run, tmp_path):
     assert _App.seen[-1][2]["x-entity-id"] == "sample-user"
 
 
-@needs_tools
+@host_only  # needs jq and curl; the test container has no jq
 def test_upload_reads_stdin(run):
     result = run("bawt-upload", "-", "--name", "notes.txt", "--user", "sample-user", stdin="piped text")
     assert result.returncode == 0, result.stderr
@@ -161,7 +157,7 @@ def test_upload_reads_stdin(run):
     assert unknown.returncode == 2 and "unknown option" in unknown.stderr
 
 
-@needs_tools
+@host_only  # needs jq and curl; the test container has no jq
 def test_testbot_creates_a_marked_throwaway_and_deletes_its_data(run):
     created = run("bawt-testbot", "create", "sample-bot", "--endpoint", "7", LLM_BAWT_TASK_TURN_CONTEXT="turn-cap")
     assert created.returncode == 0, created.stderr
