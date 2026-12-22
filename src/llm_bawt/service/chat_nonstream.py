@@ -247,16 +247,19 @@ class ChatNonStreamMixin:
             try:
                 from .session_lifecycle.execution import NewSessionExecution
 
-                chat_reset = NewSessionExecution.prepare_chat(
+                # TASK-3761: a fresh session waits up to 8 s on its summary.
+                chat_reset = await run_in_thread(
+                    NewSessionExecution.prepare_chat,
                     self, llm_bawt, request, bot_id=bot_id,
                     user_id=user_id, user_prompt=user_prompt,
                 )
                 if chat_reset is not None:
                     request = request.model_copy(update={"session_id": chat_reset.session_id})
             except Exception as exc:
-                self._update_turn_log(
+                await asyncio.to_thread(
+                    self._update_turn_log,
                     turn_id=turn_log_id, status="error",
-                    error_text=f"Chat reset setup failed: {exc}",
+                    error_text=f"Chat reset setup failed: {safe_error_text(exc)}",
                 )
                 raise
             if terminal_scope.follower is None:

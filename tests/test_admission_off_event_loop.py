@@ -8,6 +8,7 @@ never wall-clock thresholds.
 """
 
 import asyncio
+import contextvars
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -223,6 +224,53 @@ def test_stream_disconnect_during_legacy_persist_closes_the_open_row(monkeypatch
     close = service._turn_log_store.abandon_open_legacy_turn
     close.assert_called_once()
     assert close.call_args.args[0].startswith("turn-")
+    service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
+
+
+def test_nonstream_fresh_session_prep_leaves_the_loop_free(monkeypatch):
+    # TASK-3761: a chat bot's fresh session waits up to 8 s on its summary.
+    # The loop must keep running, request context must reach the worker, and
+    # a caller that leaves meanwhile must not orphan the admitted row.
+    service, _ = _stream(monkeypatch, claim=None)
+    service._get_llm_bawt.return_value.client.model_definition = {"type": "fixture-chat"}
+    monkeypatch.setattr("llm_bawt.service.chat_nonstream.admit_ordinary_agent_turn",
+                        lambda *a, **k: None)
+    monkeypatch.setattr("llm_bawt.service.chat_nonstream.turn_admission_claim", lambda *_: None)
+    lease = SimpleNamespace(assistant_message_id=None)
+    service._persist_turn_log = lambda **_k: lease
+    gate = Gate(result=None)
+    caller = contextvars.ContextVar("caller", default=None)
+    seen: list = []
+
+    def prepare(*args, **kwargs):
+        seen.append(caller.get())
+        return gate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "llm_bawt.service.session_lifecycle.execution.NewSessionExecution.prepare_chat", prepare)
+    order: list = []
+    _record_scope(monkeypatch, order)
+    request = ChatCompletionRequest(
+        bot_id="caid", user="fixture-user", model="test-model", stream=False,
+        messages=[ChatMessage(role="user", content="hi")],
+        user_message_id="00000000-0000-4000-8000-000000000003",
+    )
+
+    async def main():
+        caller.set("fixture-caller")
+        task = asyncio.create_task(service.chat_completion(request))
+        await gate.wait_entered()
+        assert not gate.returned.is_set()  # the loop ran while prep was blocked
+        task.cancel()
+        await _spin()
+        assert not task.done() and order == [("admitted", lease)]
+        gate.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    assert seen == ["fixture-caller"]
+    assert order == [("admitted", lease), "abandoned", "closed"]
     service._get_llm_bawt.return_value.execute_llm_query.assert_not_called()
 
 
