@@ -21,6 +21,7 @@ from llm_bawt.runtime_settings import RuntimeSettingsStore
 
 
 SETTING = "home_audio"
+_UNKNOWN_HOME = "unknown"  # never a base URL, so it matches no connection
 SETUP_PATH = "/settings/integrations/home-assistant"
 _ENTITY = re.compile(r"media_player\.[a-z0-9_]+")
 _PLAY_MEDIA = 512  # Home Assistant's MediaPlayerEntityFeature.PLAY_MEDIA
@@ -122,15 +123,14 @@ def remember_home(config) -> None:
     """Tie an older saved choice, which names no home, to the current one.
 
     Called before the connection changes, so those speakers are not carried
-    over to a different Home Assistant.
+    over to a different Home Assistant. With no usable connection to name, the
+    choice is kept but applies nowhere until the owner chooses again.
     """
     store = RuntimeSettingsStore(config)
     raw = store.get_value("global", "*", SETTING)
     if not isinstance(raw, dict) or not raw.get("targets") or raw.get("home"):
         return
-    home = _current_home(config)
-    if home:
-        store.set_value("global", "*", SETTING, {**raw, "home": home})
+    store.set_value("global", "*", SETTING, {**raw, "home": _current_home(config) or _UNKNOWN_HOME})
 
 
 class HomeChangedError(ValueError):

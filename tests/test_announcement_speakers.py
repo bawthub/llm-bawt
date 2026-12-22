@@ -130,6 +130,15 @@ def test_a_different_home_starts_with_no_speakers(home, older):
     assert home.get()["allowed"] == []
 
 
+def test_an_older_choice_whose_home_is_unknown_needs_a_fresh_one(home, forms):  # noqa: F811
+    forms.disconnect("home-assistant")  # before the upgrade, so nothing noted the home
+    home.store_setting({"tts_url": "http://tts.example", "targets": [STUDY]})
+    home.connect("https://ha.example")
+    assert home.get()["allowed"] == []
+    assert home.put(STUDY).json()["allowed"] == [STUDY]
+    assert home.setting()["tts_url"] == "http://tts.example"
+
+
 def test_a_choice_from_an_outdated_page_is_refused(home):
     home.connect("https://other-home.example")
     response = home.put(STUDY)  # the page still showed the first home's speakers
