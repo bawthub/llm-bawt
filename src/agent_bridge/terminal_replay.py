@@ -18,6 +18,9 @@ from .publisher import RUN_STREAM_MAXLEN, RUN_STREAM_PREFIX
 from .run_contract import DONE_FIELD, RunAccepted, RunTerminal
 
 
+PAGE_ENTRIES = 200
+
+
 class ReplayDisposition(str, Enum):
     COMPLETE = "complete"
     PENDING = "pending"
@@ -45,15 +48,32 @@ def _decode(value):
     return value
 
 
+async def _stream_info(redis, key: str) -> dict | None:
+    try:
+        return _decode(await redis.xinfo_stream(key))
+    except ResponseError as exc:
+        if str(exc).lower() == "no such key":
+            return None
+        raise
+
+
+def _trimmed(info: dict) -> bool:
+    length, added = info["length"], info["entries-added"]
+    if type(length) is not int or type(added) is not int or length < 0 or added < length:
+        raise ValueError("invalid stream counters")
+    return added != length or info.get("max-deleted-entry-id", "0-0") != "0-0"
+
+
 async def read_retained_run(
     redis, *, request_id: str, session_key: str, backend: str,
     boot_id: str | None = None, max_entries: int = RUN_STREAM_MAXLEN,
     max_payload_bytes: int = 16 * 1024 * 1024,
 ) -> RetainedRun:
-    """Read one atomic snapshot; never wait on or mutate the bridge run stream.
+    """Read one consistent snapshot; never wait on or mutate the bridge run stream.
 
-    MULTI/EXEC keeps XINFO's trim proof and XRANGE's contents at one instant.
-    Count and payload bounds are explicit LIMIT results, not truncated success.
+    Entries are immutable, so reading pages up to the last ID seen first, with
+    XINFO's trim proof still holding afterwards, equals one atomic read. Pages
+    keep an oversized run from being loaded before its bounds are checked. Count and payload bounds are explicit LIMIT results, not truncated success.
     A live stream without its terminal remains PENDING for a bounded caller retry.
     """
     if not all(isinstance(value, str) and value.strip() for value in (request_id, session_key, backend)):
@@ -63,33 +83,39 @@ async def read_retained_run(
     if type(max_payload_bytes) is not int or not 1 <= max_payload_bytes <= 16 * 1024 * 1024:
         raise ValueError("replay max_payload_bytes must be between 1 and 16 MiB")
     key = f"{RUN_STREAM_PREFIX}{request_id}"
-    async with redis.pipeline(transaction=True) as pipe:
-        pipe.xinfo_stream(key)
-        pipe.xrange(key, min="-", max="+", count=max_entries + 1)
-        info, rows = await pipe.execute(raise_on_error=False)
-    if isinstance(info, ResponseError):
-        if str(info).lower() == "no such key" and rows == []:
-            return RetainedRun(ReplayDisposition.MISSING, "run_stream_missing")
-        raise info
-    if isinstance(rows, Exception):
-        raise rows
     try:
-        info, rows = _decode(info), _decode(rows)
-        length, added = info["length"], info["entries-added"]
-        if type(length) is not int or type(added) is not int or length < 0 or added < length:
-            raise ValueError("invalid stream counters")
-        if added != length or info.get("max-deleted-entry-id", "0-0") != "0-0":
+        info = await _stream_info(redis, key)
+        if info is None:
+            return RetainedRun(ReplayDisposition.MISSING, "run_stream_missing")
+        if _trimmed(info):
             return RetainedRun(ReplayDisposition.TRIMMED, "run_stream_trimmed_or_deleted")
+        length = info["length"]
         if length > max_entries:
             return RetainedRun(ReplayDisposition.LIMIT, "run_stream_entry_limit")
-        if not rows:
+        if not length:
             return RetainedRun(ReplayDisposition.PENDING, "run_stream_empty")
+        rows, start, size = [], "-", 0
+        while True:
+            page = _decode(await redis.xrange(key, min=start, max=info["last-generated-id"], count=PAGE_ENTRIES))
+            rows += page
+            size += sum(len(fields.get("payload", "").encode("utf-8")) for _, fields in page)
+            if size > max_payload_bytes:
+                return RetainedRun(ReplayDisposition.LIMIT, "run_stream_payload_limit")
+            if len(page) < PAGE_ENTRIES:
+                break
+            start = f"({page[-1][0]}"
+        after = await _stream_info(redis, key)
+        if after is None:
+            return RetainedRun(ReplayDisposition.MISSING, "run_stream_missing")
+        if _trimmed(after):
+            return RetainedRun(ReplayDisposition.TRIMMED, "run_stream_trimmed_or_deleted")
+        if after["first-entry"][0] != info["first-entry"][0]:
+            raise ValueError("stream was replaced while it was read")
         if len(rows) != length or rows[0][0] != info["first-entry"][0] or rows[-1][0] != info["last-generated-id"]:
             raise ValueError("stream snapshot does not match counters")
         events = []
         terminal = None
         seen_ids = set()
-        payload_bytes = 0
         for index, (_, fields) in enumerate(rows):
             if DONE_FIELD in fields:
                 if fields[DONE_FIELD] != "1" or index != len(rows) - 1:
@@ -100,11 +126,7 @@ async def read_retained_run(
                 if boot_id is not None and terminal.boot_id != boot_id:
                     raise ValueError("terminal boot differs from durable acceptance")
                 continue
-            payload = fields["payload"]
-            payload_bytes += len(payload.encode("utf-8"))
-            if payload_bytes > max_payload_bytes:
-                return RetainedRun(ReplayDisposition.LIMIT, "run_stream_payload_limit")
-            data = json.loads(payload)
+            data = json.loads(fields["payload"])
             # Live readers tolerate unknown kinds. Recovery cannot silently
             # ignore a newer content-affecting kind and call the answer complete.
             AgentEventKind(data["kind"])

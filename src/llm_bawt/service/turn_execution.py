@@ -105,6 +105,9 @@ class TurnExecution:
     def detached_exit(self) -> bool:
         return self._detached_exit
 
+    def worker_exited(self) -> bool:
+        return self._worker_exited.is_set()
+
     def confirmed_stopped(self) -> bool:
         """The worker has returned and the stream thread is dead, both checked directly."""
         with self._lock:

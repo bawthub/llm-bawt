@@ -39,11 +39,13 @@ SCAN_COUNT = 500
 CATCH_UP_AGE_SECONDS = 5.0
 CATCH_UP_PAUSE_SECONDS = 0.02
 
-# Read even when already recorded: they rebuild the text and reasoning offsets
-# and the open tool calls that everything newer is measured against.
-_REBUILDING = frozenset({
+# Read even when already recorded. The text and tool events rebuild the offsets
+# and open calls that everything newer is measured against. A mid-turn message is
+# settled again because a recorded tool does not prove its own write succeeded;
+# those writes are fenced by generation or message ID, so a repeat changes nothing.
+_ALWAYS_READ = frozenset({
     Kind.ASSISTANT_DELTA, Kind.REASONING_DELTA, Kind.TOOL_PENDING,
-    Kind.TOOL_START, Kind.TOOL_END, Kind.TOOL_EXECUTING,
+    Kind.TOOL_START, Kind.TOOL_END, Kind.TOOL_EXECUTING, Kind.STEER_LIFECYCLE,
 })
 
 
@@ -86,7 +88,7 @@ class RunResume:
             return False
         if event.event_id == self._boundary:
             self._boundary = None
-        return event.kind not in _REBUILDING
+        return event.kind not in _ALWAYS_READ
 
 
 class _ResumedPublisher(TurnStreamPublishMixin):
@@ -253,6 +255,7 @@ class TurnRunResumer:
         if lease is None:
             return False
         scope = TerminalFollowerScope(self.protocol.turn_store)
+        worker_running = False
         try:
             await asyncio.to_thread(
                 scope.admitted, lease, turn_id=turn_id, cancel_event=Event(), is_agent=True,
@@ -279,6 +282,12 @@ class TurnRunResumer:
                 await scope.launch_worker(loop, lambda: _follow_run(self.service, loop, evidence, follower))
             except TurnExecutionDetached:
                 raise
+            except asyncio.CancelledError:
+                # Cancelling this task does not stop the worker thread. Tell it
+                # to let go; it hands the lease back itself when it has exited.
+                worker_running = not execution.worker_exited()
+                execution.detach()
+                raise
             except Exception as exc:
                 if execution.detach_requested():
                     return False
@@ -289,7 +298,9 @@ class TurnRunResumer:
             return not execution.detach_requested()
         finally:
             scope.close_if_unlaunched()
-            if scope.follower is not None:
+            if worker_running:
+                pass
+            elif scope.follower is not None:
                 await asyncio.to_thread(scope.follower.release)
             else:
                 await asyncio.to_thread(self._release, lease)

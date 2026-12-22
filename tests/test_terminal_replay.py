@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 import uuid
 
 import pytest
 import redis.asyncio as aioredis
 from redis.exceptions import ConnectionError, ResponseError
 
+from agent_bridge import terminal_replay
 from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.publisher import RUN_STREAM_PREFIX
 from agent_bridge.run_contract import RunTerminal, TeardownReport
@@ -159,15 +160,61 @@ def test_acceptance_and_terminal_boot_must_match_even_without_pinned_boot(replay
 
 
 def test_transport_failure_is_not_stream_absence():
-    pipe = AsyncMock()
-    pipe.__aenter__.return_value = pipe
-    pipe.xinfo_stream = Mock()
-    pipe.xrange = Mock()
-    pipe.execute.side_effect = ConnectionError("test transport unavailable")
-    client = SimpleNamespace(pipeline=Mock(return_value=pipe))
+    client = SimpleNamespace(xinfo_stream=AsyncMock(side_effect=ConnectionError("test transport unavailable")))
     with pytest.raises(ConnectionError):
         asyncio.run(read_retained_run(client, request_id="r", session_key="s", backend="b"))
-    client.pipeline.assert_called_once_with(transaction=True)
+    client.xinfo_stream.assert_awaited_once()
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+def test_a_long_run_is_read_in_pages_and_stops_at_its_byte_budget(replay_case, monkeypatch):
+    monkeypatch.setattr(terminal_replay, "PAGE_ENTRIES", 2)
+
+    async def scenario(client, identity, key):
+        size = 0
+        for index in range(5):
+            payload = json.dumps(event(text=str(index)))
+            size += len(payload.encode())
+            await client.xadd(key, {"payload": payload})
+        await client.xadd(key, done(identity))
+        result = await read_retained_run(client, **identity, max_payload_bytes=size)
+        assert result.disposition is ReplayDisposition.COMPLETE
+        assert [item.text for item in result.events] == list("01234")
+        reads = []
+        xrange = client.xrange
+
+        async def counted(*args, **kwargs):
+            reads.append(1)
+            return await xrange(*args, **kwargs)
+
+        client.xrange = counted
+        assert (await read_retained_run(client, **identity, max_payload_bytes=1)).disposition is ReplayDisposition.LIMIT
+        assert len(reads) == 1
+        assert (await read_retained_run(client, **identity, max_entries=1)).disposition is ReplayDisposition.LIMIT
+        assert len(reads) == 1
+    replay_case(scenario)
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+def test_a_trim_during_the_read_never_proves_complete(replay_case, monkeypatch):
+    monkeypatch.setattr(terminal_replay, "PAGE_ENTRIES", 2)
+
+    async def scenario(client, identity, key):
+        for _ in range(3):
+            await client.xadd(key, {"payload": json.dumps(event())})
+        await client.xadd(key, done(identity))
+        xrange = client.xrange
+
+        async def trimming(*args, **kwargs):
+            rows = await xrange(*args, **kwargs)
+            await client.xtrim(key, maxlen=2, approximate=False)
+            return rows
+
+        client.xrange = trimming
+        assert (await read_retained_run(client, **identity)).disposition is ReplayDisposition.TRIMMED
+    replay_case(scenario)
 
 
 @pytest.mark.integration

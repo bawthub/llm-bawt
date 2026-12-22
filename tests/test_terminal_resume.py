@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 import uuid
 from unittest.mock import AsyncMock
@@ -21,6 +22,7 @@ from llm_bawt.service.llm_response_store import LlmResponseStore
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallStore
 from llm_bawt.service.turn_execution import turn_executions
 from llm_bawt.service.turn_logs import TurnLog
+from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_pump import terminal_recovery_pass
 from llm_bawt.service.turn_terminal_resume import RunResume, TurnRunResumer
 from llm_bawt.service.worker_lifecycle_store import WorkerLifecycleStore
@@ -53,11 +55,12 @@ def _run_event(kind, **fields):
 
 
 def test_side_effects_before_the_last_recorded_tool_are_skipped_and_later_ones_run():
-    before = _run_event(Kind.STEER_LIFECYCLE, raw={"message_id": "old"})
+    before = _run_event(Kind.UPSTREAM_STATUS, raw={"state": "old"})
+    steer = _run_event(Kind.STEER_LIFECYCLE, raw={"message_id": "m1"})
     text = _run_event(Kind.ASSISTANT_DELTA)
     boundary = _run_event(Kind.TOOL_START, tool_use_id="t1")
-    after = _run_event(Kind.STEER_LIFECYCLE, raw={"message_id": "new"})
-    run = [before, text, boundary, after]
+    after = _run_event(Kind.UPSTREAM_STATUS, raw={"state": "new"})
+    run = [before, steer, text, boundary, after]
 
     class Redis:
         async def xrange(self, key, min, max, count):
@@ -66,7 +69,7 @@ def test_side_effects_before_the_last_recorded_tool_are_skipped_and_later_ones_r
     row = SimpleNamespace(agent_session_key="s", agent_request_id="r")
     resume = RunResume(row, [_tool("t1")])
     asyncio.run(resume.locate(Redis()))
-    assert [resume.handled(e) for e in run] == [True, False, False, False]
+    assert [resume.handled(e) for e in run] == [True, False, False, False, False]
 
 
 def test_a_turn_with_nothing_recorded_replays_everything():
@@ -257,3 +260,67 @@ def test_a_second_restart_hands_the_run_on_again_without_repeating_calls(restart
     r.run(scenario)
     assert [row.tool_use_id for row in r.records()] == ["t1", "t2", "t3"]
     assert [(row["role"], row["content"]) for row in history_rows(r.h.rows)] == _final_history(3)
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+def test_a_mid_turn_message_is_settled_again_although_a_later_tool_was_recorded(restart, monkeypatch):
+    r = restart
+    settled = []
+
+    async def settle(payload, execution):
+        settled.append((payload["steer_rpc_id"], execution.turn_id))
+
+    monkeypatch.setattr(agent_bridge, "_settle_bot_steer", settle)
+
+    async def scenario(app):
+        await app.call(2, start=False)
+        await app.add(Kind.STEER_LIFECYCLE, raw={
+            "message_id": "m1", "state": "started", "origin": "bot", "steer_rpc_id": "rpc1"})
+        await app.call(3)
+        first = await app.resume()
+        await app.until(lambda events: "t3" in _tool_events(events, "tool_end"))
+        assert turn_executions.detach_agents()
+        await asyncio.wait_for(first, 20)
+        second = await app.resume()
+        await app.finish()
+        await asyncio.wait_for(second, 20)
+
+    r.run(scenario)
+    # t3's record alone never proves the message's own write went through.
+    assert settled == [("rpc1", r.h.turn)] * 2
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+def test_a_cancelled_follower_keeps_the_lease_until_its_worker_has_exited(restart, monkeypatch):
+    r = restart
+    released_after_exit = []
+    release = TerminalFollower.release
+
+    def checked(self):
+        # Every worker statement has run once its scope hands the lease back.
+        released_after_exit.append(threading.current_thread() is not threading.main_thread()
+                                   and self._stop.is_set())
+        release(self)
+
+    async def scenario(app):
+        await app.call(2, start=False)
+        first = await app.resume()
+        await app.until(lambda events: "t2" in _tool_events(events, "tool_end"))
+        execution = turn_executions.get(r.h.turn)
+        monkeypatch.setattr(TerminalFollower, "release", checked)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        async with asyncio.timeout(20):
+            while not execution.worker_exited():
+                await asyncio.sleep(0.02)
+        assert released_after_exit == [True]
+        assert r.h.turn in r.h.protocol.recoverable_ids()
+        second = await app.resume()
+        await app.finish()
+        await asyncio.wait_for(second, 20)
+
+    r.run(scenario)
+    assert read(r.h.protocol.engine, r.h.turn).status == "ok"
