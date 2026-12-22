@@ -1,4 +1,5 @@
 """Bridge identity cannot be bound by a protocol worker whose lease was lost."""
+import uuid
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -17,6 +18,7 @@ from tests.test_turn_terminal_protocol import protocol, insert_turn, read, expir
 def store(protocol, monkeypatch):  # noqa: F811
     value = TurnLogStore.__new__(TurnLogStore)
     value.engine = protocol.engine
+    value.ttl_hours = None
     monkeypatch.setattr("llm_bawt.service.turn_logs.pin_member_request", Mock())
     return value
 
@@ -105,6 +107,8 @@ def test_in_process_start_is_recorded_under_the_lease_and_is_not_unsent(protocol
         protocol.commit(lease, status="error", end_reason="setup_error", error_text="failed")
     assert not bridge_command_never_sent(read(protocol.engine, started))
     assert bridge_command_never_sent(read(protocol.engine, unstarted))
+    # These rows were not admitted by save_turn, like turns from before the record.
+    assert not bridge_command_never_sent(read(protocol.engine, unstarted), require_start_record=True)
     with pytest.raises(FollowerFenceLost):
         store.record_in_process_start(turn_id=started, follower_lease=old)
 
@@ -120,3 +124,29 @@ def test_a_worker_recovery_replaced_cannot_publish(protocol, store):  # noqa: F8
     with pytest.raises(TurnExecutionDetached):
         execution.begin_publication()
     assert command_record(protocol, turn)["state"] == "unsent"
+
+
+@pytest.mark.parametrize("from_reservation", [True, False])
+def test_admission_records_that_nothing_has_run_yet(protocol, store, from_reservation):  # noqa: F811
+    """TASK-3826: only a turn admitted with the record can prove it did nothing."""
+    from llm_bawt.inter_bot_delivery_retry import bridge_command_never_sent
+    from llm_bawt.service.turn_terminal_protocol import protocol_reservation_fields
+
+    turn = f"turn-{uuid.uuid4().hex}"
+    if from_reservation:
+        turn = insert_turn(protocol.engine, legacy=True, status="reserved",
+                           **protocol_reservation_fields(assistant_message_id=str(uuid.uuid4())))
+        reserved = read(protocol.engine, turn)
+        owner = {"bot_id": reserved.bot_id, "user_id": reserved.user_id}
+    else:
+        owner = {"bot_id": "test-terminal", "user_id": "test-user"}
+    lease = store.save_turn(
+        turn_id=turn, request_id="request", path="/test", stream=False, model="test", **owner,
+        status="pending", latency_ms=None, user_prompt="hi", request_payload={"messages": []},
+        response_text="", tool_calls=[], assistant_message_id=str(uuid.uuid4()), terminal_protocol=True,
+    )
+    assert lease is not None
+    payload = turn_payload(read(protocol.engine, turn).request_json)
+    assert payload == {"messages": [], "in_process_run": {"state": "unstarted"}}
+    protocol.commit(lease, status="error", end_reason="setup_error", error_text="failed")
+    assert bridge_command_never_sent(read(protocol.engine, turn), require_start_record=True)

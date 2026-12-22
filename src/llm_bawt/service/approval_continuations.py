@@ -256,7 +256,8 @@ async def _renew_unsent_identity(store, turn_store, row):
     if turn_store is None or not row.continuation_id:
         return row
     prior = await asyncio.to_thread(turn_store.get_turn, "turn-" + row.continuation_id)
-    if prior is None or prior.ended_at is None or not bridge_command_never_sent(prior):
+    # The bot may have changed model since, so the turn itself must say it did nothing.
+    if prior is None or not bridge_command_never_sent(prior, require_start_record=True):
         return row
     renewed = await asyncio.to_thread(
         store.renew_continuation_identity, row.id,

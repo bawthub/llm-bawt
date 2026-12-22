@@ -396,11 +396,13 @@ def never_reached_bridge(turn: Any) -> bool:
             and bridge_command_never_sent(view))
 
 
-def bridge_command_never_sent(view: Any) -> bool:
+def bridge_command_never_sent(view: Any, *, require_start_record: bool = False) -> bool:
     """A failed protocol turn whose own row proves its bridge command never went out.
 
     ``view`` has ``turn_logs`` attributes. An in-process turn never gets a request
-    id; its own write-ahead record says it may have run (TASK-3826).
+    id; its own write-ahead record says whether it may have run (TASK-3826).
+    A turn admitted before that record existed has none. Pass
+    ``require_start_record`` unless the caller knows the turn used a bridge.
     """
     if view.status != "error" or view.ended_at is None or view.terminal_protocol_state is None:
         return False
@@ -414,10 +416,11 @@ def bridge_command_never_sent(view: Any) -> bool:
         return False
     from .service.turn_termination import BRIDGE_COMMAND_KEY, IN_PROCESS_RUN_KEY
 
-    if IN_PROCESS_RUN_KEY in request:
+    run = request.get(IN_PROCESS_RUN_KEY)
+    if run is not None and run != {"state": "unstarted"}:
         return False
     if view.agent_request_id is None:
-        return True
+        return run is not None or not require_start_record
 
     return request.get(BRIDGE_COMMAND_KEY) == {"request_id": view.agent_request_id, "state": "unsent"}
 

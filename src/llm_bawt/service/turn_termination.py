@@ -78,8 +78,10 @@ AUDIT_KEYS = (
 # "unsent" is written with the binding and "sending" just before publication,
 # so "unsent" proves it was never published; no record proves nothing.
 BRIDGE_COMMAND_KEY = "bridge_command"
-# TASK-3826: written just before a leased turn starts generating inside the app.
-# Such a turn never gets a bridge request ID, so a missing ID alone proves nothing.
+# TASK-3826: ``{"state"}`` of a leased turn's generation inside the app: "unstarted"
+# is written at admission and "started" just before generating. Such a turn never
+# gets a bridge request ID, so only "unstarted" proves that a turn without one
+# did nothing; turns admitted before this record existed have none.
 IN_PROCESS_RUN_KEY = "in_process_run"
 ATTEMPT_KEYS = (
     "abort_cause", EXECUTION_EXIT_KEY, "inter_bot_delivery_id", "inter_bot_delivery_ids", BRIDGE_COMMAND_KEY,
@@ -87,6 +89,11 @@ ATTEMPT_KEYS = (
 )
 # TASK-1234 Fix 2: how many earlier attempts ``attempts`` keeps (newest last).
 ATTEMPT_HISTORY_LIMIT = 10
+
+
+def with_unstarted_run(payload: dict | None) -> dict:
+    """``payload`` for a newly leased turn, recording that nothing has run yet."""
+    return {**(payload or {}), IN_PROCESS_RUN_KEY: {"state": "unstarted"}}
 
 
 def turn_payload(request_json: str | None) -> dict:

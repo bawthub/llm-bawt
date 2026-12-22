@@ -756,9 +756,8 @@ class SetupFailsService(FakeService):
             "ended_at": 1, "status": "error" if failed else "ok",
             "error_text": "Failed to connect to MCP server" if failed else None,
             "agent_request_id": None, "terminal_protocol_state": "published",
-            "request_json": "{}",
+            "request_json": '{"in_process_run": {"state": "unstarted"}}',
             "response_text": "⚠️ **Turn failed** — Failed to connect to MCP server" if failed else "done",
-
             **(self.turn if failed else {}),
         })
         yield "data: [DONE]\n\n"
@@ -823,6 +822,8 @@ def test_unsent_resends_stop_at_the_attempt_limit():
     {"request_json": '{"abort_request": {"source": "user"}}'},
     # Moved to an in-process model after approval: generation had started.
     {"request_json": '{"in_process_run": {"state": "started"}}'},
+    # Admitted before the record existed: it may have generated in-process.
+    {"request_json": "{}"},
 ])
 def test_result_is_not_resent_when_its_turn_may_have_started(turn):
     from llm_bawt.approval_models import CONT_FAILED

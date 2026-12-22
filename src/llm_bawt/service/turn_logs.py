@@ -267,7 +267,9 @@ class TurnLogStore:
                         # A reservation is not a started turn. Stamp admission
                         # time so the new unknown gauge supersedes turns that
                         # finished while this request was queued.
-                        from .turn_termination import request_payload_with_audit
+                        from .turn_termination import request_payload_with_audit, with_unstarted_run
+                        admitted_payload = (request_payload if initial_lease is None
+                                            else with_unstarted_run(request_payload))
                         conn.execute(
                             sa_text(
                                 "UPDATE turn_logs SET created_at=:created_at, request_id=:request_id, path=:path,"
@@ -298,7 +300,7 @@ class TurnLogStore:
                                 "request_json": request_payload_with_audit(conn.execute(
                                     sa_text("SELECT request_json FROM turn_logs WHERE id=:id"),
                                     {"id": turn_id},
-                                ).scalar_one_or_none(), request_payload or None, rearm=True),
+                                ).scalar_one_or_none(), admitted_payload or None, rearm=True),
                                 "response_text": response_text,
                                 "error_text": error_text,
                                 "trigger_message_id": trigger_message_id,
@@ -325,7 +327,10 @@ class TurnLogStore:
                                    if _is_terminal(status, None) else None)
                     protocol_fields = {}
                     initial_lease = None
+                    admitted_payload = request_payload
                     if terminal_protocol:
+                        from .turn_termination import with_unstarted_run
+                        admitted_payload = with_unstarted_run(request_payload)
                         from .turn_terminal_protocol import FollowerLease, protocol_insert_fields
                         protocol_fields = protocol_insert_fields(
                             connection=conn, assistant_message_id=assistant_message_id,
@@ -350,7 +355,7 @@ class TurnLogStore:
                             status=status,
                             latency_ms=latency_ms,
                             user_prompt=user_prompt,
-                            request_json=json.dumps(request_payload, ensure_ascii=False, default=str) if request_payload else None,
+                            request_json=json.dumps(admitted_payload, ensure_ascii=False, default=str) if admitted_payload else None,
                             response_text=response_text,
                             error_text=error_text,
                             trigger_message_id=trigger_message_id,
