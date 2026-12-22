@@ -9,6 +9,7 @@ from llm_bawt.service.turn_execution import TurnExecution, TurnExecutionDetached
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.turn_terminal_follower import TerminalFollower
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost
+from llm_bawt.service.turn_termination import BRIDGE_COMMAND_KEY, turn_payload
 from tests.test_turn_terminal_protocol import protocol, insert_turn, read, expire  # noqa: F401
 
 
@@ -75,3 +76,33 @@ def test_execution_passes_exact_follower_lease_and_detaches_before_rebinding():
     with pytest.raises(TurnExecutionDetached):
         execution.bind_bridge(backend="bridge", session_key="session", request_id="request")
     assert store.bind_agent_bridge.call_count == 1
+
+
+def command_record(protocol, turn):  # noqa: F811
+    return turn_payload(read(protocol.engine, turn).request_json).get(BRIDGE_COMMAND_KEY)
+
+
+def test_a_bound_command_is_unsent_until_its_owner_starts_publishing(protocol, store):  # noqa: F811
+    turn = insert_turn(protocol.engine)
+    lease = protocol.claim(turn)
+    bind(store, turn, follower_lease=lease)
+    assert command_record(protocol, turn) == {"request_id": "request", "state": "unsent"}
+    with pytest.raises(FollowerFenceLost):
+        store.record_command_sending(turn_id=turn, request_id="another", follower_lease=lease)
+    store.record_command_sending(turn_id=turn, request_id="request", follower_lease=lease)
+    assert command_record(protocol, turn) == {"request_id": "request", "state": "sending"}
+    bind(store, turn, follower_lease=lease)  # a rebind must not claim it was never sent
+    assert command_record(protocol, turn)["state"] == "sending"
+
+
+def test_a_worker_recovery_replaced_cannot_publish(protocol, store):  # noqa: F811
+    turn = insert_turn(protocol.engine)
+    old = protocol.claim(turn)
+    execution = TurnExecution(turn, Event(), is_agent=True, store=store)
+    TerminalFollower(protocol, old, execution)
+    execution.bind_bridge(backend="claude-code", session_key="test:user", request_id="request")
+    expire(protocol.engine, turn)
+    protocol.claim(turn)
+    with pytest.raises(TurnExecutionDetached):
+        execution.begin_publication()
+    assert command_record(protocol, turn)["state"] == "unsent"

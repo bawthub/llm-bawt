@@ -214,6 +214,10 @@ class TerminalFollowerScope:
             except Exception:
                 log.warning("Could not close abandoned pre-launch turn", exc_info=True)
             return
+        if self.follower.execution.detach_requested():
+            # TASK-3736: the app is shutting down; nobody gave up on this turn.
+            # Leave it open so recovery ends it as never run and it is resent.
+            return
         try:
             self.follower.protocol.commit(
                 self.follower.lease, status="cancelled", end_reason="aborted",

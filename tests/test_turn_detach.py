@@ -193,6 +193,38 @@ def test_a_detached_worker_never_publishes_its_command(monkeypatch):
     assert calls.commands == [] and calls.rpcs == []
 
 
+@pytest.mark.parametrize("stopped_at", ["bind", "liveness", "never"])
+def test_a_command_is_recorded_as_sending_exactly_when_it_is_sent(monkeypatch, stopped_at):
+    """TASK-3736: shutdown anywhere between binding and sending leaves the turn unsent."""
+    redis = _Redis(batches=[[("run:req-1", [_event(1), ("2-0", {"done": "1"})])]])
+    backend, calls = _bridge(monkeypatch, redis)
+    execution, outcome, recorded = _execution(), {}, []
+
+    def stop_at(point):
+        if stopped_at == point:
+            execution.detach()
+
+    async def live(*_args):
+        stop_at("liveness")
+
+    def sending(**kw):
+        assert calls.commands == []  # committed before publication
+        recorded.append(kw)
+
+    monkeypatch.setattr("agent_bridge.consumer_liveness.mansion_consumer_live", live)
+    execution.terminal_follower = SimpleNamespace(check=lambda: None, lease="lease")
+    execution.store = SimpleNamespace(
+        bind_agent_bridge=lambda **_kw: stop_at("bind"), record_command_sending=sending,
+    )
+    _consume(backend, execution, outcome)
+    if stopped_at == "never":
+        assert calls.commands == ["req-1"]
+        assert recorded == [{"turn_id": "turn-1", "request_id": "req-1", "follower_lease": "lease"}]
+    else:
+        assert isinstance(outcome.get("error"), TurnExecutionDetached)
+        assert calls.commands == [] and calls.rpcs == [] and recorded == []
+
+
 def test_a_run_whose_terminal_arrived_before_detach_ends_normally(monkeypatch):
     redis = _Redis(batches=[[("run:req-1", [_event(1), ("2-0", {"done": "1"})])]])
     backend, calls = _bridge(monkeypatch, redis)

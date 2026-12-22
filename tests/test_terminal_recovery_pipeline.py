@@ -153,3 +153,36 @@ def test_recovery_redis_ack_loss_is_retried_without_history_or_completion_duplic
         h.effects.assert_called_once()
 
     h.run(scenario)
+
+
+@pytest.mark.parametrize("stopped_at, resend", [("setup", True), ("bound", True), ("sending", False)])
+def test_a_turn_the_app_never_sent_is_resent_after_recovery(pipeline, rig, stopped_at, resend):  # noqa: F811
+    """TASK-3736: the 2026-12-21 restart's lost messages, through real recovery.
+
+    The old worker let go in setup, after binding, or after it began to
+    publish. Only the last may have run, so only it isn't resent.
+    """
+    from llm_bawt.inter_bot_delivery_retry import never_reached_bridge
+
+    h = pipeline
+    h.abort.side_effect = None
+    h.abort.return_value = None
+    store, request = h.protocol.turn_store, uuid.uuid4().hex
+    turn = insert_turn(h.protocol.engine, bot_id=rig.bot, user_id=rig.user,
+                       history_session_id=rig.session_id)
+    lease = h.protocol.claim(turn)
+    if stopped_at != "setup":
+        store.bind_agent_bridge(turn_id=turn, backend="claude-code", session_key=f"{rig.bot}:{rig.user}",
+                                request_id=request, follower_lease=lease)
+    if stopped_at == "sending":
+        store.record_command_sending(turn_id=turn, request_id=request, follower_lease=lease)
+    h.protocol.release(lease)
+
+    async def scenario(client, subscriber, key):
+        # Released, so the first pass settles it without waiting out the lease.
+        assert (await recovery.recover_terminal_turn(h.protocol, turn, subscriber)).won
+
+    h.run(scenario)
+    row = read(h.protocol.engine, turn)
+    assert row.status == "error" and row.ended_at is not None
+    assert never_reached_bridge(row.model_dump()) is resend

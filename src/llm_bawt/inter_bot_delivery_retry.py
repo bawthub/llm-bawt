@@ -385,12 +385,14 @@ def never_reached_bridge(turn: Any) -> bool:
     """TASK-3736: terminal recovery ended this turn and no run was ever published.
 
     A protocol turn commits its bridge request id before the command is sent
-    and refuses to send without it, so a missing id proves nothing ran. Only
-    recovery's own ending counts: a setup error that would recur is not resent.
+    and refuses to send without it, so a missing id proves nothing ran. With an
+    id, only the turn's own "unsent" record does (it changes to "sending"
+    before publication): a missing run stream may just have expired or been
+    evicted, and older turns have no record. Only recovery's own ending
+    counts: a setup error that would recur is not resent.
     """
     view = _RowView(turn)
     if (view.status != "error" or view.ended_at is None or view.terminal_protocol_state is None
-            or view.agent_request_id is not None
             or not str(view.error_text or "").startswith(INCOMPLETE_RECOVERY_PREFIX)):
         return False
     raw = view.request_json
@@ -398,7 +400,14 @@ def never_reached_bridge(turn: Any) -> bool:
         request = json.loads(raw) if isinstance(raw, str) and raw else raw
     except (TypeError, ValueError):
         return False
-    return not (isinstance(request, Mapping) and request.get("abort_request"))
+    request = request if isinstance(request, Mapping) else {}
+    if request.get("abort_request"):
+        return False
+    if view.agent_request_id is None:
+        return True
+    from .service.turn_termination import BRIDGE_COMMAND_KEY
+
+    return request.get(BRIDGE_COMMAND_KEY) == {"request_id": view.agent_request_id, "state": "unsent"}
 
 
 def _resend_cause(conn, delivery_id: str, turn_id: str | None) -> bool:

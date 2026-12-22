@@ -443,6 +443,8 @@ class AgentBridgeBackend(AgentBackend):
                             if await mansion_consumer_live(pub_redis, self.name) is False:
                                 raise BridgeUnavailable(unavailable_message(self.name))
 
+                        if execution is not None:
+                            await asyncio.to_thread(execution.begin_publication)
                         await local_sub.send_command(
                             session_key=session_key,
                             message=prompt,

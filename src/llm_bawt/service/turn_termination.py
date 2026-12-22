@@ -74,8 +74,12 @@ AUDIT_KEYS = (
 )
 # Delivery membership belongs to this admitted attempt: keep it during message
 # enrichment/finalization, but use the newly claimed membership on a re-arm.
+# TASK-3736: ``{"request_id", "state"}`` of a leased turn's bridge command.
+# "unsent" is written with the binding and "sending" just before publication,
+# so "unsent" proves it was never published; no record proves nothing.
+BRIDGE_COMMAND_KEY = "bridge_command"
 ATTEMPT_KEYS = (
-    "abort_cause", EXECUTION_EXIT_KEY, "inter_bot_delivery_id", "inter_bot_delivery_ids",
+    "abort_cause", EXECUTION_EXIT_KEY, "inter_bot_delivery_id", "inter_bot_delivery_ids", BRIDGE_COMMAND_KEY,
 )
 # TASK-1234 Fix 2: how many earlier attempts ``attempts`` keeps (newest last).
 ATTEMPT_HISTORY_LIMIT = 10
@@ -186,11 +190,13 @@ def settle_open_turn(session: Session, row, *, audit_key: str, audit: dict, now:
     clients treat as a stopped reply (A1). The cause lives in the audit under
     ``audit_key`` (``user_stop`` or ``recovery``), never in ``end_reason``.
     """
+    if row.ended_at is not None:
+        # Before the protocol check: a stopped turn that recovery already ended
+        # would otherwise fail the whole delivery sweep, every pass (TASK-3736).
+        return False
     if row.terminal_protocol_state is not None:
         from .turn_terminal_protocol import FollowerFenceLost
         raise FollowerFenceLost("protocol interruption requires the immutable commit path")
-    if row.ended_at is not None:
-        return False
     payload = turn_payload(row.request_json)
     payload[audit_key] = {**audit, "settled_at": now.isoformat()}
     row.request_json = dump_payload(payload)

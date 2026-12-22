@@ -132,6 +132,26 @@ class TurnExecution:
             self.backend, self.session_key, self.request_id = backend, session_key, request_id
         self.check_cancelled()
 
+    def begin_publication(self) -> None:
+        """Last step before chat.send: a detached worker stops here, unsent (TASK-3736).
+
+        Publish right after this returns. Detach is not checked again, so a
+        command recorded as sending is always sent unless the process dies.
+        """
+        self.check_detached()
+        follower = self.terminal_follower
+        if follower is None:
+            return
+        from .turn_terminal_protocol import FollowerFenceLost
+
+        try:
+            self.store.record_command_sending(
+                turn_id=self.turn_id, request_id=self.request_id, follower_lease=follower.lease,
+            )
+        except FollowerFenceLost as exc:
+            self.detach()
+            raise TurnExecutionDetached() from exc
+
     def resume_bridge(self, *, backend: str, session_key: str, request_id: str) -> None:
         """Adopt a run an earlier process dispatched (TASK-3745), so Stop reaches it.
 

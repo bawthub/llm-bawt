@@ -7,11 +7,14 @@ out up to 300s of lease.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.inter_bot_delivery_retry import restart_retry_recovered
 from llm_bawt.service.turn_logs import TurnLogStore
+from llm_bawt.service.turn_termination import BRIDGE_COMMAND_KEY
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -136,13 +139,23 @@ def test_a_retracted_acceptance_lets_an_unstarted_reset_run_again(delivery_store
     assert recovered and recovered[0].status == "QUEUED"
 
 
-@pytest.mark.parametrize("bound, error, retried", [
-    (False, "Incomplete turn recovery: recovery_no_resumable_run.", True),
-    (False, "Incomplete turn recovery: owner lost before history binding.", True),
-    (True, "Incomplete turn recovery: recovery_run_not_terminal.", False),
-    (False, "model is not configured", False),
+@pytest.mark.parametrize("bound, error, request_json, retried", [
+    (False, "Incomplete turn recovery: recovery_no_resumable_run.", {}, True),
+    (False, "Incomplete turn recovery: owner lost before history binding.", {}, True),
+    (True, "Incomplete turn recovery: recovery_run_not_terminal.", {}, False),
+    (False, "model is not configured", {}, False),
+    # Bound, then stopped before publication: only the turn's own record proves it.
+    (True, "Incomplete turn recovery: run_stream_missing.", {}, False),
+    (True, "Incomplete turn recovery: run_stream_missing.",
+     {BRIDGE_COMMAND_KEY: {"request_id": "req-1", "state": "unsent"}}, True),
+    (True, "Incomplete turn recovery: run_stream_missing.",
+     {BRIDGE_COMMAND_KEY: {"request_id": "req-0", "state": "unsent"}}, False),
+    (True, "Incomplete turn recovery: run_stream_missing.",
+     {BRIDGE_COMMAND_KEY: {"request_id": "req-1", "state": "sending"}}, False),
 ])
-def test_a_turn_recovery_ended_before_any_bridge_run_is_sent_again(delivery_store, bound, error, retried):
+def test_a_turn_recovery_ended_before_any_bridge_run_is_sent_again(
+    delivery_store, bound, error, request_json, retried,
+):
     """TASK-3736: shutdown landed after the turn row opened but before its
     command was published. Nothing ran, so the message is resent once."""
     store, sender, target = delivery_store
@@ -150,8 +163,9 @@ def test_a_turn_recovery_ended_before_any_bridge_run_is_sent_again(delivery_stor
     with store.engine.begin() as conn:
         conn.execute(sa_text(
             "UPDATE turn_logs SET status='error', ended_at=now(), terminal_protocol_state='published', "
-            "agent_request_id=:request, error_text=:error WHERE id=:id"
-        ), {"id": claim.turn_id, "error": error, "request": "req-1" if bound else None})
+            "agent_request_id=:request, error_text=:error, request_json=:request_json WHERE id=:id"
+        ), {"id": claim.turn_id, "error": error, "request": "req-1" if bound else None,
+            "request_json": json.dumps(request_json)})
 
     # The same sweep that settles the original also inserts its one retry.
     settled = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.target_bot_id == target]
@@ -161,4 +175,24 @@ def test_a_turn_recovery_ended_before_any_bridge_run_is_sent_again(delivery_stor
     if retried:
         assert children[0].status == "QUEUED" and "still running at shutdown" in children[0].message
         assert store.get(claim.id).metadata["restart_retry_outcome"]["outcome"] == "retried"
+    assert not [c for c in restart_retry_recovered(store) if c.target_bot_id == target]
+
+
+def test_a_stopped_turn_recovery_already_ended_settles_without_a_resend(delivery_store):
+    """TASK-3736: this row used to raise and roll back the sweep for every bot."""
+    store, sender, target = delivery_store
+    claim = _running_claim(store, sender, target)
+    with store.engine.begin() as conn:
+        conn.execute(sa_text(
+            "UPDATE turn_logs SET status='error', ended_at=now(), terminal_protocol_state='published', "
+            "agent_request_id='req-1', error_text='Incomplete turn recovery: run_stream_missing.', "
+            "request_json=:request_json WHERE id=:id"
+        ), {"id": claim.turn_id, "request_json": json.dumps({
+            BRIDGE_COMMAND_KEY: {"request_id": "req-1", "state": "unsent"},
+            "abort_request": {"source": "chat_stop"},
+        })})
+
+    settled = [r for r in store.recover_expired(live_owner="dispatcher-new") if r.target_bot_id == target]
+    assert [r.id for r in settled] == [claim.id]
+    assert settled[0].claim_token is None and settled[0].status not in {"QUEUED", "DISPATCHING"}
     assert not [c for c in restart_retry_recovered(store) if c.target_bot_id == target]

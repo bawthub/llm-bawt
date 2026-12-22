@@ -212,3 +212,22 @@ def test_failed_lease_release_does_not_block_worker_cleanup(scope):
     scope.close_if_unlaunched()
     assert turn_executions.get("scope-test") is None
     closed.assert_called_once()
+
+
+@pytest.mark.parametrize("shutdown", [True, False])
+def test_shutdown_during_setup_leaves_the_turn_open_but_a_departed_caller_settles_it(scope, shutdown):
+    """TASK-3736: a turn the app stopped before launch is resent, not cancelled."""
+    admit(scope)
+    protocol = scope.follower.protocol
+    if shutdown:
+        scope.follower.execution.detach()
+    scope.abandon_unlaunched()
+    scope.close_if_unlaunched()
+    if shutdown:
+        protocol.commit.assert_not_called()
+        protocol.release.assert_called_once()
+    else:
+        protocol.commit.assert_called_once_with(
+            scope.follower.lease, status="cancelled", end_reason="aborted",
+        )
+        protocol.release.assert_not_called()

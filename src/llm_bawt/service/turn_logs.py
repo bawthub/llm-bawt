@@ -475,12 +475,35 @@ class TurnLogStore:
                 if ((row.agent_backend is not None and row.agent_backend != backend)
                         or (row.agent_session_key is not None and row.agent_session_key != session_key)):
                     raise FollowerFenceLost("protocol bridge identity is immutable once bound")
+                if row.agent_request_id is None:  # a rebind may already have sent it
+                    from .turn_termination import BRIDGE_COMMAND_KEY, merge_audit
+                    row.request_json = merge_audit(
+                        row.request_json, BRIDGE_COMMAND_KEY, {"request_id": request_id, "state": "unsent"})
             row.agent_backend = backend
             row.agent_session_key = session_key
             row.agent_request_id = request_id
             row.agent_steer_caps = steer_caps  # TASK-1243: None = recorded before caps existed
             session.add(row)
             pin_member_request(session.connection(), turn_id, request_id, steer_caps)  # TASK-1233 test_Z (a)
+            session.commit()
+
+    def record_command_sending(self, *, turn_id: str, request_id: str, follower_lease) -> None:
+        """Commit, before publishing, that the bound command may have gone out (TASK-3736).
+
+        Write-ahead: a crash after this leaves the turn visibly failed, never
+        run twice. Under the lease, so a worker recovery replaced can't send.
+        """
+        from .turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol, _db_now
+        from .turn_termination import BRIDGE_COMMAND_KEY, merge_audit
+
+        with Session(self.engine) as session:
+            row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
+            if row is None or row.ended_at is not None or row.agent_request_id != request_id:
+                raise FollowerFenceLost("turn no longer holds this bridge binding")
+            TurnTerminalProtocol._fence(row, follower_lease, _db_now(session))
+            row.request_json = merge_audit(
+                row.request_json, BRIDGE_COMMAND_KEY, {"request_id": request_id, "state": "sending"})
+            session.add(row)
             session.commit()
 
     def update_turn(
