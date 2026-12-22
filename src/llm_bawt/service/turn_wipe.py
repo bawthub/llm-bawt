@@ -2,7 +2,8 @@
 
 Unlike ``DELETE /v1/history/{id}`` (which moves rows to the recoverable
 ``forgotten_messages`` archive), this hard-deletes. A turn's messages are its
-trigger (user prompt) and its assistant reply; tool calls live in
+trigger (user prompt), its assistant reply and any input sent while it ran
+(``interrupt_source_message_id`` = the trigger); tool calls live in
 ``tool_call_records`` keyed by the turn. Any archived copies of those message
 rows are removed too, then the turn log row itself, so nothing re-injects them.
 
@@ -43,19 +44,22 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
         if (turn.status or "").lower() in ACTIVE_STATUSES:
             raise TurnStillRunning(turn_id)
         ids = [i for i in (turn.trigger_message_id, turn.assistant_message_id) if i]
-        # Another turn can share the trigger (a retry); leave a message another
-        # surviving turn still points at.
-        if ids:
-            shared = {r[0] for r in conn.execute(text(
-                "SELECT trigger_message_id FROM turn_logs WHERE id <> :id AND bot_id = :bot "
-                "AND trigger_message_id = ANY(:ids) "
-                "UNION SELECT assistant_message_id FROM turn_logs WHERE id <> :id AND bot_id = :bot "
-                "AND assistant_message_id = ANY(:ids)"),
-                {"id": turn_id, "bot": turn.bot_id, "ids": ids})}
-            ids = [i for i in ids if i not in shared]
         # Message rows store the partition key (slug sanitized, e.g. "a-b" ->
         # "ab"), not the turn log's raw bot id.
-        params = {"bot": sanitize_table_name(turn.bot_id), "ids": ids, "turn": turn_id}
+        partition = sanitize_table_name(turn.bot_id)
+        # Another turn can share the trigger (a retry); leave a message another
+        # surviving turn still points at.
+        ids = _unshared(conn, turn_id, turn.bot_id, ids)
+        # Input sent while the turn ran is anchored to its trigger. A kept
+        # trigger keeps its input, and input that started its own turn stays.
+        if turn.trigger_message_id in ids:
+            folded = [r[0] for r in conn.execute(text(
+                "SELECT id FROM messages WHERE bot_id = :bot AND interrupt_source_message_id = :trigger "
+                "UNION SELECT id FROM forgotten_messages "
+                "WHERE bot_id = :bot AND interrupt_source_message_id = :trigger"),
+                {"bot": partition, "trigger": turn.trigger_message_id})]
+            ids += [i for i in _unshared(conn, turn_id, turn.bot_id, folded) if i not in ids]
+        params = {"bot": partition, "ids": ids, "turn": turn_id}
         messages = conn.execute(text(
             "DELETE FROM messages WHERE bot_id = :bot AND id = ANY(:ids) RETURNING id"),
             params).fetchall() if ids else []
@@ -74,6 +78,19 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
         "tool_calls_deleted": len(tools),
         **derived,
     }
+
+
+def _unshared(conn: Any, turn_id: str, bot_id: str, ids: list[str]) -> list[str]:
+    """The ids no other turn of this bot uses as its trigger or reply."""
+    if not ids:
+        return []
+    shared = {r[0] for r in conn.execute(text(
+        "SELECT trigger_message_id FROM turn_logs WHERE id <> :id AND bot_id = :bot "
+        "AND trigger_message_id = ANY(:ids) "
+        "UNION SELECT assistant_message_id FROM turn_logs WHERE id <> :id AND bot_id = :bot "
+        "AND assistant_message_id = ANY(:ids)"),
+        {"id": turn_id, "bot": bot_id, "ids": ids})}
+    return [i for i in ids if i not in shared]
 
 
 def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dict[str, Any]:
