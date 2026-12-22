@@ -89,7 +89,10 @@ def under_pressure(path: str = "/proc/pressure") -> bool:
 
 def clean_caption(raw: str) -> str:
     """One plain line: no quotes, prefixes or line breaks, bounded length."""
-    s = re.sub(r"\s+", " ", raw or "").strip().strip('"\'“”').strip()
+    s = re.sub(r"\s+", " ", raw or "").strip()
+    # Only quotes around the whole line: one that ends on quoted text keeps its closing quote.
+    if len(s) > 1 and s[0] in "\"'“" and s[-1] in "\"'”" and not re.search(r"[\"“”]", s[1:-1]):
+        s = s[1:-1].strip()
     s = re.sub(r"^(caption|description)\s*:\s*", "", s, flags=re.I)
     if len(s) > MAX_CAPTION_CHARS:
         s = s[: MAX_CAPTION_CHARS - 1].rstrip() + "…"

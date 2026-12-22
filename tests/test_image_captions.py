@@ -19,6 +19,7 @@ from llm_bawt.service.maintenance_health import maintenance_health
 
 def test_clean_caption_one_plain_line():
     assert captioner.clean_caption('  "Caption: A cat\n on a  sofa."  ') == "A cat on a sofa."
+    assert captioner.clean_caption('Chat showing "Rebuild prod" and "Approved"') == 'Chat showing "Rebuild prod" and "Approved"'
     long = captioner.clean_caption("word " * 100)
     assert len(long) <= captioner.MAX_CAPTION_CHARS and long.endswith("…")
 
