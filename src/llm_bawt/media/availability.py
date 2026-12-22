@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 KEY_SETTINGS_LABEL = MODELS_SETTINGS
 
 
+#: Shown while the GPU service that renders local video can't be reached.
+LOCAL_VIDEO_OFF = "Needs a computer with a supported GPU, and its local video service isn't running."
+
+
 @dataclass(frozen=True)
 class ProviderKey:
     """The stored connection a bring-your-own-key provider needs."""

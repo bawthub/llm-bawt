@@ -304,12 +304,15 @@ async def _store_image_job(gen_id: str, img_data: bytes) -> None:
 async def list_media_providers(media_type: str | None = Query(default=None)):
     """Return provider/model/capability metadata for clients.
 
-    A provider without its API key is listed with ``configured=False`` and the
-    plain-words ``unavailable_reason``, so Studio can say why it is off.
+    A provider without its API key, or local video without its GPU service, is
+    listed with ``configured=False`` and the plain-words ``unavailable_reason``,
+    so Studio can say why it is off.
     """
     providers = []
     for capability in media_provider_registry.list_capabilities(media_type):
         reason = media_availability.unavailable_reason(capability.provider)
+        if capability.provider == "local-video" and not await _get_video_client("local-video").reachable():
+            reason = media_availability.LOCAL_VIDEO_OFF
         providers.append(MediaProviderCapabilitiesResponse.model_validate(
             {**capability.to_dict(), "configured": reason is None, "unavailable_reason": reason}
         ))

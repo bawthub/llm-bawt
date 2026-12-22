@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -57,6 +59,17 @@ class LocalVideoClient(MediaClient):
         # Keep the temporary file until the app persists it successfully.
         # The app's poller can retry a failed storage write without losing output.
         return data
+
+    async def reachable(self, timeout: float = 1.5) -> bool:
+        """Whether the GPU service accepts connections; installs without one never do."""
+        url = urlsplit(self.base_url)
+        port = url.port or (443 if url.scheme == "https" else 80)
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(url.hostname, port), timeout)
+        except (OSError, TimeoutError):
+            return False
+        writer.close()
+        return True
 
     async def model_status(self) -> dict:
         response = await self._client.get("/models/wan2.2-ti2v-5b")

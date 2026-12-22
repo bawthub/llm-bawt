@@ -8,8 +8,11 @@ import pytest
 
 from llm_bawt.media.clients import grok_media, openai_images
 from llm_bawt.media import availability
+from llm_bawt.media.clients.local_video import LocalVideoClient
 from llm_bawt.service.providers import api_key
 from llm_bawt.service.routes import media
+
+REACHABLE = LocalVideoClient.reachable  # the real check; the fixture below replaces it
 
 
 def _stored(monkeypatch, *connected: str):
@@ -29,6 +32,38 @@ def keyless(monkeypatch):
 def test_keyless_generate_raises_settings_hint(keyless, client_cls):
     with pytest.raises(RuntimeError, match="Settings"):
         asyncio.run(client_cls().generate("x", "image", "m"))
+
+
+def _local_video(monkeypatch, running):
+    async def reachable(self, timeout=1.5):
+        return running
+    monkeypatch.setattr(LocalVideoClient, "reachable", reachable)
+
+
+@pytest.fixture(autouse=True)
+def local_video_running(monkeypatch):
+    _local_video(monkeypatch, True)
+
+
+def test_local_video_without_its_gpu_service_is_off(keyless, monkeypatch):
+    _local_video(monkeypatch, False)
+    listing = asyncio.run(media.list_media_providers("video"))
+    local = next(p for p in listing.providers if p.provider == "local-video")
+    assert local.configured is False and "GPU" in local.unavailable_reason
+    assert listing.default_provider != "local-video", "a new install never opens on a model it can't run"
+
+
+def test_local_video_reachable_follows_the_port():
+    async def check():
+        server = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+        client = LocalVideoClient(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        up = await REACHABLE(client)
+        server.close()
+        await server.wait_closed()
+        down = await REACHABLE(client)
+        await client.close()
+        return up, down
+    assert asyncio.run(check()) == (True, False)
 
 
 def test_provider_list_reports_keyless_byok_providers_off(keyless):
