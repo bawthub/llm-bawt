@@ -269,9 +269,6 @@ def _get_row(asset_id: str) -> dict[str, Any]:
 
 
 def _owner() -> str | None:
-    from llm_bawt.default_user import resolve_user_id
+    from .turn_user import current_user_id
 
-    try:
-        return resolve_user_id(None)
-    except ValueError:
-        return None
+    return current_user_id() or None

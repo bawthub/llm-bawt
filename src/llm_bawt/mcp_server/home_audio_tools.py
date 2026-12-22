@@ -9,7 +9,7 @@ from pydantic import Field
 
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
 from llm_bawt.integrations.home_audio_store import HomeAudioStore
-from llm_bawt.default_user import resolve_user_id
+from llm_bawt.mcp_server.turn_user import resolve_user_id
 from llm_bawt.utils.config import Config
 from .registry import mcp
 

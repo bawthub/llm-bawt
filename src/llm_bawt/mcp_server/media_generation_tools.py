@@ -32,11 +32,11 @@ import logging
 from mcp.server.mcpserver import Image
 
 from llm_bawt.media import get_media_store
-from llm_bawt.default_user import resolve_user_id
+from llm_bawt.mcp_server.turn_user import resolve_user_id
 from llm_bawt.media import availability
 from llm_bawt.media.generation_service import MediaGenerationService
 
-from .server import mcp
+from .registry import mcp
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ async def generate_image(
         reference_asset_id: Optional prior generated asset used as image input.
         aspect_ratio: Provider-supported aspect ratio; provider default if omitted.
         resolution: Provider-supported resolution; provider default if omitted.
-        user_id: Owner scope for the stored asset; defaults to the configured default user.
+        user_id: Owner scope for the stored asset; defaults to the user this turn serves.
 
     Returns:
         A list of ``[<image>, <info>]`` where ``<info>`` is a dict containing

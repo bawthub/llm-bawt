@@ -50,14 +50,14 @@ async def profile(
 
     Actions: ``summary``, ``list``, ``get``, ``set``, ``delete``. This is not
     semantic memory; use memory tools for free-text facts. A user
-    ``entity_id`` defaults to the configured default user.
+    ``entity_id`` defaults to the user this turn serves.
     """
     from llm_bawt.bots import BotManager, refresh_bots
-    from llm_bawt.default_user import default_user_id
+    from llm_bawt.mcp_server.turn_user import current_user_id
     from llm_bawt.profiles import AttributeCategory, EntityType
     from llm_bawt.utils.config import Config
 
-    entity_id = (entity_id or "").strip() or (default_user_id() if entity_type == "user" else "")
+    entity_id = (entity_id or "").strip() or (current_user_id() if entity_type == "user" else "")
     if not entity_id:
         return f"Error: entity_id is required for entity_type '{entity_type}'."
 
