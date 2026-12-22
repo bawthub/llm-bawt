@@ -31,6 +31,12 @@ _APPROVAL_PERSIST_BACKOFF_S = 0.25
 EMPTY_RESPONSE_ERROR = "the model returned an empty reply"
 
 
+class EmptyModelReply(RuntimeError):
+    """A ``stream=false`` chat turn failed because the model said nothing (TASK-3763)."""
+
+    END_REASON = "empty_response"
+
+
 @dataclass
 class TurnStreamContext:
     """Per-turn state shared between the coordinator and the turn worker."""

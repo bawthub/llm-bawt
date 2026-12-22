@@ -143,6 +143,14 @@ class LLMClient(ABC):
         """
         return {}
 
+    def chat_request_options(self, conversation: str) -> dict[str, Any]:
+        """Provider-specific request kwargs for one ongoing chat (TASK-3763).
+
+        ``conversation`` stays the same on every turn, so a client that can
+        route by prompt cache sends each turn to the cache the last one filled.
+        """
+        return {}
+
     def supports_native_tools(self) -> bool:
         """Return True if the client supports native tool calling."""
         return False

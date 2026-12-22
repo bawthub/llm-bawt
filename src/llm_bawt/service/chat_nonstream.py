@@ -23,6 +23,8 @@ from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admissi
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
 from .turn_admission import turn_start_extensions
+from .turn_stream_context import EMPTY_RESPONSE_ERROR, EmptyModelReply
+from ..tools.blank_reply import is_blank
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import (
     ChatCompletionChoice,
@@ -828,6 +830,31 @@ class ChatNonStreamMixin:
                     if isinstance(stamped_usage, dict):
                         terminal_metadata.token_usage = stamped_usage
                         auto_new_holder[1] = stamped_usage
+                # A chat model that said nothing failed the turn (TASK-3763).
+                # Agent backends may end without text: a question, an approval.
+                if not _is_agent and not cancelled and is_blank(response):
+                    usage = self._resolve_turn_token_usage(llm_bawt, None)
+                    if terminal_scope.follower is not None:
+                        terminal_metadata.token_usage = usage
+                        terminal_finalizing = True
+                        winner = commit_protocol_terminal(
+                            response="", tool_context=tool_context, tool_calls=tool_call_details,
+                            status="error", end_reason=EmptyModelReply.END_REASON,
+                            error_text=EMPTY_RESPONSE_ERROR,
+                        )
+                        if terminal_snapshot["completion"]["status"] == "cancelled":
+                            return winner  # the user's Stop landed first
+                    else:
+                        self._finalize_turn(
+                            llm_bawt=llm_bawt, turn_id=turn_log_id, response_text="",
+                            tool_context=tool_context, tool_call_details=tool_call_details,
+                            prepared_messages=_logged_messages, user_prompt=user_prompt,
+                            model=model_alias, bot_id=bot_id, user_id=user_id,
+                            elapsed_ms=(time.time() - llm_start_time) * 1000, stream=False,
+                            assistant_message_id=assistant_message_id, token_usage=usage,
+                            status="error", end_reason=EmptyModelReply.END_REASON,
+                        )
+                    raise EmptyModelReply(EMPTY_RESPONSE_ERROR)
                 if terminal_scope.follower is not None:
                     terminal_finalizing = True
                     return commit_protocol_terminal(
@@ -944,8 +971,9 @@ class ChatNonStreamMixin:
                             # TASK-709: match turn_start's session id so a
                             # receiving window can finalize the correct thread.
                             "session_id": resolved_session_id,
-                            "status": "cancelled",
-                            "end_reason": "error",
+                            **({"status": "error", "end_reason": e.END_REASON, "error_text": str(e)}
+                               if isinstance(e, EmptyModelReply)
+                               else {"status": "cancelled", "end_reason": "error"}),
                             "model": model_alias,
                             "ts": time.time(),
                         },

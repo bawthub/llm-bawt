@@ -6,6 +6,7 @@ OpenAI-compatible provider that supports it (OpenAI, xAI, etc.) via base_url.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from typing import Any, Iterator, List
@@ -228,6 +229,11 @@ class ResponsesClient(LLMClient):
         if reasoning_effort:
             options["reasoning_effort"] = reasoning_effort
         return options
+
+    def chat_request_options(self, conversation: str) -> dict[str, Any]:
+        """Stable cache routing key per chat; hashed, so no bot or user name leaves."""
+        digest = hashlib.sha256(conversation.encode()).hexdigest()[:32]
+        return {"cache_routing_key": f"llm-bawt:chat:{digest}"}
 
     def _cache_routing_fields(self, key: str) -> dict[str, Any]:
         """Payload fields that pin same-prefix requests to one prompt cache."""

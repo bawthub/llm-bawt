@@ -80,3 +80,14 @@ def test_stream_retries_a_blank_reply_once():
 def test_stream_second_blank_reply_becomes_a_visible_notice():
     text, calls = _stream(["", ""])
     assert text == BLANK_REPLY_NOTICE and len(calls) == 2
+
+
+def test_stream_second_blank_reply_goes_to_on_empty_instead_of_the_notice():
+    """The service fails that turn rather than saving the notice as an answer (TASK-3763)."""
+    empties = []
+    items = list(streaming.stream_with_tools(
+        messages=[Message(role="user", content="What's on the board?")],
+        stream_fn=lambda _msgs, stop_sequences=None: iter([""]),
+        tool_format="react", user_id="fixture-owner", on_empty=lambda: empties.append(True),
+    ))
+    assert items == [] and empties == [True]

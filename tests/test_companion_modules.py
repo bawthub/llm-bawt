@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
@@ -19,6 +21,28 @@ def test_upset_detection_handles_negation():
     assert mods.sounds_upset("my mom passed away last night")
     assert not mods.sounds_upset("I'm not sad about it, just curious")
     assert not mods.sounds_upset("what's a good pasta recipe?")
+
+
+@pytest.mark.parametrize("message", [
+    "I got the interview! I'm excited and a bit scared",
+    "scared but so excited for tomorrow",
+    "Can\u2019t wait for the wedding, a little overwhelmed though",
+    "exhausted but really proud of how the race went",
+])
+def test_nerves_beside_a_good_feeling_are_not_upset(message):
+    assert not mods.sounds_upset(message)
+
+
+@pytest.mark.parametrize("message", [
+    "I'm a bit scared about the interview",
+    "I'm not excited, I'm scared",
+    "I was excited but now I'm scared",
+    "I'm happy for her but heartbroken",
+    "excited about the trip, but my dog died this morning",
+    "I'm excited about the new kitchen. " + "It has taken most of the year to plan. " * 3 + "I'm scared at night",
+])
+def test_real_distress_still_counts_beside_good_words(message):
+    assert mods.sounds_upset(message)
 
 
 def test_selection_follows_conditions():

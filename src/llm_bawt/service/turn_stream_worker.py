@@ -394,6 +394,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         trigger_message_id=trigger_message_id,
                         turn_id=turn_log_id,
                         cancel_event=cancel_event,
+                        on_empty=lambda: setattr(ctx, "empty_response", True),
                         **mcp_tool_kwargs(llm_bawt, getattr(ctx, "mcp_turn_capability", None)),
                     )
             else:

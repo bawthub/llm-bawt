@@ -285,8 +285,15 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             "temperature": float(self._resolve_setting("temperature", self.config.TEMPERATURE)),
             "top_p": float(self._resolve_setting("top_p", self.config.TOP_P)),
             "max_tokens": int(self.config.get_model_max_tokens(getattr(self.client, "model_alias", None))),
+            **self._chat_request_options(),
         }
-    
+
+    def _chat_request_options(self) -> dict[str, Any]:
+        """This chat's provider options: the same prompt-cache route every turn."""
+        hook = getattr(self.client, "chat_request_options", None)
+        options = hook(f"{self.bot_id}\n{self.user_id}") if callable(hook) else None
+        return options if isinstance(options, dict) else {}
+
     def query(self, prompt: str, plaintext_output: bool = False, stream: bool = True) -> str:
         """Send a query to the LLM and return the response.
         

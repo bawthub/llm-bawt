@@ -118,6 +118,7 @@ def stream_with_tools(
     turn_capability: str | None = None,
     remote_mcp=None,
     cancel_event=None,
+    on_empty: Callable[[], None] | None = None,
 ) -> Iterator[str | dict]:
     """Stream LLM response with tool calling support.
 
@@ -152,6 +153,8 @@ def stream_with_tools(
         remote_mcp: Granted remote MCP servers for this turn.
         cancel_event: Set when the user stops the turn; checked between
             stream chunks and before each tool call.
+        on_empty: Called instead of yielding the blank-reply notice when the
+            retry is blank too, so the caller can fail the turn.
 
     Yields:
         Text chunks from the LLM response (cleaned by adapter and handler).
@@ -289,7 +292,11 @@ def stream_with_tools(
                 log.warning(f"Model attempted invalid tool call: {repr(full_response)}")
                 yield f"[Model tried to use a tool but the format was invalid. Raw output: {full_response}]"
                 return
-            yield blank_reply.give_up(full_response, iteration=iteration)
+            notice = blank_reply.give_up(full_response, iteration=iteration)
+            if on_empty is not None:
+                on_empty()
+            else:
+                yield notice
             return
 
         # Every parsed call runs and gets an observation (TASK-3483); reads

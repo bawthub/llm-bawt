@@ -4,7 +4,8 @@ A model turn can come back with nothing the user would see: no content, or
 text that is only ReAct scaffolding (a lone ``Thought:``, a malformed
 ``Action``) which sanitizing strips to nothing. Returned as-is, the user gets
 silence. Both tool loops retry such a reply once with a short nudge, and
-turn a second blank into a visible notice.
+turn a second blank into a visible notice; the service records that turn as
+failed instead (TASK-3763), so the notice is what the CLI shows.
 """
 
 from __future__ import annotations
@@ -22,6 +23,11 @@ BLANK_REPLY_NUDGE = (
     "Answer the user now, or call a tool in the required format."
 )
 BLANK_REPLY_NOTICE = "[No reply: the model returned an empty answer twice. Please ask again.]"
+
+
+def is_blank(reply: str | None) -> bool:
+    """True when a finished reply carries no answer (nothing, or the notice)."""
+    return (reply or "").strip() in ("", BLANK_REPLY_NOTICE)
 
 
 def retry_messages(messages: list["Message"], raw: str, *, iteration: int) -> list["Message"]:

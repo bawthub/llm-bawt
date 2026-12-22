@@ -20,6 +20,7 @@ from .schemas import (
     ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
     ChatMessage,
 )
+from .turn_stream_context import EmptyModelReply
 
 REPLY_TIMEOUT_SECONDS = 300.0
 # TASK-1418: how long a public stream may hold its headers waiting for the
@@ -64,7 +65,10 @@ async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt:
 
 async def completion_response(service: Any, request: ChatCompletionRequest):
     """Return a standard completed response, never an HTTP 200/202 receipt."""
-    response = await service.chat_completion(request)
+    try:
+        response = await service.chat_completion(request)
+    except EmptyModelReply as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     if not is_accepted_receipt(response):
         return response
     try:

@@ -902,12 +902,7 @@ class ServiceLLMBawt(BaseLLMBawt):
             warm_mcp_catalog(self, mcp_capability)
             tool_definitions = self._get_tool_definitions()
             if not tool_definitions:
-                response = self.client.query(
-                    messages,
-                    plaintext_output=plaintext_output,
-                    stream=stream,
-                )
-                return response, "", []
+                return self._query_plain_chat(messages, plaintext_output, stream), "", []
             return query_with_tools(
                 messages=messages,
                 client=self.client,
@@ -926,9 +921,12 @@ class ServiceLLMBawt(BaseLLMBawt):
                 ha_mode=self._ha_mode,
                 trigger_message_id=trigger_message_id,
                 turn_id=turn_id,
+                generation_kwargs=self._chat_request_options(),
                 **mcp_tool_kwargs(self, mcp_capability),
             )
-        
+
+        if not _is_agent_backend:
+            return self._query_plain_chat(messages, plaintext_output, stream, **_q_kwargs), "", []
         response = self.client.query(
             messages,
             plaintext_output=plaintext_output,
@@ -936,7 +934,19 @@ class ServiceLLMBawt(BaseLLMBawt):
             **_q_kwargs,
         )
         return response, "", []
-    
+
+    def _query_plain_chat(self, messages, plaintext_output: bool, stream: bool, **kwargs) -> str:
+        """One tool-less chat reply; an empty one is asked for once more, as when streaming."""
+        for attempt in (1, 2):
+            response = self.client.query(
+                messages, plaintext_output=plaintext_output, stream=stream,
+                **self._chat_request_options(), **kwargs,
+            )
+            if (response or "").strip():
+                break
+            slog.warning("Empty model reply for bot %s (attempt %d of 2)", self.bot_id, attempt)
+        return response
+
     def finalize_response(
         self,
         response: str,

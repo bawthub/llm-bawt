@@ -338,6 +338,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     llm.client.supports_native_tools = lambda: False
     llm.client.query = Mock(side_effect=lambda *_a, **_k: next(replies))
     llm.config = SimpleNamespace(POSTGRES_PASSWORD="fixture-only", MAX_TOOL_CALLS_PER_TURN=20)
+    llm._chat_request_options = dict
     llm.bot.uses_tools = True
     llm.bot_id, llm.user_id = "caid", "operator"
     llm.tool_format, llm.adapter, llm.history_manager, llm._ha_mode = "react", None, None, False

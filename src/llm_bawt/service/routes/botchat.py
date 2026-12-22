@@ -27,6 +27,7 @@ from ..schemas import (
     ModelsResponse,
     UsageInfo,
 )
+from ..turn_stream_context import EmptyModelReply
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -146,6 +147,8 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
         response = await service.chat_completion(request)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except EmptyModelReply as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except Exception as e:
         raise internal_error(e, "botchat completion failed") from e
     if not is_accepted_receipt(response):
