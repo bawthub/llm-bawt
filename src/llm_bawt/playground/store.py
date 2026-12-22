@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -95,6 +96,8 @@ artifacts = Table(
     Column("revised_by_bot_id", String(64)),
     #: The card this artifact belongs to, ``TASK-N`` (TASK-3631); null when none.
     Column("task_id", String(32)),
+    #: Revisions the user approved (TASK-3801), a JSON list; null when none.
+    Column("approved_revisions", Text),
     Index(f"idx_{TABLE_NAME}_user_created", "user_id", "created_at"),
     Index(f"idx_{TABLE_NAME}_opened_live", "opened_at"),
 )
@@ -138,6 +141,7 @@ PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
     "size_bytes", "created_at", "opened_at", "expired_at", "archived_at", "trashed_at",
     "revision", "updated_at", "revised_by_bot_id", "task_id",
+    "approved_revisions",
 )
 VERSION_COLUMNS = ("revision", "author_bot_id", "title", "note", "kind", "mime", "filename",
                    "size_bytes", "created_at")
@@ -154,6 +158,7 @@ _ADDED_COLUMNS = {
     "updated_at": "timestamp",
     "revised_by_bot_id": "VARCHAR(64)",
     "task_id": "VARCHAR(32)",
+    "approved_revisions": "TEXT",
 }
 
 
@@ -197,6 +202,7 @@ def public_view(row: dict[str, Any]) -> dict[str, Any]:
                 value = value.replace(tzinfo=timezone.utc)
             out[name] = value.isoformat()
     out["revision"] = out["revision"] or 1
+    out["approved_revisions"] = json.loads(out["approved_revisions"] or "[]")
     out["status"] = status_of(row)
     out["folder"] = folder_of(row)
     return out
@@ -215,7 +221,7 @@ def _add_columns(conn) -> None:
 
 #: The newest revision whose DDL this bootstrap covers; older states keep the
 #: runtime bootstrap so the added columns exist before any query uses them.
-PLAYGROUND_SCHEMA_REVISION = "0014_playground_task"
+PLAYGROUND_SCHEMA_REVISION = "0015_playground_approved"
 
 
 def bootstrap_playground_schema(conn) -> None:
@@ -422,6 +428,28 @@ class PlaygroundStore:
             conn.execute(update(artifacts).where(*mine, artifacts.c.expired_at.is_(None)).values(**values))
             row = conn.execute(select(*artifacts.c).where(*mine)).mappings().first()
         return dict(row) if row is not None else None
+
+    def approve(self, artifact_id: str, user_id: str, revision: int) -> dict[str, Any] | None:
+        """Record that the user approved ``revision``; None when not found.
+
+        Idempotent, and other approved revisions stay approved. A revision the
+        artifact never had raises ``ValueError``; a content-gone row is
+        returned unchanged.
+        """
+        mine = [artifacts.c.id == artifact_id, artifacts.c.user_id == user_id]
+        with self.engine.begin() as conn:
+            row = conn.execute(select(*artifacts.c).where(*mine).with_for_update()).mappings().first()
+            if row is None or row["expired_at"] is not None:
+                return dict(row) if row is not None else None
+            if not 1 <= revision <= (row["revision"] or 1):
+                raise ValueError("unknown_revision")
+            approved = set(json.loads(row["approved_revisions"] or "[]"))
+            if revision in approved:
+                return dict(row)
+            value = json.dumps(sorted(approved | {revision}))
+            notify_in_transaction(conn)
+            conn.execute(update(artifacts).where(*mine).values(approved_revisions=value))
+        return {**row, "approved_revisions": value}
 
     @staticmethod
     def _state_values(action: str) -> dict[str, Any]:

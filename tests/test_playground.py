@@ -309,6 +309,26 @@ def test_rest_mailbox_search_and_delete_forever(client, pg):
     assert client.post("/v1/playground/pg_nope/state", json={"action": "read"}).status_code == 404
 
 
+def test_approving_a_revision_sticks_and_a_new_one_starts_unapproved(client, pg):
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
+
+    def approve(revision, artifact_id=row["id"]):
+        return client.post(f"/v1/playground/{artifact_id}/approve", json={"revision": revision})
+
+    assert client.get(f"/v1/playground/{row['id']}").json()["approved_revisions"] == []
+    assert approve(2).status_code == 409 and approve(0).status_code == 422
+    assert approve(1).json()["approved_revisions"] == [1]
+    assert approve(1).json()["approved_revisions"] == [1]
+
+    pg.revise(row["id"], user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>two</p>"))
+    seen = client.get(f"/v1/playground/{row['id']}").json()
+    assert seen["revision"] == 2 and seen["approved_revisions"] == [1]
+    assert approve(2).json()["approved_revisions"] == [1, 2]
+
+    assert approve(1, "pg_nope").status_code == 404
+    assert pg.store.approve(row["id"], "intruder", 1) is None
+
+
 def test_rest_html_is_served_as_text_and_unknown_is_404(client, pg):
     row = pg.send(user_id=USER, bot_id="vex", title="Page", note=None,
                   source=source_from_inline("<script>x()</script>", "html"))

@@ -268,6 +268,22 @@ def set_state(
     return public_view(row)
 
 
+@router.post("/{artifact_id}/approve")
+def approve(
+    artifact_id: str,
+    revision: int = Body(..., embed=True, ge=1),
+    user: str | None = Query(None),
+):
+    """Record the user's approval of one revision; approving it again is a no-op."""
+    try:
+        row = _playground().store.approve(artifact_id, _resolve_user(user), revision)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    return public_view(row)
+
+
 @router.post("/{artifact_id}/delete")
 def delete_forever(artifact_id: str, user: str | None = Query(None)):
     """Delete forever, only from Trash: content and blob go, a tombstone stays."""
