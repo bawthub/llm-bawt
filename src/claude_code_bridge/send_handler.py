@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from functools import partial
 from pathlib import Path
 
 from claude_agent_sdk import ClaudeSDKClient, StreamEvent
@@ -33,6 +34,7 @@ from .active_run import STEER_INTERRUPTED_TOOL_RESULT, ClaudeActiveRun
 from .inbox_consumer import InboxRun
 from .local_command import local_command_text
 from .native_auth import resolve_native_route
+from .native_limits import TurnNativeLimits
 from .send_errors import (
     AuthRetryPolicy,
     TerminalSDKResultError,
@@ -549,6 +551,10 @@ class ClaudeSendMixin(
                         # Requests a failed attempt already made still count
                         # toward the turn's totals after an auth/session retry.
                         request_usages=live_usage.request_usages if live_usage is not None else [],
+                        # A proxy turn's CLI guesses the window; the catalog knows it.
+                        limits=None if use_proxy else TurnNativeLimits(
+                            getattr(self, "_native_limits", {}), model, req.compact_threshold,
+                        ),
                     )
                     phase_tracker.set_context_source(lambda: live_usage.resident_tokens)
                     # /compact lifecycle tracking for this turn. The SDK reports
@@ -748,6 +754,10 @@ class ClaudeSendMixin(
                                         live_usage.actual_model = actual_model
                                         phase_tracker.model = actual_model
                                         logger.info("Actual model: %s", actual_model)
+                                    if live_usage.limits is not None:
+                                        live_usage.limits.start_read(partial(
+                                            self._read_native_context_usage, sdk_client,
+                                        ))
                                     if not resume_id or seed_unpersisted:
                                         sid = data.get("session_id")
                                         if sid and thread_session_id:
@@ -993,6 +1003,7 @@ class ClaudeSendMixin(
                                     turn_request_totals=live_usage.request_totals(),
                                     prompt_cache=prompt_cache.snapshot(),
                                     estimate_reasoning=live_usage.reasoning_tokens,
+                                    limits=live_usage.limits,
                                     compact_status=compact_status,
                                     compact_error_msg=compact_error_msg,
                                     turn_session_id=turn_session_id,
@@ -1013,6 +1024,7 @@ class ClaudeSendMixin(
                                     session_start=session_start if turn_session_id else None,
                                     session_id=turn_session_id,
                                     thinking_by_message=live_usage.thinking_by_message(),
+                                    limits=live_usage.limits,
                                 )
                                 break
                         aborted = aborted or (cancel_event is not None and cancel_event.is_set())
@@ -1184,6 +1196,8 @@ class ClaudeSendMixin(
                         # Always release SDK input and pending steer waiters,
                         # including EOF/abort/error paths (TASK-269).
                         turn_done.set()
+                        if live_usage.limits is not None:
+                            live_usage.limits.stop_read()
                         if active_run is not None:
                             active_run.mark_completed()
                         if inbox_context is not None:

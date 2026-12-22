@@ -162,10 +162,13 @@ class OpenAIDiscoveryProvider(ExistingFetcherProvider):
 
 
 #: Verified bare-model windows come from the curated CLI table, not the compact
-#: policy or API metadata. Keep the historical 200K bare / [1m] shaping only for
-#: models whose CLI default has not been verified.
+#: policy or API metadata. A model missing from it keeps the window its API
+#: reports; never save a guess here, the catalog treats it as fact (TASK-3780).
 CLAUDE_CODE_DEFAULT_WINDOWS = {model.id: model.context_length for model in CURATED_CLAUDE_MODELS}
-CLAUDE_CODE_FALLBACK_WINDOW = 200_000
+#: The API reports 1M for these, but the CLI runs the bare id at 200K and needs
+#: the ``[1m]`` id for the rest (measured with CLI 2.1.353).
+CLAUDE_CODE_1M_ON_REQUEST = frozenset({"claude-opus-4-6", "claude-sonnet-4-6"})
+CLAUDE_CODE_STANDARD_WINDOW = 200_000
 CLAUDE_CODE_1M_WINDOW = 1_000_000
 CLAUDE_CODE_1M_SUFFIX = "[1m]"
 
@@ -178,7 +181,7 @@ class AnthropicDiscoveryProvider(ExistingFetcherProvider):
     upstream id must be the CLI's slug, not the bare API id. Verified defaults
     are per model: recent bare Opus/Sonnet and Fable already use 1M. Explicit
     ``[1m]`` choices remain available for compatibility, not as a requirement
-    to unlock that window. Unknown models retain the historical API shaping.
+    to unlock that window. Other models keep the window the API reports.
     """
 
     def fetch(self) -> list[dict[str, Any]]:
@@ -217,23 +220,22 @@ def claude_code_slugs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         cli_window = CLAUDE_CODE_DEFAULT_WINDOWS.get(row["id"])
         window = cli_window if cli_window is not None else row.get("context_length")
-        if not isinstance(window, int) or window <= CLAUDE_CODE_FALLBACK_WINDOW:
+        if not isinstance(window, int) or window <= CLAUDE_CODE_STANDARD_WINDOW:
             out.append({**row, "context_length": window} if cli_window is not None else row)
             continue
         label = row.get("description") or row["id"]
-        bare_window = cli_window or CLAUDE_CODE_FALLBACK_WINDOW
-        bare_label = "1M" if bare_window == CLAUDE_CODE_1M_WINDOW else "200K"
-        out.append({
-            **row,
-            "description": f"{label} · {bare_label} context",
-            "context_length": bare_window,
-        })
-        out.append({
-            **row,
-            "id": f"{row['id']}{CLAUDE_CODE_1M_SUFFIX}",
-            "description": f"{label} · 1M context",
-            "context_length": min(window, CLAUDE_CODE_1M_WINDOW),
-        })
+        full_window = min(window, CLAUDE_CODE_1M_WINDOW)
+        bare_window = (
+            CLAUDE_CODE_STANDARD_WINDOW if row["id"] in CLAUDE_CODE_1M_ON_REQUEST else full_window
+        )
+        for suffix, size in (("", bare_window), (CLAUDE_CODE_1M_SUFFIX, full_window)):
+            size_label = "1M" if size == CLAUDE_CODE_1M_WINDOW else f"{size // 1000}K"
+            out.append({
+                **row,
+                "id": f"{row['id']}{suffix}",
+                "description": f"{label} · {size_label} context",
+                "context_length": size,
+            })
     return out
 
 

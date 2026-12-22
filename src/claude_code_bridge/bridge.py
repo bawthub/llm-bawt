@@ -99,6 +99,8 @@ class ClaudeCodeBridge(
         # request_id -> live TurnPhaseTracker (TASK-1074). Proxy statuses route
         # through it so one owner decides the transient turn phase.
         self._turn_phase_trackers: dict[str, Any] = {}
+        # (model, compact setting) -> the limits the CLI last reported (TASK-3780).
+        self._native_limits: dict[tuple[str, int | None], dict] = {}
         # request_id -> RunTeardown of its live SDK client (TASK-1232 P4), so
         # chat.abort can await the send-owned teardown instead of disconnecting.
         self._run_teardowns: dict[str, Any] = {}

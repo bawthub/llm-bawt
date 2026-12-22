@@ -359,25 +359,42 @@ def test_verified_cli_windows_override_missing_or_stale_api_metadata(model_id, e
         assert len(models) == 1
 
 
-def test_unverified_models_keep_historical_windows_and_explicit_aliases_are_not_resuffixed():
+def test_unverified_models_keep_the_api_window_and_explicit_aliases_are_not_resuffixed():
+    """TASK-3780: a new model was saved with a guessed 200K window."""
     from llm_bawt.service.model_discovery import claude_code_slugs
 
     unknown_small = {"id": "claude-unknown-small", "context_length": 128_000}
+    unknown_size = {"id": "claude-unknown-size"}
     explicit = {"id": "claude-opus-5-5[1m]", "context_length": 1_000_000}
     models = claude_code_slugs([
         {"id": "claude-unknown-large", "context_length": 2_000_000},
+        {"id": "claude-unknown-medium", "context_length": 500_000},
         unknown_small,
+        unknown_size,
         explicit,
     ])
 
-    assert [(model["id"], model["context_length"]) for model in models] == [
-        ("claude-unknown-large", 200_000),
-        ("claude-unknown-large[1m]", 1_000_000),
-        ("claude-unknown-small", 128_000),
-        ("claude-opus-5-5[1m]", 1_000_000),
+    assert [(model["id"], model.get("context_length"), model.get("description")) for model in models] == [
+        ("claude-unknown-large", 1_000_000, "claude-unknown-large · 1M context"),
+        ("claude-unknown-large[1m]", 1_000_000, "claude-unknown-large · 1M context"),
+        ("claude-unknown-medium", 500_000, "claude-unknown-medium · 500K context"),
+        ("claude-unknown-medium[1m]", 500_000, "claude-unknown-medium · 500K context"),
+        ("claude-unknown-small", 128_000, None),
+        ("claude-unknown-size", None, None),
+        ("claude-opus-5-5[1m]", 1_000_000, None),
     ]
-    assert models[2] == unknown_small
-    assert models[3] == explicit
+    assert models[4:] == [unknown_small, unknown_size, explicit]
+
+
+@pytest.mark.parametrize("model_id", ["claude-opus-4-6", "claude-sonnet-4-6"])
+def test_models_the_cli_runs_at_200k_keep_both_choices(model_id):
+    from llm_bawt.service.model_discovery import claude_code_slugs
+
+    models = claude_code_slugs([{"id": model_id, "context_length": 1_000_000}])
+
+    assert [(model["id"], model["context_length"]) for model in models] == [
+        (model_id, 200_000), (f"{model_id}[1m]", 1_000_000),
+    ]
 
 
 def test_anthropic_fetcher_keeps_api_max_input_tokens(monkeypatch):

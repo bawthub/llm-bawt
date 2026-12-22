@@ -29,9 +29,10 @@ class CuratedClaudeModel:
     context_length: int
 
 
-#: Per-model windows verified with CLI 2.1.317 ``-p /context --model <id>``,
-#: with CLAUDE_CODE_AUTO_COMPACT_WINDOW unset. Bare Opus/Sonnet 5/5.5 and
-#: Fable 5.1 use 1M; Haiku 4.5 still uses 200K. Compact policy is separate.
+#: Per-model windows verified with CLI 2.1.353 ``-p /context --model <id>``,
+#: with CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000: left unset, that version caps
+#: 1M models at 400K, which is compact policy, not their window. Bare
+#: Opus/Sonnet 5/5.5 and Fable 5.1 use 1M; Haiku 4.5 still uses 200K.
 #: Discovery retains explicit ``[1m]`` aliases for existing catalog choices.
 CURATED_CLAUDE_MODELS: tuple[CuratedClaudeModel, ...] = (
     CuratedClaudeModel("claude-opus-5-5", "Claude Opus 5.5", 1_000_000),

@@ -11,6 +11,7 @@ from agent_bridge.events import AgentEventKind
 from ._bridge_helpers import _fmt_tokens, _read_latest_compact_metadata
 from .context_breakdown import compact_context_breakdown
 from .local_command import result_fallback_text
+from .native_limits import TurnNativeLimits
 from .reasoning_ledger import record_thinking, resident_reasoning
 from .send_usage import CONTEXT_BREAKDOWN_UNAVAILABLE, apply_provider_reported_cost
 from .send_errors import retry_exhausted_text
@@ -46,6 +47,7 @@ class ClaudeResultMixin:
         turn_request_totals: dict | None = None,
         prompt_cache: dict | None = None,
         estimate_reasoning: Callable[[int], tuple[int, str] | None] | None = None,
+        limits: TurnNativeLimits | None = None,
     ) -> int:
         full_text = "".join(text_parts)
         if not full_text and assistant_snapshot_text:
@@ -138,6 +140,8 @@ class ClaudeResultMixin:
             )
             full_text = "".join(text_parts)
 
+        if limits is not None:
+            token_usage_payload = limits.apply(token_usage_payload)
         if token_usage_payload and turn_request_totals:
             # TASK-1961: every upstream request in the turn, not just the last.
             token_usage_payload = {**token_usage_payload, "turn_request_totals": turn_request_totals}
@@ -172,6 +176,7 @@ class ClaudeResultMixin:
         session_start: str | None = None,
         session_id: str | None = None,
         thinking_by_message: dict[str, int] | None = None,
+        limits: TurnNativeLimits | None = None,
     ) -> int:
         """Read /context after DONE on the still-owned SDK client.
 
@@ -188,6 +193,8 @@ class ClaudeResultMixin:
             return seq
         started = time.monotonic()
         native = await self._read_native_context_usage(sdk_client)
+        if limits is not None:
+            limits.record(native)
         breakdown = (
             compact_context_breakdown(native, read_ms=(time.monotonic() - started) * 1000)
             if native else None

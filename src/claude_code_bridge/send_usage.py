@@ -27,6 +27,7 @@ from ._bridge_helpers import (
 )
 
 from .context_env import effective_context_window
+from .native_limits import TurnNativeLimits
 from .turn_prompt_cache import TurnPromptCache
 
 # Same rough ratio as llm_bawt.utils.token_estimate (the bridge can't import it).
@@ -120,6 +121,8 @@ class LiveUsagePublisher:
     _terminal_requests: set[int] = field(default_factory=set)
     _cache_write_pricing: dict[int, bool] = field(default_factory=dict)
     prompt_cache: TurnPromptCache | None = None
+    # TASK-3780: the CLI's own window and compact point, same as the final meter.
+    limits: TurnNativeLimits | None = None
 
     def observe_stream_event(self, event: dict, source: str | None = None) -> None:
         """Track each upstream request: message_start opens one, deltas update it.
@@ -242,7 +245,7 @@ class LiveUsagePublisher:
 
     def with_totals(self, usage: dict | None) -> dict | None:
         """Attach metadata without inventing token counts or a context size."""
-        result = dict(usage or {})
+        result = dict((self.limits.apply(usage) if self.limits else usage) or {})
         totals = self.request_totals()
         if totals is not None:
             result["turn_request_totals"] = totals
@@ -270,6 +273,8 @@ class LiveUsagePublisher:
         )
         if usage is None:
             return seq
+        if self.limits:
+            usage = self.limits.apply(usage)
         resident = usage.get("resident_tokens")
         if isinstance(resident, int):
             self.resident_tokens = resident
@@ -282,6 +287,7 @@ class LiveUsagePublisher:
                 "output_tokens",
                 "resident_tokens",
                 "context_window",
+                "auto_compact_threshold",
             )
         ) + tuple(sorted((self.request_totals() or {}).items()))
         if signature == self.last_signature:
