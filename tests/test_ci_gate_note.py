@@ -35,12 +35,16 @@ def test_the_note_check_reads_only_a_passed_note(tmp_path):
                          capture_output=True, text=True).stdout.strip()
     subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
 
-    def covered() -> str:
+    def check() -> tuple[str, str]:
         out = tmp_path / "out"
         out.write_text("")
         env = {**os.environ, "SHA": sha, "GITHUB_OUTPUT": str(out)}
-        subprocess.run(["bash", "-c", script], cwd=clone, env=env, check=True, capture_output=True)
-        return out.read_text().strip()
+        log = subprocess.run(["bash", "-c", script], cwd=clone, env=env, check=True,
+                             capture_output=True, text=True).stdout
+        return out.read_text().strip(), log
+
+    def covered() -> str:
+        return check()[0]
 
     assert covered() == "covered=false"
     notes = [*git, "-C", str(origin), "notes", "--ref=bawthub-gate", "add", "-f", "-m"]
@@ -48,6 +52,11 @@ def test_the_note_check_reads_only_a_passed_note(tmp_path):
     assert covered() == "covered=false"
     subprocess.run([*notes, "bawthub-gate PASSED g2", sha], check=True)
     assert covered() == "covered=true"
+    # The message never claims a full pass for a focused run.
+    for suite, said in (("focused", "only focused tests ran"), ("gate", "full offline suite already passed")):
+        subprocess.run([*notes, f"bawthub-gate PASSED ops-test-run:a1 {suite}", sha], check=True)
+        result, log = check()
+        assert result == "covered=true" and said in log
 
 
 def test_tenant_images_publish_only_for_a_dispatched_sha_on_master():

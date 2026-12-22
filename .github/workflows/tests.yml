@@ -7,7 +7,7 @@ on:
 jobs:
   # TASK-2075: `make gate` runs `make test-all` at exactly a commit. The
   # integrator pushes a SHA whose unpatched gate run PASSED together with a
-  # `bawthub-gate PASSED <gate id>` note on refs/notes/bawthub-gate, in one
+  # `bawthub-gate PASSED <gate id> [gate|focused]` note on refs/notes/bawthub-gate, in one
   # atomic push (agent-skills `gate-push`). A master push with that note skips
   # the suite; anything else (another branch, a pull request, an ungated or
   # patched SHA, a failed note check) runs it.
@@ -30,7 +30,12 @@ jobs:
              && note=$(git notes --ref=bawthub-gate show "$SHA" 2>/dev/null) \
              && [[ "$note" == "bawthub-gate PASSED "* ]]; then
             covered=true
-            echo "::notice::$SHA: $note; the offline suite already passed at this exact SHA, skipping it"
+            case "$note" in
+              *" focused") ran="only focused tests ran at this SHA (the full suite runs on the release tip)" ;;
+              *" gate") ran="the full offline suite already passed at this exact SHA" ;;
+              *) ran="a test run passed at this SHA; the note doesn't say if it was focused or full" ;;
+            esac
+            echo "::notice::$SHA: $note; $ran, skipping the suite here"
           else
             echo "$SHA has no PASSED gate note; running the offline suite"
           fi
