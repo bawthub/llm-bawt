@@ -973,7 +973,11 @@ class ClaudeActiveRun:
             held = self._held.get(command_uuid)
             # TASK-3806: the CLI's frame can precede the cancel's own receipt.
             # A cancelled delivery must end there, never re-queue as "not run".
-            by_user = command_uuid in self._cancellations and held is not None and held.origin == "bot"
+            # The CLI refusing or discarding it meanwhile is not the user's doing.
+            by_user = (
+                state == "cancelled" and command_uuid in self._cancellations
+                and held is not None and held.origin == "bot"
+            )
             proof = PROOF_USER_CANCEL if by_user else PROOF_CLI_TERMINAL
         self._publish(command_uuid, state, proof=proof)
 

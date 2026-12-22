@@ -1021,6 +1021,21 @@ async def test_spoken_delivery_offers_the_users_controls_and_cancels_as_the_user
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("state, proof", [("cancelled", "user_cancel"), ("discarded", "cli_terminal")])
+async def test_only_a_cancelled_frame_counts_as_the_users_pending_cancel(state, proof):
+    """TASK-3806: the CLI dropping it while a cancel is in flight still re-queues it."""
+    events: list[dict] = []
+    client = _FakeClient()
+    run = _run(client, events)
+    _, task = await _start(run)
+    await _spoken(run, "never mind", CMD)
+    run._cancellations[CMD] = "cancellation_uncertain"  # RPC sent, no receipt yet
+    run.note_lifecycle(CMD, state)
+    assert (events[-1]["state"], events[-1].get("proof")) == (state, proof)
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
 async def test_spoken_delivery_can_interrupt_but_a_bots_message_still_cannot():
     events: list[dict] = []
     client = _FakeClient()
