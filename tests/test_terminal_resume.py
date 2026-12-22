@@ -35,6 +35,12 @@ DURABLE = "Looking.\n\nFound one."
 FULL = "Looking.\n\nFound one.\n\nAll done."
 
 
+def _final_history(calls):
+    """One tool-evidence note with every call once, then one reply."""
+    results = "\n\n".join(f"[Bash]\nr{i}" for i in range(1, calls + 1))
+    return [("system", f"[Tool Results]\n{results}"), ("assistant", FULL)]
+
+
 # ── What counts as already handled ──────────────────────────────────────────
 
 
@@ -219,7 +225,7 @@ def test_a_run_that_outlives_a_restart_streams_again_and_records_each_call_once(
     # The first call's own record is untouched; later ones share its offsets.
     assert (records[0].started_at, records[0].ended_at) == (1.0, 2.0)
     assert [row.text_offset for row in records] == [8, 20, 20, 20]
-    assert [row["content"] for row in history_rows(r.h.rows)] == [FULL]
+    assert [(row["role"], row["content"]) for row in history_rows(r.h.rows)] == _final_history(4)
     assert read(r.h.protocol.engine, r.h.turn).status == "ok"
     assert turn_executions.get(r.h.turn) is None
     r.h.effects.assert_called_once()
@@ -250,4 +256,4 @@ def test_a_second_restart_hands_the_run_on_again_without_repeating_calls(restart
 
     r.run(scenario)
     assert [row.tool_use_id for row in r.records()] == ["t1", "t2", "t3"]
-    assert [row["content"] for row in history_rows(r.h.rows)] == [FULL]
+    assert [(row["role"], row["content"]) for row in history_rows(r.h.rows)] == _final_history(3)
