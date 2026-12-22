@@ -49,7 +49,7 @@ class Chat:
     def ids(self, table="messages"):
         with self.engine.connect() as conn:
             return set(conn.execute(text(f"SELECT id FROM {table} WHERE bot_id = :bot"),
-                                    {"bot": self.backend.bot_id}).scalars())
+                                    {"bot": self.backend.bot_id_sanitized}).scalars())
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def test_wipe_takes_archived_mid_turn_input(chat):
             "WITH gone AS (DELETE FROM messages WHERE bot_id = :bot AND id = :id RETURNING *) "
             "INSERT INTO forgotten_messages (bot_id, id, role, content, timestamp, interrupt_source_message_id) "
             "SELECT bot_id, id, role, content, timestamp, interrupt_source_message_id FROM gone"),
-            {"bot": chat.backend.bot_id, "id": s})
+            {"bot": chat.backend.bot_id_sanitized,"id": s})
 
     assert wipe_turn(chat.engine, chat.turn(q, a))["archived_copies_deleted"] == 1
     assert chat.ids() == chat.ids("forgotten_messages") == set()
@@ -117,7 +117,7 @@ def test_wipe_drops_summary_derived_from_mid_turn_input(chat):
         conn.execute(text(
             "UPDATE messages SET summary_metadata = jsonb_build_object('message_ids', "
             "jsonb_build_array(CAST(:s AS text), CAST(:other AS text))) WHERE bot_id = :bot AND id = :id"),
-            {"s": s, "other": other, "bot": chat.backend.bot_id, "id": summary})
+            {"s": s, "other": other, "bot": chat.backend.bot_id_sanitized,"id": summary})
 
     result = wipe_turn(chat.engine, chat.turn(q, a))
 
