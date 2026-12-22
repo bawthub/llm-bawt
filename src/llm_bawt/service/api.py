@@ -143,14 +143,14 @@ async def lifespan(app):
     # The normalized catalog is the only model authority. Migration/repair is
     # transactional and intentionally fatal: serving with unresolved bot pins is
     # worse than refusing startup with a concrete error.
-    from ..memory.model_catalog_migration import prepare_model_catalog_on_startup
+    from ..memory.model_catalog_migration import ensure_model_catalog
     from ..model_catalog import ModelCatalogStore
     from ..utils.db import get_shared_engine
 
     model_engine = get_shared_engine(config)
     if model_engine is None:
         raise RuntimeError("Normalized model catalog database unavailable")
-    catalog_result = prepare_model_catalog_on_startup(model_engine)
+    catalog_result = ensure_model_catalog(model_engine)
     log.info("normalized model catalog ready: %s", catalog_result)
     from .ollama_routes import sync_routes
     try:

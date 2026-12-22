@@ -36,7 +36,7 @@ def test_ready_catalog_needs_no_ddl_or_advisory_lock(engine, unstamped, monkeypa
         holder.execute(text("LOCK TABLE access_paths, models, model_endpoints, bot_profiles IN ACCESS SHARE MODE"))
         event.listen(engine, "begin", read_only)
         try:
-            result = catalog.prepare_model_catalog_on_startup(engine)
+            result = catalog.ensure_model_catalog(engine)
         finally:
             event.remove(engine, "begin", read_only)
     assert result["startup_path"] == "read-only" and result["repaired_bots"] == []
@@ -47,10 +47,10 @@ def test_ready_catalog_needs_no_ddl_or_advisory_lock(engine, unstamped, monkeypa
 def test_old_version_runs_locked_repair_then_uses_read_only_path(engine, monkeypatch):
     version = catalog._CATALOG_VERSION + " test-next-version"
     monkeypatch.setattr(catalog, "_CATALOG_VERSION", version)
-    assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "repair"
+    assert catalog.ensure_model_catalog(engine)["startup_path"] == "repair"
     with engine.connect() as conn:
         assert conn.execute(text(_STAMP)).scalar_one() == version
-    assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "read-only"
+    assert catalog.ensure_model_catalog(engine)["startup_path"] == "read-only"
 
 
 def test_missing_seed_and_constraint_take_repair_path(engine):
@@ -58,17 +58,17 @@ def test_missing_seed_and_constraint_take_repair_path(engine):
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM access_paths WHERE key=:key"), {"key": key})
         conn.execute(text("ALTER TABLE models DROP CONSTRAINT models_pricing_threshold_nonnegative"))
-    assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "repair"
+    assert catalog.ensure_model_catalog(engine)["startup_path"] == "repair"
     with engine.connect() as conn:
         assert conn.execute(text("SELECT 1 FROM access_paths WHERE key=:key"), {"key": key}).scalar_one() == 1
-    assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "read-only"
+    assert catalog.ensure_model_catalog(engine)["startup_path"] == "read-only"
 
 
 def test_rechecks_readiness_after_taking_migration_lock(engine, monkeypatch):
     ready = catalog._catalog_ready
     ready_results = iter((False, True))
     monkeypatch.setattr(catalog, "_catalog_ready", lambda conn: next(ready_results) and ready(conn))
-    assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "read-only-after-lock"
+    assert catalog.ensure_model_catalog(engine)["startup_path"] == "read-only-after-lock"
 
 
 def test_unresolved_assignment_still_fails_on_a_current_catalog(engine):
@@ -92,7 +92,7 @@ def test_unresolved_assignment_still_fails_on_a_current_catalog(engine):
     prior_stamp = catalog._CATALOG_VERSION
     try:
         with pytest.raises(RuntimeError, match="has no normalized endpoint"):
-            catalog.prepare_model_catalog_on_startup(engine)
+            catalog.ensure_model_catalog(engine)
         with engine.connect() as conn:
             assert conn.execute(text(_STAMP)).scalar_one() == prior_stamp
     finally:
@@ -150,7 +150,7 @@ def test_chat_bot_may_ride_a_key_reached_messages_route_but_not_a_subscription(e
                 conn.execute(insert, {"slug": "fixture-chat-oauth", "endpoint": oauth})
         # A key-reached Messages chat bot is a valid assignment, so startup
         # takes no repair for it.
-        assert catalog.prepare_model_catalog_on_startup(engine)["repaired_bots"] == []
+        assert catalog.ensure_model_catalog(engine)["repaired_bots"] == []
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM bot_profiles WHERE slug LIKE 'fixture-chat-%'"))
@@ -176,11 +176,11 @@ def test_a_modelless_outside_agent_saves_and_needs_no_startup_repair(engine):
         version = catalog._CATALOG_VERSION
         with engine.begin() as conn:
             conn.execute(text("COMMENT ON FUNCTION public.bot_profiles_check_model_endpoint() IS 'old'"))
-        result = catalog.prepare_model_catalog_on_startup(engine)
+        result = catalog.ensure_model_catalog(engine)
         assert result["startup_path"] == "repair" and result["repaired_bots"] == []
         with engine.connect() as conn:
             assert conn.execute(text(_STAMP)).scalar_one() == version
-        assert catalog.prepare_model_catalog_on_startup(engine)["startup_path"] == "read-only"
+        assert catalog.ensure_model_catalog(engine)["startup_path"] == "read-only"
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM bot_profiles WHERE slug='fixture-outside'"))
@@ -213,7 +213,7 @@ def test_repair_accepts_a_key_reached_messages_candidate_for_a_legacy_chat_bot(e
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE bot_profiles ENABLE TRIGGER bot_profiles_model_endpoint_check"))
     try:
-        result = catalog.prepare_model_catalog_on_startup(engine)
+        result = catalog.ensure_model_catalog(engine)
         assert "fixture-legacy-chat" in result["repaired_bots"]
         with engine.connect() as conn:
             row = conn.execute(text(

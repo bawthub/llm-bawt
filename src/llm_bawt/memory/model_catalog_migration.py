@@ -546,6 +546,13 @@ def _catalog_ready(conn) -> bool:
     keys = set(conn.execute(text("SELECT key FROM access_paths")).scalars())
     if not keys.issuperset(seed.key for seed in STANDARD_ACCESS_PATHS):
         return False
+    # The agent path still needs the server URL _seed_access_paths copies over.
+    if conn.execute(text("""
+        SELECT EXISTS (
+            SELECT FROM access_paths a JOIN access_paths o ON o.key = 'ollama'
+             WHERE a.key = 'ollama-anthropic' AND a.base_url IS NULL AND o.base_url <> '')
+    """)).scalar_one():
+        return False
     rows = conn.execute(text("""
         SELECT b.harness, b.agent_backend, b.default_model, m.key, a.vendor, a.protocol,
                a.auth_mechanism AS auth
@@ -587,8 +594,12 @@ def _migrate_catalog(conn) -> dict[str, Any]:
     return _catalog_result(conn, repaired_bots)
 
 
-def prepare_model_catalog_on_startup(engine: Engine) -> dict[str, Any]:
-    """Avoid queuing exclusive locks on a catalog that is already current."""
+def ensure_model_catalog(engine: Engine) -> dict[str, Any]:
+    """Bootstrap or repair the catalog only if it needs it (startup, every save).
+
+    A catalog that is already current is only read, so no exclusive lock queues
+    behind, or deadlocks with, the turns using it.
+    """
     with engine.connect() as conn:
         if _catalog_ready(conn):
             return {**_catalog_result(conn, []), "startup_path": "read-only"}

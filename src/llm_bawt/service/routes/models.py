@@ -298,14 +298,16 @@ def reload_models_catalog():
     service = get_service()
     config = service.config
 
-    from ...memory.model_catalog_migration import migrate_model_catalog
+    from ...memory.model_catalog_migration import ensure_model_catalog
     from ...model_catalog import ModelCatalogStore
     from ..dependencies import get_model_catalog_engine
 
     engine = get_model_catalog_engine(config)
     if engine is None:
         raise HTTPException(status_code=503, detail="Model catalog database unavailable")
-    migrate_model_catalog(engine)
+    # Runs after every catalog save: the full migration here would take exclusive
+    # locks on live tables and could deadlock with running turns (TASK-3767).
+    ensure_model_catalog(engine)
     normalized_catalog = ModelCatalogStore(engine).load()
     config.install_model_catalog(normalized_catalog)
 

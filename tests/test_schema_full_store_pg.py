@@ -183,7 +183,7 @@ def test_restart_bootstraps_succeed_while_a_dump_holds_every_table(full_store_db
     A restart re-runs each store's bootstrap. On a current schema none may need
     ACCESS EXCLUSIVE, or that store stays down until the dump ends.
     """
-    from llm_bawt.memory.model_catalog_migration import prepare_model_catalog_on_startup
+    from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
     from llm_bawt.schema_bootstrap import _steps
     from llm_bawt.utils import schema
     from llm_bawt.utils.db import get_shared_engine
@@ -207,7 +207,7 @@ def test_restart_bootstraps_succeed_while_a_dump_holds_every_table(full_store_db
                 # The explicit migration always runs its DDL; a service start
                 # goes through this check instead.
                 def action():
-                    return prepare_model_catalog_on_startup(engine)
+                    return ensure_model_catalog(engine)
             try:
                 action()
             except Exception as exc:

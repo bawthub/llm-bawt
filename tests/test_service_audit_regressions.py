@@ -95,7 +95,7 @@ def test_reload_route_uses_catalog_invalidation(monkeypatch):
     svc._load_available_models = Mock()
     monkeypatch.setattr(models, "get_service", lambda: svc)
     monkeypatch.setattr("llm_bawt.service.dependencies.get_model_catalog_engine", lambda _: object())
-    monkeypatch.setattr("llm_bawt.memory.model_catalog_migration.migrate_model_catalog", lambda _: None)
+    monkeypatch.setattr("llm_bawt.memory.model_catalog_migration.ensure_model_catalog", lambda _: None)
     monkeypatch.setattr("llm_bawt.model_catalog.ModelCatalogStore", lambda _: SimpleNamespace(load=lambda: []))
     assert models.reload_models_catalog()["cleared_instances"] == 3
     svc.invalidate_model_catalog.assert_called_once_with()
