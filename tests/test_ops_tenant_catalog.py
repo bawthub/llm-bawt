@@ -125,3 +125,27 @@ def test_reconcile_rows_are_renamed_to_recreate_in_place():
     plan = store.get_operation_by_slug("llm-bawt.recreate-app-crawl4ai-bridge")
     assert '"llm-bawt.recreate-app"' in plan.command_script
     assert "reconcile-app-config" not in plan.command_script
+
+
+def test_already_renamed_install_gets_its_stale_sequence_schema_repaired():
+    """TASK-3695: the first rename left old names in the sequence's allowed
+    steps, so every recreate step was refused. No row has an old slug here."""
+    from sqlalchemy import text
+    store = _store()
+    slug = "llm-bawt.operation-sequence"
+    seeded = store.get_operation_by_slug(slug)
+    stale = seeded.args_schema_json
+    for service in ("app", "crawl4ai", "claude-code-bridge"):
+        stale = stale.replace(f'"llm-bawt.recreate-{service}"', f'"llm-bawt.reconcile-{service}-config"')
+    assert stale.count("reconcile-") == 3
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE ops_operations SET args_schema_json = :s, timeout_seconds = 4321"
+                          " WHERE slug = :slug"), {"s": stale, "slug": slug})
+
+    seed_all(store)
+
+    row = store.get_operation_by_slug(slug)
+    steps = json.loads(row.args_schema_json)["properties"]["steps"]
+    assert steps["items"]["properties"]["operation"]["enum"] == json.loads(row.command_script)["operations"]
+    assert row.args_schema_json == seeded.args_schema_json
+    assert row.timeout_seconds == 4321

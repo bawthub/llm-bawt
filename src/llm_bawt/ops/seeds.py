@@ -1168,9 +1168,21 @@ def rename_recreate_slugs(store) -> list[tuple[str, str]]:
             for table in slug_tables:
                 conn.execute(text(f"UPDATE {table} SET operation_slug = :new WHERE operation_slug = :old"),
                              {"old": old, "new": new})
-            conn.execute(text("UPDATE ops_operations SET command_script = replace(command_script, :q_old, :q_new)"
-                              " WHERE command_script LIKE :like"),
-                         {"q_old": f'"{old}"', "q_new": f'"{new}"', "like": f'%"{old}"%'})
+        # Every row, not only when something was renamed above: installs that ran
+        # the first version of this rename still name old slugs in their schemas.
+        slugs = (existing - {old for old, _ in renames}) | {new for _, new in renames}
+
+        def current(match: re.Match[str]) -> str:
+            new = _renamed_slug(match[1])
+            return f'"{new}"' if new in slugs and match[1] not in slugs else match[0]
+
+        fields = ("command_script", "args_schema_json", "args_defaults_json")
+        for slug, *values in conn.execute(text(f"SELECT slug, {', '.join(fields)} FROM ops_operations")).all():
+            for field, value in zip(fields, values):
+                updated = re.sub(r'"([^"\s]+)"', current, value or "")
+                if updated != (value or ""):
+                    conn.execute(text(f"UPDATE ops_operations SET {field} = :value WHERE slug = :slug"),
+                                 {"value": updated, "slug": slug})
     return renames
 
 
