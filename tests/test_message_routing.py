@@ -511,7 +511,6 @@ def test_hyphenated_bot_activity_is_read_from_its_stored_history(rig):
     slug = "test-route-" + uuid.uuid4().hex
     rig.bots[0].slug = slug
     rig.tagged.append(slug)
-    rig.router.set_enabled(rig.owner, slug, True)
     session_id = str(uuid.uuid4())
     with rig.store.engine.begin() as conn:
         ensure_bot_partitions(conn, slug)
@@ -524,6 +523,7 @@ def test_hyphenated_bot_activity_is_read_from_its_stored_history(rig):
             INSERT INTO messages(bot_id,id,role,content,timestamp,session_id)
             VALUES (:bot,:id,'user','test only',extract(epoch from now()),:session)
         """), {"bot": sanitize_table_name(slug), "id": str(uuid.uuid4()), "session": session_id})
+    rig.router.set_enabled(rig.owner, slug, True)
     [candidate] = [c for c in rig.router.preview(RouteRequest(user_id=rig.owner))["candidates"]
                    if c["bot_id"] == slug]
     assert candidate["last_message_at"] is not None
