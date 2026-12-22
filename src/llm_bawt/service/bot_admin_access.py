@@ -9,6 +9,7 @@ that isn't in it stays closed. Deliberately absent, and to be kept so:
 * sign-in: login providers, home network, accounts, personal tokens, apps;
 * writing or deleting saved credentials: providers, integration credentials,
   tool-server sign-in, bot secrets (their names are readable), GitHub app;
+* access paths: they decide which host a provider's saved key is sent to;
 * the setting itself.
 
 ``/v1`` rules are applied by ``routes/service_auth.py``; ``/api`` rules by the
@@ -69,7 +70,7 @@ def _rule(methods: str, path: str, **options) -> Rule:
 
 RULES: tuple[Rule, ...] = (
     # Models, endpoints and Ollama.
-    _rule("PUT DELETE", f"/v1/models/catalog/(?:models|access-paths)/{SEG}"),
+    _rule("PUT DELETE", f"/v1/models/catalog/models/{SEG}"),
     _rule("PUT PATCH", f"/v1/models/catalog/endpoints/{SEG}/{SEG}"),
     _rule("DELETE", f"/v1/models/catalog/endpoints/{SEG}"),
     _rule("POST", "/v1/models/ollama/pulls"),

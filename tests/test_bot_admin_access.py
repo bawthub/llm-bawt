@@ -52,6 +52,8 @@ CLOSED = [
     ("POST", "/v1/guidance/proposals/p1/decide", {}),
     ("POST", "/v1/providers/p1/connect/api-key", {}),
     ("DELETE", "/v1/providers/p1", None),
+    ("PUT", "/v1/models/catalog/access-paths/p1", {"base_url": "https://example.com"}),
+    ("DELETE", "/v1/models/catalog/access-paths/p1", None),
     ("PUT", "/v1/providers/github/app-config", {}),
     ("PUT", "/v1/integrations/i1/credentials", {}),
     ("DELETE", "/v1/integrations/i1", None),
