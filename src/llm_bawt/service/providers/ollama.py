@@ -20,11 +20,14 @@ or not this connection was ever saved.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import os
+import platform
 import threading
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -299,6 +302,52 @@ def _version_from(url: str, response: httpx.Response) -> tuple[str | None, str |
     return version, None
 
 
+#: This computer, as seen from inside the app container.
+HOST_ALIAS = "host.docker.internal"
+
+_LINUX_LISTEN_STEP = (
+    "On Linux, Ollama only accepts connections from the computer itself until you change it. "
+    "Run this in a terminal on that computer, then save again:\n"
+    "sudo mkdir -p /etc/systemd/system/ollama.service.d && "
+    "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\\n' | "
+    "sudo tee /etc/systemd/system/ollama.service.d/bawthub.conf && "
+    "sudo systemctl daemon-reload && sudo systemctl restart ollama\n"
+    "This also lets other devices on your network use Ollama unless a firewall blocks them."
+)
+
+
+def _in_container() -> bool:
+    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+
+
+def _docker_desktop() -> bool:
+    """Docker Desktop (Mac, Windows) forwards the host alias to the computer's own
+    localhost, so a default Ollama is reachable there without changing it."""
+    release = platform.release().lower()
+    return "linuxkit" in release or "microsoft" in release
+
+
+def _host_root(root: str) -> str | None:
+    """``root`` with a localhost address swapped for the computer running the
+    containers; None when it isn't a localhost address or we aren't in one."""
+    parts = urlsplit(root)
+    host = (parts.hostname or "").lower()
+    try:
+        local = ipaddress.ip_address(host).is_loopback or host == "0.0.0.0"
+    except ValueError:
+        local = host == "localhost"
+    if not local or not _in_container():
+        return None
+    port = f":{parts.port}" if parts.port else ""
+    return urlunsplit(parts._replace(netloc=f"{HOST_ALIAS}{port}"))
+
+
+def _same_computer_help(root: str) -> str:
+    """What to do when Ollama on this computer didn't answer."""
+    text = f"Couldn't reach Ollama on this computer ({root}). Check that Ollama is running."
+    return text if _docker_desktop() else f"{text} {_LINUX_LISTEN_STEP}"
+
+
 class OllamaAdapter(ProviderAdapter):
     """Server-URL connection for a self-hosted Ollama."""
 
@@ -331,7 +380,16 @@ class OllamaAdapter(ProviderAdapter):
         except OllamaUrlError as exc:
             return ValidateResult(ok=False, detail=str(exc))
         key = (api_key or "").strip() or None
-        version, detail = probe(root, key)
+        version, detail, unreachable = _probe(root, key, timeout=_PROBE_TIMEOUT)
+        # In a container, localhost is the container; people mean their computer.
+        host_root = _host_root(root) if unreachable else None
+        if host_root:
+            version, detail, unreachable = _probe(host_root, key, timeout=_PROBE_TIMEOUT)
+            if unreachable:
+                detail = _same_computer_help(root)
+            root = host_root
+        elif unreachable and urlsplit(root).hostname == HOST_ALIAS:
+            detail = _same_computer_help(root)
         if version is None:
             return ValidateResult(ok=False, detail=detail)
         account = f"Ollama {version} · {root}"

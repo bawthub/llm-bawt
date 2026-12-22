@@ -92,7 +92,7 @@ def transactional_adapter(monkeypatch):
     monkeypatch.setattr(base.crypto, "decrypt", lambda value: value)
     monkeypatch.setattr("llm_bawt.service.health_changes.publish", lambda *_: None)
     monkeypatch.setattr(ollama, "_catalog_engine", lambda _config: engine)
-    monkeypatch.setattr(ollama, "probe", lambda *_: ("1", None))
+    monkeypatch.setattr(ollama, "_probe", lambda *_a, **_k: ("1", None, False))
     adapter = _adapter()
     adapter.store = object.__new__(base.CredentialStore)
     adapter.store._store = SimpleNamespace(engine=engine)
@@ -220,6 +220,48 @@ def test_unreachable_server_saves_nothing(monkeypatch, path_url):
     assert not result.ok
     assert "Couldn't reach Ollama at http://nowhere:11434" in result.detail
     assert path_url["url"] is None and adapter.store.load("ollama") is None
+
+
+def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True):
+    """Only the computer's address answers (or nothing does), as seen from the app container."""
+    def fake_get(url, headers=None, timeout=None):
+        if answers and url.startswith("http://host.docker.internal:11434/"):
+            return _Response(payload={"version": "0.40"})
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(ollama.httpx, "get", fake_get)
+    monkeypatch.setattr(ollama, "_in_container", lambda: container)
+    monkeypatch.setattr(ollama.platform, "release", lambda: release)
+
+
+@pytest.mark.parametrize("raw", ["http://localhost:11434", "127.0.0.1:11434", "http://[::1]:11434", "0.0.0.0:11434"])
+def test_localhost_connects_to_the_computer_running_the_containers(monkeypatch, path_url, raw):
+    _host_only(monkeypatch, answers=True)
+    result = _adapter().connect_endpoint(raw)
+    assert result.ok and result.account == "Ollama 0.40 · http://host.docker.internal:11434"
+    assert path_url["url"] == "http://host.docker.internal:11434/v1"
+
+
+@pytest.mark.parametrize("raw", ["http://localhost:11434", "http://host.docker.internal:11434"])
+def test_linux_failure_gives_the_exact_step(monkeypatch, path_url, raw):
+    _host_only(monkeypatch, answers=False)
+    result = _adapter().connect_endpoint(raw)
+    assert not result.ok and path_url["url"] is None
+    assert "sudo systemctl restart ollama" in result.detail
+    assert "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\\n'" in result.detail
+
+
+@pytest.mark.parametrize("release", ["6.10.14-linuxkit", "5.15.167.4-microsoft-standard-WSL2"])
+def test_docker_desktop_failure_only_asks_if_ollama_runs(monkeypatch, path_url, release):
+    _host_only(monkeypatch, answers=False, release=release)
+    detail = _adapter().connect_endpoint("http://localhost:11434").detail
+    assert "Check that Ollama is running" in detail and "sudo" not in detail
+
+
+def test_localhost_is_left_alone_outside_a_container(monkeypatch, path_url):
+    _host_only(monkeypatch, answers=True, container=False)
+    result = _adapter().connect_endpoint("http://localhost:11434")
+    assert not result.ok and "Couldn't reach Ollama at http://localhost:11434" in result.detail
 
 
 def test_non_ollama_server_is_rejected(monkeypatch, path_url):
