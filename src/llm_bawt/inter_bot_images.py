@@ -55,6 +55,11 @@ def accepts_images(config: Any, bot: Any) -> bool | None:
         endpoint = ensure().resolve_endpoint(endpoint_id, harness=getattr(bot, "harness", None))
     except Exception:
         return None
+    return endpoint_accepts_images(endpoint)
+
+
+def endpoint_accepts_images(endpoint: Any) -> bool | None:
+    """True/False when known for a model catalog endpoint; None when unknown."""
     override = (endpoint.serving_config or {}).get("image_input")
     if isinstance(override, bool):
         return override

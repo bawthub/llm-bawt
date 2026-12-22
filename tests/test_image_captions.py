@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
+from types import SimpleNamespace
 
+import pytest
 from PIL import Image
 
-from llm_bawt.media import captioner
+from llm_bawt.media import captioner, model_captioner
 from llm_bawt.media.serializers import asset_row_to_attachment_dict, build_agent_image_manifest
 from llm_bawt.memory import image_captions
 from llm_bawt.models.message import Message
+from llm_bawt.service.maintenance_health import maintenance_health
 
 
 def test_clean_caption_one_plain_line():
@@ -80,3 +84,110 @@ def test_append_captions_survives_lookup_failure(monkeypatch):
     msgs = [Message(role="user", content="look", db_id="m1")]
     image_captions.append_captions(msgs, None, "t")
     assert msgs[0].content == "look"
+
+
+# TASK-3815: without the captioner service the background job model captions.
+
+@pytest.fixture
+def job_model(monkeypatch):
+    """A service whose job client answers through ``state.answer(prompt)``."""
+    state = SimpleNamespace(asked=[], known=None, client=True, answer=lambda prompt: "7294")
+
+    class Client:
+        def query_bounded(self, messages, **_kw):
+            (message,) = messages
+            assert message.content_parts[0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+            state.asked.append(message.content)
+            return state.answer(message.content)
+
+    monkeypatch.setattr(model_captioner, "_reads_images", {})
+    monkeypatch.setattr(model_captioner, "_known", lambda _c, _r: state.known)
+    maintenance_health().clear(model_captioner.JOB)
+    state.service = SimpleNamespace(config=None, _get_background_client=lambda job: (
+        (Client(), "m@key") if state.client else (None, None)))
+    yield state
+    maintenance_health().clear(model_captioner.JOB)
+
+
+def _row():
+    return next((s for s in maintenance_health().snapshot() if s.job == model_captioner.JOB), None)
+
+
+def test_job_model_captions_and_is_checked_once(job_model):
+    job_model.answer = lambda prompt: '"A cat."' if prompt == captioner.PROMPT else "It says 7294."
+    for _ in range(2):
+        describe = model_captioner.model_describer(job_model.service)
+        assert asyncio.run(describe("data:image/jpeg;base64,xx")) == "A cat."
+    assert len(job_model.asked) == 3  # one check, two captions
+
+
+def test_known_image_model_needs_no_check(job_model):
+    job_model.known = True
+    assert model_captioner.model_describer(job_model.service) is not None
+    assert job_model.asked == []
+
+
+def _raise(status):
+    def answer(_prompt):
+        error = RuntimeError("no")
+        error.status_code = status
+        raise error
+    return answer
+
+
+@pytest.mark.parametrize("answer", [lambda _p: "I see a red car.", _raise(400), _raise(404)])
+def test_model_that_cannot_read_images_is_not_used_and_says_so(job_model, answer):
+    job_model.answer = answer
+    assert model_captioner.model_describer(job_model.service) is None
+    assert model_captioner.model_describer(job_model.service) is None
+    assert len(job_model.asked) == 1
+    assert _row().attention and "can't read images" in _row().note
+
+
+@pytest.mark.parametrize("status", [401, 402, 429, 503, None])
+def test_provider_trouble_during_the_check_is_asked_again(job_model, status):
+    job_model.answer = _raise(status)
+    assert model_captioner.model_describer(job_model.service) is None
+    job_model.answer = lambda _p: "7294"
+    assert model_captioner.model_describer(job_model.service) is not None
+
+
+def test_no_job_model_leaves_images_waiting(job_model):
+    job_model.client = False
+    assert model_captioner.model_describer(job_model.service) is None
+
+
+def _step(monkeypatch, *, local, work=True, result=True, describer=True):
+    calls = []
+
+    async def healthy(_client, _url):
+        return local
+
+    async def process_one(*_a):
+        calls.append("caption")
+        return result
+
+    def model_describer(_service):
+        calls.append("model")
+        return object() if describer else None
+
+    monkeypatch.setattr(captioner, "healthy", healthy)
+    monkeypatch.setattr(captioner, "has_work", lambda _e: work)
+    monkeypatch.setattr(captioner, "under_pressure", lambda: False)
+    monkeypatch.setattr(captioner, "process_one", process_one)
+    monkeypatch.setattr(model_captioner, "model_describer", model_describer)
+    return asyncio.run(captioner.step(None, None, None, None, "http://captioner:8080")), calls
+
+
+def test_step_prefers_the_local_service(monkeypatch):
+    assert _step(monkeypatch, local=True) == (None, ["caption"])
+    assert _step(monkeypatch, local=True, result=False) == (None, ["caption"])
+
+
+def test_step_uses_the_job_model_only_with_work_waiting(monkeypatch):
+    sweep = captioner.SWEEP_SECONDS
+    assert _step(monkeypatch, local=False) == (None, ["model", "caption"])
+    assert _step(monkeypatch, local=False, work=False) == (sweep, [])
+    assert _step(monkeypatch, local=False, describer=False) == (sweep, ["model"])
+    # A failing provider waits, so it can't burn every image's attempts.
+    assert _step(monkeypatch, local=False, result=False) == (sweep, ["model", "caption"])

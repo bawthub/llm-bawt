@@ -14,8 +14,11 @@ and the CPU it uses is bounded by the captioner container's ``cpus`` cap.
 Before each image it checks host pressure (``/proc/pressure``) and backs off
 while CPU or memory is contended, so voice and the app keep priority.
 Identical bytes reuse an existing caption. A failed image retries up to
-``MAX_ATTEMPTS`` times, then stays ``failed``. Without the service installed
-the loop idles; images stay ``pending`` and are captioned once it appears.
+``MAX_ATTEMPTS`` times, then stays ``failed``.
+
+Where the service does not answer (public installs have none) the background
+job model captions instead, when it can read images (``model_captioner``,
+TASK-3815). With neither, images stay ``pending`` until one appears.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy import text
@@ -49,6 +53,9 @@ MEM_FULL_MAX = float(os.environ.get("LLM_BAWT_CAPTIONER_MEM_PSI_MAX", "2"))
 BACKOFF_SECONDS = 15
 MAX_SIDE = 768
 MAX_CAPTION_CHARS = 200
+
+#: Image data URL in, caption out.
+Describe = Callable[[str], Awaitable[str]]
 
 _wake_event: asyncio.Event | None = None
 _loop: asyncio.AbstractEventLoop | None = None
@@ -112,15 +119,17 @@ def to_jpeg_data_url(data: bytes) -> str:
 # Queue (media_assets rows)
 # ---------------------------------------------------------------------------
 
+_CLAIMABLE = f"""(caption_status = 'pending'
+               OR (caption_status = 'running'
+                   AND caption_claimed_at < NOW() - INTERVAL '{STALE_CLAIM_MINUTES} minutes'))
+          AND caption_attempts < {MAX_ATTEMPTS}"""
+
 CLAIM_SQL = text(f"""
     UPDATE media_assets SET caption_status = 'running', caption_claimed_at = NOW(),
                             caption_attempts = caption_attempts + 1
     WHERE id = (
         SELECT id FROM media_assets
-        WHERE (caption_status = 'pending'
-               OR (caption_status = 'running'
-                   AND caption_claimed_at < NOW() - INTERVAL '{STALE_CLAIM_MINUTES} minutes'))
-          AND caption_attempts < {MAX_ATTEMPTS}
+        WHERE {_CLAIMABLE}
         ORDER BY created_at DESC
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -141,6 +150,11 @@ def claim(engine: Any) -> dict | None:
         conn.execute(GIVE_UP_SQL)
         row = conn.execute(CLAIM_SQL).mappings().first()
     return dict(row) if row else None
+
+
+def has_work(engine: Any) -> bool:
+    with engine.connect() as conn:
+        return conn.execute(text(f"SELECT 1 FROM media_assets WHERE {_CLAIMABLE} LIMIT 1")).first() is not None
 
 
 def existing_caption(engine: Any, sha256: str, asset_id: str) -> str | None:
@@ -227,11 +241,11 @@ async def _publish(service: Any, owner: str | None, asset_id: str, caption: str)
         log.debug("captioner: caption event publish failed", exc_info=True)
 
 
-async def process_one(service: Any, engine: Any, store: Any, client: Any, url: str) -> bool:
-    """Caption the next queued image. False when the queue is empty."""
+async def process_one(service: Any, engine: Any, store: Any, describe: Describe) -> bool | None:
+    """Caption the next queued image: True when captioned, False when it failed, None when the queue is empty."""
     job = await asyncio.to_thread(claim, engine)
     if job is None:
-        return False
+        return None
     aid = job["id"]
     caption: str | None = None
     started = time.monotonic()
@@ -240,7 +254,7 @@ async def process_one(service: Any, engine: Any, store: Any, client: Any, url: s
         if not caption:
             data, _mime = await asyncio.to_thread(store.read_variant, aid, "preview")
             data_url = await asyncio.to_thread(to_jpeg_data_url, data)
-            caption = await caption_image(client, url, data_url)
+            caption = await describe(data_url)
     except Exception as e:
         log.warning("captioner: %s failed (%s)", aid, type(e).__name__)
         caption = None
@@ -248,7 +262,36 @@ async def process_one(service: Any, engine: Any, store: Any, client: Any, url: s
     if caption:
         log.info("captioner: %s captioned in %.1fs", aid, time.monotonic() - started)
         await _publish(service, job.get("owner_user_id"), aid, caption)
-    return True
+    return bool(caption)
+
+
+async def step(service: Any, engine: Any, store: Any, client: Any, url: str) -> float | None:
+    """One pass. Returns how long to wait for new work, or None to go straight on."""
+    from ..service.maintenance_health import maintenance_health
+    from .model_captioner import JOB, model_describer
+
+    local = await healthy(client, url)
+    if local:
+        maintenance_health().clear(JOB)  # a stand-in's trouble is over
+
+        async def describe(data_url: str) -> str:
+            return await caption_image(client, url, data_url)
+    else:
+        # Asked only with an image waiting, so an install without images never
+        # sends a check call or reports a missing captioner.
+        if not await asyncio.to_thread(has_work, engine):
+            return SWEEP_SECONDS
+        describe = await asyncio.to_thread(model_describer, service)
+        if describe is None:
+            return SWEEP_SECONDS
+    if await asyncio.to_thread(under_pressure):
+        await asyncio.sleep(BACKOFF_SECONDS)
+        return None
+    captioned = await process_one(service, engine, store, describe)
+    if captioned is None:
+        return SWEEP_SECONDS
+    # A provider outage or limit must not burn every image's attempts at once.
+    return None if captioned or local else SWEEP_SECONDS
 
 
 async def run_captioner(service: Any) -> None:
@@ -269,14 +312,9 @@ async def run_captioner(service: Any) -> None:
         while True:
             try:
                 db = store.db
-                if db is None or not await healthy(client, url):
-                    await _wait(SWEEP_SECONDS)
-                    continue
-                if await asyncio.to_thread(under_pressure):
-                    await asyncio.sleep(BACKOFF_SECONDS)
-                    continue
-                if not await process_one(service, db.engine, store, client, url):
-                    await _wait(SWEEP_SECONDS)
+                wait = SWEEP_SECONDS if db is None else await step(service, db.engine, store, client, url)
+                if wait is not None:
+                    await _wait(wait)
             except asyncio.CancelledError:
                 raise
             except Exception:

@@ -773,7 +773,8 @@ services:
     # ~19 s per image with 3 cores, up to ~5.6 GB RAM (TASK-3724 bake-off).
     # `--reasoning off`: captions get 48 tokens, thinking would eat them all.
     # The low `cpu_shares` yields to voice and the app. The app reaches it at
-    # http://captioner:8080; without this service images just stay uncaptioned.
+    # http://captioner:8080; without this service the background job model
+    # captions images instead (llm_bawt.media.model_captioner).
     # The model downloads once into the captioner-models volume; current
     # llama.cpp `-hf` caches under the Hugging Face cache dir, so mount that.
     # `--cache-ram 0` (TASK-3713): every caption is a unique image, so the
