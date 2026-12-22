@@ -67,6 +67,7 @@ PROTECTED = {
     ("PUT", "/v1/integrations/{integration_id}/client"),
     ("DELETE", "/v1/integrations/{integration_id}"),
     ("POST", "/v1/integrations/email/test"),
+    ("PUT", "/v1/integrations/home-assistant/speakers"),
     ("POST", "/v1/integrations/mcp-servers"),
     ("PATCH", "/v1/integrations/mcp-servers/{slug}"),
     ("DELETE", "/v1/integrations/mcp-servers/{slug}"),

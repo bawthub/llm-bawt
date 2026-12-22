@@ -834,6 +834,7 @@ def _protocol_admission(service, monkeypatch):
         id="turn-delivery-test", terminal_protocol_state="open", terminal_snapshot_json=None,
         status="streaming", response_text="",
     ))
+    service._turn_log_store.record_in_process_start = Mock()
     monkeypatch.setattr(
         "llm_bawt.service.turn_terminal_finalize.project_execution_terminal_from_worker", Mock(),
     )
@@ -1048,7 +1049,6 @@ def test_protocol_stream_worker_preserves_canonical_native_pin(monkeypatch):
 
     service = _service(Mock(side_effect=AssertionError("no provider needed")), model_type="openai")
     protocol, llm = _protocol_admission(service, monkeypatch)
-    service._turn_log_store.record_in_process_start = Mock()
     service._start_generation = AsyncMock(side_effect=lambda *args, **kwargs: (
         kwargs["cancel_event"], kwargs["done_event"],
     ))

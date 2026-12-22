@@ -40,7 +40,7 @@ def test_exact_persisted_animation_reaches_negotiated_completion(monkeypatch, pa
         raise AssertionError("must discard internal receipt trailer without replay")
 
     service = SimpleNamespace(
-        chat_completion_stream=stream, _turn_log_store=turns,
+        config=SimpleNamespace(), chat_completion_stream=stream, _turn_log_store=turns,
         _inter_bot_dispatcher=SimpleNamespace(store=deliveries),
     )
     monkeypatch.setattr(chat, "get_service", lambda: service)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import sys
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -72,7 +71,8 @@ def test_generate_image_reaches_the_provider_key_check(casey_turn, monkeypatch):
 def test_home_audio_belongs_to_the_turn_user(casey_turn, monkeypatch):
     store = MagicMock()
     monkeypatch.setattr(home_audio_tools.HomeAudioSettings, "load",
-                        lambda config: SimpleNamespace(targets=["kitchen"]))
+                        lambda config: home_audio_tools.HomeAudioSettings(
+                            targets=("kitchen",), tts_url="http://voice.test", media_base_url="http://192.0.2.10:8642"))
     monkeypatch.setattr(home_audio_tools, "_store", lambda config: store)
     asyncio.run(home_audio_tools.home_audio_enqueue(
         target="kitchen", bot_id="helper", idempotency_key="k", asset_id="ma_1"))

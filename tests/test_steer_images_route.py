@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from contextlib import ExitStack
 
 from agent_bridge.steer_contract import STEER_IMAGES_UNSUPPORTED
+from llm_bawt.message_authorship import AuthorReference
 from tests.steer_session_fixture import owned_steer_store
 from tests.test_steer_capabilities import _harness, _turn
 
@@ -135,10 +136,10 @@ def test_a_partially_resolved_set_is_refused_not_sent_short(monkeypatch, store_f
     subscriber.send_steer.assert_not_awaited()
 
 
-def test_a_delivery_steer_cannot_carry_images(monkeypatch, store_factory, media):
+def test_a_bot_delivery_steer_cannot_carry_images(monkeypatch, store_factory, media):
     chat, service, subscriber = _harness(
         monkeypatch, store_factory, _turn(agent_backend="claude-code", agent_steer_caps="images,next"))
     with pytest.raises(HTTPException) as raised:
-        _steer(chat, service, steer_request_id="steer_delivery_x")
+        _steer(chat, service, steer_request_id="steer_delivery_x", author=AuthorReference.bot("helper"))
     assert raised.value.detail == STEER_IMAGES_UNSUPPORTED
     subscriber.send_steer.assert_not_awaited()

@@ -165,7 +165,7 @@ def test_connect_captures_header_before_new_record_is_saved(monkeypatch):
     ))
     records = []
     adapter = object.__new__(github_deploy.GitHubReleaseAdapter)
-    adapter.store = SimpleNamespace(save=records.append)
+    adapter.store = SimpleNamespace(load=lambda _provider: None, save=records.append)
     assert adapter.set_api_key("test-key").ok
     assert records[-1].meta["expires_at"] == 1793923200000
 
