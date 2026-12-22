@@ -124,7 +124,8 @@ def test_pg_tool_results_match_the_committed_golden(world, calls, wm, private_ap
     monkeypatch.setattr(home_audio_store, "time", SimpleNamespace(time=lambda: 1700000000.0))
     monkeypatch.setattr(audio, "_store", lambda config: store)
     monkeypatch.setattr(audio, "resolve_user_id", lambda user: "operator")
-    monkeypatch.setattr(audio.HomeAudioSettings, "load", lambda config: audio.HomeAudioSettings(targets=(target,)))
+    monkeypatch.setattr(audio.HomeAudioSettings, "load", lambda config: audio.HomeAudioSettings(
+        targets=(target,), tts_url="http://voice.example", media_base_url="https://hub.example"))
 
     cases = [
         ("home_audio_enqueue", audio.home_audio_enqueue,
