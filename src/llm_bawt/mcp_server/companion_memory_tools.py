@@ -141,11 +141,12 @@ def _as_date(value: Any) -> date:
 
 def companion_memory_on(bot_id: str) -> bool:
     """The bot keeps memory and its ``companion_memory`` setting resolves true."""
-    from llm_bawt.bots import BotManager
+    from llm_bawt.bots import BotManager, refresh_bots
     from llm_bawt.runtime_settings import RuntimeSettingsResolver
     from llm_bawt.utils.config import Config
 
     config = Config()
+    refresh_bots()
     bot = BotManager(config).get_bot(bot_id)
     if bot is None or not bot.requires_memory:
         return False

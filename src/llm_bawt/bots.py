@@ -145,6 +145,18 @@ def invalidate_bots_cache() -> None:
     _RETRY_AFTER = 0.0
 
 
+def refresh_bots() -> None:
+    """Read the bots from the DB now, for a process nothing invalidates.
+
+    Bot edits invalidate the app's registry only. The MCP server is its own
+    process, so its copy went stale until a restart: a bot created since then
+    was unknown there (TASK-3762). Its readers call this first. A failed read
+    keeps the loaded bots and its retry interval.
+    """
+    if time.monotonic() >= _RETRY_AFTER:
+        _load_bots_config()
+
+
 def forget_bot(slug: str) -> None:
     """Drop a deleted bot from the in-memory registry (TASK-3317).
 
@@ -353,10 +365,11 @@ def _load_bots_config() -> None:
 
         bots[slug] = _bot_from_entry(slug, data, resolved_bot_type)
 
-    BUILTIN_BOTS.clear()
-    BUILTIN_BOTS.update(bots)
-    _RAW_BOT_DATA.clear()
-    _RAW_BOT_DATA.update(raw_data)
+    # Update, then drop: another thread never sees an empty registry.
+    for registry, loaded in ((BUILTIN_BOTS, bots), (_RAW_BOT_DATA, raw_data)):
+        registry.update(loaded)
+        for gone in registry.keys() - loaded.keys():
+            registry.pop(gone, None)
 
     _LOADED = True
     _LOAD_ERROR = None

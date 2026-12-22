@@ -227,10 +227,10 @@ CHAT_CORE_MCP_TOOLS = frozenset({
     "context_recall", "companion_memory_search", "companion_remember",
     "working_memory_list", "working_memory_create", "working_memory_update",
 })
+COMPANION_TOOLS = frozenset({"companion_memory_search", "companion_remember"})
 MEMORY_TOOLS_NOTE = (
     "Your conversation history and memories reach beyond what this context "
-    "shows: search them with context_recall and companion_memory_search "
-    "before saying you don't remember something."
+    "shows: search them with {tools} before saying you don't remember something."
 )
 
 _TOOL_SEARCH_INTRO = (
@@ -420,8 +420,11 @@ def get_tools_prompt(
     if handler is None:
         return ""  # tool_format="none" — no tool prompt needed
     prompt = handler.get_system_prompt(tools)
-    if any(t.name == "context_recall" for t in tools):
-        prompt = f"{prompt}\n\n{MEMORY_TOOLS_NOTE}" if prompt else MEMORY_TOOLS_NOTE
+    names = {t.name for t in tools}
+    if "context_recall" in names:
+        searches = [n for n in ("context_recall", "companion_memory_search") if n in names]
+        note = MEMORY_TOOLS_NOTE.format(tools=" and ".join(searches))
+        prompt = f"{prompt}\n\n{note}" if prompt else note
     return prompt
 
 

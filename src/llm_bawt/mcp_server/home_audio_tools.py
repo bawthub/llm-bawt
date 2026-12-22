@@ -25,8 +25,9 @@ def _store(config):
 def _voice(bot_id: str, voice: str | None) -> str:
     if voice and voice.strip():
         return voice.strip()
-    from llm_bawt.bots import get_bot
+    from llm_bawt.bots import get_bot, refresh_bots
     from llm_bawt.voice_resolution import effective_voice_for_bot
+    refresh_bots()
     bot = get_bot(bot_id)
     resolved = effective_voice_for_bot(Config(), bot) if bot is not None else None
     if resolved is None or not resolved.voice:

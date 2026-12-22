@@ -15,6 +15,7 @@ from .chat_prompt_defaults import (
     AGENT_USER_PREFIX,
     COMPACT_SUMMARY_DEFAULT,
     COMPANION_BASE,
+    COMPANION_MEMORY_TOOLS,
     COMPANION_DIGEST_MONTHLY,
     COMPANION_DIGEST_WEEKLY,
     COMPANION_MODULES,
@@ -312,7 +313,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={
             "notes": (
                 "Injected into the system prompt of every memory-enabled bot "
-                "(gate: requires_memory). Default is the GLOBAL_SYSTEM_PROMPT "
+                "(gate: requires_memory; a chat bot also needs the "
+                "context_recall tool this turn). Default is the GLOBAL_SYSTEM_PROMPT "
                 "constant; override per bot to change recall/cross-bot guidance. "
                 "TASK-490: migrated out of a hardcoded Python constant."
             ),
@@ -329,6 +331,19 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "Added to chat bots whose companion_memory setting is on "
                 "(TASK-2725). Override per bot to tune how a companion talks "
                 "and uses what it remembers."
+            ),
+        },
+    ),
+    "companion.memory_tools": PromptDefinition(
+        key="companion.memory_tools",
+        title="Companion Memory Tools",
+        category="chat",
+        required_vars=(),
+        loader=lambda: COMPANION_MEMORY_TOOLS,
+        metadata={
+            "notes": (
+                "Follows Companion Behaviour, only on turns where the bot has "
+                "the companion memory tools."
             ),
         },
     ),

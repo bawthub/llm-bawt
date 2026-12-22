@@ -27,6 +27,8 @@ class _Resolver:
 
 
 class _Bot(PromptSectionsMixin):
+    _prompt_bot_type = "agent"
+
     def __init__(self, resolver):
         self.bot = SimpleNamespace(requires_memory=True)
         self.bot_id = "fixture"

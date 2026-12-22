@@ -394,12 +394,39 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     assert bot.advertised_tools == {"tools": [t.name for t in tools],
                                     "tool_search_lists": ["memory_search", "messages_find"]}
     assert [t.name for t in BaseLLMBawt._get_tool_definitions(bot)] == bot.advertised_tools["tools"]
-    assert MEMORY_TOOLS_NOTE in get_tools_prompt(tools=tools, tool_format="react")
+    # The note names only the searches this turn has (TASK-3762).
+    assert (MEMORY_TOOLS_NOTE.format(tools="context_recall")
+            in get_tools_prompt(tools=tools, tool_format="react"))
 
     # Callable without a tool_search, and bot_id defaults to the caller.
     _executor(client).execute(ToolCall(name="context_recall", arguments={"query": "november"},
                                        raw_text="", tool_use_id="toolu_1"))
     assert client.calls[-1][3] == ("context_recall", {"query": "november", "bot_id": "fixture-bot"})
+
+
+def test_companion_tools_are_offered_only_with_companion_memory_on():
+    # TASK-3762: they refuse every call from a bot without it.
+    from llm_bawt.core.base import BaseLLMBawt
+
+    names = ("companion_memory_search", "companion_remember", "context_recall")
+    catalog = [SimpleNamespace(name=n, description=n, input_schema={"type": "object", "properties": {}})
+               for n in names]
+    on = [False]
+    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+                          model_lifecycle=None, ha_native_client=None,
+                          bawthub_mcp=SimpleNamespace(cached_catalog=lambda: catalog),
+                          bot=SimpleNamespace(uses_tools=True), tool_format="native",
+                          _prompt_bot_type="chat", _companion_memory_on=lambda: on[0])
+    bot._get_tool_definitions = lambda: BaseLLMBawt._get_tool_definitions(bot)
+
+    def offered():
+        return [n for n in names if BaseLLMBawt._offers_tool(bot, n)]
+
+    assert offered() == ["context_recall"]
+    on[0] = True
+    assert offered() == list(names)
+    bot.tool_format = "none"
+    assert offered() == []
 
 
 def test_warm_catalog_failure_leaves_tool_search_without_names(client, monkeypatch):

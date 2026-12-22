@@ -350,8 +350,12 @@ def test_native_nonstream_tools_use_service_turn_identity(
     ))
     llm.search_client = llm.news_client = llm.model_lifecycle = None
     llm._get_tool_definitions = Mock(return_value=[{"name": "HassTurnOn"}])
+    # TASK-3762: tools are discovered before the prompt that lists them.
+    order = []
+    bawthub_mcp.catalog = lambda _capability: order.append("discover")
     # No Message.db_id: service-owned identity must survive prompt preparation.
-    llm.prepare_messages_for_query.return_value = [Message(role="user", content="do the task")]
+    llm.prepare_messages_for_query.side_effect = lambda *_a, **_k: (
+        order.append("prompt") or [Message(role="user", content="do the task")])
     observed = {}
 
     def execute(messages, **kwargs):
@@ -406,11 +410,12 @@ def test_native_nonstream_tools_use_service_turn_identity(
         # The second ReAct round's only call; a text format gets a turn-bound id.
         assert [call[:3] for call in mcp_calls] == [("turn-capability", "memory_store", {"content": "clean fact"})]
         assert re.fullmatch(r"react_[0-9a-f]{12}_2_0", mcp_calls[0][3])
+        assert order == ["discover", "prompt", "discover"]
         assert minted == [{
-            "session_id": minted[0]["session_id"], "turn_id": observed["turn_id"],
+            "session_id": token["session_id"], "turn_id": observed["turn_id"],
             "trigger_message_id": request.user_message_id,
             "bot_id": "caid", "user_id": "operator", "identity_only": True,
-        }]
+        } for token in minted] and len(minted) == 2  # one per discovery
         assert "provenance is unavailable" not in observed["tool_context"]
         assert observed["trigger_message_id"] == request.user_message_id
         assert store.seen(ContentTurn("caid", "operator", observed["turn_id"],

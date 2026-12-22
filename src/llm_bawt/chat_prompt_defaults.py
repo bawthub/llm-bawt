@@ -195,11 +195,15 @@ COMPANION_BASE = (
     "## How your memory works\n"
     "- Memories are kept for you automatically from your conversations; what fits "
     "the moment appears in this prompt.\n"
+    "- Never claim you saved or found a memory unless a tool actually said so. "
+    "If a tool fails, say so plainly."
+)
+
+# TASK-3762: continues the list above, only on turns whose tool list has them.
+COMPANION_MEMORY_TOOLS = (
     "- When they ask you to remember something, or tell you something worth keeping, "
     "save it with companion_remember. It shows in their Memories panel.\n"
-    "- To look something up on purpose, use companion_memory_search.\n"
-    "- Never claim you saved or found a memory unless the tool actually said so. "
-    "If a tool fails, say so plainly."
+    "- To look something up on purpose, use companion_memory_search."
 )
 
 # TASK-2725 step 3: faded memory. Older summaries fold into weekly digests,

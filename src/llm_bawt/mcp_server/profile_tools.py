@@ -52,7 +52,7 @@ async def profile(
     semantic memory; use memory tools for free-text facts. A user
     ``entity_id`` defaults to the configured default user.
     """
-    from llm_bawt.bots import BotManager
+    from llm_bawt.bots import BotManager, refresh_bots
     from llm_bawt.default_user import default_user_id
     from llm_bawt.profiles import AttributeCategory, EntityType
     from llm_bawt.utils.config import Config
@@ -63,6 +63,7 @@ async def profile(
 
     if action in ("set", "delete", "list", "get"):
         manager = _get_profile_manager()
+        refresh_bots()
         if entity_type == "bot" and not BotManager(Config()).get_bot(entity_id):
             return f"Error: '{entity_id}' is not a valid bot. Check the bot slug."
         if entity_type == "user":

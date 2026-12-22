@@ -611,6 +611,15 @@ class ChatNonStreamMixin:
                     orientation_session_id = binding.get("thread_session_id")
                     if not binding.get("explicit_thread") and is_new_command(user_prompt):
                         orientation_session_id = None
+                    if not _is_agent:
+                        # The prompt lists the bot's tools, so discover them
+                        # first, as the streamed path does (TASK-3762).
+                        from ..core.base import warm_mcp_catalog
+                        from ..task_turn_context import mint_mcp_turn_identity
+
+                        warm_mcp_catalog(llm_bawt, mint_mcp_turn_identity(
+                            llm_bawt, turn_id=turn_log_id,
+                            trigger_message_id=trigger_message_id))
                     # The reply note stays outbound-only, never in stored history.
                     with history_context(binding, capability, phase="initial"):
                         return llm_bawt.prepare_messages_for_query(

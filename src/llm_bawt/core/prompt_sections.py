@@ -126,7 +126,10 @@ class PromptSectionsMixin:
         bot-overridable); the GLOBAL_SYSTEM_PROMPT constant is the default and
         the safety fallback.
         """
-        if self.bot.requires_memory:
+        # An agent bot's harness owns its tools; a chat bot may lack them.
+        if self.bot.requires_memory and (
+            self._prompt_bot_type == "agent" or self._offers_tool("context_recall")
+        ):
             resolved = self.config_resolver.resolve_body(
                 "chat.global_recall_guidance", scope_type="bot", scope_id=self.bot_id
             )
@@ -256,6 +259,12 @@ class PromptSectionsMixin:
         )
         body = resolved.body if resolved else None
         if body and body.strip():
+            if self._offers_tool("companion_remember"):
+                tools = self.config_resolver.resolve_body(
+                    "companion.memory_tools", scope_type="bot", scope_id=self.bot_id
+                )
+                if tools and tools.body and tools.body.strip():
+                    body = f"{body.rstrip()}\n{tools.body}"
             builder.add_section(
                 "companion_base",
                 body,
@@ -377,7 +386,7 @@ class PromptSectionsMixin:
     def _sec_chat_working_memory(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2987: how a chat bot maintains its working memory (registry
         ``chat.working_memory_guidance``), when it is enabled for the bot."""
-        if not self._chat_working_memory_on():
+        if not (self._chat_working_memory_on() and self._offers_tool("working_memory_create")):
             return
         resolved = self.config_resolver.resolve_body(
             "chat.working_memory_guidance", scope_type="bot", scope_id=self.bot_id

@@ -913,11 +913,12 @@ def _steerable(profiles: list) -> dict[str, bool | None]:
     for a claim. A turn already running keeps the capabilities it bound with.
     A bot that can't be loaded is null (unknown), never false.
     """
-    from llm_bawt.bots import BotManager
+    from llm_bawt.bots import BotManager, refresh_bots
     from llm_bawt.steer_capabilities import NEXT, bot_steer_caps
     from llm_bawt.utils.config import Config
 
     try:
+        refresh_bots()
         manager = BotManager(Config())
     except Exception:
         logger.warning("bot steer capabilities: bot registry unavailable", exc_info=True)
