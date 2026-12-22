@@ -211,7 +211,7 @@ def test_relay_vouches_for_the_turn_user_only_on_listed_routes(relay):
     ("POST", "tasks/tasks/reorder"), ("POST", "v1/tts/cloning/token"), ("GET", "auth/accounts"),
 ])
 def test_relay_refuses_unlisted_routes(relay, method, path):
-    assert relay.request(method, f"/v1/bawthub/api/{path}", json={}, headers=TURN).status_code == 403
+    assert relay.request(method, f"/v1/bawthub/api/{path}", json={}, headers=TURN).status_code in (403, 405)
     assert not SENT and access.recent_calls() == []
 
 

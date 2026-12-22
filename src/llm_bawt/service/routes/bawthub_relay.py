@@ -102,7 +102,8 @@ def get_client() -> httpx.AsyncClient:
 
 async def _admit(turn: TaskTurnContext, target: str, request: Request, body: bytes) -> None:
     """Allow a route outside ``RELAY_SCOPE``, or refuse it."""
-    if not await run_in_threadpool(bot_admin_access.is_enabled):
+    # With the setting off, ``relay`` has already refused every write.
+    if request.method == "GET" and not await run_in_threadpool(bot_admin_access.is_enabled):
         raise HTTPException(403, f"the BawtHub relay serves only {', '.join(RELAY_SCOPE)}; "
                             "use the MCP tool or an llm-bawt endpoint", headers=NO_STORE)
     await run_in_threadpool(bot_admin_access.authorize, turn, request.method, target,
@@ -111,6 +112,11 @@ async def _admit(turn: TaskTurnContext, target: str, request: Request, body: byt
 
 async def relay(path: str, request: Request) -> Response:
     """Forward to BawtHub ``/api/{path}`` as the calling bot (see module doc)."""
+    raw = "/api/" + path.lstrip("/")
+    if request.method != "GET" and not _is_feedback_item(raw, request.method) and (
+            relay_allowed(raw) or not await run_in_threadpool(bot_admin_access.is_enabled)):
+        raise HTTPException(405, "this relay path is read-only; task and feedback writes go "
+                            "through the MCP tools", headers={**NO_STORE, "Allow": "GET"})
     turn = relay_turn(request.headers.get(TASK_TURN_CONTEXT_HEADER))
     target = relay_path(path)
     body = await request.body()
@@ -121,8 +127,6 @@ async def relay(path: str, request: Request) -> Response:
     if not relay_allowed(target):
         await _admit(turn, target, request, body)
         headers["X-Agent-Turn-User"] = turn.user_id
-    elif request.method != "GET" and not _is_feedback_item(target, request.method):
-        raise HTTPException(403, "task and feedback writes go through the MCP tools", headers=NO_STORE)
     url = httpx.URL(bawthub_base_url() + target, params=list(request.query_params.multi_items()))
     try:
         upstream = await get_client().request(request.method, url, headers=headers,

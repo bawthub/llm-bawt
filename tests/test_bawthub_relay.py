@@ -86,7 +86,9 @@ def test_refuses_writes(client, method):
     # go through the MCP task tools.
     res = client.request(method, "/v1/bawthub/api/tasks/tasks/reorder", json={},
                          headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
-    assert res.status_code == 403
+    assert res.status_code == 405
+    # Any other write is refused the same way while bot admin access is off.
+    assert client.request(method, "/v1/bawthub/api/preferences/entry").status_code == 405
     assert not SEEN
 
 
@@ -102,5 +104,5 @@ def test_feedback_item_patch_is_the_one_relayed_write(client):
 @pytest.mark.parametrize("path", ["feedback/fb1/motion-recording", "feedback", "tasks/TASK-1"])
 def test_no_other_patch_is_relayed(client, path):
     res = client.patch(f"/v1/bawthub/api/{path}", json={}, headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
-    assert res.status_code == 403
+    assert res.status_code == 405
     assert not SEEN
