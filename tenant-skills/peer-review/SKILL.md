@@ -7,15 +7,17 @@ description: Arrange independent review of consequential changes and resolve con
 
 Use a self-check for wording, documentation, and simple low-risk changes. Consequential behavior changes get one independent implementation review. Discuss design first when the actual change affects data integrity, security, concurrency, or recovery; a separate design-review stage is otherwise optional.
 
-Choose an available bot with the `review` capability who did not author the change. Among eligible reviewers, check `bots_list_available(capability="review")` and prefer an idle one, then the shortest `queued`, then one not marked `steerable: false`; mention the load you saw in the request. Give the reviewer the exact revision or executable maintenance plan, scope, relevant evidence, and remaining uncertainty.
+Choose an available bot with the `review` capability who did not author the change. Among eligible reviewers, check `<mcp>bots_list_available(capability="review")` and prefer an idle one, then the shortest `queued`, then one not marked `steerable: false`; mention the load you saw in the request. Give the reviewer the exact revision or executable maintenance plan, scope, relevant evidence, and remaining uncertainty.
 
 Prefer a different provider only when that reviewer is idle; an idle same-provider reviewer beats queueing behind a busy one. If the other provider's subscription, quota, authentication or service is unavailable, use an available independent reviewer on the same provider immediately. Record the fallback reason with the verdict; no exception request, provider retry/probe, model switch or wait for subscription recovery is needed. This applies to code, design and operational/maintenance reviews. Provider diversity is a preference, not a blocking gate; non-author independence, technical findings and required operation approvals still apply.
 
 Review the requested outcome under its stated operating conditions. Do not make hypothetical future capabilities prerequisites. A blocker needs a concrete failure scenario; questions, preferences, and unrelated pre-existing defects are not blockers.
 
-Record the verdict on the task with `tasks_reviews_add`. Send a callback only to the requester and anyone whose next action changes. No acknowledgment chain is needed.
+Record the verdict on the task with `<mcp>tasks_reviews_add`. Send a callback only to the requester and anyone whose next action changes. No acknowledgment chain is needed.
 
 Fix real blockers and have the reviewer verify those fixes. A review-round number is not a reason to abandon a sound correction. Use the API's supported recheck records; if it cannot represent another recheck, record a linked review of the new revision without erasing old findings. Escalate only a genuine technical disagreement or stalled approach, not routine revision.
+
+UX review: a change the operator can see in the UI gets one UX review before it goes to the integrator, separate from any code review and even when the code ships on self-check. The owner sends a non-author reviewer (the `lead`-tagged bot by default) his original words and the screenshots; the reviewer uses the [UX review checklist](../ui-ux-guidelines/SKILL.md#ux-review-reviewer-checklist) and records the verdict with `<mcp>tasks_reviews_add`.
 
 An approved review and relevant test receipts are enough for integration intake. Avoid redundant reviews of unchanged code. Review does not authorize unrelated deployment or scope expansion.
 

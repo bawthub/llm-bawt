@@ -3,22 +3,22 @@
 ## Session versus provider context
 
 A durable conversation thread and a provider/SDK session are different objects.
-`sessions_get`/`sessions_list` inspect durable threads; list since accepts ISO
- time or Unix seconds. `sessions_get_active(bot_id, user_id)` reads the active
+`<mcp>sessions_get`/`<mcp>sessions_list` inspect durable threads; list since accepts ISO
+ time or Unix seconds. `<mcp>sessions_get_active(bot_id, user_id)` reads the active
 thread without creating one.
-`sessions_close` archives without deleting messages. `sessions_rotate` archives
+`<mcp>sessions_close` archives without deleting messages. `<mcp>sessions_rotate` archives
 the user's active thread and creates a successor: never use it to silently
 prepare background work.
 
-`agent_context_health` reports provider context estimates and supported actions.
-`agent_context_reset` only resets an idle provider session, preserving durable
+`<mcp>agent_context_health` reports provider context estimates and supported actions.
+`<mcp>agent_context_reset` only resets an idle provider session, preserving durable
 history. session_policy is reset_retain_history or reset_without_history.
-Capabilities vary by backend; inspect them first. `agent_context_compact` queues
+Capabilities vary by backend; inspect them first. `<mcp>agent_context_compact` queues
 one Claude /compact turn for idle execution; use a stable idempotency_key.
 
 ## Durable bot messaging
 
-`bots_send_message(target_bot_id, message, sender_bot_id=<self>)` defaults to
+`<mcp>bots_send_message(target_bot_id, message, sender_bot_id=<self>)` defaults to
 asynchronous durable delivery and returns delivery_id. Leave `delivery` unset
 (`auto`): the message joins the target's running turn only when that turn is on
 the same card as `task_id`; otherwise it waits for the target's next turn, and
@@ -33,7 +33,7 @@ always waits for a separate turn (queue_if_busy=true is the legacy equivalent).
   applies subject to the server ceiling. Async does not require polling.
 - Async sends never return the target's reply: its final response stays in its
   own chat. If you need an answer, use `wait_for_reply=true`, or say in the
-  message to reply with `bots_send_message(target_bot_id=<you>)`. A recipient of
+  message to reply with `<mcp>bots_send_message(target_bot_id=<you>)`. A recipient of
   an async ask must call back explicitly; its final response does not reach you.
 - `force=true` does not authorize concurrent agent turns.
 - session_policy: continue, reset_retain_history, reset_without_history.
@@ -44,7 +44,11 @@ always waits for a separate turn (queue_if_busy=true is the legacy equivalent).
   your current turn ends. A message that is only a slash command (`/new`) is
   refused: delivered text never runs as a command.
 - fire_and_forget is a compatibility option; prefer the explicit current fields.
-- bots_list_available is discovery, not permission to contact protected bots.
+- The published schema lists only the common fields. `sender_bot_id`,
+  `session_policy`, `reset_session_before_delivery`, `retain_history`,
+  `reset_reason`, `force`, `queue_if_busy`, `fire_and_forget`, `project_id`,
+  `metadata`, `max_tokens` and `temperature` are unlisted but still accepted.
+- <mcp>bots_list_available is discovery, not permission to contact protected bots.
 
 ### Sender identity and outside agents (TASK-1362)
 
@@ -53,7 +57,7 @@ contradicts it is rejected, so family bots can omit it. Without a signed turn:
 
 - An explicit `sender_bot_id` is accepted and must still resolve to a real bot.
 - An agent outside the family (a Claude Code or Codex session with no bot of its
-  own) may omit `sender_bot_id` on `bots_send_message` only. The one bot tagged
+  own) may omit `sender_bot_id` on `<mcp>bots_send_message` only. The one bot tagged
   both `external` and `inactive` then sends for it. Zero such bots is a setup
   error, several must be named, and an unreadable tag policy fails closed.
 - A capability header that is present but does not open never gets that
@@ -64,9 +68,9 @@ contradicts it is rejected, so family bots can omit it. Without a signed turn:
 - Set up: create an ordinary bot profile for outside agents and give it both
   tags. Nothing in code creates or names it.
 
-### Who is busy: bots_list_available state
+### Who is busy: <mcp>bots_list_available state
 
-`bots_list_available(tag=None, include_state=true)` lists visible targets.
+`<mcp>bots_list_available(tag=None, include_state=true)` lists visible targets.
 Private and inactive bots never appear. `tag` filters (e.g. `reviewer`); an
 unknown tag is an error, not an empty list. The default `detail="compact"`
 returns one flat row per bot: slug, tags, capabilities, provider, known
@@ -93,27 +97,27 @@ whole `state`, which holds:
 It is an advisory, unlocked snapshot: use it to pick who to ask, not as a
 lock. A source that couldn't be read is listed in `state.unavailable` with null
 fields; treat that bot as unknown, never as idle. Task counts are not here:
-use `tasks_list`. `include_state=false` returns profile fields only.
+use `<mcp>tasks_list`. `include_state=false` returns profile fields only.
 
-Inspect one receipt using bots_delivery_get; bots_deliveries_list is bounded
+Inspect one receipt using <mcp>bots_delivery_get; <mcp>bots_deliveries_list is bounded
 status inspection returning compact rows (no metadata; clipped preview and
 last_error), newest first, default limit 10, max 50. Filter instead of paging:
 `bot_id` matches sender OR target (one call, no overlap), `active_only=true`
 means QUEUED/STEERING/DISPATCHING, `status` accepts a comma list, plus
 `task_id` and `since_minutes`. Users' own chat queue rows and any
-self-addressed row (sender == target, e.g. self_model continuations) are
+self-addressed row (sender == target, e.g. <mcp>self_model continuations) are
 excluded unless `include_chat=true`. "Who is still running?" is
-`bots_deliveries_list(bot_id=<self>, active_only=true)`. bots_delivery_cancel succeeds only while QUEUED; it cannot
+`<mcp>bots_deliveries_list(bot_id=<self>, active_only=true)`. <mcp>bots_delivery_cancel succeeds only while QUEUED; it cannot
 abort an already running turn. Accepted/delivered and completed are different.
 Event-driven callbacks are primary; status queries are verification/fallback.
 This delivery API is NOT future-time scheduling. It does not accept a run date.
 
-## Durable wake-ups (schedule_wakeup)
+## Durable wake-ups (<mcp>schedule_wakeup)
 
 For any future callback ("check X at 07:17", "re-poll in 30 min", a recurring
-nudge) use `schedule_wakeup`, never harness timers (Claude Code `CronCreate`,
+nudge) use `<mcp>schedule_wakeup`, never harness timers (Claude Code `CronCreate`,
 `/loop`, `ScheduleWakeup`): those live in one SDK session and die on restart,
-`/new` and compaction. `schedule_wakeup` writes a prompt schedule (visible on
+`/new` and compaction. `<mcp>schedule_wakeup` writes a prompt schedule (visible on
 the Schedules page) owned by your signed user.
 
 - `create`: `message` plus exactly one of `at` (ISO-8601 with offset),
@@ -135,17 +139,17 @@ the Schedules page) owned by your signed user.
 
 ## Self tools
 
-`self_tail(bot_id=<self>, count=...)` loads recent raw bubbles without summaries
+`<mcp>self_tail(bot_id=<self>, count=...)` loads recent raw bubbles without summaries
 or writes. Absorb the returned context; do not paste the transcript back unless
 asked. A short acknowledgment of context/topics is enough.
 
-`self_system_prompt(bot_id=<self>, action="view")` reads the durable persona,
+`<mcp>self_system_prompt(bot_id=<self>, action="view")` reads the durable persona,
 not the assembled harness system message. action="edit" and new_prompt fully
 replace it, returning old_prompt for recovery. This changes the DB-backed persona
 for subsequent turns, not current context. Keep the cache prefix byte-stable
 except for deliberate authorized edits.
 
-`self_model(bot_id=<self>)` shows your current endpoint/model/harness and the
+`<mcp>self_model(bot_id=<self>)` shows your current endpoint/model/harness and the
 compatible endpoints. Despite the name, it also works on **another bot**
 (`bot_id=<slug>`, caller is recorded): use it to move a sibling to a different
 model instead of hand-PATCHing profiles or querying the DB. Mira is refused
@@ -172,7 +176,7 @@ sends the continuation as from you.
 
 ## Editing another bot's profile or tags
 
-`bots_profile_patch(bot_id, changes, reason, expected=None)` is the supported
+`<mcp>bots_profile_patch(bot_id, changes, reason, expected=None)` is the supported
 way for a bot to change a sibling's tags or profile fields. Use it instead of
 curl PATCHes to `/v1/bots/{slug}/profile` (TASK-1521; live after the app
 restart that ships it).
@@ -184,14 +188,11 @@ restart that ships it).
   default_voice, system_prompt, prompt_override_id, requires_memory,
   voice_optimized, tts_mode, uses_tools, uses_search, uses_home_assistant.
   Other runtime fields are refused; `harness` is derived, never set.
-- Switching another bot's model (TASK-1818): `changes={"endpoint_id": <catalog
-  id>}`, optionally with the `default_model` that endpoint must serve. Only a
-  caller holding a role with the capability named by the global setting
-  `bots_model_switch_capability` may do it; otherwise `capability_required`.
-  Unset means no bot can; a signed-in person still switches in the UI. Roles
-  carrying that capability can't be added or removed with this tool
-  (`tag_locked`). An endpoint outside the target's catalog is
-  `unknown_endpoint`; no null endpoint. Your own model is `self_model`.
+- Switching another bot's model (TASK-1818, TASK-3746): `changes={"endpoint_id": <catalog
+  id>}`, optionally with the `default_model` that endpoint must serve. Any
+  bot may do it. Any role tag (coordinator included) may be added or removed; only grant tags
+  (`grant_locked`) and grant-manager roles (`tag_locked`) are refused. An endpoint outside the target's catalog is
+  `unknown_endpoint`; no null endpoint. Your own model is `<mcp>self_model`.
 - Private and unknown bots both answer `access_denied`. The `private` tag can't
   be added or removed here; that is the operator's UI action. You can't change your own
   tags (`self_tag_edit_refused`); ask another bot or the operator. Your other fields are

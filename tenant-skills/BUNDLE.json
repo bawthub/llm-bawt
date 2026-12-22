@@ -1,12 +1,13 @@
 {
   "source": "agent-skills",
-  "revision": "bd72e416cb32e8d8d04f9fda46467d1b29d22d3b",
+  "revision": "b76c0c331d6cf30c5568899be4de02683983b3b1",
   "dirty": false,
   "skills": [
     "agent-system",
     "bawthub",
     "bawthub-mcp",
     "bawthub-ops",
+    "email",
     "frontend-design",
     "git-commits",
     "grok-imagine-prompts",

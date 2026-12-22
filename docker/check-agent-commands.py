@@ -39,13 +39,6 @@ ELSEWHERE = {
     "set": "a shell builtin",
     "switch": "short for git switch",
 }
-# Tooling for developing BawtHub itself. It works on the private source
-# checkouts, which an installation does not have. Add a name only for that
-# reason; a command an installed bot needs belongs in the image.
-SOURCE_DEVELOPMENT = {
-    "bawt-wt", "canonical-check", "commit-recon", "commit-slice", "gate-push",
-    "heavy-queue", "skills-sync", "stranded-check",
-}
 
 
 def read(text: str, prose: bool) -> tuple[set[str], set[str]]:
@@ -85,7 +78,7 @@ def skill_scripts(paths: list[Path]) -> set[str]:
 
 
 def missing(paths: list[Path], installed: Callable[[str], object] = shutil.which) -> dict[str, set[str]]:
-    known = ELSEWHERE.keys() | SOURCE_DEVELOPMENT | skill_scripts(paths)
+    known = ELSEWHERE.keys() | skill_scripts(paths)
     return {name: where for name, where in scan(paths).items()
             if name not in known and not installed(name)}
 

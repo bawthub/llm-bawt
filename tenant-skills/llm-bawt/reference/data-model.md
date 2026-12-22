@@ -132,7 +132,7 @@ canonical identifier.
 | `AgentConversationIdentity.sessionId` | `sessions.id` | Durable session ownership anchor; survives task detach (intra-bawthub FK RESTRICT). |
 | `AgentTaskSession.sessionId` | `sessions.id` (via identity FK) | `(taskId, sessionId)` grain — navigation/context. Partial unique `WHERE isPrimary=true`. |
 | `AgentTaskTurn.triggerMessageId` | `messages.id` (partition PK `(bot_id, id)`) | `(taskSessionId, triggerMessageId)` grain — attribution. |
-| `AgentTaskTurn.turnId` (nullable) | `turn_logs.id` (`turn-<32 hex>`) | Optional; NULL for delivery-shape turns (`turn-delivery-<hex>` from `bots_send_message`). |
+| `AgentTaskTurn.turnId` (nullable) | `turn_logs.id` (`turn-<32 hex>`) | Optional; NULL for delivery-shape turns (`turn-delivery-<hex>` from `<mcp>bots_send_message`). |
 
 Attribution reads (from BawtHub's task-context aggregator) resolve
 `AgentTaskTurn.triggerMessageId → turn_changed_files.trigger_message_id`
@@ -142,7 +142,7 @@ turn-time file bytes. Session-scope for chat continuation still uses
 by design (see the invariant list in the canonical ref).
 
 **Canonical cross-system reference:**
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-system/task-conversation-architecture.md)
+`agent-skills/agent-system/task-conversation-architecture.md` (not included in this install)
 — cross-DB ER diagram, five sequence diagrams, all 16 invariants, and pgq
 verification recipes. Read that file before touching either side of the
 join.

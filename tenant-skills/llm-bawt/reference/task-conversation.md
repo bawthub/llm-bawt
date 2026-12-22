@@ -20,8 +20,8 @@ capability) → Claude Agent SDK MCP env → MCP HTTP header →
 request → `associate_current_task()` verifies the Fernet token → PUT to
 BawtHub internal listener (no bearer since TASK-793; network-bounded).
 
-Tools: `tasks_associate_current(task_id)`, plus `associate_current_turn=true`
-on `tasks_update` / `tasks_create`. **Text detection alone never writes links**
+Tools: `<mcp>tasks_associate_current(task_id)`, plus `associate_current_turn=true`
+on `<mcp>tasks_update` / `<mcp>tasks_create`. **Text detection alone never writes links**
 — `TASK-N` in a quote, negative reference, or incidental mention is not
 authority. BawtHub owns the association tables (`AgentTaskSession`,
 `AgentTaskTurn`, `AgentConversationIdentity`); llm-bawt does not copy them.
@@ -77,6 +77,6 @@ conversation. Subsequent `POST /v1/chat/completions` with an explicit
 
 Canonical cross-stack reference: **`agent-skills/agent-system/task-conversation-architecture.md`** (ER diagram, sequence diagrams, 16 invariants). llm-bawt-side summary: **`reference/task-conversation.md`** — read one of them before touching the trusted capability, non-activating sessions, MCP task tools, or `/v1/turn-changed-files*`. Hot facts:
 
-- Claude-code-bridge turns get a short-lived Fernet capability (`X-LLM-Bawt-Task-Turn-Context`, TTL 6h) minted in `chat_streaming.py` — this is what authorizes `tasks_associate_current` / `associate_current_turn`. **Text detection alone never writes links.** BawtHub owns the association tables.
+- Claude-code-bridge turns get a short-lived Fernet capability (`X-LLM-Bawt-Task-Turn-Context`, TTL 6h) minted in `chat_streaming.py` — this is what authorizes `<mcp>tasks_associate_current` / `associate_current_turn`. **Text detection alone never writes links.** BawtHub owns the association tables.
 - `POST /v1/sessions` with `activate: false` mints a born-archived session (task dispatch never disturbs the live thread).
 - `turn_logs` has NO `session_id` column — the request param on `/v1/turn-changed-files/*` is resolved through session scope; do not add one.

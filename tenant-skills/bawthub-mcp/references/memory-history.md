@@ -1,13 +1,13 @@
 # Memory, history, profiles
 
-For history, use `context_recall` with messages and `tasks`, then
-`messages_find`. Long-term memory of the user is companion memory (below).
+For history, use `<mcp>context_recall` with messages and `tasks`, then
+`<mcp>messages_find`. Long-term memory of the user is companion memory (below).
 
 ## Selection and scope
 
-- **Active work:** `tasks_board` shows compact lanes and counts; open only the
-  relevant task with `tasks_get_context`. See [tasks.md](tasks.md#board-focus-and-archive).
-- **Past decisions or conversation:** `context_recall(request={"query": "…"})`
+- **Active work:** `<mcp>tasks_board` shows compact lanes and counts; open only the
+  relevant task with `<mcp>tasks_get_context`. See [tasks.md](tasks.md#board-focus-and-archive).
+- **Past decisions or conversation:** `<mcp>context_recall(request={"query": "…"})`
   uses a separate utility-model context and returns bounded cited quotes, not a
   transcript. Its default `sources` are messages and `tasks`. Use `tasks` for shared task evidence and optionally narrow with `task_ids`.
   Inspect the coverage for every requested source. `no_match` is meaningful
@@ -15,27 +15,27 @@ For history, use `context_recall` with messages and `tasks`, then
   sources are not absence. A historical owner quote does not prove current WIP.
   Follow-ups repeat `sources`/`task_ids`, retain intent and refresh evidence.
 - **Locate a literal, identifier or time window across permitted bots, browse
-  recent history, or follow up insufficient recall:** `messages_find` returns
+  recent history, or follow up insufficient recall:** `<mcp>messages_find` returns
   compact session cards with best/recent matches and bot/age/speaker facets.
   Narrow with `bot`, `speaker`, `since` or `until`; a `handle` alone pages.
   It is not permission to read a protected namespace.
-- **Expand only what is relevant:** `messages_context` expands one find card
+- **Expand only what is relevant:** `<mcp>messages_context` expands one find card
   using its `handle` and `card_ref`, or a permitted bot plus message ID.
-  `messages_get_by_id` finds a UUID/unique prefix (minimum 8 characters) with
+  `<mcp>messages_get_by_id` finds a UUID/unique prefix (minimum 8 characters) with
   optional before/after neighbors; a missing message returns null. Use bounded
-  `messages_get` (one thread) or `messages_search_all` for exact text/IDs, full
+  `<mcp>messages_get` (one thread) or `<mcp>messages_search_all` for exact text/IDs, full
   context or diagnostics — these return bulky history, not search cards.
-- `context_get_recent` reads a bot's recent messages. It does not accept
+- `<mcp>context_get_recent` reads a bot's recent messages. It does not accept
   user_id/max_age_seconds arguments.
 
-Time formats differ intentionally: `messages_find` since/until accept bounded
+Time formats differ intentionally: `<mcp>messages_find` since/until accept bounded
 relative `Nh`/`Nd` (e.g. `24h`, `7d`), ISO date/datetime or Unix seconds;
 invalid values return `unavailable` with `invalid_request` and accepted formats.
-`messages_search_all` since/until accept ISO dates, ISO datetime or Unix seconds;
+`<mcp>messages_search_all` since/until accept ISO dates, ISO datetime or Unix seconds;
 naive timestamps are UTC. `messages_get.since_seconds` is a look-back window. Message search sort_by is
 relevance or recent. Bound results.
 
-`messages_get(session_id=...)` scopes a durable thread. summaries_only selects
+`<mcp>messages_get(session_id=...)` scopes a durable thread. summaries_only selects
 summary records. exclude_summarized prevents repeating raw text already covered
 by summaries. Without session_id the existing summary-aware history path applies.
 
@@ -47,42 +47,48 @@ for the intended thread; roles are user/assistant/system. message_id and Unix
 `{"asset_id":"ma_...","kind":"image"}`; they are not inline file bytes.
 
 Preview before bulk changes:
-- messages_preview_recent / messages_preview_since_minutes show affected windows.
-- messages_ignore_recent / messages_ignore_since_minutes move history to ignored
-  storage; messages_ignore_by_id targets one message.
-- messages_preview_ignored reads ignored history;
-  messages_restore_ignored restores ALL ignored messages for the bot.
+- <mcp>messages_preview_recent / <mcp>messages_preview_since_minutes show affected windows.
+- <mcp>messages_ignore_recent / <mcp>messages_ignore_since_minutes move history to ignored
+  storage; <mcp>messages_ignore_by_id targets one message.
+- <mcp>messages_preview_ignored reads ignored history;
+  <mcp>messages_restore_ignored restores ALL ignored messages for the bot.
 
 ## Working memory (TASK-1281)
 
-`working_memory_list` / `working_memory_create` / `working_memory_update` keep
+`<mcp>working_memory_list` / `<mcp>working_memory_create` / `<mcp>working_memory_update` keep
 your own short todo list for the current user. Spec:
 llm-bawt `docs/WORKING_MEMORY.md`.
 
 - **Off by default.** Each bot needs the bot-scope runtime setting
   `working_memory_enabled=true`, and only claude-code bots qualify. Otherwise
   you get `not_enabled`; protected bots get `protected_bot`.
-- **No bot or user arguments.** Identity comes from the signed turn
-  capability. Outside a trusted turn every call, reads included, returns
-  `unauthorized`. You can't read or write another bot's or user's items.
+- **Identity comes from the signed turn capability.** Outside a trusted turn
+  every call, reads included, returns `unauthorized`. You write only your own
+  items. `working_memory_list(bot_id=...)` reads another bot's list
+  (read-only; private bots return `protected_bot`), with `in_prompt`
+  (`shown`/`omitted`/`no`) saying whether that bot's prompt shows each item.
+- **Prompt lines are summaries.** Your prompt shows each item as one short
+  line: objective, a next_action cut at 120 chars, and `more` naming the
+  fields left out with their size (`{"checkpoint": 549, "blockers": 2}`).
+  `working_memory_list(item_id=...)` returns that one item with every field.
+  Put long detail in `checkpoint`: it is kept but never fills the prompt.
 - **create:** `idempotency_key` must be a canonical UUID. Use a fresh one per
   new item and reuse it only to retry the same create. A same-key retry returns
   the existing item (`replayed: true`); the same key with different fields is
   `idempotency_conflict`; once that item has been deleted by the owner, the
   key returns `removed`. 20 open items (planned/active/blocked) at most
-  (`cap_exceeded`). `kind=initiative_link` needs `initiative_task_id` and
-  takes no next_action/blockers.
-- **update:** pass `expected_revision` from your last read. A stale revision
-  returns `revision_conflict` with the current item and writes nothing; re-read
-  and retry. Omitted fields stay as they are; to clear next_action,
+  (`cap_exceeded`). `kind=initiative_link` needs `initiative_task_id`.
+- **update:** pass `expected_revision` from your last read, not the next
+  number. A stale revision returns `revision_conflict` with the current item
+  and writes nothing; retry with that item's revision. Omitted fields stay as they are; to clear next_action,
   checkpoint or priority, list them in `clear`. `done`/`cancelled` archives.
   There's no delete tool: the operator deletes via REST `/v1/working-memory`.
-- **Errors are JSON** `{"error": code, ...}`. `unavailable` means storage
+- **Refusals are tool errors** with `{"error": code, ...}` JSON text. `unavailable` means storage
   failed. It is NOT an empty list: don't conclude you have no items.
 
 ## Companion memory (TASK-2808)
 
-`companion_memory_search(query, kind, since, limit)` searches your own
+`<mcp>companion_memory_search(query, kind, since, limit)` searches your own
 companion memory of the user: significant moments and weekly/monthly digests.
 No bot argument; it answers only when your `companion_memory` setting is on
 (`companion_memory_off` otherwise).
@@ -97,5 +103,5 @@ user or bot; entity_id is the corresponding identifier. Actions:
 summary/list/get/set/delete. category/key select attributes; set requires value.
 Only set/delete mutate. Use your own bot for bot profile changes.
 
-`system_stats` reads message counts. Tool availability does not authorize
+`<mcp>system_stats` reads message counts. Tool availability does not authorize
 deleting someone else's state.

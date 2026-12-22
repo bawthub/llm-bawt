@@ -319,8 +319,8 @@ Beyond the three delivery modes in §4, two variants share the assembler but
 change WHICH session gets carried:
 
 - **Task-bound ordinary chat.** During a claude-code bridge turn where a
-  task is being worked on (agent called `tasks_associate_current` or
-  `tasks_update(..., associate_current_turn=true)`), llm-bawt mints a
+  task is being worked on (agent called `<mcp>tasks_associate_current` or
+  `<mcp>tasks_update(..., associate_current_turn=true)`), llm-bawt mints a
   Fernet-encrypted capability containing the resolved `session_id`,
   `turn_id`, `trigger_message_id`, `bot_id`, `user_id`. The capability
   rides an MCP HTTP header to the MCP server, which writes the durable
@@ -339,7 +339,7 @@ change WHICH session gets carried:
   history is carried per §4.
 
 **Canonical cross-system reference:**
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-system/task-conversation-architecture.md)
+`agent-skills/agent-system/task-conversation-architecture.md` (not included in this install)
 — sequence diagrams for both flows, non-activating session semantics
 (`activate=false`, `rotated=false`, `created_inactive=true`), and the
 contract guard that throws `INVALID_RESPONSE` if llm-bawt accidentally

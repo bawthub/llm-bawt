@@ -9,6 +9,21 @@ Use MCP for normal tool operations. Do not substitute direct HTTP/DB writes or
 shell scripts when a supported tool exists. If the tool is unavailable, report
 that failure; an approval denial is never permission for a fallback.
 
+## No tool for it: bh api before pgq
+
+When no MCP tool covers what the UI can do, call the API with `bh api`
+(already pointed at this installation; auth handled, runs as you with your
+existing permissions). Find the endpoint with `bh api endpoints <word>`,
+inspect it with `bh api describe`, see `bh api --help`. pgq is for reads no endpoint covers, never for writes
+an endpoint exists for. If an endpoint refuses you, report that gap.
+
+## Tool names: `<mcp>` is your harness prefix
+
+Skills write BawtHub tools as `<mcp>tasks_update`. `<mcp>` stands for the
+prefix your harness gives the server's tools, which your MCP Tool Context
+names (`mcp__bawthub__` in Claude Code and Codex). Call the full name; the
+bare name fails with "No such tool available".
+
 ## Tool availability: loaded is not deferred
 
 Before declaring a tool unavailable:
@@ -60,8 +75,10 @@ do not invent arguments or bypass MCP.
   does not mean an execution completed successfully.
 - Use stable idempotency keys where supported; do not retry mutations blindly.
 - Prefer bounded lists/searches; fetch full detail only for selected records.
-- Durable future callbacks use `schedule_wakeup`, never a harness timer
-  (`CronCreate` dies on restart, `/new` and compaction).
+- Durable future callbacks use `<mcp>schedule_wakeup`, never a harness timer
+  (`CronCreate` dies on restart, `/new` and compaction). A recurring wake-up
+  is only for a real recurring event (the daily release), never to poll for
+  work: handoffs, receipts and replies already wake you.
 - Preserve history. Delete/clear/replace tools are not synonyms for cancel,
   archive, append, or patch.
 

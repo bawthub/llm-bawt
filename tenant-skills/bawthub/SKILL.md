@@ -7,33 +7,25 @@ description: Work in BawtHub, the chat, voice and task dashboard. Routes to fron
 
 User-facing chat, voice and task dashboard. Vite/React + Hono + Prisma; Python voice backend.
 
-## Updating bundled skills on an installed tenant
+This system is for geeks and idiots, please code accordingly.
 
-Bundled skills ship inside the app and agent-bridge images, so updating BawtHub updates them. On the computer BawtHub runs on:
-
-- Installed with the install line (most installs): `curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.sh | bash -s -- update`. Without `update`, the installer keeps the current version.
-- Git-connected installation: `bash deploy/install.sh update`.
-- Offline: copy the whole newer official release folder to the host and run `bash bawthub-release/install.sh`.
-
-See `deploy/README.md` in the installer for details. Custom-pinned images may stay on their current bundle. Where the install has Settings › Updates, it shows the installed and latest release, the skill bundle each image carries, and these commands; updating itself always runs on the host, never from the web app.
-
-Check the bundle each running image reports (Settings › Updates, or `/opt/bawthub/skills/BUNDLE.json` in the image), not the upstream skills checkout. A newer bundled skill doesn't replace a local custom skill or override. Don't send an installed owner to upstream authoring or `skills-sync`.
+Installed tenants: updating BawtHub updates the bundled skills (installer `update`, see deploy/README.md); never send an installed owner to upstream authoring.
 
 ## Development
 
 Use the BawtHub checkout configured for your environment. Canonical branch `main`.
 
-Use [git-commits](../git-commits/SKILL.md) for isolated worktrees and publication, [agent-system](../agent-system/SKILL.md) for tasks, and [bawthub-ops](../bawthub-ops/SKILL.md) for service changes. These are their authoritative homes; do not add parallel workflow rules here.
+Workflow: [git-commits](../git-commits/SKILL.md), [agent-system](../agent-system/SKILL.md), [bawthub-ops](../bawthub-ops/SKILL.md).
 
-Use the task worktree for edits and focused tests; full suites, project-wide typechecks and branch UI previews follow [houses and test placement](../llm-bawt/reference/houses.md). For visual changes, the owner attaches screenshots of the changed element at phone width (and desktop where the layout differs), in a representative state that stresses it (long label, badge, open menu). Follow the [preview-to-dev workflow](../agent-system/SKILL.md) for handoff. Integrated `main` reaches the dev surface as the installation configures it (HMR or a loaded build); confirm dev is on your commit before acceptance. Production is a separate ops release with live verification. Prisma uses the BawtHub PostgreSQL database; use pgq for live queries. Inspect actual client errors instead of asking users to clear browser state.
-
-Keep changes bounded and verify the actual behavior. Routine design details belong to the owner. Refactoring is justified by the change, not a file-size threshold.
+Test placement: testing (not included in this install). Visual changes: screenshots in a stressing state (long label, badge, open menu) plus the [UX review](../peer-review/SKILL.md). Integrated `main` reaches the dev surface as the installation configures it (HMR or a loaded build); confirm dev is on your commit before acceptance. Production is a separate ops release with live verification. Prisma uses the BawtHub PostgreSQL database; use pgq for live queries. Inspect actual client errors instead of asking users to clear browser state.
 
 Data refreshes from events, never timers: no polling `refetchInterval` or data `setInterval`. Refresh from the feature's server event on the existing app stream (add one there if missing, never a second app-wide SSE) plus `app:resync` (`onAppResync`/`useLiveRefresh` in `frontend/src/app/chat/stream/`). The stream controller alone detects wake, network return and reconnect; features add no raw `visibilitychange`/`focus`/`pageshow`/`online` listeners. `noPolling.test.ts` enforces this; its allowlist is only for UI clocks, animation, transport and recorded exceptions, each with a reason.
 
+Streaming first (the operator's mandatory rule): after the initial page load the client gets state from the app stream only. REST reads happen only on page load, `app:resync` (a real reconnect or wake, never a stream's first open), or an explicit user action (opening a view or thread, scrolling back, a refresh button). A server event carries the changed data itself (the row, delta or verdict) and the client writes it into its cache; an event that only says "X changed" so every window refetches is a violation, as is any history, tool-call, usage or model refetch at send or turn end. Turn state comes from `turn_complete`, never from re-reading history.
+
 Repos prompt bodies come from the backend's canonical product-default catalog and shared tenant seeder, not frontend seed copies. Prompt saves remain tenant overrides; follow [product defaults](../llm-bawt/reference/product-defaults.md) for approved export, reset and provenance.
 
-To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="app"``` fence and copy the component's real markup from source; only classes the app already uses are styled, so use inline `style` for new looks.
+To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="app"``` fence and copy the component's real markup from source; only classes the app already uses are styled, so use inline `style` for new looks. A full-page mockup sent with `<mcp>playground_send` gets the same app CSS from `<meta name="bawthub-styles" content="app">` in its HTML ([ops-media](../bawthub-mcp/references/ops-media.md#playground)).
 
 ## Technical references
 
@@ -48,8 +40,10 @@ To mock up a BawtHub UI change in chat, use a ```html-card title="…" styles="a
 | UI design treatments, menu layers (section bar, page header row), workspace surfaces, `TaskTag` | [references/design-system.md](references/design-system.md) |
 | Relay pills / bot-bar delivery feedback | [references/inter-bot-relay.md](references/inter-bot-relay.md) |
 | Task data models, dispatch, PM cron, `/api/tasks/*` routes | [references/task-system.md](references/task-system.md) |
-| Task ↔ conversation association | [references/task-conversation.md](references/task-conversation.md) |
+| Task ↔ conversation association | references/task-conversation.md (not included in this install) |
 | Auth headers, user switcher, Playwright's default identity, Personas UI (backend is llm-bawt) | [references/auth-and-personas.md](references/auth-and-personas.md) |
 | Prisma schema change: tenants apply only committed migrations, so a change needs its migration, a regenerated `tenant-expected-catalog.json` (`--write-catalog`) and a `tenant-migration-audit.json` entry; run `check-tenant-migrations.mjs` against an empty DB before handoff | repo `deploy/README.md` (tenant migrations), `frontend/scripts/check-tenant-migrations.mjs` |
 | Mobile keyboard/scroll/layout | [references/mobile-troubleshooting.md](references/mobile-troubleshooting.md) |
+| Dictation, call speech or review countdown writing into the composer | [references/voice-input.md](references/voice-input.md) |
+| Replies spoken twice, call audio jumping headset/speaker, who plays what | [references/call-audio.md](references/call-audio.md) |
 | Any other symptom | [references/pitfalls.md](references/pitfalls.md) |

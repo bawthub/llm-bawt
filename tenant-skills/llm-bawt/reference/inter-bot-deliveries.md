@@ -1,8 +1,8 @@
 # Durable inter-agent callbacks + context control (TASK-710/711)
 
-> Part of the llm-bawt skill. Read before touching `bots_send_message` delivery semantics, session_policy resets, or agent context health/compaction. Full contracts: `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md` in the repo.
+> Part of the llm-bawt skill. Read before touching `<mcp>bots_send_message` delivery semantics, session_policy resets, or agent context health/compaction. Full contracts: `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md` in the repo.
 
-`bots_send_message` has these contracts:
+`<mcp>bots_send_message` has these contracts:
 
 - default asynchronous (`auto`, TASK-2773): PostgreSQL-backed durable FIFO
   delivery. At claim time it steers the target's running turn only when
@@ -60,7 +60,7 @@ ResultMessage while an injected command is unstarted. Details:
 repo `docs/INTER_BOT_COMMUNICATION.md` § "Steer priority".
 
 APIs: `POST|GET /v1/inter-bot-deliveries`, GET by ID, POST `/{id}/cancel`; MCP:
-`bots_delivery_get`, `bots_deliveries_list`, `bots_delivery_cancel`.
+`<mcp>bots_delivery_get`, `<mcp>bots_deliveries_list`, `<mcp>bots_delivery_cancel`.
 
 Automated service notices use the existing `user/system` author
 (`author_entity_type: "user"`, `author_entity_id: "system"`), not a new user per
@@ -95,8 +95,8 @@ transaction; old sessions/messages are never deleted. Duplicate idempotency keys
 perform at most one reset. Claude Code/proxy OpenAI supports retained + clean
 reset; native Codex supports clean reset only.
 
-Inspect with `agent_context_health`; queue idempotent Claude compaction with
-`agent_context_compact`; reset an idle bot with `agent_context_reset`. Claude
+Inspect with `<mcp>agent_context_health`; queue idempotent Claude compaction with
+`<mcp>agent_context_compact`; reset an idle bot with `<mcp>agent_context_reset`. Claude
 native resident usage comes from
 `ClaudeSDKClient.get_context_usage()`; final-iteration usage is the fallback,
 never cumulative cache-read billing. Configured window for the current
@@ -104,7 +104,7 @@ OpenAI-backed fleet is 372k; exact upstream acceptance reserve remains
 unmeasured. Full contract: `docs/AGENT_CONTEXT_CONTROL.md`.
 
 Manager/worker invariant: persist the READY/BLOCKED task receipt FIRST, then call
-default `bots_send_message` with `task_id`, `message_kind`, and a stable
+default `<mcp>bots_send_message` with `task_id`, `message_kind`, and a stable
 idempotency key (e.g. `TASK-700:READY`). Inspect context before large independent
 work and choose reset policy deliberately. Use `when_idle` only when a separate
 turn is required. Never poll as the primary scheduler. See
@@ -114,4 +114,4 @@ turn is required. Never poll as the primary scheduler. See
 
 ### Inter-bot deliveries + context control (TASK-710/711)
 
-`bots_send_message`: default `auto` = durable PostgreSQL-backed FIFO that steers a running turn only on the same task, else waits for the next turn (idle target: one turn now); `delivery="steer_or_idle"` steers any turn; `delivery="when_idle"` skips steering; `wait_for_reply=true` is bounded sync. `session_policy` ∈ `continue|reset_retain_history|reset_without_history`. Inspect with `agent_context_health` / `agent_context_compact` / `agent_context_reset`. Manager/worker invariant: persist the task receipt FIRST, then send with a stable idempotency key; never poll as primary scheduler. Contracts: **`reference/inter-bot-deliveries.md`** + repo `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md`.
+`<mcp>bots_send_message`: default `auto` = durable PostgreSQL-backed FIFO that steers a running turn only on the same task, else waits for the next turn (idle target: one turn now); `delivery="steer_or_idle"` steers any turn; `delivery="when_idle"` skips steering; `wait_for_reply=true` is bounded sync. `session_policy` ∈ `continue|reset_retain_history|reset_without_history`. Inspect with `<mcp>agent_context_health` / `<mcp>agent_context_compact` / `<mcp>agent_context_reset`. Manager/worker invariant: persist the task receipt FIRST, then send with a stable idempotency key; never poll as primary scheduler. Contracts: **`reference/inter-bot-deliveries.md`** + repo `docs/INTER_BOT_COMMUNICATION.md`, `docs/AGENT_CONTEXT_CONTROL.md`.

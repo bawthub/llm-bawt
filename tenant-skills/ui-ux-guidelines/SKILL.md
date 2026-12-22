@@ -1,195 +1,80 @@
 ---
 name: ui-ux-guidelines
-description: "Practical UI/UX implementation rules for layout, responsive design, touch targets, accessibility, and interaction patterns. Use when building or modifying frontend UI components — buttons, modals, forms, navigation, cards, or any interactive element. Covers the mechanical 'will this fit / work / be usable' questions, not creative aesthetics. Adapted from UI/UX Pro Max (github.com/nextlevelbuilder/ui-ux-pro-max-skill)."
+description: "BawtHub UX rules for building, mocking up or reviewing any screen: design every width on purpose, status first, one control per job, live content that only grows at the bottom, plain words, and the evidence a UX review needs. Also covers layout mechanics, overlays in split screen, drag and drop, motion and touch. Use for any visible UI change, mockup or UX review."
 ---
 
-# UI/UX Implementation Guidelines
+# BawtHub UX guidelines
 
-Practical rules for building UI that works. Not about aesthetics — about
-mechanics: will it fit, can they tap it, does it respond, does it break on
-narrow screens.
+The operator judges a screen by using it, not by whether it renders. Most rejected UI work looked fine at one width and in one state, and failed in the others. Build for how it is used.
 
-**Think before typing.** Before writing layout code, answer:
-1. What is the narrowest container this will render in?
-2. How many items need to fit? Do they all fit at that width?
-3. If they don't fit, what's the intentional fallback — stack, collapse, or scroll?
+Component patterns (composer, call bar, sheets, menus, toolbars, buttons, saving) live in [BawtHub's design system](../bawthub/references/design-system.md#app-ui-conventions--what-a-ux-review-checks-against-task-2996); copy the nearest existing pattern. Mockup approval for major UI changes is set in [agent-system](../agent-system/SKILL.md); link a mockup by its exact Playground item (`/bots/playground?open=pg_…`) or message (`/chat/<bot>?message=<message_id>`), never a bare chat. Build a mockup from the app's real markup and CSS, not a hand-drawn look-alike: an inline ```html-card styles="app"``` fence, or a Playground page with `<meta name="bawthub-styles" content="app">` ([bawthub](../bawthub/SKILL.md)). Data refresh rules are in [bawthub](../bawthub/SKILL.md). This skill is the *why* and the checks.
 
-## Rule Priority
+## Principles
 
-| Pri | Category | Level | Key Rule |
-|-----|----------|-------|----------|
-| 1 | Accessibility | CRITICAL | Contrast 4.5:1, focus rings, keyboard nav, ARIA labels |
-| 2 | Touch & Interaction | CRITICAL | Min 44x44px targets, 8px gaps, feedback <150ms |
-| 3 | Layout & Responsive | HIGH | Mobile-first, no overflow, container-aware sizing |
-| 4 | Typography & Color | MEDIUM | 16px min body, 1.5 line-height, semantic tokens |
-| 5 | Animation | MEDIUM | 150-300ms, transform/opacity only, respect reduced-motion |
-| 6 | Forms & Feedback | MEDIUM | Visible labels, inline errors, loading states |
-| 7 | Navigation | HIGH | Bottom nav max 5, predictable back, deep linking |
+1. **Design every width; don't just keep it unbroken.** Phone (360–430), laptop (~1024), desktop (1440) and wide (1920+) each get the layout that is best for that width, plus the pane width when chat is pinned beside the page. A wide screen uses its space (a second column, items side by side), never a stretched phone column; very wide screens cap line length. A phone shows the same controls in the same order, folded or wrapped on purpose.
+2. **Status first, detail on demand.** Lead with what matters now: is anything wrong, is the bot working, did my message go. Fold healthy or routine things to one line (a name, status dots, a count); anything with a problem opens itself and says why and since when.
+3. **One control per job, in one place.** No two buttons that look alike and do different things, and no two that do the same thing (two Stops, a floating pill plus a row button). Controls keep their position in every state; mid-turn controls appear without moving anything under a finger.
+4. **Live content only grows at the bottom.** Streaming text, thoughts and tool steps are added below what's there; nothing pops in above what someone is reading. Scrolling up holds its place. A reload looks the same as the finished live view.
+5. **Plain words, honest numbers.** Labels say what a thing is or does; unfamiliar items get one short explanation line. Internal names (containers, slugs, task numbers) are secondary detail, never the main label. Never show a placeholder or made-up number (a constant latency), or two states that contradict each other ("OK" and "Not configured"); show something meaningful (last ran 6 h ago) or nothing.
+6. **Organise by what things are, and link to where they're managed.** Group like with like, not by history. A section title links to the page that manages it, even when single items can't be deep-linked.
+7. **Every element earns its space.** No new rows when an existing row can carry it (a lightbulb in a reply's action row, not a thought bar). Rarely used tools go behind one button. Don't add chrome, labels or features nobody asked for.
+8. **Make the outcome obvious.** Sent, thinking, speaking, saving, failed: each is visible, distinct and reversible, and an error says what to do next.
 
-## 1. Accessibility (CRITICAL)
+**Bots show their icon.** Any list, picker or label naming a bot shows its icon beside the name, through the shared components (`BotSelect`, `BotChip`, `BotAvatar`, `useBotIcon`). Text alone is fine only in sentences, tooltips, aria labels and terminal previews.
 
-- Color contrast: 4.5:1 normal text, 3:1 large text
-- Visible focus rings (2-4px) on all interactive elements — never remove
-- Alt text for meaningful images; ARIA labels for icon-only buttons
-- Full keyboard navigation with logical tab order
-- Form labels paired with inputs — never placeholder-only
-- Information via multiple channels, not color alone
-- Sequential heading hierarchy (no skipping levels)
-- Escape routes (cancel/back) in modals and multi-step flows
+## Layout mechanics
 
-## 2. Touch & Interaction (CRITICAL)
+- **Count before you lay out.** Know the narrowest container (chat bubble ~350 px, dialog ~500 px, pane in split screen) and whether the children fit. If they may not, choose the fallback up front (stack, fold into overflow, scroll) and design that state; never accidental `flex-wrap`, never `justify-between` on a row that wraps.
+- **Uneven boxes go in independent columns.** A CSS grid sizes each row by its tallest box, so a long box beside short ones leaves holes. For sections of different lengths, use column stacks that grow independently; use grid only for uniform items.
+- **Pages use container variants.** In the routed app tree, `@md:` follows the pane, `md:` the viewport; `splitScreenRatchet` fails new viewport-variant layout classes. `sm:` is the phone/desktop split for components; touch-only behaviour is gated on `isTouchDevice`, not width.
+- No horizontal scroll on phones; `min-h-dvh`, not `100vh`; fixed bars reserve space for the content under them; avoid nested scroll areas fighting the page.
+- Render each element once and reflow it; no `hidden sm:flex` + `sm:hidden` duplicates.
 
-- Touch targets: minimum 44x44px with 8px+ gaps between them
-- Visual feedback on tap within 80-150ms (opacity, scale, or color shift)
-- Disabled states: reduced opacity (0.38-0.5) + `cursor-not-allowed` + semantic attribute
-- Loading indicator when async ops exceed 300ms
-- Press feedback: subtle scale (0.95-1.05) or opacity change
-- Never rely on hover-only interactions
-- Never block user input during animations
-- Never require pixel-perfect taps
+## Overlays and split screen
 
-### Drag and drop
+BawtHub can pin a chat beside any page (`WorkspaceSplitLayout`). The routed pane is a CSS container, which makes it the containing block for `position: fixed`, so an inline `fixed inset-0` overlay lands inside the pane, under the chat (TASK-1407).
 
-- The dragged item follows the cursor: a lifted copy of the card (shadow + accent ring, slight scale) rendered in a drag overlay (dnd-kit `DragOverlay`, high `zIndex`). Never a drag with no visible moving item.
-- Source stays in place but dimmed; the valid drop target highlights (tint + inset ring) while hovered.
-- Touch: press-and-hold activates the drag; a plain tap keeps its normal action. Escape cancels.
-- Render each draggable exactly once. Responsive layouts reflow one node with grid placement; never a `hidden sm:flex` + `sm:hidden` duplicate (duplicate ids measure 0x0 and the overlay lands at the page corner).
-- Drag tests in Playwright must intercept write requests before dragging, or they mutate real data.
+- Anything positioned against the viewport (modal, fullscreen view, viewport drawer) portals to `document.body`. New modals use `ViewportOverlay` or `EditorDialog` from `@/lib/ui`.
+- Modals: the backdrop covers both panes, the panel centres on the viewport, Escape and a backdrop click close it, focus returns to the trigger. A visible guard (in-flight action, unsaved changes, a nested widget using Escape) may defer the close; never a silently ignored key.
+- Popups use `PopupShell` (or `EditorDialog` / `FormSheet`): content drives the width, header and actions stay visible while the body scrolls. Anchored popovers and menus stay attached to their trigger and close on Escape.
+- Expandable rows: the whole header row is the toggle (`button`, `aria-expanded`); row actions sit outside it.
+- One editor per record: full-form editing opens the shared `EditorDialog`; an inline edit replaces the value in place. Never a second editor appended to a rendered form.
 
-## 3. Layout & Responsive (HIGH)
+## Touch and accessibility
 
-### Container-First Thinking
+- Targets 44 px with gaps (composer buttons are the documented 36 px exception); visible press feedback; never hover-only.
+- Action icons show a short word under the icon by default (Reply, Archive, Delete); a hover tooltip alone is not a label. Icon-only exceptions: the chat composer (compact by design at every width, including its call and audio controls; never add words there), a universal close X in tight space, and dense per-row controls.
+- Icon-only buttons get an accessible label; visible focus rings; keyboard order follows the screen; status never by colour alone.
+- Text contrast 4.5:1; tabular figures for timers, counts and money; ellipsis only with the full text reachable.
 
-Before writing any layout:
-- **Measure the container.** Know the actual rendered width (chat bubbles are
-  ~350px, modals are ~500px, full-page is ~1200px).
-- **Count the children.** If N items at minimum width > container width, they
-  don't fit on one row. Plan the stack/wrap from the start.
-- **Design the wrap state first** if wrapping is possible. The wrapped layout
-  should look intentional, not accidental.
+## Drag and drop
 
-### Flex & Grid Decision Tree
+A lifted copy of the item follows the pointer in a `DragOverlay`; the source dims and the valid target highlights. On touch, press-and-hold starts a drag and a tap keeps its normal action; Escape cancels. Playwright drag tests intercept writes first.
 
-- **All items fit on one row at min container width?** Use `flex` with no wrap.
-- **Items might not fit?** Choose ONE:
-  - `flex-wrap` — but design what the wrapped state looks like FIRST
-  - Stacked rows — explicit multi-row layout (more predictable)
-  - Grid with `auto-fit` / `auto-fill` — for uniform items
-- **Never use `flex-wrap` without checking what the wrapped layout looks like.**
-  Accidental wrap = orphaned items, clipped content, broken alignment.
+## Motion and state colours
 
-### Rules
+Idle slate-400, busy/live emerald-400, attention amber-400, error red-400, offline slate-500, always with a text or icon cue; keep action colours (red Stop) and bot palettes. Animate only transform and opacity, 150–300 ms, interruptible, honouring reduced motion. Live work may loop; attention and errors animate once, then settle. Pause loops when hidden or offscreen. Use `.motion-breathe`, `useMotionVisibility` and `useStateChangePulse` (`docs/ui-motion.md`).
 
-- Viewport meta: `width=device-width, initial-scale=1` (never disable zoom)
-- Mobile-first: design for 375px, enhance upward
-- Breakpoints: 375 / 768 / 1024 / 1440
-- No horizontal scroll on mobile — content fits viewport width
-- Min 16px body text on mobile (prevents iOS auto-zoom)
-- Line length: 35-60 chars mobile, 60-75 chars desktop
-- Spacing system: 4px/8px increments
-- `min-h-dvh` instead of `100vh` on mobile
-- Fixed nav/bars must reserve padding for underlying content
-- Avoid nested scroll regions that fight main scroll
-- Test at 375px AND landscape
+## Evidence
 
-### Anti-patterns
+Screenshots are the proof, so they must show the hard cases:
 
-- Fixed `px` width containers
-- `flex-wrap` without checking the wrapped layout
-- `justify-between` on wrapping rows (orphans go to wrong edge)
-- Hiding essential content on small screens without disclosure
-- Assuming the container is wider than it is
+- Every width from principle 1 that the change affects, at least 390 and 1440, plus split screen at 1440 for pages.
+- Every state the change touches: empty, populated with realistic long content, open menu, running, finished, after reload, error. A live sequence shows rows arriving at the bottom.
+- Judged against the approved mockup (the card's Design spec) and the operator's words for each width, not "nothing overlaps".
+- Name any visible change the card didn't ask for in the delivery.
 
-## 4. Typography & Color (MEDIUM)
+## UX review (reviewer checklist)
 
-- Body text: 16px minimum, line-height 1.5-1.75
-- Line length: 65-75 characters max
-- Type scale: consistent steps (12/14/16/18/24/32)
-- Font weight hierarchy: bold headings (600-700), regular body (400), medium labels (500)
-- Semantic color tokens (`primary`, `error`, `surface`) — not raw hex in components
-- Dark mode: desaturated/lighter tonal variants, not inverted colors
-- Foreground/background pairs: 4.5:1 (AA) minimum
-- Tabular/monospace figures for data columns, prices, timers
-- Prefer wrapping over truncation; ellipsis only with tooltip
+For the UX review in [peer-review](../peer-review/SKILL.md). Judge the operator's words and the screenshots, not the diff. One round; each finding names the screenshot, the element and the fix. Missing widths or states, or empty/default screens instead of realistic ones, are the first finding.
 
-## 5. Animation (MEDIUM)
-
-- Micro-interactions: 150-300ms; complex transitions max 400ms
-- **Transform/opacity only** — never animate width/height/top/left (causes reflow)
-- Ease-out for entering, ease-in for exiting
-- Exit animations: 60-70% of enter duration
-- List/grid stagger: 30-50ms between items
-- Animations must be interruptible by user input
-- Respect `prefers-reduced-motion`
-- Max 1-2 animated elements per view
-- Skeleton/shimmer for loading >300ms (not spinners)
-
-**State vocabulary:** idle → slate-400, busy/live activity → emerald-400,
-attention (approval/unread) → amber-400, error → red-400, offline → slate-500.
-Use the corresponding semantic outline/tint token, plus text/icon information;
-keep existing action colors (e.g. red Stop) and bot palettes.
-Live work may loop; persistent attention/error gets a finite entry, then settles.
-Paint a glow once on a decorative layer and animate only its opacity/transform,
-not shadow/filter/background or custom properties that drive them. Keep motion
-out of backdrop-filtered ancestry. Pause live loops when hidden, offscreen or
-reduced-motion is requested; do not replay suppressed attention on return.
-BawtHub provides `.motion-breathe`, `useMotionVisibility` and
-`useStateChangePulse`; see its `docs/ui-motion.md` for usage and the audit.
-Headless software-path measurements are not evidence of real GPU performance.
-
-## 6. Forms & Feedback (MEDIUM)
-
-- **One editor per record.** Do not append a full record editor to an already-rendered form/configuration surface or keep parallel desktop/mobile field trees. Default full-form editing to the shared `EditorDialog` popup, reusing the existing fields and state owner. An inline edit must replace the displayed value/control in place, not duplicate an existing editor. Read-only summaries, immediate-save toggles, single-field replacement edits and navigation/workspace inspectors are not competing editors.
-- Visible label with every input — never placeholder-only
-- Error messages below the related field, not just form top
-- Validate on blur, not keystroke
-- Submit button shows loading then success/error state
-- Required fields marked (asterisk)
-- Confirmation dialog for destructive actions
-- Toasts auto-dismiss 3-5s, don't steal focus
-- Mobile input height: 44px minimum
-- Semantic input types (`email`, `tel`, `number`) for correct keyboard
-- After submit error: auto-focus first invalid field
-- Undo option for destructive/bulk actions
-
-## 7. Navigation (HIGH)
-
-- Bottom nav: max 5 items with both icon and label
-- Current location visually highlighted
-- Predictable back behavior preserving scroll/state
-- All key screens reachable via deep link
-- Large screens (1024px+): prefer sidebar; small: bottom/top nav
-- Single nav pattern per hierarchy level
-- Modals are not for primary navigation
-- Dangerous actions (delete, logout) visually and spatially separated
-
-### Overlays and split screen
-
-BawtHub can pin a chat beside any app page (`WorkspaceSplitLayout`). The routed pane is a CSS container (`container-type: inline-size`), and that makes it the containing block for `position: fixed`. A `fixed inset-0` overlay rendered inline is therefore laid out inside the pane and under the chat (TASK-1407).
-
-- **Never use an inline viewport overlay.** Anything that uses `position: fixed` to cover or position against the viewport (a modal, fullscreen view or viewport drawer) portals to `document.body`. New modals use `ViewportOverlay` (or `EditorDialog` for editors) from `@/lib/ui`, which portal for you. Keep the overlays that already portal.
-- **Modal overlays** (backdrop, blocks the page): the backdrop covers the whole viewport, both panes included, and the panel centres on the viewport, not the pane. Escape and a backdrop click close it, and focus returns to the trigger.
-- **Popup sizing.** Use `PopupShell` from `@/lib/ui` (or `EditorDialog` / `FormSheet` for their form chrome). Content drives width: stay compact when sparse, grow up to the viewport minus safe gutters, then wrap, reflow, or scroll. Don’t force full width or cap the ordinary panel. The shell limits paragraphs and explicitly marked `data-popup-prose` blocks to a readable line length without capping grids. Keep an editor’s header and actions visible with only the body scrolling; short forms use `size="form"` for natural height. Choose a shared presentation for intentionally sized workspaces, sheets, or drawers; anchored controls stay attached to their trigger.
-- **Expandable rows.** The whole row header is the toggle (a `button` with `aria-expanded` and a hover lift), not just the chevron. Row actions sit outside that button.
-- **Dismissal guards override the close rule.** An in-flight action (a `working` or `sending` state), unsaved changes, or a nested widget that consumes Escape first (an open select, autocomplete or menu) may veto or defer the close. The guard has to be visible: a disabled close control or a confirm, never a silently ignored key.
-- **Non-modal and anchored surfaces** (popovers, menus, slash-command lists, side drawers that share the page) keep their own anchoring and need no backdrop or viewport centring. They must still escape the pane's containing block when they position against the viewport, and close on Escape unless a guard above applies.
-- Pages must work at the pane width as well as the viewport width. Check any change in split screen too, not only full screen.
-- **Use container variants for page layout.** In the routed app tree, `@md:grid-cols-2` follows the pane width while `md:grid-cols-2` follows the viewport. The frontend test `splitScreenRatchet` fails if a file adds viewport-variant layout classes. A UI review includes a split-screen screenshot with chat pinned at a 1440 viewport.
-
-## Pre-Delivery Checklist
-
-Before shipping any UI change:
-
-- [ ] Touch targets 44x44px with 8px gaps
-- [ ] Tested at narrowest expected container width
-- [ ] Wrapped/stacked states look intentional, not broken
-- [ ] Text contrast 4.5:1 in both light and dark
-- [ ] Interactive elements have visible focus rings
-- [ ] Animations 150-300ms, interruptible, respect reduced-motion
-- [ ] No horizontal overflow on mobile
-- [ ] Loading states for async operations >300ms
-- [ ] Form labels visible (not placeholder-only)
-- [ ] Destructive actions have confirmation
-- [ ] Drag shows a cursor-following card and a highlighted drop target
-- [ ] Split screen, chat pinned beside the page at 1440: the page lays out at pane width, every modal it opens is portaled, centred on the viewport and above both panes, and anchored popovers stay attached to their trigger
-- [ ] Modals close on Escape and on a backdrop click, with focus back on the trigger, unless a visible in-flight, unsaved or nested-widget guard applies
+1. **The operator's goal, end to end.** Walk the task on the screenshots. A primary control hidden behind an extra click when there's room to show it is a finding.
+2. **What was asked, nothing else.** The operator's exact words first; flag unrequested visible changes.
+3. **Each width designed** (principle 1): wide screens use the space, phones fold on purpose.
+4. **Existing pattern.** Same order, placement, size, icon and fold-up as the nearest surface in the design system; an unexplained departure is a finding.
+5. **Status first and visible** (principles 2 and 8).
+6. **No duplicates, stable positions** (principle 3): nothing jumps when typing, streaming, opening a menu or raising the keyboard.
+7. **Grows at the bottom** (principle 4) for anything live.
+8. **Plain and honest** (principle 5): no internal names as labels, fake numbers or contradictory states.
+9. **Nothing lost to make room.** No control, label or state clipped, overlapped or silently dropped; action icons carry a visible word unless they are a listed icon-only exception.
+10. **Reachable and recoverable.** Targets in thumb reach and clear of the keyboard; every mode has a way out.

@@ -5,14 +5,14 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
 
 ## Normal workflow
 
-1. Look up cheaply. `tasks_board(q=<keyword>)` answers "is X started / who
-   has it" in one small call. `tasks_list` filters literal `q`, status,
-   project (`project_id="none"` means unassigned). `tasks_search_semantic(query)`
+1. Look up cheaply. `<mcp>tasks_board(q=<keyword>)` answers "is X started / who
+   has it" in one small call. `<mcp>tasks_list` filters literal `q`, status,
+   project (`project_id="none"` means unassigned). `<mcp>tasks_search_semantic(query)`
    finds conceptual matches when keywords miss.
-2. `tasks_get_context(task_id)` loads the task/project briefing. `tasks_get`
+2. `<mcp>tasks_get_context(task_id)` loads the task/project briefing. `<mcp>tasks_get`
    returns the full structured record. Both accept a cuid or `TASK-N`.
-3. Begin actual work with `tasks_associate_current(task_id)` or
-   `tasks_update(..., status="IN_PROGRESS", bot_id=<self>, associate_current_turn=true)`.
+3. Begin actual work with `<mcp>tasks_associate_current(task_id)` or
+   `<mcp>tasks_update(..., status="IN_PROGRESS", bot_id=<self>, associate_current_turn=true)`.
    Mentioned/quoted task text alone does not authorize linking.
 4. Maintain steps and record review (Tier 0: self-check), pushed attributable
    commit, and test/live-check receipts in `response`; set `outcome` to the
@@ -20,8 +20,8 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
    (Playwright, phone and desktop width), record it and attach the screenshots
    (`add_image_urls=[<asset_id>, ...]` from each screenshot result); a coordinator closes
    that as `COMPLETED`, look/feel included; the operator reopens it if needed.
-   Only when a step needs him (his device/account, a product call his words
-   leave open), submit `REVIEW`
+   Only when a step needs him (his hands on a device, his login, a product
+   call his words leave open; not a device bots reach over SSH or adb), submit `REVIEW`
    with `check_links` ("Where to look", required for bots): the pages to open,
    each `{label, path, steps}` with an app-relative path ("/tools/approvals",
    no host) and 1-4 plain steps saying what to check. Open every link yourself
@@ -31,7 +31,7 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
    Incomplete work stays open. Agents cannot leave `BUG` (human-only transition).
    Passing bot_id defaults the REVIEW owner unless agent_bot_id is explicit.
 
-For new work use `tasks_create(title, description, bot_id=<self>,
+For new work use `<mcp>tasks_create(title, description, bot_id=<self>,
 associate_current_turn=true)` when starting now; omit association for queued
 follow-ups. The server generates shortId and correlation identifiers. Callers
 without trusted request-local context fail closed for association. A mutation
@@ -48,7 +48,7 @@ do not create the task again to repair a link.
   `waiting_reason` (400 without; either is rejected outside WAITING). BawtHub
   stamps `waitingSince` on entry and clears all three on exit. The kanban
   shows WAITING cards in Doing with a "Waiting · kind · age" chip; the status
-  view gives them their own lane. `tasks_board(waiting=...)` keeps one kind.
+  view gives them their own lane. `<mcp>tasks_board(waiting=...)` keeps one kind.
 - Follow `agent-system` for the one-executable-task-per-bot rule and task
   lifecycle. BLOCKED includes internal and external dependencies when no useful
   next step can proceed. Set `blocked_reason` to the concrete dependency, its
@@ -66,8 +66,14 @@ do not create the task again to repair a link.
   a coordinator closes `COMPLETED` after checking the receipts. Do not park
   non-visual work, or UI a bot can verify, in REVIEW for the operator.
 - Priority: URGENT, HIGH, MEDIUM, LOW, NONE.
-- `tasks_update` patches provided non-null fields; do not assume null clears a
+- `<mcp>tasks_update` patches provided non-null fields; do not assume null clears a
   field. `model_id` is the actual execution model; `agent_bot_id` assigns owner.
+  To keep the preloaded schema small, rarely used fields are not listed in
+  its schema but are still accepted: `title`, `description`, `priority`,
+  `project_id`, `focus`/`focus_position`/`focus_anchor`, `archived`,
+  `planned`, `model_id`, `hold`, `remove_image_urls`, `attach_turn_images`
+  (and on `<mcp>tasks_create`: `check_links`, `hold`, `attach_turn_images`).
+  `<mcp>tasks_create` has no `release` or `response`; set them with `<mcp>tasks_update`.
 - Three text fields, three audiences — keep them separate:
   - `description`: the request plus technical spec (engineer-facing, may be long).
   - `response`: the technical receipt — what was done, verified, risky.
@@ -78,7 +84,7 @@ do not create the task again to repair a link.
     Draft the intended outcome when planning; overwrite it with what actually
     shipped when moving to REVIEW. Example: "Tasks now show a plain-English
     'What changed' summary above the technical notes, and search finds it."
-- Lists and update receipts are compact. Use `tasks_get` for full description,
+- Lists and update receipts are compact. Use `<mcp>tasks_get` for full description,
   outcome, response, checklist and dependencies. Semantic search reports fallback `mode`.
 
 ## Images
@@ -87,7 +93,7 @@ Attach every relevant image from the conversation (screenshots, mockups, error
 captures). Images reach every bot that works the task; don't make them
 re-capture with Playwright.
 
-- `tasks_create(image_urls=[...])`, `tasks_update(add_image_urls=[...],
+- `<mcp>tasks_create(image_urls=[...])`, `<mcp>tasks_update(add_image_urls=[...],
   remove_image_urls=[...])`. Name an image by chat upload id (`ma_…`) or any
   upload URL (`/api/chat/uploads/<id>`, `/v1/uploads/<id>`, a task-UI upload);
   chat uploads are stored as `/api/chat/uploads/<id>`. Unknown or non-image
@@ -118,30 +124,30 @@ re-capture with Playwright.
 
 Any bot or user may change these; BawtHub records who did.
 
-- Focus is the operator's ranked list. `tasks_list(focused=true)` returns it in rank
+- Focus is the operator's ranked list. `<mcp>tasks_list(focused=true)` returns it in rank
   order (`focusRank` 1 first); `focused=false` returns the unfocused backlog.
-- `tasks_update(focus="on"|"off", focus_position, focus_anchor)`. `on` alone
+- `<mcp>tasks_update(focus="on"|"off", focus_position, focus_anchor)`. `on` alone
   appends an unfocused task at the bottom and leaves a focused task in place.
   `focus_position` is `top|bottom|before|after` and implies `on`; `before`/
   `after` need `focus_anchor` (TASK-N), which must itself be focused.
   Finished tasks can't be focused (409), and finishing clears focus. A 409
   returns `focused`, the current order: re-anchor from it, don't blind-retry.
-- Archive takes a finished task off the board: `tasks_update(archived=true)`
+- Archive takes a finished task off the board: `<mcp>tasks_update(archived=true)`
   only when the task is or becomes COMPLETED, FAILED or CANCELLED (DELETED is
   not archivable). It combines with status in one call
   (`status="COMPLETED", archived=true`). A non-finished status returns 400;
   409 means the status changed meanwhile, so re-read first. `archived=false`
   restores; reopening or deleting a task unarchives it.
-- `tasks_list` includes archived tasks unless `archived=false`;
+- `<mcp>tasks_list` includes archived tasks unless `archived=false`;
   `archived=true` lists only archived ones. Filters combine with each other.
   Rows are lean by default (shortId, title, status, priority, owner,
   updatedAt, project name, plus BLOCKED/REVIEW/focus/archive fields);
   `detail=true` returns the fuller rows. `limit` defaults to 10 (max 25);
   `more: true` means `total` exceeds the rows returned, so narrow the filter.
-- `tasks_search_semantic` returns 10 rows by default (max 25), each with
+- `<mcp>tasks_search_semantic` returns 10 rows by default (max 25), each with
   `descriptionChars` instead of the description; open one with
-  `tasks_get_context`.
-- `tasks_board` reads the board as `/tasks/board` draws it, in one call. Its
+  `<mcp>tasks_get_context`.
+- `<mcp>tasks_board` reads the board as `/tasks/board` draws it, in one call. Its
   args are the board URL's: `view` (`kanban`|`status`), `updated`
   (`1h|6h|24h|48h|7d|30d|all`, default `7d`), `bot`, `q`, `project`,
   `priority`, plus `limit` rows per lane (default 20, 1-50) and `rows`.
@@ -162,17 +168,17 @@ Any bot or user may change these; BawtHub records who did.
 
 ## Checklists
 
-- `steps_add(task_id, steps)` appends; each needs `title`. Defaults: PLAN/PENDING.
+- `<mcp>steps_add(task_id, steps)` appends; each needs `title`. Defaults: PLAN/PENDING.
 - Types: PLAN, READ_FILE, EDIT_FILE, CREATE_FILE, DELETE_FILE, RUN_COMMAND, SEARCH,
   ASK_USER, REVIEW. States: PENDING, RUNNING, COMPLETED, FAILED, SKIPPED.
-- `steps_update(task_id, step_id, status, output)` patches one step.
+- `<mcp>steps_update(task_id, step_id, status, output)` patches one step.
   Nonempty `updates` selects batch mode, overriding scalar args. Each entry needs
   `step_id` (also accepts `stepId`) plus status/output/title/type/file_path
   (`filePath` alias). IDs outside the task are ignored; inspect returned steps.
-- `steps_set` atomically replaces the ENTIRE checklist; [] clears it. Entries
+- `<mcp>steps_set` atomically replaces the ENTIRE checklist; [] clears it. Entries
   support title/type/status/output/file_path or filePath. Do not use to update
   progress unless you intentionally want to delete/recreate step identities.
-- `steps_delete`: nonempty step_ids wins over step_id; outside-task IDs are
+- `<mcp>steps_delete`: nonempty step_ids wins over step_id; outside-task IDs are
   ignored. Prefer SKIPPED to retain the audit trail.
 
 ## Reviews
@@ -181,7 +187,7 @@ Peer reviews are an append-only history on the task, separate from `response`
 and from task status `REVIEW`. The workflow (who reviews, request contract,
 severities, verdict meaning, re-review) is the `peer-review` skill.
 
-- `tasks_reviews_add(task_id, stage, verdict, body, bot_id)` appends one
+- `<mcp>tasks_reviews_add(task_id, stage, verdict, body, bot_id)` appends one
   review. `stage` is `DESIGN` or `IMPLEMENTATION` (a plan review is `DESIGN`).
   `verdict` is `APPROVE`, `APPROVE_WITH_CHANGES`, `REQUEST_CHANGES` or
   `COMMENT`. Pass `target_revision` (local commit SHA; for r2 include its
@@ -200,14 +206,14 @@ severities, verdict meaning, re-review) is the `peer-review` skill.
   This validates format, not existence in Git or the live ops revision store.
   Unknown `FIXED` revision kinds return 400. Blockers still require a signed
   reviewer's one r2; direct resolution is for non-Blockers only.
-- `tasks_reviews_list(task_id)` returns reviews newest first; follow
+- `<mcp>tasks_reviews_list(task_id)` returns reviews newest first; follow
   `nextCursor` for older pages.
 - Recording a review does not notify the author. Call back with
-  `bots_send_message`.
+  `<mcp>bots_send_message`.
 
 ## Initiative state
 
-`initiative_state(task_id, action)` keeps a recurring task's checkpoint with
+`<mcp>initiative_state(task_id, action)` keeps a recurring task's checkpoint with
 one expiring owner, so a fresh session or a callback resumes instead of racing.
 Writes use the trusted turn identity; private or inactive bots are refused.
 
@@ -234,12 +240,12 @@ Writes use the trusted turn identity; private or inactive bots are refused.
 
 ## Projects and other actions
 
-- `projects_list` is compact; `projects_get` includes context and tasks.
-  `projects_get_context` reads just the name/instructions briefing.
-- `projects_create`/`projects_update`: context_prompt is shared instruction text;
+- `<mcp>projects_list` is compact; `<mcp>projects_get` includes context and tasks.
+  `<mcp>projects_get_context` reads just the name/instructions briefing.
+- `<mcp>projects_create`/`<mcp>projects_update`: context_prompt is shared instruction text;
   agent_bot_id assigns the project bot. Use bot_id for attribution.
-- `tasks_add_dependency(task_id, depends_on_id)` makes the first wait for the
-  second; cycles/self-links fail. `tasks_remove_dependency` removes that edge.
-- `activity_get` reads task/project changes, bounded at 100 entries.
-- `tasks_delete` permanently removes task + steps; prefer CANCELLED.
-  `projects_delete` removes the project but leaves tasks unassigned.
+- `<mcp>tasks_add_dependency(task_id, depends_on_id)` makes the first wait for the
+  second; cycles/self-links fail. `<mcp>tasks_remove_dependency` removes that edge.
+- `<mcp>activity_get` reads task/project changes, bounded at 100 entries.
+- `<mcp>tasks_delete` permanently removes task + steps; prefer CANCELLED.
+  `<mcp>projects_delete` removes the project but leaves tasks unassigned.

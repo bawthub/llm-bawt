@@ -61,7 +61,9 @@ Frontend proxies `/api/chat/*` → llm-bawt `/v1/*`: `POST /api/chat` → `/v1/c
 
 ## Environment
 
-Check the active checkout and installed tools first. Run focused checks (named test files, lint on changed files) in the worktree; project-wide `tsc`, full suites and Python suites follow [houses and test placement](../../llm-bawt/reference/houses.md).
+Credentials live only in the encrypted secret store; `.env` holds config and image pins, never secrets.
+
+Check the active checkout and installed tools first. Run focused checks (named test files, lint on changed files) in the worktree; project-wide `tsc`, full suites and Python suites follow test placement (not included in this install).
 
 ## When a rebuild is needed beyond a code edit (moved from SKILL.md, TASK-1640)
 

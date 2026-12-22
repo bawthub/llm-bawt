@@ -1,8 +1,8 @@
-# Houses and where tests run
+# Houses
 
-Owning reference for bot houses and test placement. Other skills link here
+Owning reference for bot houses. Other skills link here
 instead of restating it. Product details: llm-bawt `docs/HOUSES.md` (image,
-pool, preview launcher) and `docs/HEAVY_QUEUE.md` (queue containment).
+pool, preview launcher).
 
 ## What a house is
 
@@ -36,7 +36,7 @@ Optional `codex` houses remain supported and extend the Claude Compose parent.
 Pool, image and rebuild steps are deployment-specific; see the
 local-infrastructure skill for this installation's pointer.
 
-A claude-code bot moves itself with the `self_house` MCP tool: `list` shows
+A claude-code bot moves itself with the `<mcp>self_house` MCP tool: `list` shows
 each house's status (`free`, `occupied`, `unconfigured`, `incompatible`,
 `down`, `recycling`, `draining`), `move_in` takes a named or any free house,
 `move_out` leaves its own. Only a free house in the configured pool is
@@ -47,7 +47,7 @@ next turn. Codex/native and chat bots are refused for now. `list` and
 (branch, commit, `up`). House IDs and preview hosts need not share a number;
 always take the URL from `preview_host`.
 
-Only coordinators assign another bot or set a pin: `bots_profile_patch` with
+Only coordinators assign another bot or set a pin: `<mcp>bots_profile_patch` with
 `house` (id or null) and `house_pinned`, which needs the coordinate capability
 (runtime setting `bots_house_assign_capability` overrides it). Other bots never
 patch another bot's `house`, and nobody uses that tool on their own house.
@@ -55,7 +55,7 @@ Every `house` write shares one lock, so it cannot race a self-move.
 
 ## UI work goes in a house
 
-A coder on BawtHub UI work moves into a free house (`self_house move_in`), or
+A coder on BawtHub UI work moves into a free house (`<mcp>self_house move_in`), or
 its coordinator pins it there, and uses the house's `preview_host` for its own
 visual checks and screenshots for the task. Follow the
 [preview-to-dev workflow](../../agent-system/SKILL.md). The preview serves
@@ -65,7 +65,7 @@ free: say so on the card and continue; this is not a gate.
 
 Moving in mid-turn: the move and its preview start only on your next turn, so
 end the current turn right after `move_in` instead of building on. Give the
-user the preview URL only after `self_house list` shows your worktree `up`
+user the preview URL only after `<mcp>self_house list` shows your worktree `up`
 there; until then, say it isn't live yet.
 
 Lifecycle: `/new` and the idle janitor vacate unpinned tenants (unless the
@@ -76,25 +76,4 @@ Verify a move: the next turn appears on the house stream and is acked by its
 group. Test with disposable bots on spare houses, never assuming a house is
 empty; delete the bots and their retained rows afterwards.
 
-## Where tests run
-
-| Work | Where |
-|---|---|
-| Focused tests (named files/nodes), lint on changed files | In place, in your task worktree: pytest in a house (`/opt/house-tests`), or `make test-target NODES=…` on the host from a bridge (see testing.md). Node/pnpm in either. |
-| Broad pytest/vitest subsets, project-wide `tsc`, mypy, repo-wide lint | The heavy queue (`heavy-queue submit … -- <cmd>`), which runs one capped job at a time and calls you back. Only prepared, self-contained checks: no network, PostgreSQL or other external service. Bridge guards refuse these locally. |
-| Full llm-bawt or BawtHub suite, full gate | The `<repo>.test-run` ops job (`ops_run` with `commit` and `suite`), then end your turn; its receipt wakes you, and a passing receipt for the same commit and suite is reused. Not the queue, a house or the bridge. |
-| Live UI for your change | Your house preview: `house-preview <worktree>/frontend`, then the house's HTTPS origin with real sign-in. Shared `dev.example.test` shows integrated `main`, not branch work. |
-| Browser checks and screenshots | Playwright MCP against the house origin or the deployed dev surface, at phone and desktop width. |
-
-Rules:
-
-- Focused means real filenames. Globs, directories and whole-suite lists are
-  heavy and go through the queue.
-- Do not ssh to the host to run suites or broad pytest (focused
-  `make test-target` is the only host run), and do not start a per-house Python
-  backend or shared schema change from a preview. App, router, voice,
-  schedulers and the database stay shared.
-- Mutable test environments stay task-local; do not borrow another task's.
-- The queue callback carries status and paths only; read `run.log` for output.
-  After an uncertain exit, reconcile the named container before clearing any
-  hold or marker.
+Where each test or UI check runs: testing (not included in this install).

@@ -25,7 +25,7 @@ a bot a therapist) without ever mutating its stored prompt.
     new version; edits are **shared** — every bot using that persona sees them)
   - **Switch:** `PATCH /v1/bots/{slug}/profile` with `{"prompt_override_id": <id>}`
     to activate, or `{"prompt_override_id": null}` to clear back to base.
-    Bots switch another bot with the MCP tool `bots_profile_patch(bot_id,
+    Bots switch another bot with the MCP tool `<mcp>bots_profile_patch(bot_id,
     {"prompt_override_id": <id>}, reason)` (audited compare-and-set; bawthub-mcp
     references/sessions-delivery.md), not a raw PATCH.
   - `/v1/bots` and the bot-profile response now expose `prompt_override_id`.
@@ -39,7 +39,7 @@ a bot a therapist) without ever mutating its stored prompt.
 
 ```bash
 # Create a persona, then point a bot at it with the MCP tool
-# bots_profile_patch(bot_id="<bot>", changes={"prompt_override_id": 21}, reason="...")
+# <mcp>bots_profile_patch(bot_id="<bot>", changes={"prompt_override_id": 21}, reason="...")
 curl -s -X POST http://app:8642/v1/personas -H 'Content-Type: application/json' \
   --data @/tmp/persona.json          # {"title":"Therapist","body":"..."}
 curl -s -X POST http://app:8642/v1/admin/reload-bots

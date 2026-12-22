@@ -166,8 +166,8 @@ server-owned. **The chat module does NOT own task-binding decisions.**
 - **Ordinary-chat trusted association** — happens in llm-bawt
   (`chat_streaming.py` mint site) and the MCP server. The chat client
   sends `/api/chat` normally; when an agent calls
-  `tasks_associate_current` (or the `associate_current_turn=true` flag on
-  `tasks_update` / `tasks_create`), the association write happens
+  `<mcp>tasks_associate_current` (or the `associate_current_turn=true` flag on
+  `<mcp>tasks_update` / `<mcp>tasks_create`), the association write happens
   server-side via a bearer-authenticated internal listener. There is no
   chat-UI concern here — do not add per-message task-association state
   to `useChatStore` or a hook under `chat/`.
@@ -185,7 +185,7 @@ server-owned. **The chat module does NOT own task-binding decisions.**
   changes.
 
 **Canonical cross-system reference:**
-[`agent-skills/agent-system/task-conversation-architecture.md`](../../agent-system/task-conversation-architecture.md)
+`agent-skills/agent-system/task-conversation-architecture.md` (not included in this install)
 — cross-DB ER diagram, five sequence diagrams, 16 verified invariants,
 and the deferred ledger (including the mid-turn thread-switch gap and
 split-view same-bot hydrate limits, which are chat-module concerns).

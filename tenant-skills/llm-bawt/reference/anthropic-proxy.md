@@ -88,7 +88,7 @@ Translates SSE back to Anthropic Messages SSE events.
    `endpoint_id`. Clear native-only transport configuration while preserving
    identity, memory and tags. The profile API supports these fields and
    `expected_fields`/`expected_tags` compare-and-set; the compact
-   `bots_profile_patch` MCP tool does not expose backend/harness fields.
+   `<mcp>bots_profile_patch` MCP tool does not expose backend/harness fields.
 3. Use a deliberate supported session boundary and verify a real turn/tool
    result on that endpoint. The bridge resolves the endpoint to its internal
    provider/upstream model string. Profile-only changes do not need a restart.

@@ -1,25 +1,44 @@
 ---
 name: git-commits
-description: Commit and publish coherent changes using isolated worktrees, proportionate review and tested revisions. Use for staging, commits, integration and pushes.
+description: Commit, branch and push changes in the user's own Git repositories with plain git. Use for staging, commits, branches, integration and pushes.
 ---
 
 # Git workflow
 
-Use an isolated task worktree; the canonical checkout feeds live services. Start with `bawt-wt --dev-root <shared-root> --bot <bot> start <repo> TASK-N --slug <words>`. The task-qualified helper creates `<shared-root>/.worktrees/.wt-<repo>-<bot>-TASK-N` only after the target repo's hook compatibility is published and active; it resumes registered legacy task trees in place and never switches a sibling task. Keep unfinished work separate, preserve other authors' changes, and use the installed hooks. Mutable environments stay task-local. `bawt-wt done` removes a merged clean tree (branch kept), and eligible clean trees of completed/archived tasks are reaped automatically. See [task worktrees](reference/task-worktrees.md) for rollout and legacy handling.
+Work in the user's repositories with plain `git`. The repository's own rules come first: read its contributing guide, agent instructions and hooks, and match its branch names and commit style.
 
-When a task closes, its owner removes the clean, published task worktree with `bawt-wt done`; preserve and report dirty or unmerged work instead.
+## Before you change anything
 
-Never copy an env file or a secret value into a worktree, artifact or scratch path. Keep bot-generated logs, durable artifacts and scratch under `<shared-root>/.agent-work/{logs,artifacts,scratch}/TASK-N/<bot>/`, not dev/repository roots. This replaces `<shared-root>/task-artifacts/` for new output; existing referenced evidence stays there until owner-cleared relocation. Retain test/review receipts as artifacts, not disposable temporary files. Existing held paths stay in place until their owner releases them; cleanup must preserve a path map and use Git-aware moves for registered worktrees.
+Run `git status` and `git branch --show-current`. Changes you didn't make belong to the user or another bot: leave them alone, and never discard, stash or commit them to get a clean tree.
 
-Use Edit/Write for ordinary source edits, including quick fixups after a failed check (an import, a lint fix, a rename within one file); the user's changes panel tracks those properly, and `sed -i` or heredoc scripts show there only as "via command" rows. Generated or large files (lock files, exports, or anything beyond a few KB) are the exception: use their generator, `cp`, or `git apply` from a file on disk, and list affected files in the report. Never stream those files as Edit/Write/apply_patch arguments: long tool-argument streams can time out and kill the turn. Product code and test fixtures stay general-use: use neutral sample users, names and domains, never the operator's identity or personal domains; the gate's general-use scan rejects them in tests too. Review your diff, run relevant checks, and commit a coherent change with `commit-slice --bot <bot> -F <message-file> -- <paths>`. Use a task-linked subject and your bot's Co-Authored-By trailer. On an account with `bawthub.requireTurnIdentity=true`, the helper verifies the signed turn capability and scopes the bot author plus configured committer to this command; `--bot` must match. Do not toggle shared Git identities. Use the helper's bounded `--ssh` envelope for remote commits, not a token in shell arguments. Accounts without that opt-in retain their existing behavior. See [authorship and SSH](reference/audit-and-slice.md) and [GitHub App credentials](reference/github-app-credentials.md) for setup. Attribution tools are helpful evidence, not prerequisites to an otherwise understood commit.
+All bots here share the same files. When a checkout has someone else's changes, or another bot is working in it, use your own worktree beside it:
 
-Self-check is the default. Get one independent review only when a mistake could lose data, leak a credential, break installs or releases, or take a live service down; ordinary UI and logic fixes ship on the owner's self-check. Reuse valid review and test receipts for unchanged scope; staging, handoff and publication are not new review/approval rounds. Send the SHA and any receipts to the integrator, who batches it into the next gate. The gate runs the full suites and project-wide typecheck once per batch, so authors never duplicate them. Cosmetic or small low-risk changes (styling, spacing, copy, a few lines of layout) go to the integrator after the owner reads the diff: no full suite, project-wide typecheck, heavy-queue job or separate review. The owner then verifies the result, with [screenshots](../bawthub/SKILL.md), on DEV once it lands. Every change, small ones included, runs the focused tests that cover it: the tests for its logic and the test files that reference a changed file (search for the file's name). When a full suite is genuinely needed, submit the `<repo>.test-run` ops job and end your turn; its receipt wakes you. Never poll or detach a shell for a test run. Run a project-wide `tsc` on the [heavy queue](../llm-bawt/reference/houses.md#where-tests-run) only when a TypeScript change alters exported types, signatures or imports other modules depend on. Routine author checks, installed hooks and commits need no fresh arbitration or central slot grant; coordinate only actual shared writers/heavy-job conflicts and respect their locks.
+```sh
+git -C <repo> fetch origin
+git -C <repo> worktree add -b <branch> <path> origin/<default-branch>
+```
 
-For llm-bawt/BawtHub, the integrator batches ready work and runs one full gate on the exact final tip; reuse its passing receipt rather than rerunning the same candidate. When the gate fails, the integrator ejects the failing commits and their dependents, re-gates the rest without asking anyone, and sends each failure straight to its owner; owners return a fixed SHA to the integrator, and fixes already queued when the re-gate starts ride along. Every SHA handed over is accounted for: when a batch is split or rebuilt, check the handed-over list against the new tip, and anything left out either rides the next gate or goes back to its owner with the reason. Tell an owner which gate job carries their SHA only once it is in that tip. Stay aware of the jobs you submitted: before each new gate, and whenever you are already in a turn, list your running and queued test runs. Cancel any whose tip is superseded or already known to fail. A job well past its usual queue or run time is a finding, not "still gating": inspect it once and fix the cause (a stuck or leaked slot, a lost job's leftovers) or send it to its owner. This is a check inside turns you already have, never a sleep or poll loop. A backend batch does not hold an independent frontend batch. Integrate and push that pinned SHA when green, verify the remote, and follow its CI. The integrator may finish publication. Assign service activation and usable verification with the service owner as part of requested delivery; a source-only handoff does not finish a requested deployed outcome. A change shared across services (credential, protocol or data format) lands and activates on all of them together; don't build dormant settings or transition code for it ([agent-system](../agent-system/SKILL.md)). For agent-skills, run relevant script/frontmatter checks and `skills-sync <SHA>`; instruction-only changes need no application gate or app-test queue reservation.
+Remove it with `git worktree remove <path>` once its work is pushed or merged. If git refuses because there are uncommitted changes, look at them instead of forcing it.
 
-A fix counts as delivered for integration only on the canonical branch or in the integration arbiter's queue for it. Never rely on someone else's bundle or side branch.
-A card may wait on release only with its exact SHA on canonical or in that queue; the daily release starts with [stranded-check](reference/push-and-ci.md#daily-release-strand-check).
+## Commit
 
-Do not force-push, discard another author's work, bypass hooks, or rewrite published history without explicit authorization. A push is separate from a service deployment; respect active user holds.
+Edit files with Edit/Write so the changes show in BawtHub's changes panel. Don't start new work on the default branch unless the user or the repository works that way; create a branch with `git switch -c <branch>`.
 
-Details when needed: [audit](reference/audit-and-slice.md), [messages](reference/message-style.md), [traceability](reference/task-traceability.md), [integration](reference/push-and-ci.md).
+1. Review `git diff`, and run the tests and checks that cover the change.
+2. Stage only the intended files by path: `git add -- <paths>`. Never stage `.env` files, keys or other secrets.
+3. Check `git diff --cached`, write the message to a file outside the repository, and commit with `git commit -F <file>`.
+4. Confirm the result with `git show --stat`.
+
+One commit holds one coherent change. Keep the subject around 70 characters, say what changed, and explain the reason in the body when it isn't obvious. Name the BawtHub task (`TASK-N`) when there is one and the repository's style allows it. If git has no author name or email, ask the user which to use; don't invent one or change their global configuration.
+
+Don't bypass hooks with `--no-verify`. Fix what they report, or tell the user why you can't.
+
+## Push and integrate
+
+Push when the user asked for it or the task includes it: `git push -u origin <branch>`. Open a pull request if the repository uses them. If the push is rejected, fetch, rebase or merge your own branch, rerun the affected tests, and push again. Then confirm the remote has your commit, and check its CI if it has any.
+
+Don't force-push a shared branch, rewrite published history, delete someone's branch or discard their work unless the user explicitly asks. Pushing code and deploying it are separate steps.
+
+If GitHub refuses access, the user can connect it in **Settings › Integrations**, under **Code hosting**. Never ask for a token in chat or put one in a command or remote URL.
+
+Get an [independent review](../peer-review/SKILL.md) when a mistake could lose data, leak a credential or take something down. Tell the user the branch, the commit and which checks ran.

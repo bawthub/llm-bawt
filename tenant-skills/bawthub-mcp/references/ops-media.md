@@ -3,20 +3,20 @@
 ## Operations
 
 Before service actions read `llm-bawt/reference/ops-actions.md` and discover the
-live catalog with ops_list_operations. It lists compact rows (slug, title,
+live catalog with <mcp>ops_list_operations. It lists compact rows (slug, title,
 summary, risk, category, argument names with `*` = required);
-ops_list_operations(slug=...) returns one operation's description, args_schema,
+<mcp>ops_list_operations(slug=...) returns one operation's description, args_schema,
 defaults and target. include_disabled=true helps investigation but does not
 enable execution.
 
-`ops_run(operation, args, idempotency_key)` validates args against the catalog.
+`<mcp>ops_run(operation, args, idempotency_key)` validates args against the catalog.
 Use a stable key for one logical request. Unknown/disabled operations, invalid
 arguments and executor failures are errors, not invitations to use Bash/SSH.
 Never retry an approval-required call: wait for its persisted result.
 
 Keep job_id. Approval-gated jobs deliver their terminal receipt as a new turn;
 do not poll (see [ops service notes](../../llm-bawt/reference/ops-actions.md)). Verify state/exit_code
-plus target health from that receipt; ops_job_status is a one-shot read; the reconciler records progress.
+plus target health from that receipt; <mcp>ops_job_status is a one-shot read; the reconciler records progress.
 output_tail_bytes adds bounded output. Queued or approved is not completed.
 Bridge/Redis restarts and production release need an approved card per run.
 Scheduling or forwarding a prompt cannot grant that authorization.
@@ -24,15 +24,15 @@ Scheduling or forwarding a prompt cannot grant that authorization.
 ### Delegated ops approval (`approve_ops`, TASK-1609)
 
 A bot holding the `approve_ops` grant tag (shown in gold as "Ops approver")
-may decide other bots' pending ops_run approval cards:
+may decide other bots' pending <mcp>ops_run approval cards:
 
-- ops_approvals_list(): the pending ops_run cards you may decide, oldest
+- <mcp>ops_approvals_list(): the pending <mcp>ops_run cards you may decide, oldest
   first, with sensitive args masked. Cards your own bot filed, cards from
   private bots and other users' cards are never listed.
-- ops_approvals_get(request_id): read one eligible card by ID, pending or
+- <mcp>ops_approvals_get(request_id): read one eligible card by ID, pending or
   resolved, with sensitive args masked. Use it for an approval notice; the
   resolver's reason is visible only to that resolver.
-- ops_approval_resolve(request_id, decision="approve"|"deny", reason): the
+- <mcp>ops_approval_resolve(request_id, decision="approve"|"deny", reason): the
   reason is required and shown on the card as "Approved/Denied by <you>". The
   approved job then runs and delivers its receipt exactly as for a person's
   approval.
@@ -49,18 +49,18 @@ when the fanout table is first created are baselined, not notified retroactively
 
 You act only as yourself (the signed turn decides who you are). Refusal codes:
 grant_required (you don't hold approve_ops), self_approval_refused (your own
-bot's card: another holder or the operator decides it), not_ops_card (only ops_run
+bot's card: another holder or the operator decides it), not_ops_card (only <mcp>ops_run
 cards; other approvals stay with a person), not_found, already_resolved (with
 the stored decision; first decision wins, the operator's included), unauthorized /
 turn_capability_required / turn_capability_invalid (no valid signed turn).
 
-The grant moves only through bots_grant_set(bot_id, tag, granted, reason), or
+The grant moves only through <mcp>bots_grant_set(bot_id, tag, granted, reason), or
 through a signed-in person on BawtHub Bot Tags. Only bots holding the
 grant-manager role may call it (runtime setting
 ops_grant_manager_capability; unset means persons only). Never your own grant,
 never a private bot. Refusals: not_grant_manager, self_grant_refused,
-access_denied. Every other tag writer (bots_profile_patch, profile PATCH, the
-tag routes) refuses grant tags with grant_locked, and bots_profile_patch
+access_denied. Every other tag writer (<mcp>bots_profile_patch, profile PATCH, the
+tag routes) refuses grant tags with grant_locked, and <mcp>bots_profile_patch
 refuses grant-manager role tags with tag_locked. The grant changes who may
 decide a card, not the authorization rules in
 `llm-bawt/reference/ops-actions.md`: a holder may approve every card class,
@@ -68,12 +68,12 @@ including production release, deploy, rollback and bridge/Redis restarts.
 
 ## Media library and downloads
 
-Start with media_lookup(query, kind): kind=auto searches movie+series, or choose
+Start with <mcp>media_lookup(query, kind): kind=auto searches movie+series, or choose
 movie/series. Query can be a title or external ID (tmdb:NNN for movies,
 tvdb:NNN for series, imdb:ttNNN where supported). Resolve ambiguity and existing
 library status before adding.
 
-`media_add(kind, external_id=...)` uses an exact lookup ID. query is supported
+`<mcp>media_add(kind, external_id=...)` uses an exact lookup ID. query is supported
 but chooses the first match, so is unsuitable for ambiguous titles.
 Either query or external_id is required. Existing titles return an
 already_in_library flag instead of duplicating them.
@@ -84,15 +84,15 @@ already_in_library flag instead of duplicating them.
 - Series monitor: all, future, missing, existing, firstSeason, latestSeason, none.
 - Movie minimum_availability: announced, inCinemas, released, preDB.
 
-media_pipeline_status traces one title across library, queue and history.
-media_queue reads Sonarr/Radarr/SAB queues, bounded per service.
-media_history kind=all|movie|series, event=grabbed|imported|failed or omit.
-media_library_stats is the compact overview. Check per-service errors even when
+<mcp>media_pipeline_status traces one title across library, queue and history.
+<mcp>media_queue reads Sonarr/Radarr/SAB queues, bounded per service.
+<mcp>media_history kind=all|movie|series, event=grabbed|imported|failed or omit.
+<mcp>media_library_stats is the compact overview. Check per-service errors even when
 some of the response succeeded.
 
 ## Image generation
 
-`generate_image(prompt, provider="grok"|"openai")` generates a durable asset plus
+`<mcp>generate_image(prompt, provider="grok"|"openai")` generates a durable asset plus
 an inline image. Grok is the compatibility default; optional model/aspect_ratio/
 resolution must be supported by the selected provider. user_id scopes ownership.
 Read the returned image before deciding whether to iterate. Reuse its asset_id
@@ -101,7 +101,7 @@ Inspect error payloads rather than claiming an image was generated.
 
 ## PDF conversion
 
-`pdf_convert(ref, max_pages=100)` turns a PDF in BawtHub media (`ma_` id or
+`<mcp>pdf_convert(ref, max_pages=100)` turns a PDF in BawtHub media (`ma_` id or
 upload URL) into a Markdown file plus one image per chart, diagram or photo,
 all stored in media. Tables stay Markdown tables; figures are linked where
 they appear. Read `markdown.agent_url` first (curl it from tools), then fetch
@@ -112,29 +112,69 @@ the optional converter service is off on this install: tell the user.
 
 ## Playground
 
-`playground_send(bot_id, title, note=None, asset_id=None | content=..., format="html"|"markdown"|"text")`
+`<mcp>playground_send(bot_id, title, note=None, asset_id=None | content=..., format="html"|"markdown"|"text", replaces=None)`
 sends the user one artifact for Bots → Playground (`/bots/playground`): an existing `ma_…` asset (any
-media; bytes are copied) or inline content up to 1 MB. The user can view it once;
-closing it deletes it. Signed caller only, sent as that bot. A bell entry links to
-the page. Use it for something worth looking at, not routine results.
+media; bytes are copied) or inline content up to 1 MB. It stays in the user's
+Playground until they delete it. Signed caller only, sent as that bot. A bell entry
+links to the page. Use it for something worth looking at, not routine results.
+
+Revise as a file, never by retyping it inline. Inline `content` is only for a
+small first send. For any later change, to your artifact or another bot's:
+
+```sh
+bh-playground pull pg_…            # ./pg_….html; never marks it read
+# Edit the file as usual
+bh-playground push pg_….html --replaces pg_…   # prints asset_id and the call
+```
+
+then `<mcp>playground_send(bot_id, title, asset_id=…, replaces="pg_…")`. It updates
+in place, live in an open viewer, with no new bell. The card names who revised it,
+and earlier versions stay recoverable: `bh-playground versions pg_…`, then
+`pull --revision N`. Without `--replaces` the push becomes a new artifact.
+
+HTML runs in a sandboxed frame with no sign-in, so it can't fetch the user's
+uploads itself. To embed one, put its path in a static `src` or `poster` attribute
+of an `<img>`, `<video>`, `<audio>` or `<source>`:
+`<video controls src="/api/chat/uploads/ma_…"></video>` (`/thumb` or `/preview` for
+image variants). The viewer loads those for the frame, up to 256 MB each, on any host
+the user opens it from. Uploads set from your own script, CSS `url()` or links don't load.
+
+A mockup of BawtHub UI opts into the app's own CSS with
+`<meta name="bawthub-styles" content="app">` in its HTML: the viewer and the chat card
+preview then load the app's compiled stylesheet and theme variables, so the app's
+real classes and copied component markup look like the app. Only classes the app
+already uses are styled; use inline `style` for new looks. Without the meta the page
+renders plain, as any other web page. The flag lives in the HTML, so revisions keep it.
+
+## Secrets from the user
+
+When you need a password, API key or token the user hasn't given you, call
+`<mcp>secret_request(name, purpose, expires="never"|"1h"|"1d"|"7d"|"30d")`. It shows the
+user a form in chat; the value goes to the encrypted store, never into chat or
+your context. End your turn; the user's "Saved secret `NAME`" message wakes you.
+Then read it inline in the command that needs it, e.g.
+`curl -H "Authorization: Bearer $(bawt-secret NAME)" …`. Never echo, log or store
+it. `bawt-secret` exits 1 when the secret is missing or expired: ask again.
+Names are lowercase `[a-z0-9_.-]`; reusing a name lets the user replace it.
+The user manages them in Settings → Bot secrets.
 
 ## Speech and home audio
 
-`home_audio_devices()` lists allowlisted Home Assistant targets and a voice-catalog
+`<mcp>home_audio_devices()` lists allowlisted Home Assistant targets and a voice-catalog
 URL. Entity IDs matter: the Basement Speaker currently has the legacy entity ID
 `media_player.bathroom_speaker`. Never infer a target or broadcast to All by default.
 
-- `speech_generate(text, bot_id, voice?)` renders a durable PCM WAV without playing
+- `<mcp>speech_generate(text, bot_id, voice?)` renders a durable PCM WAV without playing
   it. Omitted voice uses that bot's configured default; missing/unavailable voices
   fail rather than silently switching voices. Returns asset_id and duration.
-- `home_audio_enqueue(target, bot_id, idempotency_key, text=..., voice=...)` renders
-  and plays asynchronously; alternatively pass `asset_id` from speech_generate.
+- `<mcp>home_audio_enqueue(target, bot_id, idempotency_key, text=..., voice=...)` renders
+  and plays asynchronously; alternatively pass `asset_id` from <mcp>speech_generate.
   Exactly one of text or asset_id. Reuse a key for retries of the SAME request.
   Same key with different input fails. Text limit 4,000 characters / five minutes.
-- `home_audio_status(job_id)` reads durable state. queued/preparing/playing are
+- `<mcp>home_audio_status(job_id)` reads durable state. queued/preparing/playing are
   not completion. completed requires observing this media URL playing then ending.
   failed/interrupted may have played partly; do not automatically retry them.
-- `home_audio_cancel(job_id)` cancels queued jobs only. It never stops a user's
+- `<mcp>home_audio_cancel(job_id)` cancels queued jobs only. It never stops a user's
   music or an active announcement; check the returned status.
 
 One global FIFO serializes bot announcements, including Cast groups. Busy/paused
@@ -147,7 +187,7 @@ queue and can still interrupt it. Never modify the garage-door safety automation
 Announcement playback reuses one Garage object and one asset row via the existing
 upload routine's named-replacement option. Job `asset_id` identifies the current
 playback slot, not a saved copy of that job's audio; never reuse it as clip input.
-Use enqueue's text mode for disposable announcements. `speech_generate` explicitly
+Use enqueue's text mode for disposable announcements. `<mcp>speech_generate` explicitly
 creates a separate saved clip under normal media-retention rules. Each playback
 gets a fresh query version and no-store response to avoid cached speech.
 
@@ -160,7 +200,7 @@ not live activation; don't announce that this works until a real playback test.
 
 ## Phone notifications
 
-`notify_user(bot_id, message, title=None, urgency="normal", link=None, dedupe_key=None)`
+`<mcp>notify_user(bot_id, message, title=None, urgency="normal", link=None, dedupe_key=None)`
 pushes to the user's phone through Home Assistant `notify.<service>`.
 
 - **When:** an approval waiting on the user, a release/deploy that finished or
@@ -198,8 +238,8 @@ page rather than treating snippets as the full document.
 
 ### X public-post search
 
-`x_search(query, max_results=10, start_time?, end_time?, next_token?, sort_order="recency", include_authors=false)`
-and `x_counts(query, granularity="hour", start_time?, end_time?, next_token?)` use the
+`<mcp>x_search(query, max_results=10, start_time?, end_time?, next_token?, sort_order="recency", include_authors=false)`
+and `<mcp>x_counts(query, granularity="hour", start_time?, end_time?, next_token?)` use the
 X API directly, not web indexing. Connect **X (Twitter)** under **Settings →
 Integrations → Search** (`/settings/integrations#integration-accounts-search`),
 or during optional first-run setup. Get an app-only bearer token from the
@@ -228,9 +268,9 @@ for the requested X API search or confirm no posts matched.
   `include_authors=true` adds `author {username, name, verified, followers}` and
   handle URLs, but X bills returned user objects separately — opt in only when
   attribution matters (news credibility, "who said it").
-- `x_counts` returns volume buckets (`minute|hour|day`), `total`, and the top-5
+- `<mcp>x_counts` returns volume buckets (`minute|hour|day`), `total`, and the top-5
   `peaks`, no posts. Efficient larger-period pattern: counts over the window →
-  pick peak buckets → `x_search` each peak's `start_time`/`end_time` with
+  pick peak buckets → `<mcp>x_search` each peak's `start_time`/`end_time` with
   `sort_order=relevancy`, `-is:retweet` and a `min_reposts:` floor. Counts can
   differ slightly from search results (search applies extra compliance filtering).
 - Missing credentials, invalid token, exhausted credits, forbidden access,
@@ -240,10 +280,10 @@ for the requested X API search or confirm no posts matched.
   Set credit/spending limits in console.x.com. Health polling checks stored
   credentials only; it does not prove live search entitlement or credit balance.
 
-## Browser-check sessions (`browser_check_session`, TASK-1659)
+## Browser-check sessions (`<mcp>browser_check_session`, TASK-1659)
 
 When a BawtHub deployment has sign-in sessions on, a bot's Playwright
-browser or `curl` gets the sign-in page or a 401. `browser_check_session`
+browser or `curl` gets the sign-in page or a 401. `<mcp>browser_check_session`
 (no arguments) mints a session for the reserved, non-admin
 `browser-check` account on your behalf:
 - The bot is taken from your trusted turn and recorded on the session.

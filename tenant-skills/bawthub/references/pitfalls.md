@@ -76,7 +76,7 @@ reconnect is normal). If a user reports unexplained SSE drops, check
 
 For a publish changing `prisma/schema.prisma`, apply the reviewed DB change
 (`make db-push-ui` using the candidate schema), then fast-forward the shared
-checkout and immediately run `bawthub.restart-frontend` through `ops_run`, back
+checkout and immediately run `bawthub.restart-frontend` through `<mcp>ops_run`, back
 to back. DEV startup regenerates the Prisma client; until source and client
 match, the API drift guard refuses requests. Do not leave the restart for a later
 handoff. Before the publication receipt, probe DEV `/api/tasks/board`:

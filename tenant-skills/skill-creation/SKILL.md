@@ -1,16 +1,16 @@
 ---
 name: skill-creation
-description: Create, edit and publish skills in agent-skills. Covers concise instructions, one authoritative policy source, isolated editing, validation and skills-sync.
+description: Create and edit skills for this installation's bots. Covers concise instructions, one authoritative policy source, validation and installing from a Git source.
 ---
 
 # Creating and updating skills
 
-Author skills in the configured skills repository, not the generated plugin. Use an isolated worktree and the [git workflow](../git-commits/SKILL.md); do not author in the live checkout.
+Keep your own skills in a Git repository of yours, one directory per skill with a `SKILL.md` inside, and use the [git workflow](../git-commits/SKILL.md). Never edit the installed copies: the skills that come with BawtHub are replaced by its updates, and installed sources by theirs.
 
 Keep each skill brief: when it applies, the few constraints that matter, and links to technical references. Trust the model to choose routine implementation details. Prefer replacing outdated guidance to appending another exception. Do not turn an incident into a universal prohibition.
 
-Use valid YAML frontmatter with a matching kebab-case `name` and a specific description under 450 characters. Keep operational details out of unrelated skills. Each policy has one authoritative home; other skills link to it.
+Use valid YAML frontmatter with a matching kebab-case `name` and a specific description under 450 characters. Write BawtHub MCP tools as `<mcp>tool_name` ([meaning](../bawthub-mcp/SKILL.md#tool-names-mcp-is-your-harness-prefix)). Each policy has one authoritative home; other skills link to it. Every executable in a skill's `scripts/` answers `--help`. Never put passwords, tokens or keys in a skill.
 
-Check frontmatter with `python3 scripts/test_skill_frontmatter.py` and run relevant script tests when helpers change. Instruction-only changes need consistency review, not an application full-suite run. Publish with `skills-sync <SHA>`, which refuses to push a SHA whose frontmatter fails that check, and verify both remote and live checkout.
+To install or update, push the repository, then have the user add or update it in **Bots › Skills › Sources**. Confirm the skill is listed there before relying on it.
 
-Factual corrections and consolidation are routine maintenance. Changes that add mandatory gates or broaden decision authority require the operator's approval. The `product-skills.json` allowlist defines portable source. Put installation facts and personal workflows in the private overlay, never in product source. Run the product export, secret scan, and private denylist checks before publishing; retain their dated receipt.
+Factual corrections and consolidation are routine maintenance. Changes that add mandatory steps or broaden what bots may decide need the user's approval.

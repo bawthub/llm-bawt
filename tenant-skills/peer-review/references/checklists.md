@@ -32,7 +32,7 @@ evidence (file:line, query, test), not a box to tick.
   ever treated as permission for a fallback?
 
 **Ops and service actions**
-- Mutations go through the ops catalog (`ops_run`), never manual Bash/SSH.
+- Mutations go through the ops catalog (`<mcp>ops_run`), never manual Bash/SSH.
 - Queued, approved and completed are distinct states. Does the code and its UI
   say which one actually happened?
 

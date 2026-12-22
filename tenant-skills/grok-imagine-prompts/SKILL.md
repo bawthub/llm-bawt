@@ -1,11 +1,11 @@
 ---
 name: grok-imagine-prompts
-description: Prompt engineering for Grok Imagine (xAI Aurora) image generation. Use BEFORE writing any prompt for generate_image / mcp__bawthub__generate_image. Covers the prompt formula, style control, composition, lighting, anti-anime-drift, iterative editing, and video prompts. Trigger on any image generation request — logos, portraits, landscapes, product shots, concept art, avatars, icons, banners.
+description: Prompt engineering for Grok Imagine (xAI Aurora) image generation. Use BEFORE writing any prompt for <mcp>generate_image. Covers the prompt formula, style control, composition, lighting, anti-anime-drift, iterative editing, and video prompts. Trigger on any image generation request — logos, portraits, landscapes, product shots, concept art, avatars, icons, banners.
 ---
 
 # Grok Imagine Prompt Craft
 
-You have `generate_image` (MCP tool). It takes `prompt`, `aspect_ratio` (1:1, 16:9, 9:16, 4:3), `resolution` (1k, 2k), and `reference_asset_id` (for iterative edits on a prior image). This skill teaches you how to write prompts that produce excellent results on the first pass and refine fast.
+You have `<mcp>generate_image` (MCP tool). It takes `prompt`, `aspect_ratio` (1:1, 16:9, 9:16, 4:3), `resolution` (1k, 2k), and `reference_asset_id` (for iterative edits on a prior image). This skill teaches you how to write prompts that produce excellent results on the first pass and refine fast.
 
 ## The Formula
 
@@ -138,7 +138,7 @@ When generating video (if/when supported through our tools):
 
 ## Rules
 
-1. ALWAYS load this skill before writing a `generate_image` prompt. Don't wing it.
+1. ALWAYS load this skill before writing a `<mcp>generate_image` prompt. Don't wing it.
 2. Front-load the subject and its most important visual features — Aurora weights early tokens more.
 3. Pick ONE style direction and commit. Mixing "anime" + "photorealistic" = mud.
 4. Lighting is not optional. Every prompt must specify lighting. It's the single biggest quality lever.
