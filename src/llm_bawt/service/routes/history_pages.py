@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from ...sessions.session_events import publish_messages_removed
 from ..dependencies import get_media_asset_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
@@ -970,6 +971,7 @@ def wipe_turn_route(turn_id: str):
         raise internal_error(e, f"Failed to wipe turn {turn_id}") from e
     # Cached instances would otherwise keep serving the wiped messages.
     get_service().invalidate_bot_instances(result["bot_id"])
+    publish_messages_removed(result["bot_id"], result.get("user_id"), result["message_ids"], turn_id)
     log.info("Wiped turn %s for bot %s: %d messages, %d tool calls", turn_id,
              result["bot_id"], len(result["message_ids"]), result["tool_calls_deleted"])
     return {"ok": True, **result}
@@ -1016,6 +1018,7 @@ def delete_message(
         # Evict cached LLMBawt instances so their in-memory history_manager
         # doesn't keep serving the just-forgotten message on the next turn.
         service.invalidate_bot_instances(effective_bot_id)
+        publish_messages_removed(effective_bot_id, owner, [message_id])
 
         return HistoryClearResponse(
             success=True,

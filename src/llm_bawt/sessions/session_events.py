@@ -60,6 +60,30 @@ def publish_title_sync(bot_id: str, user_id: str | None, session_id: str,
                "session_metadata": {"title": title, "title_source": title_source}}
     if not user_id:
         return
+    _publish_from_thread(bot_id, user_id, session_updated_event(bot_id, user_id, session))
+
+
+def publish_messages_removed(bot_id: str, user_id: str | None, message_ids: list[str],
+                             turn_id: str | None = None) -> None:
+    """Tell every open window these stored messages are gone (TASK-3832).
+
+    ``turn_id`` is set when the whole turn was wiped, so windows also drop its
+    tool calls when its prompt is kept. Called from synchronous routes.
+    """
+    if not user_id or not (message_ids or turn_id):
+        return
+    _publish_from_thread(bot_id, user_id, {
+        "_type": "messages_removed",
+        "bot_id": bot_id,
+        "user_id": user_id,
+        "message_ids": message_ids,
+        "turn_id": turn_id,
+        "ts": time.time(),
+    })
+
+
+def _publish_from_thread(bot_id: str, user_id: str, event: dict[str, Any]) -> None:
+    """Best-effort publish from a worker thread, with its own short-lived client."""
     try:
         import redis
 
@@ -72,12 +96,11 @@ def publish_title_sync(bot_id: str, user_id: str | None, session_id: str,
             return
         client = redis.Redis.from_url(url, socket_connect_timeout=2.0, socket_timeout=2.0)
         try:
-            payload = json.dumps(session_updated_event(bot_id, user_id, session),
-                                 ensure_ascii=False, default=str)
+            payload = json.dumps(event, ensure_ascii=False, default=str)
             client.xadd(_stream_key(bot_id, user_id), {"payload": payload},
                         maxlen=UNIFIED_STREAM_MAXLEN, approximate=True)
         finally:
             client.close()
     except Exception:
-        logger.warning("session_updated publish failed for %s/%s", bot_id, user_id,
+        logger.warning("%s publish failed for %s/%s", event["_type"], bot_id, user_id,
                        exc_info=True)

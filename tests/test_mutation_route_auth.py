@@ -113,12 +113,16 @@ def test_wipe_turn_maps_outcomes(app, monkeypatch):
     http, svc, _ = app
     ok = {"Authorization": "Bearer good"}
     monkeypatch.setattr(dependencies, "get_turn_log_store", lambda: SimpleNamespace(engine=object()))
+    published = []
+    monkeypatch.setattr(history_pages, "publish_messages_removed", lambda *a: published.append(a))
     monkeypatch.setattr(turn_wipe, "wipe_turn", lambda engine, tid: {
-        "turn_id": tid, "bot_id": "b", "message_ids": ["m1", "m2"],
+        "turn_id": tid, "bot_id": "b", "user_id": "sample-user", "message_ids": ["m1", "m2"],
         "archived_copies_deleted": 0, "tool_calls_deleted": 1})
     resp = http.post("/v1/turn-logs/t1/wipe", headers=ok)
     assert resp.status_code == 200 and resp.json()["message_ids"] == ["m1", "m2"]
     svc.invalidate_bot_instances.assert_called_with("b")
+    # TASK-3832: open chats are told which messages went.
+    assert published == [("b", "sample-user", ["m1", "m2"], "t1")]
 
     def refuse(exc):
         def _raise(engine, tid):
@@ -128,3 +132,16 @@ def test_wipe_turn_maps_outcomes(app, monkeypatch):
     assert http.post("/v1/turn-logs/t1/wipe", headers=ok).status_code == 404
     monkeypatch.setattr(turn_wipe, "wipe_turn", refuse(turn_wipe.TurnStillRunning))
     assert http.post("/v1/turn-logs/t1/wipe", headers=ok).status_code == 409
+    assert len(published) == 1
+
+
+def test_deleting_one_message_tells_open_chats(app, monkeypatch):
+    http, _, client = app
+    published = []
+    monkeypatch.setattr(history_pages, "publish_messages_removed", lambda *a: published.append(a))
+    client.ignore_message_by_id.return_value = True
+    url, ok = "/v1/history/m1?bot_id=b&user_id=sample-user", {"Authorization": "Bearer good"}
+    assert http.delete(url, headers=ok).status_code == 200
+    client.ignore_message_by_id.return_value = False
+    assert http.delete(url, headers=ok).status_code == 404
+    assert published == [("b", "sample-user", ["m1"])]

@@ -37,7 +37,7 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
     """Delete the turn, its messages and its tool-call rows in one transaction."""
     with engine.begin() as conn:
         turn = conn.execute(text(
-            "SELECT id, bot_id, status, trigger_message_id, assistant_message_id "
+            "SELECT id, bot_id, user_id, status, trigger_message_id, assistant_message_id "
             "FROM turn_logs WHERE id = :id FOR UPDATE"), {"id": turn_id}).first()
         if turn is None:
             raise TurnNotFound(turn_id)
@@ -73,6 +73,7 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
     return {
         "turn_id": turn_id,
         "bot_id": turn.bot_id,
+        "user_id": turn.user_id,
         "message_ids": sorted(str(r[0]) for r in messages),
         "archived_copies_deleted": len(archived),
         "tool_calls_deleted": len(tools),
