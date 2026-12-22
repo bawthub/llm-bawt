@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import tomllib
@@ -97,6 +98,11 @@ class _App(BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = _reply
 
 
+# The image has both; the test runner image does not have to.
+needs_tools = pytest.mark.skipif(
+    not (shutil.which("jq") and shutil.which("curl")), reason="the helper scripts need jq and curl")
+
+
 @pytest.fixture
 def run():
     _App.seen.clear()
@@ -113,6 +119,7 @@ def run():
     server.server_close()
 
 
+@needs_tools
 def test_upload_belongs_to_the_calling_bot(run, tmp_path):
     file = tmp_path / "note.txt"
     file.write_text("hi")
@@ -125,6 +132,7 @@ def test_upload_belongs_to_the_calling_bot(run, tmp_path):
     assert headers["x-llm-bawt-task-turn-context"] == "turn-cap"
 
 
+@needs_tools
 def test_upload_outside_a_turn_needs_an_owner(run, tmp_path):
     file = tmp_path / "note.txt"
     file.write_text("hi")
@@ -135,6 +143,7 @@ def test_upload_outside_a_turn_needs_an_owner(run, tmp_path):
     assert _App.seen[-1][2]["x-entity-id"] == "sample-user"
 
 
+@needs_tools
 def test_testbot_creates_a_marked_throwaway_and_deletes_its_data(run):
     created = run("bawt-testbot", "create", "sample-bot", "--endpoint", "7", LLM_BAWT_TASK_TURN_CONTEXT="turn-cap")
     assert created.returncode == 0, created.stderr
