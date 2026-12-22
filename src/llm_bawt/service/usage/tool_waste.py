@@ -82,7 +82,8 @@ def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = N
     """Windowed rows for :func:`compute`, protected and bot-less rows excluded in SQL."""
     days = max(1, min(int(days), MAX_DAYS))
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
-    prot = sorted({p.lower() for p in protected}) or ["\x00"]
+    # NOT IN needs a value; compute() drops blank bot ids anyway.
+    prot = sorted({p.lower() for p in protected}) or [""]
     params = {"since": since, "prot": prot}
     calls = _dicts(conn.execute(text("""
         SELECT c.bot_id, c.turn_id, c.tool_name, c.response_id, c.result_total_tokens,
@@ -102,7 +103,7 @@ def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = N
     usage = dict(conn.execute(text(f"""
         SELECT id, token_usage_json FROM turn_logs
         WHERE created_at >= :since AND {CONTEXT_ACTION_SQL}
-    """), {"since": since}).tuples().all())
+    """), {"since": since}).all())
     responses = _dicts(conn.execute(text("""
         SELECT r.turn_id, r.response_id, r.host_parent, r.first_seen_seq
         FROM llm_response_records r JOIN turn_logs t ON t.id = r.turn_id
