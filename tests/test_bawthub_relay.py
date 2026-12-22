@@ -30,6 +30,7 @@ def client(monkeypatch):
     monkeypatch.setattr(bawthub_relay, "open_task_turn_context", fake_open)
     monkeypatch.setattr(bawthub_relay, "_client",
                         httpx.AsyncClient(transport=httpx.MockTransport(_upstream)))
+    monkeypatch.setattr(bawthub_relay.bot_admin_access, "is_enabled", lambda: False)
     monkeypatch.setenv("LLM_BAWT_TASK_API_URL", "http://hub.test:3000")
     app = FastAPI()
     app.include_router(bawthub_relay.router)
@@ -85,7 +86,7 @@ def test_refuses_writes(client, method):
     # go through the MCP task tools.
     res = client.request(method, "/v1/bawthub/api/tasks/tasks/reorder", json={},
                          headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
-    assert res.status_code == 405
+    assert res.status_code == 403
     assert not SEEN
 
 
@@ -101,5 +102,5 @@ def test_feedback_item_patch_is_the_one_relayed_write(client):
 @pytest.mark.parametrize("path", ["feedback/fb1/motion-recording", "feedback", "tasks/TASK-1"])
 def test_no_other_patch_is_relayed(client, path):
     res = client.patch(f"/v1/bawthub/api/{path}", json={}, headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
-    assert res.status_code in (404, 405)
+    assert res.status_code == 403
     assert not SEEN

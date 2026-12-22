@@ -21,13 +21,20 @@ usage:
       on a terminal (--raw: the body as received).
 
 APIs (picked from the path):
-  /api/tasks/...    BawtHub (Hono) task and project reads (GET only),
-                    reached through llm-bawt's /v1/bawthub relay as your bot.
-                    Writes go through the MCP task tools; other /api routes
-                    are refused. Needs a bot turn: the API key file alone
-                    (e.g. `bh api` run from the host) gets 403 here.
-                    Spec: GET /api/openapi.json
+  /api/...          BawtHub (Hono), reached through llm-bawt's /v1/bawthub
+                    relay as your bot. Task and project reads always work;
+                    their writes go through the MCP task tools. Needs a bot
+                    turn: the API key file alone (e.g. `bh api` run from the
+                    host) gets 403 here. Spec: GET /api/openapi.json
   anything else     llm-bawt (FastAPI). Spec: /openapi.json
+
+admin settings:
+  Voices, preferences, models, skills, jobs, server access, updates, and
+  deleting messages or memory work only when "Let bots change admin settings"
+  is on (Tools > Approvals). You act for the user of your turn, and each write
+  is recorded. Message and memory deletes need bot_id and user_id. Approvals,
+  sign-in and saved keys stay with a person. `endpoints` lists refused routes
+  too; the reply to a refused call says why.
 
 examples:
   # Playground cleanup: find, list, archive, delete
@@ -39,12 +46,13 @@ examples:
   # a BawtHub endpoint
   bh api endpoints --api hub tasks
   bh api get /api/tasks/tasks/TASK-3418
+  bh api get /api/preferences
+  bh api get /api/v1/tts/admin/config   # voice server settings; not in the spec
 
 auth (never printed, never in argv):
   Your turn's signed capability ($LLM_BAWT_TASK_TURN_CONTEXT); outside a
-  turn, the API key file ($LLM_BAWT_API_KEY_FILE). Calls run as your bot with
-  its existing permissions; bh api adds none. Prefer an endpoint over pgq:
-  pgq is for reads no endpoint covers.
+  turn, the API key file ($LLM_BAWT_API_KEY_FILE). Prefer an endpoint over
+  pgq: pgq is for reads no endpoint covers.
 
 env:
   LLM_BAWT_API_URL   llm-bawt app (default http://app:8642)
@@ -69,7 +77,7 @@ from pathlib import Path
 PROG = "bh api"
 METHODS = ("get", "post", "put", "patch", "delete")
 HUB_RELAY = "/v1/bawthub"
-HUB_SCOPE = ("/api/tasks/", "/api/tasks")
+HUB_TASKS = ("/api/tasks/", "/api/tasks")
 SPECS = {"llm": "/openapi.json", "hub": HUB_RELAY + "/api/openapi.json"}
 
 
@@ -199,8 +207,8 @@ def cmd_endpoints(args: list[str]) -> int:
             errors.append(str(err))
             continue
         for method, path, op in operations(spec):
-            if name == "hub" and (method != "get" or not path.startswith(HUB_SCOPE)):
-                continue  # the relay refuses the rest
+            if name == "hub" and method != "get" and path.startswith(HUB_TASKS):
+                continue  # task writes go through the MCP tools
             line = f"{method.upper():<7}{path}"
             summ = summary_of(op)
             if rx and not rx.search(f"{method} {path} {summ}"):

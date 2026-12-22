@@ -57,7 +57,7 @@ def grant_api(api, monkeypatch):  # noqa: F811
         return SimpleNamespace(bot_id=token.removeprefix("turn:"))
 
     monkeypatch.setattr(grant_routes, "get_service", lambda: SimpleNamespace(config=None))
-    monkeypatch.setattr(grant_routes, "require_service_token", bearer)
+    monkeypatch.setattr(grant_routes, "check_service_bearer", bearer)
     monkeypatch.setattr(grant_routes, "open_task_turn_context", open_turn)
     api.client.app.include_router(grant_routes.router)
     api.settings = settings

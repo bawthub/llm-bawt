@@ -1,7 +1,8 @@
 """The service-bearer dependency for BawtHub-only routes (TASK-1472).
 
-Routes BawtHub's server calls with the exported service token, never a bot:
-the bridges don't mount the token, so a bot can't present it. Use as a router
+Routes BawtHub's server calls with the exported service token. The bridges don't
+mount the token, so a bot can't present it; a bot reaches only the routes listed
+in ``service/bot_admin_access.py``, by its signed turn (TASK-3840). Use as a router
 dependency so the bearer is checked before anything else, including body
 parsing (parse bodies in the handler, not as declared parameters).
 """
@@ -12,15 +13,23 @@ from typing import TypeVar
 
 from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from llm_bawt.bawthub_auth import TokenCheck, service_token_source
+from llm_bawt.service import bot_admin_access
+from llm_bawt.task_turn_context import (
+    TASK_TURN_CONTEXT_HEADER,
+    TaskTurnContextError,
+    open_task_turn_context,
+)
 
 NO_STORE = {"Cache-Control": "no-store"}
 
 Body = TypeVar("Body", bound=BaseModel)
 
 
-def require_service_token(authorization: str | None = Header(default=None)) -> None:
+def check_service_bearer(authorization: str | None) -> None:
+    """Refuse unless ``authorization`` is BawtHub's service bearer."""
     result = service_token_source().check(authorization)
     if result is TokenCheck.OK:
         return
@@ -29,9 +38,35 @@ def require_service_token(authorization: str | None = Header(default=None)) -> N
     raise HTTPException(401, "unauthorized", headers={**NO_STORE, "WWW-Authenticate": "Bearer"})
 
 
-def require_mutation_service_token(authorization: str | None = Header(default=None)) -> None:
+async def require_service_token(request: Request, authorization: str | None = Header(default=None)) -> None:
+    """BawtHub's service bearer, or a bot's signed turn on a route opened to bots.
+
+    The second caller exists only while the ``bot_admin_access`` setting is on
+    (TASK-3840); ``service/bot_admin_access.py`` lists its routes.
+    """
+    capability = request.headers.get(TASK_TURN_CONTEXT_HEADER)
+    if authorization is None and capability and await _bot_admitted(request, capability):
+        return
+    await run_in_threadpool(check_service_bearer, authorization)
+
+
+async def _bot_admitted(request: Request, capability: str) -> bool:
+    try:
+        turn = open_task_turn_context(capability)
+    except TaskTurnContextError:
+        return False
+    if not await run_in_threadpool(bot_admin_access.is_enabled):
+        return False
+    await run_in_threadpool(bot_admin_access.authorize, turn, request.method, request.scope["path"],
+                            request.query_params.multi_items(), await request.body())
+    return True
+
+
+async def require_mutation_service_token(
+    request: Request, authorization: str | None = Header(default=None),
+) -> None:
     """History/memory mutations need BawtHub's service bearer (TASK-2279)."""
-    require_service_token(authorization)
+    await require_service_token(request, authorization)
 
 
 async def read_body(request: Request, model: type[Body]) -> Body:
@@ -49,5 +84,5 @@ async def read_body(request: Request, model: type[Body]) -> Body:
 
 
 __all__ = [
-    "NO_STORE", "read_body", "require_mutation_service_token", "require_service_token",
+    "NO_STORE", "check_service_bearer", "read_body", "require_mutation_service_token", "require_service_token",
 ]

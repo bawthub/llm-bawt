@@ -33,7 +33,7 @@ from ...task_turn_context import (
 from ..dependencies import get_service
 from . import settings as profile_routes
 from .bot_tags import bot_tag_store
-from .service_auth import NO_STORE, read_body, require_service_token
+from .service_auth import NO_STORE, check_service_bearer, read_body
 
 router = APIRouter(tags=["System"])
 
@@ -77,7 +77,7 @@ async def _actor(request: Request, authorization: str | None) -> tuple[grants.Gr
             raise HTTPException(422, "a bot's actor comes from its signed turn, not the body",
                                 headers=NO_STORE)
         return grants.GrantActor.for_bot(caller.bot_id), body
-    require_service_token(authorization)
+    check_service_bearer(authorization)
     body = await read_body(request, GrantWrite)
     return grants.GrantActor.for_person(body.actor), body
 
