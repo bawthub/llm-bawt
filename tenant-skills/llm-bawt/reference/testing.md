@@ -1,8 +1,8 @@
 # Testing
 
-## In the user's repositories
+## Where tests run
 
-Use the repository's own test commands. Find them in its contributing guide, agent instructions, `package.json` scripts, Makefile or CI configuration, and run them from the checkout or worktree that holds your change.
+In the user's repositories, use each repository's own test commands. Find them in the repository's contributing guide, agent instructions, `package.json` scripts, Makefile or CI configuration, and run them from the checkout or worktree that holds your change.
 
 - Run the tests that cover the change first. Run the full suite when the repository asks for it or the change is broad.
 - Add a regression test for a bug fix when practical. Wait on events or results in tests, not on sleeps or tight time limits.
