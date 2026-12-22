@@ -12,8 +12,11 @@ import json
 import logging
 from datetime import timedelta
 from uuid import NAMESPACE_URL, uuid5
-from ..approval_policies import KIND_MCP, REQ_APPROVED, REQ_DENIED, REQ_CANCELLED, REQ_RESPONDED, CONT_DISPATCHING
+from ..approval_policies import KIND_HARNESS, KIND_MCP, REQ_APPROVED, REQ_DENIED, REQ_CANCELLED, REQ_RESPONDED, CONT_DISPATCHING
 from ..approval_models import CONTINUATION_LEASE_SECONDS, OPS_RUN_TOOL, REQ_SUPERSEDED, _as_aware_utc, _utcnow, is_approved_ops_run
+from ..approval_request_store import _continuation_id
+from ..bot_types import DURABLE_AGENT_HARNESSES
+from ..inter_bot_delivery_retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
 from ..mcp_result_envelope import (
     MCP_RESULT_ENVELOPE_PREFIX, append_reset_guidance, format_mcp_result_envelope,
@@ -151,8 +154,12 @@ def _continuation_identity(row):
     def message_id(role):
         return str(uuid5(NAMESPACE_URL, f"llm-bawt:approval:{row.continuation_id}:{role}"))
 
+    # A resend changes continuation_id (TASK-3826), but the bridge honours a
+    # harness grant only under the request ID derived from the approval itself.
+    bridge_key = (_continuation_id(row.id) if getattr(row, "request_kind", None) == KIND_HARNESS
+                  else row.continuation_id)
     return {"inter_bot_turn_id": "turn-" + row.continuation_id,
-            "inter_bot_bridge_request_id": "req_delivery_approval_" + row.continuation_id,
+            "inter_bot_bridge_request_id": "req_delivery_approval_" + bridge_key,
             "user_message_id": message_id("user"),
             "assistant_message_id": message_id("assistant")}
 
@@ -245,11 +252,43 @@ def _release_unstarted(turn_store, turn_id: str, claim) -> None:
         log.exception("Could not release approval continuation reservation %s", turn_id)
 
 
+def _never_reached_bridge(row, turn) -> bool:
+    """The failed turn did nothing, so its result can go out again (TASK-3826).
+
+    An approval raised by an in-process bot never qualifies. A recorded tool call
+    also refuses, in case the bot changed harness since. Reply text proves
+    nothing: a failed turn stores the app's own failure notice there.
+    """
+    return (row.backend in DURABLE_AGENT_HARNESSES
+            and bridge_command_never_sent(turn)
+            and turn.tool_calls_json in (None, "", "[]", "null"))
+
+
+async def _renew_unsent_identity(store, turn_store, row):
+    """Move a continuation off a failed turn that never reached the bridge."""
+    if turn_store is None or not row.continuation_id:
+        return row
+    prior = await asyncio.to_thread(turn_store.get_turn, "turn-" + row.continuation_id)
+    if prior is None or prior.ended_at is None or not _never_reached_bridge(row, prior):
+        return row
+    renewed = await asyncio.to_thread(
+        store.renew_continuation_identity, row.id,
+        claim_token=row.continuation_claim_token, failed_id=row.continuation_id,
+    )
+    if renewed is None:
+        return row  # claim lost: the failed turn still refuses this worker
+    log.warning("Approval continuation id=%s: turn-%s never reached its bridge (%s); resending as turn-%s",
+                row.id, row.continuation_id, prior.error_text, renewed.continuation_id)
+    return renewed
+
+
 async def dispatch_mcp_result_continuation(
     service, store, row, *, result_override: Any = None,
 ) -> None:
     """Deliver MCP results or harness decisions with a fenced, renewable claim."""
     token = row.continuation_claim_token
+    turn_store = getattr(service, "_turn_log_store", None)
+    row = await _renew_unsent_identity(store, turn_store, row)
     identity = _continuation_identity(row)
     payload = (
         continuation_payload_from_row(row, result_override=result_override)
@@ -278,7 +317,6 @@ async def dispatch_mcp_result_continuation(
             if not await asyncio.to_thread(store.renew_continuation_claim, row.id, token):
                 raise ContinuationLeaseLost("Approval continuation lease lost")
 
-    turn_store = getattr(service, "_turn_log_store", None)
     # One trusted claim fences reservation, consumption (save_turn) and release.
     admission_claim = await asyncio.to_thread(turn_admission_claim, service, request, store=store)
 

@@ -422,7 +422,8 @@ def test_existing_failed_turn_is_never_replayed():
     row = _ready_row(store)
     service = FakeService()
     service._turn_log_store = FakeTurnStore(SimpleNamespace(
-        ended_at=1, status="error", error_text="prior persistence failure"), engine=store.engine)
+        ended_at=1, status="error", error_text="prior persistence failure",
+        terminal_protocol_state=None), engine=store.engine)
     with pytest.raises(RuntimeError, match="manual reconciliation"):
         asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert not service.requests
@@ -725,3 +726,141 @@ def test_retry_rescheduled_during_the_drain_is_not_held(monkeypatch):
     # Unchanged since inspection: still held, so it can't spin the drain.
     held = {row.id: store.get_request(row.id).continuation_next_attempt_at}
     assert store.seconds_until_next_continuation(exclude_ids=held) is None
+
+
+class KeyedTurnStore(FakeTurnStore):
+    """Turns by id, so a resend under a new id is told apart from the failed one."""
+
+    def __init__(self, engine):
+        super().__init__(engine=engine)
+        self.turns = {}
+
+    def get_turn(self, turn_id):
+        return self.turns.get(turn_id)
+
+
+class SetupFailsService(FakeService):
+    """The first ``failures`` turns end with ``turn``'s fields; later ones succeed."""
+
+    def __init__(self, store, failures=1, **turn):
+        super().__init__()
+        self._turn_log_store = KeyedTurnStore(store.engine)
+        self.failures, self.turn = failures, turn
+
+    async def chat_completion_stream(self, request):
+        from types import SimpleNamespace
+
+        self.requests.append(request)
+        failed = len(self.requests) <= self.failures
+        self._turn_log_store.turns[request.inter_bot_turn_id] = SimpleNamespace(**{
+            "ended_at": 1, "status": "error" if failed else "ok",
+            "error_text": "Failed to connect to MCP server" if failed else None,
+            "agent_request_id": None, "terminal_protocol_state": "published",
+            "request_json": "{}",
+            "response_text": "⚠️ **Turn failed** — Failed to connect to MCP server" if failed else "done",
+            "tool_calls_json": None,
+            **(self.turn if failed else {}),
+        })
+        yield "data: [DONE]\n\n"
+
+
+def _dispatch_until_settled(service, store, row, passes=8):
+    from datetime import datetime, timedelta, timezone
+    from sqlmodel import Session
+    from llm_bawt.approval_policies import ToolApprovalRequest
+
+    for _ in range(passes):
+        try:
+            asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+        except RuntimeError:
+            pass
+        with Session(store.engine) as session:
+            saved = session.get(ToolApprovalRequest, row.id)
+            if saved.continuation_state != CONT_PENDING:
+                return saved
+            saved.continuation_next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            session.add(saved)
+            session.commit()
+        row = store.claim_continuation(row.id)
+    raise AssertionError("continuation never settled")
+
+
+@pytest.mark.parametrize("failures", [1, 3])
+def test_result_is_resent_once_when_its_turn_died_before_the_bridge(failures):
+    """TASK-3826: each unsent turn gets a new identity; the result lands once."""
+    from llm_bawt.task_turn_context import is_approval_continuation_turn_id
+
+    store = _store()
+    row = _ready_row(store)
+    service = SetupFailsService(store, failures)
+    saved = _dispatch_until_settled(service, store, row)
+
+    assert saved.continuation_state == CONT_DELIVERED
+    assert saved.execution_attempts == 1
+    turn_ids = [r.inter_bot_turn_id for r in service.requests]
+    assert len(turn_ids) == len(set(turn_ids)) == failures + 1
+    assert all(is_approval_continuation_turn_id(turn_id) for turn_id in turn_ids)
+    assert len({r.user_message_id for r in service.requests}) == failures + 1
+    assert service.requests[-1].continuation_payload.result == {"job_id": "job-1", "state": "queued"}
+
+
+def test_unsent_resends_stop_at_the_attempt_limit():
+    from llm_bawt.approval_models import CONT_FAILED
+
+    store = _store()
+    row = _ready_row(store)
+    service = SetupFailsService(store, failures=99)
+    assert _dispatch_until_settled(service, store, row).continuation_state == CONT_FAILED
+    assert len(service.requests) == 5
+
+
+@pytest.mark.parametrize("turn", [
+    {"agent_request_id": "req-1"},
+    {"agent_request_id": "req-1",
+     "request_json": '{"bridge_command": {"request_id": "req-1", "state": "sending"}}'},
+    {"terminal_protocol_state": None},
+    {"status": "aborted"},
+    {"request_json": '{"abort_request": {"source": "user"}}'},
+    {"tool_calls_json": '[{"name": "Bash"}]'},
+])
+def test_result_is_not_resent_when_its_turn_may_have_started(turn):
+    from llm_bawt.approval_models import CONT_FAILED
+
+    store = _store()
+    service = SetupFailsService(store, failures=99, **turn)
+    saved = _dispatch_until_settled(service, store, _ready_row(store))
+    assert saved.continuation_state == CONT_FAILED
+    assert "manual reconciliation required" in saved.continuation_last_error
+    assert len(service.requests) == 1
+
+
+def test_in_process_bot_result_is_not_resent():
+    """Its turns never get a bridge request id, so a missing one proves nothing."""
+    from sqlmodel import Session
+    from llm_bawt.approval_policies import ToolApprovalRequest
+
+    store = _store()
+    row = _ready_row(store)
+    with Session(store.engine) as session:
+        saved = session.get(ToolApprovalRequest, row.id)
+        saved.backend = "native"
+        session.add(saved)
+        session.commit()
+    service = SetupFailsService(store, failures=99)
+    _dispatch_until_settled(service, store, store.get_request(row.id))
+    assert len(service.requests) == 1
+
+
+def test_harness_resend_keeps_the_request_id_its_grant_is_bound_to():
+    from types import SimpleNamespace
+    from llm_bawt.approval_policies import KIND_HARNESS
+    from llm_bawt.approval_request_store import _continuation_id
+    from llm_bawt.service.approval_continuations import _continuation_identity
+
+    first = _continuation_id("approval-1")
+    before, after = (_continuation_identity(SimpleNamespace(
+        id="approval-1", request_kind=KIND_HARNESS, continuation_id=cid))
+        for cid in (first, _continuation_id(first)))
+    assert before["inter_bot_bridge_request_id"] == after["inter_bot_bridge_request_id"]
+    assert before["inter_bot_turn_id"] != after["inter_bot_turn_id"]
+    assert before["user_message_id"] != after["user_message_id"]

@@ -392,8 +392,17 @@ def never_reached_bridge(turn: Any) -> bool:
     counts: a setup error that would recur is not resent.
     """
     view = _RowView(turn)
-    if (view.status != "error" or view.ended_at is None or view.terminal_protocol_state is None
-            or not str(view.error_text or "").startswith(INCOMPLETE_RECOVERY_PREFIX)):
+    return (str(view.error_text or "").startswith(INCOMPLETE_RECOVERY_PREFIX)
+            and bridge_command_never_sent(view))
+
+
+def bridge_command_never_sent(view: Any) -> bool:
+    """A failed protocol turn whose own row proves its bridge command never went out.
+
+    ``view`` has ``turn_logs`` attributes. Valid only for a bot that runs through
+    a bridge: an in-process turn never gets a request id, even after it ran.
+    """
+    if view.status != "error" or view.ended_at is None or view.terminal_protocol_state is None:
         return False
     raw = view.request_json
     try:

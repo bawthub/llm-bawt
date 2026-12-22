@@ -595,7 +595,10 @@ def test_grant_transport_ack_and_backend_continuation_identity():
         path = _ROOT / "src" / relative
         node = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == symbol)
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
-    row = types.SimpleNamespace(continuation_id=namespace["_continuation_id"]("a"))
+    # A resent harness decision (TASK-3826) still carries the grant's request ID.
+    namespace["KIND_HARNESS"] = "harness"
+    row = types.SimpleNamespace(id="a", request_kind="harness",
+                                continuation_id=namespace["_continuation_id"]("resent"))
     identity = namespace["_continuation_identity"](row)["inter_bot_bridge_request_id"]
     assert b._consume_grant("g", session_key="s", request_id=identity)
     asyncio.run(b._handle_approval_grant(fields, "duplicate", Redis()))

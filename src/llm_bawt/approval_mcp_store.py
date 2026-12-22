@@ -695,12 +695,40 @@ class McpApprovalStoreMixin:
                 .values(
                     continuation_state=CONT_DISPATCHING,
                     continuation_claim_token=_new_id(),
-                    continuation_id=_continuation_id(request_id),
+                    # A resend's new identity survives later claims (TASK-3826).
+                    continuation_id=func.coalesce(
+                        ToolApprovalRequest.continuation_id, _continuation_id(request_id)),
                     continuation_next_attempt_at=now,
                     continuation_attempts=ToolApprovalRequest.continuation_attempts + 1,
                 )
             )
             result = session.exec(stmt)
+            session.commit()
+            if int(result.rowcount or 0) != 1:
+                return None
+            return session.get(ToolApprovalRequest, request_id)
+
+    def renew_continuation_identity(
+        self, request_id: str, *, claim_token: str, failed_id: str,
+    ) -> ToolApprovalRequest | None:
+        """Give a claimed continuation a new turn identity (TASK-3826).
+
+        Only for a turn that provably never reached its bridge. Fenced by the
+        claim and the failed identity; None means another worker owns the row.
+        """
+        if self.engine is None:
+            raise ApprovalStoreUnavailable("Approval database unavailable")
+        with Session(self.engine) as session:
+            result = session.exec(
+                update(ToolApprovalRequest)
+                .where(
+                    ToolApprovalRequest.id == request_id,
+                    ToolApprovalRequest.continuation_state == CONT_DISPATCHING,
+                    ToolApprovalRequest.continuation_claim_token == claim_token,
+                    ToolApprovalRequest.continuation_id == failed_id,
+                )
+                .values(continuation_id=_continuation_id(failed_id))
+            )
             session.commit()
             if int(result.rowcount or 0) != 1:
                 return None
