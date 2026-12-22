@@ -285,6 +285,24 @@ def test_confirmed_start_reaps_once_and_steer_frames_do_not_confirm():
     assert h.pin.observe.call_count == 2 and h.notices.observe.call_count == 2
 
 
+def _steer(state, message_id, **extra):
+    return {"event": "steer_lifecycle", "state": state, "message_id": message_id, **extra}
+
+
+def test_only_the_users_own_message_bounds_their_heard_cut():
+    # TASK-3806: the answer to it is spoken, so the earlier cut can't reach it.
+    from llm_bawt.memory.heard_cut import PENDING_CUTS
+
+    for user_authored, expected in ((True, (0, 6)), (False, (0, None))):
+        h = _make()
+        h.ctx.assistant_message_id = "reply-1"
+        PENDING_CUTS.put("reply-1", 0)
+        list(h.it.run([
+            "Hi 🐘 ", _steer("queued", "m1", user_authored=user_authored),
+            _steer("started", "m1"), "Pineapple."]))
+        assert PENDING_CUTS.take("reply-1") == expected
+
+
 def test_native_cancel_stops_before_publishing():
     h = _make(agent=False)
     h.ctx.cancel_event.set()

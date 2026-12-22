@@ -44,7 +44,7 @@ def test_second_cut_keeps_one_mark():
 def test_pending_cut_applies_once():
     cuts = PendingCuts()
     cuts.put("m1", 5)
-    assert cuts.take("m1") == 5
+    assert cuts.take("m1") == (5, None)
     assert cuts.take("m1") is None
     assert cuts.take(None) is None
 
@@ -53,3 +53,25 @@ def test_apply_pending_cut_on_final_write():
     PENDING_CUTS.put("msg-a", 6)
     assert apply_pending_cut("msg-a", "Hello world and more") == f"Hello{M}"
     assert apply_pending_cut("msg-a", "Hello world and more") == "Hello world and more"
+
+
+def _bounded(offset: int, before: str, after: str) -> str:
+    PENDING_CUTS.put("msg-b", offset)
+    PENDING_CUTS.bound("msg-b", len(before.encode("utf-16-le")) // 2)
+    return apply_pending_cut("msg-b", before + after)
+
+
+def test_talking_during_a_tool_keeps_the_answer_that_follows():
+    # TASK-3806: nothing said yet, or all of it already heard.
+    assert _bounded(0, "", "Pineapple.") == "Pineapple."
+    assert _bounded(12, "Running it. ", "\n\nPineapple.") == "Running it. \n\nPineapple."
+
+
+def test_a_cut_before_the_next_message_leaves_the_answer_alone():
+    assert _bounded(6, "Hello 🐘 world", "\n\nPineapple.") == f"Hello{M}\n\nPineapple."
+
+
+def test_bounding_without_a_cut_does_nothing():
+    PENDING_CUTS.bound("msg-c", 4)
+    PENDING_CUTS.bound(None, 4)
+    assert apply_pending_cut("msg-c", "Hello world") == "Hello world"

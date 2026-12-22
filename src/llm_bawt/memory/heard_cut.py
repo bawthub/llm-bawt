@@ -38,27 +38,36 @@ class PendingCuts:
     """Cuts that arrive while their reply is still being generated.
 
     The turn's final write would otherwise store the full text over the cut,
-    so the finalizer applies a pending cut before it writes.
+    so the finalizer applies a pending cut before it writes. ``bound`` limits a
+    cut to the text written before the user's next message joined the turn
+    (UTF-16 units, like every stream offset).
     """
 
     TTL_S = 600.0
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._cuts: dict[str, tuple[int, float]] = {}
+        self._cuts: dict[str, tuple[int, float, int | None]] = {}
 
     def put(self, message_id: str, char_offset: int) -> None:
         now = time.monotonic()
         with self._lock:
             self._cuts = {k: v for k, v in self._cuts.items() if now - v[1] < self.TTL_S}
-            self._cuts[message_id] = (char_offset, now)
+            self._cuts[message_id] = (char_offset, now, None)
 
-    def take(self, message_id: str | None) -> int | None:
+    def bound(self, message_id: str | None, end_units: int) -> None:
+        with self._lock:
+            hit = self._cuts.get(message_id) if message_id else None
+            if message_id and hit and hit[2] is None:
+                self._cuts[message_id] = (hit[0], hit[1], end_units)
+
+    def take(self, message_id: str | None) -> tuple[int, int | None] | None:
+        """``(char_offset, end_units)`` of the waiting cut, once."""
         if not message_id:
             return None
         with self._lock:
             hit = self._cuts.pop(message_id, None)
-        return hit[0] if hit else None
+        return (hit[0], hit[2]) if hit else None
 
 
 PENDING_CUTS = PendingCuts()
@@ -66,7 +75,16 @@ PENDING_CUTS = PendingCuts()
 
 def apply_pending_cut(message_id: str | None, text: str) -> str:
     """The text to store for ``message_id``: cut if a heard offset is waiting."""
-    offset = PENDING_CUTS.take(message_id)
-    if offset is None:
+    hit = PENDING_CUTS.take(message_id)
+    if hit is None:
         return text
-    return heard_text(text, offset) or text
+    offset, end_units = hit
+    if end_units is None:
+        return heard_text(text, offset) or text
+    raw = text.encode("utf-16-le", errors="surrogatepass")
+    before, after = (part.decode("utf-16-le", errors="surrogatepass")
+                     for part in (raw[: end_units * 2], raw[end_units * 2:]))
+    if not before.strip():
+        return text  # Nothing had been said yet, so nothing was cut.
+    kept = heard_text(before, offset)
+    return text if kept is None else f"{kept}\n\n{after.lstrip()}".rstrip()

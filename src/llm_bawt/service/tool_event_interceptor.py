@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator
 
+from ..memory.heard_cut import PENDING_CUTS
 from .logging import get_service_logger
 from .session_lifecycle.auto_new import stamp_auto_new
 from .turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
@@ -107,11 +108,25 @@ class ToolEventInterceptor:
         # the model has written so far; ids whose real start already ran.
         self._pending_rows: dict[str, dict] = {}
         self._started_tool_use_ids: set[str] = set()
+        self._user_steers: set[str | None] = set()  # the user's waiting messages
         # Per-turn identity, read once like the closure's captured locals.
         self.turn_id = ctx.turn_log_id
         self.trigger_message_id = ctx.trigger_message_id
         self.bot_id = ctx.bot_id
         self.user_id = ctx.user_id
+
+    def _bound_heard_cut(self, item: dict) -> None:
+        """TASK-3806: the user's next message joined this turn.
+
+        Whatever follows answers it and is spoken, so a cut they made by
+        starting to talk covers only the text written before it.
+        """
+        message_id = item.get("message_id")
+        if item.get("state") == "queued" and item.get("user_authored"):
+            self._user_steers.add(message_id)
+        elif item.get("state") == "started" and message_id in self._user_steers:
+            PENDING_CUTS.bound(
+                getattr(self.ctx, "assistant_message_id", None), self.state.text_chars)
 
     # ------------------------------------------------------------------ text
 
@@ -216,6 +231,7 @@ class ToolEventInterceptor:
                 yield from self.flush_reasoning()
             if isinstance(item, dict) and item.get("event") == "steer_lifecycle":
                 self.flush_text()
+                self._bound_heard_cut(item)
                 self.publish({
                     **{k: v for k, v in item.items() if k != "event"},
                     "_type": "steer_lifecycle", "turn_id": self.turn_id,
