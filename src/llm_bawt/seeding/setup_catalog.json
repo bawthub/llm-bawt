@@ -15,7 +15,7 @@
       ]
     },
     {
-      "color": "#302a22",
+      "color": "#373635",
       "icon": "⚙️",
       "key": "byte",
       "name": "Byte",
@@ -145,7 +145,7 @@
     },
     {
       "color": "#0f3217",
-      "icon": "🧭",
+      "icon": "🪖",
       "key": "scout",
       "name": "Scout",
       "role": "Product",
