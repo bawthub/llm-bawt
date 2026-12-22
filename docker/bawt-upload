@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# bawt-upload — store a file in the llm-bawt media store (Garage S3) and print
+# a link the user can open in BawtHub. Ships in the agent-bridge image. Any file
+# type is accepted (TASK-847): images are normalised to WebP with thumb/preview
+# variants; everything else is stored verbatim.
+#
+# usage:
+#   bawt-upload <path>                       # prints the public URL
+#   bawt-upload <path> --name report.pdf     # override the display filename
+#   bawt-upload <path> --user <id>           # owner (who may delete it); default: you, the bot
+#   bawt-upload <path> --source tool_generated
+#                                            # chat_upload | tool_generated |
+#                                            # agent_attachment (default)
+#   bawt-upload <path> --mime text/csv       # override the detected MIME
+#   bawt-upload <path> --json                # print the full upload envelope
+#   bawt-upload - --name notes.txt < file    # read from stdin (name required)
+#
+# Put the printed URL in your reply as a markdown link, e.g.
+#   [report.pdf](https://<your BawtHub>/api/chat/uploads/ma_...)
+# The internal http://app:8642/v1/uploads/... URLs in --json output are for
+# curl from inside the network only — the user cannot open them.
+#
+# env:
+#   LLM_BAWT_API_URL            llm-bawt app (default http://app:8642)
+#   LLM_BAWT_TASK_TURN_CONTEXT  signed turn header, sent when set
+#   LLM_BAWT_API_KEY_FILE       API key, sent when no turn header is set
+#   BAWT_UPLOAD_USER            default for --user; needed outside a bot turn
+set -euo pipefail
+
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+
+api="${LLM_BAWT_API_URL:-http://app:8642}"
+user="${BAWT_UPLOAD_USER:-}"
+source_tag="agent_attachment"
+name=""
+mime=""
+json=0
+path=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage 2>&1; exit 0 ;;
+    --name)   name="${2:-}"; shift 2 ;;
+    --user)   user="${2:-}"; shift 2 ;;
+    --source) source_tag="${2:-}"; shift 2 ;;
+    --mime)   mime="${2:-}"; shift 2 ;;
+    --json)   json=1; shift ;;
+    --) shift; break ;;
+    -*) echo "bawt-upload: unknown option $1" >&2; usage; exit 2 ;;
+    *)  if [ -z "$path" ]; then path="$1"; else echo "bawt-upload: unexpected argument $1" >&2; exit 2; fi; shift ;;
+  esac
+done
+
+if [ -z "$path" ]; then usage; exit 2; fi
+
+tmp=""
+cleanup() { [ -n "$tmp" ] && rm -f "$tmp"; }
+trap cleanup EXIT
+
+if [ "$path" = "-" ]; then
+  [ -n "$name" ] || { echo "bawt-upload: --name is required when reading stdin" >&2; exit 2; }
+  tmp="$(mktemp)"; cat > "$tmp"; path="$tmp"
+fi
+
+[ -f "$path" ] || { echo "bawt-upload: not a file: $path" >&2; exit 1; }
+[ -s "$path" ] || { echo "bawt-upload: empty file: $path" >&2; exit 1; }
+[ -n "$name" ] || name="$(basename -- "$path")"
+
+# MIME: explicit flag > extension (more specific for text formats like csv/md/
+# json that `file` lumps into text/plain) > libmagic sniff > octet-stream. The
+# server applies the same extension fallback for octet-stream, so this only
+# needs to be good, not perfect.
+if [ -z "$mime" ]; then
+  case "${name##*.}" in
+    md|markdown) mime="text/markdown" ;;
+    csv)  mime="text/csv" ;;
+    json) mime="application/json" ;;
+    yaml|yml) mime="application/yaml" ;;
+    log|txt|diff|patch) mime="text/plain" ;;
+    pdf)  mime="application/pdf" ;;
+    zip)  mime="application/zip" ;;
+    gz|tgz) mime="application/gzip" ;;
+    png)  mime="image/png" ;;
+    jpg|jpeg) mime="image/jpeg" ;;
+    gif)  mime="image/gif" ;;
+    webp) mime="image/webp" ;;
+    svg)  mime="image/svg+xml" ;;
+    mp4)  mime="video/mp4" ;;
+    mp3)  mime="audio/mpeg" ;;
+    wav)  mime="audio/wav" ;;
+    *)    mime="$(file --mime-type -b -- "$path" 2>/dev/null || true)" ;;
+  esac
+  [ -n "$mime" ] || mime="application/octet-stream"
+fi
+
+# Credentials go to curl on stdin, never in argv.
+auth_cfg() {
+  if [ -n "${LLM_BAWT_TASK_TURN_CONTEXT:-}" ]; then
+    printf 'header = "X-LLM-Bawt-Task-Turn-Context: %s"\n' "$LLM_BAWT_TASK_TURN_CONTEXT"
+  elif [ -n "${LLM_BAWT_API_KEY_FILE:-}" ] && [ -r "$LLM_BAWT_API_KEY_FILE" ]; then
+    printf 'header = "X-LLM-Bawt-Key: %s"\n' "$(tr -d '[:space:]' < "$LLM_BAWT_API_KEY_FILE")"
+  fi
+}
+
+# A bot's upload belongs to the bot; the signed turn names it.
+if [ -z "$user" ] && [ -n "${LLM_BAWT_TASK_TURN_CONTEXT:-}" ]; then
+  user="$(auth_cfg | curl -fsS -K - "${api%/}/v1/git/identity" | jq -r '.bot_id // empty')" || user=""
+fi
+[ -n "$user" ] || { echo "bawt-upload: no owner for the file: run it in a bot turn, or pass --user" >&2; exit 2; }
+
+resp_file="$(mktemp)"
+code="$(auth_cfg | curl -sS -K - -o "$resp_file" -w '%{http_code}' \
+  -X POST "${api%/}/v1/uploads?source=${source_tag}" \
+  -H "X-Entity-Id: ${user}" \
+  -F "file=@${path};filename=${name};type=${mime}")" || {
+    echo "bawt-upload: request to ${api} failed" >&2; rm -f "$resp_file"; exit 1; }
+
+if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+  echo "bawt-upload: upload failed (HTTP $code): $(head -c 400 "$resp_file")" >&2
+  rm -f "$resp_file"; exit 1
+fi
+
+if [ "$json" -eq 1 ]; then
+  jq . "$resp_file"
+else
+  url="$(jq -r '.public_url // empty' "$resp_file")"
+  if [ -z "$url" ]; then
+    # Backend without public links configured — fall back to the internal path.
+    url="${api%/}$(jq -r '.urls.original' "$resp_file")"
+    echo "bawt-upload: no public_url in response; printing internal URL" >&2
+  fi
+  echo "$url"
+  echo "asset_id=$(jq -r '.asset_id' "$resp_file")  kind=$(jq -r '.kind' "$resp_file")  size=$(jq -r '.size_bytes' "$resp_file")  name=${name}" >&2
+fi
+rm -f "$resp_file"

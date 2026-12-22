@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# bawt-testbot — create and delete a throwaway test bot (TASK-3327).
+# The delete always removes the bot with all its data (?throwaway=true; only
+# for a bot created in the last 48 hours, an older one is refused), and its
+# rows in BawtHub's database; if that second step fails, it says how to retry.
+#
+# usage:
+#   bawt-testbot create <slug> --endpoint <id> [--harness chat|claude-code]
+#                [--name <name>] [--prompt <system prompt>] [--tags a,b] [--searchable]
+#   (tagged no_global_search unless --searchable: kept out of the Setup catalog
+#    export and cross-bot search/recall)
+#   bawt-testbot delete <slug>
+#   bawt-testbot cleanup <slug> --before <time>   (retry the BawtHub step, as delete says)
+#
+# Prints the slug on success; errors go to stderr with a non-zero exit.
+#
+# env:
+#   LLM_BAWT_API_URL               llm-bawt app (default http://app:8642)
+#   LLM_BAWT_TASK_TURN_CONTEXT     signed turn header, sent when set
+#   LLM_BAWT_API_KEY_FILE          API key, sent when no turn header is set
+set -euo pipefail
+
+usage_text() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { usage_text >&2; exit 2; }
+# --help/-h anywhere: that subcommand's usage lines (all of them if none matches), exit 0.
+for a in "$@"; do
+  case $a in -h|--help)
+    for w in "$@"; do case $w in -*) ;; [a-z]*) usage_text | grep -E "^ *bawt-testbot (\[[^]]*\] )*$w( |$)" && exit 0 ;; esac; done
+    usage_text; exit 0 ;;
+  esac
+done
+
+api="${LLM_BAWT_API_URL:-http://app:8642}"
+[ $# -ge 2 ] || usage
+cmd="$1"; slug="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"; shift 2
+
+# Credentials go to curl on stdin, never in argv.
+auth_cfg() {
+  if [ -n "${LLM_BAWT_TASK_TURN_CONTEXT:-}" ]; then
+    printf 'header = "X-LLM-Bawt-Task-Turn-Context: %s"\n' "$LLM_BAWT_TASK_TURN_CONTEXT"
+  elif [ -n "${LLM_BAWT_API_KEY_FILE:-}" ] && [ -r "$LLM_BAWT_API_KEY_FILE" ]; then
+    printf 'header = "X-LLM-Bawt-Key: %s"\n' "$(tr -d '[:space:]' < "$LLM_BAWT_API_KEY_FILE")"
+  fi
+}
+
+request() {  # method path [json-body]
+  local resp code
+  resp="$(mktemp)"
+  if [ $# -ge 3 ]; then
+    code="$(auth_cfg | curl -sS -K - -o "$resp" -w '%{http_code}' -X "$1" "${api%/}$2" \
+      -H 'Content-Type: application/json' --data-binary "$3")" || { rm -f "$resp"; echo "bawt-testbot: request to $api failed" >&2; exit 1; }
+  else
+    code="$(auth_cfg | curl -sS -K - -o "$resp" -w '%{http_code}' -X "$1" "${api%/}$2")" \
+      || { rm -f "$resp"; echo "bawt-testbot: request to $api failed" >&2; exit 1; }
+  fi
+  if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+    echo "bawt-testbot: $cmd $slug failed (HTTP $code): $(head -c 400 "$resp")" >&2
+    rm -f "$resp"; exit 1
+  fi
+  last_body="$(cat "$resp")"
+  rm -f "$resp"
+}
+
+case "$cmd" in
+  create)
+    endpoint=""; harness="chat"; name="$slug"; tags=""
+    # TASK-3467: no_global_search marks a throwaway, so the Setup catalog
+    # export and cross-bot search/recall skip it. --searchable drops the mark.
+    mark="no_global_search"
+    prompt="Throwaway test bot; delete after. Reply in one short sentence."
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --endpoint) endpoint="${2:?}"; shift 2 ;;
+        --harness)  harness="${2:?}"; shift 2 ;;
+        --name)     name="${2:?}"; shift 2 ;;
+        --prompt)   prompt="${2:?}"; shift 2 ;;
+        --tags)     tags="${2:?}"; shift 2 ;;
+        --searchable) mark=""; shift ;;
+        *) usage ;;
+      esac
+    done
+    [[ "$endpoint" =~ ^[0-9]+$ ]] || { echo "bawt-testbot: --endpoint <numeric id> is required" >&2; exit 2; }
+    body="$(jq -n --arg s "$slug" --arg n "$name" --arg p "$prompt" --arg h "$harness" \
+      --argjson e "$endpoint" --arg t "$tags,$mark" \
+      '{slug:$s, name:$n, system_prompt:$p, harness:$h, endpoint_id:$e, runtime_settings:{},
+        tags: ($t | split(",") | map(select(length > 0)) | unique)}')"
+    request POST /v1/bots "$body"
+    ;;
+  delete)
+    [ $# -eq 0 ] || usage
+    request DELETE "/v1/bots/${slug}/profile?throwaway=true"
+    # TASK-3403: BawtHub's own rows go in a second step that can fail on its own.
+    before="$(printf '%s' "$last_body" | jq -r 'select(.bawthub_cleanup.status == "failed") | .bawthub_cleanup.retry | capture("before=(?<b>[^&]+)").b')"
+    if [ -n "$before" ]; then
+      echo "bawt-testbot: $slug deleted, but BawtHub kept its rows; once BawtHub is up, run: bawt-testbot cleanup $slug --before $before" >&2
+      exit 1
+    fi
+    ;;
+  cleanup)
+    [ "${1:-}" = "--before" ] && [ -n "${2:-}" ] && [ $# -eq 2 ] || usage
+    request POST "/v1/bots/${slug}/bawthub-cleanup?before=$2"
+    printf '%s' "$last_body" | jq -e '.bawthub_cleanup.status == "done"' >/dev/null \
+      || { echo "bawt-testbot: BawtHub cleanup for $slug failed again: $last_body" >&2; exit 1; }
+    ;;
+  *) usage ;;
+esac
+echo "$slug"

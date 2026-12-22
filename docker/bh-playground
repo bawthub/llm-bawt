@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""bh-playground — edit a Playground artifact as a file instead of rewriting it inline (TASK-3487).
+
+usage:
+  bh-playground pull <pg_id> [FILE] [--revision N] [--force]
+      Save the artifact's source to FILE (default ./<pg_id>.<ext>). Any bot's
+      artifact works, earlier revisions too. Never marks it read for the user.
+      Refuses an existing FILE (it may hold unpushed edits) unless --force.
+  bh-playground push FILE [--replaces <pg_id>] [--title T]
+      Upload FILE and print its asset_id, then the playground_send call to
+      make: with replaces it updates that artifact in place (any bot's; the
+      old version stays recoverable), without it sends a new artifact.
+  bh-playground versions <pg_id>
+      List earlier revisions and who made each; pull one with --revision.
+
+The loop for any revision: pull, Edit the file, push, then call
+<mcp>playground_send(bot_id, title, asset_id=..., replaces=...). Inline
+content is only for a small first send.
+
+auth: as bh api (your turn's signed capability, never printed).
+env:  LLM_BAWT_API_URL (default http://app:8642); BAWT_UPLOAD_USER, the
+      upload owner when no replaced artifact names one (else you, the bot).
+exit: 0 ok  1 HTTP error  2 usage  3 no credential  4 unreachable
+"""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import mimetypes
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+PROG = "bh-playground"
+# The `bh api` client that ships in the agent-bridge image (TASK-3684).
+_CLIENT = os.environ.get("BH_API_CLIENT") or "/usr/local/bin/bh-api.py"
+if not Path(_CLIENT).is_file():
+    sys.stderr.write(f"{PROG}: the bh api client is not installed ({_CLIENT}); "
+                     "it ships in the agent-bridge image\n")
+    sys.exit(4)
+_loader = importlib.machinery.SourceFileLoader("bh_api", _CLIENT)
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+bh = importlib.util.module_from_spec(_spec)
+_loader.exec_module(bh)
+Fail = bh.Fail
+
+ID_RE = re.compile(r"^pg_[0-9A-Za-z]{10,40}$")
+EXT = {"html": ".html", "markdown": ".md", "text": ".txt"}
+MIME = {".html": "text/html", ".htm": "text/html", ".md": "text/markdown",
+        ".markdown": "text/markdown", ".txt": "text/plain"}
+
+
+def call(method: str, path: str, *, body: bytes | None = None,
+         headers: dict[str, str] | None = None) -> tuple[bytes, dict[str, str]]:
+    req = urllib.request.Request(bh.base_url() + path, data=body, method=method,
+                                 headers={**bh.auth_headers(), **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.read(), {k.lower(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as err:
+        detail = err.read()[:400].decode("utf-8", "replace")
+        raise Fail(1, f"{method} {path}: HTTP {err.code} {detail}") from None
+    except (urllib.error.URLError, OSError) as err:
+        raise Fail(4, f"cannot reach {bh.base_url()}: {getattr(err, 'reason', err)}") from None
+
+
+def artifact_id(value: str) -> str:
+    value = value.strip()
+    if not ID_RE.match(value):
+        raise Fail(2, f"not a Playground id: {value!r} (expected pg_…)")
+    return value
+
+
+def meta(pg_id: str) -> dict:
+    return json.loads(call("GET", f"/v1/playground/{pg_id}")[0])
+
+
+def options(args: list[str], flags: tuple[str, ...],
+            switches: tuple[str, ...] = ()) -> tuple[list[str], dict[str, str]]:
+    positional, found = [], {}
+    it = iter(args)
+    for arg in it:
+        if arg in switches:
+            found[arg] = "1"
+        elif arg in flags:
+            value = next(it, None)
+            if value is None:
+                raise Fail(2, f"{arg} needs a value")
+            found[arg] = value
+        elif arg.startswith("--"):
+            raise Fail(2, f"unknown option {arg}")
+        else:
+            positional.append(arg)
+    return positional, found
+
+
+def cmd_pull(args: list[str]) -> int:
+    positional, opts = options(args, ("--revision",), ("--force",))
+    if not 1 <= len(positional) <= 2:
+        raise Fail(2, "usage: bh-playground pull <pg_id> [FILE] [--revision N] [--force]")
+    pg_id = artifact_id(positional[0])
+    query = ""
+    if "--revision" in opts:
+        if not opts["--revision"].isdigit():
+            raise Fail(2, "--revision must be a number")
+        query = f"?revision={opts['--revision']}"
+    data, headers = call("GET", f"/v1/playground/{pg_id}/source{query}")
+    kind = headers.get("x-playground-kind", "file")
+    if len(positional) == 2:
+        target = Path(positional[1])
+    else:
+        name = re.search(r"filename\*=UTF-8''([^;]+)", headers.get("content-disposition", ""))
+        suffix = EXT.get(kind) or (Path(urllib.parse.unquote(name.group(1))).suffix if name else "")
+        target = Path(f"{pg_id}{suffix or '.bin'}")
+    if target.exists() and "--force" not in opts:
+        raise Fail(2, f"{target} exists and may hold unpushed edits; "
+                      "pull to another FILE or add --force to overwrite")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    info = meta(pg_id)
+    print(f"{target}  revision={headers.get('x-playground-revision', '?')} kind={kind} "
+          f"bytes={len(data)} title={json.dumps(info.get('title'))} sender={info.get('sender_bot_id')}")
+    return 0
+
+
+def multipart(path: Path, mime: str) -> tuple[bytes, str]:
+    boundary = uuid.uuid4().hex
+    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+            f"filename=\"{path.name}\"\r\nContent-Type: {mime}\r\n\r\n").encode()
+    return head + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode(), boundary
+
+
+def cmd_push(args: list[str]) -> int:
+    positional, opts = options(args, ("--replaces", "--title"))
+    if len(positional) != 1:
+        raise Fail(2, "usage: bh-playground push FILE [--replaces <pg_id>] [--title T]")
+    path = Path(positional[0])
+    if not path.is_file() or path.stat().st_size == 0:
+        raise Fail(2, f"not a non-empty file: {path}")
+    replaces = artifact_id(opts["--replaces"]) if "--replaces" in opts else None
+    replaced = meta(replaces) if replaces else {}
+    owner = replaced.get("user_id") or os.environ.get("BAWT_UPLOAD_USER", "").strip()
+    if not owner:
+        # A bot's own uploads are owned by the bot (the documented
+        # agent_attachment convention); the signed turn names it.
+        owner = str(json.loads(call("GET", "/v1/git/identity")[0]).get("bot_id") or "").strip()
+    if not owner:
+        raise Fail(3, "no upload owner: this credential names no bot; set BAWT_UPLOAD_USER")
+    suffix = path.suffix.lower()
+    mime = MIME.get(suffix) or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    body, boundary = multipart(path, mime)
+    data, _ = call("POST", "/v1/uploads?source=agent_attachment", body=body, headers={
+        "X-Entity-Id": owner, "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    asset = json.loads(data)["asset_id"]
+    title = opts.get("--title") or replaced.get("title") or path.stem
+    print(f"asset_id={asset}  bytes={path.stat().st_size} mime={mime}")
+    replaces_arg = f', replaces="{replaces}"' if replaces else ""
+    print(f'next: playground_send(bot_id=<you>, title={json.dumps(title)}, '
+          f'asset_id="{asset}"{replaces_arg})')
+    return 0
+
+
+def cmd_versions(args: list[str]) -> int:
+    if len(args) != 1:
+        raise Fail(2, "usage: bh-playground versions <pg_id>")
+    pg_id = artifact_id(args[0])
+    current = meta(pg_id)
+    items = json.loads(call("GET", f"/v1/playground/{pg_id}/versions")[0])["items"]
+    for item in items:
+        print(f"rev {item['revision']}  {item['author_bot_id']}  {item['created_at']}  "
+              f"{item['kind']} {item['size_bytes']}B  {json.dumps(item['title'])}")
+    print(f"rev {current.get('revision') or 1}  "
+          f"{current.get('revised_by_bot_id') or current.get('sender_bot_id')}  "
+          f"{current.get('updated_at') or current.get('created_at')}  {current.get('kind')} "
+          f"{current.get('size_bytes')}B  {json.dumps(current.get('title'))}  (current)")
+    return 0
+
+
+def subcommand_help(cmd: str) -> str:
+    """The usage block for one subcommand: its line plus its indented notes."""
+    out, inside = ["usage:"], False
+    for line in __doc__.splitlines():
+        if line.startswith("  " + PROG + " "):
+            inside = line.split()[1] == cmd
+        elif not line.startswith("      "):
+            inside = False
+        if inside:
+            out.append(line)
+    return "\n".join(out)
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.split("\n", 2)[2].rstrip())
+        return 0 if argv else 2
+    commands = {"pull": cmd_pull, "push": cmd_push, "versions": cmd_versions}
+    if argv[0] in commands and ("-h" in argv[1:] or "--help" in argv[1:]):
+        print(subcommand_help(argv[0]))
+        return 0
+    try:
+        if argv[0] not in commands:
+            raise Fail(2, f"unknown command {argv[0]!r}; see {PROG} --help")
+        return commands[argv[0]](argv[1:])
+    except Fail as err:
+        print(f"{PROG}: {err}", file=sys.stderr)
+        return err.code
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

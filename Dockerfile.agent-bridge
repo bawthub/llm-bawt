@@ -89,11 +89,10 @@ RUN set -eux; \
     rm /tmp/bw.zip; \
     /usr/local/bin/bw --version
 
-# Shared agent scripts (bw-secret and friends) live in the agent-skills
-# repo and are bind-mounted live at /opt/agent-skills/bin via compose.
-# The directory is added to PATH below so they resolve without an absolute
-# path. Editing a script in agent-skills/scripts is picked up instantly —
-# no image rebuild needed. See agent-skills/scripts/README.md.
+# A development install may bind-mount its own helper scripts at
+# /opt/agent-skills/bin (added to PATH below). No other install has that folder,
+# so a command the product tells bots to run is baked in here instead:
+# docker/check-agent-commands.py fails the build for one that is not.
 
 WORKDIR /app
 
@@ -198,6 +197,12 @@ RUN chmod 0755 /usr/local/bin/house-preview
 COPY docker/bh docker/bh-api.py /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/bh /usr/local/bin/bh-api.py \
     && /usr/local/bin/bh api --help >/dev/null
+# TASK-3816: commands the tool text and the product skills tell bots to run.
+COPY docker/bh-playground docker/bawt-testbot docker/bawt-upload /usr/local/bin/
+RUN cd /usr/local/bin && chmod 0755 bh-playground bawt-testbot bawt-upload \
+    && ./bh-playground --help >/dev/null \
+    && ./bawt-testbot --help >/dev/null \
+    && ./bawt-upload --help >/dev/null
 # TASK-2130: the general-use product skills (exported from agent-skills; see
 # tenant-skills/BUNDLE.json). Inert until CLAUDE_CODE_SKILLS_PATH names it, as
 # the tenant compose does; dev bridges keep their mounted skill tree.
@@ -240,8 +245,12 @@ USER root
 COPY docker/gh-app-dispatch /usr/local/bin/gh
 RUN chmod 0755 /usr/local/bin/gh \
     && git config --system --add include.path /home/bridge/.config/bawthub-git/gitconfig
+COPY docker/check-agent-commands.py /usr/local/libexec/check-agent-commands.py
 USER bridge
 RUN gh --version
+# TASK-3816: every command the tools, prompts and bundled skills name exists here.
+RUN python /usr/local/libexec/check-agent-commands.py \
+    /app/src/llm_bawt/mcp_server /app/src/llm_bawt/prompt_defaults /opt/bawthub/skills
 
 # Refuse broad checks before direct Node CLIs fan out. Repo-local entrypoints
 # also enforce this policy so their protection does not wait for image rollout.
