@@ -193,7 +193,7 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
     monkeypatch.setattr("llm_bawt.service.background_clients.resolve_background_model",
                         lambda _c, ref: (lambda d: (_ for _ in ()).throw(d) if isinstance(d, Exception) else d)(
                             usable_after_register(_c, ref)))
-    monkeypatch.setattr(md, "_empty_keyed_paths", lambda _c: [("unkeyed-chat", "openrouter"),
+    monkeypatch.setattr(md, "_keyed_paths", lambda _c: [("unkeyed-chat", "openrouter"),
                                                              ("keyed-chat", "openrouter")])
     monkeypatch.setattr(md, "_connected", lambda _c, key: key == "keyed-chat")
     monkeypatch.setattr(md, "_reload_catalog", lambda _c: None)
@@ -210,6 +210,7 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
         def register_model(self, **kw):
             registered.append(f"{kw['model_id']}@{kw['access_path_key']}")
             assert kw["context_window"] == 64000
+            return {"endpoints": {"created": [kw["model_id"]], "existing": []}}
 
     monkeypatch.setattr("llm_bawt.seeding.engine.TenantSeeder", Seeder)
     assert md.ensure_default_maintenance_model(config) == "acme/tiny-2-mini@keyed-chat"
@@ -217,6 +218,70 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
     assert _Store.writes == [("global", "*", "maintenance_model", "acme/tiny-2-mini@keyed-chat")]
     # Setup must not offer it as every bot's chat model (TASK-3524).
     assert ("global", "*", md.AUTO_REGISTERED_KEY, "acme/tiny-2-mini@keyed-chat") in _Store.marks
+
+
+GROK_LIST = [
+    {"id": "grok-4.7", "text_price": 80000},
+    {"id": "grok-4.3", "text_price": 37500},
+    {"id": "grok-4.20-multi-agent-0309", "text_price": 37500},
+    {"id": "grok-4.20-0309-reasoning", "text_price": 37500},
+    {"id": "grok-4.20-0309-non-reasoning", "text_price": 37500},
+    {"id": "grok-imagine-video-1.5-lite"},
+]
+
+
+def _live(monkeypatch, lists, paths, existing=()):
+    """A subscription-only bot plus connected keys whose live lists are ``lists`` (by discovery alias)."""
+    _setup(monkeypatch, [_bot("a", "opus@sub")], {}, keys={})
+    _Store.marks = []
+    registered = []
+    monkeypatch.setattr("llm_bawt.service.background_clients.resolve_background_model",
+                        lambda _c, ref: {"auth_mechanism": "api-key"} if ref in registered else None)
+    monkeypatch.setattr("llm_bawt.service.background_clients.endpoint_api_key", lambda _c, _d: "k")
+    monkeypatch.setattr(md, "_keyed_paths", lambda _c: paths)
+    monkeypatch.setattr(md, "_connected", lambda _c, _key: True)
+    monkeypatch.setattr(md, "_reload_catalog", lambda _c: None)
+    monkeypatch.setattr("llm_bawt.service.model_discovery.discover_models", lambda alias, _c: lists[alias])
+
+    class Seeder:
+        def __init__(self, _config):
+            pass
+
+        def register_model(self, **kw):
+            ref = f"{kw['model_id']}@{kw['access_path_key']}"
+            registered.append(ref)
+            side = "existing" if ref in existing else "created"
+            return {"endpoints": {"created": [], "existing": [], side: [ref]}}
+
+    monkeypatch.setattr("llm_bawt.seeding.engine.TenantSeeder", Seeder)
+    return registered
+
+
+def test_grok_only_list_uses_its_cheapest_chat_model(monkeypatch):
+    """TASK-3814: a Claude login plus an xAI key got no background model at all."""
+    registered = _live(monkeypatch, {"grok": GROK_LIST}, [("xai-chat", "xai"), ("xai-responses", "xai")])
+    ref = "grok-4.20-0309-non-reasoning@xai-chat"
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == ref
+    assert registered == [ref]
+    assert ("global", "*", md.AUTO_REGISTERED_KEY, ref) in _Store.marks
+
+
+def test_a_small_model_on_a_later_connection_beats_the_cheapest_on_an_earlier_one(monkeypatch):
+    _live(monkeypatch, {"grok": GROK_LIST, "openai": [{"id": "gpt-9"}, {"id": "gpt-9-mini"}]},
+          [("xai-chat", "xai"), ("openai-api", "openai")])
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == "gpt-9-mini@openai-api"
+
+
+def test_a_model_the_owner_already_added_is_not_marked_jobs_only(monkeypatch):
+    ref = "grok-4.20-0309-non-reasoning@xai-chat"
+    _live(monkeypatch, {"grok": GROK_LIST}, [("xai-chat", "xai")], existing={ref})
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub", ref])) == ref
+    assert _Store.marks == []
+
+
+def test_unpriced_list_avoids_premium_models_and_prefers_the_newest():
+    rows = {i: {"id": i} for i in ("acme-4-pro", "acme-2", "acme-3", "acme-3-image")}
+    assert md._cheapest_ids(rows) == ["acme-3", "acme-2", "acme-4-pro"]
 
 
 def _probe(monkeypatch, reachable):

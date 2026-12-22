@@ -873,7 +873,9 @@ def fetch_grok_api_models(api_key: str) -> Tuple[bool, List[Dict[str, Any]]]:
                 continue
             ts = getattr(m, 'created', None)
             dt = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
-            details.append({'id': m.id, 'created': dt})
+            prices = [getattr(m, f'{side}_text_token_price', None) for side in ('prompt', 'completion')]
+            price = sum(prices) if all(isinstance(p, (int, float)) for p in prices) else None
+            details.append({'id': m.id, 'created': dt, 'text_price': price})
         console.print(f"⏱️ xAI query took {(time.time()-start)*1000:.0f}ms, found {len(details)} models")
         return True, details
     except Exception as e:

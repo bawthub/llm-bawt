@@ -80,6 +80,9 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
         context_length = item.get("context_length")
         if isinstance(context_length, int) and not isinstance(context_length, bool):
             row["context_length"] = context_length
+        price = item.get("text_price")
+        if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+            row["text_price"] = price  # comparable only within this list
         if item.get("context_estimated") is True:
             row["context_estimated"] = True
         if item.get("context_max"):

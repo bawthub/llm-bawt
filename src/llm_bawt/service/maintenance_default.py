@@ -6,10 +6,11 @@ fresh install ran with summaries, titles and recall off. When the global
 API-key (with a connected key) or no-auth endpoint picks the default: that
 connection's small model (Haiku, a "mini", Flash...) when it lists one, else
 the bot's own model. When no bot qualifies, a usable small model on any other
-connection (e.g. an API key added during setup) is used. When that key's
-connection has no models registered yet (a fresh install: setup's Add key only
-saves the credential), its live model list is fetched with the normal
-provider discovery, the best small model is registered with the setup
+connection (e.g. an API key added during setup) is used. When no small model is
+registered (a fresh install: setup's Add key only saves the credential), the
+connected keys' live model lists are fetched with the normal provider
+discovery and the best small model, else the cheapest chat model (a vendor
+like xAI names no small tier, TASK-3814), is registered with the setup
 wizard's ``TenantSeeder.register_model`` and used. It is written to the global setting. Subscription (OAuth) endpoints never qualify:
 background jobs do not run on subscription logins.
 
@@ -126,6 +127,9 @@ def background_ref_for_bot(config: Any, bot: Any) -> str | None:
 # the models the connection actually lists, so no model IDs are hardcoded.
 _SMALL_MARKERS = ("haiku", "mini", "flash-lite", "flash", "nano", "small", "lite")
 _NOT_SMALL = re.compile(r"(realtime|audio|transcribe|tts|image|search|embed|vision)")
+# Never a stand-in when a connection names no small tier: not plain chat models.
+_NOT_CHAT = re.compile(r"(imagine|video|moderation|multi-agent)")
+_PREMIUM = {"pro", "max", "ultra", "opus", "heavy"}  # only decides between models without a price
 
 
 def _version_key(key: str) -> tuple[int, ...]:
@@ -201,7 +205,7 @@ def find_background_model(config: Any) -> str | None:
     for small in small_models_anywhere(config):
         if _usable(config, small, "other connection"):
             return small
-    return register_small_model_on_empty_connection(config)
+    return register_model_from_live_lists(config)
 
 
 # access_paths.vendor -> discovery provider alias (service.model_discovery).
@@ -210,8 +214,8 @@ _DISCOVERY_ALIAS = {"openrouter": "openrouter", "openai": "openai", "anthropic":
 _DEFAULT_CONTEXT_WINDOW = 128_000  # only when discovery omits a context length
 
 
-def _empty_keyed_paths(config: Any) -> list[tuple[str, str]]:
-    """(access path key, vendor) of api-key routes with discovery and no endpoints, chat-completions first."""
+def _keyed_paths(config: Any) -> list[tuple[str, str]]:
+    """(access path key, vendor) of api-key routes with discovery: those without models first, then chat-completions."""
     from sqlalchemy import text
 
     from .dependencies import get_model_catalog_engine
@@ -223,8 +227,8 @@ def _empty_keyed_paths(config: Any) -> list[tuple[str, str]]:
         rows = conn.execute(text("""
             SELECT a.key, a.vendor FROM access_paths a
             WHERE a.auth_mechanism = 'api-key'
-              AND NOT EXISTS (SELECT 1 FROM model_endpoints e WHERE e.access_path_id = a.id)
-            ORDER BY (a.protocol = 'chat-completions') DESC, a.key
+            ORDER BY EXISTS (SELECT 1 FROM model_endpoints e WHERE e.access_path_id = a.id),
+                     (a.protocol = 'chat-completions') DESC, a.key
         """)).all()
     return [(r[0], r[1]) for r in rows if r[1] in _DISCOVERY_ALIAS]
 
@@ -257,40 +261,81 @@ def _mark_auto_registered(config: Any, ref: str) -> None:
         log.warning("could not record %s as jobs-only: %s", ref, error)
 
 
-def register_small_model_on_empty_connection(config: Any) -> str | None:
-    """Register and return the best small model on a connected key route that has no models yet."""
+def _live_rows(config: Any, path_key: str, vendor: str) -> dict[str, dict]:
+    """The connection's live model list by id, or empty when it can't be read."""
     from .model_discovery import discover_models
 
     try:
-        paths = _empty_keyed_paths(config)
+        listed = discover_models(_DISCOVERY_ALIAS[vendor], config)
+    except Exception as error:
+        log.info("maintenance default: could not list %s models: %s", path_key, error)
+        return {}
+    # Skip variant ids (":free", ":beta"...): rate-limited or preview tiers.
+    return {r["id"]: r for r in listed if r.get("id") and ":" not in r["id"]}
+
+
+def _small_ids(rows: dict[str, dict]) -> list[str]:
+    return _rank_small(SimpleNamespace(ref=i, model=SimpleNamespace(key=i)) for i in rows)
+
+
+def _cheapest_ids(rows: dict[str, dict]) -> list[str]:
+    """Chat models by listed price, unpriced ones last; ties go to a non-reasoning model, then the newest."""
+    ids = [i for i in rows if not _NOT_SMALL.search(i.lower()) and not _NOT_CHAT.search(i.lower())]
+    ids.sort(key=lambda i: _version_key(i.lower()), reverse=True)
+
+    def cost(model_id: str) -> tuple:
+        name = model_id.lower()
+        price = rows[model_id].get("text_price")
+        premium = bool(_PREMIUM & set(re.split(r"[^a-z0-9]+", name)))
+        return (price is None, price or 0, premium, "non-reasoning" not in name)
+
+    return sorted(ids, key=cost)  # stable: newest first within a tie
+
+
+def _register(config: Any, path_key: str, vendor: str, row: dict) -> str | None:
+    from ..seeding.engine import TenantSeeder
+
+    model_id = row["id"]
+    result = TenantSeeder(config).register_model(
+        vendor=vendor, model_id=model_id, access_path_key=path_key,
+        display_name=row.get("description") or model_id,
+        context_window=int(row.get("context_length") or _DEFAULT_CONTEXT_WINDOW),
+    )
+    _reload_catalog(config)
+    ref = f"{model_id}@{path_key}"
+    if result["endpoints"]["created"]:
+        # One the owner already had stays offered as a chat model.
+        log.info("maintenance default: registered %s from the live model list", ref)
+        _mark_auto_registered(config, ref)
+    return ref if _usable(config, ref, "live list model") else None
+
+
+def register_model_from_live_lists(config: Any) -> str | None:
+    """Register and return a job model from the connected keys' live lists.
+
+    A small model on any connection wins; else the cheapest chat model on the
+    first connection that has one.
+    """
+    try:
+        paths = _keyed_paths(config)
     except Exception as error:
         log.debug("maintenance default: access path lookup failed: %s", error)
         return None
+    lists = []
     for path_key, vendor in paths:
         if not _connected(config, path_key):
             continue
-        try:
-            listed = discover_models(_DISCOVERY_ALIAS[vendor], config)
-        except Exception as error:
-            log.info("maintenance default: could not list %s models: %s", path_key, error)
-            continue
-        # Skip variant ids (":free", ":beta"...): rate-limited or preview tiers.
-        rows = {r["id"]: r for r in listed if r.get("id") and ":" not in r["id"]}
-        candidates = [SimpleNamespace(ref=model_id, model=SimpleNamespace(key=model_id)) for model_id in rows]
-        for model_id in _rank_small(candidates)[:1]:
-            row = rows[model_id]
-            from ..seeding.engine import TenantSeeder
-
-            TenantSeeder(config).register_model(
-                vendor=vendor, model_id=model_id, access_path_key=path_key,
-                display_name=row.get("description") or model_id,
-                context_window=int(row.get("context_length") or _DEFAULT_CONTEXT_WINDOW),
-            )
-            _reload_catalog(config)
-            ref = f"{model_id}@{path_key}"
-            log.info("maintenance default: registered %s from the live model list", ref)
-            _mark_auto_registered(config, ref)
-            if _usable(config, ref, "registered small model"):
+        rows = _live_rows(config, path_key, vendor)
+        for model_id in _small_ids(rows)[:1]:
+            ref = _register(config, path_key, vendor, rows[model_id])
+            if ref:
+                return ref
+        lists.append((path_key, vendor, rows))
+    for path_key, vendor, rows in lists:
+        for model_id in _cheapest_ids(rows)[:1]:
+            ref = _register(config, path_key, vendor, rows[model_id])
+            if ref:
+                log.info("maintenance default: %s names no small model; using its cheapest, %s", path_key, ref)
                 return ref
     return None
 
