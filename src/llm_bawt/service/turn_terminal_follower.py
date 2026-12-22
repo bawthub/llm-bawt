@@ -175,9 +175,18 @@ class TerminalFollowerScope:
         if not self._launched:
             self._close()
 
+    def record_in_process_start(self):
+        """Write-ahead for a turn no bridge runs; a failed write stops the turn. Blocking."""
+        follower = self.follower
+        if follower is not None and not follower.execution.is_agent:
+            self.store.record_in_process_start(
+                turn_id=follower.execution.turn_id, follower_lease=follower.lease,
+            )
+
     def begin_inference(self):
         if self.follower is not None:
             self.follower.check()
+        self.record_in_process_start()
         self._inference_started = True
 
     def fail_setup(self, error_text: str, *, from_worker: bool = False):

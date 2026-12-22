@@ -15,7 +15,6 @@ from uuid import NAMESPACE_URL, uuid5
 from ..approval_policies import KIND_HARNESS, KIND_MCP, REQ_APPROVED, REQ_DENIED, REQ_CANCELLED, REQ_RESPONDED, CONT_DISPATCHING
 from ..approval_models import CONTINUATION_LEASE_SECONDS, OPS_RUN_TOOL, REQ_SUPERSEDED, _as_aware_utc, _utcnow, is_approved_ops_run
 from ..approval_request_store import _continuation_id
-from ..bot_types import DURABLE_AGENT_HARNESSES
 from ..inter_bot_delivery_retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
 from ..mcp_result_envelope import (
@@ -252,24 +251,12 @@ def _release_unstarted(turn_store, turn_id: str, claim) -> None:
         log.exception("Could not release approval continuation reservation %s", turn_id)
 
 
-def _never_reached_bridge(row, turn) -> bool:
-    """The failed turn did nothing, so its result can go out again (TASK-3826).
-
-    An approval raised by an in-process bot never qualifies. A recorded tool call
-    also refuses, in case the bot changed harness since. Reply text proves
-    nothing: a failed turn stores the app's own failure notice there.
-    """
-    return (row.backend in DURABLE_AGENT_HARNESSES
-            and bridge_command_never_sent(turn)
-            and turn.tool_calls_json in (None, "", "[]", "null"))
-
-
 async def _renew_unsent_identity(store, turn_store, row):
-    """Move a continuation off a failed turn that never reached the bridge."""
+    """Move a continuation off a failed turn that never reached the bridge (TASK-3826)."""
     if turn_store is None or not row.continuation_id:
         return row
     prior = await asyncio.to_thread(turn_store.get_turn, "turn-" + row.continuation_id)
-    if prior is None or prior.ended_at is None or not _never_reached_bridge(row, prior):
+    if prior is None or prior.ended_at is None or not bridge_command_never_sent(prior):
         return row
     renewed = await asyncio.to_thread(
         store.renew_continuation_identity, row.id,

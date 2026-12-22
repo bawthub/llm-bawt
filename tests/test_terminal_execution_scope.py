@@ -231,3 +231,24 @@ def test_shutdown_during_setup_leaves_the_turn_open_but_a_departed_caller_settle
             scope.follower.lease, status="cancelled", end_reason="aborted",
         )
         protocol.release.assert_not_called()
+
+
+@pytest.mark.parametrize("agent", [True, False])
+def test_only_an_in_process_turn_records_its_start_before_inference(scope, agent):
+    """TASK-3826: a bridge turn has its own command record instead."""
+    admit(scope, agent=agent)
+    scope.store.record_in_process_start = Mock()
+    scope.begin_inference()
+    if agent:
+        scope.store.record_in_process_start.assert_not_called()
+    else:
+        scope.store.record_in_process_start.assert_called_once_with(
+            turn_id="scope-test", follower_lease=scope.follower.lease)
+
+
+def test_inference_does_not_begin_when_its_start_cannot_be_recorded(scope):
+    admit(scope, agent=False)
+    scope.store.record_in_process_start = Mock(side_effect=FollowerFenceLost("new owner"))
+    with pytest.raises(FollowerFenceLost):
+        scope.begin_inference()
+    assert not scope._inference_started

@@ -95,6 +95,20 @@ def test_a_bound_command_is_unsent_until_its_owner_starts_publishing(protocol, s
     assert command_record(protocol, turn)["state"] == "sending"
 
 
+def test_in_process_start_is_recorded_under_the_lease_and_is_not_unsent(protocol, store):  # noqa: F811
+    from llm_bawt.inter_bot_delivery_retry import bridge_command_never_sent
+
+    started, unstarted = insert_turn(protocol.engine), insert_turn(protocol.engine)
+    old = protocol.claim(started)
+    store.record_in_process_start(turn_id=started, follower_lease=old)
+    for turn, lease in ((started, old), (unstarted, protocol.claim(unstarted))):
+        protocol.commit(lease, status="error", end_reason="setup_error", error_text="failed")
+    assert not bridge_command_never_sent(read(protocol.engine, started))
+    assert bridge_command_never_sent(read(protocol.engine, unstarted))
+    with pytest.raises(FollowerFenceLost):
+        store.record_in_process_start(turn_id=started, follower_lease=old)
+
+
 def test_a_worker_recovery_replaced_cannot_publish(protocol, store):  # noqa: F811
     turn = insert_turn(protocol.engine)
     old = protocol.claim(turn)

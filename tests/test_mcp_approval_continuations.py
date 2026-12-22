@@ -758,7 +758,7 @@ class SetupFailsService(FakeService):
             "agent_request_id": None, "terminal_protocol_state": "published",
             "request_json": "{}",
             "response_text": "⚠️ **Turn failed** — Failed to connect to MCP server" if failed else "done",
-            "tool_calls_json": None,
+
             **(self.turn if failed else {}),
         })
         yield "data: [DONE]\n\n"
@@ -821,7 +821,8 @@ def test_unsent_resends_stop_at_the_attempt_limit():
     {"terminal_protocol_state": None},
     {"status": "aborted"},
     {"request_json": '{"abort_request": {"source": "user"}}'},
-    {"tool_calls_json": '[{"name": "Bash"}]'},
+    # Moved to an in-process model after approval: generation had started.
+    {"request_json": '{"in_process_run": {"state": "started"}}'},
 ])
 def test_result_is_not_resent_when_its_turn_may_have_started(turn):
     from llm_bawt.approval_models import CONT_FAILED
@@ -831,23 +832,6 @@ def test_result_is_not_resent_when_its_turn_may_have_started(turn):
     saved = _dispatch_until_settled(service, store, _ready_row(store))
     assert saved.continuation_state == CONT_FAILED
     assert "manual reconciliation required" in saved.continuation_last_error
-    assert len(service.requests) == 1
-
-
-def test_in_process_bot_result_is_not_resent():
-    """Its turns never get a bridge request id, so a missing one proves nothing."""
-    from sqlmodel import Session
-    from llm_bawt.approval_policies import ToolApprovalRequest
-
-    store = _store()
-    row = _ready_row(store)
-    with Session(store.engine) as session:
-        saved = session.get(ToolApprovalRequest, row.id)
-        saved.backend = "native"
-        session.add(saved)
-        session.commit()
-    service = SetupFailsService(store, failures=99)
-    _dispatch_until_settled(service, store, store.get_request(row.id))
     assert len(service.requests) == 1
 
 

@@ -801,6 +801,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             # standalone local_model_bridge, TASK-276/278), so every model
             # streams on the default thread pool — multiple bots run
             # concurrently and nothing is serialized on a single GPU thread.
+            await asyncio.to_thread(terminal_scope.record_in_process_start)
             terminal_scope.launch_worker(
                 loop, _turn_worker._stream_to_queue, execution=_turn_ctx.execution,
             )

@@ -506,6 +506,20 @@ class TurnLogStore:
             session.add(row)
             session.commit()
 
+    def record_in_process_start(self, *, turn_id: str, follower_lease) -> None:
+        """Commit, before generating in this process, that the turn may have run (TASK-3826)."""
+        from .turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol, _db_now
+        from .turn_termination import IN_PROCESS_RUN_KEY, merge_audit
+
+        with Session(self.engine) as session:
+            row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
+            if row is None or row.ended_at is not None:
+                raise FollowerFenceLost("turn already ended")
+            TurnTerminalProtocol._fence(row, follower_lease, _db_now(session))
+            row.request_json = merge_audit(row.request_json, IN_PROCESS_RUN_KEY, {"state": "started"})
+            session.add(row)
+            session.commit()
+
     def update_turn(
         self,
         *,

@@ -78,8 +78,12 @@ AUDIT_KEYS = (
 # "unsent" is written with the binding and "sending" just before publication,
 # so "unsent" proves it was never published; no record proves nothing.
 BRIDGE_COMMAND_KEY = "bridge_command"
+# TASK-3826: written just before a leased turn starts generating inside the app.
+# Such a turn never gets a bridge request ID, so a missing ID alone proves nothing.
+IN_PROCESS_RUN_KEY = "in_process_run"
 ATTEMPT_KEYS = (
     "abort_cause", EXECUTION_EXIT_KEY, "inter_bot_delivery_id", "inter_bot_delivery_ids", BRIDGE_COMMAND_KEY,
+    IN_PROCESS_RUN_KEY,
 )
 # TASK-1234 Fix 2: how many earlier attempts ``attempts`` keeps (newest last).
 ATTEMPT_HISTORY_LIMIT = 10

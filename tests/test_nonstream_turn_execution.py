@@ -1048,6 +1048,7 @@ def test_protocol_stream_worker_preserves_canonical_native_pin(monkeypatch):
 
     service = _service(Mock(side_effect=AssertionError("no provider needed")), model_type="openai")
     protocol, llm = _protocol_admission(service, monkeypatch)
+    service._turn_log_store.record_in_process_start = Mock()
     service._start_generation = AsyncMock(side_effect=lambda *args, **kwargs: (
         kwargs["cancel_event"], kwargs["done_event"],
     ))
@@ -1060,6 +1061,8 @@ def test_protocol_stream_worker_preserves_canonical_native_pin(monkeypatch):
     def messages(*args, **kwargs):
         protocol.bind_history_session.assert_called_once()
         assert llm._session_id_override is None
+        # TASK-3826: recorded before the worker can generate anything.
+        service._turn_log_store.record_in_process_start.assert_called_once()
         pins.append(kwargs["history_write_session_id"])
         # Stop before inference, using the real worker's observation-only
         # detach path and real finalizer cleanup.
