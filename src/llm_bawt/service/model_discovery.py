@@ -372,6 +372,15 @@ def published_codex_cli_version(config: Config | None = None) -> str | None:
         return None
 
 
+def declared_codex_client_version(config: Config | None = None) -> str:
+    """The codex version model discovery declares: what the bridges run, else config."""
+    return (
+        published_codex_cli_version(config)
+        or getattr(config, "CODEX_CLIENT_VERSION", None)
+        or CHATGPT_MODELS_CLIENT_VERSION
+    )
+
+
 class ChatGPTSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
     """ChatGPT-subscription catalog from the app's own token (TASK-1296 D2).
 
@@ -399,11 +408,7 @@ class ChatGPTSubscriptionDiscoveryProvider(ModelDiscoveryProvider):
                 "ChatGPT subscription discovery requires a connected ChatGPT login",
                 status_code=503,
             )
-        client_version = (
-            published_codex_cli_version(self._config)
-            or getattr(self._config, "CODEX_CLIENT_VERSION", None)
-            or CHATGPT_MODELS_CLIENT_VERSION
-        )
+        client_version = declared_codex_client_version(self._config)
         url, params, headers = chatgpt_models_request(
             base_url=CHATGPT_CODEX_BASE_URL,
             bearer=cred.token,

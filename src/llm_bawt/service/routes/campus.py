@@ -151,6 +151,7 @@ async def campus_snapshot():
     from ...harness_versions import read_all, read_latest
     from ...house_watcher import LEASE_RE, read_previews
     from ..dependencies import get_bot_profile_store, get_service
+    from ..model_discovery import declared_codex_client_version
 
     service = get_service()
     store = get_bot_profile_store(service.config)
@@ -212,6 +213,7 @@ async def campus_snapshot():
     except Exception:
         log.warning("campus: harness latest unavailable", exc_info=True)
         latest = None
+    declared_codex = await asyncio.to_thread(declared_codex_client_version, service.config)
     return {
         "seq": seq, "ts": ts, "pool_configured": pool is not None,
         "mansion": {"preview_host": mansion_origin()},
@@ -222,6 +224,5 @@ async def campus_snapshot():
         "harness": {"slots": harness_slots, "latest": latest,
                     # What the app's ChatGPT model discovery declares; Campus
                     # flags it when it differs from the running codex CLI.
-                    "declared": {"codex_client_version":
-                                 getattr(service.config, "CODEX_CLIENT_VERSION", None)}},
+                    "declared": {"codex_client_version": declared_codex}},
     }

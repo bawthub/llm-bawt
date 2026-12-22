@@ -175,9 +175,7 @@ def test_chatgpt_models_request_shape():
 def test_codex_bridge_fallback_version_is_the_shared_floor():
     from agent_bridge.chatgpt_models import CHATGPT_MODELS_CLIENT_VERSION
 
-    # Pinned value: the codex CLI the agent-bridge image ships. 0.163.0 hid
-    # gpt-6.2-sol/astra while 0.170.0 lists both (TASK-2468 live comparison).
-    assert codex_bridge_main._CODEX_CLIENT_VERSION_FALLBACK == CHATGPT_MODELS_CLIENT_VERSION == "0.170.0"
+    assert codex_bridge_main._CODEX_CLIENT_VERSION_FALLBACK == CHATGPT_MODELS_CLIENT_VERSION
 
 
 def test_service_bot_init_applies_codex_default_model(monkeypatch):

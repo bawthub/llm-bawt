@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from agent_bridge.chatgpt_models import CHATGPT_MODELS_CLIENT_VERSION
 from codex_bridge.app_server import APP_SERVER_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,11 @@ def test_app_server_pin_matches_the_installed_codex():
             f"{CONSTRAINTS.name} installs {package} {_pinned(package)} but "
             f"codex_bridge.app_server.APP_SERVER_VERSION is {APP_SERVER_VERSION}"
         )
+
+
+def test_model_discovery_fallback_matches_the_installed_codex():
+    """TASK-3850: a stale fallback hides newer models from discovery."""
+    assert CHATGPT_MODELS_CLIENT_VERSION == _pinned("openai-codex-cli-bin")
 
 
 def test_the_pinned_version_has_schema_fixtures():
