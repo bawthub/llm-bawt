@@ -128,4 +128,5 @@ def test_listing_follows_the_access(monkeypatch):
 
     monkeypatch.setattr(model_discovery.httpx, "get", fake_get)
     assert model_discovery.discover_models("ollama", _Cfg(), "echo-ollama") == []
-    assert seen == ["http://echo.test:11500/api/tags"]
+    # Every read, the loaded models' sizes included, goes to the chosen server.
+    assert seen == ["http://echo.test:11500/api/tags", "http://echo.test:11500/api/ps"]
