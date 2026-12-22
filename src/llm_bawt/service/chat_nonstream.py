@@ -25,6 +25,7 @@ from .owned_thread import finish_in_thread, run_in_thread
 from .turn_admission import turn_start_extensions
 from .turn_stream_context import EMPTY_RESPONSE_ERROR, EmptyModelReply
 from ..tools.blank_reply import is_blank
+from ..utils.provider_errors import FailedModelReply
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import (
     ChatCompletionChoice,
@@ -915,7 +916,7 @@ class ChatNonStreamMixin:
                         try:
                             if terminal_scope._inference_started:
                                 commit_protocol_terminal(
-                                    status="error", end_reason="upstream_error",
+                                    status="error", end_reason=FailedModelReply.END_REASON,
                                     error_text=safe_error_text(exc, "Turn failed"),
                                 )
                             else:
@@ -956,7 +957,8 @@ class ChatNonStreamMixin:
                         turn_id=turn_log_id,
                         status="error",
                         latency_ms=elapsed_ms,
-                        error_text=str(e),
+                        error_text=safe_error_text(e, "Turn failed"),
+                        **({"end_reason": e.END_REASON} if isinstance(e, FailedModelReply) else {}),
                     )
                 if publish_nonstream_lifecycle and terminal_scope.follower is None:
                     await self._publish_nonstream_turn_event(
@@ -971,8 +973,9 @@ class ChatNonStreamMixin:
                             # TASK-709: match turn_start's session id so a
                             # receiving window can finalize the correct thread.
                             "session_id": resolved_session_id,
-                            **({"status": "error", "end_reason": e.END_REASON, "error_text": str(e)}
-                               if isinstance(e, EmptyModelReply)
+                            **({"status": "error", "end_reason": e.END_REASON,
+                                "error_text": safe_error_text(e, "Turn failed")}
+                               if isinstance(e, FailedModelReply)
                                else {"status": "cancelled", "end_reason": "error"}),
                             "model": model_alias,
                             "ts": time.time(),

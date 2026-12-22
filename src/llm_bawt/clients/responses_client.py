@@ -17,6 +17,7 @@ from .base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text
 from .usage_hook import report_usage
 from ..models.message import Message
 from ..utils.config import Config
+from ..utils.provider_errors import ProviderErrorText
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
@@ -456,7 +457,7 @@ class ResponsesClient(LLMClient):
             response = self.client.responses.create(**payload)
         except OpenAIError as e:
             logger.error("Responses API error for model '%s': %s", self.model, e)
-            return f"ERROR: Responses API Error - {api_error_text(e)}"
+            return ProviderErrorText(f"ERROR: Responses API Error - {api_error_text(e)}", e)
 
         report_usage(self, response)
         response_text = self._response_text(response)

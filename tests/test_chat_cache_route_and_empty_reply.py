@@ -31,6 +31,8 @@ HELLO = [Message(role="user", content="hi")]
 def _bot(client, bot_id="fern", user_id="sample-user"):
     bot = ServiceLLMBawt.__new__(ServiceLLMBawt)
     bot.client, bot.bot_id, bot.user_id = client, bot_id, user_id
+    bot.config = SimpleNamespace(TEMPERATURE=0.5, TOP_P=1.0, get_model_max_tokens=lambda _alias: 100)
+    bot._resolve_setting = lambda _key, default: default
     return bot
 
 
@@ -55,8 +57,6 @@ def test_openai_chat_uses_prompt_cache_key_and_others_send_nothing():
 
 def test_streamed_chat_options_carry_the_route():
     bot = _bot(_bare(GrokClient))
-    bot.config = SimpleNamespace(TEMPERATURE=0.5, TOP_P=1.0, get_model_max_tokens=lambda _alias: 100)
-    bot._resolve_setting = lambda _key, default: default
     options = BaseLLMBawt._get_generation_kwargs(bot)
     assert options["cache_routing_key"] == bot._chat_request_options()["cache_routing_key"]
     assert options["max_tokens"] == 100
@@ -91,7 +91,7 @@ def test_nonstream_tool_loop_carries_the_route(monkeypatch):
     bot.client.model_definition = {"type": "openai"}
     bot.client.begin_turn_usage = lambda: None
     for name in ("search_client", "ha_native_client", "news_client", "web_fetch_client",
-                 "model_lifecycle", "config", "adapter"):
+                 "model_lifecycle", "adapter"):
         setattr(bot, name, None)
     bot.tool_format, bot._ha_mode = "native", False
     bot._get_tool_definitions = lambda: [object()]
@@ -103,7 +103,7 @@ def test_nonstream_tool_loop_carries_the_route(monkeypatch):
     monkeypatch.setattr("llm_bawt.task_turn_context.mint_mcp_turn_identity", lambda *_a, **_k: None)
     monkeypatch.setattr(core + "query_with_tools", lambda **kw: seen.update(kw) or ("ok", "", []))
     bot.execute_llm_query(HELLO)
-    assert seen["generation_kwargs"] == bot._chat_request_options() != {}
+    assert seen["generation_kwargs"].items() >= bot._chat_request_options().items()
 
 
 @pytest.mark.parametrize("reply", ["", "  \n", BLANK_REPLY_NOTICE])

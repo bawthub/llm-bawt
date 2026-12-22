@@ -16,6 +16,7 @@ from ..clients.openai_client import OpenAIClient
 from ..core.base import BaseLLMBawt, is_operator_turn, mcp_tool_kwargs, uses_tool_loop, warm_mcp_catalog
 from ..utils.config import Config, has_database_credentials
 from ..utils.history import Message
+from ..utils.provider_errors import provider_failures, reply_or_raise
 from ..tools import query_with_tools
 from .logging import get_service_logger
 
@@ -903,27 +904,28 @@ class ServiceLLMBawt(BaseLLMBawt):
             tool_definitions = self._get_tool_definitions()
             if not tool_definitions:
                 return self._query_plain_chat(messages, plaintext_output, stream), "", []
-            return query_with_tools(
-                messages=messages,
-                client=self.client,
-                search_client=self.search_client,
-                ha_native_client=self.ha_native_client,
-                news_client=self.news_client,
-                web_fetch_client=self.web_fetch_client,
-                model_lifecycle=self.model_lifecycle,
-                config=self.config,
-                user_id=self.user_id,
-                bot_id=self.bot_id,
-                stream=stream,
-                tool_format=self.tool_format,
-                tools=tool_definitions,
-                adapter=self.adapter,
-                ha_mode=self._ha_mode,
-                trigger_message_id=trigger_message_id,
-                turn_id=turn_id,
-                generation_kwargs=self._chat_request_options(),
-                **mcp_tool_kwargs(self, mcp_capability),
-            )
+            with provider_failures():
+                return query_with_tools(
+                    messages=messages,
+                    client=self.client,
+                    search_client=self.search_client,
+                    ha_native_client=self.ha_native_client,
+                    news_client=self.news_client,
+                    web_fetch_client=self.web_fetch_client,
+                    model_lifecycle=self.model_lifecycle,
+                    config=self.config,
+                    user_id=self.user_id,
+                    bot_id=self.bot_id,
+                    stream=stream,
+                    tool_format=self.tool_format,
+                    tools=tool_definitions,
+                    adapter=self.adapter,
+                    ha_mode=self._ha_mode,
+                    trigger_message_id=trigger_message_id,
+                    turn_id=turn_id,
+                    generation_kwargs=self._get_generation_kwargs(),
+                    **mcp_tool_kwargs(self, mcp_capability),
+                )
 
         if not _is_agent_backend:
             return self._query_plain_chat(messages, plaintext_output, stream, **_q_kwargs), "", []
@@ -937,11 +939,12 @@ class ServiceLLMBawt(BaseLLMBawt):
 
     def _query_plain_chat(self, messages, plaintext_output: bool, stream: bool, **kwargs) -> str:
         """One tool-less chat reply; an empty one is asked for once more, as when streaming."""
+        options = self._get_generation_kwargs()
         for attempt in (1, 2):
-            response = self.client.query(
-                messages, plaintext_output=plaintext_output, stream=stream,
-                **self._chat_request_options(), **kwargs,
-            )
+            with provider_failures():
+                response = reply_or_raise(self.client.query(
+                    messages, plaintext_output=plaintext_output, stream=stream, **options, **kwargs,
+                ))
             if (response or "").strip():
                 break
             slog.warning("Empty model reply for bot %s (attempt %d of 2)", self.bot_id, attempt)

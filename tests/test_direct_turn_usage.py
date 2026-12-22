@@ -88,7 +88,7 @@ def test_actual_nonstream_turn_entry_resets_once_not_each_tool_call():
     client.query_with_tools(MESSAGES)
     client.query_with_tools(MESSAGES)
     assert client.get_token_usage()["turn_request_totals"]["requests"] == 2
-    harness = NS(client=client, tool_format="none", bot=NS(uses_tools=False), _chat_request_options=dict)
+    harness = NS(client=client, tool_format="none", bot=NS(uses_tools=False), _get_generation_kwargs=dict)
     harness._query_plain_chat = ServiceLLMBawt._query_plain_chat.__get__(harness)
     assert ServiceLLMBawt.execute_llm_query(harness, MESSAGES, plaintext_output=True) == ("ok", "", [])
     assert client.get_token_usage()["turn_request_totals"]["requests"] == 1

@@ -23,6 +23,7 @@ from ..shared.rich_safe import escape
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..utils.paths import resolve_log_dir
+from ..utils.provider_errors import reply_or_raise
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..utils.history import _TOOL_RESULT_PREFIXES, HistoryManager, Message, _is_tool_result_system, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
@@ -365,13 +366,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 else:
                     # Pass adapter stop sequences even without tools
                     adapter_stops = self.adapter.get_stop_sequences()
-                    assistant_response = self.client.query(
+                    assistant_response = reply_or_raise(self.client.query(
                         context_messages,
                         plaintext_output=plaintext_output,
                         stream=stream,
                         stop=adapter_stops or None,
                         **gen_kwargs,
-                    )
+                    ))
                     # Apply adapter output cleaning as safety net
                     if assistant_response:
                         cleaned = self.adapter.clean_output(assistant_response)
@@ -401,13 +402,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             else:
                 # Pass adapter stop sequences even without tools
                 adapter_stops = self.adapter.get_stop_sequences()
-                assistant_response = self.client.query(
+                assistant_response = reply_or_raise(self.client.query(
                     context_messages,
                     plaintext_output=plaintext_output,
                     stream=stream,
                     stop=adapter_stops or None,
                     **gen_kwargs,
-                )
+                ))
                 # Apply adapter output cleaning as safety net
                 if assistant_response:
                     cleaned = self.adapter.clean_output(assistant_response)
@@ -944,7 +945,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             else:
                 messages.append(Message(role="user", content=f"User's prompt: {prompt}"))
             
-            return self.client.query(messages, plaintext_output=True, stream=False)
+            return reply_or_raise(self.client.query(messages, plaintext_output=True, stream=False))
         except Exception as e:
             logger.warning(f"Prompt refinement failed: {e}")
             return prompt

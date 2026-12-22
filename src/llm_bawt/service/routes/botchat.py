@@ -17,7 +17,8 @@ from ..chat_streaming import request_failed_events, stream_stop_events
 from ..delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from ..dependencies import get_service
 from ..logging import get_service_logger
-from ..http_errors import internal_error
+from ..http_errors import client_error_text, internal_error
+from ...utils.provider_errors import FailedModelReply
 from ..schemas import (
     ChatCompletionChoice,
     ChatCompletionRequest,
@@ -27,7 +28,6 @@ from ..schemas import (
     ModelsResponse,
     UsageInfo,
 )
-from ..turn_stream_context import EmptyModelReply
 
 router = APIRouter()
 log = get_service_logger(__name__)
@@ -147,8 +147,9 @@ async def botchat_completions(bot_id: str, user_id: str, request: ChatCompletion
         response = await service.chat_completion(request)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except EmptyModelReply as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
+    except FailedModelReply as e:
+        raise HTTPException(
+            status_code=502, detail=client_error_text(e, "botchat completion failed")) from e
     except Exception as e:
         raise internal_error(e, "botchat completion failed") from e
     if not is_accepted_receipt(response):

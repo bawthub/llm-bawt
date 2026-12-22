@@ -16,11 +16,11 @@ from fastapi import HTTPException
 
 from .delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from .http_errors import client_error_text
+from ..utils.provider_errors import FailedModelReply
 from .schemas import (
     ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
     ChatMessage,
 )
-from .turn_stream_context import EmptyModelReply
 
 REPLY_TIMEOUT_SECONDS = 300.0
 # TASK-1418: how long a public stream may hold its headers waiting for the
@@ -67,8 +67,9 @@ async def completion_response(service: Any, request: ChatCompletionRequest):
     """Return a standard completed response, never an HTTP 200/202 receipt."""
     try:
         response = await service.chat_completion(request)
-    except EmptyModelReply as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except FailedModelReply as exc:
+        raise HTTPException(
+            status_code=502, detail=client_error_text(exc, "Public chat completion failed")) from exc
     if not is_accepted_receipt(response):
         return response
     try:
