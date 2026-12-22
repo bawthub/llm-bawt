@@ -1165,7 +1165,11 @@ class AgentBridgeBackend(AgentBackend):
         text_parts: list[str] = []
         tool_calls: list[AgentToolCall] = []
 
-        for item in self.stream_raw(prompt, config):
+        config = dict(config)
+        attachments = config.pop("attachments", None)
+        for item in self.stream_raw(
+            prompt, config, **({"attachments": attachments} if attachments else {}),
+        ):
             if isinstance(item, str):
                 text_parts.append(item)
             elif isinstance(item, dict):

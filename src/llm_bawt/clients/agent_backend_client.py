@@ -54,6 +54,31 @@ def _attachments_from_content_parts(
     return out
 
 
+def _turn_input(messages: List[Message], attachments: list | None) -> tuple[str, list]:
+    """The prompt and attachments of the last user message, for both query paths.
+
+    The caller's resolved ``attachments`` win. Without them they are derived
+    from the message's ``content_parts``, which come from the same list, so an
+    image can't vanish because a caller didn't pass it separately.
+    """
+    message = next((m for m in reversed(messages) if m.role == "user"), None)
+    if message is None:
+        return "", list(attachments or [])
+    if isinstance(message.content, list):
+        prompt = "".join(
+            p.get("text", "") for p in message.content
+            if isinstance(p, dict) and p.get("type") == "text"
+        )
+    else:
+        prompt = message.content or ""
+    found = list(attachments or []) or _attachments_from_content_parts(message.content_parts)
+    if not prompt and found:
+        # TASK-3368: an attachment-only turn still dispatches; the bridge
+        # appends the file list. Outbound only, history is unchanged.
+        prompt = "[The user sent attachments without text.]"
+    return prompt, found
+
+
 class AgentBackendClient(LLMClient):
     """LLMClient that delegates to an external agent backend.
 
@@ -100,13 +125,7 @@ class AgentBackendClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Send the last user message to the agent backend."""
-        # Extract the last user message as the prompt
-        prompt = ""
-        for msg in reversed(messages):
-            if msg.role == "user":
-                prompt = msg.content or ""
-                break
-
+        prompt, attachments = _turn_input(messages, kwargs.pop("attachments", None))
         if not prompt:
             logger.warning("AgentBackendClient.query() called with no user message")
             return ""
@@ -137,6 +156,8 @@ class AgentBackendClient(LLMClient):
         request_local.update(self._system_prompt_config(
             messages, kwargs.pop("system_prompt_pin", None),
         ))
+        if attachments:
+            request_local["attachments"] = attachments
 
         # Run the async backend call synchronously.
         # If there's already a running loop we schedule via run_in_executor.
@@ -206,42 +227,7 @@ class AgentBackendClient(LLMClient):
 
     def stream_raw(self, messages: List[Message], **kwargs: Any) -> Iterator[str | dict[str, Any]]:
         """Stream from backend when supported; fallback to one-shot query."""
-        prompt = ""
-        last_user_msg: Message | None = None
-        for msg in reversed(messages):
-            if msg.role == "user":
-                last_user_msg = msg
-                content = msg.content
-                if isinstance(content, list):
-                    prompt = "".join(
-                        p.get("text", "") for p in content
-                        if isinstance(p, dict) and p.get("type") == "text"
-                    )
-                else:
-                    prompt = content or ""
-                break
-
-        # Image attachments. The explicit ``attachments`` kwarg is the fast
-        # path (chat_streaming passes the resolved user_attachments straight
-        # through), but the user Message's ``content_parts`` is the
-        # authoritative carrier: derive attachments from it whenever the kwarg
-        # is absent, so images can't silently vanish if a caller builds a
-        # multimodal Message without also threading the kwarg through. Both
-        # originate from the same user_attachments list, so this never
-        # double-counts — it only recovers the dropped case.
-        attachments: list = kwargs.pop("attachments", None) or []
-        if not attachments and last_user_msg is not None:
-            attachments = _attachments_from_content_parts(last_user_msg.content_parts)
-            if attachments:
-                logger.debug(
-                    "stream_raw: recovered %d image attachment(s) from "
-                    "Message.content_parts (no attachments kwarg passed)",
-                    len(attachments),
-                )
-        if not prompt and attachments:
-            # TASK-3368: an attachment-only turn still dispatches; the bridge
-            # appends the file list. Outbound only, history is unchanged.
-            prompt = "[The user sent attachments without text.]"
+        prompt, attachments = _turn_input(messages, kwargs.pop("attachments", None))
         if not prompt:
             logger.warning("AgentBackendClient.stream_raw() called with no user message")
             return

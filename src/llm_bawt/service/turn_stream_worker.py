@@ -14,7 +14,7 @@ from ..core.base import uses_tool_loop
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
-from .agent_turn_files import bound_turn_bytes, stored_files, takes_files
+from .turn_attachments import agent_attachments
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text
 from .logging import get_service_logger
@@ -214,16 +214,12 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # JSONB payload persisted on the user-message row.  Bytes
             # for the LLM live on ``user_attachments`` (separate
             # argument) and never touch the DB.
-            # TASK-3368: an agent turn's attachments go to the bridge, which
-            # saves every one on the agent's filesystem and lists the paths
-            # (replacing TASK-391's curl manifest). Images are also shown
-            # inline; other files never enter context unless the agent reads them.
             agent_context_suffix = None
-            agent_attachments = list(user_attachments or [])
-            if is_agent_backend and takes_files(llm_bawt.client):
-                agent_attachments += list(getattr(ctx, "private_files", None) or [])
-                agent_attachments += stored_files(attachments_to_persist, media_store, log=log)
-                agent_attachments = bound_turn_bytes(agent_attachments)
+            bridge_attachments = agent_attachments(
+                llm_bawt.client, images=user_attachments,
+                private_files=getattr(ctx, "private_files", None),
+                refs=attachments_to_persist, media_store=media_store, log=log,
+            ) if is_agent_backend else []
             # Durable inter-bot delivery: tell the recipient whether its final
             # response reaches the sender. Instruction text, so it rides the
             # same outbound-only suffix and never reaches history or the
@@ -406,8 +402,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 extra_kwargs = {}
                 if is_agent_backend:
                     extra_kwargs["turn_execution"] = ctx.execution
-                if is_agent_backend and agent_attachments:
-                    extra_kwargs["attachments"] = agent_attachments
+                if is_agent_backend and bridge_attachments:
+                    extra_kwargs["attachments"] = bridge_attachments
                 if is_agent_backend:
                     extra_kwargs["ordered_steer_events"] = True
                 if is_agent_backend and trigger_message_id:

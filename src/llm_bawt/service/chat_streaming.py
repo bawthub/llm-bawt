@@ -27,10 +27,8 @@ from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import client_error_text, safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
 from .schemas import ChatCompletionRequest
-from .agent_turn_files import missing_attachments, take_private_files, takes_files
-from .private_attachments import (
-    bot_is_private, drop_private_files, has_attachments, requests_no_store)
-from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
+from .stream_request_attachments import prepare_stream_request_attachments
+from .turn_attachments import TurnAttachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
 from .tool_event_coordinator import ToolEventCoordinator
@@ -173,31 +171,15 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 yield event
             return
 
-        # TASK-3360: a private bot's attachments arrive inline and are never stored.
-        # Text-only turns skip the tag read (TASK-3379: keeps the hot path's SQL flat).
-        private_bot = requests_no_store(request) or (
-            has_attachments(request) and await asyncio.to_thread(bot_is_private, bot_id))
-        user_prompt, user_attachments, attachments_to_persist, media_store = (
-            await prepare_stream_request_attachments(
-                request,
-                user_id=user_id,
-                log=log,
-                **({"private": True} if private_bot else {}),
-            )
+        turn_attachments = await TurnAttachments.resolve(
+            request, client=llm_bawt.client, bot_id=bot_id, user_id=user_id, log=log,
+            prepare=prepare_stream_request_attachments,
         )
-        private_files: list[dict] = []
-        trailing_user = next((m for m in reversed(request.messages) if m.role == "user"), None)
-        if takes_files(llm_bawt.client):
-            # TASK-3368: an agent bot gets attachments as files on its own
-            # filesystem; ones it asked for that no longer exist are named.
-            private_files = missing_attachments(trailing_user, attachments_to_persist)
-        if private_bot:
-            if takes_files(llm_bawt.client):
-                files, held = take_private_files(trailing_user, log=log, images=user_attachments)
-                private_files += files
-                attachments_to_persist.extend(held)
-            else:
-                drop_private_files(trailing_user, log=log)
+        user_prompt = turn_attachments.user_prompt
+        user_attachments = turn_attachments.images
+        attachments_to_persist = turn_attachments.refs
+        media_store = turn_attachments.media_store
+        private_files = turn_attachments.private_files
 
         # Extract the user message ID so tool-call events and turn logs are
         # joinable with the frontend's history rendering.  Prefer the explicit
@@ -233,7 +215,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         # TASK-425: an attachment-only turn (empty text + resolved images) is
         # a real user message, not a missing one.
-        if not has_user_turn(user_prompt, user_attachments, attachments_to_persist):
+        if not turn_attachments.has_user_turn:
             warning_data = {
                 "object": "service.warning",
                 "model": model_alias,

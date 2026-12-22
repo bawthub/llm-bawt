@@ -23,7 +23,9 @@ from .http_errors import safe_error_text
 from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
+from .private_attachments import has_attachments
 from .turn_admission import turn_start_extensions
+from .turn_attachments import TurnAttachments, agent_attachments
 from .turn_stream_context import EMPTY_RESPONSE_ERROR, EmptyModelReply
 from ..tools.blank_reply import is_blank
 from ..utils.provider_errors import FailedModelReply
@@ -147,9 +149,14 @@ class ChatNonStreamMixin:
         llm_bawt = await asyncio.to_thread(self._get_llm_bawt, model_alias, bot_id, user_id, local_mode)
 
         # Use the same last-user/text-part extraction as reset receipts.
-        user_prompt = last_user_text(request.messages) or ""
+        turn_attachments = TurnAttachments(last_user_text(request.messages) or "")
+        if has_attachments(request):
+            turn_attachments = await TurnAttachments.resolve(
+                request, client=llm_bawt.client, bot_id=bot_id, user_id=user_id, log=log,
+            )
+        user_prompt = turn_attachments.user_prompt
 
-        if not user_prompt:
+        if not turn_attachments.has_user_turn:
             raise ValueError("No user message found in request")
 
         # Start generation lifecycle.
@@ -628,6 +635,8 @@ class ChatNonStreamMixin:
                     with history_context(binding, capability, phase="initial"):
                         return llm_bawt.prepare_messages_for_query(
                             user_prompt, message_id=trigger_message_id, author=user_author,
+                            user_attachments=turn_attachments.images or None,
+                            attachments=turn_attachments.refs or None,
                             context_suffix=(
                                 append_request_reply_channel_note(self, request, None)
                                 if _is_agent else None
@@ -778,6 +787,12 @@ class ChatNonStreamMixin:
                         bridge_timeout_seconds=getattr(request, "inter_bot_timeout_seconds", None),
                         bridge_event_callback=notice_bridge_event if _is_agent else bridge_event_callback,
                         turn_execution=turn_execution,
+                        attachments=agent_attachments(
+                            llm_bawt.client, images=turn_attachments.images,
+                            private_files=turn_attachments.private_files,
+                            refs=turn_attachments.refs,
+                            media_store=turn_attachments.media_store, log=log,
+                        ) if _is_agent else None,
                         task_turn_capability=task_turn_capability,
                         trigger_message_id=trigger_message_id,
                         turn_id=turn_log_id,

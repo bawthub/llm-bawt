@@ -839,6 +839,7 @@ class ServiceLLMBawt(BaseLLMBawt):
         task_turn_capability: str | None = None,
         trigger_message_id: str | None = None,
         turn_id: str | None = None,
+        attachments: list[dict] | None = None,
     ) -> tuple[str, str, list[dict]]:
         """Execute the LLM query and return response.
         
@@ -886,6 +887,8 @@ class ServiceLLMBawt(BaseLLMBawt):
             _q_kwargs["turn_execution"] = turn_execution
         if task_turn_capability:
             _q_kwargs["task_turn_capability"] = task_turn_capability
+        if attachments and _is_agent_backend:
+            _q_kwargs["attachments"] = attachments
 
         # Agent backends (claude-code/codex) execute tools in their OWN
         # bridge/runtime — they must NOT go through llm-bawt's tool loop. The
