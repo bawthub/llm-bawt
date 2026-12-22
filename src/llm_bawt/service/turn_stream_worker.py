@@ -14,6 +14,7 @@ from ..core.base import uses_tool_loop
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
+from .chat_turn_files import chat_file_note
 from .turn_attachments import agent_attachments
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text
@@ -242,6 +243,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 # TASK-2839: tool_search lists these names in the tool list
                 # the prompt and the tool loop are about to build.
                 warm_mcp_catalog(llm_bawt, getattr(ctx, "mcp_turn_capability", None))
+                file_note = chat_file_note(
+                    llm_bawt, refs=attachments_to_persist, images=user_attachments,
+                    unavailable=getattr(ctx, "private_files", None), media_store=media_store)
+                agent_context_suffix = "\n\n".join(filter(None, [file_note, agent_context_suffix])) or None
             with selected_history_context("initial"):
                 messages = llm_bawt.prepare_messages_for_query(
                     user_prompt,

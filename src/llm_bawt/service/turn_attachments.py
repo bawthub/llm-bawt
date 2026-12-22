@@ -8,6 +8,7 @@ from typing import Any
 
 from .agent_turn_files import (
     bound_turn_bytes, missing_attachments, stored_files, take_private_files, takes_files)
+from .chat_turn_files import refused_private_files
 from .private_attachments import (
     bot_is_private, drop_private_files, has_attachments, requests_no_store)
 from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
@@ -46,8 +47,12 @@ class TurnAttachments:
                 files, held = take_private_files(message, log=log, images=turn.images)
                 turn.private_files += files
                 turn.refs.extend(held)
-        elif private:
-            drop_private_files(message, log=log)
+        else:
+            # TASK-3837: a chat bot hears of files it won't get (chat_turn_files).
+            turn.private_files = missing_attachments(message, turn.refs)
+            if private:
+                turn.private_files += refused_private_files(message, turn.refs)
+                drop_private_files(message, log=log)
         return turn
 
 

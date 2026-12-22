@@ -43,6 +43,8 @@ MAX_PDF_BYTES = 100 * 1024 * 1024
 #: The converter's own per-document limit is 600 s; allow for queueing behind one.
 CONVERT_TIMEOUT = httpx.Timeout(1300.0, connect=5.0)
 CACHE_VERSION = 1
+#: Markdown characters one ``text_from`` read returns.
+TEXT_CHUNK_CHARS = 20_000
 _SOURCE = "tool_generated"
 _NOT_INSTALLED = (
     "The PDF converter isn't installed on this BawtHub (no docconv service at {url}). "
@@ -56,6 +58,14 @@ class PdfConvertError(RuntimeError):
 
 def _converter_url() -> str:
     return (os.environ.get("LLM_BAWT_DOCCONV_URL", "").strip() or DEFAULT_URL).rstrip("/")
+
+
+def converter_ready() -> bool:
+    """Whether this install's converter answers right now (blocking, brief)."""
+    try:
+        return httpx.get(f"{_converter_url()}/health", timeout=2.0).status_code == 200
+    except httpx.HTTPError:
+        return False
 
 
 def _agent_url(asset_id: str) -> str:
@@ -208,7 +218,8 @@ def _pdf_filename(row: dict[str, Any] | None, ref: str) -> str:
 
 
 @mcp.tool(name="pdf_convert")
-async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES) -> dict[str, Any]:
+async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES,
+                      text_from: int | None = None) -> dict[str, Any]:
     """Convert a PDF in BawtHub media to Markdown plus one image per figure.
 
     ``ref``: a chat upload id (``ma_…``) or upload URL/path. Converts the first
@@ -217,7 +228,23 @@ async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES) -> dict[str,
     Markdown where they appear. Returns ``markdown`` and ``figures`` (page,
     caption) with ``url`` for the user and ``agent_url`` to fetch from tools.
     The same PDF converts once; later calls return the cached result.
+    Can't fetch URLs? ``text_from=0`` also returns the Markdown itself as
+    ``text``, 20,000 characters at a time; pass ``text_next`` to read on.
     """
+    result = await _convert_ref(ref, max_pages)
+    if text_from is None or "error" in result:
+        return result
+    try:
+        data = await asyncio.to_thread(_read_source, result["markdown"]["asset_id"])
+    except Exception as exc:  # noqa: BLE001 - the links still work
+        logger.warning("pdf_convert: stored Markdown unreadable", exc_info=True)
+        return {**result, "text_error": f"the converted text could not be read: {type(exc).__name__}"}
+    text, start = data.decode("utf-8"), max(0, int(text_from))
+    end = start + TEXT_CHUNK_CHARS
+    return {**result, "text": text[start:end], "text_next": end if end < len(text) else None}
+
+
+async def _convert_ref(ref: str, max_pages: int) -> dict[str, Any]:
     value = (ref or "").strip()
     pages = max(1, min(int(max_pages or DEFAULT_MAX_PAGES), MAX_PAGES_CAP))
     try:

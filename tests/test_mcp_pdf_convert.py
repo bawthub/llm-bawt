@@ -120,6 +120,17 @@ def test_converts_stores_links_and_then_hits_the_cache(store, converter):
     assert second["markdown"] == first["markdown"] and second["figures"] == first["figures"]
 
 
+def test_text_from_returns_the_markdown_in_chunks(store, converter, monkeypatch):
+    assert "text" not in asyncio.run(pdf_tools.pdf_convert(SOURCE))
+    monkeypatch.setattr(pdf_tools, "TEXT_CHUNK_CHARS", 30)
+    text, start = "", 0
+    while start is not None:
+        page = asyncio.run(pdf_tools.pdf_convert(SOURCE, text_from=start))
+        text, start = text + page["text"], page["text_next"]
+    assert text == store.blobs[page["markdown"]["asset_id"]].decode()
+    assert len(converter) == 1
+
+
 def test_cache_is_ignored_when_a_stored_asset_is_gone(store, converter):
     first = asyncio.run(pdf_tools.pdf_convert(SOURCE))
     del store.rows[first["markdown"]["asset_id"]]

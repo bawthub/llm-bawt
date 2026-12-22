@@ -18,6 +18,7 @@ from agent_bridge.maintenance import is_new_command
 from ..bots import get_bot, strip_emotes
 from ..default_user import request_user_id
 from ..inter_bot_reply_channel import append_request_reply_channel_note
+from .chat_turn_files import chat_file_note
 from .chat_message_text import last_user_text, message_content_text
 from .http_errors import safe_error_text
 from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
@@ -622,6 +623,10 @@ class ChatNonStreamMixin:
                     orientation_session_id = binding.get("thread_session_id")
                     if not binding.get("explicit_thread") and is_new_command(user_prompt):
                         orientation_session_id = None
+                    context_suffix = (
+                        append_request_reply_channel_note(self, request, None)
+                        if _is_agent else None
+                    )
                     if not _is_agent:
                         # The prompt lists the bot's tools, so discover them
                         # first, as the streamed path does (TASK-3762).
@@ -631,16 +636,17 @@ class ChatNonStreamMixin:
                         warm_mcp_catalog(llm_bawt, mint_mcp_turn_identity(
                             llm_bawt, turn_id=turn_log_id,
                             trigger_message_id=trigger_message_id))
+                        context_suffix = chat_file_note(
+                            llm_bawt, refs=turn_attachments.refs, images=turn_attachments.images,
+                            unavailable=turn_attachments.private_files,
+                            media_store=turn_attachments.media_store)
                     # The reply note stays outbound-only, never in stored history.
                     with history_context(binding, capability, phase="initial"):
                         return llm_bawt.prepare_messages_for_query(
                             user_prompt, message_id=trigger_message_id, author=user_author,
                             user_attachments=turn_attachments.images or None,
                             attachments=turn_attachments.refs or None,
-                            context_suffix=(
-                                append_request_reply_channel_note(self, request, None)
-                                if _is_agent else None
-                            ),
+                            context_suffix=context_suffix,
                             context_prefix=content_note,
                             orientation_session_id=orientation_session_id,
                             **({

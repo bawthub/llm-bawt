@@ -39,6 +39,8 @@ CALL_CONTEXT_BACKEND = "llm-bawt-chat"
 
 DEFAULT_MCP_BASE_URL = "http://127.0.0.1:8001"
 CATALOG_TTL_SECONDS = 300.0
+# Tools that work for longer than the default call timeout (TASK-3837).
+TOOL_TIMEOUT_SECONDS = {"pdf_convert": 300.0}
 
 
 
@@ -222,7 +224,8 @@ class BawtHubMcpClient:
         headers = self._headers(capability)
         stamped = {**arguments, MCP_CALL_CONTEXT_KEY: self._call_context(capability, name, arguments, tool_use_id)}
         try:
-            result = run_bounded(self._call_async(headers, name, stamped), self._timeout, stop=stop)
+            result = run_bounded(self._call_async(headers, name, stamped),
+                                 TOOL_TIMEOUT_SECONDS.get(name, self._timeout), stop=stop)
         except CallStopped as error:
             raise BawtHubMcpToolError(f"Stopped: the user stopped the turn while {name} was running") from error
         except Exception as error:
