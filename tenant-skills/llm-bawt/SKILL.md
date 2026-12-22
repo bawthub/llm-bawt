@@ -19,7 +19,7 @@ On the host or inside the bridge, never stop jobs by name/pattern with `pkill`, 
 
 ## Long-running work
 
-The Claude bridge ends a turn after 300 s with no SDK output, and a turn holding its result for its own background shells or subagents after 900 s. Before either kill it checks the turn's processes and extends while they use CPU or start new children, up to one hour past the limit. A message that arrives while a turn holds its result ends that wait, and the next turn kills the held shell. Test suites and gates go through the `<repo>.test-run` ops job: submit it and end your turn; its receipt wakes you (testing (not included in this install)). Don't block a turn on a scrub, VM push or bootstrap either: launch it as a durable host job (`systemd-run --user --collect` or `nohup`, with a log and receipt; `--collect` stops a failed run lingering as a failed unit that pages echo's alert), read its state once, record it on the card, and set a callback for the result. An SDK background shell can't carry such work. After an abort, check with `pgrep -a` for a surviving run before starting another.
+The Claude bridge ends a turn after 300 s with no SDK output, and a turn holding its result for its own background shells or subagents after 900 s. Before either kill it checks the turn's processes and extends while they use CPU or start new children, up to one hour past the limit. A message that arrives while a turn holds its result ends that wait, and the next turn kills the held shell. Never hold a turn open for a long test suite: start it the way [testing](reference/testing.md) says, then end your turn. Don't block a turn on a scrub, VM push or bootstrap either: launch it as a durable host job (`systemd-run --user --collect` or `nohup`, with a log and receipt; `--collect` stops a failed run lingering as a failed unit that pages echo's alert), read its state once, record it on the card, and set a callback for the result. An SDK background shell can't carry such work. After an abort, check with `pgrep -a` for a surviving run before starting another.
 
 ## Technical references
 
@@ -27,7 +27,7 @@ The Claude bridge ends a turn after 300 s with no SDK output, and a turn holding
 |---|---|
 | Layout, directory map, API routes, request pipeline, request extensions, bot types, memory/tool systems, config names, task dispatch, "Claude bridge bots not responding" | `reference/architecture.md` |
 | Houses, assigning a bot to one | `reference/houses.md` |
-| Running tests, `make gate`/`test-snapshot` procedure, where a given test or UI check runs, timing-test rules | reference/testing.md (not included in this install) |
+| Running tests, long test suites, where a given test or UI check runs, timing-test rules | [reference/testing.md](reference/testing.md) |
 | Shipping a code change, what to restart vs rebuild, worktree-to-shared integration, release tags, self-deploy | reference/deploying.md (not included in this install) |
 | Ops catalog, executor, ops approvals, any service mutation | `../bawthub-ops/SKILL.md` + `reference/ops-actions.md` |
 | Anthropic-compat proxy (`claude_code_bridge/proxy/`), adapters, ChatGPT-OAuth 401/400s | `reference/anthropic-proxy.md` |

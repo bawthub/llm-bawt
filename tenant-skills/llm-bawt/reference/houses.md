@@ -76,4 +76,4 @@ Verify a move: the next turn appears on the house stream and is acked by its
 group. Test with disposable bots on spare houses, never assuming a house is
 empty; delete the bots and their retained rows afterwards.
 
-Where each test or UI check runs: testing (not included in this install).
+Where each test or UI check runs: [testing](testing.md#where-tests-run).
