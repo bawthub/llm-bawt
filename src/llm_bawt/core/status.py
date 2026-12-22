@@ -546,6 +546,7 @@ def collect_system_status(
         user_id: Explicit user override (CLI ``--user`` flag).
     """
     from llm_bawt.bots import BotManager
+    from llm_bawt.default_user import default_user_id
     from llm_bawt.model_manager import is_service_mode_enabled
     from llm_bawt.utils.bot_identity import optional_default_bot_id
 
@@ -573,7 +574,7 @@ def collect_system_status(
     model_alias = selection.alias if selection else None
 
     # Resolve user
-    effective_user = user_id or config.DEFAULT_USER
+    effective_user = user_id or default_user_id(config)
 
     # Service
     effective_host = "127.0.0.1" if config.SERVICE_HOST in {"0.0.0.0", "::"} else config.SERVICE_HOST

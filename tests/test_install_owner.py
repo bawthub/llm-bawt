@@ -24,10 +24,20 @@ from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability,
     set_current_task_turn_capability,
 )
-from llm_bawt.service import bridge_down_alert, scheduler
+from llm_bawt.message_authorship import AuthorReference
+from llm_bawt.service import (
+    bridge_down_alert,
+    chat_nonstream,
+    chat_response_adapter,
+    chat_streaming,
+    scheduler,
+    stream_execution_selection,
+    voice_step,
+)
 from llm_bawt.service.inter_bot_delivery_events import delivery_event
-from llm_bawt.service.routes import agent_context, sessions
+from llm_bawt.service.routes import agent_context, history_approval_notice, history_scheduler, sessions
 from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
+from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.task_turn_context import mint_task_turn_context
 
 UNSET = SimpleNamespace(DEFAULT_USER=None)
@@ -258,3 +268,118 @@ def test_the_bridge_down_alert_names_the_owner(owner, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(bridge_down_alert.run_bridge_down_alert(UNSET))
     assert push.await_args.kwargs["user_id"] == "casey"
+
+
+# ---- chat requests and history that name nobody ----
+
+REQUEST_USER = [(None, "casey"), ("sam", "sam")]
+
+
+class _Seen(Exception):
+    """Stops the code under test once it has picked a user."""
+
+
+def _chat_request(user, **extra):
+    return ChatCompletionRequest(messages=[{"role": "user", "content": "hi"}], bot_id="helper", user=user, **extra)
+
+
+@pytest.mark.parametrize(("named", "expected"), REQUEST_USER)
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_chat_turn_belongs_to_the_named_user_or_the_owner(owner, monkeypatch, stream, named, expected):
+    authors = []
+
+    def author(user):
+        authors.append(user)
+        raise _Seen
+
+    monkeypatch.setattr(AuthorReference, "user", author)
+    for module in (chat_nonstream, chat_streaming):
+        monkeypatch.setattr(module, "validate_inter_bot_claim", lambda *_a: None)
+        monkeypatch.setattr(module, "continuation_author", lambda _request: None)
+    service = SimpleNamespace(config=UNSET, _default_bot="helper")
+
+    async def run():
+        request = _chat_request(named, stream=stream)
+        if stream:
+            async for _event in chat_streaming.ChatStreamingMixin._chat_completion_stream(
+                    service, request, terminal_scope=None):
+                pass
+        else:
+            await chat_nonstream.ChatNonStreamMixin._chat_completion(service, request, terminal_scope=None)
+
+    with pytest.raises(_Seen):
+        asyncio.run(run())
+    assert authors == [expected]
+
+
+@pytest.mark.parametrize(("receipt_user", "named", "expected"),
+                         [(None, None, "casey"), (None, "sam", "sam"), ("riley", "sam", "riley")])
+def test_a_reply_is_awaited_for_the_same_user(owner, monkeypatch, receipt_user, named, expected):
+    receipt = {"delivery_id": "d1", "user_message_id": "u1", "user_id": receipt_user}
+    service = SimpleNamespace(config=UNSET, _default_bot="helper", _turn_log_store=None,
+                              _inter_bot_dispatcher=SimpleNamespace(store=object()))
+    wait = AsyncMock(return_value={})
+    monkeypatch.setattr(chat_response_adapter, "wait_for_receipt_reply", wait)
+    resolve = MagicMock(return_value=None)
+    monkeypatch.setattr(voice_step, "resolve_delivery_reply", resolve)
+
+    async def run():
+        await chat_response_adapter.observe_receipt(service, _chat_request(named), receipt)
+        await voice_step.observe_voice_step(service, _chat_request(named), receipt, None,
+                                            deadline=asyncio.get_running_loop().time() + 5)
+
+    asyncio.run(run())
+    assert wait.await_args.kwargs["user_id"] == resolve.call_args.kwargs["user_id"] == expected
+
+
+@pytest.mark.parametrize(("named", "expected"), REQUEST_USER)
+def test_a_voice_step_listens_on_the_same_users_stream(owner, named, expected):
+    streams = []
+
+    def ui_stream(_bot, user, _consumer):
+        streams.append(user)
+        return SimpleNamespace(claim=AsyncMock(), aclose=AsyncMock())
+
+    async def nothing(_request):
+        return
+        yield
+
+    service = SimpleNamespace(config=UNSET, _default_bot="helper", chat_completion_stream=nothing,
+                              _redis_subscriber=SimpleNamespace(ui_stream=ui_stream))
+
+    async def run():
+        async for _event in chat_response_adapter.completion_stream(service, _chat_request(named, voice_input=True)):
+            pass
+
+    asyncio.run(run())
+    assert streams == [expected]
+
+
+@pytest.mark.parametrize(("named", "expected"), REQUEST_USER)
+@pytest.mark.parametrize("execution", ["chat", "card"])
+def test_a_scheduled_turn_uses_the_same_users_instance(owner, monkeypatch, execution, named, expected):
+    selection = stream_execution_selection
+    schedule = {"execution": selection.CHAT_EXECUTION} if execution == "chat" else {}
+    record = SimpleNamespace(metadata={"prompt_schedule": schedule})
+    monkeypatch.setattr(selection, "prompt_delivery_record", lambda *_a: record)
+    monkeypatch.setattr(selection, "routed_delivery_record", lambda *_a: None)
+    monkeypatch.setattr(selection, "resolve_prompt_target", lambda *_a: "model")
+    monkeypatch.setattr(selection, "prompt_target_is_chat", lambda *_a: True)
+    monkeypatch.setattr(selection, "is_unpinned_card_wakeup", lambda _record: True)
+    instance = MagicMock()
+    service = SimpleNamespace(config=UNSET, _get_llm_bawt=instance,
+                              _resolve_request_model=lambda *_a: ("model", []))
+    selection.select_stream_execution(service, _chat_request(named), "helper", False)
+    assert instance.call_args.args[2] == expected
+
+
+@pytest.mark.parametrize(("named", "expected"), REQUEST_USER)
+@pytest.mark.parametrize("hydrate", [history_scheduler.hydrate_scheduler_for_page,
+                                     history_approval_notice.hydrate_approver_notices_for_page])
+def test_history_badges_are_read_for_the_named_user_or_the_owner(owner, monkeypatch, hydrate, named, expected):
+    engine = MagicMock()
+    execute = engine.connect.return_value.__enter__.return_value.execute
+    execute.return_value.mappings.return_value.all.return_value = []
+    monkeypatch.setattr("llm_bawt.media.assets._build_engine", lambda _config: engine)
+    assert hydrate(SimpleNamespace(config=UNSET), "helper", [{"id": "m1", "role": "user"}], named) == {}
+    assert execute.call_args.args[1]["owner"] == expected

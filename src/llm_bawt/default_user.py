@@ -8,6 +8,7 @@ is empty and callers that need a user reject the request.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from functools import lru_cache
@@ -56,3 +57,11 @@ def default_user_id(config: Any = None) -> str:
     if isinstance(configured, str) and configured.strip():
         return configured.strip()
     return install_owner_id()
+
+
+async def request_user_id(config: Any, *named: str | None) -> str:
+    """The first user a request names, else :func:`default_user_id`, off the event loop."""
+    for user in named:
+        if user:
+            return user
+    return await asyncio.to_thread(default_user_id, config)

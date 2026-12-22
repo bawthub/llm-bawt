@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import HTTPException
 
+from ..default_user import request_user_id
 from .delivery_reply import DeliveryReplyMismatch, is_accepted_receipt, wait_for_receipt_reply
 from .http_errors import client_error_text
 from ..utils.provider_errors import FailedModelReply
@@ -58,7 +59,7 @@ async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt:
     return await wait_for_receipt_reply(
         deliveries, service._turn_log_store, receipt,
         bot_id=receipt.get("bot_id") or request.bot_id or service._default_bot,
-        user_id=receipt.get("user_id") or request.user or service.config.DEFAULT_USER,
+        user_id=await request_user_id(service.config, receipt.get("user_id"), request.user),
         timeout_seconds=REPLY_TIMEOUT_SECONDS,
     )
 
@@ -249,7 +250,7 @@ async def completion_stream(
                 # A unique cursor cannot supersede a chat tab or another call.
                 reader = subscriber.ui_stream(
                     request.bot_id or service._default_bot,
-                    request.user or service.config.DEFAULT_USER,
+                    await request_user_id(service.config, request.user),
                     f"voice-step-{uuid.uuid4().hex}",
                 )
                 async with asyncio.timeout_at(voice_deadline):

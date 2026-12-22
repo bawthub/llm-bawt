@@ -21,6 +21,7 @@ from ..bots import (
     StreamingTTSScrubber,
     should_scrub_for_tts,
 )
+from ..default_user import request_user_id
 from .inter_bot_claims import continuation_author, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import client_error_text, safe_error_text
@@ -141,7 +142,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         log.api_request(ctx, request.model_dump(exclude_none=True))
 
         bot_id = request.bot_id or self._default_bot
-        user_id = request.user or self.config.DEFAULT_USER
+        user_id = await request_user_id(self.config, request.user)
         from ..message_authorship import AuthorReference
         user_author = inter_bot_author or continuation_author(request) or AuthorReference.user(user_id)
         local_mode = not request.augment_memory

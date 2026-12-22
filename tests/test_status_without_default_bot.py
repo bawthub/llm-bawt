@@ -69,3 +69,12 @@ def test_status_with_default_bot(status, monkeypatch):
     assert result.config.bot_slug == "alpha"
     assert [b.is_default for b in result.config.all_bots] == [True]
     assert seen == {"mcp": "alpha", "mem": "alpha"}
+
+
+@pytest.mark.parametrize(("named", "expected"), [(None, "casey"), ("sam", "sam")])
+def test_status_names_the_install_owner_without_a_default_user(status, monkeypatch, named, expected):
+    config, _seen = status
+    config.DEFAULT_USER = None
+    monkeypatch.setattr("llm_bawt.default_user.install_owner_id", lambda: "casey")
+    monkeypatch.setattr(ident, "optional_default_bot_id", lambda config: None)
+    assert status_mod.collect_system_status(config, user_id=named).config.user_id == expected

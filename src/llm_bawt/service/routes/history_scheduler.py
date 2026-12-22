@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import bindparam, text
 
+from ...default_user import default_user_id
 from ...utils.bot_partition import sanitize_table_name
 from ..logging import get_service_logger
 
@@ -37,7 +38,7 @@ def hydrate_scheduler_for_page(service, bot_id: str, page_messages: list[dict],
     Tables may not exist yet during a rolling upgrade. Failure omits badges,
     never the timeline. No schema creation, store bootstrap or writes on reads.
     """
-    owner = user_id if isinstance(user_id, str) else getattr(getattr(service, "config", None), "DEFAULT_USER", None)
+    owner = user_id if isinstance(user_id, str) else default_user_id(getattr(service, "config", None))
     if not isinstance(owner, str) or not owner.strip():
         return {}
     owner = owner.strip()

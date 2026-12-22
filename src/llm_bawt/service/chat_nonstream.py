@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator
 from agent_bridge.maintenance import is_new_command
 
 from ..bots import get_bot, strip_emotes
+from ..default_user import request_user_id
 from ..inter_bot_reply_channel import append_request_reply_channel_note
 from .chat_message_text import last_user_text, message_content_text
 from .http_errors import safe_error_text
@@ -121,7 +122,7 @@ class ChatNonStreamMixin:
         log.api_request(ctx, request.model_dump(exclude_none=True))
 
         bot_id = request.bot_id or self._default_bot
-        user_id = request.user or self.config.DEFAULT_USER
+        user_id = await request_user_id(self.config, request.user)
         from ..message_authorship import AuthorReference
         user_author = inter_bot_author or continuation_author(request) or AuthorReference.user(user_id)
         local_mode = not request.augment_memory

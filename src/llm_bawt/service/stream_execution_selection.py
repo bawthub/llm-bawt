@@ -1,6 +1,7 @@
 """Select request-local bound execution before ordinary cached-instance fallback."""
 from __future__ import annotations
 
+from ..default_user import default_user_id
 from .prompt_capabilities import CHAT_EXECUTION, prompt_target_is_chat, resolve_prompt_target
 from .prompt_execution import (
     create_prompt_instance, is_unpinned_card_wakeup, prompt_delivery_record,
@@ -27,7 +28,7 @@ def select_stream_execution(service, request, bot_id: str, local_mode: bool):
             # pinned so the user's model switch/override neither replaces the
             # bound endpoint nor gets consumed by this turn.
             instance = service._get_llm_bawt(
-                model, bot_id, request.user or service.config.DEFAULT_USER, local_mode, pinned=True)
+                model, bot_id, request.user or default_user_id(service.config), local_mode, pinned=True)
             return model, [], instance, None
         if is_unpinned_card_wakeup(prompt_record):
             # TASK-3261: an ordinary agent turn in the session dispatch picks
@@ -36,7 +37,7 @@ def select_stream_execution(service, request, bot_id: str, local_mode: bool):
             # user's pending model switch nor a fallback model is consumed.
             model = resolve_prompt_target(service, request.bot_id, request.model, request.user)
             instance = service._get_llm_bawt(
-                model, bot_id, request.user or service.config.DEFAULT_USER, local_mode, pinned=True)
+                model, bot_id, request.user or default_user_id(service.config), local_mode, pinned=True)
             return model, [], instance, None
         model, instance = create_prompt_instance(service, request)
         return model, [], instance, prompt_record

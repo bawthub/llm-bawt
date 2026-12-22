@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable
 
 from agent_bridge.steer_contract import PROOF_USER_CANCEL
 
+from ..default_user import request_user_id
 from ..inter_bot_delivery_steer_fence import USER_CANCELLED
 from .delivery_reply import resolve_delivery_reply
 
@@ -214,7 +215,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
     if deliveries is None or not receipt.get("delivery_id"):
         return None
     bot = receipt.get("bot_id") or request.bot_id or service._default_bot
-    user = receipt.get("user_id") or request.user or service.config.DEFAULT_USER
+    user = await request_user_id(service.config, receipt.get("user_id"), request.user)
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
     try:

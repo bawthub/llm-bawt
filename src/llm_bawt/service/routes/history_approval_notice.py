@@ -9,6 +9,7 @@ cards, never the timeline.
 from sqlalchemy import bindparam, text
 
 from ...bot_identities import SYSTEM_BOT_ID
+from ...default_user import default_user_id
 from ...utils.bot_partition import sanitize_table_name
 from ..approval_fanout import REQUEST_ID_KEY, REQUEST_KIND, RESOLVED_KIND
 from ..approver_eligibility import eligible_on
@@ -32,7 +33,7 @@ _NOTICES = text(f"""
 def hydrate_approver_notices_for_page(service, bot_id: str, page_messages: list[dict],
                                       user_id: str | None = None) -> dict[str, dict]:
     """``{message_id: ApproverNotice-shaped dict}`` for this page's notice rows."""
-    owner = user_id if isinstance(user_id, str) else getattr(getattr(service, "config", None), "DEFAULT_USER", None)
+    owner = user_id if isinstance(user_id, str) else default_user_id(getattr(service, "config", None))
     if not isinstance(owner, str) or not owner.strip():
         return {}
     owner = owner.strip()
