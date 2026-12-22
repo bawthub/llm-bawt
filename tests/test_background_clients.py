@@ -123,7 +123,7 @@ def test_xai_chat_utility_uses_chat_completions_without_reasoning_effort():
     with patch("llm_bawt.service.providers.registry.access_path_adapter",
                return_value=_adapter("xk", "xai")), \
          patch("llm_bawt.clients.openai_client.OpenAI", return_value=sdk), \
-         patch("llm_bawt.clients.responses_client.OpenAI", return_value=sdk), \
+         patch("openai.OpenAI", return_value=sdk), \
          patch("llm_bawt.service.utility_completion.get_service", return_value=svc):
         result = complete_utility(RawCompletionRequest(prompt="hello", model="m-xai-chat"))
 

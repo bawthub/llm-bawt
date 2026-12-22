@@ -11,8 +11,6 @@ import json
 import logging
 from typing import Any, Iterator, List
 
-from openai import OpenAI, OpenAIError
-
 from .base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text
 from .usage_hook import report_usage
 from ..models.message import Message
@@ -55,6 +53,10 @@ class ResponsesClient(LLMClient):
                 "OpenAI API key not found. Connect the OpenAI API provider in "
                 f"the UI ({MODELS_SETTINGS})."
             )
+
+        # Loaded with the first client: importing it takes about 0.8 s, and
+        # everything that reads the core package would pay that (TASK-3831).
+        from openai import OpenAI
 
         effective_key = self.api_key or "not-needed"
         if base_url:
@@ -438,6 +440,8 @@ class ResponsesClient(LLMClient):
         **kwargs: Any,
     ) -> str:
         """Query via Responses API."""
+        from openai import OpenAIError
+
         should_stream = stream and not self.config.NO_STREAM
 
         if should_stream:
