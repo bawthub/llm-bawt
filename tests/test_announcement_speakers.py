@@ -52,7 +52,8 @@ def home(monkeypatch, store, forms):  # noqa: F811
     fake.client = TestClient(app)
     fake.get = lambda: fake.client.get("/v1/integrations/home-assistant/speakers").json()
     fake.put = lambda *targets: fake.client.put("/v1/integrations/home-assistant/speakers",
-                                                json={"targets": list(targets)})
+                                                json={"targets": list(targets), "home": fake.home})
+    fake.home = "https://ha.example"
     fake.connect = lambda url: fake.client.put("/v1/integrations/home-assistant/credentials",
                                                json={"values": {"url": url, "token": "fixture-token-2"}})
     return fake
@@ -60,7 +61,7 @@ def home(monkeypatch, store, forms):  # noqa: F811
 
 def test_lists_compatible_players_and_allows_none_by_default(home):
     body = home.get()
-    assert body == {"allowed": [], "error": None, "problem": None, "speakers": [
+    assert body == {"home": "https://ha.example", "allowed": [], "error": None, "problem": None, "speakers": [
         {"entity_id": KITCHEN, "name": "Kitchen", "available": False},
         {"entity_id": STUDY, "name": "Study", "available": True}]}
     assert home.setting() is None and home.seen == [("GET", "/api/states")]
@@ -127,6 +128,43 @@ def test_a_different_home_starts_with_no_speakers(home, older):
         home.put(STUDY)
     assert home.connect("https://other-home.example").status_code == 200
     assert home.get()["allowed"] == []
+
+
+def test_a_choice_from_an_outdated_page_is_refused(home):
+    home.connect("https://other-home.example")
+    response = home.put(STUDY)  # the page still showed the first home's speakers
+    assert (response.status_code, response.json()["detail"]) == (400, "ha_changed")
+    assert home.setting() is None
+
+
+def test_switching_homes_while_a_choice_is_checked_saves_nothing(home, forms):  # noqa: F811
+    listed = home.answer
+
+    def switch_then_answer():
+        forms.configure("home-assistant", {"url": "https://other-home.example", "token": "fixture-token-2"})
+        return listed()
+
+    home.answer = switch_then_answer
+    assert home.put(STUDY).json()["detail"] == "ha_changed"
+    assert home.setting() is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("older", [False, True])
+async def test_a_running_announcement_never_follows_to_a_different_home(home, forms, older):  # noqa: F811
+    if older:
+        home.store_setting({"targets": [STUDY]})
+    else:
+        home.put(STUDY)
+    settings = HomeAudioSettings.load(CONFIG)
+    home.connect("https://other-home.example")
+    home.seen.clear()
+    async with routes.httpx.AsyncClient() as http:
+        client = home_audio.HomeAudioClient(CONFIG, settings, http)
+        for call in (client.state(STUDY), client.play(STUDY, "https://hub.example/clip")):
+            with pytest.raises(home_audio.HomeChangedError):
+                await call
+    assert home.seen == []
 
 
 def test_disconnecting_stops_announcements_and_reconnecting_the_same_home_restores_them(home):

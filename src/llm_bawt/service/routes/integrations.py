@@ -115,6 +115,7 @@ async def configure_credentials(integration_id: str, request: Request):
 
 class SpeakerChoice(BaseModel):
     targets: list[str] = Field(max_length=500)
+    home: str  # as listed, so a choice made on an outdated page is refused
 
 
 @router.get("/home-assistant/speakers")
@@ -128,7 +129,7 @@ async def announcement_speakers():
 async def save_announcement_speakers(body: SpeakerChoice):
     try:
         async with httpx.AsyncClient() as http:
-            return await home_audio.save_speakers(get_service().config, http, body.targets)
+            return await home_audio.save_speakers(get_service().config, http, body.targets, body.home)
     except home_audio.SpeakerError as exc:
         raise HTTPException(400, exc.code) from exc
 

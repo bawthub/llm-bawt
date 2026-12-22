@@ -39,7 +39,9 @@ class HomeAudioSettings:
 
     ``targets`` is an explicit allowlist, not every HA media player; empty
     means announcements are off. ``home`` is the Home Assistant address the
-    targets were chosen for: they never apply to a different one.
+    targets were chosen for: they never apply to a different one. ``load``
+    fills it with the connected home, and :class:`HomeAudioClient` then refuses
+    to talk to any other.
     """
 
     tts_url: str = ""
@@ -49,6 +51,9 @@ class HomeAudioSettings:
 
     @classmethod
     def load(cls, config):
+        # Read before the setting: an older choice naming no home gets one just
+        # before the connection changes, so one still without belongs to this home.
+        current = _current_home(config) or ""
         raw = RuntimeSettingsStore(config).get_scope_settings("global", "*").get(SETTING)
         if raw is None:
             raw = {}
@@ -68,10 +73,8 @@ class HomeAudioSettings:
             isinstance(target, str) and _ENTITY.fullmatch(target) for target in result.targets
         ):
             raise ValueError("home_audio targets must be a media_player allowlist")
-        targets = tuple(result.targets)
-        if targets and result.home and result.home != _current_home(config):
-            targets = ()
-        return replace(result, targets=targets)
+        chosen_here = bool(current) and result.home in ("", current)
+        return replace(result, targets=tuple(result.targets) if chosen_here else (), home=current)
 
     def voice_url(self) -> str:
         """The voice backend's base URL, without a trailing slash."""
@@ -130,6 +133,10 @@ def remember_home(config) -> None:
         store.set_value("global", "*", SETTING, {**raw, "home": home})
 
 
+class HomeChangedError(ValueError):
+    """The connected Home Assistant is no longer the one these speakers belong to."""
+
+
 class SpeakerError(ValueError):
     """Speakers couldn't be listed or saved; ``code`` is a stable public code."""
 
@@ -138,10 +145,14 @@ class SpeakerError(ValueError):
         self.code = code
 
 
-async def _players(config, http: httpx.AsyncClient) -> dict[str, dict]:
-    """Every media player in the connected Home Assistant that can play a given clip."""
+async def _players(config, settings: HomeAudioSettings, http: httpx.AsyncClient) -> dict[str, dict]:
+    """Every media player in ``settings.home``, and whether it can play a given clip."""
+    if not settings.home:
+        raise SpeakerError("ha_not_connected")
     try:
-        states = await HomeAudioClient(config, HomeAudioSettings(), http)._ha("GET", "states")
+        states = await HomeAudioClient(config, settings, http)._ha("GET", "states")
+    except HomeChangedError:
+        raise SpeakerError("ha_changed") from None
     except httpx.HTTPStatusError as error:
         raise SpeakerError("ha_token_rejected" if error.response.status_code in (401, 403)
                            else "ha_unreachable") from None
@@ -177,27 +188,31 @@ async def list_speakers(config, http: httpx.AsyncClient) -> dict:
     allowed = list(settings.targets)
     error, players = None, {}
     try:
-        players = await _players(config, http)
+        players = await _players(config, settings, http)
     except SpeakerError as exc:
         error = exc.code
     shown = [p for p in players.values() if p["compatible"] or p["entity_id"] in allowed]
     shown += [{"entity_id": t, "name": t, "available": False} for t in allowed if t not in players]
     speakers = [{key: p[key] for key in ("entity_id", "name", "available")}
                 for p in sorted(shown, key=lambda p: (p["name"].casefold(), p["entity_id"]))]
-    return {"speakers": speakers, "allowed": allowed, "error": error, "problem": settings.address_problem()}
+    return {"home": settings.home, "speakers": speakers, "allowed": allowed, "error": error, "problem": settings.address_problem()}
 
 
-async def save_speakers(config, http: httpx.AsyncClient, targets: list[str]) -> dict:
-    """Replace the allowlist; an empty one turns announcements off.
+async def save_speakers(config, http: httpx.AsyncClient, targets: list[str], home: str) -> dict:
+    """Replace the allowlist for ``home``, the one the choice was made from; empty turns announcements off.
 
     Every added speaker must exist in the connected home. Removing needs no
     lookup, so it works while Home Assistant is down.
     """
     targets = list(dict.fromkeys(targets))
     settings = await asyncio.to_thread(HomeAudioSettings.load, config)
+    if targets and not settings.home:
+        raise SpeakerError("ha_not_connected")
+    if home != settings.home:
+        raise SpeakerError("ha_changed")
     added = set(targets) - set(settings.targets)
     if added:
-        players = await _players(config, http)
+        players = await _players(config, settings, http)
         if any(not players.get(t, {}).get("compatible") for t in added):
             raise SpeakerError("unknown_speaker")
 
@@ -205,12 +220,13 @@ async def save_speakers(config, http: httpx.AsyncClient, targets: list[str]) -> 
         store = RuntimeSettingsStore(config)
         raw = store.get_value("global", "*", SETTING)
         raw = dict(raw) if isinstance(raw, dict) else {}
-        home = _current_home(config)
-        if targets and not home:
-            raise SpeakerError("ha_not_connected")
+        if (_current_home(config) or "") != home:
+            raise SpeakerError("ha_changed")
         raw["targets"] = targets
         raw.pop("home", None)
         if targets:
+            # The home they were checked against: if the connection changes right
+            # now, they still don't apply to the new one.
             raw["home"] = home
         store.set_value("global", "*", SETTING, raw)
 
@@ -249,6 +265,8 @@ class HomeAudioClient:
             raise ValueError(f"Home Assistant connection unavailable: {error.code}") from None
         if credentials is None:
             raise ValueError("Home Assistant URL/token are not configured")
+        if self.settings.home and credentials.base_url != self.settings.home:
+            raise HomeChangedError("Home Assistant was switched to a different home; choose its speakers first")
         response = await self.http.request(method, credentials.base_url + "/api/" + path,
                                            headers={"Authorization": f"Bearer {credentials.token}"},
                                            timeout=15, **kwargs)
