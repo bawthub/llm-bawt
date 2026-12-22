@@ -10,6 +10,11 @@ def sanitize_table_name(bot_id: str) -> str:
     return sanitized
 
 
+def storage_id_sql(column: str) -> str:
+    """SQL form of :func:`sanitize_table_name` for a trusted column reference."""
+    return f"COALESCE(NULLIF(regexp_replace(lower({column}), '[^a-z0-9_]', '', 'g'), ''), 'default')"
+
+
 def lock_bot_storage(conn, storage_id: str) -> None:
     """Serialize create/purge of any slugs that share a partition identity."""
     from sqlalchemy import text

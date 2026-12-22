@@ -30,6 +30,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from ..utils.bot_partition import storage_id_sql
 from ..utils.schema import SchemaBootstrapGuard
 from .assets import new_asset_id
 
@@ -53,10 +54,13 @@ UNBOUND_RESERVATION_DAYS = 2
 #: reply's audio is never served even before the reap.
 PENDING_COMMIT_HOURS = 24
 
+# Rows here keep the bot's slug; message tables use its storage id, which
+# drops characters such as hyphens (TASK-3791).
+_STORAGE_ID = storage_id_sql("r.bot_id")
 # Readers only see audio whose reply exists in canonical history. A reply
 # being committed, forgotten (restorable) or deleted shows nothing.
 _LIVE_MESSAGE = (
-    "EXISTS (SELECT 1 FROM messages m WHERE m.bot_id = r.bot_id AND m.id = r.assistant_message_id)"
+    f"EXISTS (SELECT 1 FROM messages m WHERE m.bot_id = {_STORAGE_ID} AND m.id = r.assistant_message_id)"
 )
 #: Hard cap matching the recorder: 10 minutes of 24 kHz mono PCM16 + header.
 MAX_AUDIO_BYTES = 10 * 60 * 24_000 * 2 + 1024
@@ -380,9 +384,9 @@ def reap_orphans(conn, *, dry_run: bool = False) -> int:
     where = f"""
         (r.assistant_message_id IS NOT NULL
          AND r.updated_at < NOW() - make_interval(hours => {PENDING_COMMIT_HOURS})
-         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.bot_id = r.bot_id AND m.id = r.assistant_message_id)
+         AND NOT {_LIVE_MESSAGE}
          AND (to_regclass('public.forgotten_messages') IS NULL
-              OR NOT EXISTS (SELECT 1 FROM forgotten_messages f WHERE f.bot_id = r.bot_id AND f.id = r.assistant_message_id)))
+              OR NOT EXISTS (SELECT 1 FROM forgotten_messages f WHERE f.bot_id = {_STORAGE_ID} AND f.id = r.assistant_message_id)))
         OR (r.assistant_message_id IS NULL
             AND r.created_at < NOW() - make_interval(days => {UNBOUND_RESERVATION_DAYS}))
     """

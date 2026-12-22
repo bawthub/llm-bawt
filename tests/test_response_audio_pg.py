@@ -14,6 +14,7 @@ from llm_bawt.media import response_audio as ra
 from llm_bawt.service.routes import response_audio as route
 from llm_bawt.service.routes import service_auth
 from llm_bawt.service.routes.service_auth import TokenCheck
+from llm_bawt.utils.bot_partition import sanitize_table_name, storage_id_sql
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
@@ -187,6 +188,30 @@ def test_reap_follows_message_lifetime(store, engine):
     _age(engine, 48)
     with engine.begin() as conn:
         assert ra.reap_orphans(conn) == 1
+
+
+@pytest.mark.parametrize("slug", ["my-test-bot", "My.Bot", "plain_bot", "--"])
+def test_slug_is_matched_to_the_messages_storage_id(store, engine, slug):
+    """TASK-3791: messages use the sanitized id, so a hyphenated bot's audio was
+    never served and would have been reaped while its reply still existed."""
+    storage = sanitize_table_name(slug)
+    with engine.begin() as conn:
+        assert conn.execute(text(f"SELECT {storage_id_sql('CAST(:s AS text)')}"), {"s": slug}).scalar_one() == storage
+        conn.execute(text("INSERT INTO messages VALUES (:b, 'm-live'), ('otherbot', 'm-gone')"), {"b": storage})
+        conn.execute(text("INSERT INTO forgotten_messages VALUES (:b, 'm-forgot')"), {"b": storage})
+    # One owner each: finalizing keeps only the newest reply per bot and owner.
+    for msg in ("m-live", "m-forgot", "m-gone"):
+        res = store.reserve(turn_id=msg, bot_id=slug, owner_user_id=msg, assistant_message_id=msg)
+        store.finalize(turn_id=msg, lease_token=res.lease_token, status="finalized", media_asset_id="ma_A")
+    assert store.get_for_message("m-live", "m-live")["media_asset_id"] == "ma_A"
+    assert set(store.get_many_for_messages(["m-live"], "m-live")) == {"m-live"}
+    assert store.get_for_message("m-forgot", "m-forgot") is None
+    assert store.get_for_message("m-gone", "m-gone") is None, "another bot's message does not count"
+    _age(engine, ra.PENDING_COMMIT_HOURS + 1)
+    with engine.begin() as conn:
+        assert ra.reap_orphans(conn) == 1
+        left = {r[0] for r in conn.execute(text("SELECT turn_id FROM response_audio"))}
+    assert left == {"m-live", "m-forgot"}
 
 
 def test_finalize_after_reap_returns_none(store, engine):
