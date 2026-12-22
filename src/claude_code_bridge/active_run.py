@@ -66,6 +66,7 @@ from agent_bridge.steer_contract import (
     PROOF_CLI_TERMINAL,
     PROOF_STOP_SWEEP,
     PROOF_SWEEP_RECEIPT,
+    PROOF_USER_CANCEL,
     STEER_ITEMS_SLOT,
     STEER_RUN_FINISHING,
     STEER_UNFRAMED,
@@ -215,6 +216,13 @@ class HeldCommand:
     images: tuple = ()
     # TASK-3406: the app's opaque re-admission JSON, returned on a stop sweep.
     readmit: str | None = None
+    # TASK-3806: a ``bot``-origin delivery of the user's own message.
+    user_authored: bool = False
+
+    @property
+    def users_own(self) -> bool:
+        """The user wrote it, so they may interrupt for it or cancel it."""
+        return self.origin == "user" or self.user_authored
 
 
 @dataclass
@@ -333,6 +341,7 @@ class ClaudeActiveRun:
         steer_rpc_id: str | None = None,
         images: list[dict] | None = None,
         readmit: str | None = None,
+        user_authored: bool = False,
     ) -> None:
         """Deliver ``message`` into the live run at ``priority``.
 
@@ -372,7 +381,7 @@ class ClaudeActiveRun:
             if priority == "next":
                 await self._steer_next(
                     framed, item, message_id, origin=origin, steer_rpc_id=steer_rpc_id,
-                    images=tuple(images or ()), readmit=readmit,
+                    images=tuple(images or ()), readmit=readmit, user_authored=user_authored,
                 )
             else:
                 await self._steer_now(framed, images=tuple(images or ()))
@@ -390,6 +399,7 @@ class ClaudeActiveRun:
         steer_rpc_id: str | None,
         images: tuple = (),
         readmit: str | None = None,
+        user_authored: bool = False,
     ) -> None:
         """Queue ``framed`` for the next tool boundary without interrupting."""
         if not self.lifecycle_supported:
@@ -402,6 +412,7 @@ class ClaudeActiveRun:
             event = await self._write_next_locked(
                 framed, item, command_uuid, origin=origin,
                 steer_rpc_id=steer_rpc_id, images=images, readmit=readmit,
+                user_authored=user_authored,
             )
             try:
                 await asyncio.wait_for(event.wait(), timeout=self._steer_timeout_s)
@@ -423,7 +434,7 @@ class ClaudeActiveRun:
     async def _write_next_locked(
         self, framed: str, item: str, command_uuid: str, *,
         origin: str, steer_rpc_id: str | None, images: tuple = (),
-        readmit: str | None = None,
+        readmit: str | None = None, user_authored: bool = False,
     ) -> asyncio.Event:
         """Write/register a next command; the caller must hold ``_steer_lock``.
 
@@ -448,11 +459,12 @@ class ClaudeActiveRun:
         self._held[command_uuid] = HeldCommand(
             uuid=command_uuid, origin=origin, item=item, steer_rpc_id=steer_rpc_id,
             images=images, readmit=readmit if origin == "user" else None,
+            user_authored=user_authored,
         )
         self._started_ever.discard(command_uuid)
         self._replayed.discard(command_uuid)
         self._settled.pop(command_uuid, None)
-        if origin == "user":
+        if self._held[command_uuid].users_own:
             self._user_commands.add(command_uuid)
 
         async def _frames():
@@ -535,7 +547,7 @@ class ClaudeActiveRun:
             held = self._held.get(message_id)
             # TASK-1748: a system steer is a quiesce control row; bot steers
             # never interrupt a running tool (TASK-934).
-            if held is None or held.origin not in ("user", "system"):
+            if held is None or not (held.users_own or held.origin == "system"):
                 raise RuntimeError("unknown_user_steer")
             if self._commands.get(message_id) not in _UNSTARTED or message_id in self._started_ever:
                 raise RuntimeError("steer_already_started")
@@ -708,7 +720,7 @@ class ClaudeActiveRun:
             if self._completed.is_set() or self._sweep is not None or self._finishing:
                 return []
             eligible = self._sweep_eligible()
-            if not any(self._held[uuid].origin == "user" for uuid in eligible):
+            if not any(self._held[uuid].users_own for uuid in eligible):
                 return []
             if "interrupt_cancel_queued_v1" not in self._cli_capabilities:
                 return []
@@ -958,7 +970,11 @@ class ClaudeActiveRun:
             return
         proof = None
         if state in _REJECTED and command_uuid not in self._started_ever:
-            proof = PROOF_CLI_TERMINAL
+            held = self._held.get(command_uuid)
+            # TASK-3806: the CLI's frame can precede the cancel's own receipt.
+            # A cancelled delivery must end there, never re-queue as "not run".
+            by_user = command_uuid in self._cancellations and held is not None and held.origin == "bot"
+            proof = PROOF_USER_CANCEL if by_user else PROOF_CLI_TERMINAL
         self._publish(command_uuid, state, proof=proof)
 
     def _publish(self, command_uuid: str, state: str, *, proof: str | None = None, **extra: Any) -> None:
@@ -976,6 +992,12 @@ class ClaudeActiveRun:
             payload["proof"] = proof
         if proof == PROOF_STOP_SWEEP and held is not None and held.readmit:
             payload["readmit"] = held.readmit
+        if state == "queued" and held is not None and held.users_own:
+            # TASK-3806: every window draws the user's waiting message from
+            # this event, however it was sent.
+            payload["user_authored"] = True
+            payload["can_escalate"] = "interrupt_cancel_queued_v1" in self._cli_capabilities
+            payload["can_cancel"] = True
         payload.update(extra)
         try:
             self.on_command_lifecycle(payload)

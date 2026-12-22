@@ -44,6 +44,10 @@ ATTACHMENTS_FIELD = "attachments"
 # ``stop_sweep`` cancellation, so the app can queue the message as the next
 # turn without waiting for its own history write.
 READMIT_FIELD = "readmit"
+# TASK-3806: "1" on a ``bot``-origin steer (a durable delivery) whose message
+# the user wrote, e.g. speech on a call. The delivery row still settles it, but
+# the user may interrupt for it or cancel it like a message they typed.
+USER_AUTHORED_FIELD = "user_authored"
 
 # Bounds on steer images; the app refuses beyond them before any RPC.
 MAX_STEER_IMAGES = 8
@@ -88,6 +92,9 @@ NOT_RUN_PROOFS = frozenset({PROOF_CLI_TERMINAL, PROOF_SWEEP_RECEIPT})
 # TASK-3406: a user's queued steer that Stop's sweep proved never started.
 # Distinct from the user's own Cancel: the app runs it as the next turn.
 PROOF_STOP_SWEEP = "stop_sweep"
+# TASK-3806: the user cancelled their own durable steer before it started. Not
+# in NOT_RUN_PROOFS: the app cancels the delivery instead of re-queueing it.
+PROOF_USER_CANCEL = "user_cancel"
 
 
 def render_interrupt(frame: str, items: list[str]) -> str:

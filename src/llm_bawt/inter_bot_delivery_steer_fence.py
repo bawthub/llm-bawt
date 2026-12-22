@@ -47,6 +47,9 @@ REOPENED = "reopened"
 PENDING = "pending"
 IGNORED = "ignored"
 CONFLICT = "conflict"
+CANCELLED_BY_USER = "cancelled_by_user"
+# last_error of a delivery the user withdrew before its run read it (TASK-3806).
+USER_CANCELLED = "Cancelled by user"
 
 
 def _record(conn: Connection, row: Mapping[str, Any], kind: str, evidence: Mapping[str, Any],
@@ -336,6 +339,32 @@ class SteerLifecycleFence:
                 return PENDING, pending
         return IGNORED, None
 
+    def cancel_by_user(
+        self, delivery_id: str, generation: int, target_turn_id: str,
+    ) -> DeliveryRecord | None:
+        """TASK-3806: the user withdrew this steer before it started. Never re-sent.
+
+        Also ends a row whose claim is still settling: the claim's own
+        settlement then finds its token gone and changes nothing.
+        """
+        if self.store.engine is None:
+            return None
+        with self.store.engine.begin() as conn:
+            row = self._locked_row(conn, delivery_id)
+            if not self._matches(row, generation, target_turn_id) or row["status"] != "STEERING":
+                return None
+            if _marker_generation(_metadata(row), STEER_STARTED) == generation:
+                return None
+            record_not_run(conn, row, "user_cancel")
+            cancelled = conn.execute(sa_text("""
+                UPDATE inter_bot_deliveries SET status='CANCELLED', outcome='not_run',
+                    claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, next_retry_at=NULL,
+                    last_error=:error, updated_at=now()
+                WHERE id=:id RETURNING *
+            """), {"id": delivery_id, "error": USER_CANCELLED}).mappings().first()
+            DeliveryTransitionEvents.stage(conn, cancelled, reason_code="user_cancel")
+            return DeliveryRecord.from_mapping(cancelled) if cancelled else None
+
     def park_accepted(self, delivery_id: str, claim_token: str) -> DeliveryRecord | None:
         """TASK-2480: the run accepted and persisted the steer; await STARTED.
 
@@ -503,7 +532,7 @@ class SteerLifecycleFence:
 
 
 __all__ = [
-    "IGNORED", "PENDING", "REOPENED", "STEER_REJECTED_PENDING", "STEER_REJECTION",
-    "STEER_STARTED", "STEER_UNCERTAIN", "SteerLifecycleFence", "pending_rejection",
+    "CANCELLED_BY_USER", "IGNORED", "PENDING", "REOPENED", "STEER_REJECTED_PENDING", "STEER_REJECTION",
+    "STEER_STARTED", "STEER_UNCERTAIN", "SteerLifecycleFence", "USER_CANCELLED", "pending_rejection",
     "rejection_error", "rejection_merge", "steer_started", "steer_uncertain",
 ]

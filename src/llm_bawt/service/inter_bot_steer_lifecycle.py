@@ -11,6 +11,7 @@ row-locked :class:`SteerLifecycleFence`:
 * a rejection with a not-run proof: the row re-queues at ``k+1`` and the
   dispatcher is woken to deliver it (``steer_rejected``: it waits for the
   target turn to end, then takes the idle fallback).
+* the user's own cancel (``user_cancel``): the row ends CANCELLED (TASK-3806).
 * ``uncertain``: the row is fenced where it is and never re-sent; its
   delivery event is re-published with ``steer_uncertain`` so the sender's
   receipt says the message may not have run.
@@ -28,9 +29,10 @@ from agent_bridge.steer_contract import (
     LIFECYCLE_STARTED,
     LIFECYCLE_UNCERTAIN,
     NOT_RUN_PROOFS,
+    PROOF_USER_CANCEL,
 )
 
-from ..inter_bot_delivery_steer_fence import IGNORED, REOPENED, SteerLifecycleFence
+from ..inter_bot_delivery_steer_fence import CANCELLED_BY_USER, IGNORED, REOPENED, SteerLifecycleFence
 from .inter_bot_dispatcher_steer import SteerGeneration
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,12 @@ def apply_bot_steer_lifecycle(
             # TASK-2480: STARTED settled the accepted steer DELIVERED.
             dispatcher.announce_lifecycle(started)
         return STARTED
+    if state in LIFECYCLE_REJECTED and proof == PROOF_USER_CANCEL:
+        cancelled = fence.cancel_by_user(delivery_id, generation, target_turn_id)
+        if cancelled is None:
+            return IGNORED
+        dispatcher.announce_admitted(cancelled)  # and wake it: the queue behind may move
+        return CANCELLED_BY_USER
     if state in LIFECYCLE_REJECTED and proof in NOT_RUN_PROOFS:
         outcome, record = fence.reopen_rejected_steer(delivery_id, generation, target_turn_id, str(proof))
         logger.info(

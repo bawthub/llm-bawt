@@ -646,6 +646,9 @@ class AgentBridgeBackend(AgentBackend):
                                         "proof": proof,
                                         "run_request_id": meta.get("run_request_id"),
                                         "steer_rpc_id": meta.get("steer_rpc_id"),
+                                        # TASK-3806: the waiting row's controls.
+                                        **{k: meta[k] for k in ("user_authored", "can_escalate", "can_cancel")
+                                           if k in meta},
                                     }
                                     if config.get("ordered_steer_events"):
                                         result_queue.put(lifecycle)

@@ -16,7 +16,9 @@ from sqlalchemy import event, text as sa_text
 
 import llm_bawt.inter_bot_delivery as delivery_module
 from llm_bawt.inter_bot_delivery import DELIVERED, DISPATCHING, QUEUED, STEERING
-from llm_bawt.inter_bot_delivery_steer_fence import IGNORED, PENDING, REOPENED, steer_uncertain
+from llm_bawt.inter_bot_delivery_steer_fence import (
+    CANCELLED_BY_USER, IGNORED, PENDING, REOPENED, USER_CANCELLED, steer_uncertain,
+)
 from llm_bawt.service.inter_bot_dispatcher_steer import SteerGeneration
 from llm_bawt.service.inter_bot_steer_lifecycle import STARTED, UNCERTAIN, apply_bot_steer_lifecycle
 from tests.pg_lock_wait import wait_blocked_by
@@ -292,3 +294,22 @@ def test_the_dispatcher_steers_with_the_id_the_parser_reads_back(life):
     asyncio.run(life.dispatcher._steer(steering))
     rpc = life.bridge.request_ids[-1]
     assert SteerGeneration.parse_request_id(rpc) == (steering.id, 0)
+
+
+def test_the_users_own_cancel_ends_the_delivery_and_never_requeues_it(life):
+    """TASK-3806: a spoken message cancelled while it waits is not re-sent."""
+    row = _delivered(life)
+    assert _apply(life, row, "cancelled", proof="user_cancel") == CANCELLED_BY_USER
+    after = life.store.get(row.id)
+    assert after.status == "CANCELLED" and after.last_error == USER_CANCELLED
+    assert [r.id for r in life.announced] == [row.id]
+    assert _apply(life, row, "cancelled", proof="user_cancel") == IGNORED  # replay
+    assert _apply(life, row, "cancelled", proof="sweep_receipt") == IGNORED
+    assert life.store.get(row.id).status == "CANCELLED"
+
+
+def test_a_started_steer_cannot_be_cancelled_by_the_user(life):
+    row = _delivered(life)
+    assert _apply(life, row, "started") == STARTED
+    assert _apply(life, row, "cancelled", proof="user_cancel") == IGNORED
+    assert life.store.get(row.id).status == DELIVERED

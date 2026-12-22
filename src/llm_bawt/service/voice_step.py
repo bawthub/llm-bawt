@@ -6,6 +6,9 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from agent_bridge.steer_contract import PROOF_USER_CANCEL
+
+from ..inter_bot_delivery_steer_fence import USER_CANCELLED
 from .delivery_reply import resolve_delivery_reply
 
 VOICE_STEP_TIMEOUT_SECONDS = 60.0
@@ -40,6 +43,7 @@ class VoiceStep:
     on_text: Callable[[str], None] | None = None
     released: bool = False
     superseded: bool = False
+    withdrawn: bool = False  # TASK-3806: the user cancelled it; say nothing.
 
     def accept(self, event: dict) -> tuple[bool, str | None]:
         """Return (finished, text); None means no provable spoken answer."""
@@ -59,6 +63,9 @@ class VoiceStep:
                     self.offset = position
                 # Duplicate started must not reset the collected segment.
                 return False, None
+            if exact and event.get("proof") == PROOF_USER_CANCEL:
+                self.withdrawn = True
+                return True, None
             if exact and event.get("state") in {"cancelled", "rejected", "uncertain"}:
                 return True, None
             if self.offset is not None and event.get("state") == "started" and not exact:
@@ -237,6 +244,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                         if text is None:
                             return None  # Never re-speak or splice a mismatched reply.
                     return VoiceReply(text, resolved.get("animation")) if text else None
+                if resolved.get("status") == "CANCELLED" and resolved.get("error") == USER_CANCELLED:
+                    return STEER_QUIET
                 if resolved.get("status") not in {"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}:
                     return None
                 if (fresh is None and on_text is not None and reader is not None and not binding
@@ -269,7 +278,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                         if done:
                             if text:
                                 return VoiceReply(text)
-                            return STEER_QUIET if step.superseded else None
+                            return STEER_QUIET if step.superseded or step.withdrawn else None
             return STEER_QUIET  # Turn still running at the deadline.
     except TimeoutError:
         # Bound to a steered step whose turn is still running: not a failure.

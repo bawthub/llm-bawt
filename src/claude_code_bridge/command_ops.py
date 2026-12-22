@@ -20,6 +20,7 @@ from agent_bridge.steer_contract import (
     INTERRUPT_FRAME_FIELD,
     INTERRUPT_ITEM_FIELD,
     READMIT_FIELD,
+    USER_AUTHORED_FIELD,
 )
 from agent_bridge.publisher import COMMANDS_STREAM
 
@@ -264,6 +265,7 @@ class ClaudeCommandMixin:
                     steer_rpc_id=request_id or None,
                     **({"images": images} if images else {}),
                     **({"readmit": readmit} if readmit else {}),
+                    **({"user_authored": True} if fields.get(USER_AUTHORED_FIELD) == "1" else {}),
                 )
                 detail = "steered"
             # A steer adds a separate user message to this run; it does not

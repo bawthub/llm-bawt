@@ -991,3 +991,50 @@ async def test_abort_sweeps_only_the_stopped_run_before_cancelling_it():
     order.clear()
     await ops._abort_request("s", "req-other")  # a successor's run is never swept
     assert order == ["stop:req-other"]
+
+
+async def _spoken(run: ClaudeActiveRun, text: str, uuid: str):
+    """A durable delivery of the user's own words, e.g. speech on a call."""
+    await run.steer(
+        text, priority="next", message_id=uuid, origin="bot", user_authored=True,
+        framed_message=f"NEXT[{text}]", interrupt_item=f"ITEM[{text}]",
+        steer_rpc_id="steer_delivery_voice",
+    )
+
+
+@pytest.mark.anyio
+async def test_spoken_delivery_offers_the_users_controls_and_cancels_as_the_users_cancel():
+    """TASK-3806: the CLI's cancelled frame may beat the receipt; it must not re-queue."""
+    client = _FakeClient()
+    client._query.receipt = {"cancelled": True}
+    events: list[dict] = []
+    run = _run(client, events)
+    _, task = await _start(run)
+    await _spoken(run, "never mind", CMD)
+    [queued] = events
+    assert queued["origin"] == "bot" and queued["user_authored"] is True
+    assert queued["can_cancel"] is True and "can_escalate" in queued
+
+    assert await run.cancel_queued(CMD) == "cancelled"
+    await _finish(client, task)
+    assert [(e["state"], e.get("proof")) for e in events] == [("queued", None), ("cancelled", "user_cancel")]
+
+
+@pytest.mark.anyio
+async def test_spoken_delivery_can_interrupt_but_a_bots_message_still_cannot():
+    events: list[dict] = []
+    client = _FakeClient()
+    run = _run(client, events)
+    _, task = await _start(run)
+    await _next(run, "from a bot", CMD, origin="bot", rpc="steer_delivery_bot")
+    with pytest.raises(RuntimeError, match="unknown_user_steer"):
+        await run.escalate(CMD, interrupt_frame="<<steer_items>>")
+    with pytest.raises(RuntimeError, match="unknown_user_steer"):
+        await run.cancel_queued(CMD)
+    assert "can_escalate" not in events[0]
+    spoken = "00000000-0000-4000-8000-000000000099"
+    await _spoken(run, "stop that", spoken)
+    # Past the ownership check: only the missing frame refuses it now.
+    with pytest.raises(RuntimeError, match="steer_unframed"):
+        await run.escalate(spoken)
+    await _finish(client, task)

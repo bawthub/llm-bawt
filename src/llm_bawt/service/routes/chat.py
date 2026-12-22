@@ -402,10 +402,14 @@ async def steer_active_turn(
             # Outbound only, like a normal agent send's attachment manifest.
             wire_message = f"{wire_message}\n\n{manifest}" if wire_message else manifest
     origin = "user" if steer_request_id is None or send_now_delivery_id else "system" if control else "bot"
+    # TASK-3806: a durable delivery of the user's own words (speech on a call).
+    # Its row still settles it as ``bot``; the user keeps the typed controls.
+    user_authored = origin == "bot" and author.entity_type == "user"
+    framing_origin = "user" if user_authored else origin
     from ...steer_prompts import SteerPromptUnavailable
     try:
         framing = await asyncio.to_thread(
-            _steer_framing, wire_message, origin=origin, priority=request.priority,
+            _steer_framing, wire_message, origin=framing_origin, priority=request.priority,
             bot_id=bot_id, user_id=user_id,
         )
     except SteerPromptUnavailable as exc:
@@ -459,7 +463,7 @@ async def steer_active_turn(
                 if content_note:
                     outbound_message = f"{content_note}\n\n{wire_message}"
                     outbound_framing = await asyncio.to_thread(
-                        _steer_framing, outbound_message, origin=origin,
+                        _steer_framing, outbound_message, origin=framing_origin,
                         priority=request.priority, bot_id=bot_id, user_id=user_id,
                     )
             result = await subscriber.send_steer(
@@ -473,6 +477,7 @@ async def steer_active_turn(
                 origin=origin,
                 **({"attachments": images} if images else {}),
                 **({"readmit": readmit} if readmit else {}),
+                **({"user_authored": True} if user_authored else {}),
                 **outbound_framing,
             )
             if result.get("ok") or result.get("error") != "no_active_run":

@@ -1194,3 +1194,11 @@ def test_fresh_turn_hands_off_when_a_later_utterance_joins():
     assert fresh.accept(_delta("hello", 0)) == (False, "hello")
     assert fresh.accept(_started()) == (True, "")
     assert fresh.handed_off
+
+
+def test_the_users_own_cancel_ends_the_step_quietly():
+    """TASK-3806: cancelling a spoken message is not a failed reply."""
+    step = _step()
+    cancelled = {**_started(), "state": "cancelled", "proof": "user_cancel"}
+    assert step.accept(cancelled) == (True, None)
+    assert step.withdrawn is True
