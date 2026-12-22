@@ -34,12 +34,16 @@ from .delivery_cancel_notice import PassResult
 logger = logging.getLogger(__name__)
 _BATCH_SIZE = 20
 # Fixed SQL identifiers only; caller-shaped values remain bound parameters.
+# A row whose restart retry is undecided waits for that decision, unless the
+# retry already errored and is backing off (TASK-3758).
 _PENDING = f"""
     d.metadata_json ? '{ORIGIN}' AND NOT (d.metadata_json ? '{DECISION}')
     AND d.author_entity_type='bot' AND d.sender_bot_id <> d.target_bot_id
     AND d.message_kind IS DISTINCT FROM '{NOTICE_KIND}'
     AND d.message_kind IS DISTINCT FROM 'DELIVERY_CANCELLED'
     AND NOT (d.metadata_json ? 'prompt_schedule')
+    AND NOT (d.metadata_json ? 'restart_retry_pending'
+             AND NOT (d.metadata_json ? 'restart_retry_deferred_until'))
     AND (d.status='FAILED' OR (
         d.status='DELIVERED' AND d.delivery_mode='turn'
         AND t.id=d.turn_id AND t.bot_id=d.target_bot_id
@@ -199,15 +203,21 @@ class FailureNoticePump:
             # Retry markers in caller metadata are not authority. Only an
             # actual server-produced child with its deterministic key counts.
             existing_retry = conn.execute(sa_text("""
-                SELECT id FROM inter_bot_deliveries
+                SELECT id, idempotency_key=:restart AS is_restart FROM inter_bot_deliveries
                 WHERE sender_bot_id=:sender AND target_bot_id=:target
                   AND metadata_json->>'_request_identity_producer'='retry'
                   AND ((idempotency_key=:manual AND metadata_json->>'manual_retry_of'=:id)
                     OR (idempotency_key=:restart AND metadata_json->>'restart_retry_of'=:id))
                 ORDER BY ordinal LIMIT 1
             """), {"sender": row["sender_bot_id"], "target": row["target_bot_id"], "id": row["id"],
-                   "manual": f"manual-retry:{row['id']}", "restart": f"restart-retry:{row['id']}"}).scalar_one_or_none()
-            variables["existing_retry_delivery_id"] = existing_retry or "none"
+                   "manual": f"manual-retry:{row['id']}", "restart": f"restart-retry:{row['id']}"}).mappings().first()
+            if existing_retry is not None and existing_retry["is_restart"]:
+                # TASK-3758: the server already resent it, so the initiator has
+                # nothing to do. The child keeps this origin and sends its own
+                # notice if it fails.
+                self._stamp(conn, row["id"], "restart_retried")
+                return None, True
+            variables["existing_retry_delivery_id"] = existing_retry["id"] if existing_retry else "none"
             from ..prompt_registry import get_prompt_resolver
             from .delivery_failure_notice_prompt import PROMPT_KEY
 

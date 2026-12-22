@@ -266,6 +266,8 @@ Missing/untrusted/deleted/foreign lineage and private/no-profile bots fail
 closed. Rows predating trusted origin capture are not retroactively broadcast.
 Existing explicit/restart retry children preserve their initiating provenance,
 but not their parent's notice-decision marker; this feature creates no retries.
+A delivery the server already resent with a restart retry sends no notice of
+its own (stamped `restart_retried`); the retry sends one if it fails.
 
 Steer acceptance means a message was persisted, not that its work completed.
 The current shared-run lifecycle has no command-specific failure cause. A

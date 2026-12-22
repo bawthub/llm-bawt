@@ -505,9 +505,9 @@ def test_manual_retry_preserves_origin_but_not_the_parent_decision(notices):
     assert len(_notices_for(notices, source.id)) == len(_notices_for(notices, child.id)) == 1
 
 
-def test_existing_restart_child_keeps_the_original_session_and_reports_its_own_failure(notices):
+def _killed_by_restart(notices):
+    """A delivery failed because its host shut down, before any restart retry."""
     from agent_bridge.abort_contract import ABORT_CAUSE_KEY, HOST_SHUTDOWN
-    from llm_bawt.inter_bot_delivery_retry import restart_retry_delivery
 
     source, _ = _send(notices)
     claim = _claim(notices, source)
@@ -517,18 +517,55 @@ def test_existing_restart_child_keeps_the_original_session_and_reports_its_own_f
             "audit": json.dumps({ABORT_CAUSE_KEY: {"cause": HOST_SHUTDOWN}}), "id": claim.turn_id,
         })
     assert notices.deliveries.fail_claim(source.id, claim.claim_token, "host shutdown")
-    # Invoke the existing retry producer explicitly in the fixture. The new
+    return source
+
+
+@pytest.mark.parametrize("ends", ["delivered", "failed"])
+def test_restart_retried_delivery_notifies_only_if_the_retry_fails(notices, ends):
+    from llm_bawt.inter_bot_delivery_retry import restart_retry_delivery
+
+    source = _killed_by_restart(notices)
+    # Invoke the existing retry producer explicitly in the fixture. The
     # failure producer must neither create nor execute another worker attempt.
     child, duplicate = restart_retry_delivery(notices.deliveries, source.id)
     assert not duplicate and child.author_entity_id == SYSTEM_BOT_ID
-    [parent_notice] = notices.pump.run_pass().notified
-    assert _row(notices, parent_notice.id)["metadata_json"]["existing_retry_delivery_id"] == child.id
+
+    result = notices.pump.run_pass()  # the retry is still queued
+    assert (result.notified, result.skipped, result.errors) == ([], 1, 0)
+    assert _row(notices, source.id)["metadata_json"][DECISION]["outcome"] == "restart_retried"
     assert notices.deliveries.get(child.id).status == "QUEUED"
-    assert notices.deliveries.mark_failed(child.id, "child worker error")
-    [child_notice] = notices.pump.run_pass().notified
-    stored = _assert_notice(notices, child, child_notice, error_code="worker_error")
-    assert stored["metadata_json"]["original_delivery_id"] == source.id
+
+    if ends == "delivered":
+        claim = _claim(notices, child)
+        _delivered(notices, claim)
+        _end(notices, claim.turn_id, status="ok", error="")
+        assert notices.pump.run_pass().notified == []
+        assert _notices_for(notices, child.id) == []
+    else:
+        assert notices.deliveries.mark_failed(child.id, "child worker error")
+        [child_notice] = notices.pump.run_pass().notified
+        stored = _assert_notice(notices, child, child_notice, error_code="worker_error")
+        assert stored["metadata_json"]["original_delivery_id"] == source.id
     assert notices.pump.run_pass().notified == []
+    assert _notices_for(notices, source.id) == []
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_undecided_restart_retry_holds_the_notice_until_it_is_decided_or_errors(notices, deferred):
+    from llm_bawt.inter_bot_delivery_recovery import RESTART_RETRY_PENDING
+    from llm_bawt.inter_bot_delivery_retry import _defer_restart_retry
+
+    source = _killed_by_restart(notices)
+    with notices.store.engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE inter_bot_deliveries
+            SET metadata_json=metadata_json || jsonb_build_object(CAST(:key AS text), true) WHERE id=:id
+        """), {"key": RESTART_RETRY_PENDING, "id": source.id})
+    if deferred:
+        _defer_restart_retry(notices.deliveries, source.id)
+
+    assert len(notices.pump.run_pass().notified) == int(deferred)
+    assert (DECISION in _row(notices, source.id)["metadata_json"]) is deferred
 
 
 def test_failure_notice_is_queued_under_a_deny_gate_and_claims_only_after_release(notices):
