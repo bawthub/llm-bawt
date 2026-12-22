@@ -31,6 +31,21 @@ AVATAR_WEBP_QUALITY = 82
 
 _FETCH_TIMEOUT = 8  # socket timeout, not a whole-lookup deadline
 
+#: The stock coordinator's ♖ has no Twemoji file (TASK-3686), so we draw our
+#: own on Twemoji's 36-unit grid, in its light grays so it reads on dark UI.
+_ROOK = "♖"
+_ROOK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">'
+    '<path fill="#CCD6DD" d="M7 3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3h3V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v3h3V3'
+    'a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/>'
+    '<path fill="#E1E8ED" d="M11 15h14l2 13H9z"/>'
+    '<path fill="#99AAB5" d="M9 13h18v1a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2z"/>'
+    '<path fill="#99AAB5" d="M8 29a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1H8z"/>'
+    '<path fill="#CCD6DD" d="M5 32a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/>'
+    '<path fill="#66757F" d="M16 27v-5a2 2 0 0 1 4 0v5z"/>'
+    '</svg>'
+)
+
 
 def _is_emoji(s: str) -> bool:
     """True for an emoji string (mirrors the frontend's isEmoji heuristic)."""
@@ -64,8 +79,11 @@ def _resolve_emoji(emoji: str) -> str | None:
     if not svg or b"<svg" not in svg[:512]:
         log.warning("avatar: twemoji response for %r was not an SVG", emoji)
         return None
-    b64 = base64.b64encode(svg).decode("ascii")
-    return f"data:image/svg+xml;base64,{b64}"
+    return _svg_data_url(svg)
+
+
+def _svg_data_url(svg: bytes) -> str:
+    return f"data:image/svg+xml;base64,{base64.b64encode(svg).decode('ascii')}"
 
 
 def _read_image_bytes(value: str) -> bytes | None:
@@ -107,7 +125,8 @@ def _resolve_image(value: str) -> str | None:
 def resolve_avatar_render(avatar: str | None, *, allow_remote: bool = True) -> str | None:
     """Resolve a raw avatar value to a self-contained ``data:`` URL, or None.
 
-    - Emoji → Twemoji SVG data URL if remote lookups are allowed.
+    - ♖ → our bundled SVG data URL, without a lookup.
+    - Other emoji → Twemoji SVG data URL if remote lookups are allowed.
     - data: image (or http(s) image if allowed) → normalized small WebP data URL.
     - Plain text (initials) or unresolvable input → ``None`` (frontend draws
       the native glyph / letter / gradient).
@@ -119,6 +138,8 @@ def resolve_avatar_render(avatar: str | None, *, allow_remote: bool = True) -> s
         return None
     if a.startswith("data:image/") or (allow_remote and a.startswith("http")):
         return _resolve_image(a)
+    if a.rstrip("\ufe0e\ufe0f") == _ROOK:
+        return _svg_data_url(_ROOK_SVG.encode())
     if allow_remote and _is_emoji(a):
         return _resolve_emoji(a)
     # Same-origin relative path ("/...") is already self-hosted; leave it to

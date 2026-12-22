@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from xml.etree import ElementTree
 
 import pytest
 from fastapi import HTTPException
@@ -68,6 +70,16 @@ def test_bot_create_preserves_avatar_without_fetching_it(avatar):
     fetch.assert_not_called()
     assert payload["avatar"] == avatar
     assert payload["avatar_render"] is None
+
+
+def test_new_rook_bot_gets_its_bundled_render_with_no_network():
+    payload = {**PAYLOAD, "avatar": "♖"}
+    with _env(), patch("llm_bawt.media.avatar.urllib.request.urlopen") as fetch:
+        asyncio.run(routes._persist_bot_profile(payload, create_only=True))
+    fetch.assert_not_called()
+    prefix, _, body = payload["avatar_render"].partition(",")
+    assert prefix == "data:image/svg+xml;base64"
+    assert ElementTree.fromstring(base64.b64decode(body)).tag.endswith("svg")
 
 
 def test_bot_create_with_avatar_fills_its_render_afterwards():

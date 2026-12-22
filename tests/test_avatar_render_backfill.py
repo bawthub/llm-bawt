@@ -55,3 +55,11 @@ def test_does_not_overwrite_an_avatar_changed_meanwhile():
     with patch("llm_bawt.media.avatar_backfill.resolve_avatar_render", side_effect=resolve):
         assert fill_missing_avatar_renders(engine) == []
     assert _renders(engine) == {"rook": None}
+
+
+def test_existing_rook_bot_is_filled_offline():
+    engine = _engine([("rook", "♖", None)])
+    with patch("llm_bawt.media.avatar.urllib.request.urlopen", side_effect=OSError) as fetch:
+        assert fill_missing_avatar_renders(engine) == ["rook"]
+    fetch.assert_not_called()
+    assert _renders(engine)["rook"].startswith("data:image/svg+xml;base64,")
