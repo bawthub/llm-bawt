@@ -110,10 +110,11 @@ def workspace_provenance(payload: WorkspaceProvenanceRequest) -> WorkspaceProven
             user_id=payload.user_id,
             since_hours=payload.lookback_hours,
             limit=MAX_PROVENANCE_ROWS,
+            paths={current.path for current in current_files},
         )
         metadata_at = time.perf_counter()
-        # Retain the global newest-2k safety cap; filter its metadata with the
-        # SAME repo/path rules used by attribution before any blob or turn read.
+        # The query only narrows by path. Apply the SAME repo/path rules used by
+        # attribution before any blob or turn read.
         rows = [row for row in recent if any(
             matches_snapshot_location(current, row) for current in current_files
         )]

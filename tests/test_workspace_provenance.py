@@ -184,6 +184,7 @@ def test_route_reads_only_matching_metadata_before_any_blob_or_turn_lookup(monke
 
         def recent_rows(self, **kwargs):
             assert kwargs["limit"] == 2000
+            assert kwargs["paths"]
             return rows, False
 
         def content_for_rows(self, selected):

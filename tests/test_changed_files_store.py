@@ -559,6 +559,30 @@ def test_content_for_rows_deduplicates_blob_reads_but_keeps_row_flags(store, mon
     assert calls.count("old") == calls.count("new") == 2  # one per distinct flag
 
 
+def test_recent_rows_path_filter_runs_before_the_limit(store):
+    def save(turn, *paths):
+        store.save_turn_files(
+            turn_id=turn, bot_id="snark", user_id="operator", trigger_message_id=turn,
+            files=[_mod(path, "x", "y") for path in paths],
+        )
+
+    save("old", "src/a_b.py", "/work/copies/one/src/A_b.py", "src\\a_b.py")
+    save("new", *(f"noise/{index}.txt" for index in range(5)), "src/aXb.py")
+
+    def recent(paths, limit=3):
+        rows, truncated = store.recent_rows(
+            user_id="operator", since_hours=1, limit=limit, paths=paths)
+        return {row.path for row in rows}, truncated
+
+    # Newer edits to other files neither hide nor truncate the older ones, and
+    # "_" is a character, not a wildcard.
+    assert recent(["src/a_b.py"]) == (
+        {"src/a_b.py", "/work/copies/one/src/A_b.py", "src\\a_b.py"}, False)
+    assert recent(["src/a_b.py"], limit=2)[1] is True
+    assert recent([]) == (set(), False)
+    assert recent(None)[1] is True
+
+
 def test_missing_file_returns_none(store):
     assert store.get_file_content(turn_id="nope", repo_key="r", path="x") is None
 

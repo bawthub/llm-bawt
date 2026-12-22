@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
@@ -35,6 +36,7 @@ from sqlalchemy import (
     Text,
     and_,
     bindparam,
+    func,
     inspect,
     or_,
     text as sa_text,
@@ -735,22 +737,40 @@ class ChangedFilesStore:
     # -- read -------------------------------------------------------------
 
     def recent_rows(
-        self, *, user_id: str, since_hours: int, limit: int = 2000
+        self, *, user_id: str, since_hours: int, limit: int = 2000,
+        paths: Collection[str] | None = None,
     ) -> tuple[list[TurnChangedFile], bool]:
         """Return bounded recent provenance rows for one user.
 
         The extra row detects truncation without a separate count query. Callers
         still resolve diff bytes through this store so object/Postgres backends
         remain an implementation detail.
+
+        ``paths`` keeps only rows whose recorded path contains one of these
+        repo-relative paths. It runs before the limit, so edits to other files
+        can't push an older edit to these out of the result. It is deliberately
+        loose: callers still apply their exact repo and path match.
         """
         if self.engine is None:
             raise RuntimeError("changed-file provenance DB unavailable")
         cutoff = datetime.now(timezone.utc) - timedelta(hours=max(1, since_hours))
+        query = (
+            select(TurnChangedFile)
+            .where(TurnChangedFile.user_id == user_id)
+            .where(TurnChangedFile.created_at >= cutoff)
+        )
+        if paths is not None:
+            wanted = {path.replace("\\", "/").strip().strip("/") for path in paths}
+            wanted.discard("")
+            if not wanted:
+                return [], False
+            recorded = func.replace(TurnChangedFile.path, "\\", "/")
+            query = query.where(or_(*(
+                recorded.icontains(path, autoescape=True) for path in sorted(wanted)
+            )))
         with Session(self.engine) as session:
             rows = list(session.exec(
-                select(TurnChangedFile)
-                .where(TurnChangedFile.user_id == user_id)
-                .where(TurnChangedFile.created_at >= cutoff)
+                query
                 .order_by(TurnChangedFile.created_at.desc(), TurnChangedFile.id.desc())
                 .limit(limit + 1)
             ).all())
