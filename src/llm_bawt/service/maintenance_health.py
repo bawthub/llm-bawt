@@ -24,6 +24,7 @@ import re
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Callable
 
 from .logging import get_service_logger
@@ -225,6 +226,7 @@ class MonitoredClient:
 
     Clients sometimes return an ``ERROR: …`` string instead of raising; that
     counts as a failure too. The reply/exception reaches the caller unchanged.
+    Each call also leaves its job's tokens and cost in ``utility_usage``.
     """
 
     def __init__(self, client: Any, *, job: str, model: str | None, provider: str | None,
@@ -243,9 +245,19 @@ class MonitoredClient:
     def wrapped(self) -> Any:
         return self._client
 
+    def _metered(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        from .usage import utility_usage
+
+        messages = kwargs.get("messages", args[0] if args else None)
+        with utility_usage.job_call(self._job, self._labels["model"], messages) as box:
+            if getattr(getattr(self._client, "usage_observer", None), "free", None) is True:
+                utility_usage.note_cost(Decimal(0))
+            box["reply"] = result = getattr(self._client, method)(*args, **kwargs)
+            return result
+
     def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
         try:
-            result = getattr(self._client, method)(*args, **kwargs)
+            result = self._metered(method, *args, **kwargs)
         except Exception as error:
             self._health.record_failure(self._job, classify_failure(error), safe_detail(error), **self._labels)
             raise

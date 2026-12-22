@@ -1,10 +1,10 @@
 """Image captions from the background job model (TASK-3815).
 
-Used by :mod:`captioner` when its own service does not answer. It is the model
+Used by :mod:`captioner`. It is the model
 summaries and titles already use, never another connection: an owner who runs
 jobs on a local model has not agreed to send images to a cloud one. Calls go
-through the job client, so spend and the ``image_captions`` health row work as
-for every other job.
+through the job client, so usage, cost and the ``image_captions`` health row
+work as for every other job.
 
 A model of unknown ability is first shown a number to read. Some servers drop
 an image they can't use without an error, and the model then invents a caption.
@@ -24,6 +24,7 @@ TIMEOUT_SECONDS = 90.0
 #: Room for models that think first; a caption itself is about 30 tokens.
 MAX_TOKENS = 1024
 _CHECK_NUMBER = "7294"
+_CHECK_PROMPT = "What number is in this image? Reply with only the number."
 #: Rejections about the account or the moment, not about the image.
 _NOT_ABOUT_IMAGES = {401, 402, 403, 408, 409, 429}
 
@@ -71,7 +72,7 @@ def _can_read(config: Any, client: Any, ref: str) -> bool | None:
         return known
     if ref not in _reads_images:
         try:
-            reply = _ask(client, "What number is in this image? Reply with only the number.", _check_image())
+            reply = _ask(client, _CHECK_PROMPT, _check_image())
         except Exception as error:
             status = getattr(error, "status_code", None)
             if not isinstance(status, int) or not 400 <= status < 500 or status in _NOT_ABOUT_IMAGES:
@@ -83,8 +84,8 @@ def _can_read(config: Any, client: Any, ref: str) -> bool | None:
     return _reads_images[ref]
 
 
-def model_describer(service: Any) -> Any | None:
-    """An async ``describe(data_url)`` on the background job model, or None when it can't caption."""
+def model_describer(service: Any) -> tuple[Any, Any] | None:
+    """Async ``(describe(data_url), answers())`` on the background job model, or None when it can't caption."""
     from ..service.maintenance_health import maintenance_health
     from .captioner import PROMPT, clean_caption
 
@@ -102,4 +103,11 @@ def model_describer(service: Any) -> Any | None:
     async def describe(data_url: str) -> str:
         return clean_caption(await asyncio.to_thread(_ask, client, PROMPT, data_url))
 
-    return describe
+    async def answers() -> bool:
+        """Whether the model replies to the check image now. No: the provider is down or over its limit."""
+        try:
+            return bool(await asyncio.to_thread(_ask, client, _CHECK_PROMPT, _check_image()))
+        except Exception:
+            return False
+
+    return describe, answers

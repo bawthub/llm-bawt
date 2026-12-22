@@ -53,7 +53,7 @@ def _unavailable(path: str | None) -> ProviderUsage:
 def get_utility_usage(
     days: int = Query(1, ge=1, le=90, description="UTC days back, today included."),
 ) -> dict[str, Any]:
-    """Utility-model calls per UTC day and caller: calls, tokens, estimated, failed (TASK-1538)."""
+    """Utility-model calls per UTC day and caller: calls, tokens, cost, unpriced, estimated, failed (TASK-1538)."""
     from ..usage.utility_usage import rollup
 
     engine = get_service()._turn_log_store.engine

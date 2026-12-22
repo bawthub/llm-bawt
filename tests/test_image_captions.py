@@ -86,7 +86,7 @@ def test_append_captions_survives_lookup_failure(monkeypatch):
     assert msgs[0].content == "look"
 
 
-# TASK-3815: without the captioner service the background job model captions.
+# TASK-3815: the background job model captions.
 
 @pytest.fixture
 def job_model(monkeypatch):
@@ -116,7 +116,7 @@ def _row():
 def test_job_model_captions_and_is_checked_once(job_model):
     job_model.answer = lambda prompt: '"A cat."' if prompt == captioner.PROMPT else "It says 7294."
     for _ in range(2):
-        describe = model_captioner.model_describer(job_model.service)
+        describe, _answers = model_captioner.model_describer(job_model.service)
         assert asyncio.run(describe("data:image/jpeg;base64,xx")) == "A cat."
     assert len(job_model.asked) == 3  # one check, two captions
 
@@ -157,37 +157,70 @@ def test_no_job_model_leaves_images_waiting(job_model):
     assert model_captioner.model_describer(job_model.service) is None
 
 
-def _step(monkeypatch, *, local, work=True, result=True, describer=True):
-    calls = []
+@pytest.mark.parametrize("answer,up", [(lambda _p: "7294", True), (lambda _p: "", False),
+                                       (_raise(429), False), (_raise(503), False), (_raise(None), False)])
+def test_answers_tells_a_bad_image_from_a_provider_that_is_down(job_model, answer, up):
+    job_model.known = True
+    _describe, answers = model_captioner.model_describer(job_model.service)
+    job_model.answer = answer
+    assert asyncio.run(answers()) is up
 
-    async def healthy(_client, _url):
-        return local
+
+def _step(monkeypatch, *, work=True, describer=True):
+    calls = []
 
     async def process_one(*_a):
         calls.append("caption")
-        return result
 
     def model_describer(_service):
         calls.append("model")
-        return object() if describer else None
+        return (object(), object()) if describer else None
 
-    monkeypatch.setattr(captioner, "healthy", healthy)
     monkeypatch.setattr(captioner, "has_work", lambda _e: work)
     monkeypatch.setattr(captioner, "under_pressure", lambda: False)
     monkeypatch.setattr(captioner, "process_one", process_one)
     monkeypatch.setattr(model_captioner, "model_describer", model_describer)
-    return asyncio.run(captioner.step(None, None, None, None, "http://captioner:8080")), calls
+    return asyncio.run(captioner.step(None, None, None)), calls
 
 
-def test_step_prefers_the_local_service(monkeypatch):
-    assert _step(monkeypatch, local=True) == (None, ["caption"])
-    assert _step(monkeypatch, local=True, result=False) == (None, ["caption"])
-
-
-def test_step_uses_the_job_model_only_with_work_waiting(monkeypatch):
+def test_step_asks_the_job_model_only_with_work_waiting(monkeypatch):
     sweep = captioner.SWEEP_SECONDS
-    assert _step(monkeypatch, local=False) == (None, ["model", "caption"])
-    assert _step(monkeypatch, local=False, work=False) == (sweep, [])
-    assert _step(monkeypatch, local=False, describer=False) == (sweep, ["model"])
-    # A failing provider waits, so it can't burn every image's attempts.
-    assert _step(monkeypatch, local=False, result=False) == (sweep, ["model", "caption"])
+    assert _step(monkeypatch) == (None, ["model", "caption"])
+    assert _step(monkeypatch, work=False) == (sweep, [])
+    assert _step(monkeypatch, describer=False) == (sweep, ["model"])
+
+
+@pytest.mark.parametrize("reply,up,readable,wait,finished", [
+    ("A cat.", True, True, None, ("A cat.", False)),
+    (None, True, True, None, (None, False)),                        # the image's fault: attempt counts
+    (None, False, True, captioner.SWEEP_SECONDS, (None, True)),     # provider down: refunded, and wait
+    (None, False, False, None, (None, False)),                      # unreadable file: never asked
+])
+def test_only_the_images_own_failure_uses_an_attempt(monkeypatch, reply, up, readable, wait, finished):
+    done = []
+    monkeypatch.setattr(captioner, "claim", lambda _e: {"id": "a", "sha256": "s", "owner_user_id": None})
+    monkeypatch.setattr(captioner, "existing_caption", lambda *_a: None)
+    monkeypatch.setattr(captioner, "to_jpeg_data_url", lambda _d: "data:")
+    monkeypatch.setattr(captioner, "finish", lambda _e, _id, caption, refund: done.append((caption, refund)))
+
+    def read_variant(*_a):
+        if not readable:
+            raise OSError("gone")
+        return b"", "image/png"
+
+    async def describe(_url):
+        if reply is None:
+            raise RuntimeError("no")
+        return reply
+
+    async def answers():
+        return up
+
+    store = SimpleNamespace(read_variant=read_variant)
+    assert asyncio.run(captioner.process_one(None, None, store, describe, answers)) == wait
+    assert done == [finished]
+
+
+def test_an_empty_queue_waits(monkeypatch):
+    monkeypatch.setattr(captioner, "claim", lambda _e: None)
+    assert asyncio.run(captioner.process_one(None, None, None, None, None)) == captioner.SWEEP_SECONDS

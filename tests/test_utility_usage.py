@@ -1,6 +1,7 @@
 """TASK-1538: every utility completion leaves one content-free usage row."""
 from __future__ import annotations
 
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
@@ -236,3 +237,87 @@ async def test_synthesizer_sends_the_calling_bot_as_a_label(monkeypatch):
     finally:
         completion.CALLING_BOT.reset(token)
     assert sent["usage_bot_id"] == "caid" and "bot_id" not in sent
+
+
+# TASK-3841: every other job is recorded under its own name, with its cost.
+
+PRICED = {"input": 1, "output": 2, "cache_read": 0.5}
+
+
+def _job(answer, model_def=None, job="image_captions"):
+    """The monitored job client over a provider that answers with ``answer(client)``."""
+    from types import SimpleNamespace
+
+    from llm_bawt.service.maintenance_health import MaintenanceHealth, MonitoredClient
+    from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
+
+    client = SimpleNamespace(usage_observer=BackgroundSpendRecorder(
+        {"access_path": "custom", "auth_mechanism": "api-key", "pricing": PRICED, **(model_def or {})}))
+    client.query = lambda messages, **_kw: answer(client)
+    return MonitoredClient(client, job=job, model="ref", provider="p", credential=None, health=MaintenanceHealth())
+
+
+def _answer(text="done", response=None):
+    def answer(client):
+        report_usage(client, response if response is not None else _completion())
+        return text
+    return answer
+
+
+def test_a_job_call_records_its_name_tokens_and_cost(rig):
+    _, rows = rig
+    assert _job(_answer()).query([MagicMock(content=SECRET)]) == "done"
+    [row] = rows
+    assert (row["caller"], row["model"], row["input_tokens"], row["estimated"], row["outcome"]) == (
+        "image_captions", "ref", 100, False, "ok")
+    assert row["cost_usd"] == Decimal("0.00017")  # 100 in, 20 cached, 30 out per million
+    assert SECRET not in repr(row)
+
+
+def test_the_providers_own_cost_wins(rig):
+    _, rows = rig
+    response = {"id": "r", "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.0123}}
+    _job(_answer(response=response)).query([])
+    assert rows[0]["cost_usd"] == Decimal("0.0123")
+
+
+def test_an_unknown_price_is_unpriced_and_a_local_model_is_free(rig):
+    _, rows = rig
+    _job(_answer(), {"pricing": None}).query([])
+    _job(_answer(), {"pricing": None, "auth_mechanism": "none"}).query([])
+    _job(lambda _c: "x" * 40, {"type": "gguf"}).query([MagicMock(content="p" * 400)])  # reports no usage
+    assert [row["cost_usd"] for row in rows] == [None, 0, 0]
+    assert (rows[2]["estimated"], rows[2]["input_tokens"], rows[2]["output_tokens"]) == (True, 100, 10)
+
+
+def test_one_unpriced_response_leaves_the_whole_call_unpriced():
+    with utility_usage.capture() as box:
+        utility_usage.note_cost(Decimal(1))
+        utility_usage.note_cost(None)
+    row = utility_usage.build_row(caller="c", bot_id=None, model=None, box=box, estimate=None,
+                                  elapsed_ms=0, outcome="ok")
+    assert row["cost_usd"] is None
+
+
+def test_a_utility_call_through_the_job_client_is_counted_once(rig, monkeypatch):
+    _, rows = rig
+    job = _job(_answer(), job="title_completion")
+    llm.get_service()._get_background_client.return_value = (job, "maintenance-ref")
+    llm.complete_utility(RawCompletionRequest(prompt="p"), caller="title")
+    [row] = rows
+    assert (row["caller"], row["cost_usd"]) == ("title", Decimal("0.00017"))
+
+
+def _boom(_client):
+    raise TimeoutError()
+
+
+@pytest.mark.parametrize("answer,outcome", [
+    (_boom, "timeout"), (lambda _c: "ERROR: no", "error"), (lambda _c: " ", "empty")])
+def test_a_failed_job_call_records_its_outcome_without_a_cost(rig, answer, outcome):
+    _, rows = rig
+    try:
+        _job(answer).query([])
+    except TimeoutError:
+        pass
+    assert (rows[0]["outcome"], rows[0]["cost_usd"], rows[0]["output_tokens"]) == (outcome, None, 0)

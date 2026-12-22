@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
+from . import utility_usage
 from .balance import SOURCE_MAINTENANCE, _CENT_FRACTION, balance_adapter_for_path, charge_ledger_entry
 
 logger = logging.getLogger(__name__)
@@ -167,17 +168,20 @@ class BackgroundSpendRecorder:
         self.path = str(model_def.get("access_path") or "")
         self.model = model_def.get("model_key") or model_def.get("model_id")
         self.pricing = model_def.get("pricing")
+        #: Runs on the owner's own hardware: a call costs $0, not an unknown amount.
+        self.free = (model_def.get("type") in ("gguf", "vllm") or model_def.get("access_vendor") == "local"
+                     or model_def.get("auth_mechanism") == "none")
         self._engine_getter = engine_getter
 
     def __call__(self, response: Any) -> None:
+        # No usage means billed but unmeasured: an unpriced call, never $0.
+        usage = normalize_usage(response) or {}
+        cost, cost_source = call_cost(usage, self.pricing)
+        if not self.free:
+            utility_usage.note_cost(cost)  # the per-job figure (TASK-3841)
         adapter = balance_adapter_for_path(self.path)
         if adapter is None:
-            return  # local or subscription path: no per-token bill to track
-        usage = normalize_usage(response)
-        if usage is None:
-            # Billed but unmeasured: surfaces as an unpriced call, never as $0.
-            usage = {}
-        cost, cost_source = call_cost(usage, self.pricing)
+            return  # no provider balance to move
         entry = {**usage, "model": self.model, "cost_source": cost_source}
         engine = self._engine_getter()
         if engine is None or engine.dialect.name != "postgresql":

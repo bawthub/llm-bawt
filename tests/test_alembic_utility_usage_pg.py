@@ -60,7 +60,7 @@ def test_alembic_path_matches_runtime_schema(make_db):
     runtime = make_db()
     bootstrap(runtime)
     expected = schema(runtime)
-    assert len(expected["columns"]) == 12
+    assert len(expected["columns"]) == 13
     migrated = make_db()
     stamp(migrated, "0005_playground")
     assert alembic_state.upgrade_on_startup(migrated) == HEAD
@@ -132,7 +132,7 @@ def test_unowned_runtime_keeps_compatibility(make_db, revision):
     if revision:
         stamp(engine, revision)
     bootstrap(engine)
-    assert len(schema(engine)["columns"]) == 12
+    assert len(schema(engine)["columns"]) == 13
     seed(engine)
 
 
@@ -184,6 +184,20 @@ def test_downgrade_preserves_data_and_runtime_compatibility(make_db):
         usage.ensure_utility_usage_schema(conn)
     assert schema(engine) == before_schema
     assert data_and_sequence(engine) == before_data
+
+
+def test_existing_rows_gain_an_unknown_cost(make_db):
+    """TASK-3841: an installation already at 0015 gets the column; old rows stay unpriced."""
+    engine = make_db()
+    bootstrap(engine)
+    seed(engine)
+    with engine.begin() as conn:
+        bootstrap_playground_schema(conn)
+        conn.execute(text("ALTER TABLE utility_usage DROP COLUMN cost_usd"))
+    stamp(engine, "0015_playground_approved")
+    assert alembic_state.upgrade_on_startup(engine) == HEAD
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT caller, cost_usd FROM utility_usage")).all() == [("sample-caller", None)]
 
 
 def test_offline_upgrade_is_rejected_without_connecting():

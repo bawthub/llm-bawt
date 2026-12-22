@@ -1,4 +1,4 @@
-"""``usage_utility_rollup``: utility-model token use per day and caller (TASK-1538).
+"""``usage_utility_rollup``: utility-model token use and cost per day and caller (TASK-1538).
 
 A thin reader of ``GET /v1/usage/utility``. Aggregates only: no bot, prompt or
 content appears in the result.
@@ -11,7 +11,7 @@ from .registry import mcp
 
 @mcp.tool(name="usage_utility_rollup")
 async def usage_utility_rollup(days: int = 1) -> dict:
-    """Utility-model calls (recall, titles, summaries, ...) per UTC day and caller.
+    """Background model calls, tokens and cost per UTC day and job (recall, titles, summaries, images).
 
     Args:
         days: UTC days back, today included (1-90).
