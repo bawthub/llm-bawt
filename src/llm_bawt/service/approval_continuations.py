@@ -29,6 +29,7 @@ from .ops_blocked_notification import OpsBlockedNotifier
 from .schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
 from .tool_call_store import ToolCallStore
 from .inter_bot_claims import turn_admission_claim
+from .inter_bot_dispatcher_recovery import StartupRecoveryRunner
 from .turn_admission import RESERVED, TargetBusy, turn_request_extensions
 
 
@@ -203,6 +204,16 @@ class ContinuationStillRunning(RuntimeError):
     """This continuation's own turn has started and not ended yet (TASK-3823)."""
 
 
+class ContinuationTurnAbandoned(RuntimeError):
+    """This continuation's started turn is still open long after recovery gave up."""
+
+
+# Restart recovery stops probing an open turn FOLLOW_UP_LIMIT_SECONDS after the
+# restart, so nothing would end that turn's row later. The margin covers the time
+# the turn had already run before the restart (agent turns: max 99 min).
+STARTED_TURN_LIMIT_S = StartupRecoveryRunner.FOLLOW_UP_LIMIT_SECONDS + 2 * 3600.0
+
+
 # Waiting behind a running turn is normal; the poll interval backs off with
 # the wait so a long turn (or an unresolved zombie row) never hot-loops.
 ADMISSION_WAIT_WARN_S = 60.0
@@ -283,6 +294,11 @@ async def dispatch_mcp_result_continuation(
         # interrupted its worker, not the turn) already carries this result:
         # wait for it to end, never submit its id again.
         if prior is not None and prior.status != RESERVED:
+            open_for = (_utcnow() - _as_aware_utc(prior.created_at)).total_seconds()
+            if open_for > STARTED_TURN_LIMIT_S:
+                raise ContinuationTurnAbandoned(
+                    f"Continuation turn {identity['inter_bot_turn_id']} never ended after "
+                    f"{open_for / 3600:.0f}h; manual reconciliation required")
             raise ContinuationStillRunning(f"turn {identity['inter_bot_turn_id']} is still running")
         # TASK-1357: once a steer exists, it owns the result until it ends
         # in an absorbing state that proves it never reached the bridge.
@@ -395,6 +411,14 @@ async def dispatch_mcp_result_continuation(
         await asyncio.to_thread(
             store.defer_continuation_claim,
             row.id, claim_token=token, reason=str(running), delay_seconds=_admission_wait_delay(row),
+        )
+    except ContinuationTurnAbandoned as abandoned:
+        # Final at once: a retry could only find the same open turn, and the
+        # bot may already have acted on the result, so it is never resent.
+        log.warning("Approval continuation id=%s failed: %s", row.id, abandoned)
+        await asyncio.to_thread(
+            store.mark_continuation_failed,
+            row.id, error=str(abandoned), claim_token=token, max_attempts=0,
         )
     except TargetBusy as busy:
         # Not an attempt: the target is executing (or reserved/ambiguous).

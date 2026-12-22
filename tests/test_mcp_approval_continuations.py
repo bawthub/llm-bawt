@@ -508,12 +508,14 @@ def test_reset_again_between_dispatch_and_validation_rejects_stale_target():
 
 
 def test_already_started_continuation_is_not_replayed_in_another_session():
+    from datetime import datetime, timezone
     from types import SimpleNamespace
     store = _store()
     row = _ready_row(store)
     service = ResetService(store)
     service._turn_log_store = FakeTurnStore(
-        SimpleNamespace(ended_at=None, status="streaming"), engine=store.engine)
+        SimpleNamespace(ended_at=None, status="streaming", created_at=datetime.now(timezone.utc)),
+        engine=store.engine)
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert service.requests == []
     assert store.get_request(row.id).continuation_state == CONT_PENDING
@@ -541,10 +543,14 @@ def test_restart_during_a_running_followup_waits_without_spending_attempts(monke
             session.commit()
         return store.claim_continuation(row.id)
 
-    # The old process died holding the claim; its turn kept running.
+    # The old process died holding the claim; its turn kept running, for hours
+    # but within the limit restart recovery can still settle it in.
+    started = datetime.now(timezone.utc) - timedelta(
+        seconds=approval_continuations.STARTED_TURN_LIMIT_S - 600)
     service = FakeService()
     service._turn_log_store = FakeTurnStore(
-        SimpleNamespace(ended_at=None, status="streaming", error_text=None), engine=store.engine)
+        SimpleNamespace(ended_at=None, status="streaming", error_text=None, created_at=started),
+        engine=store.engine)
     for _ in range(7):
         asyncio.run(dispatch_mcp_result_continuation(service, store, reclaim()))
         saved = store.get_request(row.id)
@@ -555,6 +561,35 @@ def test_restart_during_a_running_followup_waits_without_spending_attempts(monke
     service._turn_log_store.finish()
     asyncio.run(dispatch_mcp_result_continuation(service, store, reclaim()))
     assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert service.requests == [] and steers == []
+    assert service._turn_log_store.reservations == []
+
+
+def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent(monkeypatch):
+    """TASK-3823: nothing will ever end this turn's row, so waiting must stop."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.service import approval_continuations
+
+    steers = []
+    monkeypatch.setattr(approval_continuations, "request_steer", lambda *a: steers.append(a))
+    store = _store()
+    row = _ready_row(store)
+    started = datetime.now(timezone.utc) - timedelta(
+        seconds=approval_continuations.STARTED_TURN_LIMIT_S + 60)
+    service = FakeService()
+    service._turn_log_store = FakeTurnStore(
+        SimpleNamespace(ended_at=None, status="streaming", error_text=None, created_at=started),
+        engine=store.engine)
+    asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+
+    saved = store.get_request(row.id)
+    assert saved.continuation_state == CONT_FAILED
+    assert "manual reconciliation required" in saved.continuation_last_error
+    assert saved.continuation_next_attempt_at is None
+    assert store.claim_continuation(row.id) is None
+    assert row.id not in {r.id for r in store.find_pending_continuations(limit=20)}
     assert service.requests == [] and steers == []
     assert service._turn_log_store.reservations == []
 
