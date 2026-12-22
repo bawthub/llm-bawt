@@ -12,7 +12,9 @@ One pass, under a session advisory lock so only one app process runs it:
    event resolves its open break. A card whose owner is still busy, or with a
    turn running on it, waits for that turn's end. Otherwise the chain is
    broken: the first time its owner is woken; if the owner was already woken
-   and is idle again, one coordinator is told, once.
+   and is idle again, one coordinator is told, once. A card whose owner has no
+   working model (its server is off or too slow) is marked BLOCKED for the
+   user instead: a notice would only go to the bot that can't answer.
 4. Each unprocessed release or restart event wakes the owner of every card
    WAITING on that kind of event.
 
@@ -34,6 +36,7 @@ from sqlalchemy import text
 from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.vocabulary import BehaviorTag
 from ..message_authorship import AuthorReference
+from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
 from .evidence import ESCALATION_KIND, EVENT_KIND, OWNER_KIND, gather
@@ -94,6 +97,11 @@ _DROPPED_DELIVERIES = text("""
       AND NOT EXISTS (SELECT 1 FROM task_chain_checks c WHERE c.turn_id = 'dropped:' || d.id)
 """)
 
+_LAST_TURN = text("""
+    SELECT status, response_text FROM turn_logs
+    WHERE bot_id = :bot AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1
+""")
+
 _SUCCEEDED_JOBS = text("""
     SELECT j.id, j.operation_slug, j.finished_at FROM ops_jobs j
     WHERE j.state = 'succeeded'
@@ -142,6 +150,19 @@ def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
         logger.warning("chain check activity %s on %s not recorded", kind, task_ref, exc_info=True)
 
 
+def block_card(task_ref: str, reason: str) -> None:
+    """Mark the card BLOCKED, which shows ``reason`` as what the user must do."""
+    import httpx
+
+    from ..bawthub_auth import service_auth
+
+    resp = httpx.patch(f"{_task_api()}/api/tasks/tasks/{task_ref}",
+                       json={"status": "BLOCKED", "blockedReason": reason}, auth=service_auth(),
+                       headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
+                       timeout=BOARD_TIMEOUT_SECONDS)
+    resp.raise_for_status()
+
+
 # -- the pass ----------------------------------------------------------------------
 
 class ChainChecker:
@@ -149,6 +170,7 @@ class ChainChecker:
                  settings: Callable[[], dict[str, Any]] | None = None,
                  board: Callable[[], list[dict]] = fetch_board,
                  activity: Callable[[str, str, dict], None] = post_activity,
+                 block: Callable[[str, str], None] = block_card,
                  protected: Callable[[str], bool] | None = None):
         self.engine = engine
         self.deliveries = deliveries
@@ -156,6 +178,7 @@ class ChainChecker:
         self.settings = settings or (lambda: {})
         self.board = board
         self.activity = activity
+        self.block = block
         self.protected = protected or self._protected
 
     # -- entry ---------------------------------------------------------------------
@@ -254,6 +277,12 @@ class ChainChecker:
             return "chained"
         if running(card, evidence) or bot in evidence.busy_bots:
             return "deferred"  # judged again when that turn ends
+        failure = self._model_failure(bot)
+        if failure is not None:
+            self.block(key, failure.message)
+            if brk is not None:
+                self._resolve(brk, "blocked: its owner's model isn't answering")
+            return "blocked"
         if brk is None:
             brk = self._open(key, bot, missing(card))
             if brk is None:
@@ -265,6 +294,13 @@ class ChainChecker:
             self._escalate(card, brk, evidence)
             return "escalated"
         return "escalated-earlier"
+
+    def _model_failure(self, bot: str):
+        """Why ``bot``'s last turn got no answer from its model, when only the user can fix it."""
+        with self.engine.connect() as conn:
+            row = conn.execute(_LAST_TURN, {"bot": bot}).mappings().first()
+        failure = failure_in(row["response_text"]) if row and row["status"] == "error" else None
+        return failure if failure is not None and failure.needs_user else None
 
     def _open(self, key: str, bot: str, why: str) -> dict | None:
         with self.engine.begin() as conn:
@@ -446,4 +482,4 @@ class ChainChecker:
 
 
 __all__ = ["COORDINATOR_CAPABILITY", "ChainChecker", "RELEASE_SETTING", "RESTART_SETTING",
-           "fetch_board", "post_activity"]
+           "block_card", "fetch_board", "post_activity"]

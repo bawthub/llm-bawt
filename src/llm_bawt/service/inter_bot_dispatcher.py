@@ -32,6 +32,7 @@ from .inter_bot_dispatcher_steer import (
     OPEN_TURN_STATUSES,
     SteerGeneration,
 )
+from .model_failure import failure_in
 from .owned_thread import run_in_thread
 from .schemas import ChatCompletionRequest
 from .turn_logs import DeliveryTargetBusy
@@ -1079,7 +1080,10 @@ class InterBotDeliveryDispatcher:
                 or turn_ended_at is not None
                 or not (turn_status in (None, "reserved") or deterministic_agent_run)
             ):
-                failed = await self._db(self.store.fail_claim, record.id, claim_token, error)
+                # TASK-3843: say it as chat does when the model was the cause.
+                failure = failure_in(getattr(turn, "response_text", None))
+                failed = await self._db(
+                    self.store.fail_claim, record.id, claim_token, failure.message if failure else error)
                 if failed:
                     await self._emit(failed)
             else:

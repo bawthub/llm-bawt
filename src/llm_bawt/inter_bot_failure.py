@@ -61,6 +61,8 @@ def failure_code(error: str | None) -> str:
     arbitrary provider body. The delivery/turn IDs allow authorized drilldown.
     """
     lowered = (error or "").lower()
+    if "'s model (" in lowered:  # service/model_failure.py wording
+        return "model_offline" if "isn't answering" in lowered else "model_no_answer"
     if "chatgpteventtimeout" in lowered or "event timeout" in lowered:
         return "upstream_event_timeout"
     if "context" in lowered and any(part in lowered for part in ("overflow", "too long", "window")):

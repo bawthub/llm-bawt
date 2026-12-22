@@ -1,0 +1,98 @@
+"""TASK-3843: a turn whose model didn't answer says so in plain words."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from llm_bawt.inter_bot_failure import failure_code
+from llm_bawt.service import model_failure as mf
+from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
+
+GATEWAY = ("claude-code error: HTTP 500: API Error: 500 Proxy retry budget exhausted. This is a server-side issue. "
+           "If it persists, check your inference gateway (127.0.0.1:40355).")
+SILENT = "bridge run req_delivery_1 produced no event for 600s"
+OLLAMA = {"access_vendor": "local", "access_path": "ollama-anthropic", "engine_kind": None,
+          "base_url": "http://models.example:11434", "upstream_model_id": "sample-8b"}
+CLOUD = {"access_vendor": "sample", "access_path": "sample-chat", "engine_kind": None,
+         "base_url": "https://api.example/v1", "upstream_model_id": "sample-large"}
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """The Ollama server's address, and whether it answers."""
+    state = {"root": "http://models.example:11434", "up": True}
+    monkeypatch.setattr("llm_bawt.service.providers.ollama.access_server",
+                        lambda _config, _key: (state["root"], {}))
+
+    def get(url, **_kwargs):
+        if not state["up"]:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200)
+
+    monkeypatch.setattr(mf.httpx, "get", get)
+    return state
+
+
+@pytest.mark.parametrize("error", [GATEWAY, SILENT, "Connection error."])
+def test_a_stopped_server_is_named_with_what_to_do(server, error):
+    server["up"] = False
+    failure = mf.classify(None, OLLAMA, "Rook", error)
+    assert failure.title == mf.OFFLINE and failure.needs_user
+    assert failure.message == ("Rook's model (Ollama at http://models.example:11434) isn't answering. Start Ollama, "
+                               "or pick another model, then send your message again.")
+    assert failure_code(failure.message) == "model_offline"
+
+
+def test_ollama_on_the_same_machine_reads_as_this_computer(server):
+    server.update(up=False, root="http://host.docker.internal:11434")
+    assert "(Ollama on this computer)" in mf.classify(None, OLLAMA, "Rook", GATEWAY).message
+
+
+def test_other_self_hosted_servers_are_covered(server):
+    server["up"] = False
+    route = {**OLLAMA, "access_vendor": "custom", "access_path": "openai-compatible"}
+    failure = mf.classify(None, route, "Rook", "Connection error.")
+    assert failure.title == mf.OFFLINE and "Start the model server" in failure.message
+
+
+def test_a_server_that_is_up_but_silent_is_too_slow(server):
+    failure = mf.classify(None, OLLAMA, "Rook", SILENT)
+    assert failure.title == mf.TOO_SLOW and failure.needs_user
+    assert "(sample-8b) didn't answer for 10 minutes" in failure.message
+    assert mf.classify(None, OLLAMA, "Rook", "some tool broke") is None
+
+
+def test_a_provider_fault_is_temporary_and_not_the_users_to_fix(server):
+    failure = mf.classify(None, CLOUD, "Rook", GATEWAY)
+    assert failure.title == mf.UNAVAILABLE and not failure.needs_user
+    assert "gateway" not in failure.message
+    assert mf.classify(None, CLOUD, "Rook", "some tool broke") is None
+
+
+@pytest.mark.parametrize("error", [
+    "[credential_expired:codex] sign in again", "claude-code error: HTTP 429: You've hit your weekly limit"])
+def test_errors_that_already_explain_themselves_are_left_alone(server, error):
+    server["up"] = False
+    assert mf.classify(None, OLLAMA, "Rook", error) is None
+
+
+@pytest.mark.parametrize("partial", ["", "Half a reply."])
+def test_the_saved_reply_carries_the_message_and_reads_back(server, partial):
+    server["up"] = False
+    failure = mf.classify(None, OLLAMA, "Rook", GATEWAY)
+    saved = partial + turn_failure_suffix(partial, f"{GATEWAY} [bridge abort: tombstoned]", failure)
+    assert mf.failure_in(saved) == failure
+    assert "bridge" not in saved and "Turn failed" not in saved
+    assert mf.failure_in("I fixed the Model not answering message.") is None
+    assert mf.failure_in(None) is None
+
+
+def test_bridge_detail_never_reaches_chat():
+    suffix = turn_failure_suffix("", "some tool broke [bridge abort: cancelled]")
+    assert "some tool broke\n" in suffix and "bridge abort" not in suffix
+
+
+def test_explaining_never_raises():
+    assert mf.explain(SimpleNamespace(), GATEWAY) is None

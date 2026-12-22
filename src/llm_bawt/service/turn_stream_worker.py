@@ -19,6 +19,7 @@ from .turn_attachments import agent_attachments
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text
 from .logging import get_service_logger
+from .model_failure import explain as explain_model_failure
 from .pending_tool_calls import PendingToolCallCorrelator
 from .system_prompt_pin import SessionPinConfirmer, apply_session_pin, pin_backend_kwargs
 from .tool_event_interceptor import ToolEventInterceptor
@@ -527,6 +528,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                          turn_log_id, type(e).__name__)
                 return
             externally_aborted = _turn_was_aborted()
+            if not externally_aborted and not cancel_event.is_set():
+                # Before the stream sees the error: both show the same message.
+                ctx.model_failure = explain_model_failure(ctx.llm_bawt, str(e))
             if externally_aborted:
                 cancelled_holder[0] = True
             elif not cancel_event.is_set():

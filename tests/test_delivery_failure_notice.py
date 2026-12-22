@@ -94,6 +94,7 @@ def test_server_produced_restart_child_keeps_original_initiator(caller):
     ("request timed out", "timeout"),
     ("accepted run exceeded recovery window", "outcome_unknown"),
     ("ambiguous result", "outcome_unknown"),
+    ("Rook's model (Ollama on this computer) isn't answering. Start Ollama.", "model_offline"),
     ("SecretProviderFailure: private-secret tool_args=delete_everything", "worker_error"),
 ])
 def test_failure_code_is_a_fixed_classification_not_provider_text(error, expected):

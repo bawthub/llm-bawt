@@ -109,6 +109,8 @@ class TurnStreamContext:
     terminal_follower: Any = None
     terminal_history_session_id: str | None = None
     terminal_error_text: str | None = None
+    # TASK-3843: the plain message chat shows instead of terminal_error_text.
+    model_failure: Any = None
     terminal_error_code: str | None = None  # TASK-2836
     # TASK-2872: the model's last reply had no text or tool call, even after
     # the silent retry; finalize records end_reason "empty_response".

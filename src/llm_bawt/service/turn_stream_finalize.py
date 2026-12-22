@@ -8,6 +8,7 @@ from typing import Any
 
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
+from .model_failure import ModelFailure, without_bridge_detail
 from .turn_stream_context import EMPTY_RESPONSE_ERROR, TurnStreamContext
 from ..working_memory.session_state import bump_after_finalize
 from .session_lifecycle.auto_new import stamp_auto_new
@@ -15,21 +16,26 @@ from .session_lifecycle.auto_new import stamp_auto_new
 log = get_service_logger(__name__)
 
 
-def turn_failure_suffix(partial: str, error_text: str | None) -> str:
+def turn_failure_suffix(partial: str, error_text: str | None, failure: ModelFailure | None = None) -> str:
     """Visible failure marker appended to a failed turn's partial reply.
 
     Single source for both surfaces: the live HTTP stream emits this suffix as a
     final content delta, and finalize persists ``partial.rstrip() + suffix`` —
     so the live bubble and the reloaded history row carry the same marker.
+    ``failure`` is the plain message when the model itself is the cause.
     """
-    note = (error_text or "").strip() or "upstream backend error"
+    has_partial = bool((partial or "").strip())
+    if failure is not None:
+        done = "\n\n_Anything already done stays done._" if has_partial else ""
+        return f"{chr(10) * 2 if has_partial else ''}{failure.line}{done}"
+    note = without_bridge_detail(error_text) or "upstream backend error"
     marker = (
         f"⚠️ **Turn failed** — {note}\n\n"
         "_This response ended with an error. Work already performed "
         "is not rolled back; a transport failure does not confirm "
         "the worker stopped. Check active work before retrying._"
     )
-    return f"\n\n{marker}" if (partial or "").strip() else marker
+    return f"\n\n{marker}" if has_partial else marker
 
 
 class TurnStreamFinalizer:
@@ -213,7 +219,8 @@ class TurnStreamFinalizer:
                 # response_text below, so live clients render the same marker
                 # without a history refetch.
                 _partial = ctx.full_response_holder[0] or ""
-                speech_failure_suffix = turn_failure_suffix(_partial, upstream_error_text)
+                speech_failure_suffix = turn_failure_suffix(
+                    _partial, upstream_error_text, ctx.model_failure)
                 _final_text = _partial.rstrip() + speech_failure_suffix
                 ctx.full_response_holder[0] = _final_text
                 svc._finalize_turn(
@@ -540,7 +547,7 @@ class TurnStreamFinalizer:
             status, reason = "aborted", "aborted"
         elif error_text:
             status, reason = "error", "upstream_error"
-            suffix = turn_failure_suffix(response, error_text)
+            suffix = turn_failure_suffix(response, error_text, ctx.model_failure)
             response = response.rstrip() + suffix
         elif response or question or ctx.approval_id_holder[0]:
             status = "ok"
