@@ -1,0 +1,161 @@
+"""Plain words for a turn that failed because its model didn't answer (TASK-3843).
+
+The raw error stays in the turn log, where other code classifies it. What chat,
+the delivery toast and a blocked task show is one of the messages built here.
+The title is the contract: BawtHub shows its "pick another model" card for a
+line that starts with one of them (``ModelFailureCard.tsx``), and
+:func:`failure_in` finds the message again in a saved reply.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from agent_bridge.subscriber import INACTIVITY_TIMEOUT_MARKER
+
+from .logging import get_service_logger
+
+log = get_service_logger(__name__)
+
+#: A server the user runs isn't there: they have to start it or change model.
+OFFLINE = "Model not answering"
+#: A server the user runs is there, but the reply never started in time.
+TOO_SLOW = "Model too slow"
+#: A provider's fault, usually over in minutes.
+UNAVAILABLE = "Model temporarily unavailable"
+TITLES = (OFFLINE, TOO_SLOW, UNAVAILABLE)
+
+_PROBE_TIMEOUT = 3.0
+_BRIDGE_DETAIL = re.compile(r"\s*\[bridge abort: [^\]]*\]")
+# The bridge or the app gave up on a silent model.
+_SILENT = re.compile(rf"{re.escape(INACTIVITY_TIMEOUT_MARKER)} (\d+)|No SDK messages for (\d+)")
+_SERVER_FAULT = re.compile(r"HTTP 5\d\d\b|Proxy retry budget exhausted")
+# Errors that already say what to do, and have their own card.
+_EXPLAINED = re.compile(r"\[credential_expired:|HTTP 4(?:0[0-3]|29)\b", re.IGNORECASE)
+_LINE = re.compile(rf"^⚠️ \*\*({'|'.join(map(re.escape, TITLES))})\*\* — (.+)$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class ModelFailure:
+    title: str
+    message: str
+
+    @property
+    def needs_user(self) -> bool:
+        """Nothing changes until the user starts the server or picks another model."""
+        return self.title in (OFFLINE, TOO_SLOW)
+
+    @property
+    def line(self) -> str:
+        return f"⚠️ **{self.title}** — {self.message}"
+
+
+def failure_in(response_text: str | None) -> ModelFailure | None:
+    """The message a failed turn ended with, read back from its saved reply."""
+    matches = _LINE.findall(response_text or "")
+    return ModelFailure(*matches[-1]) if matches else None
+
+
+def without_bridge_detail(error_text: str | None) -> str:
+    return _BRIDGE_DETAIL.sub("", error_text or "").strip()
+
+
+def turn_route(llm_bawt: Any) -> dict[str, Any]:
+    """The catalog route this turn's model runs on ({} when it has none)."""
+    bot, client = getattr(llm_bawt, "bot", None), getattr(llm_bawt, "client", None)
+    model_def = getattr(client, "model_definition", None)
+    endpoint = model_def.get("endpoint_id") if isinstance(model_def, dict) else None
+    endpoint = endpoint or getattr(bot, "endpoint_id", None)
+    if endpoint is None:
+        return {}
+    route = llm_bawt.config.resolve_model(endpoint, harness=getattr(bot, "harness", None), default={})
+    return route if isinstance(route, dict) else {}
+
+
+def is_self_hosted(route: dict[str, Any]) -> bool:
+    """A model server the user runs, rather than a provider's."""
+    return route.get("access_vendor") in ("local", "custom")
+
+
+def _server(config: Any, route: dict[str, Any]) -> tuple[str, str, dict[str, str]] | None:
+    """``(root, URL to probe, headers)`` of a self-hosted route's server."""
+    from .providers.ollama import ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY, access_server
+
+    key = route.get("access_path")
+    if route.get("engine_kind") == "ollama" or key in (ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY):
+        root, headers = access_server(config, key)
+        return root, f"{root}/api/version", headers
+    base = str(route.get("base_url") or "").strip().rstrip("/")
+    return (base, f"{base}/models", {}) if base else None
+
+
+def _answers(url: str, headers: dict[str, str]) -> bool:
+    """Whether anything answers there; any HTTP status counts."""
+    try:
+        httpx.get(url, headers=headers, timeout=_PROBE_TIMEOUT)
+    except (httpx.TimeoutException, httpx.NetworkError):
+        return False
+    except httpx.HTTPError:
+        return True
+    return True
+
+
+def _place(root: str) -> str:
+    from .providers.ollama import HOST_ALIAS
+
+    return "this computer" if urlsplit(root).hostname == HOST_ALIAS else root
+
+
+def _minutes(seconds: int) -> str:
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} minute{'' if minutes == 1 else 's'}"
+
+
+def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str) -> ModelFailure | None:
+    if _EXPLAINED.search(error_text):
+        return None
+    silent = _SILENT.search(error_text)
+    waited = f" for {_minutes(int(silent[1] or silent[2]))}" if silent else ""
+    model = route.get("upstream_model_id") or route.get("model_key")
+    if not is_self_hosted(route):
+        if not silent and not _SERVER_FAULT.search(error_text):
+            return None
+        name = f" ({model})" if model else ""
+        return ModelFailure(UNAVAILABLE, (
+            f"{bot_name}'s model{name} didn't answer{waited}. This is usually temporary. "
+            "Send your message again in a few minutes, or pick another model."))
+    server = _server(config, route)
+    app = "Ollama" if route.get("engine_kind") == "ollama" or "ollama" in str(route.get("access_path")) else None
+    if server is not None and not _answers(server[1], server[2]):
+        where = f"{app or 'the model server'} {'on' if _place(server[0]) == 'this computer' else 'at'} {_place(server[0])}"
+        return ModelFailure(OFFLINE, (
+            f"{bot_name}'s model ({where}) isn't answering. Start {app or 'the model server'}, "
+            "or pick another model, then send your message again."))
+    if silent:
+        return ModelFailure(TOO_SLOW, (
+            f"{bot_name}'s model ({model}) didn't answer{waited}. It may be too slow for the computer "
+            "it runs on. Pick a smaller or faster model, then send your message again."))
+    return None
+
+
+def explain(llm_bawt: Any, error_text: str) -> ModelFailure | None:
+    """The plain message for a failed turn, or None when the model isn't the cause.
+
+    May spend a few seconds asking the user's model server whether it is there,
+    so call it from the turn's worker thread. Never raises.
+    """
+    try:
+        bot = getattr(llm_bawt, "bot", None)
+        name = getattr(bot, "name", None) or getattr(bot, "slug", None) or "This bot"
+        return classify(llm_bawt.config, turn_route(llm_bawt), name, error_text)
+    except Exception:  # noqa: BLE001 - the raw error is still shown
+        log.warning("Could not explain a failed turn", exc_info=True)
+        return None
+
+
+__all__ = ["ModelFailure", "OFFLINE", "TITLES", "TOO_SLOW", "UNAVAILABLE", "classify", "explain",
+           "failure_in", "is_self_hosted", "turn_route", "without_bridge_detail"]

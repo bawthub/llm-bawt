@@ -590,3 +590,16 @@ def test_speech_idle_speaks_held_text_while_the_model_thinks():
     list(h.it.run(drain_with_idle_flush(_Q(), lambda: True, clock=lambda: now[0])))
     spoken = [e["delta"] for e in h.published if e["_type"] == "tts_delta"]
     assert spoken == ["I'll trace what's pulling her gaze down\n"]
+
+
+@pytest.mark.parametrize("vendor,expected", [("local", True), ("sample", False), (None, False)])
+def test_live_status_says_whether_the_model_is_self_hosted(monkeypatch, vendor, expected):
+    # TASK-3843: only a model on the user's own hardware is called slow.
+    route = Mock(return_value={"access_vendor": vendor}, side_effect=None if vendor else RuntimeError("no route"))
+    monkeypatch.setattr("llm_bawt.service.tool_event_interceptor.turn_route", route)
+    h = _make()
+    h.ctx.llm_bawt = object()
+    status = {"event": "upstream_status", "state": "active", "phase": "stalled", "since": 1.0}
+    list(h.it.run([status, status]))
+    assert [e["self_hosted"] for e in h.published if e["_type"] == "upstream_status"] == [expected] * 2
+    assert route.call_count == 1

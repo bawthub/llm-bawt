@@ -49,8 +49,10 @@ def chain(private_app_pg):
     board: list[dict] = []
     activity: list[tuple[str, str, dict]] = []
     protected: set[str] = set()
+    blocked: list[tuple[str, str]] = []
     checker = ChainChecker(engine, deliveries, board=lambda: [dict(c) for c in board],
                            activity=lambda ref, kind, meta: activity.append((ref, kind, meta)),
+                           block=lambda ref, reason: blocked.append((ref, reason)),
                            protected=lambda bot: bot in protected)
     short = f"TASK-{900000 + int(tag[:4], 16)}"
 
@@ -90,7 +92,7 @@ def chain(private_app_pg):
 
     ctx = SimpleNamespace(engine=engine, checker=checker, board=board, owner=owner, lead=lead, other_lead=other_lead,
                           short=short, card=card, sql=sql, turn_end=turn_end, notices=notices,
-                          handled=handled, activity=activity, protected=protected)
+                          handled=handled, activity=activity, protected=protected, blocked=blocked)
     yield ctx
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM task_chain_breaks WHERE bot_id = :o"), {"o": owner})
@@ -154,6 +156,35 @@ def test_escalation_skips_a_busy_coordinator(chain):
     assert chain.checker.run_pass()["judged"] == {chain.short: "escalated"}
     assert len(chain.notices(chain.other_lead)) == 1
     assert chain.notices(chain.lead) == []
+
+
+def _ended_turn(chain, response_text, status="error"):
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'operator', :s, '', :r)",
+              id=f"turn-ended-{uuid.uuid4().hex}", b=chain.owner, s=status, r=response_text)
+    chain.turn_end()
+
+
+def test_a_card_whose_owner_has_no_working_model_is_blocked_for_the_user(chain):
+    from llm_bawt.service.model_failure import OFFLINE, UNAVAILABLE, ModelFailure
+
+    chain.card()
+    # A provider fault clears by itself: the owner is woken as usual.
+    _ended_turn(chain, ModelFailure(UNAVAILABLE, "Try again shortly.").line)
+    assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
+    assert chain.blocked == []
+    chain.handled(chain.owner)
+
+    _ended_turn(chain, "Partial.\n\n" + ModelFailure(OFFLINE, "Start Ollama, or pick another model.").line)
+    assert chain.checker.run_pass()["judged"] == {chain.short: "blocked"}
+    assert chain.blocked == [(chain.short, "Start Ollama, or pick another model.")]
+    assert len(chain.notices()) == 1  # no second notice, no escalation
+    assert chain.sql("SELECT state FROM task_chain_breaks WHERE bot_id = :o", o=chain.owner).scalar() == "resolved"
+
+    # The model answers again: the old failure no longer counts.
+    _ended_turn(chain, "Done.", status="completed")
+    assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
+    assert len(chain.blocked) == 1
 
 
 def test_a_busy_owner_or_a_next_event_is_never_woken(chain):

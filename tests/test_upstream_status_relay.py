@@ -65,7 +65,7 @@ def test_live_phase_keeps_latest_and_clears_on_turn_complete():
 
     assert phases.get("t1") == {
         "phase": "reasoning", "since": 5.0, "text": "Thinking",
-        "model": "glm-5", "context_tokens": 10,
+        "model": "glm-5", "context_tokens": 10, "self_hosted": None,
     }
     phases.observe({"_type": "turn_complete", "turn_id": "t1"})
     assert phases.get("t1") is None

@@ -896,7 +896,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                     # Stream the same failure marker finalize persists; the UI
                     # drops the warning sidecar whenever partial text exists.
                     marker = turn_failure_suffix(
-                        full_response_holder[0], safe_error_text(chunk, "Stream interrupted"))
+                        full_response_holder[0], safe_error_text(chunk, "Stream interrupted"),
+                        _turn_ctx.model_failure)
                     data = {
                         "id": response_id, "object": "chat.completion.chunk",
                         "created": created, "model": model_alias,

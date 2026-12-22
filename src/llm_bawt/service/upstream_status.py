@@ -42,7 +42,7 @@ UPSTREAM_STATUS_FIELDS: tuple[str, ...] = (
 )
 
 # What a mid-turn joiner gets as ``live_phase``.
-LIVE_PHASE_FIELDS: tuple[str, ...] = ("phase", "since", "text", "model", "context_tokens")
+LIVE_PHASE_FIELDS: tuple[str, ...] = ("phase", "since", "text", "model", "context_tokens", "self_hosted")
 
 # Safety net for a turn whose ``turn_complete`` never reached the drain.
 LIVE_PHASE_TTL_SECONDS = 6 * 60 * 60
@@ -67,8 +67,13 @@ def upstream_status_sse_payload(
     trigger_message_id: str | None,
     bot_id: str,
     user_id: str,
+    self_hosted: bool = False,
 ) -> dict[str, Any]:
-    """Result-queue item → unified SSE ``upstream_status`` event."""
+    """Result-queue item → unified SSE ``upstream_status`` event.
+
+    ``self_hosted``: the model runs on the user's own server, where a long wait
+    usually means it is slow rather than stuck (TASK-3843).
+    """
     payload: dict[str, Any] = {
         "_type": "upstream_status",
         "turn_id": turn_id,
@@ -76,6 +81,7 @@ def upstream_status_sse_payload(
         "bot_id": bot_id,
         "user_id": user_id,
         "text": item.get("text") or "",
+        "self_hosted": self_hosted,
     }
     payload.update({field: item.get(field) for field in UPSTREAM_STATUS_FIELDS})
     payload["ts"] = time.time()
