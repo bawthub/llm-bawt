@@ -53,6 +53,7 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
                           user_id: str | None = None) -> dict:
     """Generate a stored WAV using an explicit or bot-default voice. No playback."""
     from llm_bawt.media import get_media_store
+    from llm_bawt.media.serializers import public_urls
     if not text.strip():
         raise ValueError("Speech text must not be blank")
     owner = resolve_user_id(user_id)  # before rendering, so no output is lost
@@ -66,7 +67,10 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
                                        original_mime="audio/wav", source="tool_generated",
                                        owner_user_id=owner, filename="speech.wav")
         return {"asset_id": asset.id, "voice": resolved, "duration_seconds": wav_duration(raw),
-                "playback_url": client.media_url(asset.id),
+                # For a person: BawtHub's signed-in route, not the server's own
+                # address, which a browser can't authenticate to. The fragment
+                # tells BawtHub's markdown to show a player (TASK-3835).
+                "playback_url": public_urls(asset.id, "file", config.PUBLIC_ORIGIN)["url"] + "#speech.wav",
                 "download_path": f"/v1/uploads/{asset.id}"}
 
 

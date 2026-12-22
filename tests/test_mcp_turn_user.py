@@ -79,7 +79,8 @@ def test_home_audio_belongs_to_the_turn_user(casey_turn, monkeypatch):
     assert store.enqueue.call_args.args[0]["user_id"] == "casey"
 
 
-def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch):
+@pytest.mark.parametrize("origin", ["", "https://app.example.test"])
+def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch, origin):
     client = MagicMock(render=AsyncMock(return_value=b"wav"))
     media = MagicMock()
     monkeypatch.setattr(home_audio_tools, "_voice", lambda bot_id, voice: "voice")
@@ -87,8 +88,13 @@ def test_speech_asset_belongs_to_the_turn_user(casey_turn, monkeypatch):
     monkeypatch.setattr(home_audio_tools, "HomeAudioClient", lambda *args: client)
     monkeypatch.setattr(home_audio_tools, "wav_duration", lambda raw: 1.0)
     monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: media)
-    asyncio.run(home_audio_tools.speech_generate(text="hi", bot_id="helper"))
+    media.upload.return_value.id = "ma_1"
+    monkeypatch.setattr(home_audio_tools, "Config", lambda: SimpleNamespace(PUBLIC_ORIGIN=origin))
+    result = asyncio.run(home_audio_tools.speech_generate(text="hi", bot_id="helper"))
     assert media.upload.call_args.kwargs["owner_user_id"] == "casey"
+    # The user opens the signed-in route; bots download from the server.
+    assert result["playback_url"] == f"{origin}/api/chat/uploads/ma_1#speech.wav"
+    assert result["download_path"] == "/v1/uploads/ma_1"
 
 
 def test_pdf_belongs_to_the_turn_user(casey_turn):

@@ -859,6 +859,7 @@ def _seed_speech(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.test_home_audio import wav
 
     settings = _audio_tools.HomeAudioSettings(media_base_url="https://media.example.test")
+    monkeypatch.setenv("LLM_BAWT_PUBLIC_ORIGIN", "https://app.example.test")
 
     async def render(self, text, voice):
         return wav()

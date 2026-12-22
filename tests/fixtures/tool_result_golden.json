@@ -982,7 +982,7 @@
     {
       "agent": [
         {
-          "text": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
+          "text": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://app.example.test/api/chat/uploads/ma_samplespeech#speech.wav\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
           "type": "text"
         }
       ],
@@ -991,7 +991,7 @@
         "text": "Widget ready",
         "voice": "test-voice"
       },
-      "chat": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
+      "chat": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://app.example.test/api/chat/uploads/ma_samplespeech#speech.wav\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
       "tool": "speech_generate"
     },
     {
