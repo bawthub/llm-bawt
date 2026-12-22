@@ -204,6 +204,10 @@ PG_ACCEPTANCE_SUITES = (
     "test_remote_mail_pg.py::",
     "test_failed_turn_log_line_pg.py::",
     "test_tool_result_golden_pg.py::",
+    "test_catalog_save_locks_pg.py::",
+    "test_ollama_routes_pg.py::",
+    "test_tool_waste_pg.py::",
+    "test_turn_wipe_pg.py::",
 )
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)
