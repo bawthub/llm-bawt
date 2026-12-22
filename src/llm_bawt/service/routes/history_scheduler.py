@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import bindparam, text
 
+from ...utils.bot_partition import sanitize_table_name
 from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -19,9 +20,9 @@ _ORIGINS = text("""
     FROM prompt_occurrences o
     JOIN prompt_schedules p ON p.job_id = o.job_id
     JOIN inter_bot_deliveries d ON d.id = o.delivery_id
-    JOIN messages m ON m.id = d.user_message_id AND m.bot_id = d.target_bot_id
-    JOIN sessions s ON s.id = m.session_id AND s.bot_id = m.bot_id
-    WHERE m.bot_id = :bot_id AND m.id IN :message_ids AND m.role = 'user'
+    JOIN messages m ON m.id = d.user_message_id AND d.target_bot_id = :bot_id
+    JOIN sessions s ON s.id = m.session_id AND s.bot_id = :bot_id
+    WHERE m.bot_id = :storage_bot AND m.id IN :message_ids AND m.role = 'user'
       AND p.owner_user_id = :owner AND s.user_id = :owner
       AND ((d.author_entity_type = 'user' AND d.author_entity_id = :owner)
            OR (d.author_entity_type = 'bot' AND d.author_entity_id = p.creator_bot_id))
@@ -55,7 +56,7 @@ def hydrate_scheduler_for_page(service, bot_id: str, page_messages: list[dict],
         with engine.connect() as conn:
             for start in range(0, len(message_ids), BATCH_SIZE):
                 rows = conn.execute(_ORIGINS, {
-                    "bot_id": bot_id, "owner": owner,
+                    "bot_id": bot_id, "storage_bot": sanitize_table_name(bot_id), "owner": owner,
                     "message_ids": message_ids[start:start + BATCH_SIZE],
                 }).mappings().all()
                 for row in rows:

@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from ..utils.bot_partition import sanitize_table_name
 from .changed_files_store import ChangedFilesStore, TurnChangedFile
 
 
@@ -49,10 +50,11 @@ class ChangedFileDecisionsStore(ChangedFilesStore):
                     .where(TurnChangedFile.user_id == user_id)
                     .where(text(
                         "EXISTS (SELECT 1 FROM messages AS m "
-                        "WHERE m.bot_id = turn_changed_files.bot_id "
+                        "WHERE m.bot_id = :decision_storage_bot "
                         "AND m.id = turn_changed_files.trigger_message_id "
                         "AND m.session_id = :decision_session_id)"
-                    ).bindparams(decision_session_id=resolved))
+                    ).bindparams(decision_session_id=resolved,
+                                 decision_storage_bot=sanitize_table_name(bot_id)))
                     .with_for_update()
                 ).first()
                 if row is None:

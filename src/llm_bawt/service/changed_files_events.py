@@ -201,12 +201,14 @@ class ChangedFilesPublisher:
         if engine is not None:
             from sqlalchemy import text as sa_text
 
+            from ..utils.bot_partition import storage_id_sql
+
             with engine.connect() as conn:
                 rows = conn.execute(sa_text(
                     "SELECT changed.bot_id, changed.user_id, message.session_id, "
                     "       MAX(changed.created_at) AS latest "
                     "FROM turn_changed_files AS changed "
-                    "JOIN messages AS message ON message.bot_id = changed.bot_id "
+                    f"JOIN messages AS message ON message.bot_id = {storage_id_sql('changed.bot_id')} "
                     " AND message.id = changed.trigger_message_id "
                     "JOIN sessions ON sessions.id = message.session_id "
                     " AND sessions.status = 'active' "

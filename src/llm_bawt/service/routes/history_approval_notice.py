@@ -9,6 +9,7 @@ cards, never the timeline.
 from sqlalchemy import bindparam, text
 
 from ...bot_identities import SYSTEM_BOT_ID
+from ...utils.bot_partition import sanitize_table_name
 from ..approval_fanout import REQUEST_ID_KEY, REQUEST_KIND, RESOLVED_KIND
 from ..approver_eligibility import eligible_on
 from ..logging import get_service_logger
@@ -20,9 +21,9 @@ _NOTICES = text(f"""
     SELECT m.id AS message_id, d.message_kind AS kind,
            d.metadata_json->>'{REQUEST_ID_KEY}' AS request_id
     FROM inter_bot_deliveries d
-    JOIN messages m ON m.id = d.user_message_id AND m.bot_id = d.target_bot_id
-    JOIN sessions s ON s.id = m.session_id AND s.bot_id = m.bot_id
-    WHERE m.bot_id = :bot_id AND m.id IN :message_ids AND m.role = 'user'
+    JOIN messages m ON m.id = d.user_message_id AND d.target_bot_id = :bot_id
+    JOIN sessions s ON s.id = m.session_id AND s.bot_id = :bot_id
+    WHERE m.bot_id = :storage_bot AND m.id IN :message_ids AND m.role = 'user'
       AND d.sender_bot_id = :system AND d.message_kind IN (:request, :resolved)
       AND s.user_id = :owner AND d.payload_json->>'user' = :owner
 """).bindparams(bindparam("message_ids", expanding=True))
@@ -50,7 +51,7 @@ def hydrate_approver_notices_for_page(service, bot_id: str, page_messages: list[
             found = []
             for start in range(0, len(message_ids), BATCH_SIZE):
                 found += conn.execute(_NOTICES, {
-                    "bot_id": bot_id, "owner": owner, "system": SYSTEM_BOT_ID,
+                    "bot_id": bot_id, "storage_bot": sanitize_table_name(bot_id), "owner": owner, "system": SYSTEM_BOT_ID,
                     "request": REQUEST_KIND, "resolved": RESOLVED_KIND,
                     "message_ids": message_ids[start:start + BATCH_SIZE],
                 }).mappings().all()

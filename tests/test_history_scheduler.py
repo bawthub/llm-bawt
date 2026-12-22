@@ -54,6 +54,16 @@ def seed(engine, *, key="one", owner="alice", bot="bot", role="user",
     return {"id": mid, "role": role, "content": "Scheduled prompt", "timestamp": 1000.0, "session_id": sid}
 
 
+def test_hyphenated_bot_keeps_its_schedule_label(fixture):
+    """Messages store "testbot" for "test-bot"; sessions and deliveries keep the slug."""
+    engine, service, _ = fixture
+    row = seed(engine, bot="test-bot")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE messages SET bot_id = 'testbot'"))
+    result = history_scheduler.hydrate_scheduler_for_page(service, "test-bot", [row], "alice")
+    assert set(result) == {row["id"]}
+
+
 def test_join_exposes_only_three_trusted_fields(fixture):
     engine, service, calls = fixture
     row = seed(engine)
@@ -116,7 +126,7 @@ def test_page_only_bounded_queries_no_n_plus_one(fixture):
     result = history_scheduler.hydrate_scheduler_for_page(service, "bot", rows)
     assert set(result) == {row["id"]}
     assert len(calls) == 3
-    assert all(len(params) <= history_scheduler.BATCH_SIZE + 4 for _, params in calls)
+    assert all(len(params) <= history_scheduler.BATCH_SIZE + 6 for _, params in calls)
 
 
 def test_empty_nonuser_or_missing_owner_skips_engine(fixture, monkeypatch):

@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .message_authorship import PERSONA_CHANGE_AUTHOR_ID
+from .utils.bot_partition import sanitize_table_name
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,7 @@ def append_persona_markers(conn, *, bot_id: str, before_id: int | None,
         now = time.time()
         for session_id in sessions:
             conn.execute(_INSERT_SQL, {
-                "bot": bot_id, "id": str(uuid.uuid4()), "content": content,
+                "bot": sanitize_table_name(bot_id), "id": str(uuid.uuid4()), "content": content,
                 "ts": now, "session": session_id, "author": PERSONA_CHANGE_AUTHOR_ID,
             })
         savepoint.commit()

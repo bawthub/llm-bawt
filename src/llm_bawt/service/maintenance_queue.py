@@ -15,6 +15,7 @@ from ..inter_bot_preclaim import load_claim_head
 from ..maintenance_delivery import MaintenanceBarrier, as_dict
 from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
+from ..utils.bot_partition import sanitize_table_name
 
 
 class MaintenanceQueue:
@@ -99,7 +100,7 @@ class MaintenanceQueue:
                 return None
             source["session_id"] = conn.execute(text(
                 "SELECT session_id FROM messages WHERE bot_id=:bot AND id=:id"
-            ), {"bot": target, "id": source.get("trigger_message_id")}).scalar()
+            ), {"bot": sanitize_table_name(target), "id": source.get("trigger_message_id")}).scalar()
             return head["id"], source
 
     def _release(self, target, delivery_id, source_id):

@@ -42,6 +42,7 @@ from sqlalchemy import (
     text as sa_text,
 )
 from sqlmodel import Field, SQLModel, Session, select
+from ..utils.bot_partition import sanitize_table_name
 from ..utils.schema import SchemaBootstrapGuard
 
 if TYPE_CHECKING:
@@ -860,14 +861,15 @@ class ChangedFilesStore:
                     sa_text(
                         "SELECT message.session_id FROM turn_changed_files AS changed "
                         "JOIN messages AS message "
-                        "  ON message.bot_id = changed.bot_id "
+                        "  ON message.bot_id = :storage_bot "
                         " AND message.id = changed.trigger_message_id "
                         "WHERE changed.turn_id = :turn_id "
                         "  AND changed.bot_id = :bot_id AND changed.user_id = :user_id "
                         "  AND message.session_id IS NOT NULL "
                         "ORDER BY changed.created_at DESC, changed.id DESC LIMIT 1"
                     ),
-                    {"turn_id": anchor, "bot_id": bot_id, "user_id": user_id},
+                    {"turn_id": anchor, "bot_id": bot_id, "user_id": user_id,
+                     "storage_bot": sanitize_table_name(bot_id)},
                 ).scalar_one_or_none()
             return conn.execute(
                 sa_text(
@@ -899,7 +901,7 @@ class ChangedFilesStore:
         statement = sa_text(
             "SELECT changed.* FROM turn_changed_files AS changed "
             "JOIN messages AS message "
-            "  ON message.bot_id = changed.bot_id "
+            "  ON message.bot_id = :storage_bot "
             " AND message.id = changed.trigger_message_id "
             "WHERE changed.bot_id = :bot_id AND changed.user_id = :user_id "
             "  AND message.session_id = :session_id "
@@ -908,6 +910,7 @@ class ChangedFilesStore:
         with self.engine.connect() as conn:
             result = conn.execute(statement, {
                 "bot_id": bot_id,
+                "storage_bot": sanitize_table_name(bot_id),
                 "user_id": user_id,
                 "session_id": resolved,
             })
@@ -1040,7 +1043,7 @@ class ChangedFilesStore:
             "AND changed.turn_id IN :turn_ids "
             "AND EXISTS ("
             "  SELECT 1 FROM messages AS message "
-            "  WHERE message.bot_id = :bot_id "
+            "  WHERE message.bot_id = :storage_bot "
             "    AND message.id = changed.trigger_message_id "
             "    AND message.session_id = :session_id"
             ")"
@@ -1049,6 +1052,7 @@ class ChangedFilesStore:
             result = conn.execute(statement, {
                 "requested_at": datetime.now(timezone.utc),
                 "bot_id": bot_id,
+                "storage_bot": sanitize_table_name(bot_id),
                 "user_id": user_id,
                 "session_id": resolved,
                 "turn_ids": clean_turn_ids,

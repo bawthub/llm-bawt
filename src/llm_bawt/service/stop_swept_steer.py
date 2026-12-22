@@ -19,6 +19,8 @@ from sqlalchemy import text
 
 from agent_bridge.steer_contract import PROOF_STOP_SWEEP
 
+from ..utils.bot_partition import sanitize_table_name
+
 logger = logging.getLogger(__name__)
 
 # Published instead of ``cancelled`` when the app could not queue the message,
@@ -42,7 +44,7 @@ def _readmit_fields(engine, meta: dict[str, Any], *, bot_id: str, message_id: st
         row = conn.execute(text("""
             SELECT content, session_id, attachments FROM messages
             WHERE bot_id=:bot AND id=:id AND role='user'
-        """), {"bot": bot_id, "id": message_id}).mappings().first()
+        """), {"bot": sanitize_table_name(bot_id), "id": message_id}).mappings().first()
     if row is None:
         raise LookupError(f"stop-swept steer {message_id} has no content to queue")
     return {

@@ -20,6 +20,7 @@ from ..bot_types import durable_agent_backend
 from ..bots import BotManager
 from ..message_authorship import AuthorReference
 from ..model_catalog import bot_model_ref
+from ..utils.bot_partition import sanitize_table_name
 from ..utils.schema import SchemaBootstrapGuard
 from .turn_admission import classify_target, lock_target
 
@@ -240,11 +241,12 @@ class MessageRouter:
                         last_at = conn.execute(text("""
                             SELECT max(m.timestamp) FROM messages m
                             JOIN sessions s ON s.id=m.session_id
-                            WHERE m.bot_id=:bot AND s.bot_id=:bot AND s.user_id=:owner
+                            WHERE m.bot_id=:storage_bot AND s.bot_id=:bot AND s.user_id=:owner
                               AND COALESCE(m.recalled_history, false) = false
                               AND ((m.role='assistant' AND COALESCE(m.author_entity_type, 'bot')='bot') OR
                                    (m.role='user' AND COALESCE(m.author_entity_type, 'user') IN ('user','bot')))
-                        """), {"bot": slug, "owner": owner}).scalar_one()
+                        """), {"bot": slug, "storage_bot": sanitize_table_name(slug),
+                               "owner": owner}).scalar_one()
                         last_iso = (datetime.fromtimestamp(float(last_at), timezone.utc).isoformat()
                                     if last_at is not None else None)
                         pending = int(conn.execute(text("""

@@ -52,6 +52,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_tool_calls_pg.py::",
     "test_tool_result_gc_pg.py::",
     "test_response_audio_pg.py::",
+    "test_storage_bot_ids_pg.py::",
     "test_messages_context_pg.py::",
     "test_message_tsv_pg.py::",
     "test_message_author_backfill_pg.py::",

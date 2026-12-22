@@ -164,17 +164,21 @@ def _hidden_trigger_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]
         return set()
     from sqlalchemy import text
 
+    from ...utils.bot_partition import sanitize_table_name
+
+    stored = {pair: (sanitize_table_name(pair[0]), pair[1]) for pair in pairs}
     try:
         with store.engine.connect() as conn:
             rows = conn.execute(
                 text("SELECT bot_id, id FROM forgotten_messages "
                      "WHERE bot_id = ANY(:bots) AND id = ANY(:ids)"),
-                {"bots": sorted({b for b, _ in pairs}), "ids": sorted({i for _, i in pairs})},
+                {"bots": sorted({b for b, _ in stored.values()}), "ids": sorted({i for _, i in pairs})},
             ).all()
     except Exception:
         log.warning("Hidden trigger lookup unavailable", exc_info=True)
         return set()
-    return {(r[0], r[1]) for r in rows} & pairs
+    hidden = {(r[0], r[1]) for r in rows}
+    return {pair for pair, key in stored.items() if key in hidden}
 
 
 def _turn_workers(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:

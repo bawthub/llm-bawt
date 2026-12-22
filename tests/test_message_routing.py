@@ -504,6 +504,31 @@ def test_revocation_after_claim_prevents_transport_acceptance(rig):
                             {"id": claim.turn_id}).scalar_one() == 0
 
 
+def test_hyphenated_bot_activity_is_read_from_its_stored_history(rig):
+    from llm_bawt.memory.postgresql import ensure_bot_partitions
+    from llm_bawt.utils.bot_partition import sanitize_table_name
+
+    slug = "test-route-" + uuid.uuid4().hex
+    rig.bots[0].slug = slug
+    rig.tagged.append(slug)
+    rig.router.set_enabled(rig.owner, slug, True)
+    session_id = str(uuid.uuid4())
+    with rig.store.engine.begin() as conn:
+        ensure_bot_partitions(conn, slug)
+        conn.execute(text("INSERT INTO bot_profiles(slug) VALUES (:slug)"), {"slug": slug})
+        conn.execute(text("""
+            INSERT INTO sessions(id,bot_id,user_id,status,started_at)
+            VALUES (:id,:bot,:owner,'archived',now())
+        """), {"id": session_id, "bot": slug, "owner": rig.owner})
+        conn.execute(text("""
+            INSERT INTO messages(bot_id,id,role,content,timestamp,session_id)
+            VALUES (:bot,:id,'user','test only',extract(epoch from now()),:session)
+        """), {"bot": sanitize_table_name(slug), "id": str(uuid.uuid4()), "session": session_id})
+    [candidate] = [c for c in rig.router.preview(RouteRequest(user_id=rig.owner))["candidates"]
+                   if c["bot_id"] == slug]
+    assert candidate["last_message_at"] is not None
+
+
 def test_recalled_and_injected_messages_do_not_affect_activity(rig):
     from llm_bawt.memory.postgresql import ensure_bot_partitions
 

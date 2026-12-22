@@ -16,6 +16,7 @@ import uuid
 from sqlalchemy import text
 
 from ..default_user import default_user_id
+from ..utils.bot_partition import sanitize_table_name
 from .logging import get_service_logger
 from .turn_termination import TurnAbortCoordinator
 
@@ -328,7 +329,7 @@ def _abort_snapshot_reads(store, row) -> tuple:
         with store.engine.connect() as conn:
             session_id = conn.execute(text(
                 "SELECT session_id FROM messages WHERE bot_id=:bot AND id=:id"
-            ), {"bot": row.bot_id, "id": row.trigger_message_id}).scalar()
+            ), {"bot": sanitize_table_name(row.bot_id or ""), "id": row.trigger_message_id}).scalar()
     try:
         changed_files = store.changed_files_summary(row.id)
     except Exception:
