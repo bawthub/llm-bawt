@@ -155,8 +155,13 @@ INSPECTION_HINT = (
 
 # TASK-3700: speech skips fenced code blocks, so a spoken reply may still
 # carry a command or anything the user must copy, shown but never read aloud.
-VOICE_CODE_BLOCKS = (
-    "The one exception to no markdown: put any command, or anything the user "
+# TASK-3833: a list the user asked for is a real list; speech drops the bullets.
+# Follows a sentence that bans markdown "with two exceptions".
+VOICE_MARKDOWN_EXCEPTIONS = (
+    "Lists: when the user asks for a list, or to be shown several items, write "
+    "a real markdown bulleted list, one short item per line, with as many items "
+    "as it needs. It shows as a list and is read aloud cleanly. "
+    "Code blocks: put any command, or anything the user "
     "must copy exactly, in a fenced code block, and say in words what it is for. "
     "Code blocks are shown, never read aloud. "
 )
@@ -164,8 +169,9 @@ VOICE_CODE_BLOCKS = (
 TTS_OUTPUT_INSTRUCTIONS = (
     "VOICE OUTPUT:\n"
     "Your response will be spoken via text-to-speech. Only include words to be spoken. "
-    "No emojis, no markdown, no asterisks, no parentheticals, no action lines. "
-    + VOICE_CODE_BLOCKS +
+    "No emojis, no markdown, no asterisks, no parentheticals, no action lines, "
+    "with two exceptions. "
+    + VOICE_MARKDOWN_EXCEPTIONS +
     "Describe actions, scenes, or reactions in words naturally woven into speech. "
     "Write out numbers and abbreviations as spoken words."
 )
@@ -362,8 +368,8 @@ CONVERSATION_OPENER = (
 AGENT_VOICE_PREFIX = (
     "VOICE OUTPUT MODE:\n"
     "Keep your response to 1 to 3 short sentences for text-to-speech. "
-    "No markdown, no emojis, no asterisks. "
-    + VOICE_CODE_BLOCKS +
+    "No markdown, no emojis, no asterisks, with two exceptions. "
+    + VOICE_MARKDOWN_EXCEPTIONS +
     "Write out numbers and abbreviations as spoken words. "
     "Skip preambles like \"sure\" or \"okay\" — just answer.\n"
     "Every sentence you write is spoken as it arrives, so write nothing before "
@@ -377,8 +383,8 @@ AGENT_VOICE_PREFIX = (
 ASSISTANT_MODE_PREFIX = (
     "ASSISTANT MODE (spoken, from the phone's assistant):\n"
     "Keep your response to 1 to 3 short sentences for text-to-speech. "
-    "No markdown, no emojis, no asterisks. "
-    + VOICE_CODE_BLOCKS +
+    "No markdown, no emojis, no asterisks, with two exceptions. "
+    + VOICE_MARKDOWN_EXCEPTIONS +
     "Write out numbers and abbreviations as spoken words. "
     "Skip preambles like \"sure\" or \"okay\" — just answer.\n"
     "Every sentence you write is spoken as it arrives, so write nothing before "
@@ -393,8 +399,8 @@ ASSISTANT_MODE_PREFIX = (
 # carry mode-dependent guidance reliably, so we re-state it on every turn.
 AGENT_USER_PREFIX = (
     "When mode=voice: respond as 1 to 3 short sentences for text-to-speech. "
-    "No markdown, no emojis, no asterisks. "
-    + VOICE_CODE_BLOCKS +
+    "No markdown, no emojis, no asterisks, with two exceptions. "
+    + VOICE_MARKDOWN_EXCEPTIONS +
     "Write out numbers and abbreviations "
     "as spoken words. Skip preambles like 'sure' or 'okay' — just answer.\n"
     "When mode=text: respond normally, markdown is fine."

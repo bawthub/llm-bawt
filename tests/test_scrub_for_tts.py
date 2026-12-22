@@ -96,7 +96,16 @@ def test_unclosed_fence_drops_to_end():
 def test_unordered_and_ordered_lists():
     src = "- one\n- two\n\n1. first\n2. second"
     out = scrub_for_tts(src)
-    assert out == "one\ntwo\n\nfirst\nsecond"
+    assert out == "one.\ntwo.\n\nfirst.\nsecond."
+
+
+def test_list_items_are_spoken_as_separate_sentences():
+    # TASK-3833: engines split on whitespace, so items need their own stop.
+    src = 'Voices:\n- **Al**\n- Is it Vex?\n- Two parts:\n  - `one`  \n  - "two."\nPlain line\nend'
+    assert scrub_for_tts(src) == (
+        "Voices:\nAl.\nIs it Vex?\nTwo parts:\none.\n\"two.\"\nPlain line\nend"
+    )
+    assert scrub_for_tts("- Al *nods*\n- Vex").split("\n") == ["Al ", "Vex."]
 
 
 def test_blockquote_and_hr():

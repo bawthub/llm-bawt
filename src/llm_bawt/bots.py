@@ -748,6 +748,23 @@ def _strip_emotes_settled(text: str) -> str:
     return _normalize_emote_whitespace(text)
 
 
+_LIST_ITEM_LINE_RE = re.compile(r'^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\S.*?)[ \t]*$', re.MULTILINE)
+# Already ends in punctuation (inside any closing quote, bracket or emphasis),
+# or in a single-star emote that is about to be deleted.
+_ITEM_ENDED_RE = re.compile(r'[.!?:;,\u2026]["\')\]*_~`\u201d\u2019]*$|(?<!\*)\*$')
+
+
+def _end_list_items(text: str) -> str:
+    """End each list item as its own sentence (TASK-3833).
+
+    Speech engines split on any whitespace, so a line break alone runs
+    consecutive items together with no pause.
+    """
+    return _LIST_ITEM_LINE_RE.sub(
+        lambda m: m[1] if _ITEM_ENDED_RE.search(m[1]) else f"{m[1]}.", text
+    )
+
+
 def scrub_for_tts(text: str) -> str:
     """Scrub a COMPLETE assistant response into clean, speakable text for TTS.
 
@@ -806,6 +823,7 @@ def scrub_for_tts(text: str) -> str:
     text = re.sub(r'\|', ' ', text)
 
     # List markers (unordered then ordered), keep the item text.
+    text = _end_list_items(text)
     text = re.sub(r'^[ \t]*[-*+][ \t]+', '', text, flags=re.MULTILINE)
     text = re.sub(r'^[ \t]*\d+[.)][ \t]+', '', text, flags=re.MULTILINE)
 
