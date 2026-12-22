@@ -13,14 +13,19 @@ import re
 _STDOUT = re.compile(
     r"<local-command-stdout>(.*?)</local-command-stdout>", re.DOTALL,
 )
+# What /compact prints: "Compacted", alone or followed by a key hint or its
+# hooks' status. The bridge writes its own line with the sizes (TASK-3781).
+_COMPACT_ACK = re.compile(r"Compacted(?:\s*$|\s+(?:\(|(?:Pre|Post)Compact \[))")
 
 
 def stdout_text(raw: object) -> str:
     """The command's stdout from a ``<local-command-stdout>`` payload."""
     if not isinstance(raw, str):
         return ""
-    found = _STDOUT.findall(raw)
-    return "\n\n".join(part.strip() for part in found if part.strip())
+    found = (part.strip() for part in _STDOUT.findall(raw))
+    return "\n\n".join(
+        part for part in found if part and not _COMPACT_ACK.match(part)
+    )
 
 
 def local_command_text(msg: object) -> str:
@@ -43,4 +48,4 @@ def result_fallback_text(msg: object) -> str:
     raw = getattr(msg, "result", None)
     if not isinstance(raw, str):
         return ""
-    return stdout_text(raw) or raw.strip()
+    return stdout_text(raw) or _STDOUT.sub("", raw).strip()

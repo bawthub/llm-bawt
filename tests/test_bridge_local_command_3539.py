@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from claude_agent_sdk.types import ResultMessage, SystemMessage, UserMessage
 
 from claude_code_bridge.local_command import (
@@ -21,6 +22,23 @@ def test_system_local_command_message():
 
 def test_user_message_with_tagged_stdout():
     assert local_command_text(UserMessage(content=STDOUT)) == "You asked for a color; I picked teal."
+
+
+@pytest.mark.parametrize("ack", [
+    "Compacted",
+    "Compacted (ctrl+o to see full summary)",
+    "Compacted PreCompact [python -m claude_code_bridge.compact_hook] completed successfully",
+])
+def test_compact_acknowledgement_is_not_reply_text(ack):
+    """The bridge's own "Compacted: X → Y" line is the reply (TASK-3781)."""
+    tagged = f"<local-command-stdout>{ack}</local-command-stdout>"
+    assert local_command_text(UserMessage(content=tagged)) == ""
+
+
+def test_output_that_only_starts_like_the_acknowledgement_is_kept():
+    text = "Compacted soil drains slowly."
+    tagged = f"<local-command-stdout>{text}</local-command-stdout>"
+    assert local_command_text(UserMessage(content=tagged)) == text
 
 
 def test_ordinary_messages_carry_no_stdout():
