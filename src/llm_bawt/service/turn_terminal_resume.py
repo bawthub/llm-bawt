@@ -26,7 +26,7 @@ from .tool_event_interceptor import ToolEventInterceptor, js_len
 from .tool_execution_stamps import ToolExecutionStamps
 from .turn_execution import TurnExecutionDetached, turn_executions
 from .turn_stream_publish import TurnStreamPublishMixin
-from .turn_terminal_evidence import load_recovery_evidence
+from .turn_terminal_evidence import load_recovery_evidence, recorded_compactions
 from .turn_terminal_follower import TerminalFollowerScope
 from .turn_terminal_protocol import FollowerFenceLost
 from .turn_terminal_recovery import recover_terminal_turn
@@ -200,6 +200,7 @@ def _follow_run(service, loop, evidence, follower) -> None:
             "bot_id": row.bot_id, "user_id": row.user_id,
         }),
         known_call_ids=resume.call_ids,
+        known_compactions=recorded_compactions(row),
     )
     # The base reader, not the backend's own override: overrides only compose
     # a new prompt, and nothing is sent here.

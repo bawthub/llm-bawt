@@ -71,6 +71,13 @@ def test_live_phase_keeps_latest_and_clears_on_turn_complete():
     assert phases.get("t1") is None
 
 
+def test_a_mid_turn_joiner_gets_the_turns_compactions():
+    phases = LiveTurnPhases()
+    marks = [{"started_at": 1.0, "ended_at": 2.0, "outcome": "success", "text_offset": 0}]
+    phases.observe({**_status("t1", "streaming"), "compactions": marks})
+    assert phases.get("t1")["compactions"] == marks
+
+
 def test_live_phase_ignores_phaseless_and_unrelated_events():
     phases = LiveTurnPhases()
     phases.observe({"_type": "upstream_status", "turn_id": "t1", "state": "reconnecting"})

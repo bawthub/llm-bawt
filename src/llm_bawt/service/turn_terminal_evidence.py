@@ -57,6 +57,12 @@ def load_recovery_evidence(protocol, lease) -> RecoveryEvidence:
                                 len(tools) > 10_000 or len(questions) > 1_000 or len(approvals) > 1_000)
 
 
+def recorded_compactions(row: TurnLog) -> list[dict] | None:
+    """The compactions this turn's last usage checkpoint recorded."""
+    usage = json.loads(row.token_usage_json) if row.token_usage_json else None
+    return usage.get("compactions") if isinstance(usage, dict) else None
+
+
 def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None, *,
                        incomplete_reason: str | None = None) -> dict:
     """Use durable partials on incomplete replay, never append a replay suffix.
@@ -119,6 +125,9 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
         )
         response, reasoning = content.response_text, content.reasoning or row.reasoning
         usage, error = content.token_usage, content.error_text
+        # The bridge's own final usage does not know where the turn compacted.
+        if isinstance(usage, dict) and (compactions := recorded_compactions(row)):
+            usage = {**usage, "compactions": compactions}
         attachments = list(content.attachments) or None
     if row.terminal_protocol_state == "binding":
         response, reasoning, usage, attachments, tool_context = "", None, None, None, ""

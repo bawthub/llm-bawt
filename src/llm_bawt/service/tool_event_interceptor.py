@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterable, Iterator
 from .logging import get_service_logger
 from .session_lifecycle.auto_new import stamp_auto_new
 from .turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
-from .upstream_status import upstream_status_sse_payload
+from .upstream_status import TurnCompactions, upstream_status_sse_payload
 
 # Same logger name as the worker the code came from, so log filters and
 # operators' searches keep matching.
@@ -82,6 +82,7 @@ class ToolEventInterceptor:
         exec_stamps: Any,
         confirmed_start_reaped: list[bool],
         known_call_ids: dict[str, str] | None = None,
+        known_compactions: list[dict] | None = None,
     ) -> None:
         self.ctx = ctx
         self.svc = svc
@@ -96,6 +97,7 @@ class ToolEventInterceptor:
         self.exec_stamps = exec_stamps
         self.confirmed_start_reaped = confirmed_start_reaped
         self.state = InterceptorState()
+        self.compactions = TurnCompactions(known_compactions)
         self._protocol_partial_text = ""
         # TASK-3378: call ids already shown as pending rows, by tool_use_id,
         # so the real tool_start reuses the id and the UI fills that row in.
@@ -277,7 +279,8 @@ class ToolEventInterceptor:
                     # input/cache/output + context window in the bubble pill.
                     tu = item.get("token_usage")
                     if isinstance(tu, dict):
-                        ctx.token_usage_holder[0] = stamp_auto_new(tu, getattr(ctx, "auto_new", None))
+                        ctx.token_usage_holder[0] = self.compactions.stamp(
+                            stamp_auto_new(tu, getattr(ctx, "auto_new", None)))
                     continue
                 if evt == "attachments":
                     refs = item.get("attachments")
@@ -287,13 +290,21 @@ class ToolEventInterceptor:
                         )
                     continue
                 if evt == "upstream_status":
-                    self.publish(upstream_status_sse_payload(
+                    if self.compactions.observe(item, st.text_chars):
+                        # Text written before it must be on screen above it.
+                        self.flush_text()
+                        # A turn cut off before its next usage keeps the marker.
+                        ctx.token_usage_holder[0] = self.compactions.stamp(ctx.token_usage_holder[0])
+                    payload = upstream_status_sse_payload(
                         item,
                         turn_id=self.turn_id,
                         trigger_message_id=self.trigger_message_id,
                         bot_id=self.bot_id,
                         user_id=self.user_id,
-                    ))
+                    )
+                    if self.compactions.entries:
+                        payload["compactions"] = self.compactions.snapshot()
+                    self.publish(payload)
                     continue
                 if evt == "file_changed":
                     self._on_file_changed(item)
@@ -447,7 +458,8 @@ class ToolEventInterceptor:
             # The turn's catalog ref (`model@access_path`), same as
             # turn_complete and the turn log — not the bridge's upstream name.
             model=self.ctx.model_alias or item.get("model"),
-            token_usage=item.get("token_usage"),
+            # Persisted with the checkpoint, so a restarted app still knows them.
+            token_usage=self.compactions.stamp(item.get("token_usage")),
         )
         if usage_event is not None:
             usage_event["token_usage"] = stamp_auto_new(usage_event["token_usage"], getattr(self.ctx, "auto_new", None))

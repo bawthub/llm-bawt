@@ -13,6 +13,7 @@ from llm_bawt.service.pending_tool_calls import PendingToolCallCorrelator
 from llm_bawt.service import tool_event_interceptor as tei
 from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor, js_len
 from llm_bawt.service.turn_stream_context import _TEXT_DELTA_FLUSH_CHARS
+from llm_bawt.service.upstream_status import TurnCompactions
 
 
 class _Tts:
@@ -316,6 +317,44 @@ def test_control_events_are_consumed_not_yielded():
     types = [e["_type"] for e in h.published]
     assert types[:3] == ["turn_usage", "subagent_progress", "llm_response_observed"]
     assert h.published[1]["task_id"] == "k" and h.published[1]["tool_use_id"] is None
+
+
+def _phase(phase, since, outcome=None):
+    return {"event": "upstream_status", "phase": phase, "since": since, "compaction_outcome": outcome}
+
+
+def test_each_compaction_keeps_its_place_live_and_on_the_turn_usage():
+    # TASK-3781: chat marks a compaction in the reply where it happened.
+    h = _make(usage=lambda **kw: {"_type": "turn_usage", "token_usage": kw["token_usage"]})
+    list(h.it.run([
+        "Hi 🙂.",
+        _phase("compacting", 10.0),
+        _phase("retrying", 11.0),  # a retry inside it is still the same compaction
+        _phase("compacting", 12.0),
+        _phase("waiting_model", 13.0, "success"),
+        {"event": "live_usage", "token_usage": {"in": 1}},
+        " More.",
+        _phase("compacting", 20.0),
+        _phase("waiting_model", 21.0, "failed"),
+    ]))
+    first = {"started_at": 10.0, "ended_at": 13.0, "outcome": "success", "text_offset": js_len("Hi 🙂.")}
+    second = {"started_at": 20.0, "ended_at": 21.0, "outcome": "failed", "text_offset": js_len("Hi 🙂. More.")}
+    live = [e["compactions"] for e in h.published if e["_type"] == "upstream_status"]
+    assert live[0] == live[2] == [{**first, "ended_at": None, "outcome": None}]
+    assert live[3] == [first]
+    assert live[-1] == [first, second]
+    # The checkpoint is saved with it, and a turn cut off now keeps both.
+    assert h.usage.capture.call_args.kwargs["token_usage"] == {"in": 1, "compactions": [first]}
+    assert h.ctx.token_usage_holder[0] == {"in": 1, "compactions": [first, second]}
+
+
+def test_a_resumed_run_does_not_mark_a_recorded_compaction_twice():
+    recorded = {"started_at": 10.0, "ended_at": 13.0, "outcome": "success", "text_offset": 4}
+    log = TurnCompactions([recorded])
+    assert not log.observe(_phase("compacting", 10.0), 4)
+    assert not log.observe(_phase("waiting_model", 13.0, "success"), 4)
+    assert log.observe(_phase("compacting", 20.0), 9)
+    assert [e["started_at"] for e in log.entries] == [10.0, 20.0]
 
 
 def test_approvals_and_questions_persist_and_still_yield():

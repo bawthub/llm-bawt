@@ -82,6 +82,56 @@ def upstream_status_sse_payload(
     return payload
 
 
+# Phases that interrupt a compaction without ending it.
+_COMPACTION_CONTINUES = frozenset({"compacting", "stalled", "retrying", "reconnecting"})
+
+
+class TurnCompactions:
+    """Where and when one turn compacted, so chat can mark each in the reply.
+
+    Entries travel on every later ``upstream_status`` event (a mid-turn joiner
+    gets them with ``live_phase``) and are stamped on the turn's usage, which
+    is what history serves after the turn.
+    """
+
+    def __init__(self, entries: Any = None) -> None:
+        self.entries: list[dict[str, Any]] = [
+            dict(e) for e in entries or [] if isinstance(e, dict) and e.get("started_at") is not None
+        ]
+
+    def observe(self, item: dict[str, Any], text_offset: int) -> bool:
+        """Apply one ``upstream_status`` queue item; True when an entry changed."""
+        phase = item.get("phase")
+        if not phase:
+            return False
+        last = self.entries[-1] if self.entries else None
+        is_open = last is not None and last["ended_at"] is None
+        now = item.get("since") or time.time()
+        if phase == "compacting":
+            # A retry inside a compaction re-enters the phase; a resumed run can
+            # replay one that is already recorded.
+            if is_open or (last is not None and now <= last["started_at"]):
+                return False
+            self.entries.append({
+                "started_at": now, "ended_at": None, "outcome": None, "text_offset": text_offset,
+            })
+            return True
+        if not is_open or phase in _COMPACTION_CONTINUES:
+            return False
+        last["ended_at"] = now
+        last["outcome"] = item.get("compaction_outcome")
+        return True
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        return [dict(e) for e in self.entries]
+
+    def stamp(self, usage: Any) -> Any:
+        """The usage with this turn's compactions recorded on it."""
+        if not self.entries or not isinstance(usage, dict):
+            return usage
+        return {**usage, "compactions": self.snapshot()}
+
+
 class LiveTurnPhases:
     """Latest transient phase per in-flight turn, fed by the unified drain."""
 
@@ -98,6 +148,8 @@ class LiveTurnPhases:
         kind = event.get("_type")
         if kind == "upstream_status" and event.get("phase"):
             phase = {field: event.get(field) for field in LIVE_PHASE_FIELDS}
+            if event.get("compactions"):
+                phase["compactions"] = event["compactions"]
             with self._lock:
                 self._phases[turn_id] = (self._clock() + self._ttl, phase)
                 self._prune_locked()
