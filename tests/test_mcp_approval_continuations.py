@@ -514,9 +514,49 @@ def test_already_started_continuation_is_not_replayed_in_another_session():
     service = ResetService(store)
     service._turn_log_store = FakeTurnStore(
         SimpleNamespace(ended_at=None, status="streaming"), engine=store.engine)
-    with pytest.raises(RuntimeError, match="already-started"):
-        asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+    asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert service.requests == []
+    assert store.get_request(row.id).continuation_state == CONT_PENDING
+
+
+def test_restart_during_a_running_followup_waits_without_spending_attempts(monkeypatch):
+    """TASK-3823: more passes than max_attempts, then one delivery when it ends."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from sqlmodel import Session
+    from llm_bawt.approval_policies import ToolApprovalRequest
+    from llm_bawt.service import approval_continuations
+
+    steers = []
+    monkeypatch.setattr(approval_continuations, "request_steer", lambda *a: steers.append(a))
+    store = _store()
+    row = _ready_row(store)
+    attempts = row.continuation_attempts
+
+    def reclaim():
+        with Session(store.engine) as session:
+            saved = session.get(ToolApprovalRequest, row.id)
+            saved.continuation_next_attempt_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+            session.add(saved)
+            session.commit()
+        return store.claim_continuation(row.id)
+
+    # The old process died holding the claim; its turn kept running.
+    service = FakeService()
+    service._turn_log_store = FakeTurnStore(
+        SimpleNamespace(ended_at=None, status="streaming", error_text=None), engine=store.engine)
+    for _ in range(7):
+        asyncio.run(dispatch_mcp_result_continuation(service, store, reclaim()))
+        saved = store.get_request(row.id)
+        assert saved.continuation_state == CONT_PENDING
+        assert saved.continuation_attempts == attempts
+        assert saved.continuation_next_attempt_at is not None
+
+    service._turn_log_store.finish()
+    asyncio.run(dispatch_mcp_result_continuation(service, store, reclaim()))
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    assert service.requests == [] and steers == []
+    assert service._turn_log_store.reservations == []
 
 
 def test_new_target_retry_retains_deterministic_identity_and_original_execution():

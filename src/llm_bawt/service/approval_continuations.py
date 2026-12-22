@@ -199,6 +199,10 @@ class ContinuationLeaseLost(RuntimeError):
     """The outbox claim was lost mid-dispatch; another worker may own it."""
 
 
+class ContinuationStillRunning(RuntimeError):
+    """This continuation's own turn has started and not ended yet (TASK-3823)."""
+
+
 # Waiting behind a running turn is normal; the poll interval backs off with
 # the wait so a long turn (or an unresolved zombie row) never hot-loops.
 ADMISSION_WAIT_WARN_S = 60.0
@@ -275,34 +279,31 @@ async def dispatch_mcp_result_continuation(
             if prior.status in ("ok", "completed") and not prior.error_text:
                 return
             raise RuntimeError("Previous continuation turn failed; manual reconciliation required")
-        # A bare reservation wrote no messages; only a started turn pins identity.
-        started = prior is not None and prior.status != RESERVED
-        if not started:
-            # TASK-1357: once a steer exists, it owns the result until it ends
-            # in an absorbing state that proves it never reached the bridge.
-            lane = await asyncio.to_thread(steer_lane, service, row)
-            if lane == steer_lanes.UNCERTAIN:
-                log.warning("Approval continuation id=%s: steer outcome uncertain; not resending", row.id)
-            if lane in (steer_lanes.LANDED, steer_lanes.UNCERTAIN):
-                return
-            if lane == steer_lanes.PENDING:
-                raise TargetBusy(f"steer for '{row.bot_id}' not settled")
-        if not started:
-            # Waiting behind a running turn is the common case; skip the
-            # session-lineage reads (MCP round trips) until the target looks
-            # idle. Advisory only: reserve_idle_turn below stays the authority.
-            peek = getattr(turn_store, "peek_target_state", None)
-            state = await asyncio.to_thread(
-                peek, row.bot_id, exclude_turn_id=identity["inter_bot_turn_id"],
-            ) if peek is not None else None
-            if state is not None and not state.idle:
-                raise TargetBusy(f"target '{row.bot_id}' is {state.describe()}")
+        # A bare reservation wrote no messages. A started turn (an app restart
+        # interrupted its worker, not the turn) already carries this result:
+        # wait for it to end, never submit its id again.
+        if prior is not None and prior.status != RESERVED:
+            raise ContinuationStillRunning(f"turn {identity['inter_bot_turn_id']} is still running")
+        # TASK-1357: once a steer exists, it owns the result until it ends
+        # in an absorbing state that proves it never reached the bridge.
+        lane = await asyncio.to_thread(steer_lane, service, row)
+        if lane == steer_lanes.UNCERTAIN:
+            log.warning("Approval continuation id=%s: steer outcome uncertain; not resending", row.id)
+        if lane in (steer_lanes.LANDED, steer_lanes.UNCERTAIN):
+            return
+        if lane == steer_lanes.PENDING:
+            raise TargetBusy(f"steer for '{row.bot_id}' not settled")
+        # Waiting behind a running turn is the common case; skip the
+        # session-lineage reads (MCP round trips) until the target looks
+        # idle. Advisory only: reserve_idle_turn below stays the authority.
+        peek = getattr(turn_store, "peek_target_state", None)
+        state = await asyncio.to_thread(
+            peek, row.bot_id, exclude_turn_id=identity["inter_bot_turn_id"],
+        ) if peek is not None else None
+        if state is not None and not state.idle:
+            raise TargetBusy(f"target '{row.bot_id}' is {state.describe()}")
         target_session = await asyncio.to_thread(approval_delivery_session, service, row)
         if target_session != request.session_id:
-            if started:
-                # The deterministic turn has already written messages. Do not
-                # reuse their IDs in a different session or replay uncertain work.
-                raise RuntimeError("Cannot redirect an already-started approval continuation after reset")
             request.session_id = target_session
             guidance = await asyncio.to_thread(
                 _continuation_guidance, "approvals.continuation_reset_guidance", row.bot_id,
@@ -317,41 +318,40 @@ async def dispatch_mcp_result_continuation(
             validate_approval_continuation_claim, service, request,
             request._internal_approval_claim, store=store,
         )
-        if not started:
-            # TASK-1082: claim the idle target through the shared admission
-            # authority BEFORE any external side effect (the one-shot harness
-            # grant). Busy -> TargetBusy -> deferred, and no grant is sent.
-            # While reserved, ordinary starts and other producers lose.
-            # Fail closed: no admission authority means no unfenced dispatch.
-            from .turn_terminal_admission import protocol_admission_enabled
+        # TASK-1082: claim the idle target through the shared admission
+        # authority BEFORE any external side effect (the one-shot harness
+        # grant). Busy -> TargetBusy -> deferred, and no grant is sent.
+        # While reserved, ordinary starts and other producers lose.
+        # Fail closed: no admission authority means no unfenced dispatch.
+        from .turn_terminal_admission import protocol_admission_enabled
 
-            protocol_options = {}
-            if await asyncio.to_thread(
-                protocol_admission_enabled, service.config, row.bot_id,
-                user_prompt=request.messages[0].content,
-                session_policy=getattr(request, "inter_bot_session_policy", None),
-                reset_only=bool(getattr(request, "inter_bot_reset_only", False)),
-            ):
-                protocol_options = {"terminal_protocol": True,
-                                    "assistant_message_id": identity["assistant_message_id"]}
-            reserve = getattr(turn_store, "reserve_idle_turn", None)
-            if reserve is None or not await asyncio.to_thread(
-                reserve,
-                turn_id=identity["inter_bot_turn_id"],
-                bot_id=row.bot_id,
-                user_id=row.user_id,
-                user_prompt=request.messages[0].content,
-                request_json={
-                    "messages": [{"role": "user", "content": request.messages[0].content}],
-                    "session_id": request.session_id,
-                    **turn_request_extensions(request),
-                },
-                trigger_message_id=identity["user_message_id"],
-                owner=admission_claim.owner,
-                fence=admission_claim.fence,
-                **protocol_options,
-            ):
-                raise RuntimeError("Turn admission unavailable; refusing unfenced continuation")
+        protocol_options = {}
+        if await asyncio.to_thread(
+            protocol_admission_enabled, service.config, row.bot_id,
+            user_prompt=request.messages[0].content,
+            session_policy=getattr(request, "inter_bot_session_policy", None),
+            reset_only=bool(getattr(request, "inter_bot_reset_only", False)),
+        ):
+            protocol_options = {"terminal_protocol": True,
+                                "assistant_message_id": identity["assistant_message_id"]}
+        reserve = getattr(turn_store, "reserve_idle_turn", None)
+        if reserve is None or not await asyncio.to_thread(
+            reserve,
+            turn_id=identity["inter_bot_turn_id"],
+            bot_id=row.bot_id,
+            user_id=row.user_id,
+            user_prompt=request.messages[0].content,
+            request_json={
+                "messages": [{"role": "user", "content": request.messages[0].content}],
+                "session_id": request.session_id,
+                **turn_request_extensions(request),
+            },
+            trigger_message_id=identity["user_message_id"],
+            owner=admission_claim.owner,
+            fence=admission_claim.fence,
+            **protocol_options,
+        ):
+            raise RuntimeError("Turn admission unavailable; refusing unfenced continuation")
         from ..content_provenance import ContentTurn
         from .content_lineage import inherit_approval
 
@@ -389,6 +389,13 @@ async def dispatch_mcp_result_continuation(
         await asyncio.to_thread(store.mark_continuation_delivered, row.id, claim_token=token)
     except asyncio.CancelledError:
         raise
+    except ContinuationStillRunning as running:
+        # Not an attempt, and nothing to steer: the running turn has the result.
+        log.info("Approval continuation id=%s: %s; waiting for it to end", row.id, running)
+        await asyncio.to_thread(
+            store.defer_continuation_claim,
+            row.id, claim_token=token, reason=str(running), delay_seconds=_admission_wait_delay(row),
+        )
     except TargetBusy as busy:
         # Not an attempt: the target is executing (or reserved/ambiguous).
         # Nothing was started; save_turn already dropped its own reservation.
