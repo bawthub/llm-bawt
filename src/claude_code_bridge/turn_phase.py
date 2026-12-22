@@ -33,6 +33,7 @@ class TurnPhase(StrEnum):
     RETRYING = "retrying"
     RECONNECTING = "reconnecting"
     STREAMING = "streaming"
+    WAITING_BACKGROUND = "waiting_background"
 
 
 PHASE_TEXT: dict[TurnPhase, str] = {
@@ -43,6 +44,7 @@ PHASE_TEXT: dict[TurnPhase, str] = {
     TurnPhase.RETRYING: "Retrying model request",
     TurnPhase.RECONNECTING: "Upstream stalled; reconnecting",
     TurnPhase.STREAMING: "Streaming",
+    TurnPhase.WAITING_BACKGROUND: "Waiting on a background command",
 }
 
 # Phases that already explain a silent SDK; a quiet stretch is not a stall.
@@ -76,6 +78,12 @@ _BLOCK_PHASES: dict[str, TurnPhase] = {
 }
 
 
+def _short_name(description: str, limit: int = 100) -> str:
+    """One short line: an unnamed command's description is its whole script."""
+    line = next((part.strip() for part in description.splitlines() if part.strip()), "")
+    return line if len(line) <= limit else f"{line[:limit - 1].rstrip()}…"
+
+
 class TurnPhaseTracker:
     """Single owner of one request's transient phase."""
 
@@ -100,6 +108,7 @@ class TurnPhaseTracker:
         # The proxy entered the current trouble phase, so only a proxy signal
         # ends it: heartbeat pings reach the SDK while the upstream is silent.
         self._proxy_owned = False
+        self._background_text: str | None = None
 
     # ── core ────────────────────────────────────────────────────────────
 
@@ -148,8 +157,9 @@ class TurnPhaseTracker:
     def on_turn_start(self) -> None:
         self.transition(TurnPhase.WAITING_MODEL)
 
-    def on_stream_event(self, event: dict) -> None:
-        if event.get("type") != "content_block_start":
+    def on_stream_event(self, event: dict, *, worker: str | None = None) -> None:
+        """``worker`` marks a subagent's stream, which says nothing about the host."""
+        if worker or event.get("type") != "content_block_start":
             return
         # Compaction runs its own model call; its stream blocks (a thinking
         # block first) must not relabel the turn "Thinking" until the SDK
@@ -161,10 +171,33 @@ class TurnPhaseTracker:
         if phase is not None:
             self.transition(phase)
 
-    def on_tool_results(self, open_tools: int) -> None:
+    def on_tool_results(self, open_tools: int, *, worker: str | None = None) -> None:
         """All tool results are in: the next model call is pending."""
-        if open_tools == 0:
+        if open_tools == 0 and not worker:
             self.transition(TurnPhase.WAITING_MODEL)
+
+    def on_background_wait(self, tasks: list[str] | None) -> None:
+        """The host's text is done and only background tasks hold the turn open
+        (TASK-3760); ``None`` once the model runs again."""
+        if tasks is None:
+            if self.phase == TurnPhase.WAITING_BACKGROUND:
+                self.transition(TurnPhase.WAITING_MODEL)
+            elif self._resume_phase == TurnPhase.WAITING_BACKGROUND:
+                self._resume_phase = TurnPhase.WAITING_MODEL
+            return
+        if len(tasks) > 1:
+            text = f"Waiting on {len(tasks)} background tasks"
+        else:
+            text = PHASE_TEXT[TurnPhase.WAITING_BACKGROUND]
+            if tasks and (name := _short_name(tasks[0])):
+                text = f"{text}: {name}"
+        self._background_text = text
+        self._enter_background_wait()
+
+    def _enter_background_wait(self) -> None:
+        # ``waiting_on`` makes a changed task set a change worth publishing.
+        self.transition(TurnPhase.WAITING_BACKGROUND, text=self._background_text,
+                        waiting_on=self._background_text)
 
     def on_system_status(self, data: dict) -> None:
         """SDK ``SystemMessage`` compaction lifecycle."""
@@ -217,8 +250,11 @@ class TurnPhaseTracker:
             self._resume(fallback)
 
     def _resume(self, fallback: TurnPhase) -> None:
-        """Leave a trouble phase; compaction outlives its model retries."""
+        """Leave a trouble phase; compaction and a background wait outlive it."""
         resume = self._resume_phase
+        if resume == TurnPhase.WAITING_BACKGROUND:
+            self._enter_background_wait()
+            return
         self.transition(TurnPhase.COMPACTING if resume == TurnPhase.COMPACTING else fallback)
 
     def on_health(self, health: dict) -> None:
@@ -238,4 +274,4 @@ class TurnPhaseTracker:
         still move on from the resumed phase.
         """
         if self.phase == TurnPhase.STALLED and not self._proxy_owned:
-            self.transition(self._resume_phase or TurnPhase.WAITING_MODEL)
+            self._resume(self._resume_phase or TurnPhase.WAITING_MODEL)

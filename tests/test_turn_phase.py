@@ -204,3 +204,49 @@ def test_proxy_status_without_tracker_keeps_legacy_event():
 
     assert len(harness.events) == 1
     assert harness.events[0]["kind"] is AgentEventKind.UPSTREAM_STATUS
+
+
+def test_background_wait_names_the_command_and_ends_when_the_model_runs():
+    tracker, published, clock = _tracker()
+    tracker.on_stream_event(_block("text"))
+    clock.now = 1010.0
+    tracker.on_background_wait(["Run the benchmark"])
+    text, status = published[-1]
+    assert text == "Waiting on a background command: Run the benchmark"
+    assert (status["phase"], status["since"]) == ("waiting_background", 1010.0)
+
+    clock.now = 1020.0
+    tracker.on_background_wait(["Run the benchmark", ""])
+    text, status = published[-1]
+    assert (text, status["since"]) == ("Waiting on 2 background tasks", 1010.0)
+    tracker.on_background_wait([""])
+    assert published[-1][0] == "Waiting on a background command"
+
+    tracker.on_background_wait(None)
+    assert published[-1][1]["phase"] == "waiting_model"
+    count = len(published)
+    tracker.on_background_wait(None)
+    assert len(published) == count
+
+
+def test_background_wait_ignores_worker_output_and_survives_its_retries():
+    tracker, published, _clock = _tracker()
+    tracker.on_background_wait(["Research"])
+    tracker.on_stream_event(_block("thinking"), worker="toolu_1")
+    tracker.on_tool_results(0, worker="toolu_1")
+    assert _phases(published) == ["waiting_background"]
+    tracker.on_proxy_status({"state": "retrying"})
+    tracker.on_proxy_status({"state": "recovered"})
+    assert _phases(published)[1:] == ["retrying", "waiting_background"]
+    assert published[-1][0] == "Waiting on a background command: Research"
+    tracker.on_stream_event(_block("text"))
+    assert tracker.phase == "streaming"
+
+
+def test_background_wait_shortens_an_unnamed_script():
+    tracker, published, _clock = _tracker()
+    tracker.on_background_wait(["\ncd /work\npython - <<'E'\nprint(1)\nE"])
+    assert published[-1][0] == "Waiting on a background command: cd /work"
+    tracker.on_background_wait(["x" * 500])
+    assert published[-1][0].endswith("x…")
+    assert len(published[-1][0]) < 140

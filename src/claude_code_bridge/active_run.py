@@ -261,6 +261,11 @@ class ClaudeActiveRun:
     # result that follows once every task has settled ends the run instead.
     background_tasks: bool = False
     _active_tasks: set[str] = field(default_factory=set)
+    _task_descriptions: dict[str, str] = field(default_factory=dict)
+    # TASK-3760: told what the turn is idly waiting on (one description per live
+    # task, "" when unnamed), then None once the model runs again.
+    on_background_wait: Callable[[list[str] | None], None] | None = None
+    _wait_reported: bool = False
     _background_wait: bool = False
     _background_result: Any = None
     background_wait_max_s: float = DEFAULT_BACKGROUND_WAIT_MAX_S
@@ -998,17 +1003,39 @@ class ClaudeActiveRun:
         return not any(state == "started" or (not eof and state in _UNSTARTED)
                        for state in self._commands.values())
 
-    def note_task_frame(self, subtype: Any, task_id: Any, status: Any = None) -> None:
+    def note_task_frame(
+        self, subtype: Any, task_id: Any, status: Any = None, description: Any = None,
+    ) -> None:
         """Track CLI background tasks from ``task_started/updated/notification`` frames."""
         if not task_id:
             return
         task_id = str(task_id)
         if subtype == "task_started":
             self._active_tasks.add(task_id)
+            self._task_descriptions[task_id] = str(description or "").strip()
         elif subtype == "task_notification" or (
             subtype == "task_updated" and status in _TERMINAL_TASK_STATUSES
         ):
             self._active_tasks.discard(task_id)
+        if self._wait_reported:
+            # A notification re-invokes the model; any other change only
+            # alters what is being waited on.
+            self._report_background_wait(subtype != "task_notification" and bool(self._active_tasks))
+
+    def _report_background_wait(self, waiting: bool) -> None:
+        """Publish the idle wait's start, change or end (display only)."""
+        if not waiting and not self._wait_reported:
+            return
+        self._wait_reported = waiting
+        if self.on_background_wait is None:
+            return
+        try:
+            self.on_background_wait(
+                [self._task_descriptions.get(task, "") for task in sorted(self._active_tasks)]
+                if waiting else None
+            )
+        except Exception:
+            logger.exception("Failed to publish background wait for %s", self.request_id)
 
     def _background_hold(self, result: Any, origin_kind: str | None) -> str:
         """Decide a result's fate under background tasks (TASK-595).
@@ -1043,6 +1070,7 @@ class ClaudeActiveRun:
                 "Holding result for background tasks: request=%s tasks=%s",
                 self.request_id, sorted(self._active_tasks),
             )
+            self._report_background_wait(True)
             return "hold"
         self._background_wait = False
         return "own"
@@ -1104,7 +1132,8 @@ class ClaudeActiveRun:
             status = getattr(msg, "status", None)
             if status is None and isinstance(getattr(msg, "patch", None), dict):
                 status = msg.patch.get("status")
-            self.note_task_frame(subtype, getattr(msg, "task_id", None), status)
+            self.note_task_frame(subtype, getattr(msg, "task_id", None), status,
+                                 getattr(msg, "description", None))
 
     def _idle_background_wait(self) -> bool:
         """A parent result is held for background tasks and no notification
@@ -1117,6 +1146,7 @@ class ClaudeActiveRun:
         result. Returns what :meth:`_restore_idle_wait` needs on failure."""
         saved = (self._take_background_result(), self._background_wait)
         self._background_wait = False
+        self._report_background_wait(False)
         logger.info(
             "Steer replaces idle background wait: request=%s tasks=%s",
             self.request_id, sorted(self._active_tasks),
@@ -1127,6 +1157,7 @@ class ClaudeActiveRun:
         # Nothing reached the CLI: the parent is still waiting as before.
         if self._background_result is None:
             self._background_result, self._background_wait = saved
+            self._report_background_wait(bool(self._active_tasks))
 
     def _take_background_result(self) -> Any:
         result, self._background_result = self._background_result, None
@@ -1222,11 +1253,15 @@ class ClaudeActiveRun:
                     self.note_task_frame(
                         data.get("subtype"), data.get("task_id"),
                         data.get("status") or (patch.get("status") if isinstance(patch, dict) else None),
+                        data.get("description"),
                     )
             if isinstance(data, dict) and data.get("type") == "command_lifecycle":
                 command = str(data.get("command_uuid") or "")
                 state = str(data.get("state") or "")
                 self.note_lifecycle(command, state)
+                if state == "started":
+                    # A message is being answered inside the held turn.
+                    self._report_background_wait(False)
                 if self._withheld_result is not None:
                     if (command in self._held and state in _STARTED
                             and self._withheld_started_commands.get(command) is not self._held[command]):

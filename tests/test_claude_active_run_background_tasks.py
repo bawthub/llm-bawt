@@ -34,7 +34,7 @@ def _killed(task_id: str) -> dict:
             "patch": {"status": "killed"}, "session_id": "s"}
 
 
-async def _drive(frames: list, *, raw: bool = True, enabled: bool = True) -> list[str]:
+async def _drive(frames: list, *, raw: bool = True, enabled: bool = True, **run_args) -> list[str]:
     if raw:
         client = _FakeClient()
         for frame in frames:
@@ -52,7 +52,7 @@ async def _drive(frames: list, *, raw: bool = True, enabled: bool = True) -> lis
                 pass
 
         client = _Plain()
-    run = _run(client, background_tasks=enabled)
+    run = _run(client, background_tasks=enabled, **run_args)
     return _results(await asyncio.wait_for(_consume_until_result(run), 2))
 
 
@@ -257,3 +257,36 @@ async def test_only_a_system_steer_marks_the_wait_as_ending():
     assert run._steered_over_background is False
     run._mark_steer_over_background("system")
     assert run._steered_over_background is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("raw", [True, False])
+async def test_idle_wait_is_reported_until_the_model_runs_again(raw):
+    """TASK-3760: the UI is told what the finished text is waiting on."""
+    frames = [
+        _started("a"), _started("b"), _result("launched"), _killed("b"),
+        _notified("a"), {**_result("done"), **NOTE},
+    ]
+    seen: list = []
+    assert await _drive(frames, raw=raw, on_background_wait=seen.append) == ["done"]
+    assert seen == [["d", "d"], ["d"], None]
+
+
+@pytest.mark.anyio
+async def test_message_answered_in_a_held_turn_ends_then_resumes_the_reported_wait():
+    frames = [
+        _started("a"), _result("launched"),
+        {"type": "command_lifecycle", "command_uuid": "x", "state": "started"},
+        _started("b"),  # launched while answering: not an idle wait yet
+        _result("answered"), _notified("a"), _notified("b"), {**_result("done"), **NOTE},
+    ]
+    seen: list = []
+    assert await _drive(frames, on_background_wait=seen.append) == ["done"]
+    assert seen == [["d"], None, ["d", "d"], None]
+
+
+@pytest.mark.anyio
+async def test_no_background_task_reports_no_wait():
+    seen: list = []
+    await _drive([_started("a"), _notified("a"), _result("ok")], on_background_wait=seen.append)
+    assert seen == []

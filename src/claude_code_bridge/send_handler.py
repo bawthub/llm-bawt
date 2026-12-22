@@ -656,6 +656,7 @@ class ClaudeSendMixin(
                             # TASK-1300: every origin, with the proof the app
                             # needs to re-queue or fence a bot delivery.
                             on_command_lifecycle=_command_lifecycle,
+                            on_background_wait=phase_tracker.on_background_wait,
                         )
                         msg_stream = active_run.messages()
 
@@ -816,7 +817,7 @@ class ClaudeSendMixin(
                                 event = msg.event
                                 prompt_cache.observe_start(event, session_id=msg.session_id,
                                                            parent=msg.parent_tool_use_id)
-                                phase_tracker.on_stream_event(event)
+                                phase_tracker.on_stream_event(event, worker=msg.parent_tool_use_id)
                                 live_usage.observe_stream_event(event, msg.parent_tool_use_id)
                                 if msg.parent_tool_use_id:
                                     seq = self._publish_subagent_live_usage(
@@ -899,7 +900,9 @@ class ClaudeSendMixin(
                                 )
                                 # The watchdog observed this message before
                                 # returning it, so active_tools is current.
-                                phase_tracker.on_tool_results(len(watchdog.active_tools))
+                                phase_tracker.on_tool_results(
+                                    len(watchdog.active_tools), worker=msg.parent_tool_use_id,
+                                )
 
                             elif isinstance(msg, ResultMessage):
                                 interrupted_usage, _, _ = self._compute_result_usage(
