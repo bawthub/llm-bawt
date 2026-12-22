@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
     --mime)   mime="${2:-}"; shift 2 ;;
     --json)   json=1; shift ;;
     --) shift; break ;;
-    -*) echo "bawt-upload: unknown option $1" >&2; usage; exit 2 ;;
+    -?*) echo "bawt-upload: unknown option $1" >&2; usage; exit 2 ;;
     *)  if [ -z "$path" ]; then path="$1"; else echo "bawt-upload: unexpected argument $1" >&2; exit 2; fi; shift ;;
   esac
 done
@@ -54,7 +54,7 @@ done
 if [ -z "$path" ]; then usage; exit 2; fi
 
 tmp=""
-cleanup() { [ -n "$tmp" ] && rm -f "$tmp"; }
+cleanup() { if [ -n "$tmp" ]; then rm -f "$tmp"; fi; }  # a false test here would become the exit status
 trap cleanup EXIT
 
 if [ "$path" = "-" ]; then

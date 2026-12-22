@@ -8,7 +8,8 @@ command that is neither on PATH nor shipped inside a bundled skill. Runs while
 the agent-bridge image builds, against the files that image carries.
 
 A command counts as named when it is
-  - one of our own helpers (bh-*, bawt-*), anywhere in the text; or
+  - one of our own helpers (bh-*, bawt-*), in a code span or block, or anywhere
+    in our Python source, where tool text names helpers without backticks; or
   - the first word of a code span or shell line, followed by a flag or a
     <placeholder> (prose, class names and code snippets never look like that).
 """
@@ -47,15 +48,17 @@ SOURCE_DEVELOPMENT = {
 }
 
 
-def read(text: str) -> tuple[set[str], set[str]]:
-    """The commands ``text`` tells its reader to run, and the words after them."""
-    lines: list[str] = []
-    for language, body in FENCE.findall(text):
-        if language in SHELLS:
-            lines += body.splitlines()
-    lines += [span for _, span in SPAN.findall(FENCE.sub("", text))]
-    calls = [call for line in lines if (call := CALL.match(line.strip()))]
-    return (set(OWN.findall(text)) | {call[1] for call in calls if ARGUMENT.search(call[2])},
+def read(text: str, prose: bool) -> tuple[set[str], set[str]]:
+    """The commands ``text`` tells its reader to run, and the words after them.
+
+    ``prose`` also counts our own helpers named outside code formatting.
+    """
+    blocks = FENCE.findall(text)
+    spans = [span for _, span in SPAN.findall(FENCE.sub("", text))]
+    lines = [line for language, body in blocks if language in SHELLS for line in body.splitlines()]
+    calls = [call for line in lines + spans if (call := CALL.match(line.strip()))]
+    own = text if prose else "\n".join([body for _, body in blocks] + spans)
+    return (set(OWN.findall(own)) | {call[1] for call in calls if ARGUMENT.search(call[2])},
             {word for call in calls for word in call[2].split()})
 
 
@@ -66,7 +69,7 @@ def scan(paths: list[Path]) -> dict[str, set[str]]:
     for root in paths:
         for path in [root] if root.is_file() else sorted(root.rglob("*")):
             if path.is_file() and path.suffix in TEXT:
-                names, after = read(path.read_text(encoding="utf-8"))
+                names, after = read(path.read_text(encoding="utf-8"), prose=path.suffix == ".py")
                 words |= after
                 for name in names:
                     found.setdefault(name, set()).add(str(path))

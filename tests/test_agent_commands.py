@@ -52,7 +52,8 @@ def test_the_image_build_checks_everything_a_bot_reads():
 
 @pytest.mark.parametrize("text, expected", [
     ("Run `bawt-thing` when done.", {"bawt-thing"}),
-    ("To revise it: bh-thing pull, Edit, push.", {"bh-thing"}),
+    ("The bawt-thing format is deprecated.", set()),
+    ("```\nbh-thing pull\n```", {"bh-thing"}),
     ("Use `tool --flag x` or `other [-C <repo>] <SHA>`.", {"tool", "other"}),
     ("```bash\nKEY=1 tool -x | next\n```", {"tool"}),
     ("`tool start <repo>`, later `start <repo>`.", {"tool"}),
@@ -63,6 +64,11 @@ def test_the_image_build_checks_everything_a_bot_reads():
 def test_what_counts_as_naming_a_command(text, expected, tmp_path):
     (tmp_path / "page.md").write_text(text)
     assert set(check.scan([tmp_path])) == expected
+
+
+def test_tool_text_names_our_helpers_without_backticks(tmp_path):
+    (tmp_path / "tools.py").write_text('HINT = "To revise it: bh-thing pull, Edit, push."\n')
+    assert set(check.scan([tmp_path])) == {"bh-thing"}
 
 
 def test_a_missing_command_fails_and_a_skill_script_does_not(tmp_path, capsys):
@@ -109,9 +115,9 @@ def run():
     server = HTTPServer(("127.0.0.1", 0), _App)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def call(command: str, *args: str, **env: str):
+    def call(command: str, *args: str, stdin: str = "", **env: str):
         return subprocess.run(
-            [str(ROOT / "docker" / command), *args], capture_output=True, text=True, timeout=30,
+            [str(ROOT / "docker" / command), *args], input=stdin, capture_output=True, text=True, timeout=30,
             env={"PATH": os.environ["PATH"], "LLM_BAWT_API_URL": f"http://127.0.0.1:{server.server_port}", **env})
 
     yield call
@@ -141,6 +147,18 @@ def test_upload_outside_a_turn_needs_an_owner(run, tmp_path):
     assert not _App.seen
     assert run("bawt-upload", str(file), "--user", "sample-user").returncode == 0
     assert _App.seen[-1][2]["x-entity-id"] == "sample-user"
+
+
+@needs_tools
+def test_upload_reads_stdin(run):
+    result = run("bawt-upload", "-", "--name", "notes.txt", "--user", "sample-user", stdin="piped text")
+    assert result.returncode == 0, result.stderr
+    body = _App.seen[-1][3]
+    assert b"piped text" in body and b'filename="notes.txt"' in body
+    unnamed = run("bawt-upload", "-", "--user", "sample-user", stdin="piped text")
+    assert unnamed.returncode == 2 and "--name" in unnamed.stderr
+    unknown = run("bawt-upload", "--nope")
+    assert unknown.returncode == 2 and "unknown option" in unknown.stderr
 
 
 @needs_tools
