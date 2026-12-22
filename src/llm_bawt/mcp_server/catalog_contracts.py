@@ -132,7 +132,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "media_pipeline_status": "Trace one title through library, downloader, and recent events. kind: auto|movie|series.",
     "media_library_stats": "Read compact library counts and downloader health/queue summary.",
     "home_audio_devices": "List allowed Home Assistant speakers/displays, state, and voice catalog URL. Read-only.",
-    "speech_generate": "Generate a stored WAV; no playback. Uses voice or bot default, never substitutes. Returns asset_id for home_audio_enqueue; playback_url for people.",
+    "speech_generate": "Store a WAV; no playback. Voice or bot default only. Returns asset_id for home_audio_enqueue; playback_url for people.",
     "home_audio_enqueue": "Audible: queue text or a generated WAV asset_id to an explicit target. Shared FIFO, waits for idle, expires after five minutes. Reuse idempotency_key; queued is not played.",
     "home_audio_status": "Read announcement state and errors. completed means observed playback completion; interrupted/failed may have played partially and are never auto-replayed.",
     "home_audio_cancel": "Cancel only a queued announcement. Does not stop preparing/playing jobs; inspect returned status.",
