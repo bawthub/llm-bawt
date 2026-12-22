@@ -12,6 +12,7 @@ direct-job receipt callback like any other direct ops job.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import secrets
@@ -22,6 +23,9 @@ ACTION = "test_run"
 WORKER_CAPABILITY_LABEL = "llm-bawt.ops.test-run"
 JOB_LABEL = "llm-bawt.ops.job"
 RUN_LABEL = "llm-bawt.ops.test-run"
+#: The admission unit a container belongs to, so its memory use can be read
+#: back per reservation (:func:`unit_usage_mb`).
+UNIT_LABEL = "llm-bawt.ops.test-unit"
 PG_IMAGE = "pgvector/pgvector:pg16"
 PG_PORT = 5432
 PG_READY_SECONDS = 120
@@ -463,7 +467,9 @@ def suite_body(spec: dict, job: dict, job_id: str, network: str, database_url: s
                                 mounts=mounts, network=network, work=True)}
 
 
-def _create(api, name: str, body: dict, created: list) -> str:
+def _create(api, name: str, body: dict, created: list, unit: str | None = None) -> str:
+    if unit is not None:
+        body = {**body, "Labels": {**body["Labels"], UNIT_LABEL: unit}}
     cid = api.request("POST", "/containers/create?" + urlencode({"name": name}), body=body)["Id"]
     created.append(cid)
     return cid
@@ -617,13 +623,14 @@ def describe_wait(info: dict) -> str:
     if info.get("reason") == "queue":
         return (f"queued{since}: behind ticket {info.get('behind_ticket')} (job {info.get('behind_job')},"
                 f" needs {info.get('behind_need_mb')} MB + {info.get('headroom_mb')} MB headroom);"
-                f" host has {info.get('available_mb')} MB available, {info.get('held_mb')} MB held")
+                f" host has {info.get('available_mb')} MB available,"
+                f" {info.get('held_mb')} MB held for running tests to grow into")
     if info.get("reason") == "cpu":
         return (f"waiting for CPU{since}: needs {info.get('cpus')} of {info.get('cpu_budget')},"
                 f" {info.get('held_cpus')} held")
     return (f"waiting for memory{since}: needs {info.get('need_mb')} MB + {info.get('headroom_mb')} MB"
             f" headroom, host has {info.get('available_mb')} MB available with"
-            f" {info.get('held_mb')} MB held by running tests")
+            f" {info.get('held_mb')} MB held for running tests to grow into")
 
 
 class AdmissionLedger:
@@ -691,11 +698,14 @@ class AdmissionLedger:
                 del state["units"][unit]
 
     def reserve(self, unit: str, job_id: str, *, memory_mb: int, cpus: int, host_cpus: int,
-                alive=lambda _job: True, available=None, sleep=time.sleep, poll: float = 5.0,
+                alive=lambda _job: True, available=None, usage=dict, sleep=time.sleep, poll: float = 5.0,
                 on_wait=None) -> float:
         """Block until the whole unit fits, then hold it. A unit larger than
         the host's test CPU budget can never fit and is refused at once.
         Returns seconds waited; the job deadline bounds the wait.
+
+        ``usage()`` maps granted units to the memory (MB) their containers use
+        now; a unit it leaves out is charged its full limit.
 
         ``on_wait(info)`` is called after every refused attempt with why the
         unit waits (``reason`` memory, cpu or queue) and the numbers behind it,
@@ -715,6 +725,8 @@ class AdmissionLedger:
         waited = 0.0
         info: dict = {}
 
+        used: dict = {}
+
         def attempt(state):
             now = self.clock()
             self._prune(state, alive, now)
@@ -729,7 +741,9 @@ class AdmissionLedger:
             if mine["granted"]:
                 return True
             held = [e for e in units.values() if e["granted"]]
-            held_mb = sum(e["mb"] for e in held)
+            # MemAvailable already dropped by what running units use, so hold
+            # back only what each may still take: all of it until it starts.
+            held_mb = sum(max(0, e["mb"] - used.get(u, 0)) for u, e in units.items() if e["granted"])
             free = available()
             headroom = self.headroom_mb()
             info.clear()
@@ -743,9 +757,6 @@ class AdmissionLedger:
                             if not e["granted"] and e["ticket"] < mine["ticket"]),
                            key=lambda e: e["ticket"])
             fits_cpu = sum(e["cpus"] for e in held) + cpus <= budget
-            # Every granted unit is charged its full hard limit, started or
-            # not: a pre-start grant is not yet in MemAvailable at all.
-            # (Conservative once running, since its use is then counted twice.)
             fits_memory = free - held_mb >= memory_mb + headroom
             if ahead:
                 head = ahead[0]
@@ -760,7 +771,15 @@ class AdmissionLedger:
             info["reason"] = "memory" if not fits_memory else "cpu"
             return False
 
-        while not self._locked(attempt):
+        def try_once():
+            # Read before the lock, so slow Docker calls never hold it, and
+            # before MemAvailable: growth in between is then counted twice,
+            # never missed. A unit granted meanwhile has no reading: full limit.
+            used.clear()
+            used.update(usage())
+            return self._locked(attempt)
+
+        while not try_once():
             if on_wait is not None:
                 try:
                     on_wait({**info, "shmem_mb": host_shmem_mb(),
@@ -796,6 +815,38 @@ def job_alive(api, job_id: str) -> bool:
     # The deps hold is never started and uses nothing, so it doesn't count.
     return any(row.get("State") not in ("exited", "dead")
                and (row.get("Labels") or {}).get(RUN_LABEL) != "deps-hold" for row in rows)
+
+
+_UNREADABLE = (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
+
+
+def unit_usage_mb(api) -> dict:
+    """Memory (MB) each admission unit's containers use now, by unit.
+
+    Only memory the host can't reclaim counts: MemAvailable already treats page
+    cache and reclaimable slab as available. tmpfs pages are not in the
+    ``*_file`` counters, so they stay counted. A unit with any unreadable
+    container is left out, and the ledger then charges its full limit."""
+    try:
+        rows = api.request("GET", "/containers/json?" + urlencode({"filters": json.dumps({"label": [UNIT_LABEL]})}))
+        found = [(row["Id"], row["Labels"][UNIT_LABEL]) for row in rows or [] if row.get("State") == "running"]
+    except TimeoutError:  # the worker's one-shot job deadline: never swallow it
+        raise
+    except _UNREADABLE:
+        return {}
+    used: dict = {}
+    unreadable = set()
+    for cid, unit in found:
+        try:
+            memory = api.request("GET", f"/containers/{quote(cid, safe='')}/stats?stream=false&one-shot=true")["memory_stats"]
+            stats = memory["stats"]
+            size = memory["usage"] - stats["active_file"] - stats["inactive_file"] - stats.get("slab_reclaimable", 0)
+            used[unit] = used.get(unit, 0) + max(0, size)
+        except TimeoutError:
+            raise
+        except _UNREADABLE:
+            unreadable.add(unit)
+    return {unit: size // (1024 * 1024) for unit, size in used.items() if unit not in unreadable}
 
 
 def _wait_postgres(api, cid: str, *, deadline: float, sleep=time.sleep, clock=time.monotonic,
@@ -1029,7 +1080,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
     # either container exists, and freed together after both are removed.
     unit = f"{job_id}:{job['name']}"
     queued = _reserve(ledger, unit, job_id, report, memory_mb=memory, cpus=cpus, host_cpus=host_cpus,
-                      alive=lambda other: job_alive(api, other), sleep=api.fenced_sleep)
+                      alive=lambda other: job_alive(api, other), usage=lambda: unit_usage_mb(api),
+                      sleep=api.fenced_sleep)
     mine: list = []
     try:
         binding = socket_volume = scratch_volume = None
@@ -1042,7 +1094,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             volumes.append(socket_volume)
             api.request("POST", "/volumes/create", body={"Name": socket_volume, "Labels": _labels(job_id, "volume")})
             ensure_pinned_image(api, PRIVATE_PG_IMAGE)
-            pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created)
+            pg = _create(api, f"{n['volume']}-pg-{job['name']}", private_postgres_body(job_id, socket_volume), created,
+                         unit)
             mine.append(pg)
             api.request("POST", f"/containers/{quote(pg, safe='')}/start")
             _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS, probe=(
@@ -1051,7 +1104,8 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
             binding = private_pg_binding(job_id, commit)
         elif job.get("postgres"):
             password = secrets.token_hex(16)
-            pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created)
+            pg = _create(api, f"{n['volume']}-pg-{job['name']}", postgres_body(job_id, n["network"], password), created,
+                         unit)
             mine.append(pg)
             api.request("POST", f"/containers/{quote(pg, safe='')}/start")
             _wait_postgres(api, pg, deadline=time.monotonic() + PG_READY_SECONDS)
@@ -1061,7 +1115,7 @@ def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, led
                       suite_body(spec, job, job_id, n["network"], url, commit, tests=tests,
                                  pg_binding=binding, socket_volume=socket_volume, deps_volume=deps_vol,
                                  scratch_volume=scratch_volume),
-                      created)
+                      created, unit)
         mine.append(cid)
         status, output = _run_attached(api, cid)
     finally:
@@ -1093,11 +1147,11 @@ def _ensure_deps(api, spec, commit, volume, job_id, created, host_cpus, ledger, 
     _create(api, f"llm-bawt-ops-deps-hold-{names(job_id)['tag']}", deps_hold_body(spec, volume, job_id), created)
     unit = f"{job_id}:deps"
     _reserve(ledger, unit, job_id, report, memory_mb=DEPS_MEMORY_MB, cpus=DEPS_CPUS, host_cpus=host_cpus,
-             alive=lambda other: job_alive(raw_api, other), sleep=sleep)
+             alive=lambda other: job_alive(raw_api, other), usage=lambda: unit_usage_mb(raw_api), sleep=sleep)
     mine: list = []
     try:
         mine.append(_create(api, f"llm-bawt-ops-deps-{names(job_id)['tag']}", deps_body(spec, commit, volume, job_id),
-                            created))
+                            created, unit))
         status, output = _run_attached(api, mine[0])
     finally:
         _release_unit(api, ledger, unit, mine)
@@ -1223,11 +1277,12 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             raise
         unit = f"{job_id}:export"
         _reserve(ledger, unit, job_id, report, memory_mb=EXPORT_MEMORY_MB, cpus=EXPORT_CPUS,
-                 host_cpus=host_cpus, alive=lambda other: job_alive(raw_api, other), sleep=admission_wait)
+                 host_cpus=host_cpus, alive=lambda other: job_alive(raw_api, other),
+                 usage=lambda: unit_usage_mb(raw_api), sleep=admission_wait)
         mine: list = []
         try:
             mine.append(_create(api, f"{n['volume']}-export",
-                                export_body(spec, commit, job_id), created))
+                                export_body(spec, commit, job_id), created, unit))
             status, output = _run_attached(api, mine[0])
         finally:
             _release_unit(api, ledger, unit, mine)

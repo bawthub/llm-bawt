@@ -1175,6 +1175,96 @@ def _park(ledger, unit, job, mb, *, free, now=None):
     return seen[-1]
 
 
+def _stats(usage_mb, *, inactive=0, active=0, slab=0):
+    mb = 1024 * 1024
+    return {"memory_stats": {"usage": usage_mb * mb, "stats": {
+        "inactive_file": inactive * mb, "active_file": active * mb, "slab_reclaimable": slab * mb,
+        "file": usage_mb * mb, "shmem": 1}}}
+
+
+class UsageAPI:
+    def __init__(self, rows, stats):
+        self.rows, self.stats = rows, stats
+
+    def request(self, method, path, **_kw):
+        assert method == "GET"
+        if path.startswith("/containers/json"):
+            if isinstance(self.rows, Exception):
+                raise self.rows
+            return [{"Id": c, "State": state, "Labels": {test_run.UNIT_LABEL: unit}}
+                    for c, unit, state in self.rows]
+        value = self.stats[path.split("/")[2]]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+def test_unit_usage_sums_its_containers_without_reclaimable_cache():
+    api = UsageAPI([("s", "j:a", "running"), ("p", "j:a", "running"), ("x", "j:b", "created")],
+                   {"s": _stats(2400, inactive=1000, active=60, slab=40), "p": _stats(70)})
+    assert test_run.unit_usage_mb(api) == {"j:a": 1370}
+
+
+@pytest.mark.parametrize("bad", [RuntimeError("Docker HTTP 404"), {}, {"memory_stats": {}}, None])
+def test_a_unit_with_an_unreadable_container_has_no_usage(bad):
+    api = UsageAPI([("s", "j:a", "running"), ("p", "j:a", "running"), ("o", "k:b", "running")],
+                   {"s": _stats(2400), "p": bad, "o": _stats(500)})
+    assert test_run.unit_usage_mb(api) == {"k:b": 500}
+    assert test_run.unit_usage_mb(UsageAPI(OSError("no docker"), {})) == {}
+
+
+def test_unit_usage_never_swallows_the_job_deadline():
+    with pytest.raises(TimeoutError):
+        test_run.unit_usage_mb(UsageAPI(TimeoutError("deadline"), {}))
+    with pytest.raises(TimeoutError):
+        test_run.unit_usage_mb(UsageAPI([("s", "j:a", "running")], {"s": TimeoutError("deadline")}))
+
+
+@pytest.mark.parametrize(("usage", "held"), [
+    ({"run": 2100}, 7116),   # started: only what it has not used yet
+    ({}, 9216),              # not started, or unreadable: its full limit
+    ({"run": 99999}, 0),     # never negative
+])
+def test_a_granted_unit_holds_back_only_its_unused_limit(tmp_path, usage, held):
+    """TASK-3825: MemAvailable already dropped by what a running unit uses."""
+    ledger = _ledger(tmp_path)
+    ledger.reserve("run", "j0", memory_mb=9216, cpus=6, host_cpus=16, available=lambda: 1 << 20)
+    need = 9216 + test_run.MEMORY_HEADROOM_MB
+    seen = []
+
+    def attempt(free):
+        return ledger.reserve("next", "j1", memory_mb=9216, cpus=6, host_cpus=16, available=lambda: free,
+                              usage=lambda: usage, on_wait=seen.append,
+                              sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
+    with pytest.raises(StopIteration):
+        attempt(need + held - 1)
+    assert seen[-1]["reason"] == "memory" and seen[-1]["held_mb"] == held
+    assert f"{held} MB held for running tests" in test_run.describe_wait(seen[-1])
+    assert attempt(need + held) == 0
+
+
+def test_backfill_uses_the_same_unused_memory(tmp_path):
+    """A waiter that fits once use is counted properly is not passed as short of memory."""
+    ledger = _ledger(tmp_path)
+    ledger.reserve("run", "j0", memory_mb=9216, cpus=1, host_cpus=16, available=lambda: 1 << 20)
+    free = 9216 + test_run.MEMORY_HEADROOM_MB + 1000
+    _park(ledger, "big", "j-big", 9216, free=free)
+    seen = []
+    with pytest.raises(StopIteration):
+        ledger.reserve("small", "j-s", memory_mb=1024, cpus=1, host_cpus=16, available=lambda: free,
+                       usage=lambda: {"run": 9000}, on_wait=seen.append,
+                       sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
+    assert seen[-1]["reason"] == "queue"
+
+
+def test_every_container_of_a_unit_carries_its_label(tmp_path):
+    api = FakeAPI({})
+    test_run.run_worker(api, _snapshot(), "job-1", {}, host_cpus=16, lock_root=tmp_path / "ledger")
+    units = sorted((b["Labels"][test_run.RUN_LABEL], b["Labels"][test_run.UNIT_LABEL]) for b in api.created.values())
+    assert units == [("export", "job-1:export"), ("job-db", "job-1:db"), ("job-unit", "job-1:unit"),
+                     ("postgres", "job-1:db")]
+
+
 def test_a_wait_reports_its_reason_and_numbers(tmp_path):
     """TASK-3262: a refused unit says it waits for memory, with the numbers."""
     info = _park(_ledger(tmp_path), "big", "j-big", 9216, free=9600)
