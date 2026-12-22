@@ -72,3 +72,51 @@ def test_a_users_newer_steer_never_jumps_their_older_queued_message(gated):
         status = conn.execute(sa_text(
             "SELECT status FROM inter_bot_deliveries WHERE id=:id"), {"id": newer}).scalar_one()
     assert status == "QUEUED"
+
+
+def _turn_requeued_by_a_restart(gated, bot, *, meanwhile):
+    """A bot delivery's turn is running, ``meanwhile`` queues, then the app restarts."""
+    deliveries, running = _enqueue(gated, bot, "work running across the restart")
+    claim = deliveries.claim_next(bot, claim_owner="app-old", steer_capable=False)
+    assert claim.id == running.id
+    assert deliveries.mark_transport_accepted(claim.id, claim.claim_token)
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='streaming' WHERE id=:id"), {"id": claim.turn_id})
+    waiting = meanwhile()
+    deliveries.expire_own_claims(claim_owner="app-old", turn_ids=[claim.turn_id])
+    deliveries.recover_expired(live_owner="app-new")
+    assert deliveries.get(claim.id).status == "QUEUED"
+    return deliveries, claim, waiting
+
+
+@pytest.mark.parametrize("ahead", ["ops_resume", "user_chat", "send_now"])
+def test_a_requeued_running_turn_goes_before_anything_that_waits_for_it(gated, ahead):
+    """TASK-3830: the row ranked first saw the bot reserved by the requeued turn
+    and gave up, on every pass, so the turn was never picked up again."""
+    bot = gated.bot()
+
+    def meanwhile():
+        if ahead == "ops_resume":
+            deliveries, row = _enqueue(gated, bot, "ops resume")
+            _set(deliveries.engine, row.id, "message_kind='OPS_RESUME'")
+            return row.id
+        deliveries, row = _send(gated, bot, "are you there?")
+        if ahead == "send_now":
+            _set(deliveries.engine, row, "metadata_json=metadata_json"
+                 " || '{\"send_now\": {\"user_id\": \"operator\", \"gate_ids\": []}}'::jsonb")
+        return row
+
+    deliveries, before, waiting = _turn_requeued_by_a_restart(gated, bot, meanwhile=meanwhile)
+
+    again = deliveries.claim_next(bot, claim_owner="app-new", steer_capable=False)
+    # The same delivery and turn, so the same bridge request: it reattaches.
+    assert again is not None and (again.id, again.turn_id) == (before.id, before.turn_id)
+    assert deliveries.get(waiting).status == "QUEUED"
+
+    # Once that turn's end is recorded, the waiting row runs.
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"),
+                     {"id": again.turn_id})
+    _set(deliveries.engine, again.id, "status='DELIVERED', claim_token=NULL")
+    following = deliveries.claim_next(bot, claim_owner="app-new", steer_capable=False)
+    assert following is not None and following.id == waiting

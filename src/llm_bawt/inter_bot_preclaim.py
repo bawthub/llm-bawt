@@ -47,6 +47,17 @@ _ACCEPTED_BATCH_FOLLOWER = """
 """
 
 
+# A QUEUED row that still holds the target's open turn (TASK-3830): lease
+# recovery requeued it after an app restart so its next claim reattaches to the
+# run. Only that claim can free the target, so nothing may be tried before it.
+_HOLDS_OPEN_TURN = """
+    (d.status='QUEUED' AND EXISTS (
+        SELECT 1 FROM turn_logs t
+        WHERE t.id=d.turn_id AND t.ended_at IS NULL
+    ))
+"""
+
+
 def head_candidate(conn, target: str):
     """The target's FIFO head row, unlocked; None when the lane is empty.
 
@@ -54,7 +65,8 @@ def head_candidate(conn, target: str):
     row; ``deliveries.queue`` health reads it, TASK-1458).
 
     TASK-3257: not plain FIFO. Claimed work (STEERING/DISPATCHING) still
-    heads; among ready QUEUED rows an ops resume notice goes first, then the
+    heads, then a requeued row that holds the target's open turn (TASK-3830);
+    among ready QUEUED rows an ops resume notice goes first, then the
     user's own chat, then everything else, each class in ordinal order. After
     a restart the user's messages waited minutes behind bot deliveries and the
     resume notice arrived after the bot had already moved on.
@@ -72,16 +84,18 @@ def head_candidate(conn, target: str):
     """), {"target": target}).mappings().first()
 
 
-# Head priority (TASK-3257): claimed work, then a ready ops resume, then the
-# user's ready chat, then the rest. A delayed row keeps its plain place.
-_PRIORITY = """CASE
+# Head priority (TASK-3257): claimed work, then the open turn's own requeued row
+# (TASK-3830), then a ready ops resume, then the user's ready chat, then the
+# rest. A delayed row keeps its plain place.
+_PRIORITY = f"""CASE
     WHEN d.status <> 'QUEUED' THEN 0
-    WHEN d.available_at > CURRENT_TIMESTAMP THEN 3
-    WHEN d.message_kind = 'OPS_RESUME' THEN 1
+    WHEN {_HOLDS_OPEN_TURN} THEN 1
+    WHEN d.available_at > CURRENT_TIMESTAMP THEN 4
+    WHEN d.message_kind = 'OPS_RESUME' THEN 2
     WHEN d.author_entity_type = 'user' AND d.metadata_json->'prompt_schedule' IS NULL
          AND (d.metadata_json->'ordinary_chat' IS NOT NULL
-              OR d.metadata_json->'maintenance_user_queue' IS NOT NULL) THEN 2
-    ELSE 3 END"""
+              OR d.metadata_json->'maintenance_user_queue' IS NOT NULL) THEN 3
+    ELSE 4 END"""
 
 
 def user_bypass_candidate(conn, target: str, *, send_now: bool = False):
@@ -106,6 +120,11 @@ def user_bypass_candidate(conn, target: str, *, send_now: bool = False):
                 AND NOT ({_ACCEPTED_OPEN_DISPATCH})
                 AND NOT ({_ACCEPTED_BATCH_FOLLOWER})
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM inter_bot_deliveries d
+              WHERE d.target_bot_id=:target AND d.lane='normal'
+                AND d.id <> c.id AND {_HOLDS_OPEN_TURN}
+          )
         ORDER BY c.ordinal ASC LIMIT 1
     """), {"target": target}).mappings().first()
 
@@ -117,7 +136,8 @@ def load_user_bypass(conn, target: str, config, *, send_now: bool = False):
     under the target lock) the earliest ready QUEUED row the user authored as
     ordinary chat may run ahead of the held backlog. Claimed work is never
     jumped: no bypass while any STEERING row or in-flight DISPATCHING row
-    (``load_claim_head``'s own definition) exists for the target. The row gets
+    (``load_claim_head``'s own definition) exists for the target, nor while a
+    requeued row still holds the target's open turn (TASK-3830). The row gets
     the same route veto a head gets. ``send_now`` (TASK-1749) applies the same
     rule to a row the user forced past a live system gate.
     """
