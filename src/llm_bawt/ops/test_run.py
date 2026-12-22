@@ -511,8 +511,10 @@ def completed(status: int, output: str) -> bool:
 
 # --- Admission: whole units reserved in one shared, locked ledger -----------
 
-#: Free memory left for the live services after a test job's hard limit.
-MEMORY_HEADROOM_MB = 8192
+#: Free memory left for the live services after a test job's hard limit. Stays
+#: well clear of the ~3.2 GB (5% of a 64 GB host) at which earlyoom starts
+#: killing, yet lets a focused run start with 13 GB available (TASK-3839).
+MEMORY_HEADROOM_MB = 5120
 #: Optional operator override of the headroom, read on every admission attempt
 #: from this file in the ledger directory (one integer, MB). It lets a test or
 #: an operator make admission wait without squeezing the host's real memory;

@@ -1270,11 +1270,11 @@ def test_a_wait_reports_its_reason_and_numbers(tmp_path):
     info = _park(_ledger(tmp_path), "big", "j-big", 9216, free=9600)
     assert info["reason"] == "memory" and info["need_mb"] == 9216 and info["available_mb"] == 9600
     assert info["headroom_mb"] == test_run.MEMORY_HEADROOM_MB
-    assert test_run.describe_wait(info).startswith("waiting for memory: needs 9216 MB + 8192 MB headroom")
+    assert test_run.describe_wait(info).startswith("waiting for memory: needs 9216 MB + 5120 MB headroom")
 
 
 @pytest.mark.parametrize(("content", "headroom"), [
-    ("100000", 100000), (" 0\n", 0), ("junk", 8192), ("-5", 8192), ("999999", 8192), (None, 8192),
+    ("100000", 100000), (" 0\n", 0), ("junk", 5120), ("-5", 5120), ("999999", 5120), (None, 5120),
 ])
 def test_headroom_override_file(tmp_path, content, headroom):
     """TASK-3262: a waiting job can be forced without squeezing host memory."""
@@ -1304,6 +1304,16 @@ def test_a_small_unit_passes_a_waiter_short_of_memory(tmp_path):
     assert ledger.reserve("small", "j-small", memory_mb=4096, cpus=1, host_cpus=16,
                           available=lambda: free) == 0
     assert ledger.units()["small"]["granted"] and not ledger.units()["big"]["granted"]
+
+
+@pytest.mark.parametrize("repo", ["llm-bawt", "bawthub"])
+def test_a_focused_run_starts_with_13_gb_available(tmp_path, repo):
+    """TASK-3839: a small run must not wait for a nearly idle host."""
+    from llm_bawt.ops.seeds import _TEST_RUN_SUITES
+
+    (job,) = _TEST_RUN_SUITES[repo]["focused"]
+    need = job["memory_mb"] + test_run.PG_MEMORY_MB
+    assert _ledger(tmp_path).reserve("u", "j", memory_mb=need, cpus=6, host_cpus=16, available=lambda: 13 * 1024) == 0
 
 
 def test_backfill_stops_once_the_waiter_has_queued_long_enough(tmp_path):

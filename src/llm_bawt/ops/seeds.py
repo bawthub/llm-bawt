@@ -1002,7 +1002,7 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
                            "memory_mb": 12288, "cpus": 4}],
                  # Only the caller's tests: args.tests become NODES for make test-focused.
                  "focused": [{"name": "test-focused", "targets": ["test-focused"], "postgres": "private-socket",
-                              "tests_var": "NODES", "memory_mb": 8192, "cpus": 4}]},
+                              "tests_var": "NODES", "memory_mb": 4096, "cpus": 4}]},
     "bawthub": {"gate": [
         {"name": "pre-commit", "targets": ["ci-pre-commit"], "memory_mb": 8192},
         {"name": "tenant-migrations", "postgres": True, "memory_mb": 8192,
@@ -1011,9 +1011,10 @@ _TEST_RUN_SUITES: dict[str, dict[str, list[dict[str, Any]]]] = {
          "targets": ["ci-frontend-typecheck", "ci-frontend-node-tests"]},
         {"name": "backend-unit-tests", "targets": ["ci-backend-unit"]},
     ],
+        # TASK-3839: measured peak 4.2 GB (tsc plus node_modules in tmpfs).
         # Only the caller's tests (frontend node tests and/or Python tests).
         "focused": [{"name": "focused", "targets": ["ci-focused"], "postgres": True, "tests_var": "TESTS",
-                     "memory_mb": 8192}]},
+                     "memory_mb": 6144}]},
 }
 
 # Dependencies are prepared once per lockfile content into a shared read-only
