@@ -404,11 +404,16 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     assert client.calls[-1][3] == ("context_recall", {"query": "november", "bot_id": "fixture-bot"})
 
 
-def test_companion_tools_are_offered_only_with_companion_memory_on():
+@pytest.mark.parametrize("setting, gated", [
+    ("_companion_memory_on", ("companion_memory_search", "companion_remember")),
+    ("_chat_working_memory_on",
+     ("working_memory_create", "working_memory_list", "working_memory_update")),
+])
+def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated):
     # TASK-3762: they refuse every call from a bot without it.
     from llm_bawt.core.base import BaseLLMBawt
 
-    names = ("companion_memory_search", "companion_remember", "context_recall")
+    names = (*gated, "context_recall")
     catalog = [SimpleNamespace(name=n, description=n, input_schema={"type": "object", "properties": {}})
                for n in names]
     on = [False]
@@ -416,7 +421,7 @@ def test_companion_tools_are_offered_only_with_companion_memory_on():
                           model_lifecycle=None, ha_native_client=None,
                           bawthub_mcp=SimpleNamespace(cached_catalog=lambda: catalog),
                           bot=SimpleNamespace(uses_tools=True), tool_format="native",
-                          _prompt_bot_type="chat", _companion_memory_on=lambda: on[0])
+                          _prompt_bot_type="chat", **{setting: lambda: on[0]})
     bot._get_tool_definitions = lambda: BaseLLMBawt._get_tool_definitions(bot)
 
     def offered():

@@ -784,7 +784,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         )
         if has_mcp_discovery(self):
             from ..tools.definitions import (
-                CHAT_CORE_MCP_TOOLS, COMPANION_TOOLS, mcp_tools_to_tool_definitions,
+                CHAT_CORE_MCP_TOOLS, SETTING_GATED_TOOLS, mcp_tools_to_tool_definitions,
                 tool_search_tool,
             )
 
@@ -795,10 +795,10 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             local = {tool.name for tool in tools}
             mcp = getattr(self, "bawthub_mcp", None)
             catalog = [t for t in mcp.cached_catalog() if t.name not in local] if mcp is not None else []
-            # These two refuse a bot without companion memory (TASK-3762).
-            companion_on = getattr(self, "_companion_memory_on", None)
-            if companion_on is not None and not companion_on():
-                catalog = [t for t in catalog if t.name not in COMPANION_TOOLS]
+            for setting, gated in SETTING_GATED_TOOLS.items():
+                enabled = getattr(self, setting, None)
+                if enabled is not None and not enabled():
+                    catalog = [t for t in catalog if t.name not in gated]
             core = sorted((t for t in catalog if t.name in CHAT_CORE_MCP_TOOLS), key=lambda t: t.name)
             tools.extend(mcp_tools_to_tool_definitions(core))
             searchable = sorted(t.name for t in catalog if t.name not in CHAT_CORE_MCP_TOOLS)
