@@ -226,3 +226,40 @@ def test_fetch_still_sees_compaction_without_loading_every_usage_blob(engine):
     # The compaction splits the session: nothing carries over and nothing repeats.
     beta = _bot(out, "beta")
     assert beta["exposure_tokens"] == 0 and beta["refetch_candidates"] == 0
+
+
+def test_rows_are_converted_in_small_batches_never_all_at_once():
+    # One big fetchall holds the GIL long enough to stall the app's event loop.
+    sizes, closed = [], []
+
+    class Cursor:
+        left = [(i,) for i in range(tw.BATCH_ROWS + 5)]
+
+        def fetchmany(self, size):
+            sizes.append(size)
+            batch, self.left = self.left[:size], self.left[size:]
+            return batch
+
+    class Result:
+        cursor = Cursor()
+
+        def keys(self):
+            return ["n"]
+
+        def close(self):
+            closed.append(True)
+
+    rows = tw._rows(Result())
+    assert next(rows) == {"n": 0} and len(sizes) == 1
+    assert len(list(rows)) == tw.BATCH_ROWS + 4
+    assert set(sizes) == {tw.BATCH_ROWS} and tw.BATCH_ROWS <= 5000 and closed
+
+
+def test_earliest_call_is_the_original_whatever_order_rows_arrive_in():
+    turns = [turn("t1", at=0), turn("t2", at=1)]
+    resps = [resp("t1", "a", 1), resp("t2", "b", 1)]
+    # Same bytes, but only the later call has verified tokens: it is the refetch.
+    calls = [call("t2", "b", tokens=70), call("t1", "a", tokens=50, acc=None)]
+    for order in (calls, calls[::-1]):
+        b = _bot(tw.compute(order, turns, resps))
+        assert b["refetch_candidates"] == 1 and b["refetch_candidate_tokens"] == 70

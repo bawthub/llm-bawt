@@ -30,11 +30,10 @@ from __future__ import annotations
 
 import json
 import math
-from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from operator import itemgetter
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from sqlalchemy import bindparam, text
 
@@ -69,30 +68,43 @@ def _compacted(token_usage_json: str | None) -> bool:
             and usage.get("context_action_outcome") == "success")
 
 
-def _dicts(result) -> list[dict]:
-    """Plain dicts straight from the driver; SQLAlchemy's row objects cost several times the query."""
+BATCH_ROWS = 2000
+
+
+def _rows(result) -> Iterator[dict]:
+    """Rows as plain dicts, converted a small batch at a time.
+
+    The driver holds the GIL while it converts rows, so one ``fetchall`` of a
+    30-day window froze the app's event loop although this runs in a worker
+    thread. Waiting for the query itself releases the GIL.
+    """
     keys = tuple(result.keys())
-    rows = [dict(zip(keys, row)) for row in result.cursor.fetchall()]
+    while batch := result.cursor.fetchmany(BATCH_ROWS):
+        for row in batch:
+            yield dict(zip(keys, row))
     result.close()
-    return rows
 
 
 def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = None
-          ) -> tuple[list[dict], list[dict], list[dict]]:
-    """Windowed rows for :func:`compute`, protected and bot-less rows excluded in SQL."""
+          ) -> tuple[Iterator[dict], Iterator[dict], Iterator[dict]]:
+    """Windowed rows for :func:`compute`, protected and bot-less rows excluded in SQL.
+
+    The queries have run when this returns; the rows can be read once, while
+    ``conn`` is open.
+    """
     days = max(1, min(int(days), MAX_DAYS))
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     # NOT IN needs a value; compute() drops blank bot ids anyway.
     prot = sorted({p.lower() for p in protected}) or [""]
     params = {"since": since, "prot": prot}
-    calls = _dicts(conn.execute(text("""
+    calls = _rows(conn.execute(text("""
         SELECT c.bot_id, c.turn_id, c.tool_name, c.response_id, c.result_total_tokens,
                c.result_accounting, c.result_sha256
         FROM tool_call_records c
         WHERE c.created_at >= :since AND c.bot_id IS NOT NULL
           AND lower(c.bot_id) NOT IN :prot
     """).bindparams(bindparam("prot", expanding=True)), params))
-    turns = _dicts(conn.execute(text("""
+    turns = _rows(conn.execute(text("""
         SELECT t.id, t.bot_id, t.created_at, t.agent_session_key
         FROM turn_logs t
         WHERE t.created_at >= :since AND t.bot_id IS NOT NULL
@@ -104,15 +116,13 @@ def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = N
         SELECT id, token_usage_json FROM turn_logs
         WHERE created_at >= :since AND {CONTEXT_ACTION_SQL}
     """), {"since": since}).all())
-    responses = _dicts(conn.execute(text("""
+    responses = _rows(conn.execute(text("""
         SELECT r.turn_id, r.response_id, r.host_parent, r.first_seen_seq
         FROM llm_response_records r JOIN turn_logs t ON t.id = r.turn_id
         WHERE t.created_at >= :since AND t.bot_id IS NOT NULL
           AND lower(t.bot_id) NOT IN :prot
     """).bindparams(bindparam("prot", expanding=True)), params))
-    for t in turns:
-        t["token_usage_json"] = usage.get(t["id"])
-    return calls, turns, responses
+    return calls, ({**t, "token_usage_json": usage.get(t["id"])} for t in turns), responses
 
 
 def _p95(values: list[int]) -> int | None:
@@ -122,150 +132,196 @@ def _p95(values: list[int]) -> int | None:
     return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
 
 
+@dataclass(slots=True)
+class _Group:
+    """Running totals for one tool x bot."""
+
+    tool: str
+    bot: str
+    calls: int = 0
+    main_calls: int = 0
+    without_tokens: int = 0
+    without_hash: int = 0
+    unverified_tokens: int = 0
+    worker_calls: int = 0
+    worker_verified_tokens: int = 0
+    refetches: int = 0
+    refetch_tokens: int = 0
+    known: int = 0
+    exposure: int = 0
+    verified: list[int] = field(default_factory=list)
+    # epoch -> [calls, exposure], until every call has shown which epochs are complete.
+    by_epoch: dict[int, list[int]] = field(default_factory=dict)
+
+
+def _epochs(turns: Iterable[Mapping[str, Any]], prot: set[str]
+            ) -> tuple[list[list[str]], dict[str, int], dict[str, str]]:
+    """Turn ids per epoch in order, each turn's epoch, and each turn's session."""
+    session_of: dict[str, str] = {}
+    by_session: dict[str, list[tuple]] = defaultdict(list)
+    for t in turns:
+        if not t.get("bot_id") or t["bot_id"].lower() in prot:
+            continue
+        key = t.get("agent_session_key")
+        session = session_of[t["id"]] = f"s:{key}" if key else f"t:{t['id']}"
+        by_session[session].append((t["created_at"], t["id"], _compacted(t.get("token_usage_json"))))
+    epochs: list[list[str]] = []
+    epoch_of: dict[str, int] = {}
+    for members in by_session.values():
+        members.sort()
+        for i, (_, turn_id, compacted) in enumerate(members):
+            if i == 0 or compacted:
+                epochs.append([])
+            epochs[-1].append(turn_id)
+            epoch_of[turn_id] = len(epochs) - 1
+    return epochs, epoch_of, session_of
+
+
+def _later_responses(responses: Iterable[Mapping[str, Any]], epochs: list[list[str]],
+                     epoch_of: Mapping[str, int]) -> dict[str, dict[str, int | None]]:
+    """turn -> response -> main responses after it in its epoch; None for a worker response."""
+    by_turn: dict[str, dict[str, int | None]] = {}
+    for r in responses:
+        if r["turn_id"] in epoch_of:
+            by_turn.setdefault(r["turn_id"], {})[r["response_id"]] = (
+                r["first_seen_seq"] if r.get("host_parent") is None else None)
+    for turn_ids in epochs:
+        later = 0
+        for turn_id in reversed(turn_ids):
+            seqs = by_turn.get(turn_id, {})
+            main = sorted(((seq, rid) for rid, seq in seqs.items() if seq is not None), reverse=True)
+            for _, rid in main:
+                seqs[rid] = later
+                later += 1
+    return by_turn
+
+
 def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any]],
             responses: Iterable[Mapping[str, Any]], *, protected: Sequence[str] = ()) -> dict:
-    """Per-bot totals and ranked tool x bot rows. Pure; inputs are fetched rows."""
+    """Per-bot totals and ranked tool x bot rows. Pure; inputs are fetched rows.
+
+    Reads each input once and keeps totals, not rows: hundreds of thousands of
+    live row objects make single sorts, frees and garbage collections long
+    enough to stall the app's event loop.
+    """
     prot = {p.lower() for p in protected}
-    calls = [c for c in calls if c.get("bot_id") and c["bot_id"].lower() not in prot]
-    turns = [t for t in turns if t.get("bot_id") and t["bot_id"].lower() not in prot]
-    turn_by_id = {t["id"]: t for t in turns}
-
-    # Epochs: per session key, turns in (created_at, id) order; compaction splits.
-    epoch_of: dict[str, tuple] = {}
-    turn_rank: dict[str, int] = {}
-    session_of: dict[str, str] = {}
-    by_session: dict[str, list] = defaultdict(list)
-    for t in turns:
-        key = t.get("agent_session_key")
-        session = f"s:{key}" if key else f"t:{t['id']}"
-        session_of[t["id"]] = session
-        by_session[session].append(t)
-    for session, ts in by_session.items():
-        ts.sort(key=lambda t: (t["created_at"], t["id"]))
-        n = 0
-        for i, t in enumerate(ts):
-            if i and _compacted(t.get("token_usage_json")):
-                n += 1
-            epoch_of[t["id"]] = (session, n)
-            turn_rank[t["id"]] = i
-
-    # (turn id, response id) -> (scope, position); built once, every call reuses it.
-    resp_by_key: dict[tuple, tuple] = {}
-    turns_with_resp: set[str] = set()
-    main_orders: dict[tuple, list] = defaultdict(list)
-    for r in responses:
-        turn_id, response_id = r["turn_id"], r["response_id"]
-        if turn_id not in turn_by_id:
-            continue
-        order = (turn_rank[turn_id], r["first_seen_seq"], response_id)
-        main = r.get("host_parent") is None
-        resp_by_key[(turn_id, response_id)] = ("main" if main else "worker", order)
-        turns_with_resp.add(turn_id)
-        if main:
-            main_orders[epoch_of[turn_id]].append(order)
-    for orders in main_orders.values():
-        orders.sort()
+    epochs, epoch_of, session_of = _epochs(turns, prot)
+    later_of = _later_responses(responses, epochs, epoch_of)
 
     # An epoch is incomplete if any of its turns lacks response rows or a call is unlinked.
-    incomplete: set[tuple] = {epoch_of[t] for t in turn_by_id if t not in turns_with_resp}
+    incomplete = {epoch for turn_id, epoch in epoch_of.items() if turn_id not in later_of}
 
-    rows: list[dict] = []
-    for c in calls:
-        turn_id = c.get("turn_id")
-        # Responses and epochs exist only for fetched turns, so a miss means no turn.
-        scope, order = resp_by_key.get((turn_id, c.get("response_id")), (None, None))
-        epoch = epoch_of.get(turn_id)
-        if epoch is not None and scope is None:
-            incomplete.add(epoch)
-        tokens = c.get("result_total_tokens")
-        verified = tokens is not None and c.get("result_accounting") == TOOL_RESULT_ACCOUNTING_VERSION
-        rows.append({"bot": c["bot_id"], "tool": c.get("tool_name") or "unknown",
-                     "tokens": tokens, "verified": verified, "hash": c.get("result_sha256"),
-                     "epoch": epoch, "scope": scope, "order": order,
-                     "session": session_of.get(turn_id)})
-
+    groups: dict[tuple[str, str], _Group] = {}
     # Refetch candidates: main stream, same epoch + tool + non-null hash, after the first.
-    seen: set[tuple] = set()
-    main_sorted = sorted((r for r in rows if r["scope"] == "main"), key=itemgetter("order"))
-    for r in main_sorted:
-        if r["hash"] is None:
+    # epoch -> (tool, hash) -> its earliest call so far: (later responses, verified tokens, group).
+    firsts: dict[int, dict[tuple, tuple]] = defaultdict(dict)
+    hashes: dict[str, Counter] = defaultdict(Counter)
+    sessions: dict[str, set] = defaultdict(set)
+    for c in calls:
+        bot = c.get("bot_id")
+        if not bot or bot.lower() in prot:
             continue
-        k = (r["epoch"], r["tool"], r["hash"])
-        r["refetch"] = k in seen
-        seen.add(k)
+        tool = c.get("tool_name") or "unknown"
+        g = groups.get((tool, bot))
+        if g is None:
+            g = groups[(tool, bot)] = _Group(tool, bot)
+        g.calls += 1
+        tokens, digest, turn_id = c.get("result_total_tokens"), c.get("result_sha256"), c.get("turn_id")
+        verified = tokens is not None and c.get("result_accounting") == TOOL_RESULT_ACCOUNTING_VERSION
+        if verified:
+            g.verified.append(tokens)
+        elif tokens is None:
+            g.without_tokens += 1
+        else:
+            g.unverified_tokens += tokens
+        if digest is None:
+            g.without_hash += 1
+        else:
+            hashes[tool][digest] += 1
+        epoch = epoch_of.get(turn_id)
+        if epoch is None:
+            continue  # no fetched turn: scope and exposure stay unknown
+        sessions[tool].add(session_of[turn_id])
+        linked = later_of.get(turn_id, {})
+        response_id = c.get("response_id")
+        if response_id not in linked:
+            incomplete.add(epoch)
+            continue
+        later = linked[response_id]
+        if later is None:
+            g.worker_calls += 1
+            if verified:
+                g.worker_verified_tokens += tokens
+            continue
+        g.main_calls += 1
+        if verified:
+            pending = g.by_epoch.setdefault(epoch, [0, 0])
+            pending[0] += 1
+            pending[1] += tokens * later
+        if digest is not None:
+            # Count every call, then take each key's earliest one back out below.
+            counted = tokens if verified else 0
+            g.refetches += 1
+            g.refetch_tokens += counted
+            first = firsts[epoch].get((tool, digest))
+            if first is None or later > first[0]:
+                firsts[epoch][(tool, digest)] = (later, counted, g)
 
-    for r in rows:
-        r["exposure"] = None
-        if r["scope"] == "main" and r["verified"] and r["epoch"] not in incomplete:
-            orders = main_orders[r["epoch"]]
-            later = len(orders) - bisect_right(orders, r["order"])
-            r["exposure"] = r["tokens"] * later
+    while firsts:
+        for _, counted, g in firsts.popitem()[1].values():
+            g.refetches -= 1
+            g.refetch_tokens -= counted
 
     bots: dict[str, dict] = {}
-    for r in rows:
-        b = bots.setdefault(r["bot"], {
-            "bot_id": r["bot"], "calls": 0, "verified_tokens": 0, "unverified_tokens": 0,
+    for g in groups.values():
+        for epoch, (known, exposure) in g.by_epoch.items():
+            if epoch not in incomplete:
+                g.known += known
+                g.exposure += exposure
+        b = bots.setdefault(g.bot, {
+            "bot_id": g.bot, "calls": 0, "verified_tokens": 0, "unverified_tokens": 0,
             "calls_without_tokens": 0, "calls_without_hash": 0, "worker_calls": 0,
             "worker_verified_tokens": 0, "refetch_candidates": 0, "refetch_candidate_tokens": 0,
             "exposure_tokens": 0, "exposure_unknown_calls": 0})
-        b["calls"] += 1
-        if r["tokens"] is None:
-            b["calls_without_tokens"] += 1
-        elif r["verified"]:
-            b["verified_tokens"] += r["tokens"]
-        else:
-            b["unverified_tokens"] += r["tokens"]
-        if r["hash"] is None:
-            b["calls_without_hash"] += 1
-        if r["scope"] == "worker":
-            b["worker_calls"] += 1
-            if r["verified"]:
-                b["worker_verified_tokens"] += r["tokens"]
-        if r.get("refetch"):
-            b["refetch_candidates"] += 1
-            if r["verified"]:
-                b["refetch_candidate_tokens"] += r["tokens"]
-        if r["exposure"] is None:
-            b["exposure_unknown_calls"] += 1
-        else:
-            b["exposure_tokens"] += r["exposure"]
+        b["calls"] += g.calls
+        b["verified_tokens"] += sum(g.verified)
+        b["unverified_tokens"] += g.unverified_tokens
+        b["calls_without_tokens"] += g.without_tokens
+        b["calls_without_hash"] += g.without_hash
+        b["worker_calls"] += g.worker_calls
+        b["worker_verified_tokens"] += g.worker_verified_tokens
+        b["refetch_candidates"] += g.refetches
+        b["refetch_candidate_tokens"] += g.refetch_tokens
+        b["exposure_tokens"] += g.exposure
+        b["exposure_unknown_calls"] += g.calls - g.known
 
-    # Static is a property of the tool across all (visible) bots.
-    by_tool: dict[str, list] = defaultdict(list)
-    for r in rows:
-        by_tool[r["tool"]].append(r)
-    static_tools = set()
-    for tool, rs in by_tool.items():
-        hashes = Counter(r["hash"] for r in rs if r["hash"] is not None)
-        # Calls without a fetched turn add no session diversity.
-        sessions = {r["session"] for r in rs if r["session"] is not None}
-        if (len(rs) >= STATIC_MIN_CALLS and len(sessions) >= STATIC_MIN_SESSIONS and hashes
-                and hashes.most_common(1)[0][1] / len(rs) >= STATIC_SHARE):
-            static_tools.add(tool)
+    # Static is a property of the tool across all (visible) bots. Calls without
+    # a fetched turn add no session diversity.
+    tool_calls: Counter = Counter()
+    for g in groups.values():
+        tool_calls[g.tool] += g.calls
+    static_tools = {
+        tool for tool, n in tool_calls.items()
+        if n >= STATIC_MIN_CALLS and len(sessions.get(tool, ())) >= STATIC_MIN_SESSIONS
+        and tool in hashes and max(hashes[tool].values()) / n >= STATIC_SHARE}
 
-    groups: dict[tuple, list] = defaultdict(list)
-    for r in rows:
-        groups[(r["tool"], r["bot"])].append(r)
     ranked, low_sample = [], []
-    for (tool, bot), rs in groups.items():
-        known = [r for r in rs if r["exposure"] is not None]
-        if not known:
+    for g in groups.values():
+        if not g.known:
             continue  # unverified, worker or unlinked only: never ranked
-        main = [r for r in rs if r["scope"] == "main"]
-        refetches = sum(1 for r in main if r.get("refetch"))
-        p95 = _p95([r["tokens"] for r in rs if r["verified"]])
-        row = {"tool_name": tool, "bot_id": bot, "calls": len(rs), "ranked_calls": len(known),
-               "hash_coverage": round(sum(1 for r in rs if r["hash"] is not None) / len(rs), 4),
-               "verified_tokens": sum(r["tokens"] for r in rs if r["verified"]),
-               "exposure_tokens": sum(r["exposure"] for r in known),
-               "refetch_candidates": refetches, "p95_verified_tokens": p95,
-               "classes": [], "owner": None, "low_sample": len(rs) < LOW_SAMPLE_CALLS}
+        p95 = _p95(g.verified)
+        row = {"tool_name": g.tool, "bot_id": g.bot, "calls": g.calls, "ranked_calls": g.known,
+               "hash_coverage": round((g.calls - g.without_hash) / g.calls, 4),
+               "verified_tokens": sum(g.verified),
+               "exposure_tokens": g.exposure,
+               "refetch_candidates": g.refetches, "p95_verified_tokens": p95,
+               "classes": [], "owner": None, "low_sample": g.calls < LOW_SAMPLE_CALLS}
         if row["low_sample"]:
             low_sample.append(row)
             continue
         met = {"oversized": p95 is not None and p95 >= OVERSIZED_P95_TOKENS,
-               "static": tool in static_tools,
-               "refetch": bool(main) and refetches / len(main) >= REFETCH_SHARE}
+               "static": g.tool in static_tools,
+               "refetch": bool(g.main_calls) and g.refetches / g.main_calls >= REFETCH_SHARE}
         row["classes"] = [c for c in CLASS_ORDER if met[c]]
         row["owner"] = OWNERS[row["classes"][0]] if row["classes"] else None
         ranked.append(row)
