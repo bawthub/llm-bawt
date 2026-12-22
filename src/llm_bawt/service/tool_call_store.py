@@ -210,6 +210,17 @@ CLONE_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS ix_tool_call_records_bash_clone ON tool_call_records "
     f"(user_id, created_at) WHERE {CLONE_CANDIDATE_SQL}"
 )
+# TASK-3751: every column the tool-waste report (usage/tool_waste.py) reads, so
+# a window of calls never touches the wide argument/result rows.
+WASTE_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_waste ON tool_call_records (created_at) "
+    "INCLUDE (bot_id, turn_id, tool_name, response_id, result_total_tokens, "
+    "result_accounting, result_sha256)"
+)
+# An index-only scan still visits the row on any page not vacuumed since it
+# changed. The default 20% threshold leaves this table unvacuumed for days.
+VACUUM_SCALE = "autovacuum_vacuum_scale_factor=0.02"
+VACUUM_SQL = f"ALTER TABLE tool_call_records SET ({VACUUM_SCALE})"
 
 
 class ToolCallStore:
@@ -254,9 +265,14 @@ class ToolCallStore:
                 # TASK-594: content-addressed lookup for the TTL prune keep-set.
                 "CREATE INDEX IF NOT EXISTS ix_tool_call_records_blob_key ON tool_call_records (result_blob_key)",
                 CLONE_INDEX_SQL,
+                WASTE_INDEX_SQL,
             )
             for statement in statements:
                 conn.execute(sa_text(statement))
+            if not conn.execute(sa_text(
+                "SELECT 1 FROM pg_class WHERE oid = to_regclass('tool_call_records')"
+                " AND :option = ANY(reloptions)"), {"option": VACUUM_SCALE}).first():
+                conn.execute(sa_text(VACUUM_SQL))
             # Path recall works without it, only slower; never fail startup
             # on an installation without pg_trgm.
             if conn.execute(sa_text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")).first():

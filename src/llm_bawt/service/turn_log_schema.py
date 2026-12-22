@@ -16,6 +16,14 @@ from sqlmodel import Field, SQLModel, Session, select
 
 logger = logging.getLogger("llm_bawt.service.turn_logs")
 
+# TASK-3751: the few turns whose usage records a context action (compaction).
+# Queries must use this exact predicate so PostgreSQL picks the partial index.
+CONTEXT_ACTION_SQL = "token_usage_json LIKE '%\"context_action\"%'"
+CONTEXT_ACTION_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS ix_turn_logs_context_action ON turn_logs (created_at) "
+    f"WHERE {CONTEXT_ACTION_SQL}"
+)
+
 
 # Terminal turn statuses — a turn in any of these is finished and no longer
 # "in turn".  Non-terminal (in-progress) statuses are "streaming" (streaming
@@ -353,6 +361,7 @@ def bootstrap_turn_log_schema(conn) -> None:
             "CREATE INDEX IF NOT EXISTS ix_turn_logs_active"
             " ON turn_logs (bot_id, created_at) WHERE ended_at IS NULL"
         ))
+        conn.execute(sa_text(CONTEXT_ACTION_INDEX_SQL))
         # One-time backfill: existing already-finished rows have NULL
         # ended_at after the column add, which would make every recent
         # completed turn look in-flight to active_only.  Stamp them from

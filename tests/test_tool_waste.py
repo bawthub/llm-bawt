@@ -205,3 +205,24 @@ def test_route_reports_every_bot_when_none_is_protected(engine, monkeypatch):
     with engine.connect() as conn:
         out = usage_routes.tool_waste_report(conn, 7)
     assert "guarded" in [b["bot_id"] for b in out["bots"]]
+
+
+def test_fetch_still_sees_compaction_without_loading_every_usage_blob(engine):
+    now = datetime.now(timezone.utc)
+    with Session(engine) as s:
+        for i, usage in enumerate((json.dumps({"input_tokens": 5}), COMPACT)):
+            s.add(TurnLog(id=f"c{i}", bot_id="beta", agent_session_key="c", token_usage_json=usage,
+                          created_at=now + timedelta(seconds=i)))
+            s.add(LlmResponseRecord(turn_id=f"c{i}", response_id="a", first_seen_seq=1,
+                                    created_at=now, updated_at=now))
+            s.add(ToolCallRecord(bot_id="beta", turn_id=f"c{i}", tool_name="Read", response_id="a",
+                                 result_total_tokens=40, result_accounting=V, result_sha256="h"))
+        s.commit()
+    with engine.connect() as conn:
+        _, turns, _ = tw.fetch(conn, days=7, protected=[])
+        out = tw.report(conn, days=7, protected=[])
+    usage = {t["id"]: t["token_usage_json"] for t in turns}
+    assert usage["c0"] is None and usage["c1"] == COMPACT
+    # The compaction splits the session: nothing carries over and nothing repeats.
+    beta = _bot(out, "beta")
+    assert beta["exposure_tokens"] == 0 and beta["refetch_candidates"] == 0

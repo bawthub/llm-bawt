@@ -33,11 +33,14 @@ import math
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from operator import itemgetter
 from typing import Any, Iterable, Mapping, Sequence
 
 from sqlalchemy import bindparam, text
 
 from agent_bridge.tool_results import TOOL_RESULT_ACCOUNTING_VERSION
+
+from ..turn_log_schema import CONTEXT_ACTION_SQL
 
 MAX_DAYS = 30
 TOP_N = 20
@@ -66,6 +69,14 @@ def _compacted(token_usage_json: str | None) -> bool:
             and usage.get("context_action_outcome") == "success")
 
 
+def _dicts(result) -> list[dict]:
+    """Plain dicts straight from the driver; SQLAlchemy's row objects cost several times the query."""
+    keys = tuple(result.keys())
+    rows = [dict(zip(keys, row)) for row in result.cursor.fetchall()]
+    result.close()
+    return rows
+
+
 def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = None
           ) -> tuple[list[dict], list[dict], list[dict]]:
     """Windowed rows for :func:`compute`, protected and bot-less rows excluded in SQL."""
@@ -73,26 +84,34 @@ def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = N
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     prot = sorted({p.lower() for p in protected}) or ["\x00"]
     params = {"since": since, "prot": prot}
-    calls = conn.execute(text("""
+    calls = _dicts(conn.execute(text("""
         SELECT c.bot_id, c.turn_id, c.tool_name, c.response_id, c.result_total_tokens,
                c.result_accounting, c.result_sha256
         FROM tool_call_records c
         WHERE c.created_at >= :since AND c.bot_id IS NOT NULL
           AND lower(c.bot_id) NOT IN :prot
-    """).bindparams(bindparam("prot", expanding=True)), params).mappings().all()
-    turns = conn.execute(text("""
-        SELECT t.id, t.bot_id, t.created_at, t.agent_session_key, t.token_usage_json
+    """).bindparams(bindparam("prot", expanding=True)), params))
+    turns = _dicts(conn.execute(text("""
+        SELECT t.id, t.bot_id, t.created_at, t.agent_session_key
         FROM turn_logs t
         WHERE t.created_at >= :since AND t.bot_id IS NOT NULL
           AND lower(t.bot_id) NOT IN :prot
-    """).bindparams(bindparam("prot", expanding=True)), params).mappings().all()
-    responses = conn.execute(text("""
+    """).bindparams(bindparam("prot", expanding=True)), params))
+    # Usage JSON is several KB per turn and only compaction is read from it, so
+    # fetch it for the few turns that record a context action (partial index).
+    usage = dict(conn.execute(text(f"""
+        SELECT id, token_usage_json FROM turn_logs
+        WHERE created_at >= :since AND {CONTEXT_ACTION_SQL}
+    """), {"since": since}).tuples().all())
+    responses = _dicts(conn.execute(text("""
         SELECT r.turn_id, r.response_id, r.host_parent, r.first_seen_seq
         FROM llm_response_records r JOIN turn_logs t ON t.id = r.turn_id
         WHERE t.created_at >= :since AND t.bot_id IS NOT NULL
           AND lower(t.bot_id) NOT IN :prot
-    """).bindparams(bindparam("prot", expanding=True)), params).mappings().all()
-    return [dict(r) for r in calls], [dict(r) for r in turns], [dict(r) for r in responses]
+    """).bindparams(bindparam("prot", expanding=True)), params))
+    for t in turns:
+        t["token_usage_json"] = usage.get(t["id"])
+    return calls, turns, responses
 
 
 def _p95(values: list[int]) -> int | None:
@@ -129,17 +148,20 @@ def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any
             epoch_of[t["id"]] = (session, n)
             turn_rank[t["id"]] = i
 
-    resp_by_key: dict[tuple, Mapping] = {}
+    # (turn id, response id) -> (scope, position); built once, every call reuses it.
+    resp_by_key: dict[tuple, tuple] = {}
     turns_with_resp: set[str] = set()
     main_orders: dict[tuple, list] = defaultdict(list)
     for r in responses:
-        if r["turn_id"] not in turn_by_id:
+        turn_id, response_id = r["turn_id"], r["response_id"]
+        if turn_id not in turn_by_id:
             continue
-        resp_by_key[(r["turn_id"], r["response_id"])] = r
-        turns_with_resp.add(r["turn_id"])
-        if r.get("host_parent") is None:
-            order = (turn_rank[r["turn_id"]], r["first_seen_seq"], r["response_id"])
-            main_orders[epoch_of[r["turn_id"]]].append(order)
+        order = (turn_rank[turn_id], r["first_seen_seq"], response_id)
+        main = r.get("host_parent") is None
+        resp_by_key[(turn_id, response_id)] = ("main" if main else "worker", order)
+        turns_with_resp.add(turn_id)
+        if main:
+            main_orders[epoch_of[turn_id]].append(order)
     for orders in main_orders.values():
         orders.sort()
 
@@ -148,25 +170,22 @@ def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any
 
     rows: list[dict] = []
     for c in calls:
-        turn = turn_by_id.get(c.get("turn_id"))
-        resp = resp_by_key.get((c.get("turn_id"), c.get("response_id"))) if turn else None
-        epoch = epoch_of.get(c.get("turn_id")) if turn else None
-        if epoch is not None and resp is None:
+        turn_id = c.get("turn_id")
+        # Responses and epochs exist only for fetched turns, so a miss means no turn.
+        scope, order = resp_by_key.get((turn_id, c.get("response_id")), (None, None))
+        epoch = epoch_of.get(turn_id)
+        if epoch is not None and scope is None:
             incomplete.add(epoch)
         tokens = c.get("result_total_tokens")
         verified = tokens is not None and c.get("result_accounting") == TOOL_RESULT_ACCOUNTING_VERSION
-        scope = None if resp is None else ("main" if resp.get("host_parent") is None else "worker")
         rows.append({"bot": c["bot_id"], "tool": c.get("tool_name") or "unknown",
                      "tokens": tokens, "verified": verified, "hash": c.get("result_sha256"),
-                     "epoch": epoch, "scope": scope, "resp": resp,
-                     "session": session_of.get(c.get("turn_id"))})
+                     "epoch": epoch, "scope": scope, "order": order,
+                     "session": session_of.get(turn_id)})
 
     # Refetch candidates: main stream, same epoch + tool + non-null hash, after the first.
     seen: set[tuple] = set()
-    main_sorted = sorted(
-        (r for r in rows if r["scope"] == "main"),
-        key=lambda r: (turn_rank[r["resp"]["turn_id"]], r["resp"]["first_seen_seq"],
-                       r["resp"]["response_id"]))
+    main_sorted = sorted((r for r in rows if r["scope"] == "main"), key=itemgetter("order"))
     for r in main_sorted:
         if r["hash"] is None:
             continue
@@ -177,10 +196,8 @@ def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any
     for r in rows:
         r["exposure"] = None
         if r["scope"] == "main" and r["verified"] and r["epoch"] not in incomplete:
-            resp = r["resp"]
             orders = main_orders[r["epoch"]]
-            later = len(orders) - bisect_right(
-                orders, (turn_rank[resp["turn_id"]], resp["first_seen_seq"], resp["response_id"]))
+            later = len(orders) - bisect_right(orders, r["order"])
             r["exposure"] = r["tokens"] * later
 
     bots: dict[str, dict] = {}
