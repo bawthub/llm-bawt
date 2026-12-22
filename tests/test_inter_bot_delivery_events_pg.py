@@ -338,10 +338,23 @@ def test_a_rolled_back_savepoint_drops_only_its_own_rows(ledger):
     assert [e["payload"]["phase"] for e in _events(ledger, dropped.id)] == ["QUEUED"]
 
 
-def test_a_missing_default_user_makes_bot_relays_audit_only(ledger, monkeypatch):
+def test_without_a_default_user_a_bot_relay_reaches_its_delivery_user(ledger, monkeypatch):
+    """TASK-3812: an install without DEFAULT_USER still shows relays to their user."""
     from llm_bawt.utils.config import config
 
     monkeypatch.setattr(config, "DEFAULT_USER", None, raising=False)
+    sender = ledger.bot()
+    record, _ = _send(ledger, sender, ledger.bot())
+    (event,) = _events(ledger, record.id)
+    assert event["visibility"] == "user_feed" and event["user_id"] == ledger.user
+    assert event["bot_id"] == sender and event["payload"] == {"phase": "QUEUED"}
+
+
+def test_a_bot_relay_with_no_user_at_all_is_audit_only(ledger, monkeypatch):
+    from llm_bawt.utils.config import config
+
+    monkeypatch.setattr(config, "DEFAULT_USER", None, raising=False)
+    monkeypatch.setattr(ledger, "user", None)
     record, _ = _send(ledger, ledger.bot(), ledger.bot())
     (event,) = _events(ledger, record.id)
     assert event["visibility"] == "audit_only" and event["user_id"] is None
