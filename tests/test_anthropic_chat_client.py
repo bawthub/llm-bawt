@@ -221,3 +221,99 @@ def test_failed_tool_result_carries_is_error():
         {"type": "tool_result", "tool_use_id": "t1", "content": "bad id", "is_error": True},
         {"type": "tool_result", "tool_use_id": "t2", "content": "ok"},
     ]
+
+
+def _prefix_checking_client(*bodies: bytes) -> tuple[AnthropicChatClient, list[dict]]:
+    """A server that, like current Claude models, returns 400 for a thinking
+    block replayed with a different system prompt or tools list than it was
+    created with. Signatures in ``bodies`` must be unique."""
+    sent: list[dict] = []
+    queue = list(bodies)
+    made_with: dict[str, str] = {}
+
+    def record(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        prefix = json.dumps([body.get("system"), body.get("tools")])
+        for i, turn in enumerate(body["messages"]):
+            for j, block in enumerate(turn["content"] if isinstance(turn["content"], list) else []):
+                if block["type"] == "thinking" and made_with[block["signature"]] != prefix:
+                    return httpx2.Response(400, json={"type": "error", "error": {
+                        "type": "invalid_request_error",
+                        "message": f"messages.{i}.content.{j}: Invalid `signature` in `thinking` block. "
+                                   "The block is bound to a different conversation. Remove the block, or set "
+                                   "`thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".",
+                    }})
+        reply = queue.pop(0)
+        for line in reply.decode().splitlines():
+            if line.startswith("data: ") and "signature_delta" in line:
+                made_with[json.loads(line[6:])["delta"]["signature"]] = prefix
+        return httpx2.Response(200, content=reply, headers={"content-type": "text/event-stream"})
+
+    client = AnthropicChatClient("m", Config(), base_url="https://a.example", api_key="k")
+    client.client = anthropic.Anthropic(
+        api_key="k", base_url="https://a.example", max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(record)),
+    )
+    return client, sent
+
+
+def _tool(name: str) -> dict:
+    return {"type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {}}}}
+
+
+def _signatures(body: dict) -> list[str]:
+    return [b["signature"] for t in body["messages"] if isinstance(t["content"], list)
+            for b in t["content"] if b["type"] == "thinking"]
+
+
+def test_tools_loaded_mid_reply_drop_stale_thinking_and_keep_going():
+    """TASK-3952: two tool loads in one reply, then a follow-up turn."""
+    def step(n):
+        return _reply([{**THINK, "signature": f"sig-{n}"}, {**CALL, "id": f"toolu_{n}"}], "tool_use")
+
+    client, sent = _prefix_checking_client(
+        step(1), step(2), step(3), step(4),
+        _reply([{"type": "text", "text": "Done."}], "end_turn"),
+        _reply([{"type": "text", "text": "Again."}], "end_turn"),
+    )
+    history = [Message(role="user", content="hi")]
+    # A tool loads before rounds 2 and 4; rounds 3 and 5 keep the same list.
+    a, ab, abc = [_tool("a")], [_tool("a"), _tool("b")], [_tool("a"), _tool("b"), _tool("c")]
+    for tools in (a, ab, ab, abc):
+        call = list(client.stream_with_tools(history, tools_schema=tools))[-1]["tool_calls"][0]
+        history += [
+            Message(role="assistant", content="", tool_calls=[
+                {"id": call["id"], "name": "lookup", "arguments": call["function"]["arguments"]}]),
+            Message(role="tool", content="ok", tool_call_id=call["id"]),
+        ]
+    assert list(client.stream_with_tools(history, tools_schema=abc)) == ["Done."]
+
+    # One refused request per load; thinking made since the load is replayed.
+    assert [_signatures(b) for b in sent] == [
+        [], ["sig-1"], [], ["sig-2"], ["sig-2", "sig-3"], [], ["sig-4"]]
+    assert [b["type"] for b in sent[2]["messages"][1]["content"]] == ["tool_use"]
+    assert all(b["thinking"] == {"type": "adaptive", "display": "summarized"} for b in sent)
+    assert client._rejected_fields == set()
+
+    history += [Message(role="assistant", content="Done."), Message(role="user", content="more")]
+    follow_up = [Message(role="system", content="new prompt"), *history]
+    assert list(client.stream_with_tools(follow_up, tools_schema=abc)) == ["Again."]
+
+
+def test_stale_thinking_error_is_retried_only_once():
+    sent: list[dict] = []
+
+    def refuse(request):
+        sent.append(json.loads(request.content))
+        return httpx2.Response(400, json={"type": "error", "error": {
+            "type": "invalid_request_error", "message": "The block is bound to a different conversation."}})
+
+    client, _ = _client()
+    client.client = anthropic.Anthropic(
+        api_key="k", base_url="https://a.example", max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(refuse)),
+    )
+    with pytest.raises(anthropic.BadRequestError):
+        list(client.stream_with_tools([Message(role="user", content="hi")]))
+    assert len(sent) == 2

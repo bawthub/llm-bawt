@@ -9,6 +9,9 @@ and, when the model calls tools, one ``{"tool_calls": [...], "content": ...}``.
 Within a tool loop the assistant turn is replayed with its original blocks
 (thinking with signature, text, tool_use): Messages models require their
 thinking blocks back unchanged next to the tool results they led to.
+Claude also ties each block to the system prompt, tools and messages before
+it, so a tool loaded mid-reply invalidates the earlier ones (TASK-3952); the
+kept blocks are then dropped and the request is sent again without them.
 """
 
 from __future__ import annotations
@@ -33,6 +36,9 @@ THINKING = {"type": "adaptive", "display": "summarized"}
 MIN_MAX_TOKENS = 16000
 #: Tool-loop turns whose assistant blocks are kept for replay.
 _REPLAY_LIMIT = 32
+#: The 400 for a thinking block whose prefix (system, tools, earlier messages)
+#: changed. It has no error code; Anthropic documents this phrase to match on.
+_STALE_THINKING = "bound to a different conversation"
 #: Label for a system note that arrives after the conversation started.
 _NOTE_PREFIX = "[System note]\n"
 
@@ -197,6 +203,7 @@ class AnthropicChatClient(AnthropicMessagesClient):
             optional["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
 
         sent = {k: v for k, v in optional.items() if k not in self._rejected_fields}
+        dropped_thinking = False
         while True:
             produced = False
             try:
@@ -215,6 +222,15 @@ class AnthropicChatClient(AnthropicMessagesClient):
                     final = stream.get_final_message()
                 break
             except BadRequestError as error:
+                # Checked first: this message names `thinking` too, but the
+                # field is fine and must stay on.
+                if _STALE_THINKING in str(error).lower() and not (produced or dropped_thinking):
+                    logger.info("%s: conversation prefix changed; resending without earlier thinking", self.model)
+                    dropped_thinking = True
+                    # All of them: removing one from the middle invalidates the rest.
+                    self._replay.clear()
+                    payload["messages"] = self._chat_turns(messages)[1]
+                    continue
                 field = None if produced else self._rejected_field(error, sent)
                 if field is None:
                     raise
