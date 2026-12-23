@@ -235,3 +235,22 @@ def test_a_service_that_ignores_sigterm_is_killed_after_the_wait_and_exit_is_non
     assert f"force killing: {service_pid}" in out
     assert not _alive(service_pid) and not _alive(mcp_pid)
     assert "[server] Shutdown complete" in out
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+def test_a_container_start_ignores_pid_files_left_by_a_run_that_was_cut_off(stack, tmp_path):
+    """After a power loss the old pids get reused, here by a process that is alive."""
+    start, fake, app = stack
+    marker = tmp_path / "dockerenv"
+    marker.touch()
+    run_dir = app / ".run"
+    run_dir.mkdir()
+    for name in ("llm-service.pid", "mcp-server.pid"):
+        (run_dir / name).write_text(f"{os.getpid()}\n")
+
+    # start() returns only once both services are really running.
+    start(LLM_BAWT_CONTAINER_MARKER=str(marker))
+
+    assert (run_dir / "llm-service.pid").read_text().strip() == (fake / "service.pid").read_text()
+    assert (run_dir / "mcp-server.pid").read_text().strip() == (fake / "mcp.pid").read_text()

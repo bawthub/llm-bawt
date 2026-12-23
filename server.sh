@@ -303,6 +303,13 @@ prepare_retrieval_metrics() {
 
 case "$cmd" in
   start)
+    # A container starts with nothing running, but keeps the pid files of a run
+    # that was cut off (power loss, a killed VM). Their numbers get reused: the
+    # new MCP server can hold the old service pid, and the service would then
+    # count as running and never start (TASK-3820).
+    if [[ "$LOG_MODE" == "stdout" && -e "$CONTAINER_MARKER" ]]; then
+      rm -f -- "$MCP_PID_FILE" "$SERVICE_PID_FILE"
+    fi
     prepare_retrieval_metrics
     if [[ "$LOG_MODE" == "stdout" ]]; then
       trap 'shutdown_foreground SIGTERM' TERM
