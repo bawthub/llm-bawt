@@ -101,17 +101,23 @@ class DeliveryClaim:
                     """), {"id": head["id"]}).mappings().first(), reason_code=reason_code)
                     return None
                 from .service.approval_fanout import claim_fence
+                from .service.house_continuation import claim_fence as house_move_fence
 
                 # TASK-1661: an approval notice whose approver lost eligibility (or
                 # whose card was decided) since enqueue is cancelled, not run.
-                fenced = claim_fence(conn, head)
+                fenced, fence_code = claim_fence(conn, head), "approval_fenced"
+                if fenced is None:
+                    # TASK-3935: so is a house move's follow-up after a Stop, or
+                    # once another message already started the next turn.
+                    fenced = house_move_fence(conn, head, stop_requested=store._explicit_stop_requested)
+                    fence_code = "house_move_not_needed"
                 if fenced is not None:
                     cancelled = conn.execute(sa_text("""
                         UPDATE inter_bot_deliveries SET status='CANCELLED',
                             next_retry_at=NULL, last_error=:reason, updated_at=now()
                         WHERE id=:id AND status='QUEUED' RETURNING *
                     """), {"id": head["id"], "reason": fenced}).mappings().first()
-                    DeliveryTransitionEvents.stage(conn, cancelled, reason_code="approval_fenced")
+                    DeliveryTransitionEvents.stage(conn, cancelled, reason_code=fence_code)
                     if cancelled is not None:
                         # TASK-2142: a requeued notice's re-armed row must not outlive it.
                         from .inter_bot_delivery_recovery import DeliveryLeaseRecovery

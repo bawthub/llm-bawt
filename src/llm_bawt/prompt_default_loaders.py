@@ -195,6 +195,12 @@ def load_ops_quiesce_resume() -> str:
     return DEFAULT_RESUME
 
 
+def load_houses_move_in_continue() -> str:
+    from .service.house_continuation import DEFAULT_CONTINUE
+
+    return DEFAULT_CONTINUE
+
+
 def load_schedule_wakeup_failed() -> str:
     from .service.wakeup_failure import DEFAULT_FAILED_NOTICE
 

@@ -501,3 +501,43 @@ def test_route_recycles_the_stale_house_it_refused(api, monkeypatch):
     refused = api.call("POST", "/move-in", "alpha", json={"house": "h2"})
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "stale"
     assert api.calls == [("recycle", "h2")] and api.store.writes == []
+
+
+# --------------------------------------------- carrying on in the house (TASK-3935)
+
+
+@pytest.fixture
+def follow_up(api, monkeypatch):
+    """Whether the route's follow-up is queued, and what it was asked for."""
+    from llm_bawt.service import house_continuation
+
+    state = SimpleNamespace(asked=[], queued=True)
+
+    def enqueue(dispatcher, context, house):
+        state.asked.append((context.bot_id, house))
+        return object() if state.queued else None
+
+    monkeypatch.setattr(house_continuation, "enqueue", enqueue)
+    return state
+
+
+def test_a_move_queues_the_next_turn_and_says_this_one_ends(api, follow_up):
+    moved = api.call("POST", "/move-in", "alpha", json={}).json()
+    assert moved["house"] == "h2" and moved["end_turn"] is True
+    assert "Stop now" in moved["effective"] and "h2" in moved["effective"]
+    assert follow_up.asked == [("alpha", "h2")]
+
+
+def test_no_follow_up_when_refused_unchanged_or_moving_out(api, follow_up):
+    assert api.call("POST", "/move-in", "alpha", json={"house": "h1"}).status_code == 409
+    same = api.call("POST", "/move-in", "beta", json={}).json()
+    assert same["changed"] is False and "end_turn" not in same
+    assert "end_turn" not in api.call("POST", "/move-out", "beta").json()
+    assert follow_up.asked == []
+
+
+def test_a_move_whose_follow_up_was_not_queued_never_ends_the_turn(api, follow_up):
+    follow_up.queued = False
+    moved = api.call("POST", "/move-in", "alpha", json={}).json()
+    assert moved["changed"] is True and "end_turn" not in moved
+    assert moved["effective"].startswith("next turn")

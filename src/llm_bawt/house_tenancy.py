@@ -29,7 +29,8 @@ two bots racing for one house get one winner and one ``occupied`` refusal. The
 write goes through ``upsert`` with ``expected_fields``, which audits it.
 
 A move takes effect at the bot's next turn; the current turn finishes where it
-was admitted.
+was admitted. After a move-in the route queues that next turn itself and the
+current one ends (:mod:`llm_bawt.service.house_continuation`).
 """
 from __future__ import annotations
 
@@ -240,6 +241,17 @@ class MoveResult:
         if self.changed:
             out["effective"] = "next turn; this turn finishes where it is"
         return out
+
+
+def continues_in(house: str) -> dict[str, Any]:
+    """The move-in result once a turn in ``house`` is queued (TASK-3935).
+
+    ``end_turn`` is what the Claude bridge's PostToolUse hook acts on.
+    """
+    return {"end_turn": True, "effective": (
+        f"Stop now: this turn ends here, and a new turn starts by itself in {house} to carry on "
+        "this work. Don't schedule a wake-up or start anything else first. If another message "
+        f"starts your next turn instead, it runs in {house} too: handle it, then carry on.")}
 
 
 def _tenants(conn: Any) -> dict[str, list[tuple[str, bool]]]:

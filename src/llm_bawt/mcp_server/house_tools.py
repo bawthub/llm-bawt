@@ -19,7 +19,8 @@ async def self_house(action: Literal["list", "move_in", "move_out"] = "list",
     """List houses, move yourself into a free one, or move out of your own.
 
     move_in takes ``house`` or, omitted, any free one; an occupied house is
-    refused. Applies from your next turn. Never pins.
+    refused. Never pins. After a move_in your turn ends and a new one starts by
+    itself in the house to carry on your work; move_out applies next turn.
 
     Args:
         action: list | move_in | move_out.

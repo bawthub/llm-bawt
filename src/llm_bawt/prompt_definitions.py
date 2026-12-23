@@ -84,6 +84,7 @@ from .prompt_default_loaders import (
     load_ops_blocked_notification,
     load_ops_quiesce_end_turn_new_turn,
     load_ops_quiesce_end_turn_no_receipt,
+    load_houses_move_in_continue,
     load_ops_quiesce_receipt,
     load_ops_quiesce_interrupt_frame,
     load_ops_quiesce_request,
@@ -1003,6 +1004,18 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "bot's own ops_quiesce_ack note is appended. It must tell the bot to pick "
             "its work up again and not to re-run the operation. Used verbatim; a blank "
             "body falls back to the seed. Target-bot overrides supported."
+        )},
+    ),
+    "houses.move_in_continue": PromptDefinition(
+        key="houses.move_in_continue",
+        title="House Move: Carry On",
+        category="agent_execution",
+        loader=load_houses_move_in_continue,
+        metadata={"notes": (
+            "TASK-3935: the system delivery that starts a bot's next turn inside the house "
+            "it just moved into. {house} is replaced with the house id. It must tell the bot "
+            "to carry on its work and not to move again. A blank body falls back to the "
+            "seed. Target-bot overrides supported."
         )},
     ),
     "schedule.wakeup_failed": PromptDefinition(

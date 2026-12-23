@@ -2,6 +2,8 @@
 
 * ``GET  /v1/houses/self``          houses, their live harnesses and tenants
 * ``POST /v1/houses/self/move-in``  ``{"house": "h1"}`` or ``{}`` for any free one
+  and, when the bot's house changed, one queued turn that carries on in it
+  (:mod:`..house_continuation`); the result then says ``end_turn: true``
 * ``POST /v1/houses/self/move-out`` vacate the caller's own house
 
 The caller is the bot in the signed turn capability
@@ -19,7 +21,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import house_tenancy
-from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
+from ...task_turn_context import (TASK_TURN_CONTEXT_HEADER, TaskTurnContext, TaskTurnContextError,
+                                  open_task_turn_context)
 from ..dependencies import get_bot_profile_store, get_service
 from .service_auth import NO_STORE, read_body
 
@@ -32,12 +35,16 @@ class MoveIn(BaseModel):
     house: str | None = Field(default=None, max_length=64)
 
 
-def _caller(request: Request) -> str:
+def _turn(request: Request) -> TaskTurnContext:
     try:
-        return open_task_turn_context(request.headers.get(TASK_TURN_CONTEXT_HEADER)).bot_id.strip().lower()
+        return open_task_turn_context(request.headers.get(TASK_TURN_CONTEXT_HEADER))
     except TaskTurnContextError as exc:
         raise HTTPException(403, {"code": "unauthorized", "message": str(exc)},
                             headers=NO_STORE) from exc
+
+
+def _caller(request: Request) -> str:
+    return _turn(request).bot_id.strip().lower()
 
 
 def _state() -> house_tenancy.HouseState:
@@ -99,6 +106,13 @@ def _after_move(slug: str, result: house_tenancy.MoveResult) -> None:
         house_lease.request_recycle(service.config, result.vacated)
 
 
+def _continue_in_house(context: TaskTurnContext, house: str) -> bool:
+    """Queue the turn that carries on inside ``house``; False when none was queued."""
+    from ..house_continuation import enqueue
+
+    return enqueue(getattr(get_service(), "_inter_bot_dispatcher", None), context, house) is not None
+
+
 def _previews(houses: list[str]) -> dict[str, dict[str, Any]]:
     """Each house's preview URL and what it serves now (TASK-2175).
 
@@ -146,12 +160,15 @@ async def list_houses(request: Request):
 
 @router.post("/v1/houses/self/move-in")
 async def move_in(request: Request):
-    slug = _caller(request)
+    context = _turn(request)
+    slug = context.bot_id.strip().lower()
     body = await read_body(request, MoveIn)
     result = await _run(house_tenancy.move_in, _store(), slug, body.house, _state)
     if result.changed:
         await asyncio.to_thread(_after_move, slug, result)
     out = result.as_dict()
+    if result.changed and await asyncio.to_thread(_continue_in_house, context, result.house):
+        out.update(house_tenancy.continues_in(result.house))
     if result.house:
         out.update((await _with_previews([result.house])).get(result.house, {}))
     return out

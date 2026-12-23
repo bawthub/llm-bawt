@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -16,6 +17,26 @@ logger = logging.getLogger("claude_code_bridge.bridge")
 
 # TASK-1689: only Bash tool cards get ~ display shortening.
 SHELL_TOOL_NAMES = frozenset({"Bash"})
+HOUSE_TOOL = "mcp__bawthub__self_house"
+
+
+def ends_turn(value: object) -> bool:
+    """Whether a tool response, in any shape the CLI hands a hook, says ``end_turn: true``.
+
+    MCP results arrive as text blocks, bare text or ``{"result": "<json>"}``.
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return False
+        return isinstance(value, dict) and ends_turn(value)
+    if isinstance(value, list):
+        return any(ends_turn(block) for block in value)
+    if isinstance(value, dict):
+        return value.get("end_turn") is True or any(
+            ends_turn(value[key]) for key in ("text", "result", "content", "structuredContent") if key in value)
+    return False
 
 
 class ClaudeEventMixin(ToolImageMixin):
@@ -69,6 +90,12 @@ class ClaudeEventMixin(ToolImageMixin):
                         "additionalContext": worker_stop.parent_note(),
                     }
                 }
+            if tool_name == HOUSE_TOOL and ends_turn(input_data.get("tool_response")):
+                # TASK-3935: the app queued the next turn, which runs in the
+                # house. The CLI lets tools already running finish, then ends
+                # this turn with an ordinary success result.
+                return {"continue_": False,
+                        "stopReason": "moved into a house; the next turn carries on there"}
             source = bridge_source(tool_name, remote_mcp)
             specific = {"hookEventName": "PostToolUse"}
             if source and not tool_name.startswith("mcp__bawthub__"):

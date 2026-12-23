@@ -20,8 +20,16 @@ turn only, no bot argument; rules in `llm_bawt/house_tenancy.py`):
   unacked on its stream), or `retiring` (reserved for count-based removal).
 - `move_in`: a named house, or any free one; only `free` is claimable, so an
   occupied house is always refused. A bot housed elsewhere must move out
-  first. Never pins. Applies from the bot's next turn.
-- `move_out`: leaves the caller's own house, idempotent in the mansion; a pin
+  first. Never pins. A turn never changes bridge, so a move that changes the
+  house queues one system message for the same bot, session and task and
+  returns `end_turn: true`; the Claude bridge then ends the turn once the tools
+  already running have returned, and the queued turn carries on in the house
+  (or on the main bridge, if the house went down). It is dropped if the user
+  pressed Stop, or if another message already started the next turn. A side
+  chat gets no follow-up: its move applies from the next turn. Rules in
+  `llm_bawt/service/house_continuation.py`.
+- `move_out`: leaves the caller's own house from the next turn, with no
+  follow-up turn; idempotent in the mansion. A pin
   bound to that tenancy goes with it. An emptied house recycles.
 
 Every write of a bot's `house` (profile PATCH, `/new`, the idle janitor, self
