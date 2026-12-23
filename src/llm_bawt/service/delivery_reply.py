@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable
 
+from ..inter_bot_delivery_steer_fence import USER_CANCELLED
+
 # Ordinary agent admission never answers inline: it returns one of these
 # receipts. Every consumer recognizes them through this single definition.
 QUEUED_RECEIPT = "chat.completion.queued"
@@ -91,7 +93,22 @@ def resolve_delivery_reply(
                        user_message_id=user_message_id)
     if include_voice_binding:
         receipt["voice_direct_reply"] = record.delivery_mode != "steer"
+        if ((record.metadata.get("ordinary_chat") or {}).get("voice_input")
+                and record.status == "CANCELLED" and record.last_error == USER_CANCELLED
+                and record.delivery_mode == "steer" and record.target_turn_id):
+            # TASK-3911: speaking it cut the running turn's speech, so the call
+            # still owes that turn's reply. Its message row may be deleted.
+            turn = turns.get_turn(record.target_turn_id)
+            if turn is not None and turn.bot_id == bot_id and _same_user(turn.user_id, user_id):
+                receipt["voice_binding"] = _voice_binding(record, turn)
     return receipt
+
+
+def _voice_binding(record: Any, turn: Any) -> dict[str, Any]:
+    from .inter_bot_dispatcher_steer import SteerGeneration
+
+    return {"turn_id": turn.id, "run_request_id": turn.agent_request_id,
+            "steer_rpc_id": SteerGeneration.of(record).request_id}
 
 
 def _voice_steer_reply(deliveries: Any, record: Any, turns: Any, *, bot_id: str, user_id: str,
@@ -131,16 +148,10 @@ def _voice_steer_reply(deliveries: Any, record: Any, turns: Any, *, bot_id: str,
     selected = (record.metadata.get("ordinary_chat") or {}).get("session_id")
     if not bound or (selected is not None and str(bound) != selected.strip()):
         return receipt
-    from .inter_bot_dispatcher_steer import SteerGeneration
-
     # This binding proves persisted acceptance, NOT consumption or an answer.
     # Voice's next-step observer must separately match an ordered started frame.
     if include_binding:
-        receipt["voice_binding"] = {
-            "turn_id": turn.id, "session_id": str(bound),
-            "run_request_id": turn.agent_request_id,
-            "steer_rpc_id": SteerGeneration.of(record).request_id,
-        }
+        receipt["voice_binding"] = {**_voice_binding(record, turn), "session_id": str(bound)}
     if turn.ended_at is None:
         receipt["status"] = "IN_FLIGHT"
     elif turn.status in {"ok", "completed"} and not turn.error_text:

@@ -50,7 +50,11 @@ class VoiceStep:
     on_text: Callable[[str], None] | None = None
     released: bool = False
     superseded: bool = False
-    withdrawn: bool = False  # TASK-3806: the user cancelled it or stopped the turn; say nothing.
+    # TASK-3806: the user cancelled this message or stopped the turn, so ending
+    # without text is never a failure. After a cancel (TASK-3911) the call keeps
+    # speaking what the running turn writes from that point on.
+    withdrawn: bool = False
+    queued_later: set[str] = field(default_factory=set)
 
     def accept(self, event: dict) -> tuple[bool, str | None]:
         """Return (finished, text); None means no provable spoken answer."""
@@ -72,10 +76,21 @@ class VoiceStep:
                 return False, None
             if exact and event.get("proof") == PROOF_USER_CANCEL:
                 self.withdrawn = True
-                return True, None
+                position = event.get("text_offset")
+                if type(position) is not int or position < 0:
+                    return True, None
+                if self.offset is None:
+                    self.offset = position
+                return False, None
+            if not exact and event.get("state") == "queued" and event.get("message_id"):
+                self.queued_later.add(event["message_id"])
             if exact and event.get("state") in {"cancelled", "rejected", "uncertain"}:
                 return True, None
             if self.offset is not None and event.get("state") == "started" and not exact:
+                if self.withdrawn and event.get("message_id") not in self.queued_later:
+                    # Spoken before the cancelled message, which ended its
+                    # observer: nobody else is left to speak the reply.
+                    return False, None
                 self.superseded = True  # The later utterance speaks the reply.
                 return True, None  # Another injection makes attribution ambiguous.
         boundary = ((kind == "tool_event" and event.get("event") == "tool_start"
@@ -261,7 +276,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                 binding = resolved.get("voice_binding")
                 if binding and binding.get("run_request_id") and binding.get("steer_rpc_id"):
                     if reader is None:
-                        return None
+                        return STEER_QUIET if ended_by_user(resolved) else None
                     break
                 if (not binding and resolved.get("status") == "DELIVERED"
                         and resolved.get("voice_direct_reply") is True):
@@ -302,7 +317,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                         return STEER_QUIET
                     continue
                 await asyncio.sleep(min(0.25, max(0, deadline - loop.time())))
-            step = VoiceStep(binding, receipt["user_message_id"], bot, user, on_text=on_text)
+            step = VoiceStep(binding, receipt["user_message_id"], bot, user, on_text=on_text,
+                             withdrawn=ended_by_user(resolved))
             async with aclosing(reader.events(timeout_s=max(0, deadline - loop.time()))) as events:
                 async for event in events:
                     if event is not None and not await joined_silently(event):

@@ -1196,12 +1196,51 @@ def test_fresh_turn_hands_off_when_a_later_utterance_joins():
     assert fresh.handed_off
 
 
-def test_the_users_own_cancel_ends_the_step_quietly():
-    """TASK-3806: cancelling a spoken message is not a failed reply."""
-    step = _step()
-    cancelled = {**_started(), "state": "cancelled", "proof": "user_cancel"}
-    assert step.accept(cancelled) == (True, None)
-    assert step.withdrawn is True
+def _cancelled(offset=12, **fields):
+    return {**_started(), "state": "cancelled", "proof": "user_cancel", "text_offset": offset,
+            **fields}
+
+
+def test_cancelling_queued_speech_keeps_speaking_the_running_reply():
+    """TASK-3911: only what the turn writes after the cancel, each word once."""
+    spoken = []
+    step = _steered_step(spoken.append)
+    assert step.accept(_delta("already said", 0)) == (False, None)
+    assert step.accept(_cancelled()) == (False, None)
+    assert step.accept(_cancelled()) == (False, None)
+    assert step.accept(_delta("said still", 7)) == (False, None)  # Overlaps by 5.
+    assert step.accept(_tool(17)) == (False, None)
+    assert step.accept(_delta("Paris.", 17)) == (False, None)
+    assert step.accept(_complete(23)) == (True, "\n\nParis.")
+    assert spoken == ["still"]
+
+
+def test_after_a_cancel_only_later_speech_takes_over_the_reply():
+    step = _steered_step(lambda _text: None)
+    step.accept(_cancelled())
+    assert step.accept(_replace(_started(), message_id="earlier")) == (False, None)
+    step.accept(_replace(_started(), message_id="later", state="queued"))
+    assert step.accept(_replace(_started(), message_id="later")) == (True, None)
+    assert step.superseded
+
+
+@pytest.mark.parametrize("events,expected", [
+    ([_cancelled(), _delta("Paris."), _complete(18)], voice_step.VoiceReply("Paris.")),
+    ([_cancelled(), _complete()], voice_step.STEER_QUIET),
+    ([_cancelled(), _delta("Par"), {**_complete(15), "status": "cancelled"}], voice_step.STEER_QUIET),
+    ([_cancelled(None)], voice_step.STEER_QUIET),
+    ([_complete()], voice_step.STEER_QUIET),  # The cancel event was missed.
+])
+def test_observer_of_cancelled_speech_speaks_the_rest_or_stays_quiet(resolver, events, expected):
+    async def scenario():
+        resolver.return_value = {"status": "CANCELLED", "error": "Cancelled by user",
+                                 "voice_binding": dict(BINDING)}
+        reply = await _observe(_service(), _Reader(events))
+        assert reply == expected
+        assert (reply is voice_step.STEER_QUIET) is (expected is voice_step.STEER_QUIET)
+        assert await _observe(_service(), None) is voice_step.STEER_QUIET
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("from_call", [False, True])
