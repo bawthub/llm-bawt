@@ -97,12 +97,13 @@ def share(value: str, minutes: int = SHARE_MINUTES, environ=os.environ, opener=u
     return name
 
 
-def show(name: str, environ=os.environ, opener=urllib.request.urlopen) -> dict:
+def show(name: str, label: str, username: str = "", environ=os.environ, opener=urllib.request.urlopen) -> dict:
     """The ``secret_show`` receipt for ``name``, checked by the app against this turn."""
     request = urllib.request.Request(
-        f"{api_url(environ)}/v1/bot-secrets/{urllib.parse.quote(name, safe='')}/show", method="POST", data=b"",
+        f"{api_url(environ)}/v1/bot-secrets/{urllib.parse.quote(name, safe='')}/show", method="POST",
+        data=json.dumps({"label": label, "username": username}).encode(),
         headers={**bridge_token.headers(bridge_token.BOT_SECRETS, environ),
-                 TURN_HEADER: environ.get(MCP_TASK_TURN_CONTEXT_ENV, "")},
+                 TURN_HEADER: environ.get(MCP_TASK_TURN_CONTEXT_ENV, ""), "Content-Type": "application/json"},
     )
     try:
         with opener(request, timeout=TIMEOUT_SECONDS) as response:
@@ -113,6 +114,8 @@ def show(name: str, environ=os.environ, opener=urllib.request.urlopen) -> dict:
         raise RuntimeError(f"app unreachable ({type(error).__name__})") from None
     except ValueError:
         raise RuntimeError("malformed response") from None
+    if isinstance(receipt, dict) and receipt.get("status") == "approval_required":
+        raise RuntimeError(f"showing a password needs approval here; call the secret_show tool with name {name}")
     if not isinstance(receipt, dict) or receipt.get("status") != "shown":
         raise RuntimeError("the app didn't put up the card")
     return receipt
@@ -146,7 +149,7 @@ def _show_main(args: list[str]) -> int:
     if value is None:
         return 2
     try:
-        receipt = show(share(value))
+        receipt = show(share(value), *args)
     except RuntimeError as error:
         print(f"bawt-secret: {error}", file=sys.stderr)
         return 3

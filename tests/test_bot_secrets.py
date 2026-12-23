@@ -11,6 +11,7 @@ import io
 import json
 import urllib.error
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -22,6 +23,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 from agent_bridge import bawt_secret, bridge_token
+from agent_bridge.approval import ApprovalPolicy
 from llm_bawt import task_turn_context
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, is_bot_secret, valid_secret_name
@@ -372,17 +374,36 @@ def test_show_receipt_needs_the_gate_and_a_signed_turn(client, store, engine, mo
     turn = task_turn_context.mint_for_agent_turn(
         backend="claude-code", session_id=str(uuid4()), turn_id="turn-" + uuid4().hex,
         trigger_message_id=str(uuid4()), bot_id="fresh-bot", user_id="fixture-owner")
+    policies = []
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(route, "get_tool_approval_policy_store",
+                        lambda config: SimpleNamespace(compile_bundle=lambda: SimpleNamespace(policies=policies)))
+    card = {"label": "Sample router", "username": "sample-admin"}
     gate = {bridge_gate.HEADER: GATE_TOKEN}
     url = "/v1/bot-secrets/{}/show"
-    assert client.post(url.format("t"), headers={header: turn}).status_code == 401
+    assert client.post(url.format("t"), headers={header: turn}, json=card).status_code == 401
     for headers in (gate, {**gate, header: ""}, {**gate, header: "forged"}):
-        assert client.post(url.format("t"), headers=headers).status_code == 403
+        assert client.post(url.format("t"), headers=headers, json=card).status_code == 403
     assert lookup == []
 
     signed = {**gate, header: turn}
-    assert client.post(url.format("t"), headers=signed).json()["status"] == "shown"
-    assert client.post(url.format("gone"), headers=signed).json()["status"] == "not_stored"
-    assert client.post(url.format("Upper"), headers=signed).json()["status"] == "invalid_name"
+    assert client.post(url.format("t"), headers=signed).status_code == 422
+    assert client.post(url.format("t"), headers=signed, json=card).json()["status"] == "shown"
+    assert client.post(url.format("gone"), headers=signed, json=card).json()["status"] == "not_stored"
+    assert client.post(url.format("Upper"), headers=signed, json=card).json()["status"] == "invalid_name"
+
+    # Whatever approval rule covers the tool covers the command too.
+    lookup.clear()
+    rules = [{"tool_name": "secret_show"}, {"tool_name": "secret_show", "action": "deny"}, {"tool_name": "*"},
+             {"tool_name": "secret_show", "matcher_type": "contains", "pattern": "router", "field": "label"},
+             {"tool_name": "secret_show", "backend_scope": "claude-code"}]
+    for rule in rules:
+        policies[:] = [ApprovalPolicy.from_dict({"id": "p", **rule})]
+        held = client.post(url.format("t"), headers=signed, json=card)
+        assert held.json() == {"status": "approval_required", "name": "t"}, rule
+    assert lookup == []
+    policies[:] = [ApprovalPolicy.from_dict({"id": "p", "tool_name": "secret_request"})]
+    assert client.post(url.format("t"), headers=signed, json=card).json()["status"] == "shown"
 
 
 def _show_command(monkeypatch, answer):
@@ -399,7 +420,7 @@ def _show_command(monkeypatch, answer):
     share, show = bawt_secret.share, bawt_secret.show
     monkeypatch.setenv("LLM_BAWT_TASK_TURN_CONTEXT", "fixture-turn")
     monkeypatch.setattr(bawt_secret, "share", lambda value: share(value, 60, env, opener))
-    monkeypatch.setattr(bawt_secret, "show", lambda name: show(name, env, opener))
+    monkeypatch.setattr(bawt_secret, "show", lambda *card: show(*card, environ=env, opener=opener))
     monkeypatch.setattr("sys.stdin", io.StringIO("fixture-value\n"))
     return bawt_secret.main(["--show", "Sample router", "sample-admin"]), sent
 
@@ -412,10 +433,11 @@ def test_bawt_secret_show_prints_only_the_receipt(monkeypatch, capsys):
     assert json.loads(out.out) == {
         "card": "secret_show", **receipt, "label": "Sample router", "username": "sample-admin"}
     assert sent[1].full_url == "http://app.test/v1/bot-secrets/show-ab12/show"
+    assert json.loads(sent[1].data) == {"label": "Sample router", "username": "sample-admin"}
     assert sent[1].get_header(bawt_secret.TURN_HEADER.capitalize()) == "fixture-turn"
 
 
-@pytest.mark.parametrize("status", ["not_stored", "unavailable", None])
+@pytest.mark.parametrize("status", ["not_stored", "unavailable", "approval_required", None])
 def test_bawt_secret_show_failure_prints_no_card_or_value(monkeypatch, capsys, status):
     def answer(request):
         if status is None:

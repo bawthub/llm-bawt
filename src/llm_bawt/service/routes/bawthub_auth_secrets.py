@@ -17,7 +17,9 @@ a signed-in person's browser. It needs the service bearer and is not in
 short-lived copy to show with ``POST /v1/bot-secrets`` (same gate as the read).
 
 TASK-3928: ``POST /v1/bot-secrets/{name}/show`` gives a script the receipt the
-``secret_show`` tool returns, after the same checks. It carries no value.
+``secret_show`` tool returns, after the same checks. It carries no value. When an
+approval policy covers ``secret_show``, the script is refused and the bot has to
+call the tool, where the approval happens.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from agent_bridge.approval import evaluate
 from llm_bawt.bawthub_auth.secret_store import (
     BOT_PREFIX,
     MAX_VALUE_CHARS,
@@ -41,7 +44,7 @@ from llm_bawt.bawthub_auth.secret_store import (
     valid_secret_name,
 )
 from llm_bawt.service import bridge_gate
-from llm_bawt.service.dependencies import get_service
+from llm_bawt.service.dependencies import get_service, get_tool_approval_policy_store
 from llm_bawt.task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,
     TaskTurnContextError,
@@ -80,6 +83,23 @@ class SecretShare(BaseModel):
     model_config = ConfigDict(extra="forbid")
     value: str = Field(min_length=1, max_length=MAX_VALUE_CHARS)
     expires_in_seconds: int = Field(default=3600, ge=60, le=MAX_SHARE_SECONDS)
+
+
+class SecretCard(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=500)
+    username: str = Field(default="", max_length=500)
+
+
+def _card_allowed(arguments: dict) -> bool:
+    """Whether the bot's own ``secret_show`` call would run without an approval.
+
+    The signed turn doesn't name its backend, so a rule for any backend holds
+    the card; the tool call the bot is sent to then applies the exact rule.
+    """
+    policies = get_tool_approval_policy_store(get_service().config).compile_bundle().policies
+    return all(evaluate(policies, backend, "mcp__bawthub__secret_show", arguments).is_allowed
+               for backend in {"*", *(policy.backend_scope for policy in policies)})
 
 
 def _known(name: str) -> str:
@@ -245,5 +265,13 @@ async def show_bot_secret(short_name: str, request: Request):
         open_task_turn_context(request.headers.get(TASK_TURN_CONTEXT_HEADER))
     except TaskTurnContextError:
         raise HTTPException(403, "turn_required", headers=NO_STORE) from None
+    try:
+        card = SecretCard.model_validate_json(await request.body())
+    except ValidationError as error:
+        detail = error.errors(include_url=False, include_input=False, include_context=False)
+        raise HTTPException(422, detail, headers=NO_STORE) from None
+    # An unreadable policy store raises here, so the card is never shown unchecked.
+    if not await run_in_threadpool(_card_allowed, {"name": short_name, **card.model_dump()}):
+        return JSONResponse({"status": "approval_required", "name": short_name}, headers=NO_STORE)
     receipt = await show_receipt(short_name)
     return JSONResponse(receipt.model_dump(), headers=NO_STORE)
