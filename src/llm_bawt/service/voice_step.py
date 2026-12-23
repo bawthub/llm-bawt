@@ -30,6 +30,12 @@ class VoiceReply:
 STEER_QUIET = VoiceReply("")
 
 
+def ended_by_user(reply: dict) -> bool:
+    """The user cancelled the message or stopped its turn: nothing was lost."""
+    return reply.get("stopped") is True or (
+        reply.get("status") == "CANCELLED" and reply.get("error") == USER_CANCELLED)
+
+
 @dataclass
 class VoiceStep:
     """Fail-closed UTF-16 frontier for a single ordered consumption barrier."""
@@ -44,7 +50,7 @@ class VoiceStep:
     on_text: Callable[[str], None] | None = None
     released: bool = False
     superseded: bool = False
-    withdrawn: bool = False  # TASK-3806: the user cancelled it; say nothing.
+    withdrawn: bool = False  # TASK-3806: the user cancelled it or stopped the turn; say nothing.
 
     def accept(self, event: dict) -> tuple[bool, str | None]:
         """Return (finished, text); None means no provable spoken answer."""
@@ -77,6 +83,9 @@ class VoiceStep:
         if boundary and self.offset is not None:
             if event.get("text_offset") != self.offset:
                 return True, None  # Lost tail delta, even if earlier text was valid.
+            if kind == "turn_complete" and event.get("status") == "cancelled":
+                self.withdrawn = True  # The user stopped the turn.
+                return True, None
             if kind == "turn_complete" and event.get("status") not in {"ok", "completed"}:
                 return True, None
             text = "".join(self.parts).strip()
@@ -167,9 +176,26 @@ class FreshTurnText:
 FRESH_DURABLE_CHECK_SECONDS = 1.0
 
 
+async def _joined_silently(deliveries: Any, event: dict, own_message_id: str) -> bool:
+    """Whether a message that no call speaks for just joined the turn (TASK-3865).
+
+    Only a later call utterance has its own observer to speak the rest. After
+    a typed message or another bot's, this one must keep speaking.
+    """
+    message_id = event.get("message_id")
+    if (event.get("_type") != "steer_lifecycle" or event.get("state") != "started"
+            or not message_id or message_id == own_message_id):
+        return False
+    try:
+        return not await asyncio.to_thread(deliveries.is_call_message, message_id)
+    except Exception:
+        return False  # Unknown: stay quiet rather than risk speaking it twice.
+
+
 async def _stream_fresh_turn(reader: Any, fresh: FreshTurnText, on_text: Callable[[str], None],
                              *, deadline: float,
-                             still_running: Callable[[], Awaitable[bool]]) -> None:
+                             still_running: Callable[[], Awaitable[bool]],
+                             joined_silently: Callable[[dict], Awaitable[bool]]) -> None:
     """Release live text; stop when Redis ends it or the durable delivery settles.
 
     A missed terminal event must not hide a persisted reply, so the durable
@@ -183,7 +209,7 @@ async def _stream_fresh_turn(reader: Any, fresh: FreshTurnText, on_text: Callabl
                 if not await still_running():
                     return
                 next_check = loop.time() + FRESH_DURABLE_CHECK_SECONDS
-            if event is None:
+            if event is None or await joined_silently(event):
                 continue
             stop, text = fresh.accept(event)
             if text:
@@ -216,6 +242,10 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
         return None
     bot = receipt.get("bot_id") or request.bot_id or service._default_bot
     user = await request_user_id(service.config, receipt.get("user_id"), request.user)
+
+    async def joined_silently(event: dict) -> bool:
+        return await _joined_silently(deliveries, event, receipt["user_message_id"])
+
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
     try:
@@ -245,7 +275,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                         if text is None:
                             return None  # Never re-speak or splice a mismatched reply.
                     return VoiceReply(text, resolved.get("animation")) if text else None
-                if resolved.get("status") == "CANCELLED" and resolved.get("error") == USER_CANCELLED:
+                if ended_by_user(resolved):
                     return STEER_QUIET
                 if resolved.get("status") not in {"QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}:
                     return None
@@ -266,7 +296,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                             "QUEUED", "STEERING", "DISPATCHING", "IN_FLIGHT"}
 
                     await _stream_fresh_turn(reader, fresh, on_text, deadline=deadline,
-                                             still_running=still_running)
+                                             still_running=still_running,
+                                             joined_silently=joined_silently)
                     if fresh.handed_off:
                         return STEER_QUIET
                     continue
@@ -274,7 +305,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
             step = VoiceStep(binding, receipt["user_message_id"], bot, user, on_text=on_text)
             async with aclosing(reader.events(timeout_s=max(0, deadline - loop.time()))) as events:
                 async for event in events:
-                    if event is not None:
+                    if event is not None and not await joined_silently(event):
                         done, text = step.accept(event)
                         if done:
                             if text:

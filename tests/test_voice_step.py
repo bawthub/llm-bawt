@@ -1202,3 +1202,59 @@ def test_the_users_own_cancel_ends_the_step_quietly():
     cancelled = {**_started(), "state": "cancelled", "proof": "user_cancel"}
     assert step.accept(cancelled) == (True, None)
     assert step.withdrawn is True
+
+
+@pytest.mark.parametrize("from_call", [False, True])
+def test_only_a_call_message_takes_over_the_spoken_reply(resolver, from_call):
+    """TASK-3865: after a typed or bot message joins, this call keeps speaking."""
+    async def scenario():
+        resolver.side_effect = [
+            _fresh_resolved(),
+            {"status": "DELIVERED", "voice_direct_reply": True, "response_text": "One. Two."},
+        ]
+        service = _service()
+        service._inter_bot_dispatcher.store = SimpleNamespace(
+            is_call_message=lambda message_id: from_call and message_id == "joined")
+        spoken: list[str] = []
+        reader = _Reader([
+            _fresh("text_delta", text_offset=0, delta="One."),
+            _fresh("steer_lifecycle", message_id="joined", state="started", text_offset=4),
+            _fresh("text_delta", text_offset=4, delta=" Two."),
+            _fresh("turn_complete", text_offset=9, status="ok"),
+        ])
+        reply = await _observe_live(service, reader, spoken)
+        assert spoken == (["One."] if from_call else ["One.", " Two."])
+        assert (reply is voice_step.STEER_QUIET) is from_call
+
+        resolver.side_effect = None
+        reader = _Reader([_started(), _delta("answer"),
+                          _replace(_started(), message_id="joined", text_offset=18),
+                          _complete(18)])
+        reply = await _observe(service, reader)
+        assert reply == (voice_step.STEER_QUIET if from_call else voice_step.VoiceReply("answer"))
+
+    asyncio.run(scenario())
+
+
+def test_stopping_the_turn_ends_the_call_reply_quietly(resolver):
+    async def scenario():
+        reader = _Reader([_started(), _delta("partial"), {**_complete(19), "status": "cancelled"}])
+        assert await _observe(_service(), reader) is voice_step.STEER_QUIET
+        resolver.return_value = {"status": "FAILED", "error": "Turn was stopped", "stopped": True}
+        assert await _observe(_service(), _Reader()) is voice_step.STEER_QUIET
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("reply", [
+    {"status": "FAILED", "stopped": True, "response_text": "partial"},
+    {"status": "CANCELLED", "error": "Cancelled by user"},
+])
+def test_queued_call_message_the_user_ended_is_quiet(monkeypatch, reply):
+    async def scenario():
+        monkeypatch.setattr(adapter, "observe_receipt", AsyncMock(return_value=reply))
+        service = _stream_service({**RECEIPT, "steer_capable": False}, _Reader())
+        warning = {"object": "service.warning", "warnings": ["voice_step_steered"]}
+        assert await _collect(service, extensions="data") == [_sse(warning), DONE]
+
+    asyncio.run(scenario())

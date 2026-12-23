@@ -334,6 +334,18 @@ class InterBotDeliveryStore:
             ).mappings().first()
         return DeliveryRecord.from_mapping(row) if row else None
 
+    def is_call_message(self, user_message_id: str) -> bool:
+        """Whether this message was spoken in a voice call."""
+        if self.engine is None:
+            return False
+        with self.engine.connect() as conn:
+            metadata = conn.execute(
+                sa_text("SELECT metadata_json FROM inter_bot_deliveries WHERE user_message_id=:id"),
+                {"id": user_message_id},
+            ).scalar_one_or_none()
+        chat = metadata.get("ordinary_chat") if isinstance(metadata, dict) else None
+        return bool(isinstance(chat, dict) and chat.get("voice_input"))
+
     def payload(self, delivery_id: str) -> dict[str, Any] | None:
         if self.engine is None:
             return None

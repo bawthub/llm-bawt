@@ -100,6 +100,12 @@ def _stream_error(detail: str, status: int = 502) -> str:
     return _data({"error": {"message": detail, "type": "server_error", "code": status}})
 
 
+def _quiet_frames(extensions: str) -> list[str]:
+    """End a call's turn with nothing to say and nothing lost."""
+    warning = {"object": "service.warning", "warnings": ["voice_step_steered"]}
+    return [*_openai_frames(_data(warning), warning, extensions), "data: [DONE]\n\n"]
+
+
 async def _wait_stream_reply(
     service: Any, request: ChatCompletionRequest, receipt: dict, *, extensions: str = "none",
 ) -> AsyncIterator[str]:
@@ -113,6 +119,14 @@ async def _wait_stream_reply(
     finally:
         if not task.done():
             task.cancel()
+    if request.voice_input:
+        from .voice_step import ended_by_user
+
+        if ended_by_user(reply):
+            # TASK-3865: a call stays quiet; an empty reply would read as lost.
+            for frame in _quiet_frames(extensions):
+                yield frame
+            return
     if reply.get("status") != "DELIVERED" and not _stopped(reply):
         status, detail = _reply_error(reply)
         yield _stream_error(detail, status)
@@ -338,10 +352,8 @@ async def completion_stream(
                     if reply is STEER_QUIET and not live_id:
                         # Steered into a running turn and superseded or still
                         # running: not a failure, so the call stays quiet.
-                        warning = {"object": "service.warning", "warnings": ["voice_step_steered"]}
-                        for frame in _openai_frames(_data(warning), warning, extensions):
+                        for frame in _quiet_frames(extensions):
                             yield frame
-                        yield "data: [DONE]\n\n"
                     elif (reply is None or reply is STEER_QUIET) and live_id:
                         # Live text was spoken; end cleanly without a warning.
                         for frame in _reply_frames(request, "", extensions=extensions,
