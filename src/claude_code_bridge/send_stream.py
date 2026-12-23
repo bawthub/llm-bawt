@@ -177,6 +177,12 @@ class ClaudeStreamMixin:
         from agent_bridge.harness_telemetry import claude_telemetry_env
 
         sdk_env = claude_telemetry_env()
+        # TASK-3964: under bypassPermissions the CLI otherwise tells the model
+        # to read and edit files through Bash, whose edits the changes panel
+        # can't see. 0 drops that note and restores the Bash tool's own "use
+        # the dedicated tools" line. The variable is undocumented; unset, a
+        # vendor rollout decides. Verified on 2.1.357 by diffing requests.
+        sdk_env["CLAUDE_CODE_THRIFTY_SONIC"] = "0"
         # Force Task/Agent subagents to run SYNCHRONOUSLY. CLI 2.1.x
         # backgrounds agents by default: the tool returns immediately,
         # the model ends its turn ("agents launched, standing by"),

@@ -173,3 +173,13 @@ def test_native_turn_streams_tool_args_while_written(monkeypatch) -> None:
     flag = "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"
     assert _env(use_proxy=False, ttl=None)[flag] == "1"
     assert flag not in _env(use_proxy=True, ttl=None, model="local/qwen3.8:27b-64k")
+
+
+def test_every_route_turns_off_the_bash_file_editing_note(monkeypatch) -> None:
+    # TASK-3964: edits made through Bash don't show in the changes panel.
+    monkeypatch.setattr(
+        "claude_code_bridge.native_auth._get_fresh_oauth_token", lambda **_: None
+    )
+    flag = "CLAUDE_CODE_THRIFTY_SONIC"
+    assert _env(use_proxy=False, ttl=None)[flag] == "0"
+    assert _env(use_proxy=True, ttl=None, model="local/qwen3.8:27b-64k")[flag] == "0"
