@@ -415,21 +415,71 @@ def test_dispatch_requires_persisted_success_before_ack():
     assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
-def test_settled_continuation_shortens_its_run_stream():
-    """TASK-3899: no delivery row exists for these, so nothing else would."""
+def _stream_service(error=None):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
+
+    service = FakeService(error)
+    service._redis_subscriber = SimpleNamespace(shorten_run_streams=AsyncMock())
+    return service, service._redis_subscriber.shorten_run_streams
+
+
+def test_settled_continuation_shortens_its_run_stream():
+    """TASK-3899: no delivery row exists for these, so nothing else would."""
     from llm_bawt.service.approval_continuations import _continuation_identity
     from llm_bawt.service.run_stream_retention import SETTLED_RUN_STREAM_TTL_S
 
     store = _store()
     row = _ready_row(store)
-    service = FakeService()
-    service._redis_subscriber = SimpleNamespace(shorten_run_streams=AsyncMock())
+    service, shorten = _stream_service()
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert store.get_request(row.id).continuation_state == CONT_DELIVERED
-    service._redis_subscriber.shorten_run_streams.assert_awaited_once_with(
+    shorten.assert_awaited_once_with(
         [_continuation_identity(row)["inter_bot_bridge_request_id"]], SETTLED_RUN_STREAM_TTL_S)
+
+
+def test_requeued_continuation_keeps_its_run_stream():
+    from llm_bawt.approval_models import CONT_FAILED
+
+    store = _store()
+    row = _ready_row(store)
+    service, shorten = _stream_service(RuntimeError("bridge down"))
+    with pytest.raises(RuntimeError, match="bridge down"):
+        asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+    assert store.get_request(row.id).continuation_state not in (CONT_DELIVERED, CONT_FAILED)
+    shorten.assert_not_awaited()
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError("late failure")])
+def test_lost_claim_leaves_the_replacements_run_stream(error):
+    """The replacement claim runs under the same request id."""
+    from sqlmodel import Session
+    from llm_bawt.approval_models import CONT_DISPATCHING, ToolApprovalRequest
+
+    store = _store()
+    row = _ready_row(store)
+    service, shorten = _stream_service()
+    finish = service._turn_log_store.finish
+
+    async def stream(request):
+        finish()
+        with Session(store.engine) as session:
+            saved = session.get(ToolApprovalRequest, row.id)
+            saved.continuation_claim_token = "replacement"
+            session.add(saved)
+            session.commit()
+        if error:
+            raise error
+        yield "data: [DONE]\n\n"
+
+    service.chat_completion_stream = stream
+    try:
+        asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+    except RuntimeError as raised:
+        assert raised is error
+    saved = store.get_request(row.id)
+    assert (saved.continuation_state, saved.continuation_claim_token) == (CONT_DISPATCHING, "replacement")
+    shorten.assert_not_awaited()
 
 
 def test_existing_failed_turn_is_never_replayed():
@@ -596,7 +646,7 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
     row = _ready_row(store)
     started = datetime.now(timezone.utc) - timedelta(
         seconds=approval_continuations.STARTED_TURN_LIMIT_S + 60)
-    service = FakeService()
+    service, shorten = _stream_service()
     service._turn_log_store = FakeTurnStore(
         SimpleNamespace(ended_at=None, status="streaming", error_text=None, created_at=started),
         engine=store.engine)
@@ -604,6 +654,7 @@ def test_followup_turn_open_past_the_recovery_limit_fails_once_and_is_not_resent
 
     saved = store.get_request(row.id)
     assert saved.continuation_state == CONT_FAILED
+    shorten.assert_awaited_once()
     assert "manual reconciliation required" in saved.continuation_last_error
     assert saved.continuation_next_attempt_at is None
     assert store.claim_continuation(row.id) is None
