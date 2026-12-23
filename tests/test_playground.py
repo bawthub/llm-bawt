@@ -14,6 +14,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media.object_store import BlobBackendUnavailable, FsBlobBackend
 from llm_bawt.mcp_server import playground_tools
 from llm_bawt.playground import service as pg_service
+from llm_bawt.playground.mockup_css import own_css_warning
 from llm_bawt.playground.service import (
     Playground,
     PlaygroundError,
@@ -725,3 +726,46 @@ def test_tool_links_the_artifact_to_a_card(tool, pg, monkeypatch):
     assert revised["task_id"] == "TASK-7"
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: None)
     assert _run(bot_id="vex", title="F", content="f", format="text")["task_id"] is None
+
+
+APP_META = '<meta name="bawthub-styles" content="app">'
+OWN_CSS = "".join(f".card{i}{{display:flex;padding:8px;border-radius:12px;color:#edf5ff}}" for i in range(40))
+OWN_BODY = "".join(f'<div class="card{i} flex">x</div>' for i in range(40))
+APP_BODY = '<div class="card0 flex items-center gap-2 rounded-xl border px-3">x</div>' * 10
+
+
+def _page(css, body, meta=APP_META):
+    return f"<html><head>{meta}<style>{css}</style></head><body>{body}</body></html>"
+
+
+@pytest.mark.parametrize(("html", "flagged"), [
+    (_page(OWN_CSS, OWN_BODY), True),
+    (_page(OWN_CSS, OWN_BODY, "<META content='app' name='bawthub-styles' />"), True),
+    (_page(OWN_CSS, f"<script>root.innerHTML=`{OWN_BODY}`</script>"), True),
+    (_page("#demo p{margin:0;color:#edf5ff}" * 60, "<main id=demo><p>x</p></main>"), True),
+    (_page(OWN_CSS, APP_BODY), False),  # real markup plus page layout CSS
+    (_page(".card0{margin:auto}", '<div class="card0">x</div>'), False),  # small scaffolding
+    (_page(f"/*{OWN_CSS}*/", OWN_BODY), False),
+    (_page(OWN_CSS, OWN_BODY, meta=""), False),  # an ordinary page is free to style itself
+    (_page(OWN_CSS, OWN_BODY, '<meta name="bawthub-styles" content="none">'), False),
+])
+def test_own_css_warning_only_for_app_mockups_that_style_themselves(html, flagged):
+    assert bool(own_css_warning(html)) is flagged
+
+
+def test_tool_warns_about_a_made_up_mockup_and_still_sends_it(tool, pg, monkeypatch):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    made_up, real = _page(OWN_CSS, OWN_BODY), _page(OWN_CSS, APP_BODY)
+    sent = _run(bot_id="vex", title="Mockup", content=made_up, format="html")
+    assert "real markup" in sent["warning"] and pg.store.get(sent["id"], USER)
+    fixed = _run(bot_id="vex", title="Mockup", content=real, format="html", replaces=sent["id"])
+    assert fixed["revision"] == 2 and "warning" not in fixed
+
+    data = made_up.encode()
+    media = SimpleNamespace(
+        stat=lambda _: SimpleNamespace(size_bytes=len(data), filename="mockup.html"),
+        read_variant=lambda *_: (data, "text/html"))
+    monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: media)
+    pushed = _run(bot_id="vex", title="Mockup", asset_id="ma_1", replaces=sent["id"])
+    assert pushed["revision"] == 3 and "warning" in pushed
+    assert "warning" not in _run(bot_id="vex", title="Notes", content=made_up, format="text")

@@ -20,6 +20,7 @@ from typing import Literal
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.integrations import notify as notify_module
 from llm_bawt.playground import bell as playground_bell
+from llm_bawt.playground.mockup_css import own_css_warning
 from llm_bawt.playground.service import (
     PlaygroundError,
     get_playground,
@@ -62,7 +63,8 @@ def _max_bytes() -> int:
 
 def _send(*, user_id: str, bot_id: str, title: str, note: str | None,
           asset_id: str | None, content: str | None, fmt: str | None,
-          replaces: str | None = None, task_id: str | None = None) -> dict:
+          replaces: str | None = None, task_id: str | None = None) -> tuple[dict, str | None]:
+    """``(row, warning)``: the stored artifact and what the sender should fix, if anything."""
     playground = get_playground()
     if asset_id:
         from llm_bawt.media import get_media_store
@@ -70,10 +72,12 @@ def _send(*, user_id: str, bot_id: str, title: str, note: str | None,
     else:
         source = source_from_inline(content or "", fmt or "")
     if replaces:
-        return playground.revise(replaces, user_id=user_id, bot_id=bot_id, title=title,
-                                 note=note, source=source, task_id=task_id)
-    return playground.send(user_id=user_id, bot_id=bot_id, title=title, note=note,
-                           source=source, task_id=task_id)
+        row = playground.revise(replaces, user_id=user_id, bot_id=bot_id, title=title,
+                                note=note, source=source, task_id=task_id)
+    else:
+        row = playground.send(user_id=user_id, bot_id=bot_id, title=title, note=note,
+                              source=source, task_id=task_id)
+    return row, own_css_warning(source.text) if source.kind == "html" else None
 
 
 async def _task(task_id: str | None, *, revising: bool) -> tuple[str | None, str | None]:
@@ -166,7 +170,7 @@ async def playground_send(
     if task_error:
         return {"error": task_error}
     try:
-        row = await asyncio.to_thread(
+        row, warning = await asyncio.to_thread(
             _send, user_id=caller.user_id, bot_id=bot_id, title=title, note=note,
             asset_id=asset_id, content=content, fmt=format, replaces=replaces, task_id=task)
     except PlaygroundError as error:
@@ -175,10 +179,13 @@ async def playground_send(
         return {"error": _REVISE_REFUSALS.get(refused.code, _REVISE_REFUSALS["not_found"])}
     if not replaces:
         await _bell(row)
-    return {"id": row["id"], "kind": row["kind"], "size_bytes": row["size_bytes"],
-            "status": status_of(row), "revision": row.get("revision") or 1,
-            "link": playground_bell.artifact_link(row["id"]),
-            "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
-            "revised_by_bot_id": row.get("revised_by_bot_id"), "task_id": row.get("task_id"),
-            "notice": "Don't open or screenshot an artifact you sent; the chat card is the "
-                      "delivery. To revise it: bh-playground pull, Edit, push, replaces."}
+    result = {"id": row["id"], "kind": row["kind"], "size_bytes": row["size_bytes"],
+              "status": status_of(row), "revision": row.get("revision") or 1,
+              "link": playground_bell.artifact_link(row["id"]),
+              "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
+              "revised_by_bot_id": row.get("revised_by_bot_id"), "task_id": row.get("task_id"),
+              "notice": "Don't open or screenshot an artifact you sent; the chat card is the "
+                        "delivery. To revise it: bh-playground pull, Edit, push, replaces."}
+    if warning:
+        result["warning"] = warning
+    return result

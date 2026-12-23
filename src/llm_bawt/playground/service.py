@@ -74,6 +74,13 @@ class Source:
             return len(self.data)
         return len((self.inline or "").encode("utf-8"))
 
+    @property
+    def text(self) -> str:
+        """The content as text, whether it was sent inline or as a file."""
+        if self.data is not None:
+            return self.data.decode("utf-8", "replace")
+        return self.inline or ""
+
 
 def source_from_inline(content: str, fmt: str) -> Source:
     if fmt not in INLINE_FORMATS:
