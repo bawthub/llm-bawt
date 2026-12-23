@@ -32,6 +32,7 @@ from .schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuati
 from .tool_call_store import ToolCallStore
 from .inter_bot_claims import turn_admission_claim
 from .inter_bot_dispatcher_recovery import StartupRecoveryRunner
+from .run_stream_retention import shorten_settled_runs
 from .turn_admission import RESERVED, TargetBusy, turn_request_extensions
 
 
@@ -429,6 +430,7 @@ async def dispatch_mcp_result_continuation(
             await renewal
         await driver
         await asyncio.to_thread(store.mark_continuation_delivered, row.id, claim_token=token)
+        await shorten_settled_runs(service, [identity["inter_bot_bridge_request_id"]])
     except asyncio.CancelledError:
         raise
     except ContinuationStillRunning as running:
@@ -472,6 +474,7 @@ async def dispatch_mcp_result_continuation(
         await asyncio.to_thread(
             store.mark_continuation_failed, row.id, error=str(error), claim_token=token,
         )
+        await shorten_settled_runs(service, [identity["inter_bot_bridge_request_id"]])
         raise
     finally:
         for task in (renewal, driver):
