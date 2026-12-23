@@ -92,7 +92,9 @@ _RESOLVE = text("""
         SELECT id, 2, created_at, task_ref FROM turns
         UNION ALL
         SELECT t.id, 3, d.created_at, d.task_id
-        FROM turns AS t JOIN inter_bot_deliveries AS d ON t.id = 'turn-' || d.id
+        FROM turns AS t JOIN inter_bot_deliveries AS d
+          -- Bare d.id, so its index is usable ('turn-' || d.id scans the table).
+          ON d.id = substr(t.id, 6) AND t.id LIKE 'turn-%'
         UNION ALL
         SELECT turn_id, 4, created_at, args->>'task_id' FROM calls
         WHERE tool = ANY(CAST(:mutating AS text[]))

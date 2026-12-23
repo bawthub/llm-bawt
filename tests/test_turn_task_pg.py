@@ -152,6 +152,13 @@ def test_a_delivery_without_a_task_falls_through_to_mutation(rig):
     assert _resolve(rig, turn) == ("cmabc123cuid", "mutation")
 
 
+def test_only_the_turn_prefix_matches_a_delivery(rig):
+    sender, bot = rig.bot(), rig.bot()
+    start = _deliver(rig, sender, bot, "TASK-45")
+    lookalike = _turn(rig.engine, bot, turn_id=f"xxxx-{start.id}")  # same length prefix
+    assert _resolve(rig, lookalike) is None
+
+
 def test_window_and_bot_filters(rig):
     one, two = rig.bot(), rig.bot()
     old = _turn(rig.engine, one, ended=True, age=timedelta(hours=30))
