@@ -7,8 +7,8 @@ from importlib import import_module
 #: their first use.
 FIRST_CHAT_MODULES = (
     "llm_bawt.service.core",
-    "openai.resources.chat",
-    "openai.resources.responses",
+    "openai.resources.chat.chat",
+    "openai.resources.responses.responses",
 )
 
 
