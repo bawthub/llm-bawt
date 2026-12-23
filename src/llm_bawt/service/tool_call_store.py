@@ -193,22 +193,28 @@ FILE_PATH_SQL = (
     "substring(arguments_json from "
     """'^\\{(?:"[a-z_]+": (?:true|false|null|-?[0-9]+|"[^"\\\\]*"), )*"file_path": "([^"\\\\]+)"')"""
 ).replace(":", "\\:")
-FILE_PATH_INDEX_SQL = (
-    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_file_path_trgm ON tool_call_records "
-    f"USING gin (({FILE_PATH_SQL}) gin_trgm_ops) WHERE {FILE_PATH_TOOLS_SQL}"
+# TASK-3877: one word index over what recall's ``tool_args`` searches: the
+# arguments of a command or browser script, or a file tool's path (also split at
+# camelCase). Punctuation becomes spaces, so "bawt-testbot" and
+# "/srv/avatarPose.ts" are found by their words. Queries must use this exact
+# expression and predicate, with literals, or PostgreSQL can't use the index.
+# Its planner statistics tell recall which words are too common to search by.
+SEARCH_INDEX = "ix_tool_call_records_search"
+SEARCH_TOOLS_SQL = (
+    "tool_name IN ('Bash', 'shell', 'exec', 'Monitor', 'Read', 'Write', 'Edit', "
+    "'mcp__playwright__browser_run_code_unsafe', 'mcp__playwright__browser_evaluate')"
 )
-# TASK-3372: recall's "git clone" candidates (recall/postgres.py ToolArgSource).
-# A few hundred of ~10^6 rows match, so without this partial index every
-# recall seq-scans the whole table and hits its statement timeout. The recall
-# WHERE clause must use this exact predicate, with literals (not bind
-# parameters), or the planner can't prove the index applies.
-CLONE_ARG_CHARS = 8000
-CLONE_CANDIDATE_SQL = (
-    f"tool_name = 'Bash' AND strpos(left(arguments_json, {CLONE_ARG_CHARS}), 'git clone') > 0"
+SEARCH_VECTOR_SQL = (
+    "to_tsvector('english', regexp_replace("
+    f"CASE WHEN {FILE_PATH_TOOLS_SQL} THEN {FILE_PATH_SQL} || ' ' || "
+    f"regexp_replace({FILE_PATH_SQL}, '([a-z0-9])([A-Z])', '\\1 \\2', 'g') "
+    # A JSON "\\n" would otherwise glue its n to the next word.
+    "ELSE replace(left(arguments_json, 8000), '\\n', ' ') END, "
+    "'[^A-Za-z0-9]+', ' ', 'g'))"
 )
-CLONE_INDEX_SQL = (
-    "CREATE INDEX IF NOT EXISTS ix_tool_call_records_bash_clone ON tool_call_records "
-    f"(user_id, created_at) WHERE {CLONE_CANDIDATE_SQL}"
+SEARCH_INDEX_SQL = (
+    f"CREATE INDEX IF NOT EXISTS {SEARCH_INDEX} ON tool_call_records "
+    f"USING gin (({SEARCH_VECTOR_SQL})) WHERE {SEARCH_TOOLS_SQL}"
 )
 # TASK-3751: every column the tool-waste report (usage/tool_waste.py) reads, so
 # a window of calls never touches the wide argument/result rows.
@@ -264,7 +270,10 @@ class ToolCallStore:
                 "CREATE INDEX IF NOT EXISTS ix_tool_call_records_turn_call ON tool_call_records (turn_id, call_id)",
                 # TASK-594: content-addressed lookup for the TTL prune keep-set.
                 "CREATE INDEX IF NOT EXISTS ix_tool_call_records_blob_key ON tool_call_records (result_blob_key)",
-                CLONE_INDEX_SQL,
+                SEARCH_INDEX_SQL,
+                # Replaced by the search index.
+                "DROP INDEX IF EXISTS ix_tool_call_records_bash_clone",
+                "DROP INDEX IF EXISTS ix_tool_call_records_file_path_trgm",
                 WASTE_INDEX_SQL,
             )
             for statement in statements:
@@ -273,10 +282,10 @@ class ToolCallStore:
                 "SELECT 1 FROM pg_class WHERE oid = to_regclass('tool_call_records')"
                 " AND :option = ANY(reloptions)"), {"option": VACUUM_SCALE}).first():
                 conn.execute(sa_text(VACUUM_SQL))
-            # Path recall works without it, only slower; never fail startup
-            # on an installation without pg_trgm.
-            if conn.execute(sa_text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")).first():
-                conn.execute(sa_text(FILE_PATH_INDEX_SQL))
+            # Autovacuum may take days to analyze a new index on a large table.
+            if not conn.execute(sa_text("SELECT 1 FROM pg_stats WHERE tablename = :index"),
+                                {"index": SEARCH_INDEX}).first():
+                conn.execute(sa_text("ANALYZE tool_call_records"))
 
         self._schema_guard.run(self.engine, "tool-call-store", bootstrap)
 

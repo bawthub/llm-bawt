@@ -287,7 +287,7 @@ async def test_catalog_token_budgets():
     # One avoided default tasks_list call (~13k chars) pays for it.
     # TASK-1557: context_recall names its new default (tasks) and the two
     # opt-in depths, task_details and tool_args: 4,136 (+11). Without them a
-    # caller can't know reviews, steps and clone facts are searchable.
+    # caller can't know reviews, steps and commands are searchable.
     # TASK-1531: notify_user (the when-to-notify policy stated in-band, so a
     # bot sees it on the one schema it loads): 4,255 (+68).
     # TASK-1585: the turn-log digest tool was removed: 4,204 (-51).

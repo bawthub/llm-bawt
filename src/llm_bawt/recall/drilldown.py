@@ -12,7 +12,7 @@ Authority is re-applied on every read:
 - tasks pass the same shared-task authority as recall, else they are withheld;
 - a message or tool receipt that no longer passes its source's
   authority query is listed as ``available: false`` with no content; so is a
-  tool_args call, which is shown only as its re-projected command or file-path facts.
+  tool_args call, which is read again and scrubbed again before it is shown.
 """
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ from .budgets import DATABASE_WORKER
 from .contracts import TASK_SOURCES, RecallError, RecallScope
 from .ledger import LedgerRecord, PostgresLedger
 from .postgres import (
-    MESSAGE_AUTHORITY, PUBLIC_HISTORY_AUTHORITY, TOOL_ARG_CHARS, RecallDatabase, delivery_authors,
-    partition_id, tool_call_fact,
+    MESSAGE_AUTHORITY, PUBLIC_HISTORY_AUTHORITY, RecallDatabase, delivery_authors, partition_id,
 )
-from llm_bawt.service.tool_call_store import FILE_PATH_SQL, FILE_PATH_TOOLS_SQL
 from .task_source import TaskSource
+from .tool_args import ARGUMENT_CHARS, CALL_COLUMNS, attempted_call
+from llm_bawt.service.tool_call_store import SEARCH_TOOLS_SQL
 
 MAX_PAGE = 50
 SNIPPET_CHARS = 280
@@ -55,16 +55,14 @@ _TOOL_SNIPPETS = f"""
     WHERE t.id::text = ANY(CAST(:ids AS text[]))
       AND t.bot_id = :bot AND t.user_id = :user AND {MESSAGE_AUTHORITY}
 """
-# Command facts are re-projected from the call under the current trigger-message
-# authority; the arguments themselves never leave this module (TASK-1557).
+# The call's arguments, under the current trigger-message authority. They are
+# scrubbed again before anything leaves this module.
 _TOOL_ARG_ROWS = f"""
-    SELECT t.id::text AS id, t.tool_name,
-           CASE WHEN t.tool_name = 'Bash' THEN left(t.arguments_json, :argument_chars) END AS arguments,
-           CASE WHEN t.{FILE_PATH_TOOLS_SQL} THEN {FILE_PATH_SQL} END AS path
+    SELECT {CALL_COLUMNS}
     FROM unnest(CAST(:ids AS text[]), CAST(:parts AS text[]), CAST(:bots AS text[]))
          AS p(id, partition, source_bot)
     JOIN tool_call_records t ON t.id::text = p.id AND t.bot_id = p.source_bot
-      AND t.user_id = :user AND (t.tool_name = 'Bash' OR t.{FILE_PATH_TOOLS_SQL})
+      AND t.user_id = :user AND t.{SEARCH_TOOLS_SQL}
     JOIN turn_logs turns ON turns.id = t.turn_id
       AND turns.bot_id = t.bot_id AND turns.user_id = t.user_id
     JOIN messages m ON m.id = turns.trigger_message_id AND m.bot_id = p.partition
@@ -206,7 +204,7 @@ class EvidenceDrilldown:
             bots = [str(entry.get("source_bot") or "") for entry in window]
             statement, params = _TOOL_ARG_ROWS, {
                 **base, "bots": bots, "parts": [partition_id(bot) if bot else "" for bot in bots],
-                "delivery_authors": delivery_authors(scope), "argument_chars": TOOL_ARG_CHARS}
+                "delivery_authors": delivery_authors(scope), "argument_chars": ARGUMENT_CHARS}
         else:
             raise RecallError("invalid_request")
         try:
@@ -216,10 +214,10 @@ class EvidenceDrilldown:
         except Exception as error:
             raise RecallError("source_unavailable") from error
         if source == "tool_args":
-            # A call that no longer projects a fact is unavailable.
-            projected = ((row["id"], tool_call_fact(row)) for row in rows)
-            rows = [{"id": row_id, "snippet": facts[:SNIPPET_CHARS], "more": len(facts) > SNIPPET_CHARS}
-                    for row_id, facts in projected if facts]
+            calls = {str(row["id"]): attempted_call(row) for row in rows}
+            rows = [{"id": row_id, "snippet": call[0] + call[1][start:start + SNIPPET_CHARS],
+                     "more": len(call[1]) > start + SNIPPET_CHARS}
+                    for row_id, start in zip(ids, starts) if (call := calls.get(row_id))]
         found = {str(row["id"]): row for row in rows}
         resolved = []
         for entry in window:

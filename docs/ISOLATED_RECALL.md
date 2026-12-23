@@ -19,8 +19,8 @@ The tool accepts one typed `request` object:
   `task_details`, `tool_evidence`, `tool_args`. Defaults to `messages`
   and `tasks` (TASK-1557: a quarter of real misses were answers
   that lived only in a task). `task_details` (reviews and step outputs),
-  `tool_evidence` (receipt metadata) and `tool_args` (attempted git clones)
-  are opt-in depth.
+  `tool_evidence` (receipt metadata) and `tool_args` (attempted commands and
+  file reads, writes and edits) are opt-in depth.
 - `tasks`/`task_details` discover shared tasks by meaning. Optional
   `task_ids` (at most three cuids / TASK-N references) narrows that search
   and requires one of the two task sources.
@@ -40,7 +40,10 @@ bridge turns propagate that capability; unsupported callers fail closed.
 
 A single compact JSON text block (no duplicate structured-output copy):
 
-- `status`: `ok`, `no_match`, `insufficient_evidence`, or `error`.
+- `status`: `ok`, `partly_answered`, `no_match`, `insufficient_evidence`, or
+  `error`. `partly_answered` means the findings answer some of the question and
+  `missing` lists what they don't; ask again for those parts. It is about the
+  question, unlike a source's `partial` coverage, which is about the search.
 - `findings`: at most six `{source, id, quote}` entries, with source-owned
   `provenance` (`source_bot`, `session_id`, `at`, `follows`, and `review_ref` only
   when present in the authorized excerpt) and offsets for split quotes. Each
@@ -88,7 +91,8 @@ A single compact JSON text block (no duplicate structured-output copy):
 - `scope`: explicitly notes that history spans only
   live searchable public partitions for the trusted user, tasks are searched by
   key fields (reviews and steps only with `task_details`), tool evidence is
-  metadata, and `tool_args` yields attempted-clone facts, never command text.
+  metadata, and `tool_args` quotes attempted commands and file edits, scrubbed
+  of secrets, never their results.
 - `truncated`: indicates excerpt/input/output clipping. A bounded search cannot
   prove absence outside its authorized, matching excerpts.
 - `handle`: opaque, session/bot/user-owned, expires after at most 15 minutes or
@@ -240,34 +244,25 @@ The tool/turn/message/session chain must match the caller bot and user.
 to the utility model.** They can contain cross-bot/secret data even in an owned
 turn. Approval status or a digest does not prove execution success.
 
-### Tool args: attempted clones (TASK-1557)
+### Tool args: attempted commands and file edits (TASK-1557, TASK-3877)
 
-`tool_args` answers "where did a bot clone X?" without letting command text
-cross the boundary. It reads `Bash` calls under the **public-history** rule
-(the call's trigger message must pass the same partition/delivery authority as
-`messages`, for the trusted user), prefiltered in SQL to arguments containing
-`git clone`. `recall/command_facts.py` then parses the command and the only
-admitted text is a server-rendered fact:
+`tool_args` answers "what command did a bot run?" and "who edited this file?".
+It searches the recorded arguments of shell, file and browser-script calls
+(`SEARCH_TOOLS_SQL` in `service/tool_call_store.py`) under the
+**public-history** rule: the call's trigger message must pass the same
+partition/delivery authority as `messages`, for the trusted user. Results are
+never searched, sent to the utility model or quoted.
 
-    attempted clone repo=<url> dest=<absolute path when known>
+Every argument passes through `retrieval/tool_call_scrub.py` before it becomes
+an excerpt, so neither the utility model nor a quote sees a recognized secret.
+Drill-down re-reads the record, rechecks authority and scrubs again. Findings
+carry `attempted: true`: a recorded call is not proof it succeeded.
 
-The grammar is deliberately narrow. Segments are split only on `&&`, `;` and
-newlines, and parsing **stops at the first unsafe token**: any other operator
-(`|`, `||`, redirects, subshells), `$`, a backtick, a backslash, an unbalanced
-quote, or an unrecognized flag. Facts come only from segments completed before
-that stop, so a later `$(...)` in the same command can't leak and the clone
-before it still counts. Only `cd <path>` and `git clone` with
-`-q`/`--quiet`/`--single-branch`/`--depth N`/`-b|--branch NAME` are understood;
-`pushd`, `popd`, `source`, `eval` and the like make the working directory
-unknown. Repos must be `https://host/path` or `git@host:path` with no
-userinfo, port, query, fragment or `..`; paths must match a plain charset, with
-no `..` and nothing on the credential denylist (`.env`, `.ssh`, keys, …). A
-fact says *attempted*: a recorded call is not proof the clone succeeded.
-
-Ranking and selection use only the rendered facts, never the dropped text.
-Drill-down re-projects the fact under the current authority. Facts about file
-paths (`Read`/`Write`/`Edit`) are deferred: matching them over every tool
-call needs an expression index first.
+The search uses the `ix_tool_call_records_search` full-text index, which covers
+only those tools. Question words are split by how common they are in the index;
+the newest matches on rare and on common words are ranked separately, so a
+common word can't crowd out a rare one. Calls by a bot the question names rank
+higher. Each call is shown as one window around its best matching words.
 
 ## Budgets and isolation
 

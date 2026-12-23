@@ -20,11 +20,13 @@ Usage, inside the app container so the environment matches the MCP server::
 
 ``--system-file`` sends a candidate ``recall.synthesis.system`` body instead of
 the registry's, so a prompt change can be measured before it is saved.
-Relative dates in a question ("yesterday") resolve at the original call time.
+Every question is answered as of the original call: relative dates ("yesterday")
+resolve then, and messages and tool calls recorded later are not searched, so a
+later repeat of the question can't answer it. Tasks can't be rewound.
 
 Expectations map a tool-call id to answer markers (case-insensitive literals,
 any one suffices) or ``null`` for "no answer exists". A call with markers hits
-when the status is ``ok`` and a finding quote contains a marker; a ``null`` call
+when the status is ``ok`` or ``partly_answered`` and a finding quote contains a marker; a ``null`` call
 hits when the status is ``no_match`` or ``insufficient_evidence``.
 """
 from __future__ import annotations
@@ -92,7 +94,26 @@ def grade(result: dict, evidence: list, markers) -> dict:
                    or any(str(row.source_bot or "").lower() in bots for row in evidence))
     found = any(marker in quotes for marker in folded) or bool(bots & cited_bots)
     return {"expected": "present", "in_evidence": in_evidence,
-            "hit": status == "ok" and found}
+            "hit": status in {"ok", "partly_answered"} and found}
+
+
+def search_as_of(database, called_at: float) -> None:
+    """Hide what was recorded after the call from every history query."""
+    from datetime import datetime, timezone
+    read = type(database).read
+
+    def before(row: dict) -> bool:
+        at = row.get("at")
+        if isinstance(at, datetime):
+            at = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
+        return not isinstance(at, (int, float)) or at < called_at
+
+    def capped(statement, params, *args, **kwargs):
+        if "until" in params:
+            params = {**params, "until": min(params["until"], called_at)}
+        return [row for row in read(database, statement, params, *args, **kwargs) if before(row)]
+
+    database.read = capped
 
 
 def with_sources(raw: dict, extra: tuple[str, ...]) -> dict:
@@ -119,6 +140,7 @@ async def replay(ids: list[int], expectations: dict, extra: tuple[str, ...] = ()
     hits = graded = 0
     for call in calls:
         recorder.evidence = []
+        search_as_of(database, float(call["called_at"]))
         if messages is not None and hasattr(messages, "clock"):
             messages.clock = (lambda at=float(call["called_at"]): at)
         raw = json.loads(call["arguments_json"] or "{}").get("request", {})
@@ -136,7 +158,8 @@ async def replay(ids: list[int], expectations: dict, extra: tuple[str, ...] = ()
             result = {"status": "error", "error_code": error.code, "findings": []}
         line.update(status=result.get("status"), error_code=result.get("error_code"),
                     coverage=result.get("coverage"), truncated=result.get("truncated"),
-                    uncertainty=result.get("uncertainty"),
+                    uncertainty=result.get("uncertainty"), missing=result.get("missing"),
+                    elapsed_ms=(result.get("metrics") or {}).get("elapsed_ms"),
                     evidence=[f"{row.source}:{row.id}" for row in recorder.evidence],
                     quotes=[f"{item['source']}:{item['id']}: {item['quote']}"
                             for item in result.get("findings", [])])
@@ -165,6 +188,9 @@ def main() -> None:
             system = handle.read()
     ids = [int(value) for value in args.ids.split(",") if value.strip()]
     extra = tuple(value.strip() for value in args.extra_sources.split(",") if value.strip())
+    # The app refuses the utility call without this process's API key.
+    from llm_bawt.api_auth.outbound import install
+    install()
     asyncio.run(replay(ids, json.loads(args.expect_json), extra, system))
 
 

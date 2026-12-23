@@ -27,9 +27,19 @@ _SECRET_FLAG = re.compile(
 _URL_USERINFO = re.compile(
     r"""(?i)(\b[a-z][a-z0-9+.-]{1,30}://)[^\s/@'"<>]+@"""
 )
+# "curl -u name:password" / "--user name:password", and sshpass's "-p password".
+_USER_FLAG = re.compile(
+    r"""(?x)
+    ((?<![\w-])(?:-u[ \t]*|--user(?:[ \t]+|=))["']?[^\s:'"/]+:)[^\s'"]+
+    |(\bsshpass[ \t]+-p[ \t]*)(?:"[^"]*"|'[^']*'|\S+)
+    """
+)
+_PRIVATE_KEY = re.compile(
+    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|\Z)", re.S
+)
 _ASSIGNMENT = re.compile(
     r"""(?ix)
-    (?<![\w.-])(?P<key>["']?[\w.-]{0,128}(?:token|secret|password|passwd|api[_-]?key|authorization|cookie|credential)[\w.-]{0,128}["']?)
+    (?<![\w.-])(?P<key>["']?[\w.-]{0,128}(?:token|secret|password|passwd|api[_-]?key|authorization|cookie|credential)[\w.-]{0,128}\\{0,3}["']?)
     (?P<sep>\s*(?:=|:)\s*)
     (?P<value>\[redacted\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}\]]+)
     """
@@ -37,6 +47,8 @@ _ASSIGNMENT = re.compile(
 
 
 def scrub_text(value: str) -> str:
+    value = _PRIVATE_KEY.sub(MASK, value)
+    value = _USER_FLAG.sub(lambda m: (m[1] or m[2]) + MASK, value)
     value = _AUTH_HEADER.sub(lambda m: m[1] + MASK, value)
     value = _SECRET_FLAG.sub(lambda m: m[1] + m[2] + MASK, value)
     value = _URL_USERINFO.sub(lambda m: m[1] + MASK + "@", value)

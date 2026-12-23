@@ -46,7 +46,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "messages_mark_recalled": "Mark summary-expanded messages recalled; writes metadata.",
     "messages_remove_last_partial": "Delete your user's latest message for bot_id if role matches; trusted caller required. This does NOT verify partial status; use only for an explicitly authorized cleanup.",
     "context_get_recent": "Read recent bot_id messages.",
-    "context_recall": "Read-only isolated recall; trusted caller required. Returns bounded cited quotes, not transcripts. tasks is default; task_details adds reviews/steps; tool_evidence is metadata; tool_args adds attempted git clones. Expiring handles refresh evidence; repeat sources/task_ids. Uses configured utility model.",
+    "context_recall": "Read-only isolated recall; trusted caller required. Returns bounded cited quotes, not transcripts. tasks is default; task_details adds reviews/steps; tool_evidence is metadata; tool_args attempted commands. Expiring handles refresh evidence; repeat sources/task_ids. Uses configured utility model.",
     "working_memory_list": "Read your own working-memory items for the current user from trusted turn identity; open only unless include_archived.",
     "working_memory_create": "Add an item (objective ≤160 chars, next_action ≤600). Same idempotency_key replays a retry; omit it otherwise. Open-item cap 20. initiative_link points at a task.",
     "working_memory_update": "CAS edit: send the revision you read; a stale one errors with the current item, writes nothing. Omitted fields stay; clear nulls listed fields. done|cancelled archives. Max chars: objective 160, next_action 600, checkpoint 600.",

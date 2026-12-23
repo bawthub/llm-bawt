@@ -15,7 +15,7 @@ WINDOW_LEAD_CHARS = 80
 MAX_WORD_SNAP_CHARS = 40
 
 
-def _word_start(content: str, raw: int) -> int:
+def word_start(content: str, raw: int) -> int:
     """``raw`` moved back to the start of its word; mirrors ``sql_window``."""
     floor = max(0, raw - MAX_WORD_SNAP_CHARS)
     lead = len(re.search(r"\S*$", content[floor:raw]).group(0))
@@ -59,7 +59,7 @@ def excerpt_window(content: str, query: str) -> tuple[str, int, bool, str]:
             if position >= 0:
                 break
     fallback = position < 0
-    start = _word_start(content, max(0, position - WINDOW_LEAD_CHARS))
+    start = word_start(content, max(0, position - WINDOW_LEAD_CHARS))
     excerpt = content[start:start + MAX_RECORD_CHARS]
     return excerpt, start, len(content) > len(excerpt), "head_fallback" if fallback else "matched"
 
@@ -94,7 +94,7 @@ def focused_window(content: str, query: str, width: int) -> tuple[str, int, bool
         return excerpt, 0, len(content) > len(excerpt), "head_fallback"
     best_start, best_score = 0, -1
     for position in sorted(starts):
-        start = _word_start(content, max(0, position - WINDOW_LEAD_CHARS))
+        start = word_start(content, max(0, position - WINDOW_LEAD_CHARS))
         span = folded[start:start + width]
         score = sum(term in span for term in terms) + (phrase >= 0 and query.lower() in span)
         if score > best_score:

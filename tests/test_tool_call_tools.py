@@ -41,6 +41,11 @@ def test_free_text_patterns(value):
     ("cmd --api-key 'abc123secret' --safe keep", "abc123secret"),
     ("postgres://user:hunter2@host/db", "hunter2"),
     ("https://user:abc123secret@example.test/path", "abc123secret"),
+    ("curl -u user:abc123secret host", "abc123secret"),
+    ("curl --user='user:abc123secret' host", "abc123secret"),
+    ("sshpass -p abc123secret ssh host", "abc123secret"),
+    ('curl -d "{\\"password\\": \\"abc123secret\\"}" host', "abc123secret"),
+    ("-----BEGIN PRIVATE KEY-----\nabc123secret\n-----END PRIVATE KEY-----", "abc123secret"),
 ])
 def test_review_secret_shapes_in_args_and_results(value, secret):
     assert secret not in scrub_text(value)
@@ -54,6 +59,8 @@ def test_review_scrubbing_preserves_nonsecret_context():
     assert scrub_text("Authorization: Basic abc123secret") == "Authorization: " + MASK
     assert scrub_text("cmd --token abc123secret --safe keep") == f"cmd --token {MASK} --safe keep"
     assert scrub_text("postgres://user:hunter2@host/db") == f"postgres://{MASK}@host/db"
+    assert scrub_text("curl -u user:hunter2 host") == f"curl -u user:{MASK} host"
+    assert scrub_text("sudo -u user env") == "sudo -u user env"
 
 
 def test_structure_and_per_field_clipping():

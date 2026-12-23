@@ -107,6 +107,37 @@ async def test_related_quotes_that_do_not_answer_admit_the_miss():
     assert "answers_question" in DEFAULT_RECALL_SYSTEM_PROMPT
 
 
+TWO_PARTS = "Which relay background was chosen, and who approved it?"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,status,missing", [
+    ({"missing": ["who approved it"]}, "partly_answered", ["who approved it"]),
+    # The model's own words never leave; the status still says a part is missing.
+    ({"missing": ["SECRET prose"]}, "partly_answered", None),
+    ({"missing": [7, "who approved it", "who approved it"]}, "partly_answered", ["who approved it"]),
+    # Missing the whole question is no answer at all.
+    ({"missing": [TWO_PARTS]}, "insufficient_evidence", None),
+    ({"missing": ["who approved it"], "answers_question": False}, "insufficient_evidence", None),
+    ({"missing": []}, "ok", None),
+])
+async def test_a_partly_answered_question_names_the_missing_part(reply, status, missing):
+    raw = compact_json({"findings": [{"source": "messages", "id": "m1", "quote": "The relay background"}], **reply})
+    result = await RecallService([Source()], Model(raw)).recall(
+        RecallRequest(query=TWO_PARTS, sources=("messages",)), SCOPE)
+    assert (result["status"], result.get("missing")) == (status, missing)
+    assert result["findings"] and ("note" in result) == (status != "ok")
+    assert "SECRET" not in compact_json(result)
+
+
+@pytest.mark.asyncio
+async def test_missing_without_any_finding_stays_insufficient():
+    raw = '{"findings":[],"answers_question":true,"missing":["who approved it"]}'
+    result = await RecallService([Source()], Model(raw)).recall(
+        RecallRequest(query=TWO_PARTS, sources=("messages",)), SCOPE)
+    assert result["status"] == "insufficient_evidence" and "missing" not in result
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("query,partition,speaker,status", [
     # A user's recap inside Peer's own conversation is not Peer's statement.
@@ -523,7 +554,7 @@ async def test_minimum_output_budget_keeps_a_found_answer_with_every_source_repo
         "task_details": [Evidence("task_details", "TASK-1210#review:cmvqp5r2x00nh0ms39hkj5aan", "reviewer",
                                   "operator", prose, source_bot="peer", review_ref="cmvqp5r2x00nh0ms39hkj5aan")],
         "tool_args": [Evidence("tool_args", "88412", "reviewer", "operator",
-                               "attempted clone repo=https://github.com/example/r dest=/tmp/r " + prose)],
+                               "attempted command:\ngit clone https://github.com/example/r /tmp/r " + prose)],
     }
     providers = [Batch(source, items, {"tasks": "key_fields", "task_details": "details"}.get(source))
                  for source, items in rows.items()]

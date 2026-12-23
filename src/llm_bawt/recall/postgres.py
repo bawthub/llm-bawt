@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from datetime import datetime, timezone
-import json
 import logging
 import re
 import time
@@ -19,14 +18,10 @@ from .budgets import DATABASE_WORKER, compact_json
 from .db_errors import db_sqlstate, is_transient_db_error
 from .contracts import (
     COVERAGE_BUCKETS, FOLLOW_ON_WINDOW_SECONDS, MAX_FOLLOW_ONS_PER_HIT, MAX_RECORD_CHARS, MAX_SOURCE_RECORDS,
-    RECENCY_HALF_WEIGHT_DAYS, Evidence, EvidenceBatch, RecallError, RecallScope, SourceProvider, WindowedEvidence,
+    RECENCY_HALF_WEIGHT_DAYS, Evidence, RecallError, RecallScope, SourceProvider, WindowedEvidence,
 )
 
-from .command_facts import MAX_COMMAND_CHARS, command_facts, safe_path
-from llm_bawt.service.tool_call_store import (
-    CLONE_ARG_CHARS, CLONE_CANDIDATE_SQL, FILE_PATH_SQL, FILE_PATH_TOOLS_SQL,
-)
-from .excerpts import fts_query, query_terms, sql_window, term_coverage, terms_for
+from .excerpts import fts_query, query_terms, sql_window, terms_for
 from .temporal import time_window
 
 logger = logging.getLogger(__name__)
@@ -523,185 +518,3 @@ class ToolEvidenceSource(PostgresSource):
 
     def evidence_text(self, row: dict) -> str:
         return compact_json({key: value for key, value in row.items() if key not in {"id", "at"}})
-
-
-# A recorded Bash call's arguments, read only to project command facts; never
-# returned. Longer arguments cannot hold a command command_facts accepts.
-TOOL_ARG_CHARS = MAX_COMMAND_CHARS * 2
-# The candidate predicate is the clone partial index's (TASK-3372).
-assert TOOL_ARG_CHARS == CLONE_ARG_CHARS
-# Every recorded clone the caller may read is a candidate; the ranking that
-# picks MAX_SOURCE_RECORDS runs on the projected facts, not the raw command.
-TOOL_ARG_CANDIDATES = 200
-
-
-def tool_arg_facts(arguments: object) -> str | None:
-    """The admitted bytes of one Bash call: rendered command facts, else None."""
-    try:
-        parsed = json.loads(arguments) if isinstance(arguments, str) else None
-    except ValueError:
-        return None
-    facts = command_facts(parsed.get("command")) if isinstance(parsed, dict) else []
-    return "\n".join(fact.render() for fact in facts) or None
-
-
-# The file tools whose path is projected (TASK-1567); the SQL extracts only the
-# path, so no other argument text reaches Python.
-FILE_PATH_OPS = {"Read": "read", "Write": "write", "Edit": "edit"}
-
-
-def file_path_fact(tool_name: object, path: object) -> str | None:
-    """``attempted <op> path=<path>`` for a safe path from a file tool, else None."""
-    op = FILE_PATH_OPS.get(tool_name) if isinstance(tool_name, str) else None
-    if op is None or not isinstance(path, str) or not safe_path(path):
-        return None
-    return f"attempted {op} path={path}"
-
-
-def tool_call_fact(row: dict) -> str | None:
-    """The admitted facts of one tool_args row: Bash command facts or a file-path fact."""
-    if row.get("tool_name", "Bash") == "Bash":
-        return tool_arg_facts(row.get("arguments"))
-    return file_path_fact(row.get("tool_name"), row.get("path"))
-
-
-# Budget for the optional path query, below the source's 2 s statement timeout.
-PATH_TIMEOUT_MS = 800
-
-PATH_NOISE_TERMS = frozenset({
-    "which", "what", "where", "when", "who", "how", "did", "does", "was", "were",
-    "the", "and", "for", "from", "with", "into", "that", "this", "any", "all",
-    "file", "files", "path", "paths", "edit", "edits", "edited", "editing",
-    "read", "reads", "reading", "write", "writes", "wrote", "written", "writing",
-    "change", "changed", "changes", "touch", "touched", "open", "opened",
-    "bot", "bots", "task", "tasks",
-})
-
-
-def path_term_pattern(query: str) -> str | None:
-    """Case-insensitive alternation of the query's terms that a trigram index can use.
-
-    Terms are lowercase alphanumeric (query_terms), so they need no regex escaping;
-    shorter than three characters, a trigram index can't narrow them.
-    Question and file-tool words ("which files were edited") match tens of
-    thousands of paths and push the recheck past the statement timeout, so
-    they never select paths.
-    """
-    terms = [term for term in query_terms(query)
-             if len(term) >= 3 and term not in PATH_NOISE_TERMS]
-    return f"({'|'.join(terms)})" if terms else None
-
-
-class ToolArgSource(PostgresSource):
-    """Opt-in structured facts from recorded commands (TASK-1557; command_facts).
-
-    Origin is the same positive public partition map and trigger-message
-    authority as message recall: a call is readable only when the message that
-    started its turn is. That gate is necessary, not sufficient; only the
-    projected facts are admitted. Candidates are prefiltered by the one
-    recognized operation so the scan stays bounded.
-    """
-    source = "tool_args"
-    statement = f"""
-        WITH candidates AS MATERIALIZED (
-            SELECT t.id, t.bot_id, t.user_id, t.turn_id, t.created_at,
-                   left(t.arguments_json, :argument_chars) AS arguments
-            FROM tool_call_records t
-            WHERE t.bot_id = ANY(CAST(:bots AS text[])) AND t.user_id = :user
-              AND {CLONE_CANDIDATE_SQL}
-        )
-        SELECT c.id::text AS id, c.arguments, c.created_at AS at,
-               p.source_bot, m.session_id
-        FROM candidates c
-        JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
-             AS p(source_bot, partition) ON c.bot_id = p.source_bot
-        JOIN turn_logs turns ON turns.id = c.turn_id
-          AND turns.bot_id = c.bot_id AND turns.user_id = c.user_id
-        JOIN messages m ON m.id = turns.trigger_message_id AND m.bot_id = p.partition
-        JOIN sessions s ON s.id = m.session_id
-        WHERE {PUBLIC_HISTORY_AUTHORITY}
-        ORDER BY c.created_at DESC, c.id
-        LIMIT :candidate_limit
-    """
-    # TASK-1567: file tool calls whose extracted path matches a query term.
-    # Only the path leaves the database. The tool predicate and path
-    # expression match ix_tool_call_records_file_path_trgm exactly.
-    path_statement = f"""
-        WITH candidates AS MATERIALIZED (
-            SELECT t.id, t.bot_id, t.user_id, t.turn_id, t.created_at, t.tool_name,
-                   {FILE_PATH_SQL} AS path
-            FROM tool_call_records t
-            WHERE t.{FILE_PATH_TOOLS_SQL}
-              AND {FILE_PATH_SQL} ~* :path_pattern
-              AND t.bot_id = ANY(CAST(:bots AS text[])) AND t.user_id = :user
-        )
-        SELECT c.id::text AS id, c.tool_name, c.path, c.created_at AS at,
-               p.source_bot, m.session_id
-        FROM candidates c
-        JOIN unnest(CAST(:bots AS text[]), CAST(:parts AS text[]))
-             AS p(source_bot, partition) ON c.bot_id = p.source_bot
-        JOIN turn_logs turns ON turns.id = c.turn_id
-          AND turns.bot_id = c.bot_id AND turns.user_id = c.user_id
-        JOIN messages m ON m.id = turns.trigger_message_id AND m.bot_id = p.partition
-        JOIN sessions s ON s.id = m.session_id
-        WHERE {PUBLIC_HISTORY_AUTHORITY}
-        ORDER BY c.created_at DESC, c.id
-        LIMIT :candidate_limit
-    """
-
-    async def _path_rows(self, params: dict, pattern: str) -> list[dict] | None:
-        """Path candidates, or None when the pattern is too broad to finish.
-
-        A broad pattern loses only the path facts under its own shorter
-        timeout; clone facts are still returned and coverage is partial.
-        """
-        try:
-            return await DATABASE_WORKER.run(self.database.read, self.path_statement,
-                                             {**params, "path_pattern": pattern},
-                                             PATH_TIMEOUT_MS, False)
-        except Exception as error:
-            logger.warning("tool_args path candidates skipped class=%s", type(error).__name__)
-            return None
-
-    def extra_params(self, scope: RecallScope, query: str) -> dict:
-        allowed = sorted(scope.allowed_bot_ids - scope.excluded_bot_ids)
-        return {"bots": allowed, "parts": [partition_id(bot) for bot in allowed],
-                "delivery_authors": delivery_authors(scope),
-                "argument_chars": TOOL_ARG_CHARS, "candidate_limit": TOOL_ARG_CANDIDATES}
-
-    async def search(self, query: str, scope: RecallScope, task_ids: tuple[str, ...]) -> list[Evidence]:
-        if not fts_query(query):
-            return []
-        params = {"user": scope.user_id, **self.extra_params(scope, query)}
-        pattern = path_term_pattern(query)
-        try:
-            rows = await DATABASE_WORKER.run(self.database.read, self.statement, params)
-        except RecallError:
-            raise
-        except Exception as error:
-            raise RecallError("source_unavailable") from error
-        path_rows = await self._path_rows(params, pattern) if pattern else []
-        candidates = [(row, tool_call_fact(row)) for row in [*rows, *(path_rows or [])]]
-        ranked = []
-        for row, facts in candidates:
-            if not facts:
-                continue
-            # Selection uses only admitted bytes (facts and the server-owned
-            # source bot): a term that matched only in the raw command never
-            # selects the call. Operand matches rank above label matches
-            # ("clone", "read", "path"), which every candidate of a kind shares.
-            operands = re.sub(r"\b(?:attempted|clone|repo|dest|read|write|edit|path)\b=?", " ", facts)
-            labelled = f"{facts}\n{row.get('source_bot') or ''}"
-            score = (term_coverage(operands, query), term_coverage(labelled, query))
-            if score[1]:
-                ranked.append((score, row, facts))
-        ranked.sort(key=lambda item: item[0], reverse=True)
-        batch = EvidenceBatch(
-            Evidence(self.source, row["id"], scope.bot_id, scope.user_id, facts,
-                     at=utc_iso(row.get("at")), source_bot=row.get("source_bot"),
-                     session_id=row.get("session_id"))
-            for _, row, facts in ranked[:MAX_SOURCE_RECORDS])
-        if path_rows is None:
-            # Paths were not searched; never report a complete no_match.
-            batch.partial.add("paths_unavailable")
-        return batch

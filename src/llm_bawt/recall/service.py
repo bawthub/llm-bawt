@@ -44,10 +44,15 @@ class Synthesis(BaseModel):
     findings: list[Any] = Field(max_length=6)
     # Optional so an older tenant prompt that never emits it keeps working.
     answers_question: bool = True
+    # The parts of the question left unanswered, in the question's own words.
+    missing: list[Any] = Field(default_factory=list, max_length=6)
 
 
 UNANSWERED_NOTE = ("Nothing found answers the question. Ask again with the specific names, "
                    "products or identifiers involved before concluding.")
+PARTLY_ANSWERED_NOTE = "Only part of the question is answered. Ask about the missing part on its own."
+MAX_MISSING_PARTS = 3
+MAX_MISSING_CHARS = 160
 # Deliberately narrow, high-confidence backstop: "did/has <bot> say,
 # recommend, suggest, propose, advise, tell or write" asks for that bot's own
 # words. Event verbs ("did Peer find ...") are left to the selector.
@@ -369,7 +374,8 @@ class RecallService:
                 return
             evidence.append(candidate)
 
-        for source in request.sources:
+        for source in sorted(request.sources, key=lambda name: not getattr(
+                self.providers.get(name), "compact", False)):
             coverage[source] = {"status": "searching", "records": 0}
             provider = self.providers.get(source)
             source_start = time.monotonic()
@@ -474,6 +480,7 @@ class RecallService:
         # The selector's own verdict on whether its quotes answer the question;
         # related-but-unanswering quotes must not report ok (TASK-2654).
         answered = True
+        missing: list = []
         if evidence:
             model_calls = 1
             try:
@@ -508,6 +515,7 @@ class RecallService:
                 model_output_tokens = tokens(raw)
                 proposed_findings = parsed.findings
                 answered = parsed.answers_question
+                missing = parsed.missing
             index = {(item.source, item.id): item for item in evidence}
             for proposed in proposed_findings:
                 try:
@@ -536,6 +544,10 @@ class RecallService:
                 entries = []
                 for position, quote in parts:
                     entry = {"source": finding.source, "id": finding.id, "quote": quote}
+                    if finding.source == "tool_args":
+                        # Server-set, so a quote cut from the middle of a
+                        # command still can't read as something that worked.
+                        entry["attempted"] = True
                     if answers.degraded and (len(span) < len(item.text) or item.truncated):
                         entry["truncated"] = True
                         clipped = True
@@ -563,7 +575,7 @@ class RecallService:
             "coverage": coverage,
             # Static and short: it is paid in every packet's output budget.
             "scope": ("Searchable bots' history and the caller's own, for the trusted user; "
-                      "shared tasks; tool metadata and clone facts, never commands."),
+                      "shared tasks; tool metadata; attempted commands and file edits."),
             "bounded": True,
             "truncated": clipped or answers.shortened > 0 or answers.omitted > 0,
             "handle": None,
@@ -592,6 +604,14 @@ class RecallService:
             if findings and not answered:
                 # Related quotes stay visible, but the miss is admitted, never "ok".
                 packet["status"] = "insufficient_evidence"
+            elif findings and missing:
+                parts = self._missing_parts(missing, question)
+                if parts is None:
+                    packet["status"] = "insufficient_evidence"
+                else:
+                    packet.update(status="partly_answered", note=PARTLY_ANSWERED_NOTE)
+                    if parts:
+                        packet["missing"] = parts
         if packet["status"] == "insufficient_evidence":
             packet["note"] = UNANSWERED_NOTE
         admitted_keys = {(row.source, row.id) for row in evidence}
@@ -601,6 +621,23 @@ class RecallService:
         packet["handle"] = self.handles.put(request, scope, queries)
         self._fit(packet, request.output_tokens, answers)
         return packet
+
+    @staticmethod
+    def _missing_parts(proposed: list, question: str) -> list[str] | None:
+        """The unanswered parts, as exact spans of the question; None when that is all of it.
+
+        A part the question doesn't contain is dropped: the model's own words
+        never leave, and the status alone still says something is missing.
+        """
+        parts = []
+        for phrase in proposed:
+            span = ground_quote(phrase, question) if isinstance(phrase, str) else None
+            if not span:
+                continue
+            if len(span.strip()) >= len(question.strip().rstrip("?.! ")):
+                return None
+            parts.append(span[:MAX_MISSING_CHARS])
+        return list(dict.fromkeys(parts))[:MAX_MISSING_PARTS]
 
     @staticmethod
     def _quote_parts(span: str) -> list[tuple[int, str]] | None:
@@ -641,5 +678,7 @@ class RecallService:
                 packet["uncertainty"] = answers.uncertainty()
                 packet["truncated"] = True
                 packet["status"] = "partial" if answers.degraded else "insufficient_evidence"
+                packet.pop("missing", None)
+                packet.pop("note", None)
             else:
                 raise RecallError("retrieval_budget")

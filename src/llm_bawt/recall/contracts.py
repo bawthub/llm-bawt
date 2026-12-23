@@ -10,12 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 Source = Literal["messages", "tasks", "task_details", "tool_evidence", "tool_args"]
 # Shared tasks are searched by default (key fields only); their reviews and
-# step outputs (task_details) are opt-in, as are tool metadata and recognized
-# command facts (tool_args) (TASK-1557).
+# step outputs (task_details) are opt-in, as are tool metadata and attempted
+# commands and file operations (tool_args) (TASK-1557, TASK-3877).
 DEFAULT_SOURCES: tuple[Source, ...] = ("messages", "tasks")
 TASK_SOURCES = frozenset({"tasks", "task_details"})
 # Fixed reasons a source's coverage is partial beyond withheld records.
-PARTIAL_REASONS = frozenset({"reviews_truncated", "reviews_unavailable", "paths_unavailable"})
+PARTIAL_REASONS = frozenset({"reviews_truncated", "reviews_unavailable"})
 MAX_RECORDS = 24
 MAX_SOURCE_RECORDS = 6
 # Message ranking/expansion policy (TASK-1210), kept together on purpose.
@@ -183,6 +183,9 @@ class SourceProvider(ABC):
     # reported unavailable (timeout) and the other sources' evidence is kept.
     # None: bounded only by the recall deadline.
     max_seconds: float | None = None
+    # Every record is short: searched before the other sources, whose long
+    # records would otherwise fill the input budget first.
+    compact: bool = False
 
     @abstractmethod
     async def search(self, query: str, scope: RecallScope, task_ids: tuple[str, ...]) -> list[Evidence]:

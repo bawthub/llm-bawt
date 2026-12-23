@@ -11,11 +11,10 @@ from llm_bawt.recall.budgets import compact_json
 from llm_bawt.recall.completion import UtilitySynthesizer
 from llm_bawt.recall.contracts import MAX_SECONDS, RecallError, RecallRequest
 from llm_bawt.recall.ledger import PostgresLedger
-from llm_bawt.recall.postgres import (
-    MessageSource, RecallDatabase, ToolArgSource, ToolEvidenceSource,
-)
+from llm_bawt.recall.postgres import MessageSource, RecallDatabase, ToolEvidenceSource
 from llm_bawt.recall.service import RecallService, failure
 from llm_bawt.recall.task_source import TaskDetailSource, TaskSource
+from llm_bawt.recall.tool_args import ToolArgSource
 from llm_bawt.task_turn_context import TaskTurnContextError
 
 from .registry import mcp
@@ -53,7 +52,7 @@ async def context_recall(
     Default sources are messages and tasks (shared task key fields:
     title, status, description, response, outcome). Add task_details for task
     reviews and step outputs; tool_evidence for tool metadata; tool_args for
-    attempted repository clones (repo and destination only). task_ids narrows
+    attempted commands and file reads/writes/edits. task_ids narrows
     tasks/task_details. Follow-ups must repeat sources/task_ids, retain intent,
     and refresh evidence. All identity is inherited from the signed current-turn capability.
     Synthesis timeouts return degraded, bounded source quotes, not a model answer.
