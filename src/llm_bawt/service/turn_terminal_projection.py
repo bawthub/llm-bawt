@@ -52,6 +52,10 @@ async def project_committed_terminal(
                 raise ValueError("terminal history and protocol must share the canonical engine")
             await asyncio.to_thread(project_terminal_history, snapshot, rows)
         await asyncio.to_thread(protocol.mark_history_projected, lease)
+    if redis is None:
+        # Redis was down when the app started. The reply is saved, so the next
+        # turn remembers it; recovery publishes the completion.
+        raise RuntimeError("terminal publication requires the service Redis publisher")
     result = await publish_terminal(
         redis, bot_id=completion["bot_id"], user_id=completion["user_id"], turn_id=turn_id,
         publication_deadline_epoch=projection.publication_deadline_epoch,

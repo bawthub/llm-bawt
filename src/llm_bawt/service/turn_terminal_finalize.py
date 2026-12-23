@@ -138,12 +138,11 @@ def commit_nonstream_terminal(
 
 async def project_execution_terminal(protocol, turn_id: str, subscriber, *, publish_lock=None):
     """Use the existing bounded write pool, after earlier queued live events."""
-    if subscriber is None:
-        raise RuntimeError("terminal projection requires the service Redis publisher")
+    redis = subscriber._pub_redis if subscriber is not None else None
     if publish_lock is not None:
         async with publish_lock:
-            return await project_committed_terminal(protocol, turn_id, subscriber._pub_redis)
-    return await project_committed_terminal(protocol, turn_id, subscriber._pub_redis)
+            return await project_committed_terminal(protocol, turn_id, redis)
+    return await project_committed_terminal(protocol, turn_id, redis)
 
 
 def project_execution_terminal_from_worker(

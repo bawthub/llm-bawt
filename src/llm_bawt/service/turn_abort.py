@@ -348,15 +348,18 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
     store = service._turn_log_store
     row = await asyncio.to_thread(store.get_turn, turn_id)
     subscriber = getattr(service, "_redis_subscriber", None)
-    if row is None or subscriber is None or not row.bot_id:
+    if row is None or not row.bot_id:
         return
     if row.terminal_protocol_state is not None:
         # Stop can beat the worker's finalizer, including during unbound setup.
-        # Never emit a mutable direct completion ahead of immutable history.
+        # Never emit a mutable direct completion ahead of immutable history,
+        # which is saved even when there is no Redis to publish to.
         from .turn_terminal_finalize import project_execution_terminal
         from .turn_terminal_protocol import TurnTerminalProtocol
 
         await project_execution_terminal(TurnTerminalProtocol(store), turn_id, subscriber)
+        return
+    if subscriber is None:
         return
     session_id, changed_files, balance_update, turn_log = await asyncio.to_thread(
         _abort_snapshot_reads, store, row)

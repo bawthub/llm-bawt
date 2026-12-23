@@ -131,14 +131,15 @@ def test_user_stop_loses_to_worker_snapshot_but_records_audit(protocol):
     assert json.loads(row.request_json)["user_stop"]["settled"] is False
 
 
-def test_stop_publishes_protocol_snapshot_not_direct_mutable_event(protocol, monkeypatch):
+@pytest.mark.parametrize("redis_up", [True, False])
+def test_stop_publishes_protocol_snapshot_not_direct_mutable_event(protocol, monkeypatch, redis_up):
     import asyncio
     from unittest.mock import AsyncMock
 
     from llm_bawt.service.turn_abort import _publish_abort_snapshot
 
     turn = insert_turn(protocol.engine, expired_owner=False)
-    subscriber = SimpleNamespace(publish_tool_event=AsyncMock(), _pub_redis=Mock())
+    subscriber = SimpleNamespace(publish_tool_event=AsyncMock(), _pub_redis=Mock()) if redis_up else None
     projection = AsyncMock()
     monkeypatch.setattr(
         "llm_bawt.service.turn_terminal_finalize.project_execution_terminal", projection,
@@ -148,7 +149,8 @@ def test_stop_publishes_protocol_snapshot_not_direct_mutable_event(protocol, mon
     asyncio.run(_publish_abort_snapshot(service, turn))
     projection.assert_awaited_once()
     assert projection.await_args.args[1:] == (turn, subscriber)
-    subscriber.publish_tool_event.assert_not_awaited()
+    if redis_up:
+        subscriber.publish_tool_event.assert_not_awaited()
 
 
 def test_protocol_marker_is_explicit_and_legacy_is_never_adopted(protocol):

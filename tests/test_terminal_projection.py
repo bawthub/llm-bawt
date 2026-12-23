@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from agent_bridge.terminal_publish import TerminalPublishStatus
 from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
 from llm_bawt.service.turn_log_schema import TurnLog
+from llm_bawt.service.turn_terminal_finalize import project_execution_terminal
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol
 from tests.session_lifecycle_pg_fixtures import rig
@@ -126,6 +127,25 @@ def test_committed_snapshot_projects_history_then_ordered_completion(projection_
     row = read(protocol.engine, turn)
     assert row.terminal_protocol_state == "published"
     assert row.terminal_history_projected_at and row.terminal_published_stream_id
+
+
+def test_without_a_redis_publisher_history_is_saved_and_publication_waits(projection_case):
+    """TASK-3856: Redis down at app start must not cost the next turn its memory."""
+    protocol, rows, turn, frozen, stream, run = projection_case
+
+    async def scenario(client):
+        with pytest.raises(RuntimeError, match="Redis publisher"):
+            await project_execution_terminal(protocol, turn, None)
+        saved = history_rows(rows)
+        assert [row["content"] for row in saved][-1] == "immutable final answer"
+        row = read(protocol.engine, turn)
+        assert row.terminal_history_projected_at and row.terminal_protocol_state != "published"
+        expire(protocol.engine, turn)
+        result = await project_committed_terminal(protocol, turn, client, rows_for_bot=Mock())
+        assert result.status is TerminalPublishStatus.PUBLISHED
+        assert history_rows(rows) == saved
+
+    run(scenario)
 
 
 def test_crash_after_history_before_db_receipt_retries_without_duplicate_rows(projection_case, monkeypatch):
