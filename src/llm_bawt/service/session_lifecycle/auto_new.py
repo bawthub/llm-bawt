@@ -146,16 +146,22 @@ def cache_expired_due(
     """Start fresh once the session's own prompt cache has expired (TASK-3918).
 
     Only Claude Code records a cache expiry. An unknown expiry, an explicitly
-    opened thread or any read failure keeps the session.
+    opened thread or any read failure keeps the session. So does a session no
+    larger than ``agent_auto_new_cache_min_tokens``, or of unknown size: a fresh
+    one already carries most of that (TASK-3954). 0 skips the size check.
     """
     import time
 
     binding = thread_binding or {}
     session_id = binding.get("thread_session_id")
+    resident = 0
     if backend_name != "claude-code" or binding.get("explicit_thread") or not session_id:
         return None
     try:
-        from ...runtime_setting_resolution import resolve_bot_runtime_setting
+        from ...runtime_setting_resolution import (
+            resolve_bot_runtime_setting,
+            resolve_global_runtime_setting,
+        )
         from .cache_expiry import session_cache_expiry
 
         if not _truthy(resolve_bot_runtime_setting(
@@ -168,18 +174,45 @@ def cache_expired_due(
             # A provider prefix ("openai_chatgpt/...") goes through the proxy.
             native_model=bool(model) and "/" not in model,
         )
+        current = time.time() if now is None else now
+        if expiry is None or current < expiry.expires_at:
+            return None
+        min_tokens = int(resolve_global_runtime_setting(
+            service.config, "agent_auto_new_cache_min_tokens"))
+        if min_tokens > 0:
+            health = _session_health(
+                service, bot_id=bot_id, user_id=user_id, backend_name=backend_name,
+                session_id=session_id,
+                threshold=int(bot_config.get("compact_threshold") or 0) or None,
+            )
+            resident = int((health or {}).get("resident_prompt_tokens") or 0)
+            if resident <= min_tokens:
+                return None
     except Exception:
         log.warning("prompt cache expiry check failed for bot=%s; keeping session",
                     bot_id, exc_info=True)
         return None
-    current = time.time() if now is None else now
-    if expiry is None or current < expiry.expires_at:
-        return None
     return AutoNewDecision(
-        percent_used=0, trigger_percent=0, resident_tokens=0, compact_threshold=0,
+        percent_used=0, trigger_percent=0, resident_tokens=resident, compact_threshold=0,
         usage_turn_id=expiry.turn_id, reason="cache_expired",
         idle_seconds=current - expiry.last_used_at,
     )
+
+
+def _session_health(
+    service: Any, *, bot_id: str, user_id: str, backend_name: str,
+    session_id: str | None, threshold: int | None,
+) -> dict | None:
+    """The active session's usage gauge, or None when it is another session's."""
+    from ...agent_context import AgentContextStore
+
+    health = AgentContextStore(service.config).health(
+        bot_id=bot_id, user_id=user_id, backend=backend_name,
+        configured_ceiling=threshold,
+    )
+    if session_id and health.get("session_id") and health["session_id"] != session_id:
+        return None
+    return health
 
 
 def trigger_ratio_reached(resident: int | None, threshold: int | None, percent: int) -> bool:
@@ -215,17 +248,14 @@ def auto_new_due(
         threshold = int(bot_config.get("compact_threshold") or 0)
         if percent <= 0 or threshold <= 0:
             return None
-        from ...agent_context import AgentContextStore
-
-        health = AgentContextStore(service.config).health(
-            bot_id=bot_id, user_id=user_id, backend=backend_name,
-            configured_ceiling=threshold,
+        health = _session_health(
+            service, bot_id=bot_id, user_id=user_id, backend_name=backend_name,
+            session_id=binding.get("thread_session_id"), threshold=threshold,
         )
     except Exception:
         log.warning("auto /new check failed for bot=%s; keeping session", bot_id, exc_info=True)
         return None
-    session_id = binding.get("thread_session_id")
-    if session_id and health.get("session_id") and health["session_id"] != session_id:
+    if health is None:
         return None
     resident = health.get("resident_prompt_tokens")
     if not trigger_ratio_reached(resident, threshold, percent):

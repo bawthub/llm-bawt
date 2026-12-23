@@ -17,6 +17,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 LAST_USE = 1_000_000.0
 KEY = "agent_auto_new_cache_expired"
+MIN_KEY = "agent_auto_new_cache_min_tokens"
 
 
 def turn(turn_id="t1", *, ended=LAST_USE + 40, observed=LAST_USE, record=True, **fields):
@@ -109,7 +110,15 @@ def rows(monkeypatch):
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsStore", Store)
     monkeypatch.setattr(expiry_module, "session_cache_expiry",
                         lambda *_a, **_kw: CacheExpiry(LAST_USE, 300, "t1"))
+    session_size(monkeypatch, 250_000)
     return stored
+
+
+def session_size(monkeypatch, resident, *, session="s1", error=None):
+    health = Mock(return_value={"session_id": session, "resident_prompt_tokens": resident},
+                  side_effect=error)
+    monkeypatch.setattr("llm_bawt.agent_context.AgentContextStore",
+                        lambda _config: SimpleNamespace(health=health))
 
 
 def due(now=LAST_USE + 300, *, backend="claude-code", binding=None):
@@ -143,6 +152,32 @@ def test_threads_other_backends_and_failed_reads_keep_the_session(rows, monkeypa
     assert due(backend="codex") is None
     monkeypatch.setattr(expiry_module, "session_cache_expiry", Mock(side_effect=RuntimeError("db")))
     assert due() is None
+
+
+@pytest.mark.parametrize(("minimum", "resident", "rotates"), [
+    (None, 99_999, False), (None, 100_000, False), (None, 100_001, True),
+    (40_000, 54_000, True), (0, 10, True), (0, None, True), (None, None, False),
+])
+def test_only_a_session_over_the_minimum_size_starts_fresh(rows, monkeypatch, minimum, resident, rotates):
+    rows[("global", "*")] = {KEY: True}
+    if minimum is not None:
+        rows[("global", "*")][MIN_KEY] = minimum
+    session_size(monkeypatch, resident)
+    assert (due() is not None) is rotates
+
+
+def test_the_decision_carries_the_size_and_an_unreadable_one_keeps_the_session(rows, monkeypatch):
+    rows[("global", "*")] = {KEY: True}
+    assert due().resident_tokens == 250_000
+    session_size(monkeypatch, 250_000, session="another")
+    assert due() is None
+    session_size(monkeypatch, 250_000, error=RuntimeError("db"))
+    assert due() is None
+
+
+def test_the_minimum_size_is_global_only():
+    size = SETTING_DEFINITIONS[MIN_KEY]
+    assert (size.type, size.default, size.applies_to) == ("int", 100_000, ())
 
 
 def _service(producer, author="user"):

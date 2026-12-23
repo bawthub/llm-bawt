@@ -468,6 +468,18 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "When a Claude bot's prompt cache has expired, your next message starts a new session. The usual recap carries over, but finer detail from the old session doesn't. Messages from other bots, schedules and finished jobs keep the session."
         ),
     ),
+    "agent_auto_new_cache_min_tokens": SettingDefinition(
+        key="agent_auto_new_cache_min_tokens",
+        type="int",
+        default=100_000,
+        applies_to=(),  # GLOBAL-ONLY; the per-bot switch is agent_auto_new_cache_expired.
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Expired cache: only sessions over (tokens)",
+        help=(
+            "When the prompt cache expires, only sessions larger than this start fresh. Smaller ones carry on as they are. 0 means any size."
+        ),
+    ),
     "bot_send_wait_seconds": SettingDefinition(
         key="bot_send_wait_seconds",
         type="int",
