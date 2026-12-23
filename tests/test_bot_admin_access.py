@@ -61,6 +61,8 @@ CLOSED = [
     ("POST", "/v1/integrations/mcp-servers/s1/connect", {}),
     ("PUT", "/v1/internal/bot-secrets/s1", {}),
     ("DELETE", "/v1/internal/bot-secrets/s1", None),
+    ("POST", "/v1/internal/bot-secrets/s1/reveal", None),
+    ("POST", "/v1/internal/bot-secrets/s1/reveal?user_id=exampleuser", None),
     ("GET", "/v1/internal/bawthub-auth/secrets", None),
     ("PUT", "/v1/admin/bot-admin-access", {"enabled": True}),
     ("POST", "/v1/admin/gates", {}),
@@ -207,7 +209,7 @@ def test_relay_vouches_for_the_turn_user_only_on_listed_routes(relay):
 
 @pytest.mark.parametrize(("method", "path"), [
     ("PUT", "system/name-service/connection"), ("POST", "v1/tts/admin/restart"), ("POST", "chat/ops/run"),
-    ("PUT", "chat/proxy/v1/admin/bot-admin-access"), ("PUT", "system/bot-grants/t/bots/b"),
+    ("PUT", "chat/proxy/v1/admin/bot-admin-access"), ("POST", "chat/proxy/v1/internal/bot-secrets/s1/reveal"), ("PUT", "system/bot-grants/t/bots/b"),
     ("POST", "tasks/tasks/reorder"), ("POST", "v1/tts/cloning/token"), ("GET", "auth/accounts"),
 ])
 def test_relay_refuses_unlisted_routes(relay, method, path):

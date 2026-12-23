@@ -1,4 +1,10 @@
-"""Ask the user for a secret through an in-chat form (TASK-2942).
+"""Secrets between the user and a bot, without the value reaching the bot.
+
+``secret_show`` (TASK-3871) is the reverse of the form below: the chat renders
+its call as a card, and the value goes from the encrypted store to the signed-in
+user's browser only when they tap Show or Copy.
+
+Ask the user for a secret through an in-chat form (TASK-2942).
 
 ``secret_request`` returns at once. The chat renders its call as a password
 form; the user's value goes from that form through BawtHub's server straight
@@ -77,3 +83,41 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
         read_with=f"bawt-secret {name}",
         next_step="The form is in the user's chat. End your turn and wait for their message that it was saved.",
     )
+
+
+class SecretShowResult(BaseModel):
+    status: Literal["shown", "not_stored", "invalid_name", "unauthorized", "unavailable"]
+    name: str
+    expires_at: str | None = None
+    next_step: str | None = None
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def secret_show(name: str, label: str, username: str = "") -> SecretShowResult:
+    """Show the user a stored password/API key on a card in chat.
+
+    The value goes from the encrypted store to their browser when they tap Show
+    or Copy, never to you or the chat. Store a value from elsewhere first,
+    without printing it: ``NAME=$(some-command | bawt-secret --share)``.
+    name: the stored name. label: what it is, shown on the card. username:
+    optional login name, shown as plain text; never put a secret here.
+    """
+    try:
+        caller = trusted_caller("secret_show", {"name": name})
+    except BotAccessError:
+        caller = None
+    if caller is None or caller.kind != "turn":
+        return SecretShowResult(status="unauthorized", name=name)
+    if not valid_bot_secret_name(name):
+        return SecretShowResult(status="invalid_name", name=name)
+    stored = await asyncio.to_thread(_stored, name)
+    if stored is None:
+        return SecretShowResult(status="unavailable", name=name)
+    exists, expires_at = stored
+    if not exists:
+        return SecretShowResult(
+            status="not_stored", name=name,
+            next_step="Nothing is stored under this name. Store it with bawt-secret --share, then call again.")
+    return SecretShowResult(
+        status="shown", name=name, expires_at=expires_at,
+        next_step="The card is in the user's chat. Don't repeat the value or read it yourself.")

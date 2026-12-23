@@ -10,6 +10,11 @@ an expiry, can be deleted, and are listed by name and dates only through
 ``GET /v1/internal/bot-secrets``. Bot scripts read one value through
 ``GET /v1/bot-secrets/{name}``, which the bridge ``vault`` gate opens instead
 of the service token.
+
+TASK-3871: ``POST /v1/internal/bot-secrets/{name}/reveal`` returns one value for
+a signed-in person's browser. It needs the service bearer and is not in
+``bot_admin_access.RULES``, so no bot turn can call it. Bot scripts store a
+short-lived copy to show with ``POST /v1/bot-secrets`` (same gate as the read).
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
@@ -42,6 +47,7 @@ logger = logging.getLogger(__name__)
 PREFIX = "/v1/internal/secrets/bawthub-auth"
 # A bot secret lives at most a year; "never" is no expiry at all.
 MAX_EXPIRES_IN_SECONDS = 366 * 24 * 3600
+MAX_SHARE_SECONDS = 24 * 3600
 
 
 def get_secret_store() -> BawtHubAuthSecretStore:
@@ -60,6 +66,12 @@ class SecretWrite(BaseModel):
     value: str = Field(min_length=1, max_length=MAX_VALUE_CHARS)
     # TASK-2942: bot secrets only; omitted or null keeps it until deleted.
     expires_in_seconds: int | None = Field(default=None, ge=60, le=MAX_EXPIRES_IN_SECONDS)
+
+
+class SecretShare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: str = Field(min_length=1, max_length=MAX_VALUE_CHARS)
+    expires_in_seconds: int = Field(default=3600, ge=60, le=MAX_SHARE_SECONDS)
 
 
 def _known(name: str) -> str:
@@ -158,6 +170,24 @@ async def delete_bot_secret(short_name: str, store: BawtHubAuthSecretStore = Dep
     return await delete_secret(BOT_PREFIX + short_name, store)
 
 
+@list_router.post("/v1/internal/bot-secrets/{short_name}/reveal")
+async def reveal_bot_secret(short_name: str, user_id: str = Query(min_length=1, max_length=255),
+                            store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    """One value for the person BawtHub signed in as ``user_id``; each view is recorded."""
+    name = BOT_PREFIX + short_name
+    if not is_bot_secret(name):
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    try:
+        value = await run_in_threadpool(store.reveal, name, user_id)
+    except SecretUnreadable:
+        logger.error("bot secret %s is stored but can't be decrypted", short_name)
+        raise HTTPException(503, "secret_unreadable", headers=NO_STORE) from None
+    if value is None:
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    logger.info("bot secret %s revealed to %s", short_name, user_id)
+    return JSONResponse({"name": short_name, "value": value}, headers=NO_STORE)
+
+
 # TASK-2942: a bot script reads one bot secret by its short name. The bridge
 # ``bot_secrets`` gate (always enforced; not the ``vault`` gate) opens it;
 # the value goes to the script's stdout, never into a tool result.
@@ -181,3 +211,18 @@ async def read_bot_secret(short_name: str, store: BawtHubAuthSecretStore = Depen
     if value is None:
         raise HTTPException(404, "not_found", headers=NO_STORE)
     return JSONResponse({"name": short_name, "value": value}, headers=NO_STORE)
+
+
+@read_router.post("/v1/bot-secrets")
+async def share_bot_secret(request: Request, store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    """Store a short-lived copy under a new name for ``secret_show``. Never overwrites."""
+    try:
+        body = SecretShare.model_validate_json(await request.body())
+    except ValidationError as error:
+        detail = error.errors(include_url=False, include_input=False, include_context=False)
+        raise HTTPException(422, detail, headers=NO_STORE) from None
+    expires_at = datetime.now(UTC) + timedelta(seconds=body.expires_in_seconds)
+    short_name = await run_in_threadpool(store.share, body.value, expires_at)
+    logger.info("bot secret %s stored to show the user", short_name)
+    return JSONResponse({"name": short_name, "expires_at": expires_at.isoformat()},
+                        status_code=201, headers=NO_STORE)

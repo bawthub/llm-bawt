@@ -47,6 +47,7 @@ NON_HISTORY_TOOLS = frozenset({
     "inspect_bawthub_tasks",  # signed owner/bot turn and current frontend grant; no target argument
     "host_access_list",  # installation inventory; handler requires a signed turn
     "secret_request",  # TASK-2942: returns a name and dates, never a value; signed turn
+    "secret_show",  # TASK-3871: the same; the value goes only to the user's browser
 })
 # ops_approvals_* (TASK-1609) read and decide approval cards, not history; the
 # route hides private requesters' and other users' cards itself.

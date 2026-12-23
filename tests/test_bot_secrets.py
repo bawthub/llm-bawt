@@ -17,6 +17,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 from agent_bridge import bawt_secret, bridge_token
@@ -259,4 +260,99 @@ def test_bawt_secret_missing_and_errors(monkeypatch, capsys):
     assert bawt_secret.main(["t"]) == 1
     assert bawt_secret.main(["Bad Name"]) == 2
     assert bawt_secret.main([]) == 2
+    assert capsys.readouterr().out == ""
+
+
+# --- showing a secret to the user (TASK-3871) ---------------------------------
+
+REVEAL = "/v1/internal/bot-secrets/{}/reveal?user_id=example-user"
+
+
+def _reveals(engine):
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(text("SELECT name, user_id FROM bot_secret_reveals"))]
+
+
+def test_reveal_returns_value_uncached_and_records_the_view(client, store, engine, caplog):
+    caplog.set_level("INFO")
+    store.put("bot/t", "fixture-value-789")
+    shown = client.post(REVEAL.format("t"), headers=AUTH)
+    assert shown.json() == {"name": "t", "value": "fixture-value-789"}
+    assert shown.headers["Cache-Control"] == "no-store"
+    assert _reveals(engine) == [("bot/t", "example-user")]
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT * FROM bot_secret_reveals")).all()
+    assert "fixture-value-789" not in str(rows) + caplog.text
+
+
+def test_reveal_refuses_everyone_but_the_service_bearer(client, store, engine):
+    store.put("bot/t", "v")
+    assert client.post(REVEAL.format("t")).status_code == 401
+    assert client.post(REVEAL.format("t"), headers={bridge_gate.HEADER: GATE_TOKEN}).status_code == 401
+    assert client.post("/v1/internal/bot-secrets/t/reveal", headers=AUTH).status_code == 422  # names no person
+    assert client.get(REVEAL.format("t"), headers=AUTH).status_code == 405
+    assert _reveals(engine) == []
+
+
+def test_reveal_only_stored_unexpired_bot_secrets(client, store, engine, clock):
+    store.put("oidc/x", "auth-value")
+    store.put("bot/t", "v", clock.now + timedelta(minutes=1))
+    clock.now += timedelta(minutes=2)
+    for name in ("t", "gone", "x", "Upper", "oidc%2Fx"):
+        response = client.post(REVEAL.format(name), headers=AUTH)
+        assert response.status_code == 404 and "auth-value" not in response.text, name
+    assert _reveals(engine) == []
+
+
+def test_unrecorded_view_returns_no_value(store, engine):
+    store.put("bot/t", "v")
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE bot_secret_reveals"))
+    with pytest.raises(OperationalError):
+        store.reveal("bot/t", "example-user")
+
+
+def test_share_stores_a_new_expiring_name(client, store):
+    headers = {bridge_gate.HEADER: GATE_TOKEN}
+    first = client.post("/v1/bot-secrets", headers=headers, json={"value": "fixture-a"})
+    second = client.post("/v1/bot-secrets", headers=headers, json={"value": "fixture-b"})
+    assert first.status_code == 201 and "fixture-a" not in first.text
+    one, two = first.json()["name"], second.json()["name"]
+    assert one != two and one.startswith("show-")
+    assert store.get(f"bot/{one}") == "fixture-a"
+    assert store.info(f"bot/{one}").expires_at is not None
+
+
+def test_share_needs_the_gate_and_bounds_expiry_without_echo(client):
+    headers = {bridge_gate.HEADER: GATE_TOKEN}
+    assert client.post("/v1/bot-secrets", json={"value": "v"}).status_code == 401
+    assert client.post("/v1/bot-secrets", headers=AUTH, json={"value": "v"}).status_code == 401
+    for seconds in (None, 59, 24 * 3600 + 1):
+        refused = client.post("/v1/bot-secrets", headers=headers,
+                              json={"value": "fixture-c", "expires_in_seconds": seconds})
+        assert refused.status_code == 422 and "fixture-c" not in refused.text
+
+
+def test_bawt_secret_share_prints_only_the_name(monkeypatch, capsys):
+    seen = {}
+
+    def opener(request, timeout):
+        seen.update(json.loads(request.data), url=request.full_url)
+        return _Response(json.dumps({"name": "show-ab12"}).encode())
+
+    real = bawt_secret.share
+    monkeypatch.setattr(bawt_secret, "share",
+                        lambda value, minutes: real(value, minutes, {"LLM_BAWT_API_URL": "http://app.test"}, opener))
+    monkeypatch.setattr("sys.stdin", io.StringIO(" fixture value \n"))
+    assert bawt_secret.main(["--share", "5"]) == 0
+    assert seen == {"value": " fixture value ", "expires_in_seconds": 300, "url": "http://app.test/v1/bot-secrets"}
+    out = capsys.readouterr()
+    assert out.out == "show-ab12\n" and "fixture value" not in out.err
+
+
+@pytest.mark.parametrize("args,stdin", [(["--share"], ""), (["--share"], "\n"), (["--share", "0"], "v"),
+                                        (["--share", "1441"], "v"), (["--share", "5", "x"], "v")])
+def test_bawt_secret_share_usage(monkeypatch, capsys, args, stdin):
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    assert bawt_secret.main(args) == 2
     assert capsys.readouterr().out == ""

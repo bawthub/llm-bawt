@@ -1,4 +1,7 @@
-"""TASK-2942: ``secret_request`` answers with a name and dates, never a value."""
+"""TASK-2942: ``secret_request`` answers with a name and dates, never a value.
+
+TASK-3871: so does ``secret_show``.
+"""
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 from uuid import uuid4
@@ -69,3 +72,24 @@ async def test_reports_name_and_stored_state_never_value(engine, monkeypatch):
     assert "fixture-value-xyz" not in result.model_dump_json()
 
     assert (await _call(turn, name="Bad Name")).status == "invalid_name"
+
+
+@pytest.mark.asyncio
+async def test_show_reports_name_and_expiry_never_value(engine, monkeypatch):
+    monkeypatch.setattr(tool, "get_shared_engine", Mock(return_value=engine))
+
+    async def show(capability, name="api-key"):
+        binding = set_current_task_turn_capability(capability)
+        try:
+            return await tool.secret_show(name=name, label="Fixture service", username="example-user")
+        finally:
+            reset_current_task_turn_capability(binding)
+
+    turn = mint_turn()
+    assert (await show(None)).status == "unauthorized"
+    assert (await show(turn, "Bad Name")).status == "invalid_name"
+    assert (await show(turn)).status == "not_stored"
+    BawtHubAuthSecretStore(engine).put("bot/api-key", "fixture-value-xyz", datetime.now(UTC) + timedelta(hours=1))
+    result = await show(turn)
+    assert result.status == "shown" and result.expires_at
+    assert "fixture-value-xyz" not in result.model_dump_json()

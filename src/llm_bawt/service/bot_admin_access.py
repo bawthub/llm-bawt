@@ -8,7 +8,8 @@ that isn't in it stays closed. Deliberately absent, and to be kept so:
 * approvals: requests, policies, catalog and guidance proposals, dispatch;
 * sign-in: login providers, home network, accounts, personal tokens, apps;
 * writing or deleting saved credentials: providers, integration credentials,
-  tool-server sign-in, bot secrets (their names are readable), GitHub app;
+  tool-server sign-in, bot secrets (their names are readable;
+  the reveal route is for a person's browser only), GitHub app;
 * access paths: they decide which host a provider's saved key is sent to;
 * the setting itself.
 

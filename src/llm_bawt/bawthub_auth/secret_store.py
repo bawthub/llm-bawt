@@ -8,6 +8,9 @@ in-chat secret form, as ``bot/<name>``. Only those may expire: a bot secret
 with ``expires_at`` in the past is deleted the next time anything reads or
 lists it, so it is never returned after its expiry.
 
+TASK-3871: a signed-in person may view a bot secret (``reveal``); each view
+is recorded by name, person and time in ``bot_secret_reveals``, never the value.
+
 Values are encrypted with the provider-credential Fernet envelope
 (``service.providers.crypto``). They live in their own table, not in
 ``runtime_settings``: the generic ``/v1/settings`` routes list and overwrite
@@ -19,6 +22,7 @@ plaintext row written behind the API's back is refused rather than trusted.
 from __future__ import annotations
 
 import re
+import secrets as token_source
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -41,6 +45,8 @@ _SERVICE_NAME = re.compile(r"service/[a-z0-9][a-z0-9_-]{0,62}")
 # TASK-2942: secrets the user typed into a bot's in-chat secret form.
 BOT_PREFIX = "bot/"
 _BOT_SHORT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
+# TASK-3871: short-lived copies a bot script stores for the user to view.
+SHARED_PREFIX = "show-"
 MAX_VALUE_CHARS = 8192
 # ON CONFLICT DO NOTHING is the create-if-absent fence; both dialects have it.
 _UPSERT_DIALECTS = {"postgresql": postgresql, "sqlite": sqlite}
@@ -53,6 +59,13 @@ _secrets = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=True),
+)
+_reveals = Table(
+    "bot_secret_reveals", _metadata,
+    Column("id", String(32), primary_key=True),
+    Column("name", String(80), nullable=False),
+    Column("user_id", String(255), nullable=False),
+    Column("revealed_at", DateTime(timezone=True), nullable=False, index=True),
 )
 
 
@@ -115,15 +128,44 @@ class BawtHubAuthSecretStore:
     def __init__(self, engine: Engine, now=lambda: datetime.now(UTC)):
         self.engine = engine
         self._now = now
-        self._guard.run(engine, "bawthub-auth-secrets-v2", _bootstrap)
+        self._guard.run(engine, "bawthub-auth-secrets-v3", _bootstrap)
 
     def get(self, name: str) -> str | None:
         _require_name(name)
         with self.engine.begin() as conn:
             self._purge_expired(conn)
-            stored = conn.execute(
-                select(_secrets.c.value_enc).where(_secrets.c.name == name)
-            ).scalar_one_or_none()
+            return self._read(conn, name)
+
+    def reveal(self, name: str, user_id: str) -> str | None:
+        """A bot secret's value for ``user_id`` to look at, recorded in the same
+        transaction: a view that can't be recorded returns no value."""
+        if not is_bot_secret(name):
+            raise ValueError("only bot secrets can be revealed")
+        if not user_id:
+            raise ValueError("a reveal needs a user")
+        with self.engine.begin() as conn:
+            self._purge_expired(conn)
+            value = self._read(conn, name)
+            if value is not None:
+                conn.execute(_reveals.insert().values(
+                    id=token_source.token_hex(16), name=name, user_id=user_id, revealed_at=self._now()))
+            return value
+
+    def share(self, value: str, expires_at: datetime) -> str:
+        """Store ``value`` under a new random short name, which is returned.
+        Never replaces a stored secret."""
+        while True:
+            short_name = SHARED_PREFIX + token_source.token_hex(8)
+            with self.engine.begin() as conn:
+                self._purge_expired(conn)
+                if self._insert(conn, BOT_PREFIX + short_name, value, expires_at):
+                    return short_name
+
+    @staticmethod
+    def _read(conn: Connection, name: str) -> str | None:
+        stored = conn.execute(
+            select(_secrets.c.value_enc).where(_secrets.c.name == name)
+        ).scalar_one_or_none()
         if stored is None:
             return None
         if not crypto.is_encrypted(stored):
