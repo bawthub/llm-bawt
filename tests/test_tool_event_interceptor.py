@@ -521,9 +521,11 @@ def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
     h = _make()
     out = list(h.it.run([
         "Writing.",
-        {"event": "tool_pending", "name": "Write", "tool_use_id": "tu1", "provider": "claude"},
+        {"event": "tool_pending", "name": "Write", "tool_use_id": "tu1", "provider": "claude",
+         "response_id": "msg_1"},
         {"event": "tool_call", "name": "Write", "arguments": {"p": 1}, "tool_use_id": "tu1",
-         "provider": "claude"},
+         "provider": "claude",
+         "response_id": "msg_1"},
     ]))
     assert [o for o in out if isinstance(o, dict) and o.get("event") == "tool_pending"] == []
     assert _types(h.published) == [
@@ -533,6 +535,7 @@ def test_pending_tool_row_shares_call_id_and_is_not_persisted_or_yielded():
     assert pending["pending"] is True and pending["arguments"] == {}
     assert pending["exec_tracked"] is True
     assert not real.get("pending") and real["arguments"] == {"p": 1}
+    assert pending["response_id"] == real["response_id"] == "msg_1"
     assert pending["call_id"] == real["call_id"]
     assert pending["text_offset"] == real["text_offset"] == js_len("Writing.")
     assert len(h.ctx.tool_call_details_holder) == 1

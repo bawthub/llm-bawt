@@ -30,12 +30,24 @@ class StreamBlockState:
         self.current_tool_input = ""
         self._partial_args_at = 0.0
         self._partial_args: dict | None = None
+        # TASK-3873: the model response being streamed. The early tool row names
+        # it, so the UI draws that response's divider with the row, not above it
+        # once the real start arrives.
+        self._response_id: str | None = None
+
+    def _pending_raw(self) -> dict | None:
+        return {"response_id": self._response_id} if self._response_id else None
 
     def on_event(self, event: dict, seq: int) -> tuple[int, bool]:
         """Publish deltas and return the sequence and model-side-effect flag."""
         event_type = event.get("type", "")
         model_side_effects = False
-        if event_type == "content_block_delta":
+        if event_type == "message_start":
+            message = event.get("message")
+            response_id = message.get("id") if isinstance(message, dict) else None
+            self._response_id = response_id if isinstance(response_id, str) and response_id else None
+
+        elif event_type == "content_block_delta":
             delta = event.get("delta", {})
             if delta.get("type") == "text_delta":
                 text = delta.get("text", "")
@@ -95,6 +107,7 @@ class StreamBlockState:
                         kind=AgentEventKind.TOOL_PENDING,
                         tool_name=self.current_tool_name,
                         tool_use_id=block.get("id"),
+                        extra_raw=self._pending_raw(),
                     )
             elif block.get("type") == "text":
                 # Each new text block needs a real streamed separator so the
@@ -137,5 +150,6 @@ class StreamBlockState:
             tool_name=self.current_tool_name,
             tool_arguments=partial,
             tool_use_id=self.current_tool_id,
+            extra_raw=self._pending_raw(),
         )
         return seq

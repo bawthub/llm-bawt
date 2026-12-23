@@ -597,6 +597,7 @@ class ToolEventInterceptor:
             "provider": item.get("provider"),
             # Queued until PreToolUse reports execution, like the real start.
             "exec_tracked": True,
+            "response_id": item.get("response_id"),
             "ts": time.time(),
             "text_offset": self.state.text_chars,
             "reasoning_offset": self.state.reasoning_units,

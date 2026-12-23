@@ -838,3 +838,17 @@ def test_tool_use_block_start_publishes_pending_row_before_args() -> None:
     call = bridge._publish_event.call_args
     assert call.kwargs["kind"] == AgentEventKind.TOOL_PENDING
     assert call.kwargs["tool_name"] == "Write" and call.kwargs["tool_use_id"] == "tu1"
+
+
+def test_pending_rows_name_the_response_that_asks_for_them() -> None:
+    # TASK-3873: the UI draws a response's divider with the early row.
+    bridge = SimpleNamespace(_publish_event=Mock())
+    blocks = StreamBlockState(bridge, "req", SESSION, [])
+    tool = {"type": "content_block_start", "content_block": {"type": "tool_use", "id": "tu1", "name": "Bash"}}
+    args = {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": '{"command": "ls'}}
+    for frame in ({"type": "message_start", "message": {"id": "msg_1"}}, tool, args,
+                  {"type": "message_start", "message": {}}, tool):
+        blocks.on_event(frame, 0)
+    assert [c.kwargs["extra_raw"] for c in bridge._publish_event.call_args_list] == [
+        {"response_id": "msg_1"}, {"response_id": "msg_1"}, None,
+    ]
