@@ -71,14 +71,18 @@ def test_localhost_means_the_computer_running_the_containers(server):
     assert server["url"] == "http://host.docker.internal:8080"
 
 
-def test_linux_failure_gives_the_exact_step(server):
+@pytest.mark.parametrize(("address", "command"), [("172.17.0.1", "--host 172.17.0.1"), ("192.0.2.5", None)])
+def test_linux_failure_never_opens_the_server_to_the_network(server, monkeypatch, address, command):
+    monkeypatch.setattr(llama_server.socket, "gethostbyname", lambda _host: address)
     server["host"] = "http://elsewhere:1"
     result = _adapter().connect_endpoint("http://localhost:8080")
-    assert not result.ok and result.detail.endswith(":\n\n--host 0.0.0.0") and server["url"] is None
+    assert not result.ok and server["url"] is None
+    assert result.detail.endswith(f":\n\n{command}") if command else "--host" not in result.detail
 
 
 @pytest.mark.parametrize(("change", "words"), [
-    ({"status": 401}, "without --api-key"),
+    ({"status": 401}, "Keep this server protected"),
+    ({"status": 403}, "Keep this server protected"),
     ({"status": 503}, "still loading"),
     ({"messages": 404}, "Update llama.cpp"),
     ({"headers": {}, "models": [{"id": "gpt"}]}, "not like a llama.cpp server"),
@@ -128,4 +132,4 @@ def test_one_route_serves_agents_chat_and_background():
 def test_ollama_box_points_to_the_llama_cpp_card(monkeypatch):
     monkeypatch.setattr(ollama.httpx, "get", lambda *_a, **_k: httpx.Response(404, headers={"server": "llama.cpp"}))
     _version, detail = ollama.probe("http://box:8080", None)
-    assert "Connect it under llama.cpp" in detail
+    assert "Connect it under llama.cpp server" in detail

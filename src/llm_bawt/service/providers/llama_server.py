@@ -10,8 +10,10 @@ carry a per-connection key to a local server.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
+import socket
 import threading
 import time
 from typing import Any
@@ -63,8 +65,8 @@ def _probe(root: str, *, timeout: float) -> tuple[str | None, bool]:
         listed = httpx.get(f"{root}/v1/models", timeout=timeout)
         if listed.status_code in (401, 403):
             return (
-                f"The server at {root} asks for an API key, which BawtHub can't send to llama.cpp yet. "
-                "Start llama-server without --api-key, then try again.", False,
+                "BawtHub can't send an API key to llama.cpp yet. Keep this server protected. "
+                "Use a private server that doesn't require a key or choose another provider.", False,
             )
         if listed.status_code == 503:
             return f"llama.cpp at {root} is still loading its model. Try again in a moment.", False
@@ -87,17 +89,33 @@ def _probe(root: str, *, timeout: float) -> tuple[str | None, bool]:
     return None, False
 
 
+def _container_gateway() -> str | None:
+    """This computer's address on Docker's private network, or None if unsure.
+
+    A server listening only there is reachable by containers on this computer,
+    not by other devices.
+    """
+    try:
+        address = ipaddress.ip_address(socket.gethostbyname(_local.HOST_ALIAS))
+    except (OSError, ValueError):
+        return None
+    # Docker's default range is the private block under 172; home networks rarely use it.
+    return str(address) if address.is_private and address.packed[0] == 172 else None
+
+
 def _same_computer_help(root: str) -> str:
     """What to do when llama.cpp on this computer didn't answer."""
     text = f"Couldn't reach llama.cpp on this computer ({root}). Check that llama-server is running."
     if _local._docker_desktop():
         return text
+    gateway = _container_gateway()
+    if gateway is None:
+        return f"{text} It must also accept connections from BawtHub's containers. Keep it closed to other devices."
     return (
-        f"{text} On Linux it only accepts connections from the computer itself until you change how it starts.\n\n"
-        "The change below may let other devices use it without a password, so only continue if you trust "
-        "your network or a firewall limits access. Add this to your llama-server command, restart it, "
-        "then select Save again:\n\n"
-        "--host 0.0.0.0"
+        f"{text} On Linux, BawtHub's containers can't reach it until you change where it listens.\n\n"
+        "The setting below lets only this computer and its containers use it, not other devices on your "
+        "network. Add it to your llama-server command, restart it, then select Save again:\n\n"
+        f"--host {gateway}"
     )
 
 
@@ -161,7 +179,7 @@ class LlamaServerAdapter(ProviderAdapter):
     """Server-URL connection for a llama.cpp server the user runs."""
 
     id = "llama-server"
-    label = "llama.cpp"
+    label = "llama.cpp server"
     auth_methods = (_local.AUTH_ENDPOINT,)
     access_path_keys = (ACCESS_PATH_KEY,)
 
@@ -171,6 +189,7 @@ class LlamaServerAdapter(ProviderAdapter):
             "endpoint_label": "Server URL",
             "endpoint_default": _stored_url(self.config) or DEFAULT_URL,
             "endpoint_key": False,
+            "endpoint_help": "Connect a server you already run. API keys aren't supported yet.",
         })
         return base
 
