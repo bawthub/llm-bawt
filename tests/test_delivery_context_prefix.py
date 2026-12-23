@@ -20,6 +20,20 @@ def _agent(monkeypatch):
     )
 
 
+def _chat_bot(monkeypatch):
+    agent = _agent(monkeypatch)
+    agent.model_definition = {"type": "chat"}
+    agent.client = None
+    agent.config_resolver = SimpleNamespace(resolve_config_setting=lambda key: SimpleNamespace(
+        value=True if key == "session_memory_continuity" else "inline+summaries",
+    ))
+    agent._ha_mode = False
+    agent._include_summaries = True
+    agent._compaction_window = lambda _: None
+    agent._turn_context_block = lambda: ""
+    return agent
+
+
 def test_prefix_precedes_user_text_and_suffix_on_outbound_copy(monkeypatch):
     agent = _agent(monkeypatch)
     messages = BaseLLMBawt._build_context_messages(
@@ -34,20 +48,28 @@ def test_no_prefix_leaves_outbound_unchanged(monkeypatch):
     assert messages[-1].content == "do the task"
 
 
+def test_chat_bot_gets_the_suffix_on_its_current_message_only(monkeypatch):
+    from llm_bawt.models.message import Message
+
+    agent = _chat_bot(monkeypatch)
+    history = [Message("user", "hello", timestamp=100), Message("assistant", "hi", timestamp=101),
+               Message("user", "what does it say?", timestamp=102)]
+    agent.history_manager = SimpleNamespace(
+        build_context_payload=lambda **_: SimpleNamespace(inline_history=list(history)),
+    )
+    sent = BaseLLMBawt._build_context_messages(
+        agent, "what does it say?", context_suffix="file note", context_prefix="marker")
+    assert sent[-1].content == "marker\n\nwhat does it say?\n\nfile note"
+    assert [m.content for m in sent[-3:-1]] == ["hello", "hi"]
+    # The stored messages stay clean, so later turns don't repeat the note.
+    assert [m.content for m in history] == ["hello", "hi", "what does it say?"]
+
+
 def test_summary_period_is_log_only(monkeypatch):
     from llm_bawt.models.message import Message
     from llm_bawt.service.turn_lifecycle import _message_to_dict
 
-    agent = _agent(monkeypatch)
-    agent.model_definition = {"type": "chat"}
-    agent.client = None
-    agent.config_resolver = SimpleNamespace(resolve_config_setting=lambda key: SimpleNamespace(
-        value=True if key == "session_memory_continuity" else "inline+summaries",
-    ))
-    agent._ha_mode = False
-    agent._include_summaries = True
-    agent._compaction_window = lambda _: None
-    agent._turn_context_block = lambda: ""
+    agent = _chat_bot(monkeypatch)
     text = "[Previous conversation, Monday]\nProject notes"
     summary = Message("summary", text, timestamp=200, summary_start=100)
     user = Message("user", text, timestamp=300)

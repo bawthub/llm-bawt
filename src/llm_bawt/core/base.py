@@ -10,6 +10,7 @@ BaseLLMBawt provides the shared logic for both CLI (LLMBawt) and service
 Subclasses override _initialize_client() for their specific client types.
 """
 
+import copy
 import json
 import logging
 import re
@@ -735,6 +736,15 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                         role="user",
                         content=f"{response_style}\n\n---\n\n{original}",
                     )
+                    break
+
+        # TASK-3837: per-turn trailing context (the attached-files note), on the
+        # outbound copy only, as the agent branch above does.
+        if context_suffix:
+            for i in range(len(messages) - 1, -1, -1):
+                if is_operator_turn(messages[i]):
+                    messages[i] = copy.copy(messages[i])
+                    messages[i].content = f"{messages[i].content or ''}\n\n{context_suffix}".lstrip()
                     break
 
         # TASK-2722: the fresh-conversation note sits next to the turn it is
