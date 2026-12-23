@@ -332,7 +332,10 @@ class AgentBridgeBackend(AgentBackend):
         request_id = configured_request_id or f"req_{uuid.uuid4().hex}"
         self._active_request_id = request_id  # diagnostics only; never abort authority
         execution = config.get("turn_execution")
-        pinned_steer_caps = self.steer_capabilities(config)
+        # TASK-3887: a side chat takes no steered or queued input.
+        pinned_steer_caps = (
+            frozenset() if config.get("lane") == "side" else self.steer_capabilities(config)
+        )
         if execution is not None and resume is None:
             from ..steer_capabilities import encode_caps
 
@@ -541,6 +544,9 @@ class AgentBridgeBackend(AgentBackend):
                                 or None
                             ),
                             explicit_thread=bool(config.get("explicit_thread")),
+                            fork_session=bool(
+                                config.get("fork_session") and not config.get("session_scope")
+                            ),
                             task_turn_capability=(
                                 str(config.get("task_turn_capability") or "").strip()
                                 or None

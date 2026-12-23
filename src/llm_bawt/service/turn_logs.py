@@ -33,9 +33,11 @@ from .turn_admission import (
     SystemGateRefused,
     TargetBusy,
     TurnAdmission,
+    MAIN_LANE,
     classify_target,
     fence_consumption,
     lock_target,
+    lane_of,
     peek_target,
     release_reservation,
     reserve_turn,
@@ -218,6 +220,9 @@ class TurnLogStore:
         # typed ``TargetBusy`` and nothing is started. Reusing a reserved id is
         # an atomic upsert, so target acceptance cannot create two turn rows.
         admission = TurnAdmission.from_payload(request_payload)
+        lane = lane_of(request_payload)
+        if lane != MAIN_LANE and admission_claim is not None:
+            raise ValueError("durable work runs only in the main lane")
         if connection is not None and (
             connection.engine is not self.engine or bot_id is None
             or admission is not TurnAdmission.START or admission_claim is not None
@@ -242,7 +247,7 @@ class TurnLogStore:
                         raise AdmissionFenceLost("protocol INSERT cannot adopt an existing legacy turn or reservation")
                 # TASK-1233 backstop: a live gate refuses like a busy target (C1 re-attach exempt).
                 block = gate_blocks(conn, bot_id, GateActor("save_turn", turn_id))
-                state = classify_target(conn, bot_id, exclude_turn_id=turn_id)
+                state = classify_target(conn, bot_id, exclude_turn_id=turn_id, lane=lane)
                 if block is not None or not state.admits(admission):
                     if admission is TurnAdmission.IDLE_ONLY and existing_status == RESERVED:
                         # Release this request's own reservation (ownership
@@ -365,6 +370,7 @@ class TurnLogStore:
                             animation=animation,
                             token_usage_json=token_usage_json,
                             parent_turn_id=parent_turn_id,
+                            lane=lane,
                             ended_at=finished_at,
                             **protocol_fields,
                         )
@@ -403,6 +409,7 @@ class TurnLogStore:
             animation=animation,
             token_usage_json=token_usage_json,
             parent_turn_id=parent_turn_id,
+            lane=lane,
             # Rare: a turn created already-terminal (e.g. errored before any
             # processing) should not look perpetually in-flight.
             ended_at=(
@@ -979,6 +986,7 @@ class TurnLogStore:
         )
         conditions: list = [
             TurnLog.bot_id.is_not(None),
+            TurnLog.lane == MAIN_LANE,
             TurnLog.created_at >= since_cutoff,
         ]
         if user_id:

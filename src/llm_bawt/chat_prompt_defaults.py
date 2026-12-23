@@ -70,6 +70,19 @@ MODEL_SWITCH_NOTICE = (
     "and their instruction to trust them: report `{model}` if asked which model you are.]"
 )
 
+# Prefixed to the first message of a side chat (TASK-3887). The side starts from
+# a copy of main's transcript, where main's unfinished tool call reads as
+# interrupted; it is still running there.
+SIDE_CHAT_NOTICE = (
+    "[System notice: this is a side chat the user opened to talk with you while "
+    "your main conversation keeps working. You have that conversation's history up "
+    "to now. Its current turn is still running there, so a tool call shown above as "
+    "interrupted or unfinished was not stopped: do not repeat it, continue that work "
+    "or report it as failed. Answer what the user says here. You share the main "
+    "conversation's files and workspace, so do not edit, commit or otherwise change "
+    "repository files from this chat.]"
+)
+
 # Appended to every eligible agent turn: the bot's open assigned task cards
 # (TASK-2432). {cards} is one line per card; {fleet} is a coordinator's fleet
 # line with a leading newline, or empty.

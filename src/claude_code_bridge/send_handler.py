@@ -22,6 +22,7 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_compact_command
 from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.run_contract import UNATTEMPTED
+from agent_bridge.user_scope import session_user
 from claude_code_bridge.tool_policy import effective_disallowed_tools
 import llm_bawt.claude_accounts as claude_accounts
 
@@ -222,12 +223,15 @@ class ClaudeSendMixin(
                 # Body comes from the registry (TASK-490) with a byte-identical
                 # local fallback; separator added here.
                 if system_prompt and self._mcp_servers and bot_slug:
-                    mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_key.partition(":")[2])
+                    mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_user(session_key, req.user_id))
                     system_prompt += f"\n\n{mcp_ctx}"
 
                 # Session resolution: the app resolved the thread's stored
                 # SDK session id (model-checked). None → cold-start.
                 resume_id = None if reset_requested else req.thread_resume_id
+                # TASK-3887: a side chat's first turn starts from a copy of the
+                # main transcript. The main session is only read, never written.
+                forking = bool(resume_id and req.fork_session)
                 session_start: str | None = None
                 # TASK-2286: a seed whose thread binding failed is persisted
                 # again at this turn's init.
@@ -500,6 +504,7 @@ class ClaudeSendMixin(
                         system_prompt=system_prompt,
                         disallowed_tools=disallowed_tools,
                         resume_id=resume_id,
+                        fork_session=forking,
                         sdk_env=sdk_env,
                         settings_path=settings_path,
                         bot_effort=bot_effort,
@@ -635,7 +640,7 @@ class ClaudeSendMixin(
                     msg_stream = None
                     try:
                         # TASK-2836: pre-input checkpoint for the quota flip.
-                        if req.secondary_route and not secondary_used:
+                        if req.secondary_route and not secondary_used and not forking:
                             attempt_mark = await asyncio.to_thread(mark_transcript, resume_id)
                         sdk_client = ClaudeSDKClient(options=options)
                         teardown = RunTeardown(sdk_client)
@@ -758,7 +763,7 @@ class ClaudeSendMixin(
                                         live_usage.limits.start_read(partial(
                                             self._read_native_context_usage, sdk_client,
                                         ))
-                                    if not resume_id or seed_unpersisted:
+                                    if not resume_id or seed_unpersisted or forking:
                                         sid = data.get("session_id")
                                         if sid and thread_session_id:
                                             await self._set_thread_session(
@@ -775,7 +780,7 @@ class ClaudeSendMixin(
                                     turn_session_id = data["session_id"]
                                     if msg.subtype == "init":
                                         prompt_cache.bind_session(turn_session_id)
-                                    if resume_id and turn_session_id != resume_id:
+                                    if resume_id and not forking and turn_session_id != resume_id:
                                         # The SDK started a replacement session
                                         # despite the requested resume key.
                                         session_start = "clean"
@@ -981,7 +986,7 @@ class ClaudeSendMixin(
                                 if result_session_id:
                                     turn_session_id = result_session_id
                                     prompt_cache.bind_session(turn_session_id)
-                                    if resume_id and turn_session_id != resume_id:
+                                    if resume_id and not forking and turn_session_id != resume_id:
                                         session_start = "clean"
                                 terminal_usage = [None]
                                 seq = await self._finalize_result_message(
@@ -1161,6 +1166,7 @@ class ClaudeSendMixin(
                             # Retry without the wedged SDK session. The next init
                             # persists its replacement to the same durable thread.
                             resume_id = None
+                            forking = False
                             session_start = "clean"
                             if cold_seeded:
                                 # TASK-2286: re-seed so the retry keeps the
@@ -1186,6 +1192,7 @@ class ClaudeSendMixin(
                         #    this attempt's teardown (top of the next iteration).
                         if (
                             not secondary_used
+                            and not forking
                             and req.secondary_route
                             and is_usage_exhausted(e)
                         ):

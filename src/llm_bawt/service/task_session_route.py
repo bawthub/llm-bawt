@@ -70,6 +70,7 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
           JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
           WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
             AND NOT COALESCE(s.is_private, FALSE)
+            AND t.lane = 'main'
             AND upper(t.task_ref) = ANY(CAST(:names AS text[]))
             AND COALESCE(t.task_attribution_source, '') <> 'active_assignment'
             AND t.created_at > now() - make_interval(hours => :hours)

@@ -60,6 +60,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_message_author_backfill_pg.py::",
     "test_continuation_author_history_pg.py::",
     "test_history_owner_mutations_pg.py::",
+    "test_side_chat_pg.py::",
     "test_session_compaction_pg.py::",
     "test_fork_history_pg.py::",
     "test_continuation_author_backfill_pg.py::",

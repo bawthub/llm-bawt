@@ -507,6 +507,7 @@ def list_turn_logs(
         items.append(
             TurnLogListItem(
                 id=row.id,
+                lane=getattr(row, "lane", None) or "main",
                 created_at=row.created_at,
                 request_id=row.request_id,
                 path=row.path,

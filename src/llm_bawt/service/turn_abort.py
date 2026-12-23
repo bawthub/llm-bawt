@@ -18,6 +18,7 @@ from sqlalchemy import text
 from ..default_user import default_user_id
 from ..utils.bot_partition import sanitize_table_name
 from .logging import get_service_logger
+from .turn_admission import MAIN_LANE, SIDE_LANE
 from .turn_termination import TurnAbortCoordinator
 
 log = get_service_logger(__name__)
@@ -85,7 +86,10 @@ async def abort_turn(
     # Hold the bot's queue before the stop releases admission, so the backlog
     # cannot claim the freed slot first (TASK-1327). Kept if the turn turns
     # out to have completed already: the user asked the bot to stop.
-    await _hold_queue(service, turn.bot_id, source)
+    # The queue belongs to the main conversation: stopping a side chat leaves
+    # it alone (TASK-3887).
+    if getattr(turn, "lane", MAIN_LANE) != SIDE_LANE:
+        await _hold_queue(service, turn.bot_id, source)
     coordinator = TurnAbortCoordinator(store)
     # This transaction is the cancellation linearization point. It must happen
     # BEFORE an RPC can close the SDK stream and deliver EOF/ResultMessage.
@@ -364,7 +368,7 @@ async def _publish_abort_snapshot(service, turn_id: str) -> None:
     session_id, changed_files, balance_update, turn_log = await asyncio.to_thread(
         _abort_snapshot_reads, store, row)
     await subscriber.publish_tool_event(row.bot_id, row.user_id or default_user_id(), {
-        "_type": "turn_complete", "turn_id": row.id,
+        "_type": "turn_complete", "turn_id": row.id, "lane": row.lane,
         "trigger_message_id": row.trigger_message_id,
         "assistant_message_id": row.assistant_message_id,
         "session_id": str(session_id) if session_id else None,

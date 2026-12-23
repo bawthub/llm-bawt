@@ -23,7 +23,7 @@ from ...inter_bot_delivery_ledger import DeliveryTransitionEvents
 from ...inter_bot_delivery_record import DeliveryRecord
 from ..jobs.cache_reset_protection import CACHE_WRITE_HOLD
 from ..jobs.idle_context_candidates import IdleContextCandidates
-from ..turn_admission import classify_target, lock_target
+from ..turn_admission import SIDE_LANE, classify_target, lock_target
 from .intent import Admission, Continuity, NewSessionIntent, NewSessionResult, Origin, Outcome, Stage
 
 
@@ -156,6 +156,8 @@ class NewSessionLifecycle:
         state = classify_target(conn, intent.bot_id, exclude_turn_id=None)
         if not state.idle:
             return "target has active or reserved work"
+        if not classify_target(conn, intent.bot_id, exclude_turn_id=None, lane=SIDE_LANE).idle:
+            return "target has a running side chat"
         queued = conn.execute(text("""
             SELECT 1 FROM inter_bot_deliveries
             WHERE target_bot_id=:bot AND status='QUEUED' AND id != :own LIMIT 1

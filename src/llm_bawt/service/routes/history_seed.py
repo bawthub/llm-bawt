@@ -230,6 +230,18 @@ def build_context_seed(
     seed_contents, trimmed_count = cap_seed_contents(
         [(m.role, m.content or "") for m in seed_msgs], seed_cap
     )
+    if not session_id:
+        # TASK-3887: a side chat is part of the same history, as its own block.
+        from ..side_chat import read_side_ids, side_blocks
+
+        side_ids = read_side_ids(
+            getattr(getattr(service, "_turn_log_store", None), "engine", None),
+            {getattr(m, "session_id", None) for m in seed_msgs},
+        )
+        if side_ids:
+            folded = side_blocks(list(zip(seed_msgs, seed_contents)), side_ids)
+            seed_msgs = [m for m, _ in folded]
+            seed_contents = [content for _, content in folded]
 
     summary_count = sum(1 for m in seed_msgs if m.role == "summary")
     convo_count = sum(1 for m in seed_msgs if m.role in ("user", "assistant"))

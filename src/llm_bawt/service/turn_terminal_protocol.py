@@ -123,6 +123,7 @@ def _turn_log_summary(session: Session, row: TurnLog) -> dict | None:
         text_ = row.response_text or ""
         return {
             "id": row.id, "created_at": _aware(row.created_at).isoformat(),
+            "lane": row.lane,
             "model": row.model, "status": row.status, "latency_ms": row.latency_ms,
             "user_prompt": row.user_prompt, "trigger_author": author, "response_preview": text_[:300] or None,
             "response_tail": _response_tail(text_),
@@ -375,6 +376,7 @@ class TurnTerminalProtocol:
             )
             completion = {
                 **fields, "_type": "turn_complete", "turn_id": row.id,
+                "lane": row.lane,
                 "assistant_message_id": row.assistant_message_id,
                 "bot_id": row.bot_id, "user_id": row.user_id,
                 "session_id": row.history_session_id,

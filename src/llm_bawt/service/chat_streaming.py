@@ -32,7 +32,14 @@ from .turn_attachments import TurnAttachments
 from .ordinary_turn_queue import admit_ordinary_agent_turn
 from .owned_thread import finish_in_thread, run_in_thread
 from .tool_event_coordinator import ToolEventCoordinator
-from .turn_admission import AdmissionFenceLost, AdmissionUnavailable, SystemGateRefused, turn_start_extensions
+from .turn_admission import (
+    MAIN_LANE,
+    SIDE_LANE,
+    AdmissionFenceLost,
+    AdmissionUnavailable,
+    TargetBusy,
+    turn_start_extensions,
+)
 from .turn_stream_context import TurnStreamContext
 from .turn_stream_finalize import turn_failure_suffix
 from .turn_stream_worker import TurnStreamWorker
@@ -289,6 +296,22 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # Abort routing retains the ordinary per-bot/user bridge key; explicit
         # SDK transcript identity is carried separately by thread_binding.
         oc_session_key: str | None = None
+        admission_claim = turn_admission_claim(self, request)
+        # TASK-3887: decided before the thread binding, which it may redirect.
+        side = False
+        if is_agent_backend:
+            from .side_chat import request_side
+
+            try:
+                side = await run_in_thread(
+                    request_side, self._turn_log_store.engine, request,
+                    claimed=admission_claim is not None, user_prompt=user_prompt,
+                )
+            except ValueError as exc:
+                log.api_error(ctx, f"admission refused: {exc}", 409)
+                for event in request_failed_events(response_id, created, model_alias, exc):
+                    yield event
+                return
         # TASK-501: seed history the app pre-assembles and pushes to the bridge
         # so it need not call back to /v1/history/context-seed. Stays None
         # unless this is a claude-code agent turn that will open a fresh session.
@@ -312,7 +335,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             except Exception:
                 client_backend = ""
             if backend_name in ("claude-code", "codex") or client_backend == "local":
-                oc_session_key = f"{bot_id}:{user_id}"
+                oc_session_key = f"{bot_id}:{user_id}:side" if side else f"{bot_id}:{user_id}"
             else:
                 oc_session_key = bc.get("session_key")
 
@@ -335,7 +358,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # cross-tab resolution via turn_start{parent_turn_id}).
         parent_turn_id = getattr(request, "parent_turn_id", None)
         answered_question_id = getattr(request, "answered_question_id", None)
-        admission_claim = turn_admission_claim(self, request)
         try:
             # TASK-2395: admission can wait on a per-target advisory lock;
             # run it in a worker so contention never stalls the event loop.
@@ -344,6 +366,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 self, llm_bawt.bot, request, is_agent_backend=is_agent_backend,
                 admission_claim=admission_claim, bot_id=bot_id, user_id=user_id,
                 user_prompt=user_prompt, trigger_message_id=trigger_message_id,
+                side=side,
             )
         except (ValueError, AdmissionUnavailable, AdmissionFenceLost, IdentityAdmissionUnavailable) as exc:
             # Headers are already sent; report the refusal in-band, never a
@@ -353,6 +376,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 yield event
             return
         if decision is not None:
+            from .side_chat import publish_side_ended_by_new
+
+            await publish_side_ended_by_new(self, bot_id, user_id, user_prompt)
             yield f"data: {json.dumps(decision.receipt())}\n\n"
             yield "data: [DONE]\n\n"
             return
@@ -377,12 +403,13 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 **protocol_options,
                 request_extensions=turn_start_extensions(
                     request, is_agent_backend=is_agent_backend, admission_claim=admission_claim,
+                    side=side,
                 ),
             )
-        except SystemGateRefused as refused:  # TASK-1233 C4: refuse a direct start in-band
-            if admission_claim is not None:
+        except TargetBusy as refused:  # TASK-1233 C4: refuse a direct start in-band
+            if admission_claim is not None or not (side or hasattr(refused, "status_code")):
                 raise  # a durable producer defers it as TargetBusy (not an attempt)
-            log.api_error(ctx, f"admission refused: {refused}", refused.status_code)
+            log.api_error(ctx, f"admission refused: {refused}", getattr(refused, "status_code", 409))
             for event in request_failed_events(response_id, created, model_alias, refused):
                 yield event
             return
@@ -543,6 +570,11 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                     error_text=f"Agent turn setup failed: {safe_error_text(exc)}",
                 )
                 raise
+            if side:
+                from .side_chat import with_side_notice
+
+                content_note = await run_in_thread(
+                    with_side_notice, content_note, thread_binding, bot_id)
         elif chat_reset is not None:
             session_id = chat_reset.session_id
             auto_new = chat_reset.auto_new
@@ -712,6 +744,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             # for continuous non-agent turns or on resolution failure — the
             # client's backward-compat path (adopt as before) still applies.
             "session_id": session_id or None,
+            "lane": SIDE_LANE if side else MAIN_LANE,
             "parent_turn_id": parent_turn_id,
             "role": "user",
             "content": user_prompt,

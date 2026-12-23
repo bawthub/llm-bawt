@@ -119,8 +119,11 @@ async def chat_abort(request: ChatAbortRequest, http_request: Request) -> ChatAb
         peer=http_request.client.host if http_request.client else None,
         provenance=stop_provenance(request.provenance),
     )
-    return ChatAbortResponse(ok=True, detail=detail, turn_id=turn.id,
-                             queue_hold=await _queue_hold_summary(store.engine, turn.bot_id, request.source))
+    side = getattr(turn, "lane", "main") == "side"  # a side Stop never holds the queue
+    return ChatAbortResponse(
+        ok=True, detail=detail, turn_id=turn.id,
+        queue_hold=None if side else await _queue_hold_summary(store.engine, turn.bot_id, request.source),
+    )
 
 
 async def _queue_hold_summary(engine, bot_id: str | None, source: str) -> dict | None:

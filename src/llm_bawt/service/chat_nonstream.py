@@ -198,6 +198,16 @@ class ChatNonStreamMixin:
         # Persist turn log immediately so the user's prompt is recorded
         # even if the backend times out or errors before responding.
         admission_claim = turn_admission_claim(self, request)
+        if is_agent_backend:
+            from .side_chat import SideChatRefused, request_side
+
+            # TASK-3887: a side chat only streams; a queued turn pinned to one
+            # runs in main.
+            if await run_in_thread(
+                request_side, self._turn_log_store.engine, request,
+                claimed=admission_claim is not None, user_prompt=user_prompt,
+            ):
+                raise SideChatRefused("side_stream_only")
         # TASK-2395: admission may wait on an advisory lock; keep it off the loop.
         decision = await run_in_thread(
             admit_ordinary_agent_turn,
@@ -206,6 +216,9 @@ class ChatNonStreamMixin:
             user_prompt=user_prompt, trigger_message_id=trigger_message_id,
         )
         if decision is not None:
+            from .side_chat import publish_side_ended_by_new
+
+            await publish_side_ended_by_new(self, bot_id, user_id, user_prompt)
             return decision.receipt()
         from .turn_terminal_admission import direct_protocol_options
         protocol_options = await direct_protocol_options(

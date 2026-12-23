@@ -157,4 +157,7 @@ class ClaudeCodeBackend(AgentBridgeBackend):
         user_id = str(config.get("user_id") or "default").strip() or "default"
         # TASK-2836: a quota-fallback turn runs in its own isolated session.
         scope = str(config.get("session_scope") or "").strip()
+        # TASK-3887: a side chat runs beside main under its own key.
+        if not scope and config.get("lane") == "side":
+            scope = "side"
         return f"{bot_id}:{user_id}:{scope}" if scope else f"{bot_id}:{user_id}"

@@ -50,7 +50,7 @@ _IN_FLIGHT_SQL = """
 
 _OPEN_TURN_SQL = """
     SELECT DISTINCT bot_id FROM turn_logs
-    WHERE ended_at IS NULL AND bot_id = ANY(:bots)
+    WHERE ended_at IS NULL AND lane = 'main' AND bot_id = ANY(:bots)
 """
 
 _FAILURE_COUNT_SQL = """

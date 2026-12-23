@@ -1,6 +1,7 @@
 """Which user a bridge event belongs to, without a hard-coded default user.
 
-Bridge session keys are ``<bot>:<user>``. When a key carries no user, the
+Bridge session keys are ``<bot>:<user>``, plus ``:<scope>`` for a run beside
+the main one. When a key carries no user, the
 deployment's ``LLM_BAWT_DEFAULT_USER`` is used; with neither, the result is
 empty and the caller decides (usually: skip the user-scoped publish).
 """
@@ -21,7 +22,8 @@ def session_user(session_key: str | None, explicit: str | None = None) -> str:
     user = (explicit or "").strip()
     if user:
         return user
-    _, sep, tail = (session_key or "").partition(":")
-    if sep and tail.strip():
-        return tail.strip()
+    # ``bot:user`` or ``bot:user:scope`` (a side chat or quota fallback).
+    parts = (session_key or "").split(":")
+    if len(parts) > 1 and parts[1].strip():
+        return parts[1].strip()
     return configured_default_user()

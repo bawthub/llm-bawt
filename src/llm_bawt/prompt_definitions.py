@@ -38,6 +38,7 @@ from .chat_prompt_defaults import (
     TURN_CUTOFF_NOTICE,
     ROOM_FREEZE_NOTICE,
     MODEL_SWITCH_NOTICE,
+    SIDE_CHAT_NOTICE,
     ASSIGNED_CARDS,
     SCHEDULED_RUN_NOTICE,
     TTS_OUTPUT_INSTRUCTIONS,
@@ -625,6 +626,19 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
                 "new system prompt on resume, so the pinned <runtime-context> "
                 "model is stale until the next session boundary. {model} is the "
                 "current model id. Resolved per bot at dispatch. TASK-1956."
+            ),
+        },
+    ),
+    "agents.side_chat_notice": PromptDefinition(
+        key="agents.side_chat_notice",
+        title="Agent Side Chat Notice",
+        category="agent_execution",
+        loader=lambda: SIDE_CHAT_NOTICE,
+        metadata={
+            "notes": (
+                "Prefixed once to the first message of a side chat, which starts "
+                "from a copy of the main conversation while main keeps running. "
+                "Model-only: never shown in the chat. TASK-3887."
             ),
         },
     ),

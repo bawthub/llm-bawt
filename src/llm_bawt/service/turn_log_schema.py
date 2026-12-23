@@ -166,6 +166,12 @@ class TurnLog(SQLModel, table=True):
         default=None, sa_column=Column(String(32), nullable=True),
     )
     history_session_id: str | None = Field(default=None)
+    # TASK-3887: "main" (the bot's own conversation) or "side" (the one side
+    # chat beside it). Each lane admits its own turn; see turn_admission.
+    lane: str = Field(
+        default="main",
+        sa_column=Column(String(16), nullable=False, server_default="main"),
+    )
     follower_owner: str | None = Field(default=None)
     follower_lease_until: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True),
@@ -222,6 +228,7 @@ def bootstrap_turn_log_schema(conn) -> None:
         for name, sql_type in (
             ("terminal_protocol_state", "VARCHAR(32)"),
             ("history_session_id", "VARCHAR"),
+            ("lane", "VARCHAR(16) NOT NULL DEFAULT 'main'"),
             ("follower_owner", "VARCHAR"),
             ("follower_lease_until", "TIMESTAMPTZ"),
             ("terminal_snapshot_json", "TEXT"),

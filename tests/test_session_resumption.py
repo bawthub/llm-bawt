@@ -21,7 +21,7 @@ def db():
             "CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, last_session_id TEXT)",
             "CREATE TABLE sessions (id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT, status TEXT, started_at TEXT, session_metadata TEXT)",
             "CREATE TABLE messages (id TEXT PRIMARY KEY, bot_id TEXT, session_id TEXT, role TEXT)",
-            "CREATE TABLE turn_logs (id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT, created_at INTEGER, ended_at INTEGER, status TEXT, trigger_message_id TEXT)",
+            "CREATE TABLE turn_logs (id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT, created_at INTEGER, ended_at INTEGER, status TEXT, trigger_message_id TEXT, lane TEXT DEFAULT 'main')",
         ):
             conn.exec_driver_sql(ddl)
         conn.exec_driver_sql("INSERT INTO bot_profiles VALUES ('fixture','current'),('other','foreign')")
@@ -31,7 +31,7 @@ def db():
             ('empty','fixture','owner','archived',NULL,'{}'),
             ('foreign','other','owner','active','2026-01-01 10:00:00','{"title":"private"}')""")
         conn.exec_driver_sql("INSERT INTO messages VALUES ('prior','fixture','old','assistant')")
-        conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('turn','fixture','owner',1,NULL,'streaming','prompt')")
+        conn.exec_driver_sql("INSERT INTO turn_logs (id,bot_id,user_id,created_at,ended_at,status,trigger_message_id) VALUES ('turn','fixture','owner',1,NULL,'streaming','prompt')")
     yield engine
     engine.dispose()
 
@@ -124,7 +124,7 @@ def test_rejected_or_preaccept_failure_never_creates_receipt(db, kind):
         elif kind == "terminal":
             conn.exec_driver_sql("UPDATE turn_logs SET status='error',ended_at=2")
         elif kind == "superseded":
-            conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('new','fixture','owner',2,NULL,'streaming','new-prompt')")
+            conn.exec_driver_sql("INSERT INTO turn_logs (id,bot_id,user_id,created_at,ended_at,status,trigger_message_id) VALUES ('new','fixture','owner',2,NULL,'streaming','new-prompt')")
     with pytest.raises((AdmissionFenceLost, ValueError)):
         accept(db, **({"claim": SimpleNamespace(fence=lambda _c: False)} if kind == "lost_claim" else
                       {"session_id": "foreign"} if kind == "foreign" else {}))
@@ -145,7 +145,7 @@ def test_switch_away_and_back_is_a_distinct_prompt_receipt(db):
     with db.begin() as conn:
         conn.exec_driver_sql("UPDATE bot_profiles SET last_session_id='current' WHERE slug='fixture'")
         conn.exec_driver_sql("UPDATE turn_logs SET ended_at=2,status='completed'")
-        conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('turn2','fixture','owner',2,NULL,'streaming','prompt2')")
+        conn.exec_driver_sql("INSERT INTO turn_logs (id,bot_id,user_id,created_at,ended_at,status,trigger_message_id) VALUES ('turn2','fixture','owner',2,NULL,'streaming','prompt2')")
     second = accept(db, turn_id="turn2")
     assert first["turn_id"] == "turn" and second["turn_id"] == "turn2"
     assert len(stored(db)) == 2
@@ -161,7 +161,7 @@ def test_default_B_explicit_A_default_B_live_receipts_survive_reload(db):
     with db.begin() as conn:
         conn.exec_driver_sql("INSERT INTO messages VALUES ('prompt','fixture','old','user')")
         conn.exec_driver_sql("UPDATE turn_logs SET ended_at=2,status='completed'")
-        conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('return','fixture','owner',2,NULL,'streaming','return-prompt')")
+        conn.exec_driver_sql("INSERT INTO turn_logs (id,bot_id,user_id,created_at,ended_at,status,trigger_message_id) VALUES ('return','fixture','owner',2,NULL,'streaming','return-prompt')")
     back = accept(db, turn_id="return", session_id="current")
     assert back["previous_session_id"] == "old" and back["session_id"] == "current"
     wire = receipts.event(back, bot_id="fixture", user_id="owner", trigger_message_id="return-prompt")
@@ -170,7 +170,7 @@ def test_default_B_explicit_A_default_B_live_receipts_survive_reload(db):
     with db.begin() as conn:
         conn.exec_driver_sql("INSERT INTO messages VALUES ('return-prompt','fixture','current','user')")
         conn.exec_driver_sql("UPDATE turn_logs SET ended_at=3,status='completed' WHERE id='return'")
-        conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('again','fixture','owner',3,NULL,'streaming','again-prompt')")
+        conn.exec_driver_sql("INSERT INTO turn_logs (id,bot_id,user_id,created_at,ended_at,status,trigger_message_id) VALUES ('again','fixture','owner',3,NULL,'streaming','again-prompt')")
     assert accept(db, turn_id="again", session_id="current") is None
     assert len(stored(db)) == 2
     with db.begin() as conn:
@@ -191,7 +191,7 @@ def _next_turn(db, turn_id, created_at, trigger):
         conn.exec_driver_sql(
             f"UPDATE turn_logs SET ended_at={created_at}, status='completed' WHERE ended_at IS NULL")
         conn.exec_driver_sql(
-            f"INSERT INTO turn_logs VALUES ('{turn_id}','fixture','owner',{created_at},NULL,'streaming','{trigger}')")
+            f"INSERT INTO turn_logs (id,bot_id,user_id,created_at,ended_at,status,trigger_message_id) VALUES ('{turn_id}','fixture','owner',{created_at},NULL,'streaming','{trigger}')")
 
 
 def test_scheduled_run_in_isolated_session_leaves_no_resumption_on_next_prompt(db):

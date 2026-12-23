@@ -36,7 +36,7 @@ class MaintenanceBarrier:
         """Capture the boundary at arrival, before a newer turn can hide it."""
         result = as_dict(metadata)
         latest = self.conn.execute(text(
-            "SELECT id, user_prompt FROM turn_logs WHERE bot_id=:target "
+            "SELECT id, user_prompt FROM turn_logs WHERE bot_id=:target AND lane='main' "
             "ORDER BY created_at DESC LIMIT 1"
         ), {"target": self.target}).mappings().first()
         if latest and is_compact_command(latest.get("user_prompt")):
@@ -55,7 +55,7 @@ class MaintenanceBarrier:
         barrier = as_dict(metadata.get("maintenance_barrier"))
         source_id = barrier.get("turn_id")
         latest = self.conn.execute(text(
-            "SELECT * FROM turn_logs WHERE bot_id=:target AND id != :own "
+            "SELECT * FROM turn_logs WHERE bot_id=:target AND lane='main' AND id != :own "
             "ORDER BY created_at DESC LIMIT 1"
         ), {"target": self.target, "own": head["turn_id"]}).mappings().first()
         if latest and is_compact_command(latest.get("user_prompt")):

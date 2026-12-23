@@ -186,7 +186,7 @@ def recover_delivery_after_overflow(
     )
     other_open = conn.execute(sa_text("""
         SELECT id FROM turn_logs
-        WHERE bot_id=:target AND ended_at IS NULL AND id != :turn_id
+        WHERE bot_id=:target AND lane='main' AND ended_at IS NULL AND id != :turn_id
         ORDER BY created_at DESC LIMIT 1
     """), {"target": target, "turn_id": head["turn_id"]}).scalar_one_or_none()
     if other_open:

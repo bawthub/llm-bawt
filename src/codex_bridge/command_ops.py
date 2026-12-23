@@ -322,7 +322,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                 # MCP context injection (matches claude bridge). Body from the
                 # registry (TASK-490) with a byte-identical local fallback.
                 if system_prompt and bot_slug:
-                    mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_key.partition(":")[2])
+                    mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_user(session_key))
                     system_prompt += f"\n\n{mcp_ctx}"
 
                 # Session resolution: the app resolved the thread's stored

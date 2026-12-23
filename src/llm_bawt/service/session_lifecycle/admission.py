@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from ...bot_session_state import BotSessionState
 from ...sessions.persistence import is_private_session
-from ..turn_admission import AdmissionFenceLost, lock_target
+from ..turn_admission import SIDE_LANE, AdmissionFenceLost, lock_target
 
 
 def _delivery_stays_in_background(conn, *, bot_id: str, session_id: str) -> bool:
@@ -43,7 +43,7 @@ def accept_session_binding(
             raise AdmissionFenceLost(f"claim for turn '{turn_id}' no longer held")
         lock = " FOR NO KEY UPDATE" if conn.dialect.name == "postgresql" else ""
         current = conn.execute(text("""
-            SELECT created_at FROM turn_logs
+            SELECT created_at, lane FROM turn_logs
             WHERE id=:id AND bot_id=:bot AND user_id=:user
               AND ended_at IS NULL AND status IN ('pending', 'streaming')
         """ + lock), {"id": turn_id, "bot": bot_id, "user": user_id}).mappings().one_or_none()
@@ -51,12 +51,23 @@ def accept_session_binding(
             raise AdmissionFenceLost(f"turn '{turn_id}' has no accepted open binding")
         newer = conn.execute(text("""
             SELECT 1 FROM turn_logs
-            WHERE bot_id=:bot AND status <> 'reserved'
+            WHERE bot_id=:bot AND lane=:lane AND status <> 'reserved'
               AND (created_at > :started OR (created_at = :started AND id > :id))
             LIMIT 1
-        """), {"bot": bot_id, "started": current["created_at"], "id": turn_id}).first()
+        """), {"bot": bot_id, "lane": current["lane"], "started": current["created_at"],
+            "id": turn_id}).first()
         if newer is not None:
             raise AdmissionFenceLost(f"turn '{turn_id}' was superseded before binding")
+        from ..side_chat import side_state
+
+        side = side_state(conn, session_id)
+        if (side is not None) != (current["lane"] == SIDE_LANE):
+            raise AdmissionFenceLost(f"turn '{turn_id}' is not in the lane of its session")
+        if side == "ended":
+            raise AdmissionFenceLost(f"turn '{turn_id}' belongs to an ended side chat")
+        if side:
+            # TASK-3887: a side chat never becomes the bot's current session.
+            return None
         if getattr(claim, "reservation_delivery_id", None) and _delivery_stays_in_background(
                 conn, bot_id=bot_id, session_id=session_id):
             # TASK-2144: a delivered turn (scheduled wake-up, bot message) bound

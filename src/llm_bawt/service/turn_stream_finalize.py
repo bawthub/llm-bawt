@@ -471,6 +471,7 @@ class TurnStreamFinalizer:
         self._publish_event_direct({
             "_type": "turn_complete",
             "turn_id": ctx.turn_log_id,
+            "lane": (_binding or {}).get("lane", "main") if isinstance(_binding, dict) else "main",
             "text_offset": getattr(ctx, "stream_text_offset", None),
             # TASK-784: symmetric with turn_start / background_service.py nonstream
             # emits — carry the assistant_message_id on the streaming success path

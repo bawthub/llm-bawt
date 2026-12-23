@@ -13,10 +13,11 @@ def engine():
     with engine.begin() as conn:
         conn.exec_driver_sql("CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, last_session_id TEXT)")
         conn.exec_driver_sql("CREATE TABLE sessions (id TEXT PRIMARY KEY, bot_id TEXT, status TEXT, "
-                             "is_private BOOLEAN DEFAULT FALSE)")
+                             "is_private BOOLEAN DEFAULT FALSE, session_metadata TEXT)")
         conn.exec_driver_sql("""CREATE TABLE turn_logs (
             id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT, created_at INTEGER,
-            status TEXT, ended_at INTEGER)
+            status TEXT, ended_at INTEGER,
+            lane TEXT NOT NULL DEFAULT 'main')
         """)
         conn.exec_driver_sql("INSERT INTO bot_profiles (slug) VALUES ('fixture'), ('other')")
         conn.exec_driver_sql("""INSERT INTO sessions (id,bot_id,status) VALUES

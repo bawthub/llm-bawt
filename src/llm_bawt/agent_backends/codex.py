@@ -86,4 +86,5 @@ class CodexBackend(AgentBridgeBackend):
         # directly as a routing key — match the claude-code semantics.
         bot_id = str(config.get("bot_id") or "main").strip() or "main"
         user_id = str(config.get("user_id") or "default").strip() or "default"
-        return f"{bot_id}:{user_id}"
+        # TASK-3887: a side chat runs beside main under its own key.
+        return f"{bot_id}:{user_id}:side" if config.get("lane") == "side" else f"{bot_id}:{user_id}"

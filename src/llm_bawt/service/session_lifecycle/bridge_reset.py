@@ -360,7 +360,23 @@ class BridgeSessionResetMixin:
         )
         if resume:
             binding["thread_resume_id"] = resume
-        else:
+        if metadata.get("side_of"):
+            # TASK-3887: before its own first session, a side chat starts from
+            # the main session it was opened beside.
+            from ..side_chat import adopt_parent_pin, fork_binding, latest_message_id
+
+            engine = getattr(getattr(self, "_turn_log_store", None), "engine", None)
+            parent_id = str(metadata["side_of"])
+            parent = get_sess(parent_id)
+            fork_binding(binding, backend_name, parent,
+                         str(bc.get("model") or "").strip() or None)
+            if binding.get("fork_session"):
+                adopt_parent_pin(engine, sid)
+            elif not resume:
+                latest = latest_message_id(engine, bot_id, parent_id)
+                if latest:
+                    binding["fork_from"] = {"session_id": parent_id, "at_message_id": latest}
+        elif not resume:
             # TASK-259: a forked thread with no provider key yet (first turn,
             # model or backend switch) cold-starts from the parent's history
             # through the fork point plus the fork's own turns.
@@ -381,7 +397,7 @@ class BridgeSessionResetMixin:
                         binding["seed_session_id"] = old_session_id
         log.info(
             "Agent thread bound: thread=%s resume=%s explicit=%s",
-            sid, resume or "none (cold-start)",
+            sid, binding.get("thread_resume_id") or "none (cold-start)",
             bool(binding.get("explicit_thread")),
         )
         return binding

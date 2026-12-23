@@ -319,6 +319,7 @@ class ClaudeStreamMixin:
         skill_selection: str | None = None,
         remote_mcp: tuple[str, ...] = (),
         run_id: str | None = None,
+        fork_session: bool = False,
     ) -> ClaudeAgentOptions:
         """Construct per-attempt options with isolated capability and MCP headers."""
         # Shell helpers resolve Git attribution using this opaque bearer. The SDK
@@ -372,6 +373,7 @@ class ClaudeStreamMixin:
             permission_mode=self._permission_mode,
             include_partial_messages=True,
             resume=resume_id,
+            fork_session=fork_session,
             add_dirs=self._add_dirs if self._add_dirs else [],
             stderr=stderr,
             env=sdk_env,

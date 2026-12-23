@@ -574,9 +574,11 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                     WHERE id = :id AND bot_id = :bot_id
                       AND (user_id = :user_id OR (:user_id IS NULL AND user_id IS NULL))
                       AND NOT COALESCE(is_private, FALSE)
+                      AND session_metadata->>'side_of' IS NULL
                 """),
                 {"id": session_id, "bot_id": target_bot, "user_id": target_user},
             ).fetchone()
+            # TASK-3887: nor is a side chat, which runs beside it.
             # A private session is never the active continuous thread: its
             # turns resolve only with an explicit session_id.
             if owned is None:

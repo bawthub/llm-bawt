@@ -282,6 +282,8 @@ class PersonaUpdateRequest(BaseModel):
 class TurnLogListItem(BaseModel):
     """Summary row for one persisted turn log."""
     id: str
+    # TASK-3887: "main", or "side" for a turn of the bot's side chat.
+    lane: str = "main"
     created_at: datetime
     request_id: str | None = None
     path: str

@@ -24,6 +24,7 @@ from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.content_lineage import inherit_admitted_request
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_execution import turn_executions
+from tests.empty_sessions_engine import empty_sessions_engine
 
 
 def _service(execute_llm_query, *, model_type: str = "claude-code") -> BackgroundService:
@@ -44,7 +45,7 @@ def _service(execute_llm_query, *, model_type: str = "claude-code") -> Backgroun
     service._maybe_summarize_on_new = Mock()
     service._maybe_rotate_agent_session = Mock()
     service._finalize_turn = Mock()
-    service._turn_log_store = SimpleNamespace(engine=object(), accept_session_binding=Mock())
+    service._turn_log_store = SimpleNamespace(engine=empty_sessions_engine(), accept_session_binding=Mock())
     service._get_llm_bawt = Mock(return_value=SimpleNamespace(
         client=SimpleNamespace(
             model_definition={"type": model_type},

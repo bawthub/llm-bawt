@@ -38,7 +38,7 @@ _LAST_TURNS = text("""
     FROM unnest(CAST(:bots AS text[])) AS b(bot)
     JOIN LATERAL (
         SELECT id, ended_at, status, end_reason FROM turn_logs
-        WHERE bot_id = b.bot AND ended_at IS NOT NULL
+        WHERE bot_id = b.bot AND lane = 'main' AND ended_at IS NOT NULL
         ORDER BY ended_at DESC LIMIT 1
     ) AS t ON true
 """)
@@ -47,7 +47,7 @@ _LAST_TURNS_PORTABLE = text("""
     SELECT t.bot_id, t.id, t.ended_at, t.status, t.end_reason FROM turn_logs AS t
     WHERE t.bot_id IN :bots AND t.id = (
         SELECT t2.id FROM turn_logs AS t2
-        WHERE t2.bot_id = t.bot_id AND t2.ended_at IS NOT NULL
+        WHERE t2.bot_id = t.bot_id AND t2.lane = 'main' AND t2.ended_at IS NOT NULL
         ORDER BY t2.ended_at DESC, t2.id DESC LIMIT 1
     )
 """).bindparams(bindparam("bots", expanding=True))

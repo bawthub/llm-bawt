@@ -58,6 +58,7 @@ from .workspace_provenance import router as workspace_provenance_router
 from .inter_bot_deliveries import router as inter_bot_deliveries_router
 from .bridge_inbox import router as bridge_inbox_router
 from .queue_hold import router as queue_hold_router
+from .side_chat import router as side_chat_router
 from .bot_availability import router as bot_availability_router
 from .agent_context import router as agent_context_router
 from .usage import router as usage_router
@@ -93,6 +94,7 @@ all_routers = [
     inter_bot_deliveries_router,
     bridge_inbox_router,
     queue_hold_router,
+    side_chat_router,
     bot_availability_router,
     agent_context_router,
     usage_router,

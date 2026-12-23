@@ -75,6 +75,7 @@ class CommandPublisherMixin:
         thread_session_id: str | None = None,
         thread_resume_id: str | None = None,
         explicit_thread: bool = False,
+        fork_session: bool = False,
         inbox_next: bool = False,
         task_turn_capability: str | None = None,
         remote_mcp: Sequence[str] | None = None,
@@ -193,6 +194,8 @@ class CommandPublisherMixin:
             fields["thread_session_id"] = thread_session_id
             if thread_resume_id:
                 fields["thread_resume_id"] = thread_resume_id
+                if fork_session:
+                    fields["fork_session"] = "1"
             if explicit_thread:
                 fields["explicit_thread"] = "1"
         if private_session:

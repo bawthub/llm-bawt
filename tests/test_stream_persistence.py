@@ -15,6 +15,7 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.chat_stream_worker import consume_stream_chunks
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
+from tests.empty_sessions_engine import empty_sessions_engine
 
 
 class _ClosedLoop:
@@ -73,7 +74,7 @@ def test_inter_bot_nonstream_turn_publishes_visible_lifecycle(
     service._maybe_summarize_on_new = Mock()
     service._maybe_rotate_agent_session = Mock()
     service._finalize_turn = Mock()
-    service._turn_log_store = SimpleNamespace(engine=object(), accept_session_binding=Mock())
+    service._turn_log_store = SimpleNamespace(engine=empty_sessions_engine(), accept_session_binding=Mock())
 
     coordinated: list[dict] = []
 
@@ -233,7 +234,7 @@ def test_inter_bot_nonstream_turn_start_prefers_request_session_over_archived_se
     service._maybe_summarize_on_new = Mock()
     service._maybe_rotate_agent_session = Mock()
     service._finalize_turn = Mock()
-    service._turn_log_store = SimpleNamespace(engine=object(), accept_session_binding=Mock())
+    service._turn_log_store = SimpleNamespace(engine=empty_sessions_engine(), accept_session_binding=Mock())
 
     class FakeCoordinator:
         def __init__(self, _engine):

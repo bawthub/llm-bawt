@@ -402,6 +402,7 @@ class ToolEventInterceptor:
                 evt = {
                     "_type": "turn_complete",
                     "turn_id": rt["id"],
+                    "lane": rt.get("lane", "main"),
                     "bot_id": bot_id,
                     "user_id": ruid,
                     # TASK-709: no session_id on turn_logs; the client's

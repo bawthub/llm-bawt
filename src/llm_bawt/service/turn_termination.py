@@ -247,6 +247,7 @@ def reap_unowned_turns(store, bot_id: str, current_turn_id: str) -> list[dict]:
             return []
         rows = session.exec(select(TurnLog).where(
             TurnLog.bot_id == bot_id,
+            TurnLog.lane == current.lane,
             TurnLog.ended_at.is_(None),
             TurnLog.terminal_protocol_state.is_(None),
             TurnLog.id != current_turn_id,

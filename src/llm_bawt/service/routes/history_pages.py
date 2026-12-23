@@ -606,6 +606,12 @@ def _build_history_response(
         service, effective_bot_id, page_messages, origin_user_id
     )
     response_audio_by_id = _hydrate_response_audio_for_page(page_messages, origin_user_id)
+    from ..side_chat import read_side_ids
+
+    side_ids = read_side_ids(
+        getattr(getattr(service, "_turn_log_store", None), "engine", None),
+        {msg.get("session_id") for msg in page_messages},
+    )
     history_messages = []
     for msg in page_messages:
         message_id = str(msg.get("id") or "")
@@ -616,6 +622,7 @@ def _build_history_response(
             role=msg.get("role", ""),
             content=msg.get("content", ""),
             session_id=msg.get("session_id") or None,
+            lane="side" if msg.get("session_id") in side_ids else "main",
             timestamp=msg.get("timestamp", 0.0),
             attachments=attachments_by_id.get(message_id, []),
             reasoning=reasoning_by_id.get(message_id),

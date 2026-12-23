@@ -91,7 +91,7 @@ def admit_agent_request(
 def admit_ordinary_agent_turn(
     service: Any, bot: Any, request: Any, *, is_agent_backend: bool,
     admission_claim: Any, bot_id: str, user_id: str, user_prompt: str,
-    trigger_message_id: str,
+    trigger_message_id: str, side: bool = False,
 ) -> OrdinaryTurnDecision | None:
     """The one ordinary-start admission branch shared by stream and nonstream.
 
@@ -99,7 +99,7 @@ def admit_ordinary_agent_turn(
     threads, or work already holding a trusted durable admission claim. A
     continuous chat /new uses the same WAIT queue as an agent /new.
     """
-    if admission_claim is not None:
+    if admission_claim is not None or side:  # a side chat starts directly
         return None
     if is_agent_backend:
         if durable_agent_backend(bot) is None:
@@ -229,6 +229,11 @@ class OrdinaryTurnQueue:
                 from .session_lifecycle.intent import (
                     Admission, Continuity, NewSessionIntent, Origin,
                 )
+                from .side_chat import end_side_locked
+
+                # TASK-3887: /new takes both conversations' history, so the side
+                # chat ends with main; a running one refuses (side_running).
+                end_side_locked(conn, bot_id, user_id)
                 if follow_up is not None:
                     payload["inter_bot_typed_follow_up"] = True
 

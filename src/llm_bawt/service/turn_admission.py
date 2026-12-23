@@ -60,6 +60,13 @@ from .turn_termination import rearm_request_payload, settle_open_turn
 log = logging.getLogger(__name__)
 
 ADMISSION_KEY = "admission"
+# TASK-3887: a bot's turns run in one of two independent lanes. MAIN is its own
+# conversation: queued messages, wake-ups, /new and steering all live there.
+# SIDE is the one side chat, started directly and never queued. A turn is busy
+# or idle only against its own lane; system gates still cover both.
+LANE_KEY = "lane"
+MAIN_LANE = "main"
+SIDE_LANE = "side"
 RESERVED = "reserved"
 # request_json key fencing a reservation to the producer claim that wrote it.
 RESERVATION_OWNER_KEY = "reservation_owner"
@@ -210,18 +217,25 @@ def lock_target(conn, bot_id: str) -> None:
 _OPEN_TARGET_ROWS = sa_text(
     "SELECT bot_id, id, status, agent_session_key, agent_request_id, agent_backend,"
     " agent_steer_caps, user_id, created_at"
-    " FROM turn_logs WHERE bot_id IN :targets AND ended_at IS NULL"
+    " FROM turn_logs WHERE bot_id IN :targets AND ended_at IS NULL AND lane = :lane"
     " AND id != :turn_id ORDER BY created_at DESC"
 ).bindparams(bindparam("targets", expanding=True))
 
 
-def classify_target(conn, bot_id: str, *, exclude_turn_id: str | None) -> TargetState:
-    """All other open turn rows for ``bot_id``, newest first (call under the lock)."""
-    return classify_targets(conn, (bot_id,), exclude_turn_id=exclude_turn_id)[bot_id]
+def classify_target(
+    conn, bot_id: str, *, exclude_turn_id: str | None, lane: str = MAIN_LANE,
+) -> TargetState:
+    """All other open turn rows of ``bot_id``'s lane, newest first (call under the lock)."""
+    return classify_targets(conn, (bot_id,), exclude_turn_id=exclude_turn_id, lane=lane)[bot_id]
+
+
+def lane_of(payload: Mapping[str, Any] | None) -> str:
+    """The lane a server-built turn payload names; anything else is main."""
+    return SIDE_LANE if (payload or {}).get(LANE_KEY) == SIDE_LANE else MAIN_LANE
 
 
 def classify_targets(
-    conn, bot_ids, *, exclude_turn_id: str | None = None,
+    conn, bot_ids, *, exclude_turn_id: str | None = None, lane: str = MAIN_LANE,
 ) -> dict[str, TargetState]:
     """``classify_target`` for many bots in one query (TASK-1400).
 
@@ -233,7 +247,7 @@ def classify_targets(
     grouped: dict[str, list[dict[str, Any]]] = {bot: [] for bot in targets}
     if targets:
         rows = conn.execute(
-            _OPEN_TARGET_ROWS, {"targets": list(targets), "turn_id": exclude_turn_id or ""},
+            _OPEN_TARGET_ROWS, {"targets": list(targets), "turn_id": exclude_turn_id or "", "lane": lane},
         ).mappings().all()
         for row in rows:
             values = dict(row)
@@ -950,6 +964,7 @@ def turn_request_extensions(request: Any) -> dict[str, Any]:
 
 def turn_start_extensions(
     request: Any, *, is_agent_backend: bool, admission_claim: AdmissionClaim | None,
+    side: bool = False,
 ) -> dict[str, Any]:
     """Extensions for a directly started turn row (stream and nonstream).
 
@@ -959,11 +974,16 @@ def turn_start_extensions(
     extensions = turn_request_extensions(request)
     if is_agent_backend and admission_claim is None:
         extensions[ADMISSION_KEY] = TurnAdmission.IDLE_ONLY.value
+    if side:
+        extensions[LANE_KEY] = SIDE_LANE
     return extensions
 
 
 __all__ = [
     "ADMISSION_KEY",
+    "LANE_KEY",
+    "MAIN_LANE",
+    "SIDE_LANE",
     "ActivatedGate",
     "AdmissionClaim",
     "AdmissionFenceLost",
@@ -976,6 +996,7 @@ __all__ = [
     "activate_hold",
     "classify_target",
     "fence_consumption",
+    "lane_of",
     "lock_target",
     "refuse_if_gated",
     "release_reservation",

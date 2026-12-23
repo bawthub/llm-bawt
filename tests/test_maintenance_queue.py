@@ -53,13 +53,13 @@ def rig():
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE turn_logs (id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT, "
                           "user_prompt TEXT, created_at INTEGER, ended_at TEXT, status TEXT, "
-                          "response_text TEXT, trigger_message_id TEXT, assistant_message_id TEXT)"))
+                          "response_text TEXT, trigger_message_id TEXT, assistant_message_id TEXT, lane TEXT DEFAULT 'main')"))
         conn.execute(text("CREATE TABLE inter_bot_deliveries (id TEXT PRIMARY KEY, target_bot_id TEXT, "
                           "ordinal INTEGER, status TEXT, turn_id TEXT, metadata_json TEXT, "
                           "delivery_mode TEXT, transport_accepted_at TEXT, lane TEXT DEFAULT 'normal', "
                           "kind TEXT, claim_token TEXT, target_turn_id TEXT)"))
         conn.execute(text("CREATE TABLE messages (bot_id TEXT, id TEXT, session_id TEXT)"))
-        conn.execute(text("INSERT INTO turn_logs VALUES ('compact','fixture','user','/compact',1,NULL,"
+        conn.execute(text("INSERT INTO turn_logs (id,bot_id,user_id,user_prompt,created_at,ended_at,status,response_text,trigger_message_id,assistant_message_id) VALUES ('compact','fixture','user','/compact',1,NULL,"
                           "'streaming','compaction result','trigger','assistant')"))
         conn.execute(text("INSERT INTO messages VALUES ('fixture','trigger','original-session')"))
         conn.execute(text("INSERT INTO inter_bot_deliveries "
@@ -196,7 +196,7 @@ def test_new_compaction_between_publish_and_claim_is_fenced(rig):
     finish(rig)
     asyncio.run(rig.queue.publish_ready("fixture"))
     with rig.engine.begin() as conn:
-        conn.execute(text("INSERT INTO turn_logs VALUES ('second','fixture','user','/compact details',"
+        conn.execute(text("INSERT INTO turn_logs (id,bot_id,user_id,user_prompt,created_at,ended_at,status,response_text,trigger_message_id,assistant_message_id) VALUES ('second','fixture','user','/compact details',"
                           "2,NULL,'streaming','','trigger','second-assistant')"))
     assert blocked(rig)
 
@@ -205,7 +205,7 @@ def test_arrival_stamp_survives_newer_normal_turn(rig):
     with rig.engine.begin() as conn:
         metadata = MaintenanceBarrier(conn, "fixture").stamp_enqueue({"custom": "retained"})
         conn.execute(text("UPDATE inter_bot_deliveries SET metadata_json=:metadata"), {"metadata": metadata})
-        conn.execute(text("INSERT INTO turn_logs VALUES ('newer','fixture','user','normal work',"
+        conn.execute(text("INSERT INTO turn_logs (id,bot_id,user_id,user_prompt,created_at,ended_at,status,response_text,trigger_message_id,assistant_message_id) VALUES ('newer','fixture','user','normal work',"
                           "2,NULL,'streaming','','trigger','second-assistant')"))
     finish(rig)
     assert blocked(rig)
