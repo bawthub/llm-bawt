@@ -18,10 +18,15 @@ _AUTH_HEADER = re.compile(
     r"(?i)(\bauthorization[ \t]*[:=][ \t]*)"
     r"(?:[a-z][\w-]*[ \t]+)?[^\s'\";,]+"
 )
+# A quoted value whose own quotes are escaped, as inside another quoted command.
+_ESCAPED_QUOTED = r"""\\{1,3}"[^"]*"|\\{1,3}'[^']*'"""
+# One whole shell word: quoted parts keep their spaces, and a quote that never
+# closes takes the rest of the text.
+_WORD = rf"""(?:{_ESCAPED_QUOTED}|"(?:\\.|[^"\\])*"|'[^']*'|["'].*|\\.|[^\s"'\\;|&])+"""
 _SECRET_FLAG = re.compile(
-    r"""(?ix)
-    (?<![\w-])(--[\w-]{0,80}(?:token|secret|password|passwd|api[_-]?key|credential)[\w-]{0,80})
-    ([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s;,&]+)
+    rf"""(?isx)
+    (?<![\w-])(--[\w-]{{0,80}}(?:token|secret|password|passwd|api[_-]?key|credential)[\w-]{{0,80}})
+    ([ \t]+)({_WORD})
     """
 )
 _URL_USERINFO = re.compile(
@@ -29,26 +34,34 @@ _URL_USERINFO = re.compile(
 )
 # "curl -u name:password" / "--user name:password", and sshpass's "-p password".
 _USER_FLAG = re.compile(
-    r"""(?x)
-    ((?<![\w-])(?:-u[ \t]*|--user(?:[ \t]+|=))["']?[^\s:'"/]+:)[^\s'"]+
-    |(\bsshpass[ \t]+-p[ \t]*)(?:"[^"]*"|'[^']*'|\S+)
+    rf"""(?sx)
+    (?P<flag>(?<![\w-])(?:-[a-zA-Z]{{0,8}}u[ \t]*|--(?:proxy-)?user(?:[ \t]+|=)))(?P<login>{_WORD})
+    |(?P<sshpass>\bsshpass[ \t]+-p[ \t]*){_WORD}
     """
 )
+_LOGIN_NAME = re.compile(r"""\\{0,3}["']?[^:'"/\\\n]+["']?:""")
 _PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|\Z)", re.S
 )
 _ASSIGNMENT = re.compile(
-    r"""(?ix)
-    (?<![\w.-])(?P<key>["']?[\w.-]{0,128}(?:token|secret|password|passwd|api[_-]?key|authorization|cookie|credential)[\w.-]{0,128}\\{0,3}["']?)
+    rf"""(?ix)
+    (?<![\w.-])(?P<key>["']?[\w.-]{{0,128}}(?:token|secret|password|passwd|api[_-]?key|authorization|cookie|credential)[\w.-]{{0,128}}\\{{0,3}}["']?)
     (?P<sep>\s*(?:=|:)\s*)
-    (?P<value>\[redacted\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}\]]+)
+    (?P<value>\[redacted\]|{_ESCAPED_QUOTED}|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\\[ ]|[^\s,;&}}\]])+)
     """
 )
 
 
+def _mask_login(match: re.Match) -> str:
+    if match["sshpass"]:
+        return match["sshpass"] + MASK
+    name = _LOGIN_NAME.match(match["login"])
+    return match["flag"] + name[0] + MASK if name else match[0]
+
+
 def scrub_text(value: str) -> str:
     value = _PRIVATE_KEY.sub(MASK, value)
-    value = _USER_FLAG.sub(lambda m: (m[1] or m[2]) + MASK, value)
+    value = _USER_FLAG.sub(_mask_login, value)
     value = _AUTH_HEADER.sub(lambda m: m[1] + MASK, value)
     value = _SECRET_FLAG.sub(lambda m: m[1] + m[2] + MASK, value)
     value = _URL_USERINFO.sub(lambda m: m[1] + MASK + "@", value)

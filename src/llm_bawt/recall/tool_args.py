@@ -3,7 +3,8 @@
 A recorded call is found by its arguments, never its result: the text of a
 shell command or browser script, or the path of a Read, Write or Edit. Every
 argument goes through the best-effort scrubber the ``tool_calls`` tool uses
-before it is scored, windowed, sent to the utility model or quoted. The
+before it is windowed, sent to the utility model or quoted; only the database's
+first ranking sees the recorded text. The
 scrubber is hygiene, not a guarantee, so authority stays what it is for
 messages: a call is readable only when its bot is searchable and the message
 that started its turn is readable.
