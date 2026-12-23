@@ -517,7 +517,10 @@ async def update_task(
     replace_current_results: bool = False,
     add_spec_artifacts: list[SpecArtifactInput] | None = None,
     remove_spec_artifacts: list[str] | None = None,
-    release: str | None = None,
+    release: Annotated[
+        str | None,
+        Field(description='"next" or a name; moves a planned tag. "none" untags.'),
+    ] = None,
     release_components: list[str] | None = None,
     hold: bool = False,
 ) -> dict:
@@ -642,7 +645,9 @@ async def update_task(
                   Nothing is removed. Without it, a new result joins the
                   current set.
         release: Tag this card to a release ("next" or its name, e.g.
-                 "v0.1.144"); tagging again adds components.
+                 "v0.1.144"); tagging again adds components. Another planned
+                 release moves the card there, components included. "none"
+                 takes it off planned releases; shipped ones stay as history.
         release_components: Components it changes in that release.
         hold: With agent_bot_id, assign without handing the card over
               (deliberately parked; it is not delivered later either).
@@ -793,7 +798,9 @@ async def update_task(
                 # TASK-2779: the tag landed before the PATCH; report it, or a
                 # combined call looks like the release was ignored.
                 result["updated"] = sorted([*result["updated"], "release"])
-                result["release"] = {"name": tagged["release"], "components": tagged["components"]}
+                result["release"] = {"name": tagged["release"], "components": tagged["components"]} | {
+                    key: tagged[key] for key in ("movedFrom", "removedFrom") if key in tagged
+                }
             if isinstance(updated.get("handoff"), dict):
                 result["handoff"] = updated["handoff"]
             elif agent_bot_id and (warning := await busy_assignment_warning(_api_get, agent_bot_id, updated)):
@@ -816,30 +823,69 @@ async def update_task(
         return _patch_error(e)
 
 
+async def _planned_tags(short: str) -> list[dict]:
+    """The planned (not yet shipped) releases a card is tagged with."""
+    page = await _api_get(f"/tasks/{short}/releases")
+    rows = page.get("releases", []) if isinstance(page, dict) else []
+    return [row for row in rows if row.get("status") == "PLANNED"]
+
+
+async def _untag(short: str, names: list[str]) -> None:
+    for name in names:
+        await _api_delete(f"/releases/{quote(name, safe='')}/tasks/{short}")
+
+
 async def _tag_release(task_id: str, release: str | None, components: list[str]) -> dict:
-    """TASK-2717: tag a card to a release on BawtHub's Releases page."""
+    """TASK-2717: tag a card to a release on BawtHub's Releases page.
+
+    TASK-3860: a card sits on one planned release, so tagging another moves it
+    and "none" takes it off. Shipped releases are history and never untagged.
+    """
     ref = (release or "next").strip()
+    removing = ref.lower() == "none"
+    if removing and components:
+        return {"error": 'release="none" removes the tag; leave out release_components'}
     try:
+        short = task_id.upper()
+        if not short.startswith("TASK-"):
+            row = await _api_get(f"/tasks/{task_id}")
+            short = str((row or {}).get("shortId") or "")
+        if removing:
+            names = [str(row["name"]) for row in await _planned_tags(short)]
+            await _untag(short, names)
+            return {"ok": True, "release": None, "task": short, "components": [], "removedFrom": names}
         if ref.lower() == "next":
             page = await _api_get("/releases")
             nxt = page.get("next") if isinstance(page, dict) else None
             if not isinstance(nxt, dict) or not nxt.get("name"):
                 return {"error": "no planned release; a coordinator creates the next one"}
             ref = str(nxt["name"])
-        short = task_id.upper()
-        if not short.startswith("TASK-"):
-            row = await _api_get(f"/tasks/{task_id}")
-            short = str((row or {}).get("shortId") or "")
         view = await _api_post(
             f"/releases/{quote(ref, safe='')}/tasks",
             json={"tasks": [{"task": short, "components": components}]},
         )
+        view = view if isinstance(view, dict) else {}
+        moved: list[str] = []
+        if view.get("status") == "PLANNED":
+            # The new tag is in place first, so a failure here never leaves the card on neither.
+            name = str(view.get("name") or ref)
+            old = [row for row in await _planned_tags(short) if row["name"] != name]
+            carried = sorted({c for row in old for c in row.get("components") or []} - set(components))
+            if carried:
+                view = await _api_post(
+                    f"/releases/{quote(ref, safe='')}/tasks",
+                    json={"tasks": [{"task": short, "components": carried}]},
+                )
+            moved = [str(row["name"]) for row in old]
+            await _untag(short, moved)
     except httpx.HTTPStatusError as error:
         return _http_error(error)
-    tasks = view.get("tasks", []) if isinstance(view, dict) else []
-    mine = next((t for t in tasks if str(t.get("shortId", "")).upper() == short), None)
-    return {"ok": True, "release": ref, "task": short,
-            "components": (mine or {}).get("components", components)}
+    mine = next((t for t in view.get("tasks", []) if str(t.get("shortId", "")).upper() == short), None)
+    result = {"ok": True, "release": ref, "task": short,
+              "components": (mine or {}).get("components", components)}
+    if moved:
+        result["movedFrom"] = moved
+    return result
 
 
 def _turn_images(result: Any, attached: list[str], error: str | None) -> Any:

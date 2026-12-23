@@ -64,3 +64,53 @@ def test_a_combined_update_reports_the_tag(monkeypatch: pytest.MonkeyPatch) -> N
     assert result["release"] == {"name": "v0.1.144", "components": ["app"]}
     assert ("post", "/releases/v0.1.144/tasks",
             {"tasks": [{"task": "TASK-9", "components": ["app"]}]}) in calls
+
+
+def _board(monkeypatch: pytest.MonkeyPatch, tags: dict[str, list[str]]) -> dict[str, list[str]]:
+    """A stateful fake: TASK-9's release -> components. v0.1.143 has shipped."""
+    def status(name: str) -> str:
+        return "RELEASED" if name == "v0.1.143" else "PLANNED"
+
+    async def fake_get(path: str, **_kw: Any) -> Any:
+        assert path == "/tasks/TASK-9/releases"
+        return {"releases": [{"name": n, "status": status(n), "components": c} for n, c in tags.items()]}
+
+    async def fake_post(path: str, json: Any = None, **_kw: Any) -> Any:
+        name = path.split("/")[2]
+        tags[name] = sorted({*tags.get(name, []), *json["tasks"][0]["components"]})
+        return {"name": name, "status": status(name), "tasks": [{"shortId": "TASK-9", "components": tags[name]}]}
+
+    async def fake_delete(path: str, **_kw: Any) -> Any:
+        _, _, name, _, short = path.split("/")
+        assert short == "TASK-9"
+        del tags[name]
+        return {}
+
+    monkeypatch.setattr(task_tools, "_api_get", fake_get)
+    monkeypatch.setattr(task_tools, "_api_post", fake_post)
+    monkeypatch.setattr(task_tools, "_api_delete", fake_delete)
+    return tags
+
+
+def test_none_takes_the_card_off_planned_releases_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-3860: shipped releases keep the card as history."""
+    tags = _board(monkeypatch, {"v0.1.143": ["app"], "v0.1.144": ["app"]})
+    result = asyncio.run(task_tools.update_task("TASK-9", release="none"))
+    assert result["ok"] is True
+    assert result["removedFrom"] == ["v0.1.144"]
+    assert tags == {"v0.1.143": ["app"]}
+
+
+def test_tagging_another_planned_release_moves_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    tags = _board(monkeypatch, {"v0.1.143": ["app"], "v0.1.144": ["app"]})
+    result = asyncio.run(task_tools.update_task("TASK-9", release="v0.1.145", release_components=["frontend"]))
+    assert result["movedFrom"] == ["v0.1.144"]
+    assert result["components"] == ["app", "frontend"]
+    assert tags == {"v0.1.143": ["app"], "v0.1.145": ["app", "frontend"]}
+
+
+def test_tagging_a_shipped_release_leaves_the_plan_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    tags = _board(monkeypatch, {"v0.1.144": ["app"]})
+    result = asyncio.run(task_tools.update_task("TASK-9", release="v0.1.143"))
+    assert "movedFrom" not in result
+    assert set(tags) == {"v0.1.143", "v0.1.144"}
