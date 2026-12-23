@@ -145,7 +145,7 @@ def test_seeded_standalone_reset_binds_the_seed_thread_without_a_turn(harness):
     assert harness.writes == bound_to(harness, "seeded-provider")
     assert restored(harness) == [True]
     assert len(events) == 1 and events[0].kind == AgentEventKind.ASSISTANT_DONE
-    assert events[0].text.startswith("Session reset. Seeded 1 summary record + 2 recent messages")
+    assert events[0].text.startswith("New conversation started. Carried over 2 recent messages and 1 summary")
     assert events[0].raw == {"new_session_ack": {
         "thread_session_id": "successor-thread", "provider_session_id": "seeded-provider",
         "clean_start": False, **seed_receipt(SEED),

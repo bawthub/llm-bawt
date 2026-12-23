@@ -30,7 +30,7 @@ _pending: dict[str, auth.PendingSignIn] = {}
 
 class ChatGPTAppAdapter(ProviderAdapter):
     id = "chatgpt-app"
-    label = "ChatGPT (app-authorized)"
+    label = "ChatGPT app"
     auth_methods = (AUTH_BROWSER_OAUTH,)
     access_path_keys = ("openai-chatgpt-app",)
     billing_mode = "subscription"
@@ -47,9 +47,9 @@ class ChatGPTAppAdapter(ProviderAdapter):
     def descriptor(self):
         result = super().descriptor()
         result["description"] = (
-            "Own-app ChatGPT plan connection to the public Responses API. "
-            "Separate from Codex; never switches existing bots automatically. "
-            "Subscription quota telemetry is not currently available."
+            "A second way to use your ChatGPT plan: bots call OpenAI models directly "
+            "instead of through Codex. Most people only need Codex (ChatGPT). Connecting "
+            "this changes none of your bots, and it can't show how much of your plan is left."
         )
         return result
 
@@ -60,7 +60,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
         if record.status == STATUS_PLAN_DISABLED:
             return health_block(HEALTH_BROKEN, detail="Signed in; ChatGPT plan usage is not enabled.", fix="reconnect")
         if record.status == STATUS_ERROR or not record.secret.get("access_token"):
-            return health_block(HEALTH_BROKEN, detail="Reconnect this app-authorized account.", fix="reconnect")
+            return health_block(HEALTH_BROKEN, detail="Reconnect this ChatGPT account.", fix="reconnect")
         return health_block(
             HEALTH_OK,
             expires_at=int(record.secret.get("expires_at", 0) * 1000),
@@ -138,7 +138,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
         with self._transaction() as conn:
             record = self.store.load_in(conn, self.id)
             if not record or record.status != STATUS_CONNECTED or not record.secret.get("access_token"):
-                raise auth.SignInError("Connect ChatGPT (app-authorized) in Providers.")
+                raise auth.SignInError("Connect ChatGPT app in Providers.")
             bundle = record.secret
             rejected = rejected_token_sha256 == hashlib.sha256(bundle["access_token"].encode()).hexdigest()
             if bundle.get("expires_at", 0) <= time.time() + 300 or rejected:

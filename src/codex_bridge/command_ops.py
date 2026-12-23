@@ -14,7 +14,7 @@ from agent_bridge.user_scope import session_user
 from agent_bridge.run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
 from agent_bridge.send_admission import admit_send
 from agent_bridge.events import AgentEventKind
-from agent_bridge.maintenance import is_new_command, new_command_follow_up
+from agent_bridge.maintenance import RESET_CONFIRMATION, is_new_command, new_command_follow_up
 from agent_bridge.publisher import COMMANDS_STREAM
 
 from .app_server_send import CodexAppServerMixin, wants_app_server
@@ -254,7 +254,7 @@ class CodexCommandMixin(CodexAppServerMixin):
                 self._publish_event(
                     request_id, session_key, 1,
                     kind=AgentEventKind.ASSISTANT_DONE,
-                    text="Session reset. Ready for a new conversation.",
+                    text=RESET_CONFIRMATION,
                     model=model,
                 )
                 await async_redis.xack(COMMANDS_STREAM, CONSUMER_GROUP, msg_id)

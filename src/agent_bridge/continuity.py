@@ -11,6 +11,8 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from .maintenance import RESET_CONFIRMATION
+
 # Redis command field carrying the app-resolved ``{briefing, ack}`` framing.
 SEED_FRAMING_FIELD = "inject_seed_framing"
 # TASK-1750: Redis command field carrying a reset's ``{refs, tokens}`` skill facts.
@@ -122,9 +124,6 @@ def fmt_tokens(n: int | None) -> str:
     return f"{n / 1000:.1f}k"
 
 
-RESET_CONFIRMATION = "Session reset. Ready for a new conversation."
-
-
 def _count(value) -> int:
     """A positive int count, else 0 (bools, strings and negatives are not counts)."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
@@ -140,24 +139,24 @@ def _seed_span(oldest, newest) -> str:
                        for ts in (oldest, newest))
     except (TypeError, ValueError, OverflowError, OSError):
         return ""
-    return f", from {first}" if first == last else f", spanning {first} → {last}"
+    return f" from {first}" if first == last else f" from {first} to {last}"
 
 
 def _seed_size_clause(seed: dict) -> str:
-    """`` Raw history sized by /new 1h.`` (TASK-3395), noting a cap; "" without a size."""
+    """`` You asked for 1h of history.`` (TASK-3395), noting a cap; "" without a size."""
     settings = seed.get("settings")
     size = settings.get("seed_size") if isinstance(settings, dict) else None
     label = size.get("label") if isinstance(size, dict) else None
     if not isinstance(label, str) or not label:
         return ""
     cap = _count(size.get("cap_tokens"))
-    capped = (f", capped at ~{fmt_tokens(cap)} tokens by the context limits"
+    capped = (f"; this bot's context limit allows about {fmt_tokens(cap)} tokens"
               if size.get("clamped") is True and cap else "")
-    return f" Raw history sized by /new {label}{capped}."
+    return f" You asked for {label} of history{capped}."
 
 
 def _skills_clause(skills) -> str:
-    """`` Injected skills: a, b (~Nk tokens).`` or "" when none/unknown."""
+    """`` Loaded skills: a, b (about Nk tokens).`` or "" when none/unknown."""
     if not isinstance(skills, dict):
         return ""
     refs = skills.get("refs")
@@ -165,8 +164,8 @@ def _skills_clause(skills) -> str:
     if not refs:
         return ""
     tokens = _count(skills.get("tokens"))
-    size = f" (~{fmt_tokens(tokens)} tokens)" if tokens else ""
-    return f" Injected skills: {', '.join(refs)}{size}."
+    size = f" (about {fmt_tokens(tokens)} tokens)" if tokens else ""
+    return f" Loaded skills: {', '.join(refs)}{size}."
 
 
 def _working_memory_value(facts) -> dict | None:
@@ -179,7 +178,7 @@ def _working_memory_value(facts) -> dict | None:
 
 
 def _working_memory_clause(facts) -> str:
-    """`` Working memory: N items (~Nk tokens).`` from the section the reset render carried."""
+    """`` Working memory: N items (about Nk tokens).`` from the section the reset render carried."""
     value = _working_memory_value(facts)
     if value is None:
         return ""
@@ -187,7 +186,7 @@ def _working_memory_clause(facts) -> str:
         return " Working memory: couldn't be loaded."
     if not value["items"]:
         return " Working memory: empty."
-    size = f" (~{fmt_tokens(value['tokens'])} tokens)" if value["tokens"] else ""
+    size = f" (about {fmt_tokens(value['tokens'])} tokens)" if value["tokens"] else ""
     return f" Working memory: {_plural(value['items'], 'item')}{size}."
 
 
@@ -214,18 +213,17 @@ def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
     clause = _prompt_clause(skills)
     empty_reason = seed.get("empty_reason")
     if isinstance(empty_reason, str) and empty_reason.strip():
-        return (f"Session reset.{clause} Nothing carried over: {empty_reason.strip()}. "
-                "Fresh start.")
+        return f"{RESET_CONFIRMATION} Nothing was carried over: {empty_reason.strip()}.{clause}"
     summaries = _count(seed.get("summary_count"))
     messages = _count(seed.get("message_count"))
-    buckets = [*([_plural(summaries, "summary record")] if summaries else []),
-               *([_plural(messages, "recent message")] if messages else [])]
+    buckets = [*([_plural(messages, "recent message")] if messages else []),
+               *([f"{summaries} {'summary' if summaries == 1 else 'summaries'}"] if summaries else [])]
     if not buckets:
-        return f"Session reset.{clause} Ready for a new conversation."
+        return f"{RESET_CONFIRMATION}{clause}"
     size = fmt_tokens(_count(seed.get("approx_tokens")))
     span = _seed_span(seed.get("oldest_timestamp"), seed.get("newest_timestamp"))
-    return (f"Session reset. Seeded {' + '.join(buckets)} (~{size} tokens){span}."
-            f"{_seed_size_clause(seed)}{clause} Continuity restored.")
+    return (f"{RESET_CONFIRMATION} Carried over {' and '.join(buckets)}{span} (about {size} tokens)."
+            f"{_seed_size_clause(seed)}{clause}")
 
 
 def reset_skills_field(skills) -> str | None:
@@ -269,7 +267,7 @@ def format_seed_ack(stats: dict | None, skills: dict | None = None) -> str:
         return format_reset_receipt(None, skills)
     if not stats.get("seeded"):
         reason = stats.get("reason", "nothing to seed")
-        return f"Session reset. History seeding on, but {reason}.{_prompt_clause(skills)} Fresh start."
+        return f"{RESET_CONFIRMATION} Nothing was carried over: {reason}.{_prompt_clause(skills)}"
     return format_reset_receipt(stats, skills)
 
 

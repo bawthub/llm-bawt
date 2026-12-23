@@ -51,7 +51,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
                 raise retry_mod.BrokerAuthorizationError("ChatGPT app connection is unavailable; check Providers")
             payload = response.json()
             if payload.get("state") != "ok" or not payload.get("access_token") or not payload.get("account_id"):
-                raise retry_mod.BrokerAuthorizationError("Reconnect ChatGPT (app-authorized) in Providers")
+                raise retry_mod.BrokerAuthorizationError("Reconnect ChatGPT app in Providers")
             return payload
         except (httpx.HTTPError, ValueError):
             raise retry_mod.BrokerAuthorizationError("ChatGPT app token broker is unavailable") from None

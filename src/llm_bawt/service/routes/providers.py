@@ -802,7 +802,7 @@ async def chatgpt_app_access_token(
     except SignInError:
         raise HTTPException(status_code=503, detail="ChatGPT app connection unavailable; check Providers") from None
     if not result.get("access_token"):
-        raise HTTPException(status_code=503, detail="Reconnect ChatGPT (app-authorized)")
+        raise HTTPException(status_code=503, detail="Reconnect ChatGPT app in Providers")
     return result
 
 

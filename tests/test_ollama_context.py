@@ -51,12 +51,17 @@ def server(monkeypatch):
 
 
 def test_a_size_that_loads_reports_memory_and_speed(server):
-    assert try_size(ROOT, {}, "m:8b", 64 * K) == {"loaded": True, "bytes": 9_000, "spilled": False, "speed": 160.0}
+    assert try_size(ROOT, {}, "m:8b", 64 * K) == {"loaded": True, "bytes": 9_000, "spilled": False, "cpu": False, "speed": 160.0}
 
 
 def test_memory_outside_the_gpu_is_a_spill(server):
     server["ps"][0]["size_vram"] = 5_000
     assert try_size(ROOT, {}, "m:8b", 64 * K)["spilled"] is True
+
+
+def test_a_server_without_a_gpu_is_named_as_such(server):
+    server["ps"][0]["size_vram"] = 0
+    assert try_size(ROOT, {}, "m:8b", 64 * K)["cpu"] is True
 
 
 def test_a_size_far_below_the_file_is_not_shown(server):

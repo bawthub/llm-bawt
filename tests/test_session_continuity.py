@@ -223,7 +223,7 @@ def test_clean_new_session_records_an_explicit_empty_selection():
                                    {"thread_session_id": "dest"}) == []
     assert maybe_build_session_seed(llm, "test-bot", "model", "hello", None,
                                    {"thread_session_id": "dest", "thread_resume_id": "sdk"}) is None
-    assert ClaudeSessionMixin._format_seed_ack({"clean_start": True}) == "Session reset. Ready for a new conversation."
+    assert ClaudeSessionMixin._format_seed_ack({"clean_start": True}) == "New conversation started."
 
 
 def test_streaming_records_continuity_off_the_event_loop():

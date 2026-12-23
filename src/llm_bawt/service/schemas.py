@@ -302,6 +302,7 @@ class TurnLogListItem(BaseModel):
     agent_session_key: str | None = None
     agent_request_id: str | None = None
     trigger_message_id: str | None = None
+    trigger_author: dict[str, str | None] | None = None  # {entity_type, entity_id} of the trigger; None when unknown
     trigger_hidden: bool = False  # trigger user message was hidden (ignored); chat must not resurrect it
     session_id: str | None = None  # owned durable trigger session for active-target comparison
     assistant_message_id: str | None = None

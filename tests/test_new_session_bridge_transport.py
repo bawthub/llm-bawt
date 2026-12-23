@@ -97,11 +97,11 @@ def test_publisher_rejects_unsupported_reset_action(backend, action):
 
 @pytest.mark.parametrize("stats,skills,text", [
     ({"clean_start": True, "session_id": None}, SKILLS,
-     "Session reset. Injected skills: llm-bawt (~4.2k tokens). Ready for a new conversation."),
-    ({"clean_start": True, "session_id": None}, None, "Session reset. Ready for a new conversation."),
+     "New conversation started. Loaded skills: llm-bawt (about 4.2k tokens)."),
+    ({"clean_start": True, "session_id": None}, None, "New conversation started."),
     ({"seeded": True, "session_id": "sdk", "message_count": 3, "approx_tokens": 900}, SKILLS,
-     "Session reset. Seeded 3 recent messages (~900 tokens). "
-     "Injected skills: llm-bawt (~4.2k tokens). Continuity restored."),
+     "New conversation started. Carried over 3 recent messages (about 900 tokens). "
+     "Loaded skills: llm-bawt (about 4.2k tokens)."),
 ])
 def test_claude_bare_new_ack_names_the_reset_skills(stats, skills, text):
     events = []

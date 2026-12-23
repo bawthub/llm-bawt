@@ -45,7 +45,8 @@ def test_parser_is_the_one_new_rule():
     assert parse_new_command("say /new") is None
     assert is_reset_bookkeeping("user", "/new")
     assert not is_reset_bookkeeping("user", "/new do it")
-    assert is_reset_bookkeeping("assistant", "Session reset. Ready for a new conversation.")
+    assert is_reset_bookkeeping("assistant", "New conversation started. Loaded skills: a.")
+    assert is_reset_bookkeeping("assistant", "Session reset. Ready for a new conversation.")  # stored before TASK-3851
 
 
 def test_quiet_active_session_is_due():

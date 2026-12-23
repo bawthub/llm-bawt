@@ -102,6 +102,7 @@ def _turn_log_summary(session: Session, row: TurnLog) -> dict | None:
     from sqlalchemy import func
     from .routes.turn_logs import _response_tail
     from .tool_call_store import ToolCallRecord
+    from .trigger_authors import trigger_authors
     tool_calls: int | None = None
     try:
         # A savepoint, so a failed count can't abort the terminal commit.
@@ -111,12 +112,19 @@ def _turn_log_summary(session: Session, row: TurnLog) -> dict | None:
             ).one() or 0)
     except Exception:
         logger.warning("turn_log tool-call count failed for %s", row.id, exc_info=True)
+    author = None
+    try:
+        with session.begin_nested():
+            pair = (row.bot_id, row.trigger_message_id)
+            author = trigger_authors(session.connection(), [pair]).get(pair)
+    except Exception:
+        logger.warning("turn_log trigger author failed for %s", row.id, exc_info=True)
     try:
         text_ = row.response_text or ""
         return {
             "id": row.id, "created_at": _aware(row.created_at).isoformat(),
             "model": row.model, "status": row.status, "latency_ms": row.latency_ms,
-            "user_prompt": row.user_prompt, "response_preview": text_[:300] or None,
+            "user_prompt": row.user_prompt, "trigger_author": author, "response_preview": text_[:300] or None,
             "response_tail": _response_tail(text_),
             "tool_call_count": tool_calls,
             "token_usage": json.loads(row.token_usage_json) if row.token_usage_json else None,

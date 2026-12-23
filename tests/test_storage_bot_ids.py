@@ -90,6 +90,23 @@ def test_hidden_trigger_is_flagged_under_the_turns_own_bot_id():
     assert hidden == {(SLUG, "m1")}
 
 
+def test_trigger_author_is_found_under_the_turns_own_bot_id():
+    from sqlalchemy import create_engine, text
+
+    from llm_bawt.service.trigger_authors import trigger_authors
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE messages (bot_id TEXT, id TEXT, author_entity_type TEXT, author_entity_id TEXT)"))
+        conn.execute(text("INSERT INTO messages VALUES (:b, 'm1', 'bot', 'nova'), (:b, 'm2', 'system', 'setup-orientation'),"
+                          " (:b, 'm3', NULL, NULL), ('elsewhere', 'm4', 'user', 'pat')"), {"b": STORED})
+        found = trigger_authors(conn, [(SLUG, m) for m in ("m1", "m2", "m3", "m4", None)])
+    assert found == {
+        (SLUG, "m1"): {"entity_type": "bot", "entity_id": "nova"},
+        (SLUG, "m2"): {"entity_type": "system", "entity_id": "setup-orientation"},
+    }
+
+
 def test_stopped_turn_snapshot_names_its_conversation(rows, monkeypatch):
     from llm_bawt.service import turn_abort, turn_terminal_protocol
     from llm_bawt.service.usage import balance

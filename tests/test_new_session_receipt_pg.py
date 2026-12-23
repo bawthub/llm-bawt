@@ -188,8 +188,7 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
     done = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
     replay = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
     assert done.outcome is Outcome.COMPLETED and done == replay
-    expected = ("Session reset. Seeded 40 recent messages (~11.0k tokens), from 2026-10-21. "
-                "Continuity restored.")
+    expected = "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens)."
     with rig.engine.connect() as conn:
         assert conn.execute(text("""
             SELECT content, author_entity_id FROM messages WHERE bot_id=:bot AND id=:id

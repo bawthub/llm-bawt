@@ -18,6 +18,7 @@ from pathlib import Path
 from agent_bridge.changed_file_lifecycle import ChangedFileLifecycleMixin
 from agent_bridge.user_scope import session_user
 from agent_bridge.events import AgentEvent, AgentEventKind, synthesize_event_id
+from agent_bridge.maintenance import RESET_CONFIRMATION
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.session_queue import SessionQueue
 
@@ -373,7 +374,7 @@ class CodexBridge(
                 "user_id": user_id,
                 "session_key": session_key,
                 "had_session": bool(had_session),
-                "text": "Session reset. Ready for a new conversation.",
+                "text": RESET_CONFIRMATION,
                 "provider": self._backend_name,
                 "ts": datetime.now(timezone.utc).timestamp(),
             })

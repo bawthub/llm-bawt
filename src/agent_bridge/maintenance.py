@@ -4,8 +4,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# Every app-authored /new receipt starts with this (agent_bridge.continuity).
-RESET_RECEIPT_PREFIX = "Session reset."
+# Every app-authored /new receipt starts with one of these (agent_bridge.continuity).
+# The second is the wording stored before TASK-3851.
+RESET_CONFIRMATION = "New conversation started."
+RESET_RECEIPT_PREFIXES = (RESET_CONFIRMATION, "Session reset.")
 
 
 def is_compact_command(message: str | None) -> bool:
@@ -119,7 +121,7 @@ def is_reset_bookkeeping(role: str | None, content: str | None) -> bool:
     if role == "user":
         command = parse_new_command(content)
         return command is not None and command.follow_up is None
-    return role == "assistant" and (content or "").strip().startswith(RESET_RECEIPT_PREFIX)
+    return role == "assistant" and (content or "").strip().startswith(RESET_RECEIPT_PREFIXES)
 
 
 def is_clear_command(message: str | None) -> bool:

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 
 from agent_bridge.events import AgentEvent, AgentEventKind, synthesize_event_id
+from agent_bridge.maintenance import RESET_CONFIRMATION
 from agent_bridge.tool_images import ToolImageMixin
 from agent_bridge.user_scope import session_user
 from agent_bridge.content_provenance import label_mcp_output
@@ -304,7 +305,7 @@ class ClaudeEventMixin(ToolImageMixin):
                 "user_id": user_id,
                 "session_key": session_key,
                 "had_session": bool(had_session),
-                "text": "Session reset. Ready for a new conversation.",
+                "text": RESET_CONFIRMATION,
                 "provider": self._backend_name,
                 "ts": datetime.now(timezone.utc).timestamp(),
             })

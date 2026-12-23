@@ -33,8 +33,7 @@ def test_unacknowledged_or_absent_continuity_keeps_the_plain_confirmation(metada
 
 def test_restored_inline_history_reports_messages_without_a_zero_summary_clause():
     assert reset_confirmation(_restored()) == (
-        "Session reset. Seeded 40 recent messages (~11.0k tokens), from 2026-10-21. "
-        "Continuity restored."
+        "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens)."
     )
 
 
@@ -42,8 +41,8 @@ def test_restored_summaries_and_messages_report_both_buckets_and_span():
     metadata = _restored(summary_count=1, message_count=1, approx_tokens=812,
                          oldest_timestamp=_ts("2026-09-29T12:00:00"))
     assert reset_confirmation(metadata) == (
-        "Session reset. Seeded 1 summary record + 1 recent message (~812 tokens), "
-        "spanning 2026-09-29 → 2026-10-21. Continuity restored."
+        "New conversation started. Carried over 1 recent message and 1 summary "
+        "from 2026-09-29 to 2026-10-21 (about 812 tokens)."
     )
 
 
@@ -51,7 +50,7 @@ def test_restored_summaries_only_and_missing_span_stay_factual():
     metadata = _restored(summary_count=3, message_count=0, approx_tokens=2100,
                          oldest_timestamp=None, newest_timestamp=None)
     assert reset_confirmation(metadata) == (
-        "Session reset. Seeded 3 summary records (~2.1k tokens). Continuity restored."
+        "New conversation started. Carried over 3 summaries (about 2.1k tokens)."
     )
 
 
@@ -79,8 +78,8 @@ SKILLS = {"refs": ["agent-system", "bawthub", "llm-bawt"], "tokens": 18342, "tur
 def test_restored_receipt_names_injected_skills_and_their_tokens():
     metadata = {**_restored(), "reset_injected_skills": SKILLS}
     assert reset_confirmation(metadata) == (
-        "Session reset. Seeded 40 recent messages (~11.0k tokens), from 2026-10-21. "
-        "Injected skills: agent-system, bawthub, llm-bawt (~18.3k tokens). Continuity restored."
+        "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens). "
+        "Loaded skills: agent-system, bawthub, llm-bawt (about 18.3k tokens)."
     )
 
 
@@ -88,7 +87,7 @@ def test_clean_reset_still_names_injected_skills():
     metadata = {"continuity": {"status": "empty"},
                 "reset_injected_skills": {"refs": ["peer-review"], "tokens": 900}}
     assert reset_confirmation(metadata) == (
-        "Session reset. Injected skills: peer-review (~900 tokens). Ready for a new conversation."
+        "New conversation started. Loaded skills: peer-review (about 900 tokens)."
     )
 
 
@@ -105,7 +104,7 @@ def test_no_or_unknown_skills_add_nothing(skills):
 def test_skills_without_a_token_count_omit_the_size():
     metadata = {"reset_injected_skills": {"refs": ["llm-bawt"], "tokens": None}}
     assert reset_confirmation(metadata) == (
-        "Session reset. Injected skills: llm-bawt. Ready for a new conversation."
+        "New conversation started. Loaded skills: llm-bawt."
     )
 
 
@@ -116,20 +115,20 @@ MEMORY = {"state": "ok", "items": 3, "tokens": 412}
 def test_receipt_names_working_memory_after_skills():
     metadata = {**_restored(), "reset_injected_skills": {**SKILLS, "working_memory": MEMORY}}
     assert reset_confirmation(metadata) == (
-        "Session reset. Seeded 40 recent messages (~11.0k tokens), from 2026-10-21. "
-        "Injected skills: agent-system, bawthub, llm-bawt (~18.3k tokens). "
-        "Working memory: 3 items (~412 tokens). Continuity restored."
+        "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens). "
+        "Loaded skills: agent-system, bawthub, llm-bawt (about 18.3k tokens). "
+        "Working memory: 3 items (about 412 tokens)."
     )
 
 
 @pytest.mark.parametrize(("memory", "clause"), [
     ({"state": "empty", "items": 0, "tokens": 40}, "Working memory: empty."),
     ({"state": "unavailable", "items": 0, "tokens": 30}, "Working memory: couldn't be loaded."),
-    ({"state": "ok", "items": 1, "tokens": 1500}, "Working memory: 1 item (~1.5k tokens)."),
+    ({"state": "ok", "items": 1, "tokens": 1500}, "Working memory: 1 item (about 1.5k tokens)."),
 ])
 def test_working_memory_alone_is_named_without_skills(memory, clause):
     metadata = {"reset_injected_skills": {"working_memory": memory}}
-    assert reset_confirmation(metadata) == f"Session reset. {clause} Ready for a new conversation."
+    assert reset_confirmation(metadata) == f"New conversation started. {clause}"
 
 
 @pytest.mark.parametrize("memory", [None, "ok", {"items": 3}, {"state": None, "items": 2}])

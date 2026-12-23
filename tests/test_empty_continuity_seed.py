@@ -40,9 +40,9 @@ def test_only_reset_bookkeeping_is_not_prior_context(messages, carries):
 
 
 @pytest.mark.parametrize("settings, reason", [
-    (CAPPED, "no messages from the last 6h (history_max_age_hours); summaries are off"),
+    (CAPPED, "no messages from the last 6h; summaries are off"),
     ({"history_scope": "inline+summaries", "history_max_age_hours": 6},
-     "no messages from the last 6h (history_max_age_hours); no summaries yet"),
+     "no messages from the last 6h; no summaries yet"),
     ({"history_scope": "inline", "history_max_age_hours": 0}, "no earlier messages; summaries are off"),
     ({"history_scope": "summaries"}, "history is off; no summaries yet"),
     ({"history_scope": "none"}, None),
@@ -70,8 +70,8 @@ def test_receipt_says_nothing_carried_over_instead_of_claiming_a_restore(status)
     manifest = SessionContinuity.manifest(NEW_EXCHANGE, settings=CAPPED, model="m")
     metadata = {"continuity": {**manifest, "status": status}}
     assert reset_confirmation(metadata) == (
-        "Session reset. Nothing carried over: no messages from the last 6h "
-        "(history_max_age_hours); summaries are off. Fresh start."
+        "New conversation started. Nothing was carried over: "
+        "no messages from the last 6h; summaries are off."
     )
 
 
@@ -96,7 +96,7 @@ def test_incident_age_cap_leaves_only_the_new_exchange_and_is_reported():
     # TASK-3394: the /new line and its reset receipt never reach the model.
     assert seed == []
     assert seed_empty_reason(seed, CAPPED) == (
-        "no messages from the last 6h (history_max_age_hours); summaries are off")
+        "no messages from the last 6h; summaries are off")
 
 
 def test_a_retained_new_task_turn_is_prior_context_through_selection():

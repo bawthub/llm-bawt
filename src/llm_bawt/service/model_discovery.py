@@ -463,7 +463,7 @@ class ChatGPTAppDiscoveryProvider(ModelDiscoveryProvider):
         try:
             credential = ChatGPTAppAdapter(self._config).access_token()
             if not credential.get("access_token"):
-                raise SignInError("Reconnect ChatGPT (app-authorized)")
+                raise SignInError("Reconnect ChatGPT app in Providers")
             response = httpx.get(
                 "https://api.openai.com/v1/models",
                 headers={"Authorization": f"Bearer {credential['access_token']}"}, timeout=20.0,

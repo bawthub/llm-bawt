@@ -265,9 +265,9 @@ def test_standalone_clean_reset_does_not_invent_a_provider_turn(harness):
 
 
 @pytest.mark.parametrize("skills,expected", [
-    (None, "Session reset. Ready for a new conversation."),
+    (None, "New conversation started."),
     ({"refs": ["llm-bawt", "git-commits"], "tokens": 4200},
-     "Session reset. Injected skills: llm-bawt, git-commits (~4.2k tokens). Ready for a new conversation."),
+     "New conversation started. Loaded skills: llm-bawt, git-commits (about 4.2k tokens)."),
 ])
 def test_standalone_clean_reset_ack_lists_injected_skills(harness, skills, expected):
     """TASK-1750: the Codex ack carries the app's skills facts, and nothing without them."""
@@ -283,7 +283,7 @@ def test_standalone_clean_reset_ack_ignores_a_malformed_skills_field(harness):
     standalone(harness)
     harness.fields[RESET_SKILLS_FIELD] = "{not json"
     events = send(harness)
-    assert len(events) == 1 and events[0].text == "Session reset. Ready for a new conversation."
+    assert len(events) == 1 and events[0].text == "New conversation started."
 
 
 @pytest.mark.parametrize("field,value", [

@@ -32,6 +32,7 @@ from ..schemas import (
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
 from ..llm_response_store import LlmResponseStore, serialize_responses
 from ..worker_lifecycle_store import WorkerLifecycleStore
+from ..trigger_authors import trigger_authors
 from ..tool_call_store import ToolCallRecord, ToolCallStore
 from ..turn_logs import MAX_TURN_IDENTITY_BATCH, MAX_TURN_IDENTITY_ID_LENGTH, TurnLogStore
 
@@ -179,6 +180,19 @@ def _hidden_trigger_ids(store: TurnLogStore, turns: list) -> set[tuple[str, str]
         return set()
     hidden = {(r[0], r[1]) for r in rows}
     return {pair for pair, key in stored.items() if key in hidden}
+
+
+def _trigger_authors(store: TurnLogStore, turns: list) -> dict[tuple[str, str], dict]:
+    """Who wrote each turn's trigger message. Never raises."""
+    if store.engine is None:
+        return {}
+    try:
+        with store.engine.connect() as conn:
+            return trigger_authors(conn, (
+                (getattr(t, "bot_id", None), getattr(t, "trigger_message_id", None)) for t in turns))
+    except Exception:
+        log.warning("Trigger author lookup unavailable", exc_info=True)
+        return {}
 
 
 def _turn_workers(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
@@ -484,6 +498,7 @@ def list_turn_logs(
         log.warning("Active turn durable sessions unavailable", exc_info=True)
         active_sessions = {}  # unknown session is fail-closed at submit, not idle
     hidden_triggers = _hidden_trigger_ids(store, rows)
+    authors = _trigger_authors(store, rows)
     items = []
     for row in rows:
         tool_call_count = live_tool_counts.get(row.id, 0)
@@ -512,6 +527,7 @@ def list_turn_logs(
                 agent_session_key=getattr(row, "agent_session_key", None),
                 agent_request_id=getattr(row, "agent_request_id", None),
                 trigger_message_id=getattr(row, "trigger_message_id", None),
+                trigger_author=authors.get((row.bot_id, getattr(row, "trigger_message_id", None))),
                 trigger_hidden=(row.bot_id, getattr(row, "trigger_message_id", None)) in hidden_triggers,
                 session_id=active_sessions.get(row.id),
                 assistant_message_id=getattr(row, "assistant_message_id", None),

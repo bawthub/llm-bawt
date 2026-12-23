@@ -41,7 +41,7 @@ def seed_empty_reason(messages: list[dict], settings: dict) -> str | None:
     label = size.get("label") if isinstance(size, dict) else None
     if "inline" in scope and isinstance(label, str) and label and size.get("minutes"):
         # TASK-3395: a /new time window replaces history_max_age_hours.
-        parts.append(f"no messages from the last {label} (/new {label})")
+        parts.append(f"no messages from the last {label}")
     elif "inline" in scope:
         try:
             max_age = int(settings.get("history_max_age_hours") or 0)
@@ -49,7 +49,7 @@ def seed_empty_reason(messages: list[dict], settings: dict) -> str | None:
             max_age = 0
         if label:
             max_age = 0
-        parts.append(f"no messages from the last {max_age}h (history_max_age_hours)"
+        parts.append(f"no messages from the last {max_age}h"
                      if max_age > 0 else "no earlier messages")
     else:
         parts.append("history is off")

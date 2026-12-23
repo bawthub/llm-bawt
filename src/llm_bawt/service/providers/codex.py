@@ -123,6 +123,10 @@ class CodexAdapter(ProviderAdapter):
 
     def descriptor(self) -> dict[str, Any]:
         desc = super().descriptor()
+        desc["description"] = (
+            "Sign in with your ChatGPT plan so bots can run on OpenAI models. "
+            "If you're not sure which ChatGPT connection to use, pick this one."
+        )
         db_record = self.store.load(_DB_PROVIDER_ID)
         status = self._status_from_record(db_record) or codex_auth_status()
         if status.get("present"):

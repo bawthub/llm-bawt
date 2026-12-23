@@ -78,9 +78,10 @@ def _size_of(models: list[dict[str, Any]], name: str) -> dict[str, Any]:
 
 
 def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dict[str, Any]:
-    """Load ``model`` at ``tokens`` and report ``{loaded, bytes, spilled, speed}``.
+    """Load ``model`` at ``tokens`` and report ``{loaded, bytes, spilled, cpu, speed}``.
 
     ``bytes`` and ``speed`` (tokens per second) are None when unknown.
+    ``cpu`` means none of the model is on a GPU.
     """
     response = _post(root, headers, "/api/generate", {
         "model": model, "prompt": "Count from one to fifty in words.", "stream": False, "keep_alive": "30s",
@@ -93,7 +94,7 @@ def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dic
         raise OllamaContextError(f"Ollama refused to run {model} (HTTP {response.status_code}).")
     if response.is_error or body.get("error"):
         # Too big to load at all is an answer, not a failure.
-        return {"loaded": False, "bytes": None, "spilled": True, "speed": None}
+        return {"loaded": False, "bytes": None, "spilled": True, "cpu": False, "speed": None}
     count, duration = body.get("eval_count"), body.get("eval_duration")
     speed = count / duration * 1e9 if count and duration else None
     running = _size_of(_models(root, headers, "/api/ps"), model)
@@ -105,6 +106,7 @@ def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dic
         "loaded": True,
         "bytes": size if plausible else None,
         "spilled": bool(known and isinstance(on_gpu, int) and on_gpu < size),
+        "cpu": bool(plausible and on_gpu == 0),
         "speed": round(speed, 1) if speed else None,
     }
 

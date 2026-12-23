@@ -277,17 +277,17 @@ def test_the_receipt_names_the_size_and_a_cap():
     assert "sized by" not in plain
     sized = format_reset_receipt(_manifest({"minutes": 60, "label": "1h", "clamped": False,
                                             "cap_tokens": 40_000}))
-    assert "Seeded 1 summary record + 12 recent messages (~4.2k tokens)." in sized
-    assert "Raw history sized by /new 1h." in sized and "capped" not in sized
+    assert "Carried over 12 recent messages and 1 summary (about 4.2k tokens)." in sized
+    assert "You asked for 1h of history." in sized and "limit" not in sized
     capped = format_reset_receipt(_manifest({"tokens": 100_000, "label": "100k", "clamped": True,
                                              "cap_tokens": 72_000}))
-    assert "Raw history sized by /new 100k, capped at ~72.0k tokens by the context limits." in capped
+    assert "You asked for 100k of history; this bot's context limit allows about 72.0k tokens." in capped
 
 
 def test_an_empty_window_says_which_window():
     reason = seed_empty_reason([], {"history_scope": "inline", "history_max_age_hours": 3,
                                     "seed_size": {"minutes": 90, "label": "90m"}})
-    assert reason.startswith("no messages from the last 90m (/new 90m)")
+    assert reason.startswith("no messages from the last 90m")
 
 
 def test_time_is_counted_from_now_when_the_seed_builder_sets_no_anchor():
