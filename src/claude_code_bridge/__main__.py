@@ -65,6 +65,9 @@ def main() -> None:
     from agent_bridge.ssh_identity import ensure_ssh_identity  # TASK-2520
 
     ensure_ssh_identity()
+    from agent_bridge.command_limits import limit_command_memory  # TASK-3901
+
+    limit_command_memory()
 
     # LLM_BAWT_REDIS_URL carries the Redis password; the ops renderer refuses a
     # secret repeated under a second name, so Compose passes only this one.

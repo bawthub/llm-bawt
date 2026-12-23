@@ -158,6 +158,9 @@ def main() -> None:
     # status doesn't kill the whole turn (see parser_patch.py).
     install_parser_patch()
     install_exec_patch()
+    from agent_bridge.command_limits import limit_command_memory  # TASK-3901
+
+    limit_command_memory()
 
     # --- TASK-204: scrub API key env vars before constructing the SDK ---
     scrubbed = scrub_api_key_env()
