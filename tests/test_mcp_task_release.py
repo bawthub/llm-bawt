@@ -114,3 +114,17 @@ def test_tagging_a_shipped_release_leaves_the_plan_alone(monkeypatch: pytest.Mon
     result = asyncio.run(task_tools.update_task("TASK-9", release="v0.1.143"))
     assert "movedFrom" not in result
     assert set(tags) == {"v0.1.143", "v0.1.144"}
+
+
+@pytest.mark.parametrize("blank", [{"release_components": []}, {"release": ""}])
+def test_blank_release_fields_do_not_tag_the_card(monkeypatch: pytest.MonkeyPatch, blank: dict[str, Any]) -> None:
+    calls = _fakes(monkeypatch)
+
+    async def fake_patch(path: str, json: Any = None, **_kw: Any) -> Any:
+        calls.append(("patch", path, json))
+        return {"id": "cmx9", "shortId": "TASK-9", "status": "IN_PROGRESS"}
+
+    monkeypatch.setattr(task_tools, "_api_patch", fake_patch)
+    result = asyncio.run(task_tools.update_task("task-9", response="done", **blank))
+    assert "release" not in result
+    assert not any("/releases" in call[1] for call in calls)

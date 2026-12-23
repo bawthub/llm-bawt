@@ -745,7 +745,7 @@ async def update_task(
         body["replaceResults"] = True
 
     tagged: dict | None = None
-    if release is not None or release_components is not None:
+    if release or release_components:  # An empty value is a field left blank, not a tag.
         tagged = await _tag_release(task_id, release, release_components or [])
         if "error" in tagged or not body:
             if not body and associate_current_turn and "error" not in tagged:
