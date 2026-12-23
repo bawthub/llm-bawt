@@ -538,9 +538,11 @@ class PostgreSQLMessageMixin:
 
         Returns the stored text after the cut, or None when no such message
         exists (the caller may then hold the cut for the turn still writing).
-        A cut at or past the end leaves the message unchanged.
+        A cut at or past the end leaves the message unchanged. The row is cut
+        only while the turn log holds the whole reply, so no text is ever lost
+        and the cut can be undone (TASK-3893).
         """
-        from .heard_cut import heard_text
+        from .heard_cut import heard_segments, heard_text
 
         owner, params = self._owner_predicate(user_id)
         params["id"] = message_id
@@ -552,6 +554,12 @@ class PostgreSQLMessageMixin:
                 return None
             cut = heard_text(row[0] or "", char_offset)
             if cut is None:
+                return row[0] or ""
+            logged = conn.execute(text(
+                "SELECT response_text FROM turn_logs WHERE assistant_message_id = :id "
+                "ORDER BY created_at DESC LIMIT 1"), {"id": message_id}).scalar()
+            if not heard_segments(cut, logged):
+                logger.warning("Heard cut skipped for %s: its turn log has no full copy", message_id)
                 return row[0] or ""
             params["content"] = cut
             conn.execute(text(

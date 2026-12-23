@@ -24,6 +24,7 @@ def test_history_facade_preserves_route_order_and_names() -> None:
         ("/v1/history/search_all", ("POST",), "search_all_history"),
         ("/v1/history", ("DELETE",), "clear_history"),
         ("/v1/history/{message_id}/heard", ("POST",), "cut_to_heard"),
+        ("/v1/history/{message_id}/keep-full", ("POST",), "keep_full"),
         # TASK-3469: permanent turn wipe lives on the history mutation router.
         ("/v1/turn-logs/{turn_id}/wipe", ("POST",), "wipe_turn_route"),
         ("/v1/history/{message_id}", ("DELETE",), "delete_message"),

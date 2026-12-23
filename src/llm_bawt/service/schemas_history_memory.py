@@ -94,6 +94,9 @@ class HistoryMessage(BaseModel):
     # Mid-turn steering anchor for user rows. Both fields are populated together.
     interrupt_source_message_id: str | None = None
     interrupt_content_offset: int | None = None
+    # TASK-3893: a spoken reply the user cut off: its full text as ordered
+    # {heard, text} pieces. ``content`` holds only the heard part. None when whole.
+    heard_segments: list[dict] | None = None
     author: MessageAuthor
     scheduler: ScheduledMessageOrigin | None = None
     approval_notice: ApproverNotice | None = None
