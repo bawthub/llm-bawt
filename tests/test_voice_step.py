@@ -1238,7 +1238,8 @@ def test_observer_of_cancelled_speech_speaks_the_rest_or_stays_quiet(resolver, e
         reply = await _observe(_service(), _Reader(events))
         assert reply == expected
         assert (reply is voice_step.STEER_QUIET) is (expected is voice_step.STEER_QUIET)
-        assert await _observe(_service(), None) is voice_step.STEER_QUIET
+        idle = {**RECEIPT, "busy": False}
+        assert await _observe(_service(), None, receipt=idle) is voice_step.STEER_QUIET
 
     asyncio.run(scenario())
 
