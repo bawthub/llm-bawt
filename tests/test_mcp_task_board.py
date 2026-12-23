@@ -229,3 +229,40 @@ def test_empty_board_without_filters_says_no_tasks(monkeypatch: pytest.MonkeyPat
 def test_nonempty_board_has_no_empty_note(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub(monkeypatch)
     assert "empty" not in asyncio.run(task_tools.tasks_board(bot="alpha"))
+
+
+FINISHED = {
+    "view": "kanban", "updated": "24h", "q": "", "filters": BOARD["filters"], "rows": "finished",
+    "now": "2026-10-25T16:00:00.000Z", "total": 3, "archived": 1, "returned": 3,
+    "lanes": [{
+        "id": "alpha", "label": "alpha", "windowed": True, "active": False, "shown": 3,
+        "rows": [{"shortId": f"TASK-{n}", "title": "Shipped", "finishedAt": "2026-10-25T15:00:00.000Z"}
+                 for n in (1, 2, 3)],
+    }],
+}
+
+
+def test_finished_reads_a_whole_day_in_one_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    # TASK-3929: the 50-per-lane cap hid 81 of a day's 131 finished cards.
+    requests = _stub(monkeypatch, body=FINISHED)
+
+    assert _run(task_tools.tasks_board(rows="finished")) == FINISHED
+    assert dict(requests[0].url.params) == {"limit": "200", "rows": "finished"}
+
+
+def test_an_unfinished_finished_list_says_so_and_pages_by_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = _stub(monkeypatch, body={**FINISHED, "total": 9, "next": "1761408000000:TASK-3"})
+
+    reply = _run(task_tools.tasks_board(rows="finished", updated="24h", limit=3, cursor="1761408000000:TASK-8"))
+
+    assert reply["note"].startswith("INCOMPLETE: 3 of 9 cards")
+    assert reply["next"] == "1761408000000:TASK-3"
+    assert dict(requests[0].url.params) == {
+        "updated": "24h", "cursor": "1761408000000:TASK-8", "limit": "3", "rows": "finished"}
+
+
+def test_cursor_without_finished_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = _stub(monkeypatch)
+
+    assert _run(task_tools.tasks_board(cursor="1:TASK-1")) == {"error": 'cursor pages rows="finished" only.'}
+    assert requests == []

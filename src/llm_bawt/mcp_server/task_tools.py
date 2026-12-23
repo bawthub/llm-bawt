@@ -203,7 +203,11 @@ BoardView = Literal["kanban", "status"]
 #: falls back to its default for an unknown value, as the page does; the
 #: schema rejects one up front and the reply-echo check below catches drift.
 BoardUpdated = Literal["1h", "6h", "24h", "48h", "7d", "30d", "all"]
-BoardRows = Literal["active", "all"]
+BoardRows = Literal["active", "all", "finished"]
+BOARD_DEFAULT_LIMIT = 5
+BOARD_MAX_LIMIT = 50
+#: TASK-3929: finished rows are lean, so a whole busy day (about 140) fits one reply.
+BOARD_FINISHED_LIMIT = 200
 #: TASK-3532: the published schema carries no docstring Args, so a model saw a
 #: bare optional enum and filled it on every call. Say "omit" in the schema.
 #: TASK-3601: models still filled it on nearly every call, because the sibling
@@ -230,9 +234,10 @@ async def tasks_board(
     q: str | None = None,
     project: str | None = None,
     priority: str | None = None,
-    limit: int = 5,
+    limit: int | None = None,
     rows: BoardRows | None = None,
     waiting: BoardWaiting = "ALL",
+    cursor: str | None = None,
 ) -> dict:
     """The task board as data: the lanes BawtHub's /tasks/board lays out.
 
@@ -252,18 +257,30 @@ async def tasks_board(
         q: Search over TASK-ID, title, project name and bot.
         project: Project id (cuid), or "none" for unassigned tasks.
         priority: One priority, e.g. HIGH.
-        limit: Rows per lane (default 5, max 50); counts stay whole.
+        limit: Rows per lane (default 5, max 50); counts stay whole. With
+               rows="finished", cards per page (default and max 200).
         rows: "active" sends cards only for open columns (kanban: Blocked,
               To do, Doing, Review); drawers and closed lanes (Backlog,
               Done, Archived) keep their counts with rowsOmitted. "all"
               sends every lane's cards, including completed/history matches.
               Default: "active", even when q is supplied.
+              "finished" (TASK-3929) answers "what did you all do today":
+              only cards finished in the window (`updated`, default 24h
+              here), archived ones included, one lane per bot, no open lanes.
         waiting: "ALL" (default) for the whole board. Set only to list WAITING tasks parked on one
                  event (RESTART, RELEASE, DECISION or EXTERNAL); it hides
                  every other task. WAITING tasks sit in Doing (kanban)
                  or their own Waiting lane (status view).
+        cursor: rows="finished" only: the previous reply's `next`.
 
     Returns:
+        With rows="finished": total, archived (how many of total; the rest
+        are the board's Done count), returned, next (only when more cards
+        follow) and lanes, each a bot with shown and rows (shortId, title,
+        finishedAt; status only when not COMPLETED). finishedAt is when the
+        card entered its finished status, not its last edit; `approximate`
+        marks a card with no recorded status change, which uses updatedAt.
+        Otherwise:
         Dict with view, updated, q, filters, rows, now and lanes: every
         column in order, each followed by the drawers it shows (`in` names
         the column). Each lane has id, label, windowed, active, shown, older
@@ -275,17 +292,21 @@ async def tasks_board(
         Use tasks_get_context for one task's description and steps.
     """
     rows_scope = rows or "active"
+    finished = rows_scope == "finished"
+    if cursor and not finished:
+        return {"error": 'cursor pages rows="finished" only.'}
     waiting = None if not waiting or waiting == "ALL" else waiting
     params = {
         key: value
         for key, value in (
             ("view", view), ("updated", updated), ("bot", bot),
             ("q", q), ("project", project), ("priority", priority),
-            ("waiting", waiting),
+            ("waiting", waiting), ("cursor", cursor),
         )
         if value
     }
-    params["limit"] = str(max(1, min(limit, 50)))
+    default, most = (BOARD_FINISHED_LIMIT,) * 2 if finished else (BOARD_DEFAULT_LIMIT, BOARD_MAX_LIMIT)
+    params["limit"] = str(max(1, min(default if limit is None else limit, most)))
     params["rows"] = rows_scope
     try:
         reply = await _api_get("/board", params=params)
@@ -298,6 +319,13 @@ async def tasks_board(
     mismatch = _board_mismatch(reply, {"view": view, "updated": updated})
     if mismatch:
         return {"error": mismatch}
+    if finished:
+        if reply.get("next"):
+            reply["note"] = (
+                f"INCOMPLETE: {reply.get('returned')} of {reply.get('total')} cards are here. "
+                "Call again with the same arguments plus cursor=next for the rest."
+            )
+        return reply
     if waiting and (reply.get("filters") or {}).get("waiting") != waiting:
         return {"error": f"the board did not apply waiting={waiting!r}; that board is not returned."}
     if rows_scope == "active" and reply.get("rows") != rows_scope:
