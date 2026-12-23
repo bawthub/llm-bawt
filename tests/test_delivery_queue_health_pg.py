@@ -51,6 +51,7 @@ def rig():
         for slug in ctx.bots:
             for sql in (
                 "DELETE FROM inter_bot_deliveries WHERE target_bot_id=:b",
+                "DELETE FROM tool_call_records WHERE bot_id=:b",
                 "DELETE FROM turn_logs WHERE bot_id=:b",
                 "DELETE FROM bot_profiles WHERE slug=:b",
             ):
@@ -65,6 +66,15 @@ def _turn(engine, bot, *, age="1 minute", turn_id=None):
             VALUES (:id, now() - CAST(:age AS interval), '/test', true, :bot, 'fixture-user',
                     'streaming', '', '')
         """), {"id": turn_id or f"turn-{uuid.uuid4().hex}", "bot": bot, "age": age})
+
+
+def _tool(engine, bot, turn_id, *, started, ended=None):
+    with engine.begin() as conn:
+        conn.execute(sa_text("""
+            INSERT INTO tool_call_records (turn_id, bot_id, tool_name, iteration, created_at, ended_at)
+            VALUES (:turn, :bot, 'Bash', 1, now() - CAST(:started AS interval),
+                    extract(epoch FROM now() - CAST(:ended AS interval)))
+        """), {"turn": turn_id, "bot": bot, "started": started, "ended": ended})
 
 
 def _queued(rig, sender, target, *, task_id=None, age="5 minutes"):
@@ -111,7 +121,7 @@ def test_each_wait_is_classified_by_the_claim_authorities(rig):
     }
     assert items[busy]["detail"] == "target busy: executing"
     assert items[held]["detail"] == f"held by hold gate (job {rig.owner})"
-    assert items[stuck_turn]["detail"].startswith("behind a turn open 3h")
+    assert items[stuck_turn]["detail"] == "behind a turn open 3h, no tool activity for 3h"
     assert items[busy]["sender"] == sender and items[busy]["task_id"] == "TASK-1"
     assert 290 <= items[idle]["age_seconds"] <= 400
     assert [items[bot]["degraded"] for bot in (busy, held, idle, stuck_turn, leased)] == [
@@ -167,6 +177,37 @@ def test_an_expired_lease_is_in_flight_only_while_its_reattached_turn_runs(
         assert (items[head]["wait"], items[head]["degraded"]) == ("lease_expired", True)
     if not accepted:  # still the FIFO head, so the row behind takes its verdict
         assert (items[behind]["wait"], items[behind]["behind"]) == (items[head]["wait"], head)
+
+
+@pytest.mark.parametrize("started,ended,active", [
+    ("5 minutes", None, True),  # still running
+    ("2 hours", "5 minutes", True),  # a long call that just finished
+    ("2 hours", None, False),
+    ("170 minutes", "2 hours", False),
+])
+def test_an_old_turn_is_stuck_only_once_its_tools_go_quiet(rig, started, ended, active):
+    """TASK-3900: a working turn over the age ceiling read as fleet down."""
+    sender, busy, reattached = rig.bot(), rig.bot(), rig.bot()
+    waiting = _queued(rig, sender, busy)
+    claimed = _queued(rig, sender, reattached)
+    turns = {bot: f"turn-{uuid.uuid4().hex}" for bot in (busy, reattached)}
+    for bot, turn_id in turns.items():
+        _turn(rig.engine, bot, age="3 hours", turn_id=turn_id)
+        _tool(rig.engine, bot, turn_id, started=started, ended=ended)
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET terminal_protocol_state='open' WHERE id=:id"),
+                     {"id": turns[reattached]})
+        conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET status='DISPATCHING', delivery_mode='turn',
+                turn_id=:turn, lease_expires_at = now() - interval '90 minutes' WHERE id=:id
+        """), {"turn": turns[reattached], "id": claimed})
+
+    items = _rows(rig)
+
+    assert (items[waiting]["wait"], items[waiting]["degraded"]) == (
+        ("busy", False) if active else ("long_turn", True))
+    assert (items[claimed]["wait"], items[claimed]["degraded"]) == (
+        ("in_flight", False) if active else ("lease_expired", True))
 
 
 def test_a_due_row_behind_a_delayed_head_waits_on_it_as_the_claim_does(rig):

@@ -9,8 +9,8 @@ the claim's own selectors and authorities:
   ahead (``user_bypass_candidate``), judged with that hold excluded exactly as
   the claim excludes it;
 * a candidate already STEERING/DISPATCHING is in flight (OK) until its lease
-  expires (Degraded, unless its turn still runs after an app restart and is
-  within ``BUSY_TURN_CEILING``); one in retry backoff is OK;
+  expires (Degraded, unless its turn still runs after an app restart and isn't
+  stuck, see below); one in retry backoff is OK;
 * target busy: ``turn_admission.classify_targets`` sees another open turn for
   the target (the candidate's own turn id excluded, as the claim does). OK;
 * held: ``turn_gates.gate_blocks`` refuses the ``delivery_claim`` actor, i.e. a
@@ -22,9 +22,11 @@ A row behind the candidate waits on it, so it inherits the candidate's verdict
 and names it. No watchdog ends a long agent turn while the app runs:
 ``recovery.orphan_turns`` settles only turns opened before startup (and
 follows them up for a bounded time, TASK-1846), and the turn reaper skips
-ordinary agent starts. A wait behind a turn open longer than
-``BUSY_TURN_CEILING`` is therefore Degraded too, so a stuck turn can't hide
-behind "target busy". The check reads only; it locks and admits nothing.
+ordinary agent starts. A wait behind a stuck turn is therefore Degraded too, so
+it can't hide behind "target busy". Stuck means open longer than
+``BUSY_TURN_CEILING`` with no tool call started or finished for
+``SILENT_TURN_LIMIT``: age alone proves nothing, a long turn may be working
+(TASK-3900). The check reads only; it locks and admits nothing.
 """
 from __future__ import annotations
 
@@ -43,6 +45,9 @@ NAME = "deliveries.queue"
 STALE_QUEUED = timedelta(minutes=2)
 # Agent turns, 14 days to 2026-10-25: p99.9 73 min, max 99 min.
 BUSY_TURN_CEILING = timedelta(hours=2)
+# The bridge lets one working tool run 10 min plus an hour's overrun
+# (``turn_watchdog``). Longest gap between calls, 14 days to 2026-12-22: 59 min.
+SILENT_TURN_LIMIT = timedelta(minutes=75)
 SHOWN = 3  # deliveries named per group in the reason line
 MAX_ITEMS = 50  # structured rows returned; ``item_count`` keeps the total
 DEGRADED_WAITS = frozenset({"idle", "long_turn", "lease_expired"})
@@ -63,6 +68,11 @@ _WAITING = text("""
 _RECOVERY_OWNED_TURN = text("""
     SELECT created_at FROM turn_logs
     WHERE id = :turn AND ended_at IS NULL AND terminal_protocol_state <> 'reserved'
+""")
+
+_TOOL_ACTIVITY = text("""
+    SELECT MAX(created_at) AS started, MAX(ended_at) AS ended
+    FROM tool_call_records WHERE turn_id = :turn
 """)
 
 
@@ -183,6 +193,20 @@ def _candidates(conn, target: str, state: TargetState, now: datetime) -> dict[st
     return found
 
 
+def _silent_for(conn, turn_id: str, opened: datetime, now: datetime) -> timedelta | None:
+    """How long a stuck turn has shown no tool activity; None if it isn't stuck."""
+    if now - opened <= BUSY_TURN_CEILING:
+        return None
+    seen = conn.execute(_TOOL_ACTIVITY, {"turn": turn_id}).mappings().one()
+    last = opened
+    if seen["started"] is not None:
+        last = max(last, _utc(seen["started"]))
+    if seen["ended"] is not None:  # epoch seconds
+        last = max(last, datetime.fromtimestamp(seen["ended"], UTC))
+    silent = now - last
+    return silent if silent > SILENT_TURN_LIMIT else None
+
+
 def _expired_lease(conn, row, now: datetime) -> Verdict:
     """Judge a claimed row past its lease by the rule ``recover_expired`` uses.
 
@@ -192,7 +216,7 @@ def _expired_lease(conn, row, now: datetime) -> Verdict:
     """
     if row["delivery_mode"] != "steer":
         started = conn.execute(_RECOVERY_OWNED_TURN, {"turn": row["turn_id"]}).scalar()
-        if started is not None and now - _utc(started) <= BUSY_TURN_CEILING:
+        if started is not None and _silent_for(conn, row["turn_id"], _utc(started), now) is None:
             return Verdict("in_flight", "running, reattached after restart")
     expired = (now - _utc(row["lease_expires_at"])).total_seconds()
     return Verdict("lease_expired", f"lease expired {_span(expired)} ago")
@@ -210,9 +234,12 @@ def _verdict(conn, row, state: TargetState, exempt_owner: str | None, now: datet
     # The claim classifies the target without the candidate's own turn id.
     others = TargetState(tuple(turn for turn in state.rows if turn["id"] != row["turn_id"]))
     if not others.idle:
-        turn_age = max((now - _utc(turn["created_at"])).total_seconds() for turn in others.rows)
-        if turn_age > BUSY_TURN_CEILING.total_seconds():
-            return Verdict("long_turn", f"behind a turn open {_span(turn_age)}")
+        for turn in sorted(others.rows, key=lambda turn: _utc(turn["created_at"])):
+            opened = _utc(turn["created_at"])
+            silent = _silent_for(conn, turn["id"], opened, now)
+            if silent is not None:
+                return Verdict("long_turn", f"behind a turn open {_span((now - opened).total_seconds())}, "
+                                            f"no tool activity for {_span(silent.total_seconds())}")
         return Verdict("busy", f"target busy: {others.kind}")
     gate = gate_blocks(conn, row["target_bot_id"], GateActor("delivery_claim", row["turn_id"]),
                        exclude_owner_id=exempt_owner)
