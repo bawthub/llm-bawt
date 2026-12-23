@@ -5,7 +5,8 @@ A pin changed in .env (or a rebuilt tag) without recreating the container is
 silent drift: the next unrelated recreate suddenly ships it. For each project
 directory given, this renders the Compose config through scripts/compose-secrets
 (so .env interpolation is the real one), resolves every service's declared image
-to an image ID, and compares it with the running container's image ID.
+to an image ID, and compares it with the running container's image ID. It also
+reports ops jobs whose list of known mounts is behind their container.
 
 Prints one line per drifted service and exits 1 when any drift exists, 0 when
 none, 2 when it could not check. With --ping-url and --ping-token-file it pings
@@ -26,8 +27,8 @@ import urllib.request
 from pathlib import Path
 
 
-def _run(argv: list[str], cwd: str | None = None, stderr: bool = False) -> str:
-    done = subprocess.run(argv, cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+def _run(argv: list[str], cwd: str | None = None, stderr: bool = False, stdin: str | None = None) -> str:
+    done = subprocess.run(argv, cwd=cwd, check=True, capture_output=True, text=True, timeout=60, input=stdin)
     return done.stdout + done.stderr if stderr else done.stdout
 
 
@@ -148,6 +149,34 @@ def worker_skew(project_dir: str) -> list[tuple[str, str]]:
     return []
 
 
+def job_mounts(project_dir: str) -> list[tuple[str, str]]:
+    """Ops jobs that would refuse because their container has a mount they
+    don't list (TASK-3905). The llm-bawt app compares, since it can read the
+    catalog; it gets only container names and mount paths."""
+    if not Path(project_dir, "src", "llm_bawt", "ops", "mount_check.py").exists():
+        return []
+    containers = []
+    for cid in _run(["docker", "ps", "-q"]).split():
+        info = json.loads(_run(["docker", "inspect", "-f",
+                                '{"name":{{json .Name}},"mounts":{{json .Mounts}},"labels":{{json .Config.Labels}}}',
+                                cid]))
+        labels = info["labels"] or {}
+        containers.append({"name": info["name"].lstrip("/"),
+                           "project": labels.get("com.docker.compose.project", ""),
+                           "service": labels.get("com.docker.compose.service", ""),
+                           "dir": labels.get("com.docker.compose.project.working_dir", ""),
+                           "mounts": [m["Destination"] for m in info["mounts"] or []]})
+    here = str(Path(project_dir).resolve())
+    app = next((c["name"] for c in containers if c["service"] == "app" and c["dir"] == here), None)
+    if app is None:
+        raise RuntimeError(f"no running app container for {here}, so the ops jobs' mounts are unchecked")
+    found = json.loads(_run(["docker", "exec", "-i", app, "python", "-m", "llm_bawt.ops.mount_check"],
+                            stdin=json.dumps(containers)))
+    return [(f"job-mounts/{f['slug']}/{f['container']}/{','.join(f['mounts'])}",
+             f"ops job {f['slug']} will refuse {f['container']}: add its new mounts to the job:"
+             f" {', '.join(f['mounts'])}") for f in found]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--ping-url")
@@ -160,7 +189,7 @@ def main() -> int:
     drift: list[tuple[str, str]] = []
     try:
         for directory in args.project_dirs:
-            drift += check(directory) + worker_skew(directory)
+            drift += check(directory) + worker_skew(directory) + job_mounts(directory)
     except Exception as exc:  # a broken check must not look clean
         print(f"image-pin-drift: could not check: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
