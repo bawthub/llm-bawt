@@ -11,10 +11,10 @@ import pytest
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.service import inter_bot_delivery_events as events
 from llm_bawt.service.inter_bot_dispatcher import (
-    SETTLED_RUN_STREAM_TTL_S,
     InterBotDeliveryDispatcher,
     delivery_run_request_ids,
 )
+from llm_bawt.service.run_stream_retention import SETTLED_RUN_STREAM_TTL_S
 
 
 def _dispatcher(subscriber):
@@ -68,6 +68,33 @@ def test_shorten_failure_still_emits_lifecycle():
     )
     asyncio.run(_dispatcher(subscriber)._emit(_record("DELIVERED")))
     subscriber.publish_tool_event.assert_awaited()
+
+
+def test_recovery_shortens_only_what_it_settled():
+    """TASK-3899: a turn that outlived an app restart settles in the sweep."""
+    subscriber = SimpleNamespace(shorten_run_streams=AsyncMock())
+    dispatcher = _dispatcher(subscriber)
+    dispatcher.claim_owner = "app"
+    dispatcher.store.recover_expired = lambda live_owner: [
+        SimpleNamespace(id="delivery-done", status="DELIVERED"),
+        SimpleNamespace(id="delivery-again", status="QUEUED"),
+        SimpleNamespace(id="delivery-lost", status="FAILED"),
+    ]
+    asyncio.run(dispatcher._recover_expired())
+    subscriber.shorten_run_streams.assert_awaited_once_with([
+        "req_delivery_done", "req_delivery_done_recovery_1",
+        "req_delivery_lost", "req_delivery_lost_recovery_1",
+    ], SETTLED_RUN_STREAM_TTL_S)
+
+
+def test_recovery_survives_a_redis_failure():
+    subscriber = SimpleNamespace(shorten_run_streams=AsyncMock(side_effect=ConnectionError("down")))
+    dispatcher = _dispatcher(subscriber)
+    dispatcher.claim_owner = "app"
+    dispatcher.store.recover_expired = lambda live_owner: [
+        SimpleNamespace(id="delivery-done", status="DELIVERED")]
+    asyncio.run(dispatcher._recover_expired())
+    subscriber.shorten_run_streams.assert_awaited_once()
 
 
 def test_subscriber_only_ever_shortens():

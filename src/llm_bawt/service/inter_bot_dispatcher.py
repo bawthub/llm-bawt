@@ -34,6 +34,7 @@ from .inter_bot_dispatcher_steer import (
 )
 from .model_failure import failure_in
 from .owned_thread import run_in_thread
+from .run_stream_retention import shorten_settled_runs
 from .schemas import ChatCompletionRequest
 from .turn_logs import DeliveryTargetBusy
 
@@ -82,11 +83,9 @@ def next_wait_seconds(due, db_now, elapsed: float, interval: float) -> float:
     remaining = (due - db_now).total_seconds() - elapsed
     return min(interval, max(MIN_DEADLINE_WAIT_S, remaining))
 
-# TASK-2191: once the app has durably settled a delivery, its run streams no
-# longer back any reattach or recovery, so they keep one day instead of the
-# bridge's seven (which filled Redis and evicted live keys).
+# TASK-2191: a delivery in one of these no longer needs its run streams for
+# reattach or recovery (see run_stream_retention).
 SETTLED_DELIVERY_STATUSES = frozenset({"DELIVERED", "FAILED", "CANCELLED"})
-SETTLED_RUN_STREAM_TTL_S = 86400
 
 
 def _queued_steer_attachments(payload: dict) -> list[str] | None:
@@ -502,7 +501,13 @@ class InterBotDeliveryDispatcher:
     async def _recover_expired(self) -> None:
         # Keep the transaction and its commit hooks together in the worker.
         # A cancelled sweep must not leave a live writer behind its leadership.
-        await run_in_thread(self.store.recover_expired, live_owner=self.claim_owner)
+        recovered = await run_in_thread(self.store.recover_expired, live_owner=self.claim_owner)
+        # TASK-3899: a turn followed across an app restart settles here, never
+        # through _emit, so its run stream is shortened here too.
+        await shorten_settled_runs(self.service, [
+            request_id for record in recovered or () if record.status in SETTLED_DELIVERY_STATUSES
+            for request_id in delivery_run_request_ids(record.id)
+        ])
 
     async def _eligible_targets(self) -> list[str]:
         """TASK-2819: the write-bearing eligibility scan, owned like recovery."""
@@ -1265,12 +1270,7 @@ class InterBotDeliveryDispatcher:
         if subscriber is None:
             return
         if record.status in SETTLED_DELIVERY_STATUSES:
-            try:
-                await subscriber.shorten_run_streams(
-                    delivery_run_request_ids(record.id), SETTLED_RUN_STREAM_TTL_S,
-                )
-            except Exception:
-                logger.warning("could not shorten settled delivery run streams", exc_info=True)
+            await shorten_settled_runs(self.service, delivery_run_request_ids(record.id))
         from .inter_bot_delivery_events import lifecycle_event, maintenance_steer_event
 
         engine = getattr(self.store, "engine", None)  # TASK-1676: the wait-reason gate read

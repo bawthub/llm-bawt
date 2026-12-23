@@ -355,7 +355,7 @@ services:
       - sh
       - -c
       - >-
-        exec redis-server --maxmemory 2gb --maxmemory-policy volatile-lru
+        exec redis-server --maxmemory 3gb --maxmemory-policy volatile-lru
         --save "" --appendonly no
         $${REDISCLI_AUTH:+--requirepass "$$REDISCLI_AUTH"}
     environment:

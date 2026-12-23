@@ -415,6 +415,23 @@ def test_dispatch_requires_persisted_success_before_ack():
     assert store.get_request(row.id).continuation_state == CONT_DELIVERED
 
 
+def test_settled_continuation_shortens_its_run_stream():
+    """TASK-3899: no delivery row exists for these, so nothing else would."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from llm_bawt.service.approval_continuations import _continuation_identity
+    from llm_bawt.service.run_stream_retention import SETTLED_RUN_STREAM_TTL_S
+
+    store = _store()
+    row = _ready_row(store)
+    service = FakeService()
+    service._redis_subscriber = SimpleNamespace(shorten_run_streams=AsyncMock())
+    asyncio.run(dispatch_mcp_result_continuation(service, store, row))
+    assert store.get_request(row.id).continuation_state == CONT_DELIVERED
+    service._redis_subscriber.shorten_run_streams.assert_awaited_once_with(
+        [_continuation_identity(row)["inter_bot_bridge_request_id"]], SETTLED_RUN_STREAM_TTL_S)
+
+
 def test_existing_failed_turn_is_never_replayed():
     from types import SimpleNamespace
 
