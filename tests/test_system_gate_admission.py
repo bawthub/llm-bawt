@@ -169,7 +169,7 @@ def test_admitted_steer_continues_to_the_normal_checks(monkeypatch):
     service, _ = _steer_service()
     with pytest.raises(HTTPException) as raised:
         _steer(service)
-    assert raised.value.detail == "Active bridge run is not ready"
+    assert raised.value.detail == "no_active_run"
 
 
 def test_a_composer_steer_to_an_ended_turn_reports_the_turn_not_the_gate(monkeypatch):

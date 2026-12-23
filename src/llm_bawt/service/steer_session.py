@@ -65,13 +65,14 @@ def voice_steer_target_ready(conn, active, *, bot_id: str, user_id: str, session
 
 
 def _waits_out_reset(request, turn) -> bool:
-    """A send while the conversation is being refreshed is the next turn's message.
+    """A send while the conversation is being refreshed takes ordinary admission.
 
     A turn stores its own message only after any rotation, so until then it has
     no conversation to match (TASK-3940). That is a ``/new``, or a turn whose
     run is not bound yet: the run is bound after its message is stored, so
     nothing has started, including while the turn refreshes itself (auto_new).
-    Exact-turn recovery still fails.
+    The queued message joins that run once it is ready in the same conversation,
+    or waits for it to end; the claim decides. Exact-turn recovery still fails.
     """
     from agent_bridge.maintenance import is_new_command
 

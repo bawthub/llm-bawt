@@ -385,6 +385,10 @@ async def steer_active_turn(
         # dispatcher can clear stale steer intent and choose one safe fallback.
         if steer_request_id and turn.ended_at is not None:
             raise HTTPException(status_code=409, detail="no_active_run")
+        if steer_request_id is None and request.allow_queue and not getattr(turn, "agent_request_id", None):
+            # TASK-3940: the user's own send to a turn still starting. Nothing
+            # was dispatched, so ordinary admission takes it.
+            raise HTTPException(status_code=409, detail="no_active_run")
         raise HTTPException(status_code=409, detail="Active bridge run is not ready")
 
     from ...agent_backends.agent_bridge import get_agent_subscriber

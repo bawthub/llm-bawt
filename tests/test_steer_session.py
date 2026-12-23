@@ -231,9 +231,11 @@ def test_send_during_a_reset_becomes_the_next_turn(rig, prompt, message):
 
 
 @pytest.mark.parametrize("message", ["correct", "/compact"])
-def test_send_while_a_turn_refreshes_itself_becomes_the_next_turn(rig, message):
+def test_send_while_a_turn_refreshes_itself_takes_ordinary_admission(rig, monkeypatch, message):
     """TASK-3940: auto_new rotates inside an ordinary turn, before its message
-    is stored and its run bound. The second send waits instead of failing."""
+    is stored and its run bound. The second send is queued instead of failing."""
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _config: SimpleNamespace(
+        get_bot=lambda _bot: SimpleNamespace(agent_backend="claude-code")))
     rig.turn.agent_request_id = rig.turn.agent_backend = rig.turn.agent_steer_caps = None
     with rig.engine.begin() as conn:
         conn.exec_driver_sql("DELETE FROM messages")
@@ -243,6 +245,22 @@ def test_send_while_a_turn_refreshes_itself_becomes_the_next_turn(rig, message):
     rig.sub.send_steer.assert_not_awaited()
     rig.queue.assert_not_awaited()
     rig.memory.add_message.assert_not_called()
+
+
+@pytest.mark.parametrize("case,detail", [
+    ("user", "no_active_run"),
+    ("exact_recovery", "Active bridge run is not ready"),
+    ("bot_delivery", "Active bridge run is not ready"),
+])
+def test_a_turn_without_a_bridge_key_queues_only_the_users_send(rig, case, detail):
+    rig.turn.agent_session_key = rig.turn.agent_request_id = None
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(chat.steer_active_turn(
+            rig.service, request(session_id=None, allow_queue=case != "exact_recovery"),
+            steer_request_id="delivery-steer" if case == "bot_delivery" else None,
+        ))
+    assert (caught.value.status_code, caught.value.detail) == (409, detail)
+    rig.sub.send_steer.assert_not_awaited()
 
 
 @pytest.mark.parametrize("case", ["exact_recovery", "bot_delivery"])
