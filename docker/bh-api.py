@@ -32,9 +32,10 @@ admin settings:
   Voices, preferences, models, skills, jobs, server access, updates, and
   deleting messages or memory work only when "Let bots change admin settings"
   is on (Tools > Approvals). You act for the user of your turn, and each write
-  is recorded. Message and memory deletes need bot_id and user_id. Approvals,
-  sign-in and saved keys stay with a person. `endpoints` lists refused routes
-  too; the reply to a refused call says why.
+  is recorded. Message and memory deletes need bot_id and user_id. For a saved
+  avatar outfit, only its description can be changed. Approvals, sign-in and
+  saved keys stay with a person. `endpoints` lists refused routes too; the
+  reply to a refused call says why.
 
 examples:
   # Playground cleanup: find, list, archive, delete

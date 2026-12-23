@@ -217,6 +217,16 @@ def test_relay_refuses_unlisted_routes(relay, method, path):
     assert not SENT and access.recent_calls() == []
 
 
+def test_relay_lets_a_bot_change_only_an_outfits_description(relay):
+    url = "/v1/bawthub/api/avatar/presets/p1"
+    refused = relay.put(url, json={"description": "Red coat", "meshVisibility": {}}, headers=TURN)
+    assert refused.status_code == 403 and "meshVisibility" in refused.text
+    assert relay.delete(url, headers=TURN).status_code == 403
+    assert not SENT and access.recent_calls() == []
+    assert relay.put(url, json={"description": "Red coat"}, headers=TURN).status_code == 200
+    assert access.recent_calls()[0]["path"] == "/api/avatar/presets/p1"
+
+
 def test_relay_switched_off_and_wrong_user(env, relay):
     url = "/v1/bawthub/api/preferences"
     assert relay.get(f"{url}?user=other", headers=TURN).status_code == 403

@@ -55,6 +55,8 @@ class Rule:
     pattern: re.Pattern[str]
     #: Body fields a bot may not set on this route.
     closed_fields: frozenset[str] = frozenset()
+    #: The only body fields a bot may set on this route, when given.
+    only_fields: frozenset[str] | None = None
     #: "bot": names one bot (``bot_id``).
     #: "turn": the path names a turn log. "job": the path names a catalog job.
     scope: str | None = None
@@ -118,6 +120,10 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss"),
     _rule("GET POST", "/api/preferences/slash-commands"),
     _rule("PUT DELETE", f"/api/preferences/slash-commands/{SEG}"),
+    # What a saved avatar outfit is described as. Bots choose outfits by it
+    # (TASK-3891); how the outfit looks stays with a person.
+    _rule("GET", "/api/avatar/presets"),
+    _rule("PUT", f"/api/avatar/presets/{SEG}", only_fields=frozenset({"description"})),
     # Voice server settings and the voice list.
     _rule("GET", "/api/v1/tts/admin/(?:capabilities|config)"),
     _rule("PATCH", f"/api/v1/tts/admin/settings/{SEG}"),
@@ -260,7 +266,8 @@ def authorize(turn: TaskTurnContext, method: str, path: str,
     writes = method.upper() not in SAFE_METHODS
     fields = _body_fields(rule, body) if writes else {}
 
-    closed = sorted(rule.closed_fields & fields.keys())
+    closed = sorted(rule.closed_fields & fields.keys() if rule.only_fields is None
+                    else fields.keys() - rule.only_fields)
     if closed:
         raise _refuse(f"bots can't set {', '.join(closed)}; a person must do this in BawtHub")
     named = [*query, *fields.items()]
