@@ -14,6 +14,7 @@ from llm_bawt.memory.heard_cut import PENDING_CUTS, heard_segments, heard_text
 from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.service.heard_reply import keep_full_reply, segments_for_page
 from llm_bawt.service.routes import history_pages
+from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.sessions import session_events
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 from tests.test_stream_persistence import _build_service_for_finalize
@@ -59,7 +60,7 @@ def chat(private_app_pg):  # noqa: F811
         tid = c.turn(None, mid)
         with c.engine.begin() as conn:
             conn.execute(text("UPDATE messages SET content = :c WHERE id = :id"), {"c": FULL, "id": mid})
-            conn.execute(text("UPDATE turn_logs SET response_text = :c, user_id = :u WHERE id = :id"),
+            conn.execute(text("UPDATE turn_logs SET response_text = :c, user_id = :u, latency_ms = 1 WHERE id = :id"),
                          {"c": logged, "u": c.owner, "id": tid})
         return mid
 
@@ -96,7 +97,7 @@ def test_cut_twice_then_undo_gives_the_exact_original(chat):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("logged", [None, "", "Something else"])
+@pytest.mark.parametrize("logged", [None, "", "Something else", FULL[:20]])
 def test_no_cut_when_the_log_has_no_full_copy(chat, logged):
     mid = chat.reply(logged)
     assert chat.backend.truncate_message_to_heard(mid, 7) == FULL == chat.stored(mid)
@@ -105,24 +106,55 @@ def test_no_cut_when_the_log_has_no_full_copy(chat, logged):
         assert chat.stored(mid) == FULL
 
 
-@pytest.mark.parametrize("private", [False, True])
-def test_pending_cut_logs_the_whole_reply(monkeypatch, private):
+@pytest.mark.integration
+def test_no_cut_until_the_log_is_final(chat):
+    mid = chat.reply()
+    with chat.engine.begin() as conn:
+        conn.execute(text("UPDATE turn_logs SET latency_ms = NULL WHERE assistant_message_id = :id"), {"id": mid})
+    assert chat.backend.truncate_message_to_heard(mid, 7) == FULL == chat.stored(mid)
+
+
+@pytest.mark.integration
+def test_full_copy_is_durable_and_late_partial_text_cannot_replace_it(chat):
+    store = TurnLogStore(chat.config)
+    mid = chat.say("r", "assistant")
+    tid = chat.turn(None, None)
+    with chat.engine.begin() as conn:
+        conn.execute(text("UPDATE turn_logs SET status = 'streaming' WHERE id = :id"), {"id": tid})
+    store.update_partial_response(turn_id=tid, response_text="Hello")
+    assert store.get_turn(tid).response_text == "Hello"
+    saved = dict(message_id=mid, response_text=FULL, latency_ms=1.0)
+    assert store.save_full_reply(turn_id=tid, **saved)
+    for reasoning in (None, "late"):
+        store.update_partial_response(turn_id=tid, response_text="Hello th", reasoning=reasoning)
+    row = store.get_turn(tid)
+    assert (row.response_text, row.assistant_message_id, row.status) == (FULL, mid, "streaming")
+    assert not store.save_full_reply(turn_id="missing", **saved)
+
+
+@pytest.mark.parametrize("private,saved", [(False, True), (False, False), (True, True)])
+def test_pending_cut_needs_a_saved_full_copy(monkeypatch, private, saved):
     service = _build_service_for_finalize()
     service._extract_agent_backend_tool_calls = Mock(return_value=[])
     service._turn_persistence = Mock(return_value=SimpleNamespace(private=private))
     published = []
     monkeypatch.setattr(session_events, "publish_reply_heard", lambda *a: published.append(a))
-    llm = SimpleNamespace(finalize_response=Mock(), adapter=None)
+    order = Mock()
+    order.save_full_reply.return_value = saved
+    service._turn_log_store = order
+    llm = SimpleNamespace(finalize_response=order.finalize_response, adapter=None)
     PENDING_CUTS.put("m1", 7)
     service._finalize_turn(
         llm_bawt=llm, turn_id="t1", response_text=FULL, tool_context="", tool_call_details=[],
         prepared_messages=[], user_prompt="hi", model="m", bot_id="b", user_id="sample-user",
         elapsed_ms=1.0, stream=False, assistant_message_id="m1")
-    stored = FULL if private else f"Hello{MARK}"
+    cut = saved and not private
+    stored = f"Hello{MARK}" if cut else FULL
+    assert [c[0] for c in order.method_calls] == ["save_full_reply"] * (not private) + ["finalize_response"]
     assert llm.finalize_response.call_args.args[0] == stored
     assert service._update_turn_log.call_args.kwargs["response_text"] == FULL
     assert PENDING_CUTS.take("m1") is None
-    assert published == ([] if private else [
+    assert published == ([] if not cut else [
         ("b", "sample-user", "m1", stored, heard_segments(stored, FULL))])
 
 

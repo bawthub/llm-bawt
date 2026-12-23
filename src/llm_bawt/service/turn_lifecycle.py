@@ -540,12 +540,19 @@ class TurnLifecycleMixin:
             )
 
         # TASK-2992: the user interrupted playback before this write; store only what they heard.
-        # The turn log keeps the whole reply, so the cut can be undone (TASK-3893). A
-        # private turn logs no text, so its reply is never cut.
-        from ..memory.heard_cut import PENDING_CUTS, apply_pending_cut
+        # The cut is stored only after the turn log durably holds the whole reply, so no
+        # failure can lose text and the cut can be undone (TASK-3893). A private turn
+        # logs no text, so its reply is never cut.
+        from ..memory.heard_cut import PENDING_CUTS, apply_pending_cut, heard_segments
         if self._turn_persistence(turn_id).private:
             PENDING_CUTS.take(assistant_message_id)
         stored_text = apply_pending_cut(assistant_message_id, response_text)
+        segments = heard_segments(stored_text, response_text)
+        if stored_text != response_text and not (segments and self._turn_log_store.save_full_reply(
+                turn_id=turn_id, message_id=assistant_message_id,
+                response_text=response_text, latency_ms=elapsed_ms)):
+            log.warning("Heard cut skipped for %s: no full copy could be saved", assistant_message_id)
+            stored_text = response_text
         llm_bawt.finalize_response(stored_text, tool_context, attachments=attachments, reasoning=reasoning, message_id=assistant_message_id)
 
         self._update_turn_log(
@@ -562,10 +569,8 @@ class TurnLifecycleMixin:
             end_reason=end_reason,
         )
         if stored_text != response_text:
-            from ..memory.heard_cut import heard_segments
             from ..sessions.session_events import publish_reply_heard
-            publish_reply_heard(bot_id, user_id, assistant_message_id, stored_text,
-                                heard_segments(stored_text, response_text))
+            publish_reply_heard(bot_id, user_id, assistant_message_id, stored_text, segments)
         self._maybe_compact_history(llm_bawt, bot_id=bot_id, user_id=user_id)
 
         if stream:
