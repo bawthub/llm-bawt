@@ -362,7 +362,7 @@ async def steer_active_turn(
             # Ordinary composer messages retain maintenance queue behavior.
             raise HTTPException(status_code=409, detail="maintenance_requires_separate_turn")
         from ..maintenance_queue import MaintenanceQueue
-        await asyncio.to_thread(require_steer_session, service, request, turn)
+        await asyncio.to_thread(require_steer_session, service, request, turn, composer=True)
         return ChatSteerResponse(**await MaintenanceQueue(service).enqueue_user(request, turn))
     # A maintenance-time message above is an enqueue and asks the gate there.
     from ..system_gate_admission import check_steer
@@ -433,7 +433,9 @@ async def steer_active_turn(
     # dispatcher retries under a new steer generation). Composer steers pass
     # no id and keep their retry loop unchanged.
     attempts = 1 if steer_request_id else 8
-    session_id = await asyncio.to_thread(require_steer_session, service, request, turn)
+    session_id = await asyncio.to_thread(
+        require_steer_session, service, request, turn, composer=steer_request_id is None,
+    )
     if steer_request_id is None:
         # A streaming row is visible before bind_agent_bridge pins its request.
         # Never send an untargeted composer RPC or mistake its first binding for

@@ -64,13 +64,32 @@ def voice_steer_target_ready(conn, active, *, bot_id: str, user_id: str, session
                for owned in conn.execute(_OWNED, {"ids": [active["id"]]}).mappings())
 
 
-def require_steer_session(service, request, turn, *, expected_session: str | None = None) -> str:
-    """Fail before side effects if the exact target has no owned durable session."""
+def _waits_out_reset(request, turn) -> bool:
+    """A send during a ``/new``, typed or automatic, is the next turn's message.
+
+    The reset's own message is stored only after the rotation, so its turn has
+    no conversation to match (TASK-3940). Exact-turn recovery still fails.
+    """
+    from agent_bridge.maintenance import is_new_command
+
+    return bool(getattr(request, "allow_queue", True)) and is_new_command(getattr(turn, "user_prompt", None))
+
+
+def require_steer_session(
+    service, request, turn, *, expected_session: str | None = None, composer: bool = False,
+) -> str:
+    """Fail before side effects if the exact target has no owned durable session.
+
+    ``composer`` marks the user's own send: during a reset it gets the definite
+    ``no_active_run``, which every client answers with ordinary admission.
+    """
     try:
         found = owned_turn_sessions(getattr(service._turn_log_store, "engine", None), [turn]).get(turn.id)
     except Exception as exc:
         raise HTTPException(503, "Steer session lookup unavailable; message was not accepted") from exc
     if not found:
+        if composer and _waits_out_reset(request, turn):
+            raise HTTPException(409, "no_active_run")
         raise HTTPException(409, "session_unavailable")
     selected = getattr(request, "session_id", None)
     if ((selected is not None and selected.strip() != found)

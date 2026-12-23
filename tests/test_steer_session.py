@@ -214,6 +214,36 @@ def test_delivery_inheritance_precedes_bridge_rpc_and_failure_blocks_it(rig, mon
         rig.sub.send_steer.assert_awaited_once()
 
 
+@pytest.mark.parametrize("message", ["correct", "/compact"])
+@pytest.mark.parametrize("prompt", ["/new", "/new 1h", "/new start on the next thing"])
+def test_send_during_a_reset_becomes_the_next_turn(rig, prompt, message):
+    """TASK-3940: a reset stores its message only after rotating, so its turn
+    has no conversation yet. The send is refused as definitely undelivered."""
+    rig.turn.user_prompt = prompt
+    with rig.engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM messages")
+    with pytest.raises(HTTPException) as caught:
+        run(rig, session_id=None, message=message)
+    assert (caught.value.status_code, caught.value.detail) == (409, "no_active_run")
+    rig.sub.send_steer.assert_not_awaited()
+    rig.queue.assert_not_awaited()
+    rig.memory.add_message.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["ordinary_turn", "newspaper", "exact_recovery", "bot_delivery"])
+def test_only_a_users_send_during_a_reset_is_released(rig, case):
+    rig.turn.user_prompt = {"ordinary_turn": "working", "newspaper": "/newspaper"}.get(case, "/new")
+    with rig.engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM messages")
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(chat.steer_active_turn(
+            rig.service, request(session_id=None, allow_queue=case != "exact_recovery"),
+            steer_request_id="delivery-steer" if case == "bot_delivery" else None,
+        ))
+    assert (caught.value.status_code, caught.value.detail) == (409, "session_unavailable")
+    rig.sub.send_steer.assert_not_awaited()
+
+
 @pytest.mark.parametrize("bind_during_preparation", [False, True])
 def test_provisional_composer_target_never_sends_an_untargeted_rpc(rig, monkeypatch, bind_during_preparation):
     rig.turn.agent_request_id = None
