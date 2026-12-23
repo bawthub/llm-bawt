@@ -337,7 +337,8 @@ async def test_catalog_token_budgets():
     # TASK-3871: secret_show, a stored secret shown on a chat card (+61): 5,576.
     # TASK-3929: tasks_board names rows=finished, the day's finished cards, so
     # no bot goes to SQL for "what did you all do today" (+26): 5,602.
-    assert sum(descriptions) <= 5602, f"Descriptions grew to {sum(descriptions)} tokens"
+    # TASK-3948: playground_read, a bot lists and reads the user's Playground (+46): 5,648.
+    assert sum(descriptions) <= 5648, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     # TASK-900: explicit X search adds ~160 tokens; measured catalog 11,239.

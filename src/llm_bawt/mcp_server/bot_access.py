@@ -38,6 +38,12 @@ def invocation_context(name: str, arguments: dict):
         _invocation.reset(token)
 
 
+def current_arguments(name: str, fallback: dict) -> dict:
+    """The call's arguments exactly as received, which a signed identity is bound to."""
+    raw = _invocation.get()
+    return raw[1] if raw is not None and raw[0] == name else fallback
+
+
 class ToolBotAccess:
     def __init__(self, resolver=None):
         self._resolver = resolver
@@ -59,8 +65,7 @@ class ToolBotAccess:
         async def guarded(*args, **kwargs):
             bound = signature.bind(*args, **kwargs)
             bound.apply_defaults()
-            raw = _invocation.get()
-            received = raw[1] if raw is not None and raw[0] == name else dict(bound.arguments)
+            received = current_arguments(name, dict(bound.arguments))
             access = await self.authorize(name, received, bound=bound)
             constraint = native_selected_constraint(name, received, access)
             token = _native_selected_write.set(constraint)

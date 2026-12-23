@@ -1,0 +1,168 @@
+"""playground_read (TASK-3948): list the user's Playground and read one item's text."""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from llm_bawt.bot_access import BotAccessError
+from llm_bawt.mcp_server import bot_access_identity, playground_tools
+from llm_bawt.media.object_store import FsBlobBackend
+from llm_bawt.playground import service as pg_service
+from llm_bawt.playground.readable import html_text
+from llm_bawt.playground.service import Playground, Source, source_from_inline
+from llm_bawt.playground.store import PlaygroundStore
+from tests.sqlite_support import fast_sqlite_engine
+
+USER = "user-1"
+PUBLIC = frozenset({"scout", "vex", "chatty"})
+
+
+@pytest.fixture
+def pg(tmp_path, monkeypatch):
+    playground = Playground(PlaygroundStore(fast_sqlite_engine(tmp_path / "pg.db")),
+                            FsBlobBackend(tmp_path / "blobs"))
+    monkeypatch.setattr(pg_service, "_instance", playground)
+    monkeypatch.setattr(playground_tools.BotPolicyResolver, "resolve_sync",
+                        lambda self, caller=None: SimpleNamespace(readable_bots=PUBLIC))
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: None)
+    _as(monkeypatch, "chatty")
+    return playground
+
+
+def _as(monkeypatch, bot, user=USER):
+    monkeypatch.setattr(bot_access_identity, "trusted_caller",
+                        lambda name, arguments: SimpleNamespace(bot_id=bot, user_id=user))
+
+
+def _read(**kwargs):
+    return asyncio.run(playground_tools.playground_read(**kwargs))
+
+
+def _send(pg, title="Notes", content="hello", fmt="markdown", bot="scout", user=USER, note=None):
+    return pg.send(user_id=user, bot_id=bot, title=title, note=note,
+                   source=source_from_inline(content, fmt))
+
+
+def _titles(result):
+    return [item["title"] for item in result["items"]]
+
+
+def test_lists_newest_first_and_searches_words_across_title_note_and_sender(pg):
+    _send(pg, "Pricing page", note="Three plans")
+    _send(pg, "Launch plan 100%", bot="vex")
+    listed = _read()
+    assert _titles(listed) == ["Launch plan 100%", "Pricing page"]
+    item = listed["items"][1]
+    assert item["sender_bot_id"] == "scout" and item["kind"] == "markdown"
+    assert item["id"].startswith("pg_") and item["date"] and item["note"] == "Three plans"
+    assert "text" not in item
+    assert _titles(_read(query="SCOUT pricing")) == ["Pricing page"]
+    assert _titles(_read(query="plans")) == ["Pricing page"]
+    assert _titles(_read(query="100%")) == ["Launch plan 100%"]
+    assert _titles(_read(query="_")) == []
+
+
+def test_long_list_says_there_is_more(pg):
+    for n in range(playground_tools.LIST_LIMIT + 1):
+        _send(pg, f"Item {n}")
+    result = _read()
+    assert len(result["items"]) == playground_tools.LIST_LIMIT and "narrow" in result["notice"]
+
+
+def test_another_users_and_removed_items_are_not_there(pg):
+    other = _send(pg, "Theirs", user="user-2")
+    trashed = _send(pg, "Trashed")
+    pg.store.set_state(trashed["id"], USER, "trash")
+    deleted = _send(pg, "Deleted")
+    pg.expire(deleted["id"], USER)
+    archived = _send(pg, "Archived")
+    pg.store.set_state(archived["id"], USER, "archive")
+    assert _titles(_read()) == ["Archived"]
+    for row in (other, trashed, deleted, {"id": "pg_nope"}):
+        assert _read(id=row["id"]) == {"error": "not_found"}
+
+
+def test_private_bots_items_exist_only_for_that_bot(pg, monkeypatch):
+    private = _send(pg, "Diary", bot="secretive")
+    shared = _send(pg, "Shared")
+    pg.revise(shared["id"], user_id=USER, bot_id="secretive", title="Shared", note=None,
+              source=source_from_inline("private words", "text"))
+    assert _read() == {"items": []} and _read(query="secretive") == {"items": []}
+    assert _read(id=private["id"]) == {"error": "not_found"} == _read(id=shared["id"])
+    _as(monkeypatch, "secretive")
+    assert sorted(_titles(_read())) == ["Diary", "Shared"]
+    assert _read(id=private["id"])["text"] == "hello"
+
+
+def test_reading_changes_nothing(pg):
+    row = _send(pg)
+    before = pg.store.get(row["id"], USER)
+    _read()
+    assert _read(id=row["id"])["text"] == "hello"
+    assert pg.store.get(row["id"], USER) == before and before["opened_at"] is None
+
+
+def test_long_text_continues_at_next_offset(pg):
+    content = "".join(f"line {n}\n" for n in range(2500))
+    row = _send(pg, content=content, fmt="text")
+    first = _read(id=row["id"])
+    assert first["total_chars"] == len(content) and first["next_offset"] == playground_tools.READ_CHARS
+    text, page = first["text"], first
+    while "next_offset" in page:
+        page = _read(id=row["id"], offset=page["next_offset"])
+        text += page["text"]
+    assert text == content
+    assert _read(id=row["id"], offset=10 ** 9)["text"] == ""
+
+
+def test_stored_html_file_reads_as_page_text(pg, monkeypatch):
+    markup = "<h1>Caf\u00e9</h1><script>var secret = 1</script><p>Opens at 7</p>".encode()
+    row = pg.send(user_id=USER, bot_id="scout", title="Page", note=None,
+                  source=Source(kind="html", mime="text/html", filename="a.html", data=markup))
+    result = _read(id=row["id"])
+    assert result["text"] == "Caf\u00e9\nOpens at 7" and "scripts" in result["notice"]
+    monkeypatch.setattr(playground_tools, "MAX_READ_BYTES", 14)
+    result = _read(id=row["id"])
+    assert result["text"] == "Caf\u00e9" and "first part" in result["notice"]
+
+
+@pytest.mark.parametrize("kind,mime", [("image", "image/png"), ("pdf", "application/pdf"),
+                                       ("file", "application/zip")])
+def test_other_kinds_return_title_and_note(pg, kind, mime):
+    row = pg.send(user_id=USER, bot_id="scout", title="Chart", note="Sales by month",
+                  source=Source(kind=kind, mime=mime, filename="a", data=b"\x89bytes"))
+    result = _read(id=row["id"])
+    assert result["title"] == "Chart" and result["note"] == "Sales by month"
+    assert "text" not in result and "only its title" in result["notice"]
+
+
+def test_unverified_caller_reads_nothing(pg, monkeypatch):
+    _send(pg)
+    monkeypatch.setattr(bot_access_identity, "trusted_caller", lambda name, arguments: None)
+    assert _read() == {"error": "caller_unverified"}
+
+    def refuse(name, arguments):
+        raise BotAccessError("caller_unavailable")
+    monkeypatch.setattr(bot_access_identity, "trusted_caller", refuse)
+    assert _read() == {"error": "caller_unavailable"}
+
+
+def test_html_text_keeps_words_and_drops_code():
+    text, scripts = html_text(
+        "<head><title>T</title><style>p{color:red}</style></head><body><h1>A &amp; B</h1>"
+        "<p>One\n   <b>two</b></p><ul><li>x</li><li>y</li></ul>"
+        "<table><tr><th>Plan</th><th>Cost</th></tr><tr><td>Pro</td><td>$5</td></tr></table>"
+        "<div hidden>Tab two</div><img src='a' alt='A chart'><template><p>no</p></template>"
+        "<pre>if x:\n    go()</pre><svg><circle/><text>Label</text></svg>")
+    assert text.split("\n") == ["A & B", "One two", "- x", "- y", "Plan | Cost", "Pro | $5",
+                                "Tab two", "[image: A chart]", "if x:", "    go()", "Label"]
+    assert scripts is False
+
+
+def test_side_by_side_links_stay_separate_words():
+    nav = "<nav><a>Context</a><a>Local models</a><span><b>New</b></span><i>2</i></nav>"
+    assert html_text(nav)[0] == "Context Local models New 2"
+    assert html_text("<p>un<b>real</b>istic</p>")[0] == "unrealistic"
+    assert html_text("<pre><i>go</i><i>()</i></pre>")[0] == "go()"

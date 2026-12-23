@@ -559,6 +559,28 @@ class PlaygroundStore:
         with self.engine.connect() as conn:
             return [dict(r) for r in conn.execute(q).mappings().all()]
 
+    def readable(self, user_id: str, bots: frozenset[str], *, words: list[str] | None = None,
+                 artifact_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Inbox and Archive items a bot may read, newest first (TASK-3948).
+
+        ``bots`` are the senders the caller may read; the last reviser must be
+        one of them too, since the content is theirs. Every word must match the
+        title, note or sender.
+        """
+        c = artifacts.c
+        q = select(*[c[name] for name in PUBLIC_COLUMNS]).where(
+            c.user_id == user_id, c.trashed_at.is_(None), c.expired_at.is_(None),
+            c.sender_bot_id.in_(bots),
+            or_(c.revised_by_bot_id.is_(None), c.revised_by_bot_id.in_(bots)))
+        if artifact_id is not None:
+            q = q.where(c.id == artifact_id)
+        for word in words or ():
+            q = q.where(or_(*[func.lower(func.coalesce(col, "")).contains(word.lower(), autoescape=True)
+                              for col in (c.title, c.note, c.sender_bot_id)]))
+        q = q.order_by(func.coalesce(c.updated_at, c.created_at).desc(), c.id.desc()).limit(limit)
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(q).mappings().all()]
+
     def senders(self, user_id: str) -> list[str]:
         with self.engine.connect() as conn:
             rows = conn.execute(

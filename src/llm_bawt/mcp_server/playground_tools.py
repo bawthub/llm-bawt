@@ -1,4 +1,6 @@
-"""``playground_send``: send the user an artifact for their Playground inbox (TASK-2190).
+"""``playground_send`` and ``playground_read``: the user's Playground, for bots.
+
+``playground_send`` sends an artifact for their Playground inbox (TASK-2190).
 
 The sender is the signed caller, never the ``bot_id`` argument alone: an
 unverified caller or one for another bot is refused. The artifact goes to the
@@ -10,24 +12,33 @@ are copied, so the source stays untouched) or inline ``content`` with a
 (TASK-2625, TASK-3487): its content is swapped in place, the replaced version
 is kept, an open viewer reloads it live, and no new bell entry is made. An artifact in the user's Trash or deleted
 forever is refused with an error; the bot sends a new one instead.
+
+``playground_read`` (TASK-3948) lists the user's artifacts and returns one's
+text. It never changes anything, the read mark included. Artifacts sent or last
+revised by a private bot exist only for that bot.
 """
 from __future__ import annotations
 
 import asyncio
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from llm_bawt.bot_access import BotAccessError
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.integrations import notify as notify_module
+from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.playground import bell as playground_bell
 from llm_bawt.playground.mockup_css import own_css_warning
+from llm_bawt.playground.readable import MAX_READ_BYTES, TEXT_KINDS, html_text
 from llm_bawt.playground.service import (
     PlaygroundError,
     get_playground,
     source_from_asset,
     source_from_inline,
 )
-from llm_bawt.playground.store import ReviseRefused, status_of
+from llm_bawt.playground.store import ReviseRefused, public_view, status_of
 
 from .registry import mcp
 
@@ -190,3 +201,103 @@ async def playground_send(
     if warning:
         result["warning"] = warning
     return result
+
+
+# -- read (TASK-3948) ---------------------------------------------------------
+
+LIST_LIMIT = 20
+READ_CHARS = 8000
+MAX_QUERY = 200
+
+
+def _readable_bots(caller) -> frozenset[str]:
+    """The senders this caller may read: every known non-private bot, and itself."""
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+    access = BotPolicyResolver(get_shared_engine(Config())).resolve_sync(caller)
+    return access.readable_bots | {caller.bot_id}
+
+
+def _summary(row: dict) -> dict:
+    view = public_view(row)
+    out = {"id": view["id"], "title": view["title"], "note": view["note"],
+           "sender_bot_id": view["sender_bot_id"], "kind": view["kind"],
+           "date": view["updated_at"] or view["created_at"],
+           "revised_by_bot_id": view["revised_by_bot_id"], "task_id": view["task_id"]}
+    return {key: value for key, value in out.items() if value is not None}
+
+
+def _text(playground, row: dict) -> tuple[str, str | None]:
+    """``(text, notice)`` of a text artifact; the notice says what the text leaves out."""
+    size = row["size_bytes"] or 0
+    content = playground.read(row, f"bytes=0-{MAX_READ_BYTES - 1}" if size > MAX_READ_BYTES else None)
+    text = content if isinstance(content, str) else content.data.decode("utf-8", "replace")
+    notices = []
+    if row["kind"] == "html":
+        text, scripts = html_text(text)
+        if scripts:
+            notices.append("This page runs scripts; anything they draw is not in this text.")
+    if size > MAX_READ_BYTES:
+        notices.append("The file is very large; only its first part was read.")
+    return text, " ".join(notices) or None
+
+
+def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict:
+    bots = _readable_bots(caller)
+    playground = get_playground()
+    if artifact_id is None:
+        rows = playground.store.readable(caller.user_id, bots, words=query.split(),
+                                         limit=LIST_LIMIT + 1)
+        result = {"items": [_summary(row) for row in rows[:LIST_LIMIT]]}
+        if len(rows) > LIST_LIMIT:
+            result["notice"] = f"Newest {LIST_LIMIT} shown; narrow with query to find older ones."
+        return result
+    if not playground.store.readable(caller.user_id, bots, artifact_id=artifact_id):
+        return {"error": "not_found"}  # unknown, deleted and private look the same
+    row = playground.store.get(artifact_id, caller.user_id)
+    # A revision or delete can land between the two reads: check what was fetched.
+    if (row is None or row["expired_at"] is not None or row["sender_bot_id"] not in bots
+            or (row["revised_by_bot_id"] or caller.bot_id) not in bots):
+        return {"error": "not_found"}
+    result = {**_summary(row), "revision": row["revision"] or 1}
+    if row["kind"] not in TEXT_KINDS:
+        return {**result, "notice": f"No readable text for this kind ({row['kind']}); "
+                                    "only its title and note."}
+    text, notice = _text(playground, row)
+    end = offset + READ_CHARS
+    result.update(text=text[offset:end], total_chars=len(text))
+    if end < len(text):
+        result["next_offset"] = end
+    if notice:
+        result["notice"] = notice
+    return result
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+async def playground_read(
+    id: Annotated[str | None, Field(max_length=MAX_ID)] = None,
+    query: Annotated[str | None, Field(max_length=MAX_QUERY)] = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> dict:
+    """List the user's Playground, newest first, or read one artifact's text by ``id``.
+
+    ``query`` words match the title, note or sending bot. HTML comes back as
+    the page's words, not markup. Pictures, PDFs and other files return their
+    title and note. ``next_offset`` continues a long text. Read-only: nothing
+    is marked read or changed.
+    """
+    from .bot_access import current_arguments
+    from .bot_access_identity import trusted_caller
+    try:
+        caller = trusted_caller("playground_read", current_arguments(
+            "playground_read", {"id": id, "query": query, "offset": offset}))
+        if caller is None or not caller.user_id:
+            return {"error": "caller_unverified"}
+        return await asyncio.to_thread(_read, caller, (id or "").strip() or None,
+                                       query or "", offset)
+    except BotAccessError as error:
+        return {"error": error.code}
+    except FileNotFoundError:
+        return {"error": "not_found"}
+    except BlobBackendUnavailable:
+        return {"error": "storage_unavailable"}
