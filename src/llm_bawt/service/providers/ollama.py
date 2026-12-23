@@ -291,6 +291,8 @@ def _probe(url: str, api_key: str | None, *, timeout: float) -> tuple[str | None
 def _version_from(url: str, response: httpx.Response) -> tuple[str | None, str | None]:
     if response.status_code in (401, 403):
         return None, f"Ollama at {url} rejected the request (HTTP {response.status_code}); check the API key"
+    if "llama.cpp" in response.headers.get("server", "").lower():
+        return None, f"{url} is a llama.cpp server. Connect it under llama.cpp instead."
     if response.is_error:
         return None, f"Ollama at {url} returned HTTP {response.status_code}"
     try:

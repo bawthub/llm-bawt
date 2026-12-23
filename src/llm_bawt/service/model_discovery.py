@@ -758,6 +758,35 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
         return _normalize(rows)
 
 
+class LlamaServerDiscoveryProvider(ModelDiscoveryProvider):
+    """Models the connected llama.cpp server is running (TASK-3847)."""
+
+    aliases = ("llama-server",)
+    empty_hint = "This llama.cpp server has no model loaded. Start llama-server with a model, then refresh."
+
+    def __init__(self, config: Config | None = None):
+        self._config = config
+
+    def fetch(self) -> list[dict[str, Any]]:
+        from .providers.llama_server import LlamaServerAdapter, list_models
+
+        root = LlamaServerAdapter(self._config).server_root() if self._config is not None else None
+        if root is None:
+            raise ModelDiscoveryError("Connect your llama.cpp server first.", status_code=400)
+        try:
+            return _normalize(list_models(root))
+        except httpx.HTTPStatusError as exc:
+            raise ModelDiscoveryError(
+                f"llama.cpp at {root} returned HTTP {exc.response.status_code} listing models"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ModelDiscoveryError(
+                f"Couldn't reach llama.cpp at {root} ({type(exc).__name__}). Check that llama-server is running."
+            ) from exc
+        except ValueError as exc:
+            raise ModelDiscoveryError(f"llama.cpp at {root} returned an invalid model list") from exc
+
+
 def empty_hint(provider: str) -> str | None:
     """Provider-specific guidance for an empty catalog, if it has any."""
     provider_key = provider.strip().lower()
@@ -817,6 +846,7 @@ def _providers(config: Config | None = None, access: str | None = None) -> tuple
         KimiCodingDiscoveryProvider(config),
         OpenRouterDiscoveryProvider(),
         OllamaDiscoveryProvider(config, access),
+        LlamaServerDiscoveryProvider(config),
     )
 
 

@@ -34,6 +34,7 @@ from .github_deploy import (
     GitHubReleaseDispatchAdapter,
 )
 from .openai_key import OpenAIKeyAdapter
+from .llama_server import LlamaServerAdapter
 from .ollama import OllamaAdapter
 from .openrouter import OpenRouterAdapter
 from .xai import XaiAdapter
@@ -64,6 +65,8 @@ _ADAPTER_CLASSES: dict[str, type[ProviderAdapter]] = {
     OpenRouterAdapter.id: OpenRouterAdapter,
     # TASK-2047: self-hosted Ollama server URL (+ optional proxy key).
     OllamaAdapter.id: OllamaAdapter,
+    # TASK-3847: a llama.cpp server the user already runs.
+    LlamaServerAdapter.id: LlamaServerAdapter,
     XaiAdapter.id: XaiAdapter,
     XaiManagementAdapter.id: XaiManagementAdapter,
     OpenAIKeyAdapter.id: OpenAIKeyAdapter,

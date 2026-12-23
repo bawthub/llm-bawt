@@ -64,6 +64,9 @@ STANDARD_ACCESS_PATHS = (
     # the Ollama connection, so it is ready only once Ollama is connected;
     # connecting writes its base_url (the server root).
     AccessPathSeed("ollama-anthropic", "local", "anthropic-messages", None, "configured"),
+    # TASK-3847: a running llama.cpp server. Its Anthropic surface serves chat
+    # bots, agents and background jobs; connecting writes its base_url.
+    AccessPathSeed("llama-server", "local", "anthropic-messages", None, "configured"),
     AccessPathSeed("openai-compatible", "custom", "chat-completions", None, "configured"),
 )
 

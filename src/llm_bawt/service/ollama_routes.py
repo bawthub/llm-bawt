@@ -84,6 +84,7 @@ def _fold_duplicate_accesses(conn: Any) -> list[str]:
     rows = conn.execute(text("""
         SELECT id, key, base_url, system_prompt_overrides FROM access_paths
          WHERE vendor = 'local' AND protocol = 'anthropic-messages' AND base_url IS NOT NULL
+           AND key <> 'llama-server'
     """)).mappings().all()
     keep = next((row for row in rows if row["key"] == AGENT_ACCESS_PATH_KEY), None)
     root = _root(keep["base_url"]) if keep else None

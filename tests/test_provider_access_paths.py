@@ -33,6 +33,8 @@ EXPECTED_OWNERS = {
     "moonshot-anthropic": "moonshot",
     # TASK-3052: the agent route follows the Ollama connection.
     "ollama-anthropic": "ollama",
+    # TASK-3847: a running llama.cpp server.
+    "llama-server": "llama-server",
 }
 
 

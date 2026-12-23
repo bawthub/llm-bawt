@@ -37,6 +37,7 @@ class _Response:
         self.status_code = status
         self._payload = payload
         self.is_error = status >= 400
+        self.headers = {}
 
     def json(self):
         if self._payload is None:
