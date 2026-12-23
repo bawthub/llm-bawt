@@ -112,7 +112,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "usage_utility_rollup": "Utility-model calls and tokens per UTC day and caller (recall, title, ...). Aggregates only.",
     "host_access_list": "List up to 25 registered SSH hosts and recorded login outcomes for this installation. Trusted turn required. No probe; verification is historical, not live reachability or permission. Unmanaged SSH is not listed.",
     "secret_request": "Ask the user for a password/API key via a form in their chat; the value goes to the encrypted store, never to you or the chat. End your turn and wait for their saved message, then read it in a command: X=$(bawt-secret NAME). Never print it or ask for it in chat. expires preselects the form's expiry.",
-    "secret_show": "Show the user a stored password/API key on a card in chat; the value goes to their browser, never to you. Kept elsewhere? First NAME=$(command | bawt-secret --share). username: shown as plain text.",
+    "secret_show": "Show the user a stored password/API key on a card in chat; the value goes to their browser, never to you. Kept elsewhere? Run: command | bawt-secret --show LABEL [USERNAME]. username: shown as plain text.",
     "ops_list_operations": "List ops before ops_run; slug= gives its schema; include_disabled grants no run permission.",
     "ops_run": "Run a discovered op with validated args and idempotency_key. Approval/queued is not success; verify ops_job_status and target health. Never bypass a denial.",
     "ops_catalog_edit": "read an op's version and editable fields; propose one batch of exact changes for the user to approve. You never apply; stale needs re-read.",

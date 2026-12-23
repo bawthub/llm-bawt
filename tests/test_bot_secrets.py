@@ -11,6 +11,7 @@ import io
 import json
 import urllib.error
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
@@ -21,8 +22,10 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 from agent_bridge import bawt_secret, bridge_token
+from llm_bawt import task_turn_context
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, is_bot_secret, valid_secret_name
+from llm_bawt.mcp_server import secret_tools
 from llm_bawt.service import bridge_gate
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.routes import bawthub_auth_secrets as route
@@ -353,6 +356,83 @@ def test_bawt_secret_share_prints_only_the_name(monkeypatch, capsys):
 @pytest.mark.parametrize("args,stdin", [(["--share"], ""), (["--share"], "\n"), (["--share", "0"], "v"),
                                         (["--share", "1441"], "v"), (["--share", "5", "x"], "v")])
 def test_bawt_secret_share_usage(monkeypatch, capsys, args, stdin):
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    assert bawt_secret.main(args) == 2
+    assert capsys.readouterr().out == ""
+
+
+# --- one command puts up the card (TASK-3928) ---------------------------------
+
+def test_show_receipt_needs_the_gate_and_a_signed_turn(client, store, engine, monkeypatch):
+    fernet = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(task_turn_context, "_get_fernet", lambda: fernet)
+    lookup = []
+    monkeypatch.setattr(secret_tools, "_stored", lambda name: lookup.append(name) or (name == "t", None))
+    header = task_turn_context.TASK_TURN_CONTEXT_HEADER
+    turn = task_turn_context.mint_for_agent_turn(
+        backend="claude-code", session_id=str(uuid4()), turn_id="turn-" + uuid4().hex,
+        trigger_message_id=str(uuid4()), bot_id="fresh-bot", user_id="fixture-owner")
+    gate = {bridge_gate.HEADER: GATE_TOKEN}
+    url = "/v1/bot-secrets/{}/show"
+    assert client.post(url.format("t"), headers={header: turn}).status_code == 401
+    for headers in (gate, {**gate, header: ""}, {**gate, header: "forged"}):
+        assert client.post(url.format("t"), headers=headers).status_code == 403
+    assert lookup == []
+
+    signed = {**gate, header: turn}
+    assert client.post(url.format("t"), headers=signed).json()["status"] == "shown"
+    assert client.post(url.format("gone"), headers=signed).json()["status"] == "not_stored"
+    assert client.post(url.format("Upper"), headers=signed).json()["status"] == "invalid_name"
+
+
+def _show_command(monkeypatch, answer):
+    """Run ``--show`` against a fake app; returns the exit code and the requests."""
+    sent = []
+
+    def opener(request, timeout):
+        sent.append(request)
+        if request.full_url.endswith("/show"):
+            return answer(request)
+        return _Response(json.dumps({"name": "show-ab12"}).encode())
+
+    env = {"LLM_BAWT_API_URL": "http://app.test", "LLM_BAWT_TASK_TURN_CONTEXT": "fixture-turn"}
+    share, show = bawt_secret.share, bawt_secret.show
+    monkeypatch.setenv("LLM_BAWT_TASK_TURN_CONTEXT", "fixture-turn")
+    monkeypatch.setattr(bawt_secret, "share", lambda value: share(value, 60, env, opener))
+    monkeypatch.setattr(bawt_secret, "show", lambda name: show(name, env, opener))
+    monkeypatch.setattr("sys.stdin", io.StringIO("fixture-value\n"))
+    return bawt_secret.main(["--show", "Sample router", "sample-admin"]), sent
+
+
+def test_bawt_secret_show_prints_only_the_receipt(monkeypatch, capsys):
+    receipt = {"status": "shown", "name": "show-ab12", "expires_at": "2026-01-01T13:00:00+00:00", "next_step": "ok"}
+    code, sent = _show_command(monkeypatch, lambda request: _Response(json.dumps(receipt).encode()))
+    out = capsys.readouterr()
+    assert code == 0 and out.err == "" and out.out.count("\n") == 1
+    assert json.loads(out.out) == {
+        "card": "secret_show", **receipt, "label": "Sample router", "username": "sample-admin"}
+    assert sent[1].full_url == "http://app.test/v1/bot-secrets/show-ab12/show"
+    assert sent[1].get_header(bawt_secret.TURN_HEADER.capitalize()) == "fixture-turn"
+
+
+@pytest.mark.parametrize("status", ["not_stored", "unavailable", None])
+def test_bawt_secret_show_failure_prints_no_card_or_value(monkeypatch, capsys, status):
+    def answer(request):
+        if status is None:
+            raise urllib.error.HTTPError(request.full_url, 403, "fixture-value", {}, None)
+        return _Response(json.dumps({"status": status, "name": "show-ab12"}).encode())
+
+    assert _show_command(monkeypatch, answer)[0] == 3
+    out = capsys.readouterr()
+    assert out.out == "" and out.err and "fixture-value" not in out.err
+
+
+@pytest.mark.parametrize("args,stdin,turn", [
+    (["--show"], "v", "t"), (["--show", " "], "v", "t"), (["--show", "a", "b", "c"], "v", "t"),
+    (["--show", "a"], "", "t"), (["--show", "a"], "v", "")])
+def test_bawt_secret_show_usage_stores_nothing(monkeypatch, capsys, args, stdin, turn):
+    monkeypatch.setenv("LLM_BAWT_TASK_TURN_CONTEXT", turn)
+    monkeypatch.setattr(bawt_secret, "share", lambda value: pytest.fail("stored"))
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     assert bawt_secret.main(args) == 2
     assert capsys.readouterr().out == ""

@@ -2,7 +2,8 @@
 
 ``secret_show`` (TASK-3871) is the reverse of the form below: the chat renders
 its call as a card, and the value goes from the encrypted store to the signed-in
-user's browser only when they tap Show or Copy.
+user's browser only when they tap Show or Copy. ``bawt-secret --show`` puts up the
+same card from a command, through ``show_receipt`` (TASK-3928).
 
 Ask the user for a secret through an in-chat form (TASK-2942).
 
@@ -92,22 +93,8 @@ class SecretShowResult(BaseModel):
     next_step: str | None = None
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
-async def secret_show(name: str, label: str, username: str = "") -> SecretShowResult:
-    """Show the user a stored password/API key on a card in chat.
-
-    The value goes from the encrypted store to their browser when they tap Show
-    or Copy, never to you or the chat. Store a value from elsewhere first,
-    without printing it: ``NAME=$(some-command | bawt-secret --share)``.
-    name: the stored name. label: what it is, shown on the card. username:
-    optional login name, shown as plain text; never put a secret here.
-    """
-    try:
-        caller = trusted_caller("secret_show", {"name": name})
-    except BotAccessError:
-        caller = None
-    if caller is None or caller.kind != "turn":
-        return SecretShowResult(status="unauthorized", name=name)
+async def show_receipt(name: str) -> SecretShowResult:
+    """What the card needs for ``name``. The caller has already proved its turn."""
     if not valid_bot_secret_name(name):
         return SecretShowResult(status="invalid_name", name=name)
     stored = await asyncio.to_thread(_stored, name)
@@ -121,3 +108,22 @@ async def secret_show(name: str, label: str, username: str = "") -> SecretShowRe
     return SecretShowResult(
         status="shown", name=name, expires_at=expires_at,
         next_step="The card is in the user's chat. Don't repeat the value or read it yourself.")
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def secret_show(name: str, label: str, username: str = "") -> SecretShowResult:
+    """Show the user a stored password/API key on a card in chat.
+
+    The value goes from the encrypted store to their browser when they tap Show
+    or Copy, never to you or the chat. For a value kept elsewhere, run
+    ``some-command | bawt-secret --show LABEL [USERNAME]`` instead: same card.
+    name: the stored name. label: what it is, shown on the card. username:
+    optional login name, shown as plain text; never put a secret here.
+    """
+    try:
+        caller = trusted_caller("secret_show", {"name": name})
+    except BotAccessError:
+        caller = None
+    if caller is None or caller.kind != "turn":
+        return SecretShowResult(status="unauthorized", name=name)
+    return await show_receipt(name)

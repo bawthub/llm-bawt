@@ -15,6 +15,9 @@ TASK-3871: ``POST /v1/internal/bot-secrets/{name}/reveal`` returns one value for
 a signed-in person's browser. It needs the service bearer and is not in
 ``bot_admin_access.RULES``, so no bot turn can call it. Bot scripts store a
 short-lived copy to show with ``POST /v1/bot-secrets`` (same gate as the read).
+
+TASK-3928: ``POST /v1/bot-secrets/{name}/show`` gives a script the receipt the
+``secret_show`` tool returns, after the same checks. It carries no value.
 """
 
 from __future__ import annotations
@@ -39,6 +42,11 @@ from llm_bawt.bawthub_auth.secret_store import (
 )
 from llm_bawt.service import bridge_gate
 from llm_bawt.service.dependencies import get_service
+from llm_bawt.task_turn_context import (
+    TASK_TURN_CONTEXT_HEADER,
+    TaskTurnContextError,
+    open_task_turn_context,
+)
 from llm_bawt.utils.db import get_shared_engine
 
 from .service_auth import NO_STORE, require_service_token
@@ -226,3 +234,16 @@ async def share_bot_secret(request: Request, store: BawtHubAuthSecretStore = Dep
     logger.info("bot secret %s stored to show the user", short_name)
     return JSONResponse({"name": short_name, "expires_at": expires_at.isoformat()},
                         status_code=201, headers=NO_STORE)
+
+
+@read_router.post("/v1/bot-secrets/{short_name}/show")
+async def show_bot_secret(short_name: str, request: Request):
+    """The ``secret_show`` receipt for a bot script, which must carry its own turn."""
+    from llm_bawt.mcp_server.secret_tools import show_receipt
+
+    try:
+        open_task_turn_context(request.headers.get(TASK_TURN_CONTEXT_HEADER))
+    except TaskTurnContextError:
+        raise HTTPException(403, "turn_required", headers=NO_STORE) from None
+    receipt = await show_receipt(short_name)
+    return JSONResponse(receipt.model_dump(), headers=NO_STORE)
