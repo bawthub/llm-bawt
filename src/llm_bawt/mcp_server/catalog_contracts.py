@@ -107,7 +107,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "agent_context_compact": "Queue one Claude /compact turn for idle execution; use a stable idempotency_key and your sender_bot_id.",
     "self_tail": "Read your bot_id's last count raw conversation bubbles for context restoration. Absorb them; do not reprint the transcript unless asked.",
     "self_system_prompt": "Read your own durable persona (action=view) or fully replace it (edit, new_prompt). Use your bot_id; lands next turn, pinned sessions at next boundary; not harness wrapper.",
-    "self_house": "List houses and previews, or move yourself into a free one or out. Occupied refused; never pins. move_in ends this turn and continues your work in the house; move_out applies next turn.",
+    "self_house": "List houses and previews, or move into a free one or out. Never pins. move_in ends this turn and resumes there.",
     "self_model": "View or persistently switch bot_id's model endpoint; applies next turn, not this one. continue_prompt queues one when_idle follow-up turn on the new model.",
     "usage_utility_rollup": "Utility-model calls and tokens per UTC day and caller (recall, title, ...). Aggregates only.",
     "host_access_list": "List up to 25 registered SSH hosts and recorded login outcomes for this installation. Trusted turn required. No probe; verification is historical, not live reachability or permission. Unmanaged SSH is not listed.",
