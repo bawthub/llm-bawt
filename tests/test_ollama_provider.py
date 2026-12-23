@@ -425,7 +425,7 @@ def test_ollama_factory_sends_the_stored_key(monkeypatch):
     assert built["api_key"] == "k-9" and built["base_url"] == "http://box:11434/v1"
 
 
-def test_health_probe_is_reused_for_a_minute(monkeypatch, path_url):
+def test_health_probe_is_reused_until_the_cache_expires(monkeypatch, path_url):
     path_url["url"] = "http://box:11434/v1"
     calls = []
     clock = [1000.0]
@@ -438,7 +438,7 @@ def test_health_probe_is_reused_for_a_minute(monkeypatch, path_url):
     monkeypatch.setattr(ollama.httpx, "get", get)
     adapter = _adapter()
     assert adapter.health()["state"] == "offline"
-    clock[0] += 59
+    clock[0] += ollama._HEALTH_CACHE_SECONDS - 1
     assert adapter.health()["state"] == "offline"
     assert len(calls) == 1
     clock[0] += 2

@@ -548,8 +548,8 @@ async def lifespan(app):
     from .usage.codex_oauth import proactive_refresh_loop as _codex_loop
     service._codex_refresh_task = asyncio.create_task(_codex_loop())
 
-    # TASK-2105 S3: the one provider probe kept on a timer (a switched-off
-    # Ollama server has no event); it publishes only when reachability flips.
+    # TASK-2105 S3: the one provider probe kept on a timer (a switched-off Ollama
+    # or llama.cpp server has no event). Requests read its last result.
     # Uses the module-level threading import: a local one would make the name
     # local to lifespan and break the earlier skill-source thread (TASK-2534).
     from .providers.ollama import reachability_loop

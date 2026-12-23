@@ -55,15 +55,18 @@ _SECRET_FIELD = "api_key"
 _PROBE_TIMEOUT = 5.0
 _HEALTH_TIMEOUT = 2.0
 # Health result reuse window: every open tab polls /v1/providers/health, and a
-# switched-off server costs a full timeout per probe (TASK-2104).
-_HEALTH_CACHE_SECONDS = 60.0
+# switched-off server costs a full timeout per probe (TASK-2104). Well above
+# REACHABILITY_INTERVAL_SECONDS, so the background recheck always lands first
+# and no request (voice polls /v1/models) waits on the server (TASK-3902).
+_HEALTH_CACHE_SECONDS = 180.0
 _health_cache: dict[tuple[str, str | None], tuple[float, tuple[str | None, str | None, bool]]] = {}
 _health_cache_lock = threading.Lock()
 
 
-#: Background reachability probe cadence while Ollama is configured (TASK-2105
-#: S3). A switched-off server has no event to push, so this is the one probe
-#: kept on a timer; it publishes a health change only when the state flips.
+#: Background reachability probe cadence while a local model server (Ollama,
+#: llama.cpp) is configured (TASK-2105 S3). A switched-off server has no event
+#: to push, so this is the one probe kept on a timer; for Ollama it publishes a
+#: health change only when the state flips.
 REACHABILITY_INTERVAL_SECONDS = 60.0
 
 
@@ -122,19 +125,26 @@ def recheck_reachability(config: Any) -> bool:
 
 
 def reachability_loop(config: Any, stop: threading.Event) -> None:
-    """Daemon-thread body: :func:`recheck_reachability` every interval until ``stop``.
+    """Daemon-thread body: recheck each local model server now, then every
+    interval until ``stop``.
 
-    While the server is up, each tick also settles any saved context window the
+    While Ollama is up, each tick also settles any saved context window the
     server can now report (TASK-3734); with none pending that is one DB read.
     """
     from ..ollama_routes import settle_windows  # noqa: PLC0415 — import cycle
+    from . import llama_server  # noqa: PLC0415 — import cycle
 
-    while not stop.wait(REACHABILITY_INTERVAL_SECONDS):
+    while not stop.is_set():
+        try:
+            llama_server.recheck_reachability(config)
+        except Exception as exc:  # noqa: BLE001 — a failed tick must not end the loop
+            logger.debug("llama.cpp reachability probe failed: %s", exc)
         try:
             if recheck_reachability(config) and OllamaAdapter(config).health()["state"] == HEALTH_OK:
                 settle_windows(config)
         except Exception as exc:  # noqa: BLE001 — a failed tick must not end the loop
             logger.debug("ollama reachability probe failed: %s", exc)
+        stop.wait(REACHABILITY_INTERVAL_SECONDS)
 
 
 def clear_health_cache() -> None:

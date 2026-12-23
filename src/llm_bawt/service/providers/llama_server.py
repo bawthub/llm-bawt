@@ -40,7 +40,8 @@ ACCESS_PATH_KEY = "llama-server"
 DEFAULT_URL = "http://localhost:8080"
 _CONNECT_TIMEOUT = 5.0
 _HEALTH_TIMEOUT = 2.0
-_HEALTH_CACHE_SECONDS = 60.0
+# Kept fresh by the background recheck, like Ollama's (TASK-3902).
+_HEALTH_CACHE_SECONDS = _local._HEALTH_CACHE_SECONDS
 _health_cache: dict[str, tuple[float, str | None, bool]] = {}
 _health_cache_lock = threading.Lock()
 
@@ -48,6 +49,23 @@ _health_cache_lock = threading.Lock()
 def clear_health_cache() -> None:
     with _health_cache_lock:
         _health_cache.clear()
+
+
+def _probe_and_store(root: str) -> tuple[float, str | None, bool]:
+    problem, unreachable = _probe(root, timeout=_HEALTH_TIMEOUT)
+    hit = (time.monotonic(), problem, unreachable)
+    with _health_cache_lock:
+        _health_cache[root] = hit
+    return hit
+
+
+def recheck_reachability(config: Any) -> bool:
+    """Probe the connected server now (bypassing the cache); False when unconfigured."""
+    root = LlamaServerAdapter(config).server_root()
+    if root is None:
+        return False
+    _probe_and_store(root)
+    return True
 
 
 def _is_llama_server(response: httpx.Response, payload: Any) -> bool:
@@ -250,9 +268,7 @@ class LlamaServerAdapter(ProviderAdapter):
         with _health_cache_lock:
             hit = _health_cache.get(root)
         if hit is None or now - hit[0] >= _HEALTH_CACHE_SECONDS:
-            hit = (now, *_probe(root, timeout=_HEALTH_TIMEOUT))
-            with _health_cache_lock:
-                _health_cache[root] = hit
+            hit = _probe_and_store(root)
         _checked, problem, unreachable = hit
         if problem is None:
             return health_block(HEALTH_OK, detail=f"llama.cpp · {root}")
