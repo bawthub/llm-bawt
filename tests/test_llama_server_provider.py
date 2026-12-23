@@ -74,7 +74,7 @@ def test_localhost_means_the_computer_running_the_containers(server):
 def test_linux_failure_gives_the_exact_step(server):
     server["host"] = "http://elsewhere:1"
     result = _adapter().connect_endpoint("http://localhost:8080")
-    assert not result.ok and "--host 0.0.0.0" in result.detail and server["url"] is None
+    assert not result.ok and result.detail.endswith(":\n\n--host 0.0.0.0") and server["url"] is None
 
 
 @pytest.mark.parametrize(("change", "words"), [

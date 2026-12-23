@@ -93,9 +93,11 @@ def _same_computer_help(root: str) -> str:
     if _local._docker_desktop():
         return text
     return (
-        f"{text} On Linux it only accepts connections from the computer itself unless you start it with "
-        "--host 0.0.0.0, so add that to your llama-server command and restart it.\n"
-        "This also lets other devices on your network use it unless a firewall blocks them."
+        f"{text} On Linux it only accepts connections from the computer itself until you change how it starts.\n\n"
+        "The change below may let other devices use it without a password, so only continue if you trust "
+        "your network or a firewall limits access. Add this to your llama-server command, restart it, "
+        "then select Save again:\n\n"
+        "--host 0.0.0.0"
     )
 
 
