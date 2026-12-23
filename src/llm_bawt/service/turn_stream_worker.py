@@ -528,8 +528,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                          turn_log_id, type(e).__name__)
                 return
             externally_aborted = _turn_was_aborted()
-            if not externally_aborted and not cancel_event.is_set():
+            if not externally_aborted:
                 # Before the stream sees the error: both show the same message.
+                # Also when a newer message replaced this turn: its error is saved.
                 ctx.model_failure = explain_model_failure(ctx.llm_bawt, str(e))
             if externally_aborted:
                 cancelled_holder[0] = True

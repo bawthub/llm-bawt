@@ -124,7 +124,8 @@ def test_responses_completed_text_control():
     assert list(_responses(events).stream_raw([])) == ["Complete answer"]
 
 
-def test_worker_records_partial_text_and_disconnect(monkeypatch):
+@pytest.mark.parametrize("superseded", [False, True])
+def test_worker_records_partial_text_and_disconnect(monkeypatch, superseded):
     """Exercise the real consumer and error handler without booting a worker."""
     import ast
     import inspect
@@ -153,12 +154,17 @@ def test_worker_records_partial_text_and_disconnect(monkeypatch):
     service = NS(_update_turn_log=Mock())
 
     def consume():
-        consume_stream_chunks(client.stream_with_tools([]), cancel_event=cancel,
-                              loop=loop, chunk_queue=queue, full_response_holder=holder)
+        try:
+            consume_stream_chunks(client.stream_with_tools([]), cancel_event=cancel,
+                                  loop=loop, chunk_queue=queue, full_response_holder=holder)
+        except Exception:
+            if superseded:
+                cancel.set()  # A newer message arrived while this one waited.
+            raise
 
     ctx = NS(execution=None, model_failure=None, llm_bawt=NS(bot=None, client=None, config=None))
     scope = dict(consume=consume, ctx=ctx, self=service,
-                 explain_model_failure=turn_stream_worker.explain_model_failure,
+                 explain_model_failure=lambda _bawt, error: f"explained: {error}",
                  _turn_was_aborted=lambda: False, cancelled_holder=[False],
                  cancel_event=cancel, loop=loop, chunk_queue=queue,
                  put_queue_item_threadsafe=turn_stream_worker.put_queue_item_threadsafe,
@@ -168,7 +174,9 @@ def test_worker_records_partial_text_and_disconnect(monkeypatch):
                  _usage_so_far=lambda: None, log=logging.getLogger(__name__))
     exec(compile(harness, turn_stream_worker.__file__, "exec"), scope)
     scope["run"]()
-    assert queued == ["Partial answer", failure]
+    assert queued == ["Partial answer"] + ([] if superseded else [failure])
+    # TASK-3843: the saved reply names the cause either way.
+    assert ctx.model_failure == f"explained: {failure}"
     saved = service._update_turn_log.call_args.kwargs
     assert saved["status"] == "error"
     assert saved["response_text"] == "Partial answer"
