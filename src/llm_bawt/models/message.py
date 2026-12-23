@@ -58,6 +58,8 @@ class Message:
         self.replay_assistant_id = replay_assistant_id
         self.tool_error = tool_error
         self.reasoning_fields = reasoning_fields
+        # TASK-3956: the tools whose pictures this in-turn message shows.
+        self.tool_image_names: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Message':

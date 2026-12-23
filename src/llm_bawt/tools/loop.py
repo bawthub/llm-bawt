@@ -16,6 +16,7 @@ from ..utils.provider_errors import reply_or_raise
 from . import blank_reply
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
+from .result_images import drop_refused_images, images_message
 from .tool_round import (  # noqa: F401 - the limits are re-exported for callers
     DEFAULT_MAX_ITERATIONS, HA_MAX_ITERATIONS, TOOL_LIMIT_REPLY, UNLIMITED_ITERATIONS_CAP,
     RoundCall, call_details, drain, native_call, restore_loaded_tools, run_round, text_call,
@@ -112,6 +113,7 @@ class ToolLoop:
             raise ValueError(f"ToolLoop requires a valid tool format, got: {tool_format}")
         self._using_native_tools = False
         self._tools_schema: list | None = None
+        self._model_definition: dict | None = None
         self.adapter = adapter
         self.generation_kwargs = generation_kwargs or {}
         self.ha_mode = ha_mode
@@ -140,6 +142,7 @@ class ToolLoop:
         self.executor.trigger_message_id = self._trigger_message_id or getattr(last_user, "db_id", None)
         self.tool_context = []  # Reset tool context
         self.tool_call_details = []  # Reset per-call details
+        self._model_definition = getattr(client, "model_definition", None)
         current_messages = messages.copy()
         restore_loaded_tools(self.executor, current_messages)
         handler = self.format_handler
@@ -172,13 +175,19 @@ class ToolLoop:
             # Never stream in tool loop - we need to check for tool calls before rendering
             # The caller (LLMBawt.query) handles rendering the final response
             # After tools have been executed, don't use stop sequences - let model complete naturally
-            response = self._query_llm(
+            ask = lambda: self._query_llm(  # noqa: E731
                 client=client,
                 messages=current_messages,
                 handler=handler,
                 use_native=self._using_native_tools,
                 skip_stop_sequences=has_executed_tools,  # Don't stop early if already have tool results
             )
+            try:
+                response = ask()
+            except Exception as error:
+                if not drop_refused_images(error, current_messages):
+                    raise
+                response = ask()
             
             if not response:
                 outcome = blank("")
@@ -324,6 +333,9 @@ class ToolLoop:
             ))
             for rc, result in zip(calls, results)
         ]
+        pictures = images_message(calls, self._model_definition)
+        if pictures is not None:
+            tool_messages.append(pictures)
         return tool_messages, results
 
     def _record_round(self, calls: list, results: list[str], iteration: int) -> None:

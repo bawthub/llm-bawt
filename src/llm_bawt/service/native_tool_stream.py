@@ -171,6 +171,8 @@ class NativeToolStream:
                 TOOL_LIMIT_REPLY, native_call, restore_loaded_tools, run_round, tool_round_limit,
             )
 
+            from ..tools.result_images import images_message, stream_showing_images
+
             current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
             restore_loaded_tools(executor, current_msgs)
             max_iterations = tool_round_limit(llm_bawt.config, llm_bawt._ha_mode)
@@ -236,11 +238,14 @@ class NativeToolStream:
                 round_started = time.monotonic()
                 first_item_at = None
                 for item in retry_empty_reply(
-                    lambda: llm_bawt.client.stream_with_tools(
+                    lambda: stream_showing_images(
+                        lambda: llm_bawt.client.stream_with_tools(
+                            current_msgs,
+                            tools_schema=current_tools,
+                            tool_choice=current_tool_choice,
+                            **gen_kwargs,
+                        ),
                         current_msgs,
-                        tools_schema=current_tools,
-                        tool_choice=current_tool_choice,
-                        **gen_kwargs,
                     ),
                     # Invisible only while nothing of this turn has streamed.
                     may_retry=lambda: not (turn_streamed or final_pass or cancel_event.is_set()),
@@ -350,6 +355,10 @@ class NativeToolStream:
                                 tool_call_id=tr["tool_call_id"],
                                 tool_error=tr["is_error"],
                             ))
+                        pictures = images_message(
+                            prepared, getattr(llm_bawt.client, "model_definition", None))
+                        if pictures is not None:
+                            current_msgs.append(pictures)
 
                         # Ground the next decision on results without forcing
                         # an answer before dependent tool work is complete.

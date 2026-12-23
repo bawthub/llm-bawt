@@ -164,7 +164,7 @@ class RemoteMcpTurn:
             found.extend(t for t in self._catalog(server) if t.name == name)
         return found
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+    def call_tool(self, name: str, arguments: dict[str, Any], *, images: list[str] | None = None) -> str:
         parts = split_tool_name(name)
         if parts is None or parts[0] not in self.servers:
             raise RemoteMcpToolError(f"Tool '{name}' is not enabled for this bot")
@@ -181,7 +181,7 @@ class RemoteMcpTurn:
         body = text or BawtHubMcpClient._serialize_structured(structured)
         if getattr(result, "isError", False) is True or getattr(result, "is_error", False) is True:
             raise RemoteMcpToolError(body or f"{name} reported an error")
-        return body or f"{name} returned no content"
+        return BawtHubMcpClient._with_images(result, body, images) or f"{name} returned no content"
 
 
 async def _list(server: ResolvedServer):

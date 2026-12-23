@@ -213,9 +213,12 @@ class BawtHubMcpClient:
 
     def call_tool(
         self, capability: str | None, name: str, arguments: dict[str, Any], *, tool_use_id: str = "",
-        stop: threading.Event | None = None,
+        stop: threading.Event | None = None, images: list[str] | None = None,
     ) -> str:
-        """Call one tool. Setting ``stop`` (the user's Stop) abandons the call."""
+        """Call one tool. Setting ``stop`` (the user's Stop) abandons the call.
+
+        Pictures in the result are added to ``images`` as data URLs.
+        """
         if self._allowlist is not None and name not in self._allowlist:
             raise BawtHubMcpToolError(f"Tool '{name}' is not enabled for this bot")
         # Approval-gated tools (ops_run, gated sends) go through like any other:
@@ -237,11 +240,21 @@ class BawtHubMcpClient:
         if (getattr(result, "isError", False) is True or getattr(result, "is_error", False) is True
                 or (isinstance(structured, dict) and structured.get("is_error") is True)):
             raise BawtHubMcpToolError(body or f"{name} reported an error")
-        return body or f"{name} returned no content"
+        return self._with_images(result, body, images) or f"{name} returned no content"
 
     # --- result formatting ---
 
     _ABSENT = object()
+
+    @staticmethod
+    def _with_images(result: Any, body: str, images: list[str] | None) -> str:
+        """The result's text; its pictures go to ``images`` instead."""
+        from ...tools.result_images import take_images
+
+        note = take_images(result, images)
+        if not body and images:
+            body = f"[{len(images)} picture(s) returned]"
+        return "\n".join(part for part in (body, note) if part)
 
     @classmethod
     def _result_parts(cls, result: Any) -> tuple[str, Any]:

@@ -204,6 +204,17 @@ def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, i
     return original_bytes, stripped, stripped.size[0], stripped.size[1]
 
 
+def model_image(raw_bytes: bytes) -> bytes:
+    """Any stored picture as a WebP a vision model takes: upright, at most
+    ``MAX_LONG_EDGE`` on its long side, first frame only. ValueError when it
+    isn't one of the formats read here."""
+    try:
+        Image.open(io.BytesIO(raw_bytes), formats=("JPEG", "PNG", "GIF", "WEBP")).close()
+        return _normalize_to_original(raw_bytes)[0]
+    except Exception as error:  # Pillow raises many types on a damaged file
+        raise ValueError(f"unreadable picture: {type(error).__name__}") from error
+
+
 def _encode_variant(normalized: Image.Image, max_size: tuple[int, int], quality: int) -> bytes:
     """Derive a fit-inside WebP variant from the already-normalized image."""
     img = normalized.copy()

@@ -119,6 +119,7 @@ def stream_with_tools(
     remote_mcp=None,
     cancel_event=None,
     on_empty: Callable[[], None] | None = None,
+    model_definition: dict | None = None,
 ) -> Iterator[str | dict]:
     """Stream LLM response with tool calling support.
 
@@ -155,6 +156,8 @@ def stream_with_tools(
             stream chunks and before each tool call.
         on_empty: Called instead of yielding the blank-reply notice when the
             retry is blank too, so the caller can fail the turn.
+        model_definition: The model's resolved definition; says whether it can
+            be shown the pictures tools return.
 
     Yields:
         Text chunks from the LLM response (cleaned by adapter and handler).
@@ -202,6 +205,7 @@ def stream_with_tools(
         cancel_event=cancel_event,
     )
     current_messages = messages.copy()
+    from .result_images import images_message, stream_showing_images
     from .tool_round import restore_loaded_tools
     restore_loaded_tools(executor, current_messages)
     has_executed_tools = False  # Track if we've executed tools
@@ -227,7 +231,8 @@ def stream_with_tools(
 
         log.debug(f"Starting stream_fn with {len(current_messages)} messages")
         chunk_count = 0
-        for chunk in stream_fn(current_messages, current_stop_sequences):
+        for chunk in stream_showing_images(
+                lambda: stream_fn(current_messages, current_stop_sequences), current_messages):
             if cancelled():
                 return
             chunk_count += 1
@@ -364,6 +369,9 @@ def stream_with_tools(
                 observations.append(str(formatted_result))
         if observations:
             current_messages.append(Message(role="user", content="\n\n".join(observations)))
+        pictures = images_message(batch, model_definition)
+        if pictures is not None:
+            current_messages.append(pictures)
 
         # Continue to next iteration for follow-up response
 

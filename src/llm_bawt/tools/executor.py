@@ -268,6 +268,7 @@ class ToolExecutor:
             arguments=merged_args,
             raw_text=tool_call.raw_text,
             tool_use_id=tool_call.tool_use_id,
+            images=tool_call.images,  # the caller's own list: results fill it
         )
 
         if original_name != new_name:
@@ -486,7 +487,7 @@ class ToolExecutor:
             stop = self.cancel_event if self.is_read_only(tool_call.name) else None
             text = self.bawthub_mcp.call_tool(
                 self.turn_capability, tool_call.name, arguments,
-                tool_use_id=tool_call.tool_use_id, stop=stop)
+                tool_use_id=tool_call.tool_use_id, stop=stop, images=tool_call.images)
         except BawtHubMcpToolError as error:
             return format_tool_result(tool_call.name, None, error=str(error))
         return format_tool_result(tool_call.name, text)
@@ -510,7 +511,7 @@ class ToolExecutor:
         # The remote schema may distinguish null from missing: send what was submitted.
         arguments = dict(tool_call.arguments or {})
         try:
-            text = self.remote_mcp.call_tool(tool_call.name, arguments)
+            text = self.remote_mcp.call_tool(tool_call.name, arguments, images=tool_call.images)
         except RemoteMcpToolError as error:
             return format_tool_result(tool_call.name, None, error=str(error))
         return format_tool_result(tool_call.name, text)

@@ -393,6 +393,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         adapter=adapter,
                         tool_call_details=tool_call_details_holder,
                         emit_tool_events=True,
+                        model_definition=getattr(llm_bawt.client, "model_definition", None),
                         trigger_message_id=trigger_message_id,
                         turn_id=turn_log_id,
                         cancel_event=cancel_event,

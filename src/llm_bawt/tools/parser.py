@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .taint import escape_tool_body
@@ -17,6 +17,9 @@ class ToolCall:
     raw_text: str
     # Provider-assigned call id, when the model API gives one (native tools).
     tool_use_id: str = ""
+    # Pictures the result carried, as data URLs (tools/result_images.py). Kept
+    # off the text result, which is logged and stored.
+    images: list[str] = field(default_factory=list, repr=False, compare=False)
 
     def __str__(self) -> str:
         return f"ToolCall({self.name}, {self.arguments})"

@@ -14,20 +14,23 @@ is kept, an open viewer reloads it live, and no new bell entry is made. An artif
 forever is refused with an error; the bot sends a new one instead.
 
 ``playground_read`` (TASK-3948) lists the user's artifacts and returns one's
-text. It never changes anything, the read mark included. Artifacts sent or last
-revised by a private bot exist only for that bot.
+text, or the picture itself (TASK-3956). It never changes anything, the read
+mark included. Artifacts sent or last revised by a private bot exist only for
+that bot.
 """
 from __future__ import annotations
 
 import asyncio
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
+from mcp.server.mcpserver import Image
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.integrations import notify as notify_module
+from llm_bawt.media.asset_kinds import model_image
 from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.playground import bell as playground_bell
 from llm_bawt.playground.mockup_css import own_css_warning
@@ -243,7 +246,22 @@ def _text(playground, row: dict) -> tuple[str, str | None]:
     return text, " ".join(notices) or None
 
 
-def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict:
+def _picture(playground, row: dict, result: dict) -> list[Any] | dict:
+    """The stored picture as an image block plus its details, or why it can't be shown."""
+    if (row["size_bytes"] or 0) > MAX_READ_BYTES:
+        return {**result, "notice": "This picture is too large to show; only its title and note."}
+    content = playground.read(row, None)
+    try:
+        data = model_image(content.data)
+    except ValueError:
+        return {**result, "notice": f"This picture's format ({row['mime']}) can't be shown; "
+                                    "only its title and note."}
+    return [Image(data=data, format="webp"),
+            {**result, "notice": "The picture comes with this result, for this turn only; "
+                                 "read it again to look at it later."}]
+
+
+def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict | list[Any]:
     bots = _readable_bots(caller)
     playground = get_playground()
     if artifact_id is None:
@@ -262,6 +280,8 @@ def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict:
             or (row["revised_by_bot_id"] or caller.bot_id) not in bots):
         return {"error": "not_found"}
     result = {**_summary(row), "revision": row["revision"] or 1}
+    if row["kind"] == "image":
+        return _picture(playground, row, result)
     if row["kind"] not in TEXT_KINDS:
         return {**result, "notice": f"No readable text for this kind ({row['kind']}); "
                                     "only its title and note."}
@@ -275,18 +295,19 @@ def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict:
     return result
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=True))
 async def playground_read(
     id: Annotated[str | None, Field(max_length=MAX_ID)] = None,
     query: Annotated[str | None, Field(max_length=MAX_QUERY)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
-) -> dict:
-    """List the user's Playground, newest first, or read one artifact's text by ``id``.
+) -> Any:
+    """List the user's Playground, newest first, or open one artifact by ``id``.
 
     ``query`` words match the title, note or sending bot. HTML comes back as
-    the page's words, not markup. Pictures, PDFs and other files return their
-    title and note. ``next_offset`` continues a long text. Read-only: nothing
-    is marked read or changed.
+    the page's words, not markup. A picture comes back as an image you can
+    see. PDFs, video and other files return their title and note.
+    ``next_offset`` continues a long text. Read-only: nothing is marked read
+    or changed.
     """
     from .bot_access import current_arguments
     from .bot_access_identity import trusted_caller

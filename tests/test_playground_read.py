@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import bot_access_identity, playground_tools
@@ -154,7 +156,36 @@ def test_stored_html_file_reads_as_page_text(pg, monkeypatch):
     assert result["text"] == "Caf\u00e9" and "first part" in result["notice"]
 
 
-@pytest.mark.parametrize("kind,mime", [("image", "image/png"), ("pdf", "application/pdf"),
+def _picture(pg, data=None, bot="scout", mime="image/png"):
+    if data is None:
+        buffer = io.BytesIO()
+        Image.new("RGB", (3000, 1500), "red").save(buffer, "PNG")
+        data = buffer.getvalue()
+    return pg.send(user_id=USER, bot_id=bot, title="Chart", note=None,
+                   source=Source(kind="image", mime=mime, filename="a", data=data))
+
+
+def test_a_picture_comes_back_as_an_image_and_stays_unread(pg):
+    row = _picture(pg)
+    before = pg.store.get(row["id"], USER)
+    image, details = _read(id=row["id"])
+    assert image.to_image_content().mime_type == "image/webp"
+    assert Image.open(io.BytesIO(image.data)).size == (1568, 784)
+    assert details["title"] == "Chart" and details["revision"] == 1
+    assert pg.store.get(row["id"], USER) == before
+
+
+def test_a_private_bots_picture_stays_hidden(pg):
+    assert _read(id=_picture(pg, bot="secretive")["id"]) == {"error": "not_found"}
+
+
+def test_a_picture_that_cannot_be_shown_says_so(pg, monkeypatch):
+    assert "can't be shown" in _read(id=_picture(pg, b"<svg/>", mime="image/svg+xml")["id"])["notice"]
+    monkeypatch.setattr(playground_tools, "MAX_READ_BYTES", 5)
+    assert "too large" in _read(id=_picture(pg)["id"])["notice"]
+
+
+@pytest.mark.parametrize("kind,mime", [("video", "video/mp4"), ("pdf", "application/pdf"),
                                        ("file", "application/zip")])
 def test_other_kinds_return_title_and_note(pg, kind, mime):
     row = pg.send(user_id=USER, bot_id="scout", title="Chart", note="Sales by month",

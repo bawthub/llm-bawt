@@ -6,12 +6,15 @@ like a chat upload (real image parts for the model, refs in history).
 
 The send receipt also says when the recipient's model may not read images.
 No catalog column records vision support, so the answer comes from an
-endpoint's ``serving_config.image_input`` when set, else its model vendor.
+endpoint's ``serving_config.image_input`` when set, else OpenRouter's published
+model list for its endpoints, else the model vendor.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from .openrouter_modalities import openrouter_accepts_images
 
 MAX_IMAGES = 8
 
@@ -63,7 +66,25 @@ def endpoint_accepts_images(endpoint: Any) -> bool | None:
     override = (endpoint.serving_config or {}).get("image_input")
     if isinstance(override, bool):
         return override
+    access = getattr(endpoint, "access_path", None)
+    if getattr(access, "vendor", None) == "openrouter":
+        published = openrouter_accepts_images(endpoint.upstream_model_id)
+        if published is not None:
+            return published
     return True if endpoint.model.vendor in _VISION_VENDORS else None
+
+
+def definition_accepts_images(definition: dict[str, Any]) -> bool | None:
+    """The same answer for a chat client's resolved model definition."""
+    override = definition.get("image_input")
+    if isinstance(override, bool):
+        return override
+    if definition.get("type") == "agent_backend":
+        return False  # local models behind the bridge get text only
+    vendor = definition.get("access_vendor")
+    if vendor == "openrouter":
+        return openrouter_accepts_images(definition.get("upstream_model_id"))
+    return True if vendor in _VISION_VENDORS else None
 
 
 def image_warning(target: str, accepts: bool | None) -> str | None:

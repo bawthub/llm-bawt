@@ -141,7 +141,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "notifications_list": "Read-only bell history (replies, pushes, approvals, tasks, alerts). Filter kind, since, limit.",
     "notify_user": "Push to the user's phone. Only for: an approval waiting on the user, a release/deploy finished or failed, or a decision blocking work. Never routine progress. high passes quiet hours. Rate limited; dedupe_key collapses repeats. link: app path for a card/approval; omitted, it opens this turn's message in your chat (calls with no turn must pass one).",
     "playground_send": "Send the user an artifact (chat card + Playground). Revise any artifact by `bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in the HTML for the app's CSS. Don't open/screenshot one you sent.",
-    "playground_read": "List the user's Playground (pages, documents, pictures bots sent), or read one's text by id. query: title, note or sender words. Read-only.",
+    "playground_read": "List the user's Playground (pages, pictures), or open one by id (text or picture). query: title, note, sender words. Read-only.",
     "home_look_at": "User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). link: app path.",
     "avatar_preset": "Your avatar's saved presets (outfits). Omit preset to list them and see the active one; preset=<name> puts it on, live.",
     "ui_navigate": "Move the user's app view to an in-app path beside your chat. For a task card pass task=TASK-N (no path): its popup opens over their current page. Phones get a link instead. outcome says if it happened.",
