@@ -54,6 +54,7 @@ class PromptDeliveryWorker:
         self.service = service
         self.store = PromptScheduleStore(engine)
         self._last_retention = None
+        self._reconcile_after = ""
         self._notices = []
         self._failed_pending = []
 
@@ -81,12 +82,10 @@ class PromptDeliveryWorker:
             from .prompt_retention import prune_prompt_runs
             prune_prompt_runs(self.engine, now)
             self._last_retention = now
-        with Session(self.engine) as session:
-            runs = session.exec(select(PromptOccurrence.run_id).where(
-                PromptOccurrence.state.in_(NONTERMINAL)
-            ).order_by(PromptOccurrence.updated_at).limit(100)).all()
-        for run_id in runs:
+        for run_id in self._reconcile_page():
             try:
+                if self._unchanged(run_id, now):
+                    continue
                 record = self._reconcile(run_id, now)
                 if record:
                     records.append(record)
@@ -538,6 +537,48 @@ class PromptDeliveryWorker:
             query += " FOR UPDATE"
         row = session.connection().execute(text(query), {"id": delivery_id}).mappings().first()
         return DeliveryRecord.from_mapping(row) if row else None
+
+    def _reconcile_page(self, limit=100):
+        """The next unfinished occurrences, walking all of them over passes.
+
+        An unchanged occurrence is not written, so ``updated_at`` cannot rotate
+        the page: without a cursor, ``limit`` waiting runs would hide the rest.
+        """
+        with Session(self.engine) as session:
+            runs = session.exec(select(PromptOccurrence.run_id).where(
+                PromptOccurrence.state.in_(NONTERMINAL),
+                PromptOccurrence.run_id > self._reconcile_after,
+            ).order_by(PromptOccurrence.run_id).limit(limit)).all()
+        self._reconcile_after = runs[-1] if len(runs) == limit else ""
+        return runs
+
+    def _unchanged(self, run_id, now):
+        """Whether reconciling this occurrence would only rewrite what it holds.
+
+        TASK-3912: a wake-up can stay queued for hours, and reconciling it on
+        every pass rewrote its rows, published its delivery and woke the
+        dispatcher each time. This read takes no locks. A change that lands
+        just after it is seen by the next pass, and ``_reconcile`` decides
+        again under the locks.
+        """
+        with Session(self.engine) as session:
+            occurrence = session.get(PromptOccurrence, run_id)
+            if occurrence is None or not occurrence.delivery_id:
+                return True
+            row = session.connection().execute(
+                text("SELECT * FROM inter_bot_deliveries WHERE id=:id"),
+                {"id": occurrence.delivery_id}).mappings().first()
+            if row is None:
+                return False
+            record = DeliveryRecord.from_mapping(row)
+            run = session.get(JobRun, run_id)
+            if record.status == "QUEUED" and record.transport_accepted_at is None and gate_reason(
+                    session.get(ScheduledJob, occurrence.job_id),
+                    session.get(PromptSchedule, occurrence.job_id), occurrence, run, now):
+                return False
+            held = receipt(run)
+            return ((occurrence.state, occurrence.last_error) == self._delivery_state(record)
+                    and all(held.get(key) == value for key, value in self._evidence(record).items()))
 
     @_notifies_after_commit
     def _reconcile(self, run_id, now):

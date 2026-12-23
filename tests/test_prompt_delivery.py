@@ -221,6 +221,51 @@ def test_stale_wakeup_skips_at_fire_time_with_its_reason(rig, monkeypatch, reaso
         assert row.state == "queued" and row.delivery_id
 
 
+def test_sweep_leaves_an_unchanged_queued_wakeup_alone(rig):
+    """TASK-3912: a waiting wake-up is written, published and woken only when it changes."""
+    _, run = reserve(rig, once=True)
+    now = datetime.now(timezone.utc)
+    with Session(rig.engine) as session:
+        row = session.get(PromptOccurrence, run)
+        row.snapshot_json = {**row.snapshot_json, "start_deadline": (now + timedelta(hours=1)).isoformat()}
+        session.add(row)
+        session.commit()
+    assert len(rig.worker._sweep(rig.dispatcher)) == 1
+    queued = occurrence(rig, run)
+    assert queued.state == "queued"
+    for _ in range(3):
+        assert rig.worker._sweep(rig.dispatcher) == []
+    assert occurrence(rig, run).updated_at == queued.updated_at
+
+    rig.delivery.update(queued.delivery_id, status="DISPATCHING")
+    assert [r.status for r in rig.worker._sweep(rig.dispatcher)] == ["DISPATCHING"]
+    assert occurrence(rig, run).state == "running"
+    assert rig.worker._sweep(rig.dispatcher) == []
+
+    # Same occurrence state, new detail: a requeue's error is still recorded.
+    rig.delivery.update(queued.delivery_id, last_error="bridge busy")
+    assert len(rig.worker._sweep(rig.dispatcher)) == 1
+    assert occurrence(rig, run).last_error == "bridge busy"
+
+
+def test_sweep_still_skips_a_queued_wakeup_past_its_deadline(rig):
+    _, run = reserve(rig, once=True)
+    enqueue(rig, run)
+    with Session(rig.engine) as session:
+        row = session.get(PromptOccurrence, run)
+        row.snapshot_json = {**row.snapshot_json, "start_deadline": "2020-01-01T00:00:00+00:00"}
+        session.add(row)
+        session.commit()
+    rig.worker._sweep(rig.dispatcher)
+    assert occurrence(rig, run).state == "skipped"
+
+
+def test_reconcile_pages_reach_every_unfinished_wakeup(rig):
+    runs = sorted(reserve(rig)[1] for _ in range(3))
+    pages = [rig.worker._reconcile_page(limit=2) for _ in range(3)]
+    assert pages == [runs[:2], runs[2:], runs[:2]]
+
+
 def occurrence(rig, run):
     with Session(rig.engine) as session:
         return session.get(PromptOccurrence, run)
