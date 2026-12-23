@@ -81,7 +81,8 @@ def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dic
     """Load ``model`` at ``tokens`` and report ``{loaded, bytes, spilled, cpu, speed}``.
 
     ``bytes`` and ``speed`` (tokens per second) are None when unknown.
-    ``cpu`` means none of the model is on a GPU.
+    ``cpu`` means none of the model is on a GPU; None means Ollama's answer
+    doesn't say, so nothing may be claimed about the GPU either way.
     """
     response = _post(root, headers, "/api/generate", {
         "model": model, "prompt": "Count from one to fifty in words.", "stream": False, "keep_alive": "30s",
@@ -102,11 +103,14 @@ def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dic
     known = isinstance(size, int) and size > 0
     file_size = _size_of(_models(root, headers, "/api/tags"), model).get("size")
     plausible = known and isinstance(file_size, int) and size >= file_size * _PLAUSIBLE_SHARE
+    # Zero GPU memory says "no GPU" unless the reading is known to cover only part of the model.
+    partial = known and isinstance(file_size, int) and not plausible
+    cpu = None if not known or not isinstance(on_gpu, int) or (on_gpu == 0 and partial) else on_gpu == 0
     return {
         "loaded": True,
         "bytes": size if plausible else None,
-        "spilled": bool(known and isinstance(on_gpu, int) and on_gpu < size),
-        "cpu": bool(plausible and on_gpu == 0),
+        "spilled": cpu is not None and on_gpu < size,
+        "cpu": cpu,
         "speed": round(speed, 1) if speed else None,
     }
 

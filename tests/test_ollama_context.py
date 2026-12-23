@@ -62,6 +62,21 @@ def test_memory_outside_the_gpu_is_a_spill(server):
 def test_a_server_without_a_gpu_is_named_as_such(server):
     server["ps"][0]["size_vram"] = 0
     assert try_size(ROOT, {}, "m:8b", 64 * K)["cpu"] is True
+    # The file list failing or missing the model doesn't hide that; only the byte count goes.
+    for tags in ([], [{"name": "other:8b", "size": 10_000}]):
+        server["tags"] = tags
+        result = try_size(ROOT, {}, "m:8b", 64 * K)
+        assert (result["cpu"], result["bytes"]) == (True, None)
+
+
+def test_an_unreliable_reading_says_nothing_about_the_gpu(server):
+    # Only the draft model is reported, on the CPU; the main model may be anywhere.
+    server["ps"][0].update(size=900, size_vram=0)
+    draft = try_size(ROOT, {}, "m:8b", 64 * K)
+    server["ps"] = []
+    missing = try_size(ROOT, {}, "m:8b", 64 * K)
+    for result in (draft, missing):
+        assert (result["cpu"], result["spilled"], result["bytes"]) == (None, False, None)
 
 
 def test_a_size_far_below_the_file_is_not_shown(server):
