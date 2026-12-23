@@ -27,7 +27,11 @@ def test_reads_only_this_threads_finished_turns(rig):
         conn.execute(text("UPDATE turn_logs SET token_usage_json=:u WHERE id=:id"),
                      {"u": json.dumps({"prompt_cache": record}), "id": rig.turn_id})
         conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
+            INSERT INTO sessions (id, bot_id, user_id, status, started_at)
+            VALUES (:id, :bot, :owner, 'archived', :started)
+        """), {"id": other, "bot": rig.bot, "owner": rig.user, "started": rig.now - timedelta(hours=1)})
+        conn.execute(text("""
+            INSERT INTO messages(bot_id, id, role, content, timestamp, session_id)
             VALUES (:bot, :message, 'user', 'other thread', 2, :session)
         """), {"bot": rig.bot, "message": message, "session": other})
         # Newer, but in another thread; and newer here, but still running.
