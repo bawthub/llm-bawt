@@ -925,14 +925,21 @@ async def cut_to_heard(message_id: str, request: Request):
     ``char_offset`` counts characters from the start of the stored reply; the
     cut snaps back to a word boundary. A reply still being generated has no
     row yet, so the cut is held and applied by its final write.
+
+    Chat bots only (TASK-3893): an agent's reply is a work record, so talking
+    over it never removes text from its history.
     """
+    from ...bot_types import is_chat_bot
+    from ...bots import BotManager
     from ...memory.heard_cut import PENDING_CUTS
 
     body = await read_body(request, HeardCutRequest)
     service = get_service()
     require_known_bot(body.bot_id, getattr(service, "config", None))
     effective_bot_id = body.bot_id or service._default_bot
-    owner =body.user_id.strip() if body.user_id and body.user_id.strip() else None
+    owner = body.user_id.strip() if body.user_id and body.user_id.strip() else None
+    if not is_chat_bot(BotManager(getattr(service, "config", None)).get_bot(effective_bot_id)):
+        return {"ok": True, "applied": False, "content": None}
     # Always hold it too: a turn still finishing would overwrite a cut made now.
     PENDING_CUTS.put(message_id, body.char_offset)
     try:
