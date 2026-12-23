@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from llm_bawt.memory.heard_cut import INTERRUPTION_MARK as MARK
 from llm_bawt.memory.heard_cut import PENDING_CUTS, heard_segments, heard_text
+from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.service.heard_reply import keep_full_reply, segments_for_page
 from llm_bawt.service.routes import history_pages
 from llm_bawt.sessions import session_events
@@ -50,6 +51,7 @@ def test_a_row_that_is_not_a_cut_of_the_log_has_no_segments(stored, full):
 @pytest.fixture
 def chat(private_app_pg):  # noqa: F811
     c = Chat(private_app_pg)
+    c.config = private_app_pg
     c.owner = f"sample-{uuid.uuid4().hex[:6]}"
 
     def reply(logged=FULL):
@@ -81,13 +83,15 @@ def test_cut_twice_then_undo_gives_the_exact_original(chat):
     page = [{"id": i, "role": "assistant", "content": chat.stored(i)} for i in (mid, other)]
     shown = segments_for_page(service, chat.bot, page)
     assert set(shown) == {mid} and "".join(s["text"] for s in shown[mid]) == FULL
-    assert [m["content"] for m in chat.backend.get_messages() if m["id"] == mid] == [f"Hello{MARK}"]
+    context = PostgreSQLShortTermManager(chat.config, bot_id=chat.bot)
+    assert [m.content for m in context.get_messages() if m.db_id == mid] == [f"Hello{MARK}"]
 
     assert keep_full_reply(chat.engine, chat.bot, mid, "someone-else") is None
     assert chat.stored(mid) == f"Hello{MARK}"
     for _ in range(2):
         assert keep_full_reply(chat.engine, chat.bot, mid, chat.owner) == {"content": FULL, "user_id": chat.owner}
         assert chat.stored(mid) == FULL
+    assert [m.content for m in context.get_messages() if m.db_id == mid] == [FULL]
     assert chat.stored(other) == FULL
 
 
