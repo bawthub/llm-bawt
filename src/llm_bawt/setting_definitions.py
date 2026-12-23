@@ -481,7 +481,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "turn_terminal_protocol_enabled": SettingDefinition(
         key="turn_terminal_protocol_enabled",
         type="bool",
-        default=False,
+        default=True,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_SYSTEM,
@@ -493,7 +493,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "terminal_recovery_mode": SettingDefinition(
         key="terminal_recovery_mode",
         type="str",
-        default="report",
+        default="recover",
         applies_to=(),
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_SYSTEM,

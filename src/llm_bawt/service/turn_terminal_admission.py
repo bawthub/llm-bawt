@@ -1,4 +1,4 @@
-"""Explicit DB-backed rollout for new terminal-protocol admissions only."""
+"""Which new turns use the terminal protocol: all but resets, unless switched off."""
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +6,7 @@ import asyncio
 from agent_bridge.maintenance import is_new_command
 
 from ..runtime_setting_resolution import resolve_bot_runtime_setting, resolve_global_runtime_setting
+from ..utils.config import has_database_credentials
 
 
 def protocol_admission_enabled(config, bot_id: str, *, user_prompt: str | None,
@@ -17,10 +18,12 @@ def protocol_admission_enabled(config, bot_id: str, *, user_prompt: str | None,
     legacy until their receipt text can be frozen in the terminal snapshot.
     Requiring the recovery writer prevents enabling admissions into a report-
     only pump. Turning admission off never disables already-marked recovery.
+    An install without a database keeps no turn rows, so it has nothing to mark.
     """
     if (not bot_id or not getattr(config, "REDIS_URL", None)
             or reset_intent or reset_only or session_policy not in (None, "continue")
-            or is_new_command(user_prompt or "")):
+            or is_new_command(user_prompt or "")
+            or not has_database_credentials(config)):
         return False
     if resolve_bot_runtime_setting(config, bot_id, "turn_terminal_protocol_enabled") is not True:
         return False

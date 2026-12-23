@@ -1,4 +1,4 @@
-"""Rollout is explicit, reset-safe, and never upgrades reserved/supplied IDs."""
+"""On by default, reset-safe, and never upgrades reserved/supplied IDs."""
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -9,9 +9,15 @@ from llm_bawt.service import turn_terminal_admission as mod
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 
 
-def test_defaults_leave_admission_off_and_pump_report_only():
-    assert SETTING_DEFINITIONS["turn_terminal_protocol_enabled"].default is False
-    assert SETTING_DEFINITIONS["terminal_recovery_mode"].default == "report"
+CONFIG = SimpleNamespace(REDIS_URL="redis://fixture", POSTGRES_PASSWORD="fixture")
+
+
+def test_a_bot_with_no_saved_setting_gets_the_protocol(monkeypatch):
+    # An empty settings table: the resolver returns the definition default.
+    monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver.resolve",
+                        lambda self, key, fallback=None: fallback)
+    assert mod.protocol_admission_enabled(CONFIG, "fixture", user_prompt="ordinary prompt")
+    assert not mod.protocol_admission_enabled(CONFIG, "fixture", user_prompt="/new")
     assert SETTING_DEFINITIONS["terminal_recovery_mode"].applies_to == ()
 
 
@@ -22,13 +28,16 @@ def test_defaults_leave_admission_off_and_pump_report_only():
 def test_admission_requires_explicit_enable_and_mutating_recovery(monkeypatch, enabled, mode, expected):
     monkeypatch.setattr(mod, "resolve_bot_runtime_setting", Mock(return_value=enabled))
     monkeypatch.setattr(mod, "resolve_global_runtime_setting", Mock(return_value=mode))
-    assert mod.protocol_admission_enabled(SimpleNamespace(REDIS_URL="redis://fixture"), "fixture",
+    assert mod.protocol_admission_enabled(CONFIG, "fixture",
                                           user_prompt="ordinary prompt") is expected
 
 
-@pytest.mark.parametrize("config", [SimpleNamespace(), SimpleNamespace(REDIS_URL=None), SimpleNamespace(REDIS_URL="")])
-def test_admission_without_recovery_transport_stays_legacy(monkeypatch, config):
-    resolve = Mock(side_effect=AssertionError("no transport must not consult rollout"))
+@pytest.mark.parametrize("config", [
+    SimpleNamespace(), SimpleNamespace(REDIS_URL=None), SimpleNamespace(REDIS_URL=""),
+    SimpleNamespace(REDIS_URL="redis://fixture", POSTGRES_PASSWORD=""),
+])
+def test_admission_without_redis_or_a_database_stays_legacy(monkeypatch, config):
+    resolve = Mock(side_effect=AssertionError("must not consult rollout"))
     monkeypatch.setattr(mod, "resolve_bot_runtime_setting", resolve)
     assert not mod.protocol_admission_enabled(config, "fixture", user_prompt="prompt")
     resolve.assert_not_called()
@@ -42,7 +51,7 @@ def test_admission_without_recovery_transport_stays_legacy(monkeypatch, config):
 def test_reset_receipt_paths_stay_legacy_without_setting_queries(monkeypatch, options):
     resolve = Mock(side_effect=AssertionError("ineligible reset must not consult rollout"))
     monkeypatch.setattr(mod, "resolve_bot_runtime_setting", resolve)
-    assert not mod.protocol_admission_enabled(SimpleNamespace(REDIS_URL="redis://fixture"), "fixture",
+    assert not mod.protocol_admission_enabled(CONFIG, "fixture",
                                                **{"user_prompt": "prompt", **options})
     resolve.assert_not_called()
 

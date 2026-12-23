@@ -1,7 +1,8 @@
-"""API-owned bounded terminal recovery pump; report-only unless opted in.
+"""API-owned bounded terminal recovery pump.
 
 Per-turn database leases, not process leadership, own work across replicas.
-Report-only is the default and does not claim, renew, abort or project anything.
+The app recovers by default (``terminal_recovery_mode``); a report-only pass does
+not claim, renew, abort or project anything.
 The caller supplies the shutdown Event and owns the loop's task lifetime.
 """
 from __future__ import annotations
