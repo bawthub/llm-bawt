@@ -53,6 +53,7 @@ from llm_bawt.mcp_server import ops_tools as _ops_tools
 from llm_bawt.mcp_server import profile_tools as _profile_tools
 from llm_bawt.mcp_server import session_tools as _session_tools
 from llm_bawt.mcp_server import search_tools as _search_tools
+from llm_bawt.mcp_server import secret_tools as _secret_tools
 from llm_bawt.mcp_server import schedule_tools as _schedule_tools
 from llm_bawt.mcp_server.catalog import CatalogFastMCP
 
@@ -942,6 +943,11 @@ def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # (tool name, real tool function, arguments, seeder)
+def _seed_secret_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_secret_tools, "trusted_caller", lambda tool, args: SimpleNamespace(kind="turn"))
+    monkeypatch.setattr(_secret_tools, "_stored", lambda name: (True, "2026-01-01T11:00:00+00:00"))
+
+
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
     ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
     ("tasks_list", task_tools.list_tasks, {"q": "sample"}, _seed_tasks),
@@ -1030,6 +1036,8 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
      {"text": "Widget ready", "bot_id": "sample", "voice": "test-voice"}, _seed_speech),
     ("context_recall", _recall_tools.context_recall,
      {"request": {"query": "why the blue relay theme", "sources": ["messages"]}}, _seed_recall),
+    ("secret_show", _secret_tools.secret_show,
+     {"name": "sample-router", "label": "Sample router", "username": "sample-admin"}, _seed_secret_show),
 ]
 
 

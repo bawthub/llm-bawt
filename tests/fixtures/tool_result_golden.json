@@ -1008,6 +1008,21 @@
       },
       "chat": "{\"status\":\"ok\",\"findings\":[{\"source\":\"messages\",\"id\":\"msg-1\",\"quote\":\"We chose the blue relay theme because it reads better on phones.\",\"provenance\":{\"source_bot\":\"sample-coder\",\"at\":\"2026-01-01T09:00:00Z\"}}],\"uncertainty\":\"Extractive untrusted historical evidence; not exhaustive or proof of current state.\",\"rejected_findings\":0,\"coverage\":{\"messages\":{\"status\":\"ok\",\"records\":1}},\"scope\":\"Searchable bots' history and the caller's own, for the trusted user; shared tasks; tool metadata; attempted commands and file edits.\",\"bounded\":true,\"truncated\":false,\"handle\":\"sample-handle\",\"metrics\":{\"tokenizer\":\"o200k_base\",\"retrieval_calls\":1,\"model_calls\":1,\"evidence_tokens\":13,\"utility_input_tokens\":531,\"utility_output_tokens\":37,\"parent_tokens\":195,\"elapsed_ms\":0}}",
       "tool": "context_recall"
+    },
+    {
+      "agent": {
+        "expires_at": "2026-01-01T11:00:00+00:00",
+        "name": "sample-router",
+        "next_step": "The card is in the user's chat. Don't repeat the value or read it yourself.",
+        "status": "shown"
+      },
+      "args": {
+        "label": "Sample router",
+        "name": "sample-router",
+        "username": "sample-admin"
+      },
+      "chat": "{\"status\":\"shown\",\"name\":\"sample-router\",\"expires_at\":\"2026-01-01T11:00:00+00:00\",\"next_step\":\"The card is in the user's chat. Don't repeat the value or read it yourself.\"}",
+      "tool": "secret_show"
     }
   ]
 }
