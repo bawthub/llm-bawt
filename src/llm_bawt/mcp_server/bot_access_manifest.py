@@ -35,6 +35,7 @@ NON_HISTORY_TOOLS = frozenset({
     "media_pipeline_status", "media_library_stats", "generate_image", "attachment_get", "pdf_convert", "speech_generate",
     "home_audio_devices", "home_audio_enqueue", "home_audio_status", "home_audio_cancel",
     "notify_user", "notifications_list", "schedule_wakeup", "playground_send", "ui_navigate",
+    "computer_use",  # TASK-3790: the caller's own user, while they have it switched on
     "playground_read",  # TASK-3948: the caller's own user; hides private bots' items itself
     "home_look_at",  # TASK-3335: coordinators only; the caller's own user
     "avatar_preset",  # TASK-3460: the caller's own user and avatar
