@@ -660,6 +660,30 @@ class TurnLogStore:
         if finished:
             reconcile_finished_tool_safely(self.engine, turn_id=turn_id)
 
+    def save_full_reply(
+        self, *, turn_id: str, message_id: str, response_text: str, latency_ms: float
+    ) -> bool:
+        """Commit a reply's whole text before its history row is cut (TASK-3893).
+
+        True only once the copy is durable. ``latency_ms`` is set by final
+        writes alone, so it also stops late partial text replacing the copy
+        while the turn is still open.
+        """
+        if self.engine is None:
+            return False
+        try:
+            with self.engine.begin() as conn:
+                return conn.execute(
+                    sa_text(
+                        "UPDATE turn_logs SET response_text = :t, assistant_message_id = :m, latency_ms = :l"
+                        " WHERE id = :id AND terminal_protocol_state IS NULL"
+                    ),
+                    {"t": response_text, "m": message_id, "l": latency_ms, "id": turn_id},
+                ).rowcount == 1
+        except Exception as e:
+            logger.warning("Saving the full reply failed for %s: %s", turn_id, e)
+            return False
+
     def update_partial_response(
         self, *, turn_id: str, response_text: str, reasoning: str | None = None
     ) -> None:
@@ -687,7 +711,7 @@ class TurnLogStore:
                         sa_text(
                             "UPDATE turn_logs SET response_text = :t, reasoning = :r"
                             " WHERE id = :id AND status = 'streaming'"
-                            " AND terminal_protocol_state IS NULL"
+                            " AND terminal_protocol_state IS NULL AND latency_ms IS NULL"
                         ),
                         {"t": response_text, "r": reasoning, "id": turn_id},
                     )
@@ -696,7 +720,7 @@ class TurnLogStore:
                         sa_text(
                             "UPDATE turn_logs SET response_text = :t"
                             " WHERE id = :id AND status = 'streaming'"
-                            " AND terminal_protocol_state IS NULL"
+                            " AND terminal_protocol_state IS NULL AND latency_ms IS NULL"
                         ),
                         {"t": response_text, "id": turn_id},
                     )

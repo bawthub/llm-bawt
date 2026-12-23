@@ -557,8 +557,10 @@ class PostgreSQLMessageMixin:
                 return row[0] or ""
             logged = conn.execute(text(
                 "SELECT response_text FROM turn_logs WHERE assistant_message_id = :id "
+                "AND latency_ms IS NOT NULL "  # set by the final write: not partial text
                 "ORDER BY created_at DESC LIMIT 1"), {"id": message_id}).scalar()
-            if not heard_segments(cut, logged):
+            whole = logged == row[0] or heard_segments(row[0] or "", logged)
+            if not whole or not heard_segments(cut, logged):
                 logger.warning("Heard cut skipped for %s: its turn log has no full copy", message_id)
                 return row[0] or ""
             params["content"] = cut
