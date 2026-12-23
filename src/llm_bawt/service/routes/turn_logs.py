@@ -96,7 +96,6 @@ def _records_to_calls(records: list[ToolCallRecord], *, turn_ended_at=None) -> l
             "tool": row.tool_name,
             "name": row.tool_name,
             "arguments": args,
-            "parameters": args,
             "result": result_value,
             "status": "interrupted" if interrupted else ("completed" if is_finished else "pending"),
             "call_id": row.call_id,
