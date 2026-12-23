@@ -37,6 +37,7 @@ class TurnPromptCache:
     _maintenance: bool = False
     _oauth_relay: bool = False
     _protection_write: dict | None = None
+    _written_ttl: str | None = None
 
     @classmethod
     def from_sdk_env(cls, env: Mapping, *, use_proxy: bool, access_path: str | None,
@@ -57,6 +58,7 @@ class TurnPromptCache:
             self._observation = None
             self._actual_model = None
             self._protection_write = None
+            self._written_ttl = None
 
     def suppress_estimate(self) -> None:
         """Compaction can put a maintenance request on the foreground stream."""
@@ -77,7 +79,7 @@ class TurnPromptCache:
         model = message.get("model")
         self._actual_model = model if isinstance(model, str) and model else None
         usage = message.get("usage")
-        if (self.route != "native" or self.sdk_ttl not in TTL_SECONDS or not self._session_id
+        if (self.route != "native" or not self._session_id
                 or not self._actual_model or not isinstance(message.get("id"), str)
                 or not isinstance(usage, dict)):
             return
@@ -92,6 +94,15 @@ class TurnPromptCache:
         # session estimate on resume. A matching, unmixed write supports only
         # a nominal estimate for the observed foreground request, not a reset.
         buckets = usage.get("cache_creation")
+        if isinstance(buckets, dict):
+            # What the provider says it wrote, whatever TTL we asked for. The
+            # longest one counts: part of the prompt lives that long.
+            for ttl in ("5m", "1h"):
+                size = buckets.get(_CREATION_FIELDS[ttl])
+                if type(size) is int and size > 0 and self._written_ttl != "1h":
+                    self._written_ttl = ttl
+        if self.sdk_ttl not in TTL_SECONDS:
+            return
         if (self._maintenance or not isinstance(buckets, dict) or not wrote or
                 (self.sdk_ttl == "5m" and (self.resumed or read or self._foreground_starts != 1))):
             return
@@ -116,6 +127,8 @@ class TurnPromptCache:
         }
         if self._session_id:
             result["sdk_session_ref"] = sdk_session_ref(self._session_id)
+        if self._written_ttl is not None:
+            result["written_ttl"] = self._written_ttl
         if self._protection_write is not None:
             result["protection_write"] = self._protection_write.copy()
         if self._actual_model:

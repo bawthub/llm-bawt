@@ -89,6 +89,20 @@ def test_unsupported_or_ambiguous_activity_has_no_estimate(ttl, proxy, five, hou
     assert "estimated_reuse_until_ms" not in cache.snapshot()
 
 
+@pytest.mark.parametrize(("ttl", "five", "hour", "written"), [
+    ("1h", 10, 0, "5m"), (None, 0, 10, "1h"), ("1h", 10, 10, "1h"), ("5m", 0, 0, None),
+])
+def test_records_the_ttl_the_provider_reports_writing(ttl, five, hour, written):
+    cache = attempt(ttl)
+    cache.bind_session("fixture")
+    cache.observe_start(activity(five=five, hour=hour, read=5), session_id="fixture", parent=None)
+    cache.observe_start(activity(read=20), session_id="fixture", parent=None)
+    assert cache.snapshot().get("written_ttl") == written
+    assert "observed_at_ms" in cache.snapshot()  # recorded even when no TTL was set
+    cache.bind_session("replacement")
+    assert "written_ttl" not in cache.snapshot()
+
+
 def test_unbound_stream_and_compaction_cannot_claim_reuse():
     cache = attempt("1h")
     event = activity(hour=5000)

@@ -25,8 +25,9 @@ class AutoNewDecision:
     resident_tokens: int
     compact_threshold: int
     usage_turn_id: str | None
-    # TASK-3394: "compact" (the previous turn ended near the threshold) or
-    # "idle_gap" (the session went quiet for conversation_gap_hours).
+    # TASK-3394: "compact" (the previous turn ended near the threshold),
+    # "idle_gap" (the session went quiet for conversation_gap_hours) or
+    # "cache_expired" (TASK-3918: a person wrote after the prompt cache expired).
     reason: str = "compact"
     idle_seconds: float | None = None
 
@@ -110,11 +111,13 @@ def idle_gap_hours(llm_bawt: Any, *, is_agent: bool) -> float:
 def fresh_session_due(
     service: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
     backend_name: str, thread_binding: dict | None, is_agent: bool,
+    from_person: bool = False,
 ) -> AutoNewDecision | None:
     """The one automatic fresh-session decision for chat and agent bots.
 
     The idle gap applies to both bot types. The compact-threshold trigger is
-    agent-only: chat bots compact in place at turn end (TASK-3189).
+    agent-only: chat bots compact in place at turn end (TASK-3189). The expired
+    cache trigger is agent-only too, and only for a person's message.
     """
     if is_agent and backend_name not in AUTO_NEW_BACKENDS:
         return None  # no bridge that can reset with the message attached
@@ -124,9 +127,58 @@ def fresh_session_due(
     )
     if decision is not None or not is_agent:
         return decision
-    return auto_new_due(
+    decision = auto_new_due(
         service, llm_bawt, bot_id=bot_id, user_id=user_id,
         backend_name=backend_name, thread_binding=thread_binding,
+    )
+    if decision is not None or not from_person:
+        return decision
+    return cache_expired_due(
+        service, llm_bawt, bot_id=bot_id, user_id=user_id,
+        backend_name=backend_name, thread_binding=thread_binding,
+    )
+
+
+def cache_expired_due(
+    service: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
+    backend_name: str, thread_binding: dict | None, now: float | None = None,
+) -> AutoNewDecision | None:
+    """Start fresh once the session's own prompt cache has expired (TASK-3918).
+
+    Only Claude Code records a cache expiry. An unknown expiry, an explicitly
+    opened thread or any read failure keeps the session.
+    """
+    import time
+
+    binding = thread_binding or {}
+    session_id = binding.get("thread_session_id")
+    if backend_name != "claude-code" or binding.get("explicit_thread") or not session_id:
+        return None
+    try:
+        from ...runtime_setting_resolution import resolve_bot_runtime_setting
+        from .cache_expiry import session_cache_expiry
+
+        if not _truthy(resolve_bot_runtime_setting(
+                service.config, bot_id, "agent_auto_new_cache_expired")):
+            return None
+        bot_config = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
+        model = str(bot_config.get("model") or "")
+        expiry = session_cache_expiry(
+            service.config, bot_id=bot_id, user_id=user_id, session_id=session_id,
+            # A provider prefix ("openai_chatgpt/...") goes through the proxy.
+            native_model=bool(model) and "/" not in model,
+        )
+    except Exception:
+        log.warning("prompt cache expiry check failed for bot=%s; keeping session",
+                    bot_id, exc_info=True)
+        return None
+    current = time.time() if now is None else now
+    if expiry is None or current < expiry.expires_at:
+        return None
+    return AutoNewDecision(
+        percent_used=0, trigger_percent=0, resident_tokens=0, compact_threshold=0,
+        usage_turn_id=expiry.turn_id, reason="cache_expired",
+        idle_seconds=current - expiry.last_used_at,
     )
 
 
@@ -217,6 +269,30 @@ def auto_new_source_allowed(service: Any, request: Any) -> bool:
         return False
     producer = metadata.get("_request_identity_producer")
     return bool(producer) and producer not in NO_AUTO_NEW_PRODUCERS
+
+
+def sent_by_person(service: Any, request: Any) -> bool:
+    """Whether a person wrote this turn's message (TASK-3918).
+
+    A bot woken by another bot, a schedule, a finished job or an approval is
+    mid-task. The delivery row's admission stamp decides, never request fields.
+    """
+    if (getattr(request, "_internal_approval_claim", None) is not None
+            or getattr(request, "_internal_inter_bot_sender_id", None)
+            or getattr(request, "answered_question_id", None)):
+        return False
+    inbound = getattr(request, "inter_bot_delivery_id", None)
+    if not inbound:
+        return True
+    dispatcher = getattr(service, "_inter_bot_dispatcher", None)
+    try:
+        record = dispatcher.store.get(inbound) if dispatcher is not None else None
+    except Exception:
+        return False
+    metadata = getattr(record, "metadata", None) or {}
+    author = getattr(record, "author", None)
+    return (metadata.get("_request_identity_producer") == "ordinary"
+            and getattr(author, "entity_type", None) == "user")
 
 
 def replayed_auto_new(

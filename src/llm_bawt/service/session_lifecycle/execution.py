@@ -474,7 +474,9 @@ class NewSessionExecution:
         plan = AgentResetPlan.from_request(request, user_prompt, thread_binding)
         if (plan is None and is_agent and not prompt_record and not delivery_id
                 and not user_prompt.lstrip().startswith("/")):
-            from .auto_new import auto_new_source_allowed, fresh_session_due, replayed_auto_new
+            from .auto_new import (
+                auto_new_source_allowed, fresh_session_due, replayed_auto_new, sent_by_person,
+            )
 
             # TASK-3303: any source but retries/setup rotates. A delivery's
             # rotation is keyed to that delivery (like a delivered /new), so
@@ -493,7 +495,7 @@ class NewSessionExecution:
                     decision = fresh_session_due(
                         service, llm_bawt, bot_id=bot_id, user_id=auto_user,
                         backend_name=backend_name, thread_binding=thread_binding,
-                        is_agent=True,
+                        is_agent=True, from_person=sent_by_person(service, request),
                     )
             if decision is not None:
                 delivery_id = inbound or None

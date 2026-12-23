@@ -454,6 +454,20 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "How close to the model's compact size a turn must end before the next message starts a new session. 0 turns it off."
         ),
     ),
+    # TASK-3918: the expiry comes from the session's own cache record, so
+    # prompt_cache_ttl is the only place a cache lifetime is set.
+    "agent_auto_new_cache_expired": SettingDefinition(
+        key="agent_auto_new_cache_expired",
+        type="bool",
+        default=False,
+        applies_to=("agent",),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_AGENTS,
+        label="Start fresh when the prompt cache expires",
+        help=(
+            "When a Claude bot's prompt cache has expired, your next message starts a new session. The usual recap carries over, but finer detail from the old session doesn't. Messages from other bots, schedules and finished jobs keep the session."
+        ),
+    ),
     "bot_send_wait_seconds": SettingDefinition(
         key="bot_send_wait_seconds",
         type="int",

@@ -1,0 +1,100 @@
+"""TASK-3918: has the session's prompt cache expired since it was last used?
+
+The expiry is what the session itself recorded: the TTL its last turn ran with
+(or the provider reported writing), counted from that turn's last request.
+``None`` means unknown, and an unknown expiry never costs a session.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text
+
+from agent_bridge.prompt_cache import normalize_prompt_cache_ttl
+
+TTL_SECONDS = {"5m": 300, "1h": 3600}
+
+# The thread's newest finished turns. A failed turn can end without a usage
+# record, so look a little further back for the last one that has it.
+_RECENT_TURNS = text("""
+    SELECT t.id, t.ended_at, t.token_usage_json
+    FROM turn_logs t
+    JOIN messages m ON m.bot_id=:storage_bot AND m.id=t.trigger_message_id
+    WHERE t.bot_id=:bot AND t.user_id=:user AND m.session_id=:session
+      AND t.ended_at IS NOT NULL
+    ORDER BY t.created_at DESC, t.id DESC LIMIT 10
+""")
+
+
+@dataclass(frozen=True)
+class CacheExpiry:
+    last_used_at: float
+    ttl_seconds: int
+    turn_id: str
+
+    @property
+    def expires_at(self) -> float:
+        return self.last_used_at + self.ttl_seconds
+
+
+def _record(turn: Mapping[str, Any]) -> dict | None:
+    try:
+        usage = json.loads(turn.get("token_usage_json") or "null")
+    except (TypeError, ValueError):
+        return None
+    record = usage.get("prompt_cache") if isinstance(usage, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def cache_expiry(
+    turns: Sequence[Mapping[str, Any]], *, configured_ttl: Any, native_model: bool,
+) -> CacheExpiry | None:
+    """The expiry shown by a thread's finished turns, newest first.
+
+    ``configured_ttl`` is only for a thread with no cache record at all. A
+    record that says its TTL was unset or not applicable is an answer: unknown.
+    """
+    if not turns:
+        return None
+    newest = turns[0]
+    record = next((r for r in map(_record, turns) if r is not None), None)
+    if record is None:
+        ttl = normalize_prompt_cache_ttl(configured_ttl) if native_model else None
+    elif record.get("route") == "proxy":
+        ttl = None
+    else:
+        ttl = (normalize_prompt_cache_ttl(record.get("written_ttl"))
+               or normalize_prompt_cache_ttl(record.get("sdk_ttl")))
+    if ttl is None:
+        return None
+    observed = (_record(newest) or {}).get("observed_at_ms")
+    if type(observed) in (int, float) and observed > 0:
+        last_used = observed / 1000
+    else:
+        # This turn didn't record its last request; it can't be later than its end.
+        last_used = newest["ended_at"].timestamp()
+    return CacheExpiry(last_used, TTL_SECONDS[ttl], str(newest["id"]))
+
+
+def session_cache_expiry(
+    config: Any, *, bot_id: str, user_id: str, session_id: str, native_model: bool,
+) -> CacheExpiry | None:
+    from ...memory.postgresql import _sanitize_table_name
+    from ...runtime_setting_resolution import resolve_bot_runtime_setting
+    from ...utils.db import get_shared_engine
+
+    engine = get_shared_engine(config)
+    if engine is None:
+        return None
+    with engine.connect() as conn:
+        turns = conn.execute(_RECENT_TURNS, {
+            "bot": bot_id, "storage_bot": _sanitize_table_name(bot_id),
+            "user": user_id, "session": session_id,
+        }).mappings().all()
+    return cache_expiry(
+        turns, native_model=native_model,
+        configured_ttl=resolve_bot_runtime_setting(config, bot_id, "prompt_cache_ttl"),
+    )

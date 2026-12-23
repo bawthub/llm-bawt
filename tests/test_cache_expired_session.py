@@ -1,0 +1,152 @@
+"""TASK-3918: a person's message starts fresh once the session's prompt cache expired."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from llm_bawt.service.session_lifecycle import auto_new, cache_expiry as expiry_module
+from llm_bawt.service.session_lifecycle.auto_new import (
+    AutoNewDecision, cache_expired_due, fresh_session_due, sent_by_person,
+)
+from llm_bawt.service.session_lifecycle.cache_expiry import CacheExpiry, cache_expiry
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+
+LAST_USE = 1_000_000.0
+KEY = "agent_auto_new_cache_expired"
+
+
+def turn(turn_id="t1", *, ended=LAST_USE + 40, observed=LAST_USE, record=True, **fields):
+    cache = {"route": "native", "sdk_ttl": "5m", **fields}
+    if observed is not None:
+        cache["observed_at_ms"] = int(observed * 1000)
+    return {"id": turn_id, "ended_at": datetime.fromtimestamp(ended, timezone.utc),
+            "token_usage_json": json.dumps({"prompt_cache": cache}) if record else None}
+
+
+def expires(turns, *, configured=None, native=True):
+    found = cache_expiry(turns, configured_ttl=configured, native_model=native)
+    return found.expires_at if found else None
+
+
+def test_the_setting_is_a_per_bot_switch_that_ships_off():
+    switch = SETTING_DEFINITIONS[KEY]
+    assert (switch.type, switch.default, switch.applies_to) == ("bool", False, ("agent",))
+
+
+@pytest.mark.parametrize(("fields", "seconds"), [
+    ({"sdk_ttl": "5m"}, 300), ({"sdk_ttl": "1h"}, 3600),
+    # The provider's own report wins over the TTL we asked for.
+    ({"sdk_ttl": "1h", "written_ttl": "5m"}, 300), ({"sdk_ttl": "unset", "written_ttl": "1h"}, 3600),
+])
+def test_expiry_counts_from_the_last_cache_use(fields, seconds):
+    # The configured TTL never overrides what the turn ran with.
+    assert expires([turn(**fields)], configured="1h") == LAST_USE + seconds
+
+
+@pytest.mark.parametrize("turns", [
+    [], [turn(sdk_ttl="unset")], [turn(route="proxy", sdk_ttl="not_applicable")],
+    [turn("failed", record=False), turn(route="proxy", sdk_ttl="not_applicable")],
+])
+def test_unknown_expiry_is_not_guessed(turns):
+    assert expires(turns, configured="5m") is None
+
+
+def test_a_later_turn_without_a_record_only_extends_the_expiry():
+    later = turn("failed", ended=LAST_USE + 900, record=False)
+    assert expires([later, turn()]) == LAST_USE + 900 + 300
+    assert expires([turn(observed=None)]) == LAST_USE + 40 + 300
+
+
+def test_no_record_at_all_uses_the_resolved_ttl_for_a_native_model():
+    bare = [turn(record=False)]
+    assert expires(bare, configured="1h") == LAST_USE + 40 + 3600
+    assert expires(bare, configured=None) is None
+    assert expires(bare, configured="1h", native=False) is None
+
+
+@pytest.fixture
+def rows(monkeypatch):
+    stored: dict = {}
+
+    class Store:
+        def __init__(self, config):
+            self.engine = object()
+
+        def get_scope_settings(self, scope_type, scope_id):
+            return dict(stored.get((scope_type, scope_id), {}))
+
+    monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsStore", Store)
+    monkeypatch.setattr(expiry_module, "session_cache_expiry",
+                        lambda *_a, **_kw: CacheExpiry(LAST_USE, 300, "t1"))
+    return stored
+
+
+def due(now=LAST_USE + 300, *, backend="claude-code", binding=None):
+    llm = SimpleNamespace(client=SimpleNamespace(_bot_config={"model": "claude-fixture"}))
+    return cache_expired_due(
+        SimpleNamespace(config=SimpleNamespace()), llm, bot_id="sample", user_id="u",
+        backend_name=backend, thread_binding=binding or {"thread_session_id": "s1"}, now=now)
+
+
+@pytest.mark.parametrize(("global_value", "bot_value", "rotates"), [
+    (None, None, False), (True, None, True), (True, False, False), (False, True, True),
+])
+def test_global_value_with_a_bot_override_both_ways(rows, global_value, bot_value, rotates):
+    if global_value is not None:
+        rows[("global", "*")] = {KEY: global_value}
+    if bot_value is not None:
+        rows[("bot", "sample")] = {KEY: bot_value}
+    assert (due() is not None) is rotates
+
+
+def test_rotates_only_from_the_moment_of_expiry(rows):
+    rows[("global", "*")] = {KEY: True}
+    assert due(LAST_USE + 299.9) is None
+    decision = due(LAST_USE + 300)
+    assert (decision.reason, decision.usage_turn_id, decision.idle_seconds) == ("cache_expired", "t1", 300)
+
+
+def test_threads_other_backends_and_failed_reads_keep_the_session(rows, monkeypatch):
+    rows[("global", "*")] = {KEY: True}
+    assert due(binding={"thread_session_id": "s1", "explicit_thread": True}) is None
+    assert due(backend="codex") is None
+    monkeypatch.setattr(expiry_module, "session_cache_expiry", Mock(side_effect=RuntimeError("db")))
+    assert due() is None
+
+
+def _service(producer, author="user"):
+    record = SimpleNamespace(metadata={"_request_identity_producer": producer},
+                             author=SimpleNamespace(entity_type=author))
+    return SimpleNamespace(_inter_bot_dispatcher=SimpleNamespace(
+        store=SimpleNamespace(get=lambda _id: record)))
+
+
+@pytest.mark.parametrize(("producer", "author", "person"), [
+    ("ordinary", "user", True), ("ordinary", "bot", False), ("bot", "bot", False),
+    ("bot", "user", False), ("schedule", "bot", False), ("retry", "user", False),
+])
+def test_only_a_persons_own_message_counts(producer, author, person):
+    request = SimpleNamespace(inter_bot_delivery_id="d1")
+    assert sent_by_person(_service(producer, author), request) is person
+
+
+def test_a_direct_chat_request_is_a_person_but_a_continuation_is_not():
+    assert sent_by_person(None, SimpleNamespace())
+    assert not sent_by_person(None, SimpleNamespace(_internal_approval_claim=("r", "t")))
+    assert not sent_by_person(None, SimpleNamespace(answered_question_id="q1"))
+
+
+@pytest.mark.parametrize("from_person", [True, False])
+def test_the_shared_decision_skips_wake_ups(monkeypatch, from_person):
+    expired = AutoNewDecision(0, 0, 0, 0, "t1", reason="cache_expired")
+    monkeypatch.setattr(auto_new, "idle_gap_due", lambda *_a, **_kw: None)
+    monkeypatch.setattr(auto_new, "idle_gap_hours", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(auto_new, "auto_new_due", lambda *_a, **_kw: None)
+    monkeypatch.setattr(auto_new, "cache_expired_due", lambda *_a, **_kw: expired)
+    decision = fresh_session_due(None, None, bot_id="b", user_id="u", backend_name="claude-code",
+                                 thread_binding=None, is_agent=True, from_person=from_person)
+    assert decision is (expired if from_person else None)
