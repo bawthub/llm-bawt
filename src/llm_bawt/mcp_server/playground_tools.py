@@ -219,11 +219,12 @@ def _readable_bots(caller) -> frozenset[str]:
 
 
 def _summary(row: dict) -> dict:
+    # No task_id: a revision keeps the last one, which a private bot may have set.
     view = public_view(row)
     out = {"id": view["id"], "title": view["title"], "note": view["note"],
            "sender_bot_id": view["sender_bot_id"], "kind": view["kind"],
            "date": view["updated_at"] or view["created_at"],
-           "revised_by_bot_id": view["revised_by_bot_id"], "task_id": view["task_id"]}
+           "revised_by_bot_id": view["revised_by_bot_id"]}
     return {key: value for key, value in out.items() if value is not None}
 
 
@@ -255,8 +256,9 @@ def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict:
     if not playground.store.readable(caller.user_id, bots, artifact_id=artifact_id):
         return {"error": "not_found"}  # unknown, deleted and private look the same
     row = playground.store.get(artifact_id, caller.user_id)
-    # A revision or delete can land between the two reads: check what was fetched.
-    if (row is None or row["expired_at"] is not None or row["sender_bot_id"] not in bots
+    # A revision, trash or delete can land between the two reads: check what was fetched.
+    if (row is None or row["expired_at"] is not None or row["trashed_at"] is not None
+            or row["sender_bot_id"] not in bots
             or (row["revised_by_bot_id"] or caller.bot_id) not in bots):
         return {"error": "not_found"}
     result = {**_summary(row), "revision": row["revision"] or 1}

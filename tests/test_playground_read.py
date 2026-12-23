@@ -96,6 +96,32 @@ def test_private_bots_items_exist_only_for_that_bot(pg, monkeypatch):
     assert _read(id=private["id"])["text"] == "hello"
 
 
+def test_a_private_revisions_task_does_not_outlive_it(pg):
+    row = _send(pg, "Shared")
+    for bot, task in (("secretive", "TASK-1"), ("scout", None)):
+        pg.revise(row["id"], user_id=USER, bot_id=bot, title="Shared", note=None,
+                  source=source_from_inline("public again", "text"), task_id=task)
+    assert pg.store.get(row["id"], USER)["task_id"] == "TASK-1"
+    for item in (_read()["items"][0], _read(id=row["id"])):
+        assert item["title"] == "Shared" and "TASK-1" not in str(item)
+
+
+@pytest.mark.parametrize("remove", [
+    lambda pg, item: pg.store.set_state(item, USER, "trash"),
+    lambda pg, item: pg.expire(item, USER),
+])
+def test_an_item_removed_during_the_read_is_not_returned(pg, monkeypatch, remove):
+    row = _send(pg)
+    get = pg.store.get
+
+    def removed_first(artifact_id, user_id):
+        monkeypatch.setattr(pg.store, "get", get)
+        remove(pg, artifact_id)
+        return get(artifact_id, user_id)
+    monkeypatch.setattr(pg.store, "get", removed_first)
+    assert _read(id=row["id"]) == {"error": "not_found"}
+
+
 def test_reading_changes_nothing(pg):
     row = _send(pg)
     before = pg.store.get(row["id"], USER)
