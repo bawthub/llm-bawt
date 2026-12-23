@@ -24,12 +24,23 @@ logger = logging.getLogger(__name__)
 MAX_ROUND_IMAGES = 8
 #: Larger pictures are scaled down before they go to the model.
 MAX_PASS_BYTES = 1024 * 1024
-#: How a provider says it won't take a picture: a request error whose text says
-#: images are unsupported or invalid. llama.cpp sends its "not supported" as a 500.
-_REQUEST_ERRORS = frozenset({400, 404, 415, 422})
-_IMAGE = re.compile(r"image|vision|multimodal|modalit", re.I)
-_UNSUPPORTED = re.compile(r"unsupported|(not|n't) support|only support|support(s|ed)? (image|vision|only)", re.I)
-_INVALID = re.compile(r"invalid|unknown variant|(not|n't|unable to|failed to) (process|decode|read)|too large|exceed", re.I)
+#: How a provider says it won't take a picture. One phrase must name the image
+#: itself as unsupported or unreadable: an error that merely mentions images
+#: (context length, another parameter, an outage) must surface as it is.
+#: llama.cpp sends its "image input is not supported" as a 500.
+_REFUSAL_STATUSES = frozenset({400, 404, 415, 422, 500})
+_IMAGE = r"[`'\"]?(?:images?|image_url|vision|multimodal)\b[`'\"]?"
+_INPUT = r"(?: (?:inputs?|content|parts?|urls?|types?|messages?|data))*"
+#: Ends the phrase, so "image generation" or "image tokens" is not the image itself.
+_END = r"(?! (?!(?:and|or|for|in|with|on|at|by|via|yet)\b)\w)"
+_REFUSAL = re.compile("|".join((
+    rf"{_IMAGE}{_INPUT} (?:is|are) (?:not |only |un)(?:currently )?support",
+    rf"(?:not|n't|that) support (?:any |the )?{_IMAGE}{_INPUT}{_END}",
+    rf"unsupported {_IMAGE}{_INPUT}{_END}",
+    rf"unknown variant {_IMAGE}",
+    rf"(?:invalid|malformed|not (?:represent )?a valid) {_IMAGE}{_INPUT}{_END}",
+    rf"(?:not|n't|unable to|failed to) (?:process|decode|read) (?:the |your )?{_IMAGE}{_INPUT}{_END}",
+)), re.I)
 
 
 def _data_url(block: Any) -> str | None:
@@ -94,13 +105,9 @@ def images_message(calls: Sequence[Any], definition: dict[str, Any] | None) -> "
 def _refuses_images(error: Exception) -> bool:
     from ..clients.base import api_error_text
 
-    status = getattr(error, "status_code", None)
-    if status not in _REQUEST_ERRORS and status != 500:
+    if getattr(error, "status_code", None) not in _REFUSAL_STATUSES:
         return False
-    text = api_error_text(error)
-    if not _IMAGE.search(text):
-        return False
-    return bool(_UNSUPPORTED.search(text) or (status != 500 and _INVALID.search(text)))
+    return bool(_REFUSAL.search(api_error_text(error)))
 
 
 def drop_refused_images(error: Exception, messages: list["Message"]) -> bool:

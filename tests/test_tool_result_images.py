@@ -130,7 +130,16 @@ def _error(status, text):
     (503, "vision backend temporarily unavailable", False),
     (500, "image worker crashed, contact support", False),
     (429, "image input is not supported on this tier", False),
+    (404, "No endpoints found that support image input", True),
+    (400, "Invalid content type. image_url is only supported by certain models.", True),
+    (400, "This model does not support images", True),
+    (400, "You uploaded an unsupported image. Please make sure your image is valid.", True),
+    (400, "{'error': {'message': 'Could not process image'}}", True),
     (400, "maximum context length exceeded", False),
+    (400, "Maximum context length exceeded (including image tokens)", False),
+    (400, "Invalid max_tokens: image tokens exceed the limit", False),
+    (400, "temperature is not supported for vision models", False),
+    (400, "This model does not support image generation", False),
 ])
 def test_only_a_clear_refusal_drops_the_picture(status, text, refused):
     messages = [images_message([_call("data:image/png;base64,AAAA")], {})]
