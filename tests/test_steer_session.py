@@ -230,6 +230,35 @@ def test_send_during_a_reset_becomes_the_next_turn(rig, prompt, message):
     rig.memory.add_message.assert_not_called()
 
 
+@pytest.mark.parametrize("message", ["correct", "/compact"])
+def test_send_while_a_turn_refreshes_itself_becomes_the_next_turn(rig, message):
+    """TASK-3940: auto_new rotates inside an ordinary turn, before its message
+    is stored and its run bound. The second send waits instead of failing."""
+    rig.turn.agent_request_id = rig.turn.agent_backend = rig.turn.agent_steer_caps = None
+    with rig.engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM messages")
+    with pytest.raises(HTTPException) as caught:
+        run(rig, session_id=None, message=message)
+    assert (caught.value.status_code, caught.value.detail) == (409, "no_active_run")
+    rig.sub.send_steer.assert_not_awaited()
+    rig.queue.assert_not_awaited()
+    rig.memory.add_message.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["exact_recovery", "bot_delivery"])
+def test_only_a_users_send_waits_out_an_unbound_turn(rig, case):
+    rig.turn.agent_request_id = None
+    with rig.engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM messages")
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(chat.steer_active_turn(
+            rig.service, request(session_id=None, allow_queue=case != "exact_recovery"),
+            steer_request_id="delivery-steer" if case == "bot_delivery" else None,
+        ))
+    assert (caught.value.status_code, caught.value.detail) == (409, "session_unavailable")
+    rig.sub.send_steer.assert_not_awaited()
+
+
 @pytest.mark.parametrize("case", ["ordinary_turn", "newspaper", "exact_recovery", "bot_delivery"])
 def test_only_a_users_send_during_a_reset_is_released(rig, case):
     rig.turn.user_prompt = {"ordinary_turn": "working", "newspaper": "/newspaper"}.get(case, "/new")

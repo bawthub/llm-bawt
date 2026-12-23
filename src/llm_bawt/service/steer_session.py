@@ -65,14 +65,18 @@ def voice_steer_target_ready(conn, active, *, bot_id: str, user_id: str, session
 
 
 def _waits_out_reset(request, turn) -> bool:
-    """A send during a ``/new``, typed or automatic, is the next turn's message.
+    """A send while the conversation is being refreshed is the next turn's message.
 
-    The reset's own message is stored only after the rotation, so its turn has
-    no conversation to match (TASK-3940). Exact-turn recovery still fails.
+    A turn stores its own message only after any rotation, so until then it has
+    no conversation to match (TASK-3940). That is a ``/new``, or a turn whose
+    run is not bound yet: the run is bound after its message is stored, so
+    nothing has started, including while the turn refreshes itself (auto_new).
+    Exact-turn recovery still fails.
     """
     from agent_bridge.maintenance import is_new_command
 
-    return bool(getattr(request, "allow_queue", True)) and is_new_command(getattr(turn, "user_prompt", None))
+    return bool(getattr(request, "allow_queue", True)) and (
+        not getattr(turn, "agent_request_id", None) or is_new_command(getattr(turn, "user_prompt", None)))
 
 
 def require_steer_session(
@@ -80,7 +84,7 @@ def require_steer_session(
 ) -> str:
     """Fail before side effects if the exact target has no owned durable session.
 
-    ``composer`` marks the user's own send: during a reset it gets the definite
+    ``composer`` marks the user's own send: during a refresh it gets the definite
     ``no_active_run``, which every client answers with ordinary admission.
     """
     try:
