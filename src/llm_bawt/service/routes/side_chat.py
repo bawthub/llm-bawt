@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from ...bot_types import durable_agent_backend
 from ...bots import BotManager
 from ..dependencies import get_service
-from ..side_chat import SideChatRefused, end_side, get_side, open_side, publish_side
+from ..side_chat import SideChatRefused, end_side, get_side, open_side, publish_side, recent_sides
 from .sessions import _resolve_user
 
 router = APIRouter()
@@ -29,10 +29,12 @@ def _target(bot_id: str, user: str | None):
 
 @router.get("/v1/bots/{bot_id}/side", tags=["Sessions"])
 async def read_side_chat(bot_id: str, user: str | None = Query(None)):
-    """The open side chat (``side`` is null when none) and whether this bot has them."""
+    """The open side chat (null when none), the newest ended ones, and whether
+    this bot has side chats at all."""
     _, engine, slug, user_id, supported = await asyncio.to_thread(_target, bot_id, user)
     side = await asyncio.to_thread(get_side, engine, slug, user_id) if supported else None
-    return {"side": side, "supported": supported}
+    recent = await asyncio.to_thread(recent_sides, engine, slug, user_id)
+    return {"side": side, "recent": recent, "supported": supported}
 
 
 @router.post("/v1/bots/{bot_id}/side", tags=["Sessions"])

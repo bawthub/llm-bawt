@@ -84,6 +84,10 @@ def test_running_side_refuses_end_then_ends_and_reopens_fresh(rig, turns):
     ended = side_chat.end_side(rig.engine, rig.bot, rig.user)
     assert ended["status"] == "ended" and ended["ended_at"]
     assert side_chat.get_side(rig.engine, rig.bot, rig.user) is None
+    assert [row["session_id"] for row in side_chat.recent_sides(
+        rig.engine, rig.bot, rig.user)] == [side["session_id"]]
+    assert side_chat.read_side_state(rig.engine, side["session_id"]) == "ended"
+    assert side_chat.read_side_state(rig.engine, rig.session_id) is None
     fresh, created = side_chat.open_side(rig.engine, rig.bot, rig.user)
     assert created and fresh["session_id"] != side["session_id"]
 

@@ -409,7 +409,11 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         except TargetBusy as refused:  # TASK-1233 C4: refuse a direct start in-band
             if admission_claim is not None or not (side or hasattr(refused, "status_code")):
                 raise  # a durable producer defers it as TargetBusy (not an attempt)
-            log.api_error(ctx, f"admission refused: {refused}", getattr(refused, "status_code", 409))
+            if side and not hasattr(refused, "status_code"):
+                from .side_chat import SideChatRefused
+
+                refused = SideChatRefused("side_busy")
+            log.api_error(ctx, f"admission refused: {refused}", refused.status_code)
             for event in request_failed_events(response_id, created, model_alias, refused):
                 yield event
             return

@@ -58,6 +58,14 @@ def side_state(conn, session_id: str | None) -> str | None:
     return "ended" if meta.get(SIDE_ENDED_AT) else "open"
 
 
+def read_side_state(engine, session_id: str | None) -> str | None:
+    """:func:`side_state` on its own connection."""
+    if engine is None or not (session_id or "").strip():
+        return None
+    with engine.connect() as conn:
+        return side_state(conn, session_id.strip())
+
+
 _SIDE_IDS = text(
     "SELECT id, session_metadata FROM sessions WHERE id IN :ids"
 ).bindparams(bindparam("ids", expanding=True))
@@ -126,6 +134,13 @@ def get_side(engine, bot_id: str, user_id: str) -> dict | None:
     with engine.connect() as conn:
         row = _open_row(conn, bot_id, user_id)
         return _view(row, running=side_running(conn, bot_id)) if row else None
+
+
+def recent_sides(engine, bot_id: str, user_id: str) -> list[dict]:
+    """The newest ended side chats, newest first."""
+    with engine.connect() as conn:
+        return [_view(row, running=False) for row in _sides(conn, bot_id, user_id)
+                if row["meta"].get(SIDE_ENDED_AT)]
 
 
 def _main_session(conn, bot_id: str, user_id: str) -> str:

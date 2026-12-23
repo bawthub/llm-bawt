@@ -332,6 +332,10 @@ async def steer_active_turn(
     user_id = request.user_id.strip().lower() or default_user_id()
     if turn.bot_id != bot_id or (turn.user_id or "").lower() != user_id:
         raise HTTPException(status_code=409, detail="Turn ownership mismatch")
+    if getattr(turn, "lane", "main") == "side":
+        # TASK-3887: a side chat takes no mid-run input. A steer that Stop swept
+        # is queued again as ordinary work, which only main runs.
+        raise HTTPException(status_code=409, detail="side_busy")
     # Inter-bot steers pass their sender; a composer steer is the turn owner's.
     author = author or AuthorReference.user(user_id)
     from agent_bridge.maintenance import is_compact_command
@@ -1210,6 +1214,14 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         request._http_selected_session_owner = (
             row.get("id"), row.get("bot_id"), row.get("user_id"),
         )
+
+    if request.lane == "side":
+        from ..side_chat import read_side_state
+
+        # TASK-3887: a side send that lost its session must never land in main.
+        engine = service._turn_log_store.engine
+        if await asyncio.to_thread(read_side_state, engine, request.session_id) != "open":
+            raise HTTPException(status_code=409, detail="side_ended")
 
     # After the read-only thread check (its 404/410 answer first), before any
     # session or delivery is written.

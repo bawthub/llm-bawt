@@ -89,6 +89,12 @@ class ChatCompletionRequest(BaseModel):
         "threads existed. Requested session must belong to (bot, user); "
         "deleted threads answer 410.",
     )
+    lane: Literal["main", "side"] | None = Field(
+        default=None, exclude=True,
+        description="TASK-3887: 'side' asserts session_id is this bot's open side "
+        "chat; anything else answers 409 side_ended and nothing is stored. It "
+        "never selects a lane by itself: the session does.",
+    )
     augment_memory: bool = Field(default=True, description="Whether to augment with memory context")
     include_summaries: bool = Field(default=True, description="Whether to inject conversation summary records into context")
     tts_mode: bool = Field(default=False, description="Whether to append TTS output formatting instructions to the system prompt")
