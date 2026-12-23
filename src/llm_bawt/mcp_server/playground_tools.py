@@ -126,8 +126,9 @@ async def playground_send(
     ``content`` is only for a small first send.
 
     A BawtHub UI mockup should opt into the app's own CSS: put
-    ``<meta name="bawthub-styles" content="app">`` in the HTML and use the
-    app's real classes and markup. Without it the page renders plain.
+    ``<meta name="bawthub-styles" content="app">`` in the HTML and build
+    with the ``<bh-…>`` mockup tags (ui-ux-guidelines references/mockup-tags.md),
+    or the app's real classes and markup. Without the meta it renders plain.
 
     Pass ``task_id`` (``TASK-N``) when the artifact belongs to a card; it
     defaults to this turn's linked card on a new send. The user's replies then name it.

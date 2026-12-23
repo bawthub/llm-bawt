@@ -744,6 +744,8 @@ def _page(css, body, meta=APP_META):
     (_page(OWN_CSS, f"<script>root.innerHTML=`{OWN_BODY}`</script>"), True),
     (_page("#demo p{margin:0;color:#edf5ff}" * 60, "<main id=demo><p>x</p></main>"), True),
     (_page(OWN_CSS, APP_BODY), False),  # real markup plus page layout CSS
+    (_page(OWN_CSS, "<bh-page>" + '<bh-row label="Voice"><bh-switch on/></bh-row>' * 6 + OWN_BODY[:900]), False),
+    (_page(OWN_CSS, f'<bh-page><bh-state name="After">{OWN_BODY}</bh-state></bh-page>'), True),
     (_page(".card0{margin:auto}", '<div class="card0">x</div>'), False),  # small scaffolding
     (_page(f"/*{OWN_CSS}*/", OWN_BODY), False),
     (_page(OWN_CSS, OWN_BODY, meta=""), False),  # an ordinary page is free to style itself
@@ -757,7 +759,7 @@ def test_tool_warns_about_a_made_up_mockup_and_still_sends_it(tool, pg, monkeypa
     _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
     made_up, real = _page(OWN_CSS, OWN_BODY), _page(OWN_CSS, APP_BODY)
     sent = _run(bot_id="vex", title="Mockup", content=made_up, format="html")
-    assert "real markup" in sent["warning"] and pg.store.get(sent["id"], USER)
+    assert "references/mockup-tags.md" in sent["warning"] and pg.store.get(sent["id"], USER)
     fixed = _run(bot_id="vex", title="Mockup", content=real, format="html", replaces=sent["id"])
     assert fixed["revision"] == 2 and "warning" not in fixed
 

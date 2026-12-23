@@ -16,6 +16,9 @@ import re
 
 MIN_CSS_CHARS = 1500
 MIN_OWN_SHARE = 0.4
+# A mockup tag is drawn as the app's own component, so it counts as this many
+# app class uses (an estimate).
+TAG_CLASSES = 10
 
 _META = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
 _META_NAME = re.compile(r"""\bname\s*=\s*(["']?)bawthub-styles\1(?=[\s/>])""", re.IGNORECASE)
@@ -23,13 +26,16 @@ _META_APP = re.compile(r"""\bcontent\s*=\s*(["']?)app\1(?=[\s/>])""", re.IGNOREC
 _STYLE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
 _CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CSS_CLASS = re.compile(r"\.([A-Za-z_][\w-]*)")
+# bh-page and bh-state only lay the page out, so they are no evidence either way.
+_MOCKUP_TAG = re.compile(r"<bh-(?!page\b|state\b)[a-z]", re.IGNORECASE)
 # Script strings count too: many mockups build their markup in JavaScript.
 _CLASS_ATTR = re.compile(r"""\bclass(?:Name)?\s*=\s*\\?["'`]([^"'`]*)""")
 
 WARNING = (
     "Sent, but this mockup is mostly its own CSS, so it won't look like the app. "
-    "Copy the component's real markup and classes from source, keep <style> for page "
-    "layout, then resend with replaces."
+    "Use the <bh-…> mockup tags (skill ui-ux-guidelines, references/mockup-tags.md); where "
+    "no tag fits, copy the component's real markup and classes from source. Keep <style> "
+    "for page layout, then resend with replaces."
 )
 
 
@@ -45,7 +51,9 @@ def own_css_warning(html: str) -> str | None:
     if len(css) < MIN_CSS_CHARS:
         return None
     defined = set(_CSS_CLASS.findall(css))
-    used = [name for value in _CLASS_ATTR.findall(_STYLE.sub("", html)) for name in value.split()]
+    body = _STYLE.sub("", html)
+    used = [name for value in _CLASS_ATTR.findall(body) for name in value.split()]
     own = sum(name in defined for name in used)
     # No classes at all means every rule targets ids and elements: all its own.
-    return WARNING if own >= MIN_OWN_SHARE * len(used) else None
+    total = len(used) + TAG_CLASSES * len(_MOCKUP_TAG.findall(body))
+    return WARNING if own >= MIN_OWN_SHARE * total else None
