@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 if TYPE_CHECKING:
@@ -23,9 +24,12 @@ logger = logging.getLogger(__name__)
 MAX_ROUND_IMAGES = 8
 #: Larger pictures are scaled down before they go to the model.
 MAX_PASS_BYTES = 1024 * 1024
-#: Statuses that are never about a picture in the request.
-_NOT_ABOUT_IMAGES = frozenset({401, 402, 403, 408, 409, 429})
-_IMAGE_WORDS = ("image", "vision", "multimodal", "modalit")
+#: How a provider says it won't take a picture: a request error whose text says
+#: images are unsupported or invalid. llama.cpp sends its "not supported" as a 500.
+_REQUEST_ERRORS = frozenset({400, 404, 415, 422})
+_IMAGE = re.compile(r"image|vision|multimodal|modalit", re.I)
+_UNSUPPORTED = re.compile(r"unsupported|(not|n't) support|only support|support(s|ed)? (image|vision|only)", re.I)
+_INVALID = re.compile(r"invalid|unknown variant|(not|n't|unable to|failed to) (process|decode|read)|too large|exceed", re.I)
 
 
 def _data_url(block: Any) -> str | None:
@@ -91,10 +95,12 @@ def _refuses_images(error: Exception) -> bool:
     from ..clients.base import api_error_text
 
     status = getattr(error, "status_code", None)
-    if not isinstance(status, int) or status < 400 or status in _NOT_ABOUT_IMAGES:
+    if status not in _REQUEST_ERRORS and status != 500:
         return False
-    text = api_error_text(error).lower()
-    return any(word in text for word in _IMAGE_WORDS)
+    text = api_error_text(error)
+    if not _IMAGE.search(text):
+        return False
+    return bool(_UNSUPPORTED.search(text) or (status != 500 and _INVALID.search(text)))
 
 
 def drop_refused_images(error: Exception, messages: list["Message"]) -> bool:

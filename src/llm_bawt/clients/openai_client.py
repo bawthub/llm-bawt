@@ -595,20 +595,23 @@ class OpenAIClient(LLMClient):
         should_stream = stream and not self.config.NO_STREAM
         payload = self._build_query_payload(messages, stream=should_stream, stop=stop, **kwargs)
         api_messages = payload["messages"]
+        if self.config.VERBOSE or logger.isEnabledFor(logging.DEBUG):
+            from ..service.logging import redact_image_data
+            shown = redact_image_data(payload)
         if self.config.VERBOSE:
             self.console.print(Rule("Querying OpenAI API", style="green"))
             self._print_verbose_params(payload)
             self.console.print(Rule("Request Payload", style="dim blue"))
             try:
-                payload_str = json.dumps(payload, indent=2)
+                payload_str = json.dumps(shown, indent=2)
                 self.console.print(JSON(payload_str))
             except TypeError as e:
                 logger.error(f"Could not serialize payload for Rich JSON printing: {e}")
                 import pprint
-                self.console.print(pprint.pformat(payload))
+                self.console.print(pprint.pformat(shown))
             self.console.print(Rule(style="green"))
         elif logger.isEnabledFor(logging.DEBUG):
-            logger.debug(f"OpenAI Request Payload: {json.dumps(payload)}")
+            logger.debug(f"OpenAI Request Payload: {json.dumps(shown)}")
 
         if should_stream:
             response = self._stream_response(api_messages, plaintext_output, payload)

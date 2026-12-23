@@ -86,7 +86,7 @@ ICONS = {
     "done": "✓",
 }
 
-def _redact_image_data(obj: Any) -> Any:
+def redact_image_data(obj: Any) -> Any:
     """Deep-copy a payload, replacing base64 image URLs with a placeholder."""
     if isinstance(obj, dict):
         result = {}
@@ -95,10 +95,10 @@ def _redact_image_data(obj: Any) -> Any:
                 mime = v.split(";")[0].split(":")[1] if ";" in v else "image"
                 result[k] = f"[{mime} base64 redacted]"
             else:
-                result[k] = _redact_image_data(v)
+                result[k] = redact_image_data(v)
         return result
     if isinstance(obj, list):
-        return [_redact_image_data(item) for item in obj]
+        return [redact_image_data(item) for item in obj]
     return obj
 
 
@@ -267,6 +267,8 @@ def setup_service_logging(verbose: bool = False, debug: bool = False) -> None:
         "botocore",                   # DEBUG prints signed request headers (TASK-2386)
         "boto3",
         "s3transfer",
+        "openai",                     # DEBUG prints whole requests, pictures included (TASK-3956)
+        "anthropic",
     ]
     
     # In verbose mode, suppress HTTP access logs completely (we log our own summaries)
@@ -459,7 +461,7 @@ class ServiceLogger:
         # Debug: dump request payload (with image data redacted)
         if _debug and payload:
             try:
-                sanitized = _redact_image_data(payload)
+                sanitized = redact_image_data(payload)
                 self._logger.debug("Request payload: %s", json.dumps(sanitized, ensure_ascii=False, default=str))
             except Exception:
                 self._logger.debug("Request payload: (unserializable)")

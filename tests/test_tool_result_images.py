@@ -8,16 +8,18 @@ from unittest.mock import Mock
 
 import pytest
 from PIL import Image
+from rich.console import Console
 
 from llm_bawt import openrouter_modalities as modalities
 from llm_bawt.clients.anthropic_chat_client import AnthropicChatClient
+from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.inter_bot_images import definition_accepts_images, endpoint_accepts_images
 from llm_bawt.models.message import Message
 from llm_bawt.tools.formats import ToolFormat
 from llm_bawt.tools.loop import ToolLoop
-from llm_bawt.tools.result_images import images_message, stream_showing_images, take_images
+from llm_bawt.tools.result_images import drop_refused_images, images_message, stream_showing_images, take_images
 from llm_bawt.tools.streaming import stream_with_tools
 from llm_bawt.tools.tool_round import native_call
 
@@ -113,6 +115,45 @@ def test_other_failures_are_not_swallowed():
         list(stream_showing_images(ask, [images_message([_call("data:,")], {})]))
     with pytest.raises(Refused):  # no tool picture to drop
         list(stream_showing_images(Mock(side_effect=Refused()), [Message("user", "hi")]))
+
+
+def _error(status, text):
+    error = RuntimeError(text)
+    error.status_code = status
+    return error
+
+
+@pytest.mark.parametrize("status,text,refused", [
+    (400, "unknown variant `image_url`, expected `text`", True),
+    (400, "Could not process image", True),
+    (500, "image input is not supported - hint: you may need to provide the mmproj", True),
+    (503, "vision backend temporarily unavailable", False),
+    (500, "image worker crashed, contact support", False),
+    (429, "image input is not supported on this tier", False),
+    (400, "maximum context length exceeded", False),
+])
+def test_only_a_clear_refusal_drops_the_picture(status, text, refused):
+    messages = [images_message([_call("data:image/png;base64,AAAA")], {})]
+    assert drop_refused_images(_error(status, text), messages) is refused
+    assert bool(messages[0].content_parts) is not refused
+
+
+@pytest.mark.parametrize("verbose", [True, False])
+def test_request_diagnostics_never_show_the_picture(verbose, caplog, monkeypatch):
+    client = OpenAIClient.__new__(OpenAIClient)
+    client.config = SimpleNamespace(VERBOSE=verbose, NO_STREAM=False)
+    client.console = Console(file=io.StringIO(), width=200)
+    sent = []
+    message = images_message([_call("data:image/png;base64,SECRETPIXELS")], VISION)
+    payload = {"model": "m", "stream": False, "messages": [message.to_api_format()]}
+    monkeypatch.setattr(client, "_build_query_payload", lambda *_a, **_k: payload)
+    monkeypatch.setattr(client, "_print_verbose_params", lambda _p: None)
+    monkeypatch.setattr(client, "_get_full_response", lambda _m, _o, p: sent.append(p) or "ok")
+    with caplog.at_level("DEBUG"):
+        assert client.query([message], stream=False) == "ok"
+    printed = caplog.text + client.console.file.getvalue()
+    assert "redacted" in printed and "SECRETPIXELS" not in printed
+    assert "SECRETPIXELS" in str(sent[0])
 
 
 def _fake_execute(call):
