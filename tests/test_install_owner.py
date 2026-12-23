@@ -257,7 +257,7 @@ def test_the_bridge_down_alert_names_the_owner(owner, monkeypatch):
     monkeypatch.setattr("llm_bawt.house_fallback.push_system_notice", push)
 
     class Once:
-        def __init__(self, _probe, send):
+        def __init__(self, _probe, send, **_kwargs):
             self.send = send
 
         async def step(self):
@@ -266,7 +266,8 @@ def test_the_bridge_down_alert_names_the_owner(owner, monkeypatch):
 
     monkeypatch.setattr(bridge_down_alert, "BridgeDownAlert", Once)
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(bridge_down_alert.run_bridge_down_alert(UNSET))
+        asyncio.run(bridge_down_alert.run_bridge_down_alert(
+            SimpleNamespace(DEFAULT_USER=None, WORKSPACE_BRIDGE_URL="http://agent-bridge:8681")))
     assert push.await_args.kwargs["user_id"] == "casey"
 
 

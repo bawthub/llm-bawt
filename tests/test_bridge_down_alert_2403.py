@@ -5,6 +5,9 @@ import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
+
+import pytest
 
 from llm_bawt.service import bridge_down_alert as mod
 from llm_bawt.service.bridge_down_alert import BridgeDownAlert, probe_health
@@ -21,7 +24,7 @@ class Harness:
             self.sent.append((title, key))
             return {"result": "sent"}
 
-        self.alert = BridgeDownAlert(probe, send, clock=lambda: self.now)
+        self.alert = BridgeDownAlert(probe, send, bridge="claude-code-bridge", clock=lambda: self.now)
 
     def at(self, seconds, healthy):
         self.now, self.healthy = seconds, healthy
@@ -93,3 +96,27 @@ def test_probe_against_a_fake_health_source_and_a_stopped_one():
 
 def test_thresholds_match_the_card():
     assert (mod.DOWN_AFTER_S, mod.RESEND_S, mod.CHECK_INTERVAL_S) == (300, 3600, 60)
+
+
+def test_the_probe_and_the_notice_use_this_installs_bridge_address(monkeypatch):
+    probed, alerts = [], []
+
+    async def probe(url):
+        probed.append(url)
+        return True
+
+    class Once(BridgeDownAlert):
+        async def step(self):
+            alerts.append(self.bridge)
+            await super().step()
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(mod, "probe_health", probe)
+    monkeypatch.setattr(mod, "BridgeDownAlert", Once)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(mod.run_bridge_down_alert(SimpleNamespace(WORKSPACE_BRIDGE_URL="http://agent-bridge:8681/")))
+    assert (probed, alerts) == (["http://agent-bridge:8681/health"], ["agent-bridge"])
+
+
+def test_no_bridge_address_means_no_alert_rather_than_a_false_one():
+    asyncio.run(asyncio.wait_for(mod.run_bridge_down_alert(SimpleNamespace(WORKSPACE_BRIDGE_URL="")), 2))

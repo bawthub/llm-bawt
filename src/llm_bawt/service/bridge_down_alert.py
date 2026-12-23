@@ -6,6 +6,9 @@ health endpoint every minute and pushes one high-urgency notice once it has
 failed for :data:`DOWN_AFTER_S`, again at most every :data:`RESEND_S` while it
 stays down, and one notice when it recovers. A restart loop fails the same
 probe. State is in memory: an app restart starts a fresh outage clock.
+
+The bridge's address is ``WORKSPACE_BRIDGE_URL``: its host name differs between
+installations, and a fixed one reported a healthy bridge as down (TASK-3812).
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ import asyncio
 import logging
 import time
 from typing import Awaitable, Callable
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +24,9 @@ CHECK_INTERVAL_S = 60.0
 DOWN_AFTER_S = 300.0
 RESEND_S = 3600.0
 PROBE_TIMEOUT_S = 10.0
-BRIDGE = "claude-code-bridge"
-HEALTH_URL = "http://claude-code-bridge:8681/health"
 
 
-async def probe_health(url: str = HEALTH_URL) -> bool:
+async def probe_health(url: str) -> bool:
     """Healthy only on HTTP 200 with ``redis: true`` (the reconcile's own contract)."""
     import httpx
 
@@ -45,8 +47,9 @@ class BridgeDownAlert:
     """``probe() -> bool`` and ``send(title, message, dedupe_key)``, both async."""
 
     def __init__(self, probe: Callable[[], Awaitable[bool]],
-                 send: Callable[[str, str, str], Awaitable[object]], *, clock=time.monotonic):
-        self.probe, self.send, self.clock = probe, send, clock
+                 send: Callable[[str, str, str], Awaitable[object]], *, bridge: str,
+                 clock=time.monotonic):
+        self.probe, self.send, self.bridge, self.clock = probe, send, bridge, clock
         self.down_since: float | None = None
         self.alerted_at: float | None = None
         self.alerts = 0
@@ -57,8 +60,8 @@ class BridgeDownAlert:
         now = self.clock()
         if healthy:
             if self.alerted_at is not None:
-                await self._send(f"{BRIDGE} recovered",
-                                 f"{BRIDGE} is healthy again after about {_minutes(now - self.down_since)} "
+                await self._send(f"{self.bridge} recovered",
+                                 f"{self.bridge} is healthy again after about {_minutes(now - self.down_since)} "
                                  "down. Bots on it can work again; check for stalled tasks.", "recovered")
             self.down_since = self.alerted_at = None
             self.alerts = 0
@@ -71,13 +74,13 @@ class BridgeDownAlert:
             return
         self.alerts += 1
         self.alerted_at = now
-        await self._send(f"{BRIDGE} is down",
-                         f"{BRIDGE} has failed its health check for about {_minutes(down_for)}. "
+        await self._send(f"{self.bridge} is down",
+                         f"{self.bridge} has failed its health check for about {_minutes(down_for)}. "
                          "Every Claude bot, and their watchers, are offline until it is fixed.",
                          f"down:{self.alerts}")
 
     async def _send(self, title: str, message: str, kind: str) -> None:
-        key = f"bridge-down:{BRIDGE}:{self.outage_id}:{kind}"
+        key = f"bridge-down:{self.bridge}:{self.outage_id}:{kind}"
         try:
             receipt = await self.send(title, message, key)
             result = receipt.get("result") if isinstance(receipt, dict) else receipt
@@ -91,13 +94,19 @@ async def run_bridge_down_alert(config) -> None:
     from ..default_user import default_user_id
     from ..house_fallback import push_system_notice
 
+    base = (getattr(config, "WORKSPACE_BRIDGE_URL", "") or "").rstrip("/")
+    if not base:
+        logger.warning("bridge down alert off: LLM_BAWT_WORKSPACE_BRIDGE_URL is not set")
+        return
+
     async def send(title: str, message: str, dedupe_key: str):
         # Resolved per notice: the owner account may be created after startup.
         user_id = await asyncio.to_thread(default_user_id, config)
         return await push_system_notice(bot_id="system", user_id=user_id or None, title=title,
                                         message=message, dedupe_key=dedupe_key)
 
-    alert = BridgeDownAlert(probe_health, send)
+    url = f"{base}/health"
+    alert = BridgeDownAlert(lambda: probe_health(url), send, bridge=urlsplit(url).hostname or "agent bridge")
     while True:
         try:
             await alert.step()
