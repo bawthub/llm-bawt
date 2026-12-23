@@ -159,8 +159,18 @@ CLIP_TUNING = {
     "_type": "avatar_clip_tuning_changed", "user_id": "user-a", "at": 1765650000000,
     "modelPath": "/models/sample.vrm", "clipId": "idle-3", "vetoedSlots": ["idle"], "speed": 0.9,
 }
+AVATAR_MODEL = {"_type": "avatar_model_changed", "user_id": "user-a", "at": 1765650000000, "modelPath": "/models/sample.vrm"}
 FEEDBACK_ITEM = {"id": "fb1", "text": "Save button is hidden", "status": "fixed", "page": "/tasks",
                  "fixNote": "moved it up", "details": {"slot": "idle"}}
+
+
+def test_a_picked_avatar_goes_only_to_the_owning_users_stream(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="6-1"))
+    client = _client(monkeypatch, subscriber)
+    assert client.post("/v1/events/avatar-model-changed", json=AVATAR_MODEL).status_code == 202
+    assert subscriber.publish_user_rows_event.await_args.args == ("user-a", AVATAR_MODEL)
+    assert client.post("/v1/events/avatar-model-changed", json={**AVATAR_MODEL, "modelPath": ""}).status_code == 422
+    assert subscriber.publish_user_rows_event.await_count == 1
 
 
 def test_clip_tuning_goes_only_to_the_owning_users_stream(monkeypatch):

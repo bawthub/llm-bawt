@@ -135,7 +135,8 @@ def test_there_is_no_generic_publish_route() -> None:
         # TASK-3335: the homepage "Look at" list snapshot.
         "/v1/events/look-at-changed",
         # TASK-3646: row-carrying avatar and feedback events.
-        "/v1/events/avatar-preset-changed", "/v1/events/avatar-clip-tuning-changed",
+        "/v1/events/avatar-preset-changed", "/v1/events/avatar-model-changed",
+        "/v1/events/avatar-clip-tuning-changed",
         "/v1/events/feedback-changed",
     }
 

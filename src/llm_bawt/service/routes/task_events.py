@@ -434,6 +434,38 @@ async def publish_avatar_preset_changed(event: AvatarPresetChangedEvent):
     return {"stream_id": stream_id}
 
 
+class AvatarModelChangedEvent(BaseModel):
+    """``{"_type": "avatar_model_changed", user_id, at, modelPath}`` (TASK-3889).
+
+    The user picked another avatar on one device; their open viewers on every
+    device switch to it. Only ``user_id``'s windows.
+    """
+
+    model_config = _ROWS
+
+    type: Literal["avatar_model_changed"] = Field(alias="_type")
+    user_id: UserId
+    at: int = Field(ge=0)
+    modelPath: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+
+    def to_event(self) -> dict:
+        event = self.model_dump(mode="json", by_alias=True)
+        event["_type"] = "avatar_model_changed"
+        return event
+
+
+@router.post("/v1/events/avatar-model-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_avatar_model_changed(event: AvatarModelChangedEvent):
+    """Tell one user's open avatar viewers another avatar was picked. Best-effort."""
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    if subscriber is None:
+        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
+    stream_id = await subscriber.publish_user_rows_event(event.user_id, event.to_event())
+    if stream_id is None:
+        raise HTTPException(status_code=503, detail="avatar event stream unavailable")
+    return {"stream_id": stream_id}
+
+
 class AvatarClipTuningChangedEvent(BaseModel):
     """``{"_type": "avatar_clip_tuning_changed", user_id, at, modelPath, clipId, vetoedSlots, speed}``.
 
