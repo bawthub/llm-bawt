@@ -36,6 +36,8 @@ _SILENT = re.compile(rf"{re.escape(INACTIVITY_TIMEOUT_MARKER)} (\d+)|No SDK mess
 _SERVER_FAULT = re.compile(r"HTTP 5\d\d\b|Proxy retry budget exhausted")
 # Errors that already say what to do, and have their own card.
 _EXPLAINED = re.compile(r"\[credential_expired:|HTTP 4(?:0[0-3]|29)\b", re.IGNORECASE)
+#: How a chat goes on; a task has no message to resend.
+_RESEND = "then send your message again."
 _LINE = re.compile(rf"^⚠️ \*\*({'|'.join(map(re.escape, TITLES))})\*\* — (.+)$", re.MULTILINE)
 
 
@@ -48,6 +50,12 @@ class ModelFailure:
     def needs_user(self) -> bool:
         """Nothing changes until the user starts the server or picks another model."""
         return self.title in (OFFLINE, TOO_SLOW)
+
+    @property
+    def task_message(self) -> str:
+        """The message for a blocked task: leaving Blocked hands it back to its bot."""
+        return self.message.replace(
+            _RESEND, "then change this task's status to In Progress so its bot starts again.")
 
     @property
     def line(self) -> str:
@@ -134,11 +142,11 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str)
         where = f"{app or 'the model server'} {'on' if _place(server[0]) == 'this computer' else 'at'} {_place(server[0])}"
         return ModelFailure(OFFLINE, (
             f"{bot_name}'s model ({where}) isn't answering. Start {app or 'the model server'}, "
-            "or pick another model, then send your message again."))
+            f"or pick another model, {_RESEND}"))
     if silent:
         return ModelFailure(TOO_SLOW, (
             f"{bot_name}'s model ({model}) didn't answer{waited}. It may be too slow for the computer "
-            "it runs on. Pick a smaller or faster model, then send your message again."))
+            f"it runs on. Pick a smaller or faster model, {_RESEND}"))
     return None
 
 

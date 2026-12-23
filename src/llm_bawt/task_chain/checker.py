@@ -279,7 +279,7 @@ class ChainChecker:
             return "deferred"  # judged again when that turn ends
         failure = self._model_failure(bot)
         if failure is not None:
-            self.block(key, failure.message)
+            self.block(key, failure.task_message)
             if brk is not None:
                 self._resolve(brk, "blocked: its owner's model isn't answering")
             return "blocked"

@@ -43,6 +43,9 @@ def test_a_stopped_server_is_named_with_what_to_do(server, error):
     assert failure.message == ("Rook's model (Ollama at http://models.example:11434) isn't answering. Start Ollama, "
                                "or pick another model, then send your message again.")
     assert failure_code(failure.message) == "model_offline"
+    # A blocked task has no message to resend.
+    assert failure.task_message.endswith(
+        "or pick another model, then change this task's status to In Progress so its bot starts again.")
 
 
 def test_ollama_on_the_same_machine_reads_as_this_computer(server):
@@ -61,6 +64,7 @@ def test_a_server_that_is_up_but_silent_is_too_slow(server):
     failure = mf.classify(None, OLLAMA, "Rook", SILENT)
     assert failure.title == mf.TOO_SLOW and failure.needs_user
     assert "(sample-8b) didn't answer for 10 minutes" in failure.message
+    assert "send your message" not in failure.task_message
     assert mf.classify(None, OLLAMA, "Rook", "some tool broke") is None
 
 

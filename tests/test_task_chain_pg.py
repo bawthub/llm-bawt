@@ -175,9 +175,10 @@ def test_a_card_whose_owner_has_no_working_model_is_blocked_for_the_user(chain):
     assert chain.blocked == []
     chain.handled(chain.owner)
 
-    _ended_turn(chain, "Partial.\n\n" + ModelFailure(OFFLINE, "Start Ollama, or pick another model.").line)
+    _ended_turn(chain, "Partial.\n\n" + ModelFailure(OFFLINE, "Start Ollama, then send your message again.").line)
     assert chain.checker.run_pass()["judged"] == {chain.short: "blocked"}
-    assert chain.blocked == [(chain.short, "Start Ollama, or pick another model.")]
+    assert chain.blocked == [
+        (chain.short, "Start Ollama, then change this task's status to In Progress so its bot starts again.")]
     assert len(chain.notices()) == 1  # no second notice, no escalation
     assert chain.sql("SELECT state FROM task_chain_breaks WHERE bot_id = :o", o=chain.owner).scalar() == "resolved"
 
