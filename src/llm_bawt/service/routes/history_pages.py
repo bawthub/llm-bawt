@@ -7,7 +7,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from ...sessions.session_events import publish_messages_removed
+from ...sessions.session_events import publish_messages_removed, publish_reply_heard
+from ..heard_reply import keep_full_reply, segments_for_page
 from ..dependencies import get_media_asset_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
@@ -606,6 +607,7 @@ def _build_history_response(
         service, effective_bot_id, page_messages, origin_user_id
     )
     response_audio_by_id = _hydrate_response_audio_for_page(page_messages, origin_user_id)
+    heard_by_id = segments_for_page(service, effective_bot_id, page_messages)
     history_messages = []
     for msg in page_messages:
         message_id = str(msg.get("id") or "")
@@ -626,6 +628,7 @@ def _build_history_response(
             completed_at=turn_meta.get("completed_at"),
             interrupt_source_message_id=(interrupt_anchor[0] if interrupt_anchor else legacy_sources.get(message_id)),
             interrupt_content_offset=(interrupt_anchor[1] if interrupt_anchor else None),
+            heard_segments=heard_by_id.get(message_id),
             author=_message_author_payload(msg),
             scheduler=scheduler_by_id.get(message_id) if msg.get("role") == "user" else None,
             approval_notice=notices_by_id.get(message_id) if msg.get("role") == "user" else None,
@@ -953,7 +956,44 @@ async def cut_to_heard(message_id: str, request: Request):
         raise internal_error(e, f"Failed to cut message {message_id}") from e
     if stored is not None:
         service.invalidate_bot_instances(effective_bot_id)
+
+        def tell_open_chats() -> None:
+            segments = segments_for_page(service, effective_bot_id, [
+                {"id": message_id, "role": "assistant", "content": stored}]).get(message_id)
+            if segments:
+                publish_reply_heard(effective_bot_id, owner, message_id, stored, segments)
+
+        await asyncio.to_thread(tell_open_chats)
     return {"ok": True, "applied": stored is not None, "content": stored}
+
+
+@mutation_router.post("/v1/history/{message_id}/keep-full", tags=["History"])
+def keep_full(
+    message_id: str,
+    bot_id: str = Query(description="Bot ID"),
+    user_id: Annotated[str | None, Query(description="Only this user's reply")] = None,
+):
+    """TASK-3893: undo a heard cut, so the bot remembers its whole reply."""
+    from ...memory.heard_cut import PENDING_CUTS
+    from ..dependencies import get_turn_log_store
+
+    service = get_service()
+    require_known_bot(bot_id, getattr(service, "config", None))
+    if user_id is not None and not user_id.strip():
+        raise HTTPException(status_code=400, detail="user_id must be nonblank")
+    engine = getattr(get_turn_log_store(), "engine", None)
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Turn log storage unavailable")
+    try:
+        kept = keep_full_reply(engine, bot_id, message_id, user_id.strip() if user_id else None)
+    except Exception as e:
+        raise internal_error(e, f"Failed to restore message {message_id}") from e
+    if kept is None:
+        raise HTTPException(status_code=404, detail="No interrupted reply to restore")
+    PENDING_CUTS.take(message_id)
+    service.invalidate_bot_instances(bot_id)
+    publish_reply_heard(bot_id, kept["user_id"], message_id, kept["content"], None)
+    return {"ok": True, "content": kept["content"]}
 
 
 @mutation_router.post("/v1/turn-logs/{turn_id}/wipe", tags=["History"])

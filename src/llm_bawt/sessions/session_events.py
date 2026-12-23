@@ -82,6 +82,26 @@ def publish_messages_removed(bot_id: str, user_id: str | None, message_ids: list
     })
 
 
+def publish_reply_heard(bot_id: str, user_id: str | None, message_id: str | None,
+                        content: str, segments: list[Any] | None) -> None:
+    """A spoken reply was cut to what the user heard, or the cut was undone (TASK-3893).
+
+    Carries the row's new text and its heard/unheard pieces (None: the whole
+    reply is kept), so windows update without reading history again.
+    """
+    if not user_id or not message_id:
+        return
+    _publish_from_thread(bot_id, user_id, {
+        "_type": "reply_heard",
+        "bot_id": bot_id,
+        "user_id": user_id,
+        "message_id": message_id,
+        "content": content,
+        "heard_segments": segments,
+        "ts": time.time(),
+    })
+
+
 def _publish_from_thread(bot_id: str, user_id: str, event: dict[str, Any]) -> None:
     """Best-effort publish from a worker thread, with its own short-lived client."""
     try:

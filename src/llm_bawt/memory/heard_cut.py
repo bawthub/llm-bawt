@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from typing import TypedDict
 
 INTERRUPTION_MARK = "— (interrupted by user)"
 
@@ -32,6 +33,47 @@ def heard_text(text: str, char_offset: int) -> str | None:
             cut -= 1
     kept = text[:cut].rstrip()
     return f"{kept}{INTERRUPTION_MARK}" if kept else INTERRUPTION_MARK
+
+
+class HeardSegment(TypedDict):
+    heard: bool
+    text: str
+
+
+def heard_segments(stored: str, full: str | None) -> list[HeardSegment] | None:
+    """Split the full reply into what was heard and what the cut removed.
+
+    ``stored`` is the cut row: heard pieces with a mark where text is missing.
+    The texts join back into exactly ``full``. None when ``stored`` isn't a cut
+    of ``full``, so a reply that merely quotes the mark is left alone.
+    """
+    if not full or stored == full or INTERRUPTION_MARK not in stored:
+        return None
+    pieces = [piece.strip() for piece in stored.split(INTERRUPTION_MARK)]
+    out: list[HeardSegment] = []
+    pos = 0
+    for i, piece in enumerate(pieces):
+        if not piece:
+            continue
+        if i == 0:
+            at = len(full) - len(full.lstrip())
+            at = at if full.startswith(piece, at) else -1
+        elif i == len(pieces) - 1:
+            at = len(full.rstrip()) - len(piece)
+            at = at if at >= pos and full.startswith(piece, at) else -1
+        else:
+            at = full.find(piece, pos)
+        if at < 0:
+            return None
+        if i > 0 and at > pos:
+            out.append({"heard": False, "text": full[pos:at]})
+            pos = at
+        end = at + len(piece)
+        out.append({"heard": True, "text": full[pos:end]})
+        pos = end
+    if pos < len(full):
+        out.append({"heard": not full[pos:].strip(), "text": full[pos:]})
+    return out if any(not s["heard"] for s in out) else None
 
 
 class PendingCuts:

@@ -540,9 +540,13 @@ class TurnLifecycleMixin:
             )
 
         # TASK-2992: the user interrupted playback before this write; store only what they heard.
-        from ..memory.heard_cut import apply_pending_cut
-        response_text = apply_pending_cut(assistant_message_id, response_text)
-        llm_bawt.finalize_response(response_text, tool_context, attachments=attachments, reasoning=reasoning, message_id=assistant_message_id)
+        # The turn log keeps the whole reply, so the cut can be undone (TASK-3893). A
+        # private turn logs no text, so its reply is never cut.
+        from ..memory.heard_cut import PENDING_CUTS, apply_pending_cut
+        if self._turn_persistence(turn_id).private:
+            PENDING_CUTS.take(assistant_message_id)
+        stored_text = apply_pending_cut(assistant_message_id, response_text)
+        llm_bawt.finalize_response(stored_text, tool_context, attachments=attachments, reasoning=reasoning, message_id=assistant_message_id)
 
         self._update_turn_log(
             turn_id=turn_id,
@@ -557,6 +561,11 @@ class TurnLifecycleMixin:
             token_usage=token_usage,
             end_reason=end_reason,
         )
+        if stored_text != response_text:
+            from ..memory.heard_cut import heard_segments
+            from ..sessions.session_events import publish_reply_heard
+            publish_reply_heard(bot_id, user_id, assistant_message_id, stored_text,
+                                heard_segments(stored_text, response_text))
         self._maybe_compact_history(llm_bawt, bot_id=bot_id, user_id=user_id)
 
         if stream:
