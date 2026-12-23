@@ -48,6 +48,11 @@ async def lifespan(app):
 
     await asyncio.to_thread(pin_redis_lib_version)
 
+    # TASK-3879: the first chat otherwise imports these on the serving loop.
+    from .startup_imports import load_first_chat_modules
+
+    await asyncio.to_thread(load_first_chat_modules)
+
     # TASK-1232: the startup recovery check only touches turns created before
     # this instant; anything newer belongs to this process's own workers.
     process_started_at = datetime.now(timezone.utc)
