@@ -308,13 +308,15 @@ def _version_from(url: str, response: httpx.Response) -> tuple[str | None, str |
 HOST_ALIAS = "host.docker.internal"
 
 _LINUX_LISTEN_STEP = (
-    "On Linux, Ollama only accepts connections from the computer itself until you change it. "
-    "Run this in a terminal on that computer, then save again:\n"
+    "On Linux, Ollama only accepts connections from the computer itself until you change it.\n\n"
+    "If Ollama runs as a Linux systemd service (the normal install), the command below changes that. "
+    "It restarts Ollama and may let other devices use it without a password, "
+    "so only continue if you trust your network or a firewall limits access. "
+    "Run it on the computer running Ollama, then select Save again:\n\n"
     "sudo mkdir -p /etc/systemd/system/ollama.service.d && "
     "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\\n' | "
     "sudo tee /etc/systemd/system/ollama.service.d/bawthub.conf && "
-    "sudo systemctl daemon-reload && sudo systemctl restart ollama\n"
-    "This also lets other devices on your network use Ollama unless a firewall blocks them."
+    "sudo systemctl daemon-reload && sudo systemctl restart ollama"
 )
 
 

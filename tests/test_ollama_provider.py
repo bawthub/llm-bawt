@@ -248,7 +248,11 @@ def test_linux_failure_gives_the_exact_step(monkeypatch, path_url, raw):
     _host_only(monkeypatch, answers=False)
     result = _adapter().connect_endpoint(raw)
     assert not result.ok and path_url["url"] is None
-    assert "sudo systemctl restart ollama" in result.detail
+    # The warning comes first; the command stands alone at the end, easy to copy.
+    before, command = result.detail.rsplit("\n\n", 1)
+    assert "without a password" in before and "restarts Ollama" in before
+    assert command.startswith("sudo mkdir") and command.endswith("sudo systemctl restart ollama")
+    assert "\n" not in command
     assert "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\\n'" in result.detail
 
 
