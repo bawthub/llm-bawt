@@ -21,7 +21,7 @@ from typing import Any
 #: container); tests/test_codex_app_server_pin.py enforces it. The app pins it as
 #: ``Config.CODEX_CLIENT_VERSION`` (env ``LLM_BAWT_CODEX_CLIENT_VERSION``);
 #: the Codex bridge uses it only when the real binary can't be probed.
-CHATGPT_MODELS_CLIENT_VERSION = "0.179.0"
+CHATGPT_MODELS_CLIENT_VERSION = "0.180.0"
 
 #: Upstream visibility value for models the backend lists but does not offer.
 CHATGPT_MODEL_HIDDEN = "hide"
