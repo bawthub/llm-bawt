@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 
 from agent_bridge.events import AgentEvent, AgentEventKind, synthesize_event_id
+from agent_bridge.house_move import HOUSE_TOOL, ends_turn
 from agent_bridge.maintenance import RESET_CONFIRMATION
 from agent_bridge.tool_images import ToolImageMixin
 from agent_bridge.user_scope import session_user
@@ -17,26 +18,6 @@ logger = logging.getLogger("claude_code_bridge.bridge")
 
 # TASK-1689: only Bash tool cards get ~ display shortening.
 SHELL_TOOL_NAMES = frozenset({"Bash"})
-HOUSE_TOOL = "mcp__bawthub__self_house"
-
-
-def ends_turn(value: object) -> bool:
-    """Whether a tool response, in any shape the CLI hands a hook, says ``end_turn: true``.
-
-    MCP results arrive as text blocks, bare text or ``{"result": "<json>"}``.
-    """
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            return False
-        return isinstance(value, dict) and ends_turn(value)
-    if isinstance(value, list):
-        return any(ends_turn(block) for block in value)
-    if isinstance(value, dict):
-        return value.get("end_turn") is True or any(
-            ends_turn(value[key]) for key in ("text", "result", "content", "structuredContent") if key in value)
-    return False
 
 
 class ClaudeEventMixin(ToolImageMixin):

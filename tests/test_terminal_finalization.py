@@ -167,6 +167,24 @@ def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reaso
     project.assert_called_once()
 
 
+@pytest.mark.parametrize("result, is_error, status", [
+    ({"house": "h1", "changed": True, "end_turn": True}, False, "completed"),
+    ({"house": "h1", "changed": False}, False, "timeout"),
+    ({"house": "h1", "end_turn": True}, True, "timeout"),
+], ids=["moved", "already-there", "failed"])
+def test_textless_turn_ended_by_a_house_move_is_completed(protocol, stream_case, result, is_error, status):
+    ctx, finalizer, _, _, _ = stream_case
+    ctx.full_response_holder[0] = ""
+    ctx.tool_call_details_holder[:] = [{
+        "tool": "mcp__bawthub__self_house", "parameters": {"action": "move_in"}, "call_id": "call-1",
+        "result": json.dumps({"result": json.dumps(result)}), "is_error": is_error,
+    }]
+    finalizer.finalize(prepared_messages=[])
+    completion = snapshot(protocol, ctx)["completion"]
+    assert completion["status"] == status
+    assert completion["end_reason"] == ("stop" if status == "completed" else "error")
+
+
 def test_projection_failure_never_changes_or_republishes_the_committed_candidate(protocol, stream_case):
     ctx, finalizer, project, _, direct = stream_case
     project.side_effect = ConnectionError("Redis unavailable")

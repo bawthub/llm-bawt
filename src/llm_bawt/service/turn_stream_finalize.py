@@ -6,6 +6,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from agent_bridge.house_move import moved_into_house
+
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .model_failure import ModelFailure, without_bridge_detail
@@ -247,7 +249,8 @@ class TurnStreamFinalizer:
                     end_reason="upstream_error",
                     assistant_message_id=ctx.assistant_message_id,
                 )
-            elif ctx.full_response_holder[0] or ctx.question_id_holder[0] or ctx.approval_id_holder[0]:
+            elif (ctx.full_response_holder[0] or ctx.question_id_holder[0] or ctx.approval_id_holder[0]
+                  or moved_into_house(ctx.tool_call_details_holder)):
                 # Commit the real outcome on the first terminal write; later
                 # enrichment cannot rewrite a provisional "stop" outcome.
                 deferred_reason = (
@@ -317,7 +320,8 @@ class TurnStreamFinalizer:
             status = "cancelled"
         elif upstream_error:
             status = "error"
-        elif ctx.full_response_holder[0] or ctx.question_id_holder[0] or ctx.approval_id_holder[0]:
+        elif (ctx.full_response_holder[0] or ctx.question_id_holder[0] or ctx.approval_id_holder[0]
+              or moved_into_house(ctx.tool_call_details_holder)):
             status = "completed"
         elif empty_response:
             status = "error"
@@ -550,7 +554,8 @@ class TurnStreamFinalizer:
             status, reason = "error", "upstream_error"
             suffix = turn_failure_suffix(response, error_text, ctx.model_failure)
             response = response.rstrip() + suffix
-        elif response or question or ctx.approval_id_holder[0]:
+        elif (response or question or ctx.approval_id_holder[0]
+              or moved_into_house(ctx.tool_call_details_holder)):
             status = "ok"
             reason = (
                 "question" if question else
