@@ -156,7 +156,9 @@ def test_worker_records_partial_text_and_disconnect(monkeypatch):
         consume_stream_chunks(client.stream_with_tools([]), cancel_event=cancel,
                               loop=loop, chunk_queue=queue, full_response_holder=holder)
 
-    scope = dict(consume=consume, ctx=NS(execution=None), self=service,
+    ctx = NS(execution=None, model_failure=None, llm_bawt=NS(bot=None, client=None, config=None))
+    scope = dict(consume=consume, ctx=ctx, self=service,
+                 explain_model_failure=turn_stream_worker.explain_model_failure,
                  _turn_was_aborted=lambda: False, cancelled_holder=[False],
                  cancel_event=cancel, loop=loop, chunk_queue=queue,
                  put_queue_item_threadsafe=turn_stream_worker.put_queue_item_threadsafe,
