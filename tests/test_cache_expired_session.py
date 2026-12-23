@@ -61,6 +61,33 @@ def test_a_later_turn_without_a_record_only_extends_the_expiry():
     assert expires([turn(observed=None)]) == LAST_USE + 40 + 300
 
 
+def used_at(offset, turn_id="t", **fields):
+    at = LAST_USE + offset
+    return turn(turn_id, ended=at + 5, observed=at, started_at_ms=int((at - 10) * 1000), **fields)
+
+
+@pytest.mark.parametrize("hour_turn", [
+    {"sdk_ttl": "1h"}, {"sdk_ttl": "1h", "written_ttl": "1h"}, {"sdk_ttl": "unset"},
+])
+@pytest.mark.parametrize("later", [{}, {"written_ttl": "5m"}])
+def test_a_5m_turn_keeps_a_live_one_hour_prefix(hour_turn, later):
+    # The read renews the hour, and so does a chain of them.
+    first = used_at(0, **hour_turn)
+    assert expires([used_at(60, **later), first]) == LAST_USE + 60 + 3600
+    chain = [used_at(6000, **later), used_at(3000, **later), first]
+    assert expires(chain) == LAST_USE + 6000 + 3600
+    # No record: it only extends.
+    assert expires([turn("failed", ended=LAST_USE + 90, record=False),
+                    used_at(60, **later), first]) == LAST_USE + 90 + 3600
+
+
+def test_an_expired_or_foreign_one_hour_prefix_does_not_count():
+    assert expires([used_at(3700), used_at(0, sdk_ttl="1h")]) == LAST_USE + 3700 + 300
+    assert expires([used_at(60), used_at(0, route="proxy", sdk_ttl="not_applicable")]) == LAST_USE + 360
+    # Asked for an hour, but the provider wrote five minutes.
+    assert expires([used_at(60), used_at(0, sdk_ttl="1h", written_ttl="5m")]) == LAST_USE + 360
+
+
 def test_no_record_at_all_uses_the_resolved_ttl_for_a_native_model():
     bare = [turn(record=False)]
     assert expires(bare, configured="1h") == LAST_USE + 40 + 3600
