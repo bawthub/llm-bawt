@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+import json
+
 from sqlmodel import Session
 
 from ..system_events import SystemEventEmitter
 from . import bell
 from .models import JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob
+from .restart_names import operation_label
+
+
+def _label(job: OpsJob) -> str:
+    try:
+        args = json.loads(job.display_args_json or "{}")
+    except (TypeError, ValueError):
+        args = {}
+    return operation_label(job.operation_slug, args if isinstance(args, dict) else {})
 
 
 def append_job_transition(emitter: SystemEventEmitter | None, conn, job: OpsJob) -> None:
@@ -24,7 +35,7 @@ def append_job_transition(emitter: SystemEventEmitter | None, conn, job: OpsJob)
         source="ops", user_id=job.caller_user_id,
         tone=("info" if state not in JOB_TERMINAL_STATES else
               "success" if state == JOB_SUCCEEDED else "error"),
-        summary=f"{job.operation_slug} · {state} · by {requester}",
+        summary=f"{_label(job)} · {state} · by {requester}",
         bot_id=job.caller_bot_id, actor_type=("bot" if job.caller_bot_id else "user"),
         actor_id=requester, subject_type="ops_job", subject_id=job.id,
     )
