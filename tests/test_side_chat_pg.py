@@ -16,7 +16,7 @@ from llm_bawt.service.turn_admission import (
 from llm_bawt.service.turn_logs import TurnLogStore
 
 pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
-pytestmark = pytest.mark.usefixtures("private_app_pg")
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 
 @pytest.fixture
