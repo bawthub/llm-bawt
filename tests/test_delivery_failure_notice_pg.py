@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.bot_session_state import BotSessionState
-from llm_bawt.delivery.store import InterBotDeliveryStore
+from llm_bawt.delivery.store import DeliveryRecord, InterBotDeliveryStore
 from llm_bawt.delivery.failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin
 from llm_bawt.memory.postgresql import (
     PARENT_TABLES, _sanitize_table_name, ensure_bot_partitions, partition_name,
@@ -466,7 +466,7 @@ def test_concurrent_pumps_commit_only_one_logical_notice(notices):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: decide(), range(2)))
-    assert sum(record is not None for record, _ in results) == 1
+    assert sum(isinstance(decided, DeliveryRecord) for decided in results) == 1
     assert len(_notices_for(notices, source.id)) == 1
 
 

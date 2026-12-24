@@ -65,8 +65,9 @@ class LocalDeliveryStore:
             payload = dict(kwargs["payload"], user_message_id=message_id,
                            inter_bot_delivery_id=delivery_id, inter_bot_turn_id=turn_id,
                            inter_bot_bridge_request_id="req_delivery_" + delivery_id[9:])
+            author = kwargs.get("author") or AuthorReference.bot(kwargs["sender_bot_id"])
             values = dict(id=delivery_id, sender=kwargs["sender_bot_id"],
-                          author_type=kwargs["author"].entity_type, owner=kwargs["author"].entity_id, target=kwargs["target_bot_id"],
+                          author_type=author.entity_type, owner=author.entity_id, target=kwargs["target_bot_id"],
                           message=kwargs["message"], key=kwargs["idempotency_key"],
                           message_id=message_id, turn_id=turn_id,
                           payload=json.dumps(payload), meta=json.dumps(kwargs["metadata"]))

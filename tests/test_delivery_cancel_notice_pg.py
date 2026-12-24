@@ -238,7 +238,7 @@ def test_a_private_bot_is_never_read_stamped_or_notified(notices, mode, side):
     assert (result.skipped, result.errors) == (0, 0)
     assert _stamp(notices, hidden.id) is None and _notices_for(notices, hidden.id) == []
     assert notices.pump._decide({"id": hidden.id, "sender_bot_id": sender,
-                                 "target_bot_id": target}) == (cn._GONE, None)
+                                 "target_bot_id": target}) is False
     assert _stamp(notices, hidden.id) is None
 
 
@@ -441,6 +441,5 @@ def test_target_first_lock_order_never_deadlocks_with_cancel_and_a_multibot_gate
 
     assert not pump.is_alive() and not errors, errors
     assert outcome[0] is None  # the cancel saw a row that is already CANCELLED
-    status, notice = outcome[1]
-    assert status == cn._NOTIFIED and notice.target_bot_id == sender
+    assert outcome[1].target_bot_id == sender
     assert len(_notices_for(notices, source.id)) == 1
