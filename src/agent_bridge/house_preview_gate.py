@@ -8,17 +8,22 @@ Vite listens on loopback only (:data:`~agent_bridge.house_preview.INNER_PORT`)
 and the fallback page is served by the gate itself.
 
 Entry: the signed-in BawtHub frontend asks the gate for a one-use link
-(``POST /__gate/mint`` with the BawtHub service token as a bearer). The link,
+(``POST /__gate/mint`` with the preview token as a bearer, a secret that opens
+previews and nothing else, and the signed-in user in the body). The link,
 ``/__gate/enter?n=<nonce>``, is good once, for :data:`NONCE_TTL_S`. Opening it
 sets this house's cookie and redirects to ``/`` so the nonce leaves the
 address bar. The cookie is an HMAC under a key drawn when the gate starts, over
-the house id and expiry: another house's cookie, or one from before a restart,
+the house id, expiry and user: another house's cookie, or one from before a restart,
 doesn't open this gate. Everything else, WebSocket upgrades included, gets 401.
+
+The preview itself holds no sign-in secret and can't read the session table
+(TASK-4024). The gate names the user to it in ``X-Forwarded-User``, after
+dropping every identity header the client sent, so the preview trusts that one.
 
 Proxying is plain HTTP/1.1: every request head on a connection is parsed and
 checked (so a keep-alive connection can't carry an unchecked request), its
-body is forwarded by length or chunk framing, the gate's own cookie is removed
-and the client's address appended to ``X-Forwarded-For``. Responses stream back
+body is forwarded by length or chunk framing, the gate's own cookie and the main
+site's sign-in cookies are removed and the client's address appended to ``X-Forwarded-For``. Responses stream back
 byte for byte, which keeps SSE and HMR intact. An upgrade is checked like any
 request, then piped both ways.
 """
@@ -52,19 +57,30 @@ FIRST_HEAD_TIMEOUT_S = 10.0
 IDLE_TIMEOUT_S = 120.0
 UPGRADE_DRAIN_S = 5.0
 CHUNK = 64 * 1024
-TOKEN_FILE_ENV = "BAWTHUB_SERVICE_TOKEN_FILE"
-TOKEN_ENV = "BAWTHUB_SERVICE_TOKEN"
+TOKEN_FILE_ENV = "BAWTHUB_PREVIEW_TOKEN_FILE"
+MAX_MINT_BODY = 4096
+#: A profile id, as BawtHub's userDirectory accepts it: safe in a header.
+USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+#: What the preview's server believes from a trusted proxy (BawtHub's
+#: middleware/auth.ts); only the gate may set these.
+IDENTITY_HEADERS = frozenset({
+    "x-forwarded-user", "x-forwarded-email", "x-auth-request-user",
+    "x-auth-request-email", "remote-user", "remote-email",
+})
 
 
-def read_service_token() -> str:
-    """The BawtHub service token (the file wins, re-read so a rotation applies)."""
+#: BawtHub's own sign-in cookies. Browsers send them to every port of a host,
+#: and the code a preview runs must not see the main site's session.
+SIGN_IN_COOKIE_RE = re.compile(r"(?:__Secure-|__Host-)?better-auth\b", re.IGNORECASE)
+
+
+def read_preview_token() -> str:
+    """The preview token, re-read on every use so a rotation applies."""
     path = os.environ.get(TOKEN_FILE_ENV, "").strip()
-    if path:
-        try:
-            return Path(path).read_text().strip()
-        except OSError:
-            return ""
-    return os.environ.get(TOKEN_ENV, "").strip()
+    try:
+        return Path(path).read_text().strip() if path else ""
+    except OSError:
+        return ""
 
 
 class BadRequest(Exception):
@@ -179,7 +195,7 @@ class PreviewGate:
 
     def __init__(self, house: str, *, port: int = PREVIEW_PORT,
                  upstream_port: int = INNER_PORT, host: str = "0.0.0.0",
-                 token: Callable[[], str] = read_service_token,
+                 token: Callable[[], str] = read_preview_token,
                  clock: Callable[[], float] = time.time) -> None:
         self.house = house
         self.port = port
@@ -191,7 +207,7 @@ class PreviewGate:
         self._token = token
         self._clock = clock
         self._key = secrets.token_bytes(32)
-        self._nonces: dict[str, float] = {}
+        self._nonces: dict[str, tuple[float, str]] = {}
         self._cookie = cookie_name(house)
         self._server: asyncio.base_events.Server | None = None
 
@@ -212,35 +228,37 @@ class PreviewGate:
             await server.wait_closed()
 
     # -- links and cookies -------------------------------------------------
-    def mint(self) -> str:
+    def mint(self, user: str) -> str:
         now = self._clock()
-        self._nonces = {n: exp for n, exp in self._nonces.items() if exp > now}
+        self._nonces = {n: v for n, v in self._nonces.items() if v[0] > now}
         if len(self._nonces) >= MAX_NONCES:
             oldest = min(self._nonces, key=self._nonces.__getitem__)
             del self._nonces[oldest]
         nonce = secrets.token_urlsafe(32)
-        self._nonces[nonce] = now + NONCE_TTL_S
+        self._nonces[nonce] = (now + NONCE_TTL_S, user)
         return nonce
 
-    def consume(self, nonce: str) -> bool:
-        expires = self._nonces.pop(nonce, None)  # one event loop: pop is atomic
-        return expires is not None and expires > self._clock()
+    def consume(self, nonce: str) -> str | None:
+        """The user this link was made for, once; None when used or expired."""
+        expires, user = self._nonces.pop(nonce, (0.0, ""))  # one event loop: pop is atomic
+        return user if expires > self._clock() else None
 
-    def _mac(self, expires: int) -> str:
-        msg = f"{self.house}|{expires}".encode()
+    def _mac(self, expires: int, user: str) -> str:
+        msg = f"{self.house}|{expires}|{user}".encode()
         return _b64(hmac.new(self._key, msg, hashlib.sha256).digest())
 
-    def make_cookie(self) -> str:
+    def make_cookie(self, user: str) -> str:
         expires = int(self._clock()) + COOKIE_TTL_S
-        return f"{expires}.{self._mac(expires)}"
+        return f"{expires}.{self._mac(expires, user)}.{user}"
 
-    def cookie_ok(self, value: str | None) -> bool:
-        if not value:
-            return False
-        expires, _, mac = value.partition(".")
+    def cookie_user(self, value: str | None) -> str | None:
+        """The user a valid cookie names, else None."""
+        expires, _, rest = (value or "").partition(".")
+        mac, _, user = rest.partition(".")  # base64url has no dot; a user may
         if not expires.isdigit() or int(expires) <= self._clock():
-            return False
-        return hmac.compare_digest(mac, self._mac(int(expires)))
+            return None
+        ok = hmac.compare_digest(mac.encode(), self._mac(int(expires), user).encode())
+        return user if ok and user else None
 
     def _bearer_ok(self, req: Request) -> bool:
         token = self._token()
@@ -275,10 +293,12 @@ class PreviewGate:
                 first = False
                 if req.path.startswith("/__gate/"):
                     if up_writer is None:
-                        await self._gate_endpoint(req, writer)
+                        await self._gate_endpoint(req, framing, reader, writer)
                     return await self._finish(up_writer, pump)
                 others, value = split_cookie(req.all("cookie"), self._cookie)
-                if not self.cookie_ok(value):
+                others = [pair for pair in others if not SIGN_IN_COOKIE_RE.match(pair)]
+                user = self.cookie_user(value)
+                if user is None:
                     # Mid-connection (e.g. the cookie just expired) the request
                     # is never forwarded; earlier answers still arrive, then the
                     # connection closes (a 401 can't be interleaved with them).
@@ -291,7 +311,7 @@ class PreviewGate:
                     if up_writer is not None:
                         up_writer.close()
                     up_writer = pump = None
-                    return await self._upgrade(reader, writer, req, framing, others, peer)
+                    return await self._upgrade(reader, writer, req, framing, others, peer, user)
                 if up_writer is None:
                     try:
                         up_reader, up_writer = await asyncio.open_connection(
@@ -300,7 +320,7 @@ class PreviewGate:
                         await self._fallback(writer, req)
                         return
                     pump = asyncio.create_task(self._pipe(up_reader, writer, half_close=False))
-                up_writer.write(self._forward_head(req, others, peer))
+                up_writer.write(self._forward_head(req, others, peer, user))
                 await self._forward_body(reader, up_writer, framing)
                 await up_writer.drain()
         except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError,
@@ -339,7 +359,8 @@ class PreviewGate:
                 read.cancel()
 
     async def _upgrade(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
-                       req: Request, framing: tuple[str, int], others: list[str], peer: str) -> None:
+                       req: Request, framing: tuple[str, int], others: list[str], peer: str,
+                       user: str) -> None:
         """Tunnel only after upstream answers 101; a refusal passes through, then closes.
 
         Until the 101 every client byte is a checked request, so a declined
@@ -351,7 +372,7 @@ class PreviewGate:
             await self._fallback(writer, req)
             return
         try:
-            up_writer.write(self._forward_head(req, others, peer))
+            up_writer.write(self._forward_head(req, others, peer, user))
             await self._forward_body(reader, up_writer, framing)
             await up_writer.drain()
             head = await asyncio.wait_for(up_reader.readuntil(b"\r\n\r\n"), IDLE_TIMEOUT_S)
@@ -401,17 +422,18 @@ class PreviewGate:
             except (OSError, RuntimeError):
                 pass
 
-    def _forward_head(self, req: Request, cookies: list[str], peer: str) -> bytes:
+    def _forward_head(self, req: Request, cookies: list[str], peer: str, user: str) -> bytes:
         lines = [f"{req.method} {req.target} {req.version}"]
         forwarded = None
         for name, value in req.headers:
             low = name.lower()
-            if low == "cookie":
+            if low == "cookie" or low.replace("_", "-") in IDENTITY_HEADERS:
                 continue
             if low == "x-forwarded-for":
                 forwarded = value if forwarded is None else f"{forwarded}, {value}"
                 continue
             lines.append(f"{name}: {value}")
+        lines.append(f"X-Forwarded-User: {user}")
         if cookies:
             lines.append("Cookie: " + "; ".join(cookies))
         if peer:
@@ -446,18 +468,30 @@ class PreviewGate:
                     size -= len(data)
                 await dst.drain()
 
-    async def _gate_endpoint(self, req: Request, writer: asyncio.StreamWriter) -> None:
+    async def _gate_endpoint(self, req: Request, framing: tuple[str, int],
+                             reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if req.path == "/__gate/mint" and req.method == "POST":
             if not self._bearer_ok(req):
                 return await self._respond(writer, 401, "unauthorized")
-            body = json.dumps({"nonce": self.mint(), "expires_in": int(NONCE_TTL_S)})
+            kind, length = framing
+            if kind != "length" or length > MAX_MINT_BODY:
+                return await self._respond(writer, 400, "a small JSON body is required")
+            raw = await asyncio.wait_for(reader.readexactly(length), FIRST_HEAD_TIMEOUT_S)
+            try:
+                user = json.loads(raw)["user"]
+            except (ValueError, KeyError, TypeError):
+                user = None
+            if not isinstance(user, str) or not USER_RE.fullmatch(user):
+                return await self._respond(writer, 400, "the signed-in user is required")
+            body = json.dumps({"nonce": self.mint(user), "expires_in": int(NONCE_TTL_S)})
             return await self._respond(writer, 200, body, content_type="application/json")
         if req.path == "/__gate/enter" and req.method in ("GET", "HEAD"):
             nonce = (req.query.get("n") or [""])[0]
-            if not nonce or not self.consume(nonce):
+            user = self.consume(nonce) if nonce else None
+            if user is None:
                 return await self._unauthorized(writer, expired=bool(nonce))
             secure = (req.get("x-forwarded-proto") or "").lower() == "https"
-            cookie = (f"{self._cookie}={self.make_cookie()}; Path=/; Max-Age={COOKIE_TTL_S}; "
+            cookie = (f"{self._cookie}={self.make_cookie(user)}; Path=/; Max-Age={COOKIE_TTL_S}; "
                       "HttpOnly; SameSite=Lax" + ("; Secure" if secure else ""))
             return await self._respond(writer, 303, "", headers=[
                 ("Location", "/"), ("Set-Cookie", cookie)])
@@ -507,4 +541,4 @@ class PreviewGate:
 
 
 __all__ = ["COOKIE_TTL_S", "NONCE_TTL_S", "PreviewGate", "body_framing", "cookie_name",
-           "parse_head", "read_service_token", "split_cookie"]
+           "parse_head", "read_preview_token", "split_cookie"]

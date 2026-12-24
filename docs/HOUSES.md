@@ -210,9 +210,16 @@ pool file holding only `houses`; the app checks just those rows
 each house publishes its Vite port on the tenant's own host. The Traefik route
 renderer still accepts only bare HTTPS origins. See `deploy/README.md` there.
 
+A tenant preview never gets the real credentials (TASK-4024): its database URL
+is a limited login the installer creates, and it has no service token. With the
+sign-in gate on, BawtHub asks `/__gate/mint` for a link with the preview token
+(`BAWTHUB_PREVIEW_TOKEN_FILE`) and names the signed-in user; the gate then sets
+`X-Forwarded-User` for the preview and drops the client's identity headers and
+BawtHub sign-in cookies.
+
 ## Preview frontend
 
-The private `frontend_env_file` contains the same shared frontend `DATABASE_URL`
+This section is about the privately rendered pool, not self-hosted tenants. The private `frontend_env_file` contains the same shared frontend `DATABASE_URL`
 and nonsecret application configuration as regular dev, and nothing else
 decides how a preview signs in: a preview authenticates exactly like the shared
 dev site (TASK-2135). If dev runs without sign-in sessions, so do previews, and

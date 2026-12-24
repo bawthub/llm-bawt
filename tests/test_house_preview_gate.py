@@ -14,7 +14,12 @@ from agent_bridge import house_preview as hp
 from agent_bridge import house_preview_gate as hg
 from agent_bridge import house_preview_supervisor as sup
 
-TOKEN = "fixture-service-token"
+TOKEN = "fixture-preview-token"
+
+
+def _mint_request(auth: str, body: str) -> bytes:
+    return (f"POST /__gate/mint HTTP/1.1\r\nHost: house-h1:5173\r\n{auth}"
+            f"Content-Length: {len(body)}\r\n\r\n{body}").encode()
 
 
 def _free_port() -> int:
@@ -134,11 +139,10 @@ def _get(path="/", cookie=None, extra=""):
     return ("\r\n".join(lines) + "\r\nConnection: close\r\n\r\n").encode()
 
 
-async def _enter(gate) -> str:
+async def _enter(gate, user="ada") -> str:
     """Mint and open a link like the frontend and browser do; returns the Cookie pair."""
-    minted = await _request(gate.port, (
-        f"POST /__gate/mint HTTP/1.1\r\nHost: house-h1:5173\r\n"
-        f"Authorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n\r\n").encode())
+    minted = await _request(gate.port, _mint_request(
+        f"Authorization: Bearer {TOKEN}\r\n", json.dumps({"user": user})))
     assert minted.startswith("HTTP/1.1 200")
     nonce = json.loads(minted.split("\r\n\r\n", 1)[1])["nonce"]
     entered = await _request(gate.port, _get(f"/__gate/enter?n={nonce}"))
@@ -205,25 +209,26 @@ def test_cookie_split_keeps_other_cookies():
 def test_nonce_is_one_use_and_expires():
     clock = Clock()
     gate = hg.PreviewGate("h1", clock=clock, token=lambda: TOKEN)
-    n = gate.mint()
-    assert gate.consume(n) and not gate.consume(n)
-    n = gate.mint()
+    n = gate.mint("ada")
+    assert gate.consume(n) == "ada" and gate.consume(n) is None
+    n = gate.mint("ada")
     clock.now += hg.NONCE_TTL_S + 1
-    assert not gate.consume(n)
+    assert gate.consume(n) is None
 
 
 def test_cookie_binds_house_boot_and_expiry():
     clock = Clock()
     gate = hg.PreviewGate("h1", clock=clock, token=lambda: TOKEN)
-    value = gate.make_cookie()
-    assert gate.cookie_ok(value)
-    assert not hg.PreviewGate("h2", clock=clock).cookie_ok(value)  # sibling house
-    assert not hg.PreviewGate("h1", clock=clock).cookie_ok(value)  # after a restart
-    exp, mac = value.split(".")
-    assert not gate.cookie_ok(f"{int(exp) + 10}.{mac}")  # stretched expiry
+    value = gate.make_cookie("ada.l")
+    assert gate.cookie_user(value) == "ada.l"
+    assert not hg.PreviewGate("h2", clock=clock).cookie_user(value)  # sibling house
+    assert not hg.PreviewGate("h1", clock=clock).cookie_user(value)  # after a restart
+    exp, mac, _ = value.split(".", 2)
+    assert not gate.cookie_user(f"{int(exp) + 10}.{mac}.ada.l")  # stretched expiry
+    assert not gate.cookie_user(f"{exp}.{mac}.grace")  # another user
     clock.now += hg.COOKIE_TTL_S + 1
-    assert not gate.cookie_ok(value)
-    assert not gate.cookie_ok("") and not gate.cookie_ok("garbage")
+    assert not gate.cookie_user(value)
+    assert not gate.cookie_user("") and not gate.cookie_user("garbage")
 
 
 # --- over the wire ------------------------------------------------------------
@@ -248,14 +253,16 @@ async def test_anonymous_requests_and_upgrades_get_401():
 
 
 @pytest.mark.asyncio
-async def test_mint_needs_the_service_token():
+async def test_mint_needs_the_preview_token_and_a_user():
     gate = await _gate()
     try:
         for auth in ("", "Authorization: Bearer wrong\r\n", f"Authorization: Basic {TOKEN}\r\n"):
-            out = await _request(gate.port, (
-                f"POST /__gate/mint HTTP/1.1\r\nHost: x\r\n{auth}Content-Length: 0\r\n\r\n"
-            ).encode())
+            out = await _request(gate.port, _mint_request(auth, '{"user": "ada"}'))
             assert out.startswith("HTTP/1.1 401"), auth
+        for body in ("", "{}", "[]", "nope", '{"user": 7}', '{"user": ""}',
+                     '{"user": "a\\r\\nX-Evil: 1"}', '{"user": "%s"}' % ("a" * 5000)):
+            out = await _request(gate.port, _mint_request(f"Authorization: Bearer {TOKEN}\r\n", body))
+            assert out.startswith("HTTP/1.1 400"), body
         out = await _request(gate.port, _get("/__gate/mint", extra=f"Authorization: Bearer {TOKEN}"))
         assert out.startswith("HTTP/1.1 404")  # GET doesn't mint
     finally:
@@ -275,14 +282,14 @@ async def test_link_is_one_use_and_expires_over_the_wire():
     gate = await _gate(clock=clock)
     try:
         await _enter(gate)
-        n = gate.mint()
+        n = gate.mint("ada")
         assert (await _request(gate.port, _get(f"/__gate/enter?n={n}"))).startswith("HTTP/1.1 303")
         replay = await _request(gate.port, _get(f"/__gate/enter?n={n}"))
         assert replay.startswith("HTTP/1.1 401") and "already used or has expired" in replay
-        n = gate.mint()
+        n = gate.mint("ada")
         clock.now += hg.NONCE_TTL_S + 1
         assert (await _request(gate.port, _get(f"/__gate/enter?n={n}"))).startswith("HTTP/1.1 401")
-        https = gate.mint()
+        https = gate.mint("ada")
         out = await _request(gate.port, _get(f"/__gate/enter?n={https}",
                                              extra="X-Forwarded-Proto: https"))
         assert "; Secure" in out
@@ -492,16 +499,41 @@ async def test_page_is_behind_the_gate_while_no_preview_runs():
         await gate.stop()
 
 
-def test_service_token_file_wins_and_is_reread(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_the_preview_learns_the_user_only_from_the_gate():
+    up = await Upstream().start()
+    gate = await _gate(upstream_port=up.port)
+    try:
+        cookie = await _enter(gate, "ada")
+        forged = "\r\n".join([
+            "X-Forwarded-User: grace", "x-forwarded-email: grace@example.test",
+            "Remote-User: grace", "X_Forwarded_User: grace",
+            "X-Auth-Request-Email: grace@example.test",
+        ])
+        jar = f"{cookie}; better-auth.session_token=s; __Secure-better-auth.session_data=d; theme=dark"
+        out = await _request(gate.port, _get("/api/x", cookie=jar, extra=forged))
+        assert out.startswith("HTTP/1.1 200")
+        seen = hg.parse_head(up.heads[-1].encode("latin-1"))
+        assert seen.all("x-forwarded-user") == ["ada"]
+        assert not any("grace" in value for _, value in seen.headers)
+        assert seen.all("cookie") == ["theme=dark"]  # no sign-in cookie reaches the preview
+    finally:
+        await gate.stop()
+        await up.stop()
+
+
+def test_preview_token_comes_only_from_its_file_and_is_reread(tmp_path, monkeypatch):
     path = tmp_path / "token"
     path.write_text("one\n")
+    monkeypatch.setenv("BAWTHUB_SERVICE_TOKEN", "admin")
     monkeypatch.setenv(hg.TOKEN_FILE_ENV, str(path))
-    monkeypatch.setenv(hg.TOKEN_ENV, "env")
-    assert hg.read_service_token() == "one"
+    assert hg.read_preview_token() == "one"
     path.write_text("two")
-    assert hg.read_service_token() == "two"
+    assert hg.read_preview_token() == "two"
+    path.unlink()
+    assert hg.read_preview_token() == ""
     monkeypatch.delenv(hg.TOKEN_FILE_ENV)
-    assert hg.read_service_token() == "env"
+    assert hg.read_preview_token() == ""
 
 
 # --- house wiring -------------------------------------------------------------
