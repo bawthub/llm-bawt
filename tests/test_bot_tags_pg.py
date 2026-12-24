@@ -48,6 +48,11 @@ class Rig:
         store.engine = engine or self.connect()
         with store.engine.begin() as conn:
             bots_revision().create_tables(conn)
+            # An install's first bot is told apart by an empty history (TASK-4073).
+            conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT, bot_id TEXT, session_id TEXT, role TEXT)")
+            conn.exec_driver_sql(
+                "CREATE TABLE IF NOT EXISTS computer_access (id INTEGER PRIMARY KEY,"
+                " allowed BOOLEAN NOT NULL, changed_by TEXT NOT NULL, changed_at TIMESTAMPTZ DEFAULT now())")
         store._prepare()
         return store
 
