@@ -239,7 +239,7 @@ def fleet_jobs(engine) -> dict[str, list[dict]]:
     turn worked on, else a ``TASK-N`` in the idempotency key. Empty when unreadable."""
     from sqlalchemy import text
 
-    from .ops.models import JOB_TERMINAL_STATES
+    from .ops.models import JOB_OPEN_STATES
     from .turn_task import resolve_turn_tasks
 
     try:
@@ -247,8 +247,8 @@ def fleet_jobs(engine) -> dict[str, list[dict]]:
             rows = conn.execute(text(
                 "SELECT caller_bot_id, caller_turn_id, operation_slug, state, idempotency_key, progress_json,"
                 " EXTRACT(EPOCH FROM now() - COALESCE(started_at, submitted_at)) AS age"
-                " FROM ops_jobs WHERE NOT (state = ANY(:terminal)) AND caller_bot_id IS NOT NULL"
-                " ORDER BY submitted_at"), {"terminal": list(JOB_TERMINAL_STATES)}).mappings().all()
+                " FROM ops_jobs WHERE state = ANY(:open) AND caller_bot_id IS NOT NULL"
+                " ORDER BY submitted_at"), {"open": list(JOB_OPEN_STATES)}).mappings().all()
             turns = [r["caller_turn_id"] for r in rows if r["caller_turn_id"]]
             cards = {t.turn_id: t.task_ref for t in resolve_turn_tasks(conn, turn_ids=turns)} if turns else {}
     except Exception:

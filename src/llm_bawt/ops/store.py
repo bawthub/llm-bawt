@@ -17,6 +17,7 @@ from typing import Any
 
 from sqlalchemy import func, inspect, or_, text, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import CreateIndex
 from sqlmodel import Session, SQLModel, select
 
 from ..service.commit_wake import notify_in_transaction
@@ -24,7 +25,7 @@ from ..system_events import SystemEventEmitter
 from ..utils.config import Config, has_database_credentials
 from ..utils.alembic_state import owns
 from .schema_revision import OPS_SCHEMA_REVISION
-from ..utils.schema import SchemaBootstrapGuard
+from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .bell import OpsBellOutbox
 from .events import append_job_transition, append_job_transition_by_id
 from .container_remove import ACTION as REMOVE_ACTION, validate_remove_schema  # TASK-1439 T2c
@@ -34,8 +35,8 @@ from .freeze_spec import is_freeze_spec
 from .execution_mode import (DEFAULT_EXECUTION_MODE, legacy_execution_mode,
                              validate_execution_mode)
 from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
-                     JOB_FAILED, JOB_QUEUED,
-                     JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
+                     JOB_FAILED, JOB_OPEN_STATES, JOB_QUEUED,
+                     JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_READ_INDEXES, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
                      OpsOperationRevision)
 from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
@@ -82,8 +83,6 @@ _OP_WRITABLE = {"slug", "title", "description", "enabled", "executor_kind", "tar
                 "quiesce_enabled", "quiesce_timeout_seconds", "quiesce_scope_json",
                 "execution_mode", "execution_tag", "notify_bell", "approval_required"}
 _ACTIVE_CLAIMED = (JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING)
-# Non-terminal states a terminal write may leave (QUIESCING: TASK-1233).
-_OPEN_STATES = (JOB_QUEUED, JOB_QUIESCING, *_ACTIVE_CLAIMED)
 
 _JOB_QUIESCE_COLUMNS = (
     ("quiesce_gate_id", "BIGINT"), ("quiesce_driver_id", "VARCHAR(64)"),
@@ -753,12 +752,12 @@ class OpsStore:
         return self._transition(job_id, (JOB_DISPATCHING, JOB_ACCEPTED), {"state": JOB_RUNNING, "started_at": started_at or _utcnow()})
 
     def mark_sequence(self, job_id, ledger):
-        return self._transition(job_id, _OPEN_STATES, {"sequence_json": canonical_json(read_ledger(ledger))})
+        return self._transition(job_id, JOB_OPEN_STATES, {"sequence_json": canonical_json(read_ledger(ledger))})
 
     def mark_progress(self, job_id, progress):
         """Record a running job's latest progress (TASK-3262); None clears it."""
         value = canonical_json(progress) if progress else None
-        return self._transition(job_id, _OPEN_STATES, {"progress_json": value})
+        return self._transition(job_id, JOB_OPEN_STATES, {"progress_json": value})
 
     def mark_terminal(self, job_id, *, state, exit_code=None, output_tail=None, error_text=None, started_at=None,
                       finished_at=None, sequence=None):
@@ -778,7 +777,7 @@ class OpsStore:
                 ledger = read_ledger(json.loads(job.sequence_json))
                 values["sequence_json"] = canonical_json(interrupted(
                     ledger, error_text or state, unknown=state in ("lost", "timed_out")))
-        job = self._transition(job_id, _OPEN_STATES, values)
+        job = self._transition(job_id, JOB_OPEN_STATES, values)
         self._settle_gpu_reconcile(job)
         self._settle_host_key(job)
         return job
@@ -896,7 +895,7 @@ class OpsStore:
         return result.rowcount == 1
 
     def touch_reconcile(self, job_id):
-        self._transition(job_id, _OPEN_STATES, {"last_reconcile_at": _utcnow()})
+        self._transition(job_id, JOB_OPEN_STATES, {"last_reconcile_at": _utcnow()})
 
     def find_active_jobs(self, *, limit=100, offset=0, recent_terminal_since=None):
         """One ledger read for all active jobs, optionally with recent outcomes.
@@ -906,7 +905,7 @@ class OpsStore:
         """
         if self.engine is None:
             return []
-        where = OpsJob.state.notin_(JOB_TERMINAL_STATES)
+        where = OpsJob.state.in_(JOB_OPEN_STATES)
         if recent_terminal_since is not None:
             where = or_(where, OpsJob.finished_at >= recent_terminal_since)
         with Session(self.engine) as session:
@@ -927,3 +926,12 @@ def bootstrap_ops_store_schema(conn):
     SQLModel.metadata.create_all(bind=conn, tables=[OpsOperation.__table__, OpsJob.__table__,
                                                     OpsOperationRevision.__table__, OpsBellOutbox.__table__])
     OpsStore._migrate_add_columns(conn)
+    ensure_job_indexes(conn)
+
+
+def ensure_job_indexes(conn):
+    """Add ``JOB_READ_INDEXES`` to an existing ops_jobs (revision 0017)."""
+    if conn.dialect.name == "postgresql":
+        ensure_relations(conn, {
+            index.name: str(CreateIndex(index, if_not_exists=True).compile(conn))
+            for index in OpsJob.__table__.indexes if index.name in {spec[0] for spec in JOB_READ_INDEXES}})

@@ -32,10 +32,12 @@ from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlmodel import Field, SQLModel
 
@@ -94,6 +96,9 @@ JOB_LOST = "lost"
 JOB_TERMINAL_STATES = {
     JOB_SUCCEEDED, JOB_FAILED, JOB_TIMED_OUT, JOB_CANCELLED, JOB_LOST,
 }
+# Every other state. Queries for unfinished jobs name these: "not terminal"
+# cannot use the state index and reads the whole ledger.
+JOB_OPEN_STATES = (JOB_QUEUED, JOB_QUIESCING, JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING)
 
 
 def _utcnow() -> datetime:
@@ -331,6 +336,15 @@ class OpsOperation(SQLModel, table=True):
 # OpsJob
 # ---------------------------------------------------------------------------
 
+# TASK-3998: the reconciler, the delivery sweep and the UI state watcher ask
+# these several times a minute, and the ledger only grows.
+JOB_READ_INDEXES: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
+    ("ix_ops_jobs_finished_at", ("finished_at",), None),
+    ("ix_ops_jobs_receipt_due", ("finished_at", "id"),
+     "receipt_callback_json IS NOT NULL AND receipt_callback_delivery_id IS NULL"),
+)
+
+
 class OpsJob(SQLModel, table=True):
     """One invocation. Rows survive app / bridge / redis restarts so the
     reconciler + approval outbox can recover their state.
@@ -343,6 +357,8 @@ class OpsJob(SQLModel, table=True):
     __tablename__ = "ops_jobs"
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_ops_jobs_idempotency_key"),
+        *(Index(name, *columns, postgresql_where=text(where) if where else None)
+          for name, columns, where in JOB_READ_INDEXES),
     )
 
     id: str = Field(sa_column=Column(String(64), primary_key=True))

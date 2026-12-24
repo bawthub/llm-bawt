@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
-from ..ops.models import JOB_TERMINAL_STATES
+from ..ops.models import JOB_OPEN_STATES
 from ..turn_task import resolve_turn_tasks
 from .rules import Evidence
 
@@ -41,7 +41,7 @@ _PENDING_DELIVERIES = text("""
 
 _ACTIVE_JOBS = text("""
     SELECT id, operation_slug, caller_bot_id, caller_turn_id FROM ops_jobs
-    WHERE NOT (state = ANY(:terminal))
+    WHERE state = ANY(:open)
 """)
 
 _WAKEUPS = text("""
@@ -103,7 +103,7 @@ def gather(conn) -> Evidence:
         else:
             evidence.add_card(row["task_id"], f"a delivery to {row['target_bot_id']} is queued or running")
 
-    jobs = conn.execute(_ACTIVE_JOBS, {"terminal": list(JOB_TERMINAL_STATES)}).mappings().all()
+    jobs = conn.execute(_ACTIVE_JOBS, {"open": list(JOB_OPEN_STATES)}).mappings().all()
     for row in jobs:
         evidence.add_busy(row["caller_bot_id"], f"its ops job {row['operation_slug']} is running")
     caller_turns = {row["caller_turn_id"]: row for row in jobs if row["caller_turn_id"]}
