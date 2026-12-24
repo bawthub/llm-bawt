@@ -17,22 +17,20 @@ a host file. The DB row is the single source of truth:
   ``GET /v1/providers/claude/token`` broker endpoint — readers never refresh,
   and no credential bind mounts exist.
 
-Reuses the PTY engine from :class:`ClaudeSubAdapter` (which remains as the
-unregistered base class).
+:mod:`.claude_login` drives the CLI itself.
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
-import tempfile
 import time
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from ... import claude_accounts
+from ..usage import credential_events
 from ..usage.claude_oauth import bundle_status
+from . import claude_login
 from .base import (
     AUTH_CLI_OAUTH,
     HEALTH_BROKEN,
@@ -40,14 +38,15 @@ from .base import (
     HEALTH_UNCONFIGURED,
     HEALTH_WARNING,
     STATUS_CONNECTED,
+    CliLoginResult,
+    CliLoginStart,
     ConnectionRecord,
+    ProviderAdapter,
     health_block,
 )
-from .claude_sub import ClaudeSubAdapter
 
 logger = logging.getLogger(__name__)
 
-_TMP_PREFIX = "claude-login-"
 # Observed hard max session lifetime (TASK-637): the OAuth grant dies ~30 days
 # after login REGARDLESS of refresh rotation — empirical: the 2026-06-21 usage
 # login died 2026-07-21 with `invalid_grant — Refresh token expired`, on its
@@ -62,29 +61,47 @@ _REQUIRED_SCOPES = ("user:inference", "user:profile")
 _LEGACY_IDS = ("claude-sub", "claude-usage")
 
 
-class ClaudeAdapter(ClaudeSubAdapter):
+class ClaudeAdapter(ProviderAdapter):
     id = "claude"
     label = "Claude"
     auth_methods = (AUTH_CLI_OAUTH,)
     access_path_keys = ("anthropic-oauth",)
     billing_mode = "subscription"
 
-    # --- hooks --------------------------------------------------------------
-    def _cli_args(self) -> list[str]:
-        return ["auth", "login", "--claudeai"]
+    # --- cli oauth ----------------------------------------------------------
+    def start_cli_login(self) -> CliLoginStart:
+        return claude_login.start(self.id)
 
-    def _login_config_dir(self) -> Path:
-        # Isolated per-session dir — NEVER a live config dir. Reaped sessions
-        # may strand a dir under /tmp; that's container-ephemeral.
-        return Path(tempfile.mkdtemp(prefix=_TMP_PREFIX))
+    def complete_cli_login(self, session_id: str, code: str) -> CliLoginResult:
+        session = claude_login.get(session_id, self.id)
+        if session is None:
+            return CliLoginResult(status="error", detail="unknown or expired login session")
 
-    def _cleanup_login_dir(self, config_dir: Path) -> None:
-        if _TMP_PREFIX in config_dir.name:
-            shutil.rmtree(config_dir, ignore_errors=True)
+        if session.record is None:
+            try:
+                session.record = self._build_record(claude_login.exchange(session, code))
+            except Exception as e:  # noqa: BLE001
+                claude_login.drop(session)
+                return CliLoginResult(status="error", detail=str(e))
 
-    def _build_record(
-        self, bundle: dict | None, token: str | None, creds_path: Path
-    ) -> ConnectionRecord:
+        record = session.record
+        try:
+            self.store.save(record)
+        except Exception:  # noqa: BLE001 — DB/encryption errors may contain secrets
+            logger.warning("Failed to persist Claude login credential")
+            # Retain the completed session and bundle for retry/recovery. Never
+            # resubmit the already-exchanged OAuth code on a persistence retry.
+            return CliLoginResult(
+                status="error",
+                detail="Could not save Claude credential. Retry completing this login.",
+            )
+        claude_login.drop(session)
+        logger.info("Persisted Claude login credential")
+        credential_events.record(self.id, credential_events.CONNECTED, actor_type="user", actor_id=None)
+        return CliLoginResult(status="connected", record=record)
+
+    def _build_record(self, bundle: dict | None) -> ConnectionRecord:
+        """Turn a completed login into the persisted ConnectionRecord."""
         if not bundle:
             raise RuntimeError(
                 "login finished but no claudeAiOauth bundle was written — "
@@ -97,9 +114,6 @@ class ClaudeAdapter(ClaudeSubAdapter):
                 f"minted bundle lacks required scope(s) {missing} (got {scopes}) — "
                 "it could not serve both inference and usage; not installing"
             )
-
-        # Keep the temporary bundle until the caller's save() succeeds. It is
-        # the recovery copy if encrypted persistence is unavailable.
 
         return ConnectionRecord(
             provider=self.id,

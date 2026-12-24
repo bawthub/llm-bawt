@@ -13,7 +13,7 @@ from agent_bridge.harness_telemetry import (
 from claude_code_bridge.native_auth import LegacyNativeRoute
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from codex_bridge import app_server
-from llm_bawt.service.providers import claude_sub
+from llm_bawt.service.providers import claude_login
 
 
 @pytest.fixture(autouse=True)
@@ -114,22 +114,20 @@ def test_claude_sign_in_cli_runs_with_telemetry_off(monkeypatch, tmp_path):
     seen = {}
 
     def fake_execv(binary, argv):
-        seen["env"] = dict(claude_sub.os.environ)
+        seen["env"] = dict(claude_login.os.environ)
         seen["argv"] = argv
         raise _Execd
 
-    monkeypatch.setattr(claude_sub.os, "environ", {"HOME": str(tmp_path)})
-    monkeypatch.setattr(claude_sub.os, "execv", fake_execv)
-    monkeypatch.setattr(claude_sub.os, "_exit", lambda code: pytest.fail(f"child exited {code}"))
-    monkeypatch.setattr(claude_sub.pty, "fork", lambda: (0, -1))  # run the child branch
-    monkeypatch.setattr(claude_sub, "_reap", lambda: None)
-    monkeypatch.setattr(claude_sub, "_claude_binary", lambda: "/bin/claude-fixture")
-    adapter = claude_sub.ClaudeSubAdapter.__new__(claude_sub.ClaudeSubAdapter)
-    monkeypatch.setattr(adapter, "_login_config_dir", lambda: tmp_path / "login")
+    monkeypatch.setattr(claude_login.os, "environ", {"HOME": str(tmp_path)})
+    monkeypatch.setattr(claude_login.os, "execv", fake_execv)
+    monkeypatch.setattr(claude_login.os, "_exit", lambda code: pytest.fail(f"child exited {code}"))
+    monkeypatch.setattr(claude_login.pty, "fork", lambda: (0, -1))  # run the child branch
+    monkeypatch.setattr(claude_login.tempfile, "mkdtemp", lambda **_: str(tmp_path / "login"))
+    monkeypatch.setattr(claude_login, "_claude_binary", lambda: "/bin/claude-fixture")
 
     with pytest.raises(_Execd):
-        adapter.start_cli_login()
+        claude_login.start("claude")
 
-    assert seen["argv"] == ["/bin/claude-fixture", "setup-token"]
+    assert seen["argv"] == ["/bin/claude-fixture", "auth", "login", "--claudeai"]
     assert seen["env"]["DISABLE_TELEMETRY"] == "1"
     assert seen["env"]["DISABLE_ERROR_REPORTING"] == "1"

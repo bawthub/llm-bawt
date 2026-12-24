@@ -146,17 +146,15 @@ def test_account_2_credential_failure_points_recovery_at_account_2():
 def test_login_session_finishes_only_on_the_account_that_started_it():
     from pathlib import Path
 
-    from llm_bawt.service.providers import claude_sub
+    from llm_bawt.service.providers import claude_login
+    from llm_bawt.service.providers.claude import ClaudeAdapter
 
-    session = claude_sub._LoginSession("s-1", pid=0, fd=-1, config_dir=Path("/nonexistent"))
-    session.provider_id = "claude-2"
-    claude_sub._SESSIONS["s-1"] = session
+    session = claude_login.LoginSession("s-1", "claude-2", pid=0, fd=-1, config_dir=Path("/nonexistent"))
+    claude_login._SESSIONS["s-1"] = session
     try:
-        from llm_bawt.service.providers.claude import ClaudeAdapter
-
         first = object.__new__(ClaudeAdapter)
         result = first.complete_cli_login("s-1", "code")
         assert result.status == "error"
-        assert claude_sub._SESSIONS.get("s-1") is session  # untouched for its owner
+        assert claude_login._SESSIONS.get("s-1") is session  # untouched for its owner
     finally:
-        claude_sub._SESSIONS.pop("s-1", None)
+        claude_login._SESSIONS.pop("s-1", None)
