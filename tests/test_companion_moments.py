@@ -3,10 +3,12 @@
 import inspect
 import json
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
+from llm_bawt.clients.usage_hook import finish_reason, report_usage
 from llm_bawt.memory import companion_moments as cm
 from tests.message_schema_fixture import create_companion_tables
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
@@ -129,6 +131,56 @@ def test_extract_keeps_cursor_when_the_model_fails_and_splits_long_backlogs(monk
     assert stats["windows"] == 2 and len(seen) == 2 and stats["moments"] == 0
     with engine.connect() as conn:
         assert cm.get_cursor(conn, "dash") == NOW.timestamp() - 500
+
+
+class _Client:
+    """Replies in order, reporting each finish reason the way real clients do."""
+
+    def __init__(self, *replies):
+        self.replies, self.calls = list(replies), []
+
+    def query(self, **kwargs):
+        self.calls.append(kwargs)
+        reply, reason = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        report_usage(self, SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason)]))
+        return reply
+
+
+def test_an_unusable_reply_is_asked_again_once_and_logged_without_its_text(monkeypatch, caplog):
+    """TASK-4051: a reply cut off mid-JSON stopped the whole pass until the next run."""
+    monkeypatch.setattr("llm_bawt.prompt_registry.PromptResolver.render", lambda self, **kw: "prompt")
+    monkeypatch.setattr("llm_bawt.prompt_text.prompt_text", lambda *a, **kw: "system")
+    cut, good = '{"moments": [{"what": "private wor', '{"moments": []}'
+
+    def ask(*replies):
+        caplog.clear()
+        client = _Client(*replies)
+        return cm.ask_model(client, None, "dash", "user: hi", date(2026, 12, 2)), client
+
+    raw, client = ask((cut, "length"), (good, "stop"))
+    assert raw == good and len(client.calls) == 2
+    assert f"finish_reason=length, {len(cut)} chars" in caplog.text and "private" not in caplog.text
+
+    raw, client = ask(("", "stop"), ("", None))
+    assert not cm.answered(raw) and len(client.calls) == 2
+    assert "finish_reason=stop, 0 chars" in caplog.text and "finish_reason=unknown, 0 chars" in caplog.text
+
+    raw, client = ask((good, "stop"))
+    assert raw == good and len(client.calls) == 1 and not caplog.records
+    # A failed call (provider down) is not asked again in this run.
+    raw, client = ask((RuntimeError("down"), None))
+    assert raw is None and len(client.calls) == 1
+
+
+def test_finish_reason_reads_each_provider_shape():
+    assert finish_reason(SimpleNamespace(choices=[SimpleNamespace(finish_reason="length")])) == "length"
+    assert finish_reason(SimpleNamespace(stop_reason="max_tokens")) == "max_tokens"
+    assert finish_reason(SimpleNamespace(
+        status="incomplete", incomplete_details=SimpleNamespace(reason="max_output_tokens"))) == "max_output_tokens"
+    assert finish_reason(SimpleNamespace(status="completed", incomplete_details=None)) == "completed"
+    assert finish_reason({"usage": {}}) is None
 
 
 def test_parse_profile_keeps_confident_lasting_facts():

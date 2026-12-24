@@ -10,9 +10,23 @@ site must not depend on a base class imported before it changed (TASK-1281).
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# Why the last reply in this context stopped, whichever client or backup served it.
+last_finish_reason: ContextVar[str | None] = ContextVar("last_finish_reason", default=None)
+
+
+def finish_reason(response: Any) -> str | None:
+    """Why a reply stopped, in the provider's own word (chat completions, Messages or Responses)."""
+    choices = getattr(response, "choices", None)
+    reason = (getattr(choices[0], "finish_reason", None) if choices else None) \
+        or getattr(response, "stop_reason", None) \
+        or getattr(getattr(response, "incomplete_details", None), "reason", None) \
+        or getattr(response, "status", None)
+    return str(reason) if reason else None
 
 
 def report_usage(client: Any, response: Any) -> None:
@@ -22,6 +36,10 @@ def report_usage(client: Any, response: Any) -> None:
     """
     if response is None:
         return
+    try:
+        last_finish_reason.set(finish_reason(response))
+    except Exception:  # noqa: BLE001
+        logger.warning("finish reason capture failed", exc_info=True)
     try:
         from .direct_usage import current_direct_turn_usage
 

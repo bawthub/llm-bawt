@@ -50,6 +50,9 @@ MIN_PROFILE_CONFIDENCE = 0.6
 MAX_PROFILE_PER_WINDOW = 5
 # Moments already held, shown to the model so a told moment isn't kept twice.
 MAX_KNOWN = 20
+# A busy window's JSON ran past 1200 tokens and was cut off mid-object (TASK-4051).
+MAX_REPLY_TOKENS = 4000
+ASK_ATTEMPTS = 2
 
 
 @dataclass(frozen=True)
@@ -393,6 +396,12 @@ def _set_cursor(conn, bot_id: str, through: float) -> None:
 
 def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: date,
               known: str = "(none yet)") -> str | None:
+    """The model's reply for one window; an unusable one is asked for once more.
+
+    A bad reply holds back every later window until the next run, so it gets a
+    second try here. Its finish reason and length are logged, never its text.
+    """
+    from ..clients.usage_hook import last_finish_reason
     from ..models.message import Message
     from ..prompt_registry import PromptResolver
     from ..prompt_text import prompt_text
@@ -401,15 +410,23 @@ def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: d
         key=PROMPT_KEY, variables={"today": told_on.isoformat(), "conversation": transcript,
                                    "known": known},
         scope_type="bot", scope_id=bot_id)
-    try:
-        return client.query(
-            messages=[Message(role="system", content=prompt_text("companion.moments.system", config=config)),
-                      Message(role="user", content=prompt)],
-            max_tokens=1200, temperature=0.2, plaintext_output=True, stream=False,
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.error("Companion moment extraction failed for %s: %s", bot_id, e)
-        return None
+    raw = None
+    for attempt in range(1, ASK_ATTEMPTS + 1):
+        last_finish_reason.set(None)
+        try:
+            raw = client.query(
+                messages=[Message(role="system", content=prompt_text("companion.moments.system", config=config)),
+                          Message(role="user", content=prompt)],
+                max_tokens=MAX_REPLY_TOKENS, temperature=0.2, plaintext_output=True, stream=False,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.error("Companion moment extraction failed for %s: %s", bot_id, e)
+            return None
+        if answered(raw):
+            break
+        logger.warning("Companion moment reply for %s unusable (attempt %d of %d): finish_reason=%s, %d chars",
+                       bot_id, attempt, ASK_ATTEMPTS, last_finish_reason.get() or "unknown", len(raw or ""))
+    return raw
 
 
 def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
