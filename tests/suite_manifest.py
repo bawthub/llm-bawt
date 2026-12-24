@@ -213,6 +213,10 @@ PG_ACCEPTANCE_SUITES = (
     "test_ollama_routes_pg.py::",
     "test_tool_waste_pg.py::",
     "test_turn_wipe_pg.py::",
+    "test_heard_reply_undo.py::test_cut_twice_then_undo_gives_the_exact_original",
+    "test_heard_reply_undo.py::test_no_cut_when_the_log_has_no_full_copy",
+    "test_heard_reply_undo.py::test_no_cut_until_the_log_is_final",
+    "test_heard_reply_undo.py::test_full_copy_is_durable_and_late_partial_text_cannot_replace_it",
 )
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)

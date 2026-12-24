@@ -16,6 +16,7 @@ throwaway bot id, and clean up after themselves.
 
 from __future__ import annotations
 
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -184,7 +185,8 @@ class TestNewDetectionParity:
     @pytest.mark.parametrize("rel", SITES)
     def test_legacy_gate_uses_shared_predicate(self, rel):
         text = (SRC / rel).read_text(encoding="utf-8")
-        assert "from agent_bridge.maintenance import is_new_command" in text, rel
+        # The predicate may share its import line with other names.
+        assert re.search(r"from agent_bridge\.maintenance import (?:\([^)]*|[^\n(]*)\bis_new_command\b", text), rel
         assert "is_new_command(" in text, rel
         assert '.lstrip().startswith("/new")' not in text, rel
 

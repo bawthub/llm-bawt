@@ -57,7 +57,7 @@ def _scheduled(row, monkeypatch):
     monkeypatch.setattr(lifecycle_module, "BotTags", static_tags())
     monkeypatch.setattr(IdleContextCandidates, "read_one", lambda self, conn, bot: row)
     monkeypatch.setattr(lifecycle_module, "classify_target",
-                        lambda conn, bot, exclude_turn_id: SimpleNamespace(idle=True))
+                        lambda conn, bot, exclude_turn_id, lane="main": SimpleNamespace(idle=True))
     monkeypatch.setattr(lifecycle_module, "datetime",
                         SimpleNamespace(now=lambda tz=None: NOW))
     intent = NewSessionIntent(

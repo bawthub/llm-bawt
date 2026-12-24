@@ -159,7 +159,7 @@ def test_fanout_rows_publish_deliveries_and_other_rows_do_not(monkeypatch):
                          store=SimpleNamespace(engine=None))
 
     def row(author, metadata):
-        return SimpleNamespace(sender_bot_id="unknown", target_bot_id="al", author_entity_type=author,
+        return SimpleNamespace(id="delivery-1", sender_bot_id="unknown", target_bot_id="al", author_entity_type=author,
                                author_entity_id="u", metadata=metadata, status="DELIVERED", user_message_id=None)
 
     asyncio.run(InterBotDeliveryDispatcher._emit(me, row("user", {"batch_id": "b1"})))
