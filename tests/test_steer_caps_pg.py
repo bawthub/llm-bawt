@@ -17,6 +17,7 @@ from llm_bawt.inter_bot_delivery import QUEUED, STEERING
 from llm_bawt.service.turn_gates import GateScope
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
 from tests.test_turn_gates_pg import _activate, _members, _spec, gated  # noqa: F401  (fixture)
+from tests.test_turn_terminal_protocol import current_lease, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -32,7 +33,13 @@ def _streaming(engine, bot, *, backend=None, caps=None, request_id=None, user="o
                     :session, :caps)
         """), {"id": turn_id, "bot": bot, "user": user, "req": request_id, "backend": backend,
                "session": "sess" if backend else None, "caps": caps})
+    start_run(engine, turn_id)
     return turn_id
+
+
+def _bind(store, turn_id, steer_caps):
+    store.bind_agent_bridge(turn_id=turn_id, backend="codex", session_key="s", request_id="req-1",
+                            steer_caps=steer_caps, follower_lease=current_lease(store.engine, turn_id))
 
 
 def _caps(engine, turn_id):
@@ -50,8 +57,7 @@ def test_bind_pins_the_runs_caps_on_the_turn_and_its_unpinned_members(gated):
     gate = _activate(store, _spec(gated.owner(), GateScope.for_bots(bot))).gate
     assert _members(store, gate.id)[turn_id]["agent_steer_caps"] is None  # captured unbound
 
-    store.bind_agent_bridge(turn_id=turn_id, backend="codex", session_key="s", request_id="req-1",
-                            steer_caps="next")
+    _bind(store, turn_id, "next")
     assert _caps(store.engine, turn_id) == "next"
     member = _members(store, gate.id)[turn_id]
     assert (member["agent_request_id"], member["agent_steer_caps"]) == ("req-1", "next")
@@ -64,8 +70,7 @@ def test_a_member_already_pinned_keeps_its_own_caps(gated):
     with store.engine.begin() as conn:
         conn.execute(sa_text("UPDATE gate_members SET agent_request_id='req-0', agent_steer_caps='next'"
                              " WHERE turn_id=:t"), {"t": turn_id})
-    store.bind_agent_bridge(turn_id=turn_id, backend="codex", session_key="s", request_id="req-1",
-                            steer_caps="")
+    _bind(store, turn_id, "")
     member = _members(store, gate.id)[turn_id]
     assert (member["agent_request_id"], member["agent_steer_caps"]) == ("req-0", "next")
     assert _caps(store.engine, turn_id) == ""  # '' is "none", never the legacy NULL
@@ -74,8 +79,7 @@ def test_a_member_already_pinned_keeps_its_own_caps(gated):
 def test_a_capture_after_bind_copies_the_turns_caps(gated):
     store, bot = gated.store, gated.bot()
     turn_id = _streaming(store.engine, bot)
-    store.bind_agent_bridge(turn_id=turn_id, backend="codex", session_key="s", request_id="req-1",
-                            steer_caps="escalate,next")
+    _bind(store, turn_id, "escalate,next")
     gate = _activate(store, _spec(gated.owner(), GateScope.for_bots(bot))).gate
     assert _members(store, gate.id)[turn_id]["agent_steer_caps"] == "escalate,next"
 

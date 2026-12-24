@@ -314,7 +314,7 @@ async def test_ordinary_queue_lifecycle_routes_to_requesting_user():
     dispatcher.service._redis_subscriber.publish_tool_event = publish
     record = SimpleNamespace(
         id="delivery-1", status="DISPATCHING", sender_bot_id="target",
-        target_bot_id="target", author_entity_type="user", author_entity_id="alice",
+        target_bot_id="target", author_entity_type="user", author_entity_id="alice", delivery_user_id=None,
         user_message_id="user-1", turn_id="turn-1", target_turn_id="turn-1",
         delivery_mode="turn", reply_mode="async", session_policy="continue", reset_status=None,
         reset_reason=None, old_session_id=None, new_session_id=None, reset_at=None,

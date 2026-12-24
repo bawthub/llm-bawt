@@ -870,7 +870,9 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     from llm_bawt.service.schemas import ChatCompletionRequest
     import llm_bawt.service.chat_streaming as streaming
     from llm_bawt.service import prompt_execution, stream_execution_selection
+    from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
 
+    install_fake_ending(monkeypatch)
     _, run = reserve(rig)
     record = enqueue(rig, run)
     payload = rig.delivery.payload(record.id)
@@ -881,12 +883,10 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     service = BackgroundService.__new__(BackgroundService)
     service.config = rig.service.config
     service._inter_bot_dispatcher = rig.dispatcher
-    service._turn_log_store = rig.service._turn_log_store
-    service._turn_log_store.engine = None
-    service._turn_log_store.accept_session_binding = Mock()
+    service._turn_log_store = FakeTurnStore(get_turn=rig.turns.get)
     service._resolve_request_model = Mock(side_effect=AssertionError("Personal model resolver used"))
     service._get_llm_bawt = Mock(side_effect=AssertionError("Personal cached instance used"))
-    service._persist_turn_log = Mock(return_value=None)
+    service._persist_turn_log = Mock(side_effect=FakeTurnStore.admit)
     service._maybe_summarize_on_new = Mock()
     service._maybe_rotate_agent_session = Mock()
     service._redis_subscriber = None
@@ -894,7 +894,8 @@ def test_real_stream_coordinator_selects_isolated_prompt_instance(rig, monkeypat
     isolated = SimpleNamespace(
         bot=rig.bot, bot_id=BOT, user_id=OWNER,
         client=SimpleNamespace(model_definition={"type": "claude-code"}, _bot_config={}),
-        history_manager=SimpleNamespace(_db_backend=SimpleNamespace(get_session=lambda sid: {"session_metadata": {}})),
+        history_manager=SimpleNamespace(_db_backend=SimpleNamespace(
+            bot_id=BOT, user_id=OWNER, get_session=lambda sid: {"session_metadata": {}})),
     )
     monkeypatch.setattr(stream_execution_selection, "create_prompt_instance", lambda svc, req: (req.model, isolated))
     monkeypatch.setattr(prompt_execution, "build_prompt_seed", lambda *a: [])
