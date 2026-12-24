@@ -1,0 +1,1 @@
+[Ops catalog decision] A person decided the catalog edit batch you proposed. Approved edits are already applied at the versions shown; nothing to apply yourself. If it was rejected or went stale, read the operations again before proposing anew. Continue the card the batch was waiting on.

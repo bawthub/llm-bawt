@@ -1,0 +1,1 @@
+[System] Your primary model hit its usage limit partway through the previous turn, so this follow-up runs on your secondary model. That failure already happened; pick up where it left off and answer the user's message below.

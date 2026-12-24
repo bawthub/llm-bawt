@@ -16,6 +16,7 @@ from agent_bridge.send_admission import admit_send
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import RESET_CONFIRMATION, is_new_command, new_command_follow_up
 from agent_bridge.publisher import COMMANDS_STREAM
+from agent_bridge.bridge_prompts import refresh_bridge_prompts
 
 from .app_server_send import CodexAppServerMixin, wants_app_server
 from .auth_broker import materialize_auth_from_broker
@@ -320,7 +321,8 @@ class CodexCommandMixin(CodexAppServerMixin):
                     return
 
                 # MCP context injection (matches claude bridge). Body from the
-                # registry (TASK-490) with a byte-identical local fallback.
+                # registry (TASK-490).
+                await refresh_bridge_prompts(self._app_api_url)
                 if system_prompt and bot_slug:
                     mcp_ctx = await self._get_mcp_tool_context(bot_slug, session_user(session_key))
                     system_prompt += f"\n\n{mcp_ctx}"

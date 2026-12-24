@@ -19,6 +19,7 @@ from uuid import uuid4
 from sqlalchemy import bindparam, text
 
 from .turn_admission import SIDE_LANE, classify_target, lock_target
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -302,9 +303,8 @@ def side_blocks(rows: list[tuple[Any, str]], side_ids: set[str]) -> list[tuple[A
         elif last[sid] == index:
             block = copy(message)
             block.role = "user"
-            block.content = "\n\n".join([
-                "[Side chat: a separate conversation the user had with you while "
-                "you were working in the main one]", *lines[sid], "[End of side chat]"])
+            block.content = prompt_text(
+                "chat.side_chat_block", variables={"messages": "\n\n".join(lines[sid])})
             folded.append((block, block.content))
     return folded
 

@@ -1,0 +1,1 @@
+[Approval gate error and bridge is fail-closed; tool blocked. Acknowledge and end your turn.]

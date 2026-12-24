@@ -13,6 +13,7 @@ from sqlmodel import SQLModel, create_engine
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge.approval_ops import ClaudeApprovalMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.service.chat_pending_questions import PendingQuestion, PendingQuestionStore
 from llm_bawt.service.routes import chat
 
@@ -39,7 +40,6 @@ def add(store, *, live=True, question_id="t1"):
 
 
 class FakeBridge(ClaudeApprovalMixin, ClaudeCommandMixin):
-    _DEFERRED_ACK = "deferred"
     _backend_name = "claude-code"
     _app_api_url = "http://app"
 
@@ -180,7 +180,7 @@ def test_wait_zero_is_original_deferral(store):
     bridge = FakeBridge(store)
     cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0)
     result = asyncio.run(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
-    assert result.message == "deferred"
+    assert result.message == shipped_body("bridge.question_deferred")
     assert bridge.events[0]["kind"] == AgentEventKind.AWAIT_TOOL_RESULT
     assert bridge.events[0]["extra_raw"] is None
     assert store.get("t1").status == "awaiting"
@@ -283,7 +283,7 @@ def test_timeout_claim_wins_answer_race(store, app, monkeypatch):
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
         result = await cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1"))
-        assert result.message == "deferred"
+        assert result.message == shipped_body("bridge.question_deferred")
         assert store.get("t1").status == "awaiting"
         response = await chat.answer_question("t1", chat.QuestionAnswerRequest(bot_id="loopy", user_id="operator", result="Too late"))
         assert response.live is False
@@ -323,7 +323,7 @@ def test_timeout_arbitration_failure_defers_without_raising(store, monkeypatch, 
     async def scenario():
         cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=0.01)
         result = await cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1"))
-        assert result.message == "deferred"
+        assert result.message == shipped_body("bridge.question_deferred")
         assert not bridge._pending_question_futures
 
     asyncio.run(scenario())
@@ -372,7 +372,7 @@ def test_unexpected_timeout_status_does_not_hang(store, monkeypatch):
             cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")),
             timeout=1,
         )
-        assert result.message == "deferred"
+        assert result.message == shipped_body("bridge.question_deferred")
         assert not bridge._pending_question_futures
 
     asyncio.run(scenario())
@@ -667,7 +667,7 @@ def test_user_message_releases_live_question_form(store, app):
         await asyncio.sleep(0)
         service = SimpleNamespace(_pending_question_store=store)
         assert await chat._dismiss_live_question_for_message(service, "turn", "loopy", "operator")
-        assert (await pending).message == chat._SUPERSEDED_QUESTION_RESULT
+        assert (await pending).message == shipped_body("chat.question_superseded")
         assert store.get("t1").status == "skipped"
         assert '"question_answered"' in app._redis.events[-1][0][1]["payload"]
         # Already released: a second message leaves it alone.

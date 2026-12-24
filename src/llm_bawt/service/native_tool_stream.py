@@ -10,6 +10,7 @@ import uuid
 
 from .logging import get_service_logger
 from .turn_stream_context import TurnStreamContext
+from ..prompt_text import prompt_text
 
 log = get_service_logger(__name__)
 
@@ -197,12 +198,8 @@ class NativeToolStream:
                     # system row that clients hoist into the system prompt.
                     current_msgs.append(Msg(
                         role="user",
-                        content=_LOOP_NOTE_PREFIX + (
-                            f"The {limit_reason} has been reached. No more tools may run. "
-                            "Give a final answer using only the results already available. "
-                            "Clearly state any unfinished work; do not promise another tool call "
-                            "or claim an action succeeded without a successful result."
-                        ),
+                        content=_LOOP_NOTE_PREFIX + prompt_text(
+                            "tools.limit_reached", variables={"limit": limit_reason}),
                     ))
                 # Keep the schema even for final synthesis: xAI can ignore
                 # function_call_output when its schema disappears. Keeping it
@@ -364,12 +361,7 @@ class NativeToolStream:
                         # an answer before dependent tool work is complete.
                         current_msgs.append(Msg(
                             role="user",
-                            content=_LOOP_NOTE_PREFIX + (
-                                "Use the tool results above. Call additional tools if needed "
-                                "to complete the request, or answer when you have enough "
-                                "information. Do not claim that an action succeeded unless "
-                                "its tool result confirms success."
-                            ),
+                            content=_LOOP_NOTE_PREFIX + prompt_text("tools.after_results"),
                         ))
 
                         # Continue to the next iteration. The interceptor adds

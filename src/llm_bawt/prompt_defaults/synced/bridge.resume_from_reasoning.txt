@@ -1,0 +1,1 @@
+Transport recovery: your previous response was interrupted after the reasoning above and before any visible output or tool call. Nothing from it was displayed or executed. Continue the original task from that reasoning.

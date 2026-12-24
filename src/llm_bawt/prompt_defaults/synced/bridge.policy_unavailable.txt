@@ -1,0 +1,1 @@
+[Tool execution is paused: the approval-policy service is unreachable and this bridge is configured fail-closed. Acknowledge and end your turn.]

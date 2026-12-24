@@ -12,6 +12,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from .prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from .prompt_template_text import extract_placeholders, render_template
 
 logger = logging.getLogger(__name__)
@@ -32,25 +33,40 @@ def prompt_text(
     """
     from . import prompt_registry
 
-    definition = prompt_registry.PromptResolver.definition_for(key)
+    body = None
+    if key in DEFAULT_PROMPT_DEFINITIONS:
+        try:
+            resolver = (prompt_registry.get_prompt_resolver(config) if config is not None
+                        else prompt_registry.get_prompt_resolver())
+            resolved = resolver.resolve(
+                key, scope_type="bot" if bot_id else "global", scope_id=bot_id,
+            )
+            body = resolved.body if resolved else None
+        except Exception as error:
+            logger.warning("prompt %s could not be read; using the shipped default: %s", key, error)
+    return usable_text(key, body, variables)
+
+
+def system_message(config: Any) -> str:
+    """``config.SYSTEM_MESSAGE``, or the registry default when no bot set one."""
+    if config.SYSTEM_MESSAGE is None:
+        return prompt_text("jobs.default_system")
+    return config.SYSTEM_MESSAGE
+
+
+def usable_text(key: str, saved: str | None, variables: Mapping[str, Any] | None = None) -> str:
+    """``saved`` filled in, or the shipped text when ``saved`` can't be used."""
+    definition = DEFAULT_PROMPT_DEFINITIONS.get(key)
     if definition is None:
         raise LookupError(f"prompt {key!r} is not registered")
-    try:
-        resolver = (prompt_registry.get_prompt_resolver(config) if config is not None
-                    else prompt_registry.get_prompt_resolver())
-        resolved = resolver.resolve(
-            key, scope_type="bot" if bot_id else "global", scope_id=bot_id,
-        )
-        body = (resolved.body if resolved else "") or ""
-        if body.strip():
-            missing = set(definition.required_vars) - set(extract_placeholders(body))
-            if not missing:
-                return _fill(body, variables)
-            logger.warning("prompt %s lacks %s; using the shipped default", key, sorted(missing))
-    except Exception as error:
-        logger.warning("prompt %s could not be read; using the shipped default: %s", key, error)
+    required = set(definition.required_vars)
+    if (saved or "").strip():
+        missing = required - set(extract_placeholders(saved))
+        if not missing:
+            return _fill(saved, variables)
+        logger.warning("prompt %s lacks %s; using the shipped default", key, sorted(missing))
     default = definition.default_body()
-    if missing := set(definition.required_vars) - set(extract_placeholders(default)):
+    if missing := required - set(extract_placeholders(default)):
         raise LookupError(f"the shipped text of {key!r} lacks {sorted(missing)}")
     return _fill(default, variables)
 
@@ -62,4 +78,4 @@ def _fill(body: str, variables: Mapping[str, Any] | None) -> str:
     return render_template(body, {**unknown, **variables})
 
 
-__all__ = ["prompt_text"]
+__all__ = ["prompt_text", "system_message", "usable_text"]

@@ -1,0 +1,5 @@
+[Side chat: a separate conversation the user had with you while you were working in the main one]
+
+{messages}
+
+[End of side chat]

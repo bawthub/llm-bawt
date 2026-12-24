@@ -1,0 +1,1 @@
+Your last reply had no visible answer and no valid tool call. Answer the user now, or call a tool in the required format.

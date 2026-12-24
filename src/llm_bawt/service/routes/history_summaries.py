@@ -15,6 +15,7 @@ from ..schemas import (
     SummarizeResponse,
     SummaryInfo,
 )
+from ...prompt_text import prompt_text
 
 management_router = APIRouter()
 delete_router = APIRouter()
@@ -152,13 +153,8 @@ def _build_summary_callable(
                 return None
             response_text = compress_structured_summary_text(response.strip(), source_session=session)
             if quality_retry_enabled and is_summary_low_quality(response_text, source_session=session):
-                revision_prompt = (
-                    "Your previous summary was too vague. Rewrite with concrete specifics from source material only. "
-                    "Explicitly name entities, actions taken, tools/searches used, and unresolved items. "
-                    "Keep required sections including Key Details.\n\n"
-                    f"Original conversation:\n{conversation_text}\n\n"
-                    f"Previous summary:\n{response_text}"
-                )
+                revision_prompt = prompt_text("history.summarization.revision", variables={
+                    "conversation": conversation_text, "summary": response_text})
                 revised = client.query(
                     messages=[
                         Message(

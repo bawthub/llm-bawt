@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from sqlalchemy import text
+from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
 
@@ -368,5 +369,4 @@ def side_work_lines(engine, *, bot_id: str, session_id: str, limit: int = 5) -> 
         if len(gist) > 160:
             gist = gist[:157].rstrip() + "..."
         lines.append(f"- {row['task_ref']}: {gist or '(no reply text)'}")
-    return ("[Since your last turn here, you worked on these cards in their own sessions:\n"
-            + "\n".join(lines) + "]\n")
+    return prompt_text("chat.task_work_recap", variables={"cards": "\n".join(lines)}) + "\n"

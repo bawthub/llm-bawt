@@ -1,0 +1,2 @@
+[Since your last turn here, you worked on these cards in their own sessions:
+{cards}]

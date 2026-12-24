@@ -1,0 +1,1 @@
+[Inbox: {count} messages arrived while you were idle, oldest first. Handle each one; send any reply to its sender separately.]

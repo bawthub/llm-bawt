@@ -50,33 +50,11 @@ _FALLBACK = re.compile(
     r"(?:^|[^\w-])git\b.*?(?<![\w-])(" + "|".join(sorted(MUTATING_GIT_SUBCOMMANDS))
     + r")(?![\w-])", re.S)
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+#: Registry keys of the texts these hooks answer with; the bridge puts the
+#: saved ones in the CLI's env.
+HOOK_PROMPT_KEYS = ("bridge.git_skill_required", "bridge.room_freeze_git", "bridge.skills_dropped",
+                    "bridge.skills_dropped_injected", "bridge.host_environment_blocked")
 
-GATE_DENY_REASON = (
-    "BLOCKED: no git skill loaded this session. Seeded session summaries do NOT carry "
-    "skill content — the rules are not in your context even if a summary says you "
-    "loaded them. Invoke the Skill tool with git-commits (or the repo skill: llm-bawt / "
-    "bawthub, or skill-creation for the agent-skills repo) BEFORE any git "
-    "commit/push/reset/rebase/merge/stash, then retry this command."
-)
-ROOM_FREEZE_DENY_REASON = (
-    "BLOCKED: the user is in the room (operator freeze). Do not commit, push, reset, "
-    "rebase, merge or stash unless the user's message explicitly asks you to. Leave "
-    "the work uncommitted; that is expected during the freeze."
-)
-REMINDER_ALL = (
-    "CONTEXT WAS RESTORED FROM LOSSY SUMMARIES. Any skill you appear to have loaded "
-    "earlier is NOT in context now — the rules, commands, paths, and git workflow are "
-    "gone even though a summary may say you loaded them. Before acting on prior work "
-    "(especially git, deploys, or repo-specific edits), re-invoke the relevant Skill via "
-    "the Skill tool. Do not operate on a summary as if it were the skill."
-)
-REMINDER_INJECTED = (
-    "CONTEXT WAS RESTORED FROM LOSSY SUMMARIES. Skills injected into your system prompt "
-    "are still in context: {injected}. Any other skill you appear to have loaded earlier "
-    "is NOT in context now, even though a summary may say you loaded it. Before acting "
-    "on prior work that needs one, re-invoke it via the Skill tool. Do not operate on a "
-    "summary as if it were the skill."
-)
 
 
 def injected_skills_env(field: str | None) -> dict[str, str]:
@@ -274,18 +252,20 @@ def _command_mutates(command: str, depth: int = 0) -> bool:
 
 
 def git_gate(data: Mapping, env: Mapping[str, str]) -> dict | None:
+    from agent_bridge.bridge_prompts import hook_prompt
     from agent_bridge.room_freeze import GIT_LOCKED_STATES, ROOM_FREEZE_ENV
 
     command = (data.get("tool_input") or {}).get("command")
     if not isinstance(command, str) or not _command_mutates(command):
         return None
     if env.get(ROOM_FREEZE_ENV) in GIT_LOCKED_STATES:
-        return _deny(ROOM_FREEZE_DENY_REASON)
+        return _deny(hook_prompt(env, "bridge.room_freeze_git"))
     if GIT_SKILLS & (set(injected_skills(env)) | _loaded(data)):
         return None
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                    "permissionDecision": "deny",
-                                   "permissionDecisionReason": GATE_DENY_REASON}}
+                                   "permissionDecisionReason": hook_prompt(
+                                       env, "bridge.git_skill_required")}}
 
 
 def resume_reminder(data: Mapping, env: Mapping[str, str]) -> dict | None:
@@ -298,9 +278,12 @@ def resume_reminder(data: Mapping, env: Mapping[str, str]) -> dict | None:
             _marker(data).unlink()
         except OSError:
             pass
+    from agent_bridge.bridge_prompts import hook_prompt
+
     injected = injected_skills(env)
-    text = REMINDER_INJECTED.replace("{injected}", ", ".join(injected)) if injected \
-        else REMINDER_ALL
+    text = hook_prompt(
+        env, "bridge.skills_dropped_injected", injected=", ".join(injected)) if injected \
+        else hook_prompt(env, "bridge.skills_dropped")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart",
                                    "additionalContext": text}}
 

@@ -22,6 +22,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from .bridge_prompts import bridge_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -104,11 +105,7 @@ def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT
             continue
         shown = "" if att.get("save_only") else ", also shown to you inline"
         lines.append(f"- {path} ({mime}, {_size(len(raw))}{shown})")
-    note = (
-        "[Attached files] The user attached these files. They are saved on your "
-        "filesystem; nothing else of them is in your context. Read what you need "
-        "with your file tools (for a PDF, the pages you need):\n" + "\n".join(lines)
-    )
+    note = bridge_prompt("bridge.attached_files", files="\n".join(lines))
     return images, note
 
 

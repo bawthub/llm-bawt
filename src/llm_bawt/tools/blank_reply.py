@@ -12,16 +12,13 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
+from ..prompt_text import prompt_text
 
 if TYPE_CHECKING:
     from ..models.message import Message
 
 logger = logging.getLogger(__name__)
 
-BLANK_REPLY_NUDGE = (
-    "Your last reply had no visible answer and no valid tool call. "
-    "Answer the user now, or call a tool in the required format."
-)
 BLANK_REPLY_NOTICE = "[No reply: the model returned an empty answer twice. Please ask again.]"
 
 
@@ -41,7 +38,7 @@ def retry_messages(messages: list["Message"], raw: str, *, iteration: int) -> li
     retry = list(messages)
     if raw and raw.strip():
         retry.append(Message(role="assistant", content=raw))
-    retry.append(Message(role="user", content=BLANK_REPLY_NUDGE))
+    retry.append(Message(role="user", content=prompt_text("tools.blank_reply_nudge")))
     return retry
 
 

@@ -1,0 +1,2 @@
+[Attached files] The user attached these files. They are saved on your filesystem; nothing else of them is in your context. Read what you need with your file tools (for a PDF, the pages you need):
+{files}

@@ -8,17 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-TOOL_SEARCH_GUIDANCE = (
-    "Tool availability: first inspect the callable tools already supplied in this "
-    "request. Call an already-loaded tool directly; do not search to load it again. "
-    "ToolSearch searches deferred tools only. 'No matching deferred tools found' "
-    "does NOT mean an already-loaded tool is unavailable or its MCP server is down. "
-    "For a deferred MCP tool, use its fully qualified advertised name, for example "
-    "select:mcp__bawthub__ops_list_operations, not just ops_list_operations. "
-    "Before claiming unavailability, check loaded definitions and exact-name "
-    "discovery; distinguish absent schema, failed connection, and denied approval. "
-    "A search miss never authorizes an HTTP/SSH bypass."
-)
+from agent_bridge.bridge_prompts import bridge_prompt
+
 
 
 def model_tool_description(tool: dict[str, Any]) -> Any:
@@ -28,6 +19,7 @@ def model_tool_description(tool: dict[str, Any]) -> Any:
         return description
     if not isinstance(description, str):
         description = ""
-    if TOOL_SEARCH_GUIDANCE not in description:
-        description = f"{description}\n\n{TOOL_SEARCH_GUIDANCE}".lstrip()
+    guidance = bridge_prompt("bridge.tool_search_guidance")
+    if guidance not in description:
+        description = f"{description}\n\n{guidance}".lstrip()
     return description

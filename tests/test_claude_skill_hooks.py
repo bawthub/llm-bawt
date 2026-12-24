@@ -8,6 +8,7 @@ import pytest
 
 from agent_bridge.skill_selection import SkillSelectionError, injected_field
 from claude_code_bridge import skill_hooks
+from llm_bawt.prompt_synced_defaults import shipped_body
 from claude_code_bridge.skill_hooks import (
     INJECTED_SKILLS_ENV,
     git_gate,
@@ -60,11 +61,11 @@ def test_gate_allows_a_skill_loaded_this_session_and_only_that_session():
 def test_room_freeze_locks_commits_even_with_a_git_skill_in_context():
     """TASK-1692: while the user is in the room, commit/push waits for their ask."""
     from agent_bridge.room_freeze import ROOM_FREEZE_ENV
-    from claude_code_bridge.skill_hooks import ROOM_FREEZE_DENY_REASON, room_freeze_env
+    from claude_code_bridge.skill_hooks import room_freeze_env
 
     skilled = {INJECTED_SKILLS_ENV: "git-commits"}
     locked = git_gate(_push(), {**skilled, **room_freeze_env("locked")})
-    assert locked["hookSpecificOutput"]["permissionDecisionReason"] == ROOM_FREEZE_DENY_REASON
+    assert locked["hookSpecificOutput"]["permissionDecisionReason"] == shipped_body("bridge.room_freeze_git")
     assert git_gate(_push(), {**skilled, **room_freeze_env("asked")}) is None
     status = {"session_id": "s1", "tool_input": {"command": "git status"}}
     assert git_gate(status, {**skilled, **room_freeze_env("locked")}) is None
@@ -151,7 +152,7 @@ def test_reminder_names_injected_skills_as_still_in_context():
 
 def test_reminder_without_injection_keeps_the_all_skills_warning():
     text = resume_reminder({"source": "resume"}, {})
-    assert text["hookSpecificOutput"]["additionalContext"] == skill_hooks.REMINDER_ALL
+    assert text["hookSpecificOutput"]["additionalContext"] == shipped_body("bridge.skills_dropped")
     assert resume_reminder({"source": "startup"}, {}) is None
 
 

@@ -1,0 +1,1 @@
+[Bridge worker liveness] The resumed agent (task {task}) {reason}. This SendMessage did not complete: treat the worker as timed out, not as finished. Its partial work may or may not have been applied; verify before relying on it or retrying.

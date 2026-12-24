@@ -14,6 +14,7 @@ from typing import Any, Iterator, List
 from .base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text
 from .usage_hook import report_usage
 from ..models.message import Message
+from ..prompt_text import system_message
 from ..utils.config import Config
 from ..utils.provider_errors import ProviderErrorText
 from llm_bawt.settings_locations import MODELS_SETTINGS
@@ -81,7 +82,6 @@ class ResponsesClient(LLMClient):
         """
         instructions_parts: list[str] = []
         input_items: list[dict] = []
-        system_message = self.config.SYSTEM_MESSAGE
 
         for msg in messages:
             api = msg.to_api_format()
@@ -143,7 +143,8 @@ class ResponsesClient(LLMClient):
             else:
                 input_items.append({"role": role, "content": content})
 
-        instructions = "\n\n".join(instructions_parts) if instructions_parts else (system_message or None)
+        instructions = "\n\n".join(instructions_parts) if instructions_parts else (
+            system_message(self.config) or None)
 
         if log_input and logger.isEnabledFor(logging.DEBUG):
             logger.debug("Responses API input (%d items): %s", len(input_items), json.dumps(input_items, default=str)[:2000])

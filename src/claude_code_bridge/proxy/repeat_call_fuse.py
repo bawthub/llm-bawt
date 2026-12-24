@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from agent_bridge.bridge_prompts import bridge_prompt
 
 REPEAT_LIMIT = 3
 
@@ -64,9 +65,4 @@ def repeat_call_note(messages: list[dict] | None) -> str | None:
     count = calls.count(latest)
     if count < REPEAT_LIMIT:
         return None
-    return (
-        f"You have called {latest[0]} {count} times this turn with the same arguments "
-        "(only numbers changed). Its answer will not change. Do not call it again "
-        "with these arguments: reply with what you have, or change the arguments "
-        "that caused the unwanted result."
-    )
+    return bridge_prompt("bridge.repeated_call", tool=latest[0], count=count)

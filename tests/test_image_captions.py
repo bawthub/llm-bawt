@@ -13,6 +13,7 @@ from PIL import Image
 from llm_bawt.media import captioner, model_captioner
 from llm_bawt.media.serializers import asset_row_to_attachment_dict, build_agent_image_manifest
 from llm_bawt.memory import image_captions
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.models.message import Message
 from llm_bawt.service.maintenance_health import maintenance_health
 
@@ -115,7 +116,7 @@ def _row():
 
 
 def test_job_model_captions_and_is_checked_once(job_model):
-    job_model.answer = lambda prompt: '"A cat."' if prompt == captioner.PROMPT else "It says 7294."
+    job_model.answer = lambda prompt: '"A cat."' if prompt == shipped_body("media.caption") else "It says 7294."
     for _ in range(2):
         describe, _answers = model_captioner.model_describer(job_model.service)
         assert asyncio.run(describe("data:image/jpeg;base64,xx")) == "A cat."

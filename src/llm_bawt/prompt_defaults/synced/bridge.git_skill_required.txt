@@ -1,0 +1,1 @@
+BLOCKED: no git skill loaded this session. Seeded session summaries do NOT carry skill content — the rules are not in your context even if a summary says you loaded them. Invoke the Skill tool with git-commits (or the repo skill: llm-bawt / bawthub, or skill-creation for the agent-skills repo) BEFORE any git commit/push/reset/rebase/merge/stash, then retry this command.

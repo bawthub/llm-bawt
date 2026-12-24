@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from agent_bridge.user_scope import session_user
+from .bridge_prompts import bridge_prompt
 
 logger = logging.getLogger("agent_bridge.tool_images")
 
@@ -81,9 +82,7 @@ class ToolImageMixin:
     def _format_screenshot_artifacts(self, artifacts: list[dict]) -> str:
         """Render canonical upload envelopes as model-visible curlable URLs."""
         lines = [
-            "[Playwright Screenshot Artifact] The screenshot is stored durably. "
-            "Use these URLs with curl if you need the raw artifact; paste the "
-            "`public` link if the user should be able to open it:",
+            bridge_prompt("bridge.screenshot_saved"),
         ]
         rendered = 0
         for artifact in artifacts:

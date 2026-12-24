@@ -12,9 +12,6 @@ from ..shared.rich_safe import escape
 
 from agent_bridge.chatgpt_models import CHATGPT_MODELS_CLIENT_VERSION
 
-# Default system message fallback - only used if bot config fails to load
-DEFAULT_SYSTEM_MESSAGE = """You are a personal AI assistant running locally via llm-bawt.
-You have persistent memory across sessions. Keep responses concise and helpful."""
 
 PROVIDER_OPENAI = "openai"
 PROVIDER_CODEX = "codex"
@@ -324,8 +321,8 @@ class Config(RuntimeTunables, BaseSettings):
     TALK_PROVISIONER_URL: str = Field(default="http://localhost:8790", description="Nextcloud Talk provisioner service URL")
     TALK_PROVISIONER_TOKEN: Optional[str] = Field(default=None, description="Bearer token for provisioner service")
 
-    # SYSTEM_MESSAGE is set at runtime from bot config, this is just the default
-    SYSTEM_MESSAGE: str = Field(default=DEFAULT_SYSTEM_MESSAGE)
+    # Set at runtime from the bot; unset means prompt_text.system_message's default.
+    SYSTEM_MESSAGE: Optional[str] = Field(default=None)
 
     defined_models: Dict[str, Any] = Field(default_factory=dict, exclude=True)
     model_catalog: Any = Field(default=None, exclude=True)

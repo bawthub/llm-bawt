@@ -17,6 +17,7 @@ from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..utils.provider_errors import ProviderErrorText
 from ..models.message import Message
+from ..prompt_text import system_message
 from ..tools.formats.dsml import (
     START_RE as DSML_START_RE,
     held_suffix_start as dsml_held_suffix_start,
@@ -697,7 +698,6 @@ class OpenAIClient(LLMClient):
     def _prepare_api_messages(self, messages: List[Message]) -> list[dict]:
         prepared = []
         system_contents = []
-        system_message = self.config.SYSTEM_MESSAGE
         
         for msg in messages:
             api_msg = msg.to_api_format()
@@ -709,8 +709,8 @@ class OpenAIClient(LLMClient):
         if system_contents:
             merged_system = "\n\n".join(system_contents)
             prepared.insert(0, {"role": "system", "content": merged_system})
-        elif system_message:
-            prepared.insert(0, {"role": "system", "content": system_message})
+        elif default := system_message(self.config):
+            prepared.insert(0, {"role": "system", "content": default})
 
         return prepared
 

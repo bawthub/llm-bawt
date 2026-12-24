@@ -1,0 +1,1 @@
+BLOCKED: the user is in the room (operator freeze). Do not commit, push, reset, rebase, merge or stash unless the user's message explicitly asks you to. Leave the work uncommitted; that is expected during the freeze.

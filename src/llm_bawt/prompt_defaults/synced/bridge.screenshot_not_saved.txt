@@ -1,0 +1,1 @@
+[Playwright Screenshot Artifact] The screenshot is visible inline, but durable artifact persistence failed; no Garage URL is available for this screenshot.

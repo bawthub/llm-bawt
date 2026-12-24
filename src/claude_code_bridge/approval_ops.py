@@ -28,6 +28,7 @@ from agent_bridge.mcp_call_context import (
 )
 from agent_bridge.events import AgentEventKind
 from agent_bridge.publisher import COMMANDS_STREAM
+from agent_bridge.bridge_prompts import bridge_prompt
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
 
 
@@ -419,9 +420,7 @@ class ClaudeApprovalMixin:
                 outcome="policy_unavailable",
             )
             return self._hook_deny(
-                "[Tool execution is paused: the approval-policy service is "
-                "unreachable and this bridge is configured fail-closed. "
-                "Acknowledge and end your turn.]"
+                bridge_prompt("bridge.policy_unavailable")
             )
 
         decision = self._decide_approval(tool_name, tool_input, cwd=cwd)
@@ -439,9 +438,7 @@ class ClaudeApprovalMixin:
                 getattr(decision.policy, "id", "?"), tool_name, decision.subject[:80],
             )
             return self._hook_deny(
-                f"[This action is blocked by an approval policy and cannot be "
-                f"run: {decision.subject[:200]}. Do not retry it. Continue "
-                f"without it or explain what you need.]"
+                bridge_prompt("bridge.policy_blocked", action=decision.subject[:200])
             )
 
         # ---- require_approval ----
@@ -486,13 +483,13 @@ class ClaudeApprovalMixin:
                 "Approval-gated %s with no tool_use_id — deferring without persistence",
                 tool_name,
             )
-            return self._hook_deny(self._APPROVAL_PENDING_ACK)
+            return self._hook_deny(bridge_prompt("bridge.approval_pending"))
 
         self._emit_approval_required(
             decision, tool_name, tool_input, tool_use_id,
             request_id, session_key, seq_holder, cwd=cwd,
         )
-        return self._hook_deny(self._APPROVAL_PENDING_ACK)
+        return self._hook_deny(bridge_prompt("bridge.approval_pending"))
 
     async def _handle_approval_grant(self, fields: dict, msg_id: str, async_redis) -> None:
         """Store a one-shot allow from an approval.grant command, then ACK."""
@@ -638,7 +635,7 @@ class ClaudeApprovalMixin:
                 logger.warning(
                     "AskUserQuestion intercepted with no tool_use_id — deferring without persistence"
                 )
-                return PermissionResultDeny(message=self._DEFERRED_ACK, interrupt=False)
+                return PermissionResultDeny(message=bridge_prompt("bridge.question_deferred"), interrupt=False)
 
             # Without an app URL the timeout CAS cannot run safely. Preserve
             # deferred behavior rather than claiming a live window we cannot end.
@@ -667,7 +664,7 @@ class ClaudeApprovalMixin:
             except Exception:
                 self._pending_question_futures.pop(tool_use_id, None)
                 logger.exception("Failed to publish AWAIT_TOOL_RESULT for tool_use_id=%s", tool_use_id)
-                return PermissionResultDeny(message=self._DEFERRED_ACK, interrupt=False)
+                return PermissionResultDeny(message=bridge_prompt("bridge.question_deferred"), interrupt=False)
 
             if future is not None:
                 try:
@@ -686,20 +683,20 @@ class ClaudeApprovalMixin:
                                 response.raise_for_status()
                             outcome = response.json()
                             if outcome.get("expired"):
-                                answer = self._DEFERRED_ACK
+                                answer = bridge_prompt("bridge.question_deferred")
                             elif isinstance(outcome.get("answers"), dict) and outcome["answers"]:
                                 answer = outcome["answers"]
                             elif outcome.get("message"):
                                 answer = outcome["message"]
                             else:
                                 # Unknown/unfinished status must not hold the turn.
-                                answer = self._DEFERRED_ACK
+                                answer = bridge_prompt("bridge.question_deferred")
                         except Exception:
                             logger.warning(
                                 "Question timeout arbitration failed for tool_use_id=%s",
                                 tool_use_id, exc_info=True,
                             )
-                            answer = future.result() if future.done() and not future.cancelled() else self._DEFERRED_ACK
+                            answer = future.result() if future.done() and not future.cancelled() else bridge_prompt("bridge.question_deferred")
                     if isinstance(answer, dict):
                         # A real answer: allow the built-in tool with its native
                         # ``answers`` input so the SDK records a normal (non-error)
@@ -715,7 +712,7 @@ class ClaudeApprovalMixin:
                     if not future.done():
                         future.cancel()
 
-            return PermissionResultDeny(message=self._DEFERRED_ACK, interrupt=False)
+            return PermissionResultDeny(message=bridge_prompt("bridge.question_deferred"), interrupt=False)
 
         return can_use_tool
 
@@ -853,8 +850,7 @@ class ClaudeApprovalMixin:
                 # otherwise fail-open so a gate bug can't wedge every tool.
                 if self._approval_fail_closed:
                     return self._hook_deny(
-                        "[Approval gate error and bridge is fail-closed; "
-                        "tool blocked. Acknowledge and end your turn.]"
+                        bridge_prompt("bridge.policy_error")
                     )
                 return {}
 

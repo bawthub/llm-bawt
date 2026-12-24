@@ -23,6 +23,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
+from .prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -343,8 +344,7 @@ def user_queue_line(engine, bot_id: str) -> str:
     if oldest.tzinfo is None:
         oldest = oldest.replace(tzinfo=timezone.utc)
     age = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds()))
-    return (f"[User messages queued for you: {row['n']}, oldest {age}s. "
-            "Wrap up this turn so they're answered next.]\n")
+    return prompt_text("chat.queued_user_messages", variables={"count": row["n"], "oldest": age}) + "\n"
 
 
 def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:

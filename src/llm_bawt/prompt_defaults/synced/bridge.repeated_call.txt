@@ -1,0 +1,1 @@
+You have called {tool} {count} times this turn with the same arguments (only numbers changed). Its answer will not change. Do not call it again with these arguments: reply with what you have, or change the arguments that caused the unwanted result.

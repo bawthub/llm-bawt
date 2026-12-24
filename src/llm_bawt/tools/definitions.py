@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .formats import ToolFormat, get_format_handler
+from ..prompt_text import prompt_text
 
 
 @dataclass
@@ -235,10 +236,6 @@ SETTING_GATED_TOOLS = {
     "_chat_working_memory_on": frozenset({
         "working_memory_list", "working_memory_create", "working_memory_update"}),
 }
-MEMORY_TOOLS_NOTE = (
-    "Your conversation history and memories reach beyond what this context "
-    "shows: search them with {tools} before saying you don't remember something."
-)
 
 _TOOL_SEARCH_INTRO = (
     "Find and load more tools: BawtHub tools (message history, profiles, "
@@ -430,7 +427,7 @@ def get_tools_prompt(
     names = {t.name for t in tools}
     if "context_recall" in names:
         searches = [n for n in ("context_recall", "companion_memory_search") if n in names]
-        note = MEMORY_TOOLS_NOTE.format(tools=" and ".join(searches))
+        note = prompt_text("tools.memory_search_note", variables={"tools": " and ".join(searches)})
         prompt = f"{prompt}\n\n{note}" if prompt else note
     return prompt
 

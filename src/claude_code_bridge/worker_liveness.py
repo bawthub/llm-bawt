@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from agent_bridge.bridge_prompts import bridge_prompt
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -76,12 +77,7 @@ class WorkerStop:
         }
 
     def parent_note(self) -> str:
-        return (
-            f"[Bridge worker liveness] The resumed agent (task {self.task_id}) "
-            f"{self.reason}. This SendMessage did not complete: treat the worker "
-            "as timed out, not as finished. Its partial work may or may not have "
-            "been applied; verify before relying on it or retrying."
-        )
+        return bridge_prompt("bridge.worker_timed_out", task=self.task_id, reason=self.reason)
 
 
 class WorkerLiveness:

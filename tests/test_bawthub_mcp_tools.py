@@ -377,7 +377,8 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     # TASK-3194: a chat bot sees context_recall itself, not only its name
     # inside tool_search, calls it directly, and the turn log gets names only.
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
-    from llm_bawt.tools.definitions import MEMORY_TOOLS_NOTE, get_tools_prompt
+    from llm_bawt.tools.definitions import get_tools_prompt
+    from llm_bawt.prompt_text import usable_text
 
     client._allowlist = frozenset({"memory_search", "messages_find", "context_recall"})
     client.catalog("turn-token")
@@ -395,7 +396,7 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
                                     "tool_search_lists": ["memory_search", "messages_find"]}
     assert [t.name for t in BaseLLMBawt._get_tool_definitions(bot)] == bot.advertised_tools["tools"]
     # The note names only the searches this turn has (TASK-3762).
-    assert (MEMORY_TOOLS_NOTE.format(tools="context_recall")
+    assert (usable_text("tools.memory_search_note", None, {"tools": "context_recall"})
             in get_tools_prompt(tools=tools, tool_format="react"))
 
     # Callable without a tool_search, and bot_id defaults to the caller.

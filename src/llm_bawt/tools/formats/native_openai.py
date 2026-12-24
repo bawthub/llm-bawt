@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from .base import ToolCallRequest, ToolFormatHandler
-from ..taint import TOOL_LOOP_SAFETY_RULE
+from ...prompt_text import prompt_text
 from ...shared.output_sanitizer import strip_tool_protocol_leakage
 
 
@@ -57,36 +57,11 @@ class NativeOpenAIFormatHandler(ToolFormatHandler):
         # Check if HA native tools are present (they start with "Hass" or "Get")
         ha_native_names = [n for n in tool_names if n.startswith("Hass") or n in ("GetLiveContext", "GetDateTime")]
         if ha_native_names:
-            home_guidance = (
-                "\nCRITICAL — Home Assistant device control:\n"
-                "- You MUST call a Hass* tool for ANY smart home action (turn on/off, dim, open/close, set temperature, etc.).\n"
-                "- NEVER say you performed a device action unless you ACTUALLY called a tool and received a result.\n"
-                "- If the user asks to control a device, your FIRST response must be a tool call — not text.\n"
-                "- After calling a tool, report the actual result: success/failure, which entities were affected, and any errors.\n"
-                "- For multiple devices, call the tool once per device (e.g., two HassTurnOff calls for two lights).\n"
-                "- Tools use friendly device NAMES (e.g., name='kitchen lights'), NOT entity IDs.\n"
-                "- Use name, area, and/or floor parameters to target devices.\n"
-                "- HassTurnOn opens covers/blinds. HassTurnOff closes them.\n"
-                "- HassLightSet sets brightness (0-100), color, or color temperature.\n"
-                "- HassSetPosition sets cover/blind position (0-100).\n"
-                "- For device state queries, use GetLiveContext.\n"
-                "- Execute tool calls immediately — do not describe what you plan to do.\n"
-            )
-        return (
-            "## Tools\n\n"
-            "You have access to tools. Use them when needed to answer the user.\n"
-            f"Available tool names: {tools_list}\n\n"
-            "The 'Available tool names' list above is authoritative for this turn.\n"
-            "If asked to list tools, list exactly those names and do not omit any.\n\n"
-            "Rules:\n"
-            "1. Call a tool when you need missing or precise information.\n"
-            "2. ALWAYS call a tool to perform real-world actions (device control, searches). NEVER say you did something without actually calling the tool.\n"
-            "3. Do not invent tool results. Report what the tool actually returned.\n"
-            "4. If no tool is needed, respond normally.\n"
-            "5. If tool results contain URLs, copy each URL exactly as provided (no rewriting or guessing).\n"
-            f"6. {TOOL_LOOP_SAFETY_RULE}\n"
-            f"{home_guidance}"
-        )
+            home_guidance = "\n" + prompt_text("tools.home_assistant_rules") + "\n"
+        return prompt_text("tools.native_rules", variables={
+            "tool_names": tools_list, "home_rules": home_guidance,
+            "safety_rule": prompt_text("tools.external_content_rule"),
+        })
 
     def get_stop_sequences(self) -> list[str]:
         return []

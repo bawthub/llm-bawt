@@ -1,0 +1,1 @@
+YOUR WORKING MEMORY: couldn't be loaded. That doesn't mean it is empty: call working_memory_list before relying on it.

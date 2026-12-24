@@ -11,6 +11,7 @@ from llm_bawt.core.prompt_manifest import PROMPT_MANIFEST
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
 from llm_bawt.memory import companion_digests as cd
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 
 def _ts(y, m, d):
@@ -66,7 +67,7 @@ def test_render_replaces_folded_weeks_and_keeps_newest_under_budget():
     lines = body.splitlines()[-3:]
     assert lines == ["- October 2026: October line", "- Week of 2 Nov 2026: busy at work",
                      "- Week of 9 Nov 2026: dog was sick, worried"]
-    tight = cd.render(digests, budget_tokens=len(cd.HEADING) // 4 + len(lines[-1]) // 4)
+    tight = cd.render(digests, budget_tokens=len(shipped_body("companion.story_heading")) // 4 + len(lines[-1]) // 4)
     assert "dog was sick" in tight and "October" not in tight
     assert cd.render([]) == ""
 

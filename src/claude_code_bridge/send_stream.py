@@ -208,9 +208,14 @@ class ClaudeStreamMixin:
 
         sdk_env.update(injected_skills_env(injected_skills))
         # TASK-1692: the user is in the room; the git hook blocks commit/push.
-        from .skill_hooks import room_freeze_env
+        from agent_bridge.bridge_prompts import hook_prompts_env
+
+        from .skill_hooks import HOOK_PROMPT_KEYS, room_freeze_env
 
         sdk_env.update(room_freeze_env(room_freeze))
+        # The hooks run in their own processes, so saved edits of their texts
+        # travel in the env (TASK-3975).
+        sdk_env.update(hook_prompts_env(HOOK_PROMPT_KEYS))
         if use_proxy:
             sdk_env["ANTHROPIC_BASE_URL"] = self._proxy_base_url  # type: ignore[assignment]
             # The SDK still requires *some* auth token to send; the

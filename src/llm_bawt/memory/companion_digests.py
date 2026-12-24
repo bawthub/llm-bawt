@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -32,11 +33,6 @@ MONTH_FOLD_AFTER_DAYS = 28
 BUDGET_TOKENS = 600
 WEEKLY_PROMPT_KEY = "companion.digest.weekly"
 MONTHLY_PROMPT_KEY = "companion.digest.monthly"
-HEADING = (
-    "## The story so far\n"
-    "Older conversations with this person, faded with time (newest last). "
-    "Use them for continuity the way a friend remembers; don't recite them."
-)
 
 
 @dataclass(frozen=True)
@@ -135,7 +131,8 @@ def render(digests: list[Digest], budget_tokens: int = BUDGET_TOKENS,
     shown = [d for d in digests if d.content.strip() and (
         d.period == MONTH or month_start(d.period_start) not in folded)]
     shown.sort(key=lambda d: (d.period_start, d.period == WEEK))
-    used = est(HEADING)
+    heading = prompt_text("companion.story_heading")
+    used = est(heading)
     lines: list[str] = []
     for d in reversed(shown):
         line = f"- {_label(d)}: {' '.join(d.content.split())}"
@@ -144,7 +141,7 @@ def render(digests: list[Digest], budget_tokens: int = BUDGET_TOKENS,
             break
         lines.insert(0, line)
         used += cost
-    return HEADING + "\n" + "\n".join(lines) if lines else ""
+    return heading + "\n" + "\n".join(lines) if lines else ""
 
 
 # --------------------------------------------------------------------------- store

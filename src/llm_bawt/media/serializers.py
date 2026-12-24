@@ -34,6 +34,7 @@ from typing import Any, Iterable
 
 from .asset_kinds import IMAGE_KIND, kind_by_name
 from .assets import MediaAsset
+from ..prompt_text import prompt_text
 
 logger = logging.getLogger(__name__)
 
@@ -312,21 +313,11 @@ def build_agent_image_manifest(
     if not lines:
         return ""
 
-    if n_images == n:
-        header = (
-            f"[Attached Images] The user attached {n} image(s) to this message. "
-            "You can see them inline; your tools can fetch the same assets by "
-            f"curling these URLs ({AGENT_FETCH_HINT}). "
-            "The `public:` link is the one to paste back to the user:"
-        )
-    else:
-        header = (
-            f"[Attached Files] The user attached {n} file(s) to this message "
-            f"({n_images} image(s) visible inline). Read a file by downloading its "
-            f"`original` URL ({AGENT_FETCH_HINT}). "
-            "The `public:` link is the one to paste back to the user:"
-        )
-    return header + "\n" + "\n".join(lines)
+    return prompt_text(
+        "chat.attached_images" if n_images == n else "chat.attached_files",
+        variables={"count": n, "image_count": n_images, "how_to_fetch": AGENT_FETCH_HINT,
+                   "files": "\n".join(lines)},
+    )
 
 
 #: How an agent's shell authenticates the internal upload URLs (TASK-2795).

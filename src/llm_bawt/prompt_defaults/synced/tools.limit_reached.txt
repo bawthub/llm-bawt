@@ -1,0 +1,1 @@
+The {limit} has been reached. No more tools may run. Give a final answer using only the results already available. Clearly state any unfinished work; do not promise another tool call or claim an action succeeded without a successful result.

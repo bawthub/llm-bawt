@@ -419,6 +419,7 @@ def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: d
               known: str = "(none yet)") -> str | None:
     from ..models.message import Message
     from ..prompt_registry import PromptResolver
+    from ..prompt_text import prompt_text
 
     prompt = PromptResolver(config).render(
         key=PROMPT_KEY, variables={"today": told_on.isoformat(), "conversation": transcript,
@@ -426,7 +427,7 @@ def ask_model(client: Any, config: Any, bot_id: str, transcript: str, told_on: d
         scope_type="bot", scope_id=bot_id)
     try:
         return client.query(
-            messages=[Message(role="system", content="You return only valid JSON."),
+            messages=[Message(role="system", content=prompt_text("companion.moments.system", config=config)),
                       Message(role="user", content=prompt)],
             max_tokens=1200, temperature=0.2, plaintext_output=True, stream=False,
         )

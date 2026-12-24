@@ -26,6 +26,7 @@ from sqlalchemy import text as sa_text
 
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .utils.schema import trigger_exists
+from .prompt_text import prompt_text
 
 SETTING_KEY = "inbox_batch"
 MAX_ROWS = 8
@@ -156,8 +157,7 @@ def combined_prompt(head: dict[str, Any], followers: list[dict[str, Any]]) -> st
     """One user message carrying every batched message, oldest first."""
     rows = [head, *followers]
     parts = [
-        f"[Inbox: {len(rows)} messages arrived while you were idle, oldest first. "
-        "Handle each one; send any reply to its sender separately.]"
+        prompt_text("inter_bot.inbox_batch", variables={"count": len(rows)})
     ]
     for index, row in enumerate(rows, 1):
         text = last_text(_as_dict(row["payload_json"])) or ""

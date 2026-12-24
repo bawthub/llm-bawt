@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 from .quota_fallback import METADATA_KEY, _tool_lines
+from ..prompt_text import prompt_text
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +39,7 @@ def build_digest(*, user_prompt: str, reply: str, tool_details: Any) -> dict:
 
 
 def render_digests(digests: list[dict]) -> str:
-    parts = ["[System] While your primary model was at its usage limit, your secondary "
-             "model handled the following in a separate session. Treat it as your own "
-             "earlier work. Each has a stable ID; if you have already seen an ID, "
-             "ignore the repeat."]
+    parts = [prompt_text("chat.quota_fallback_digest")]
     for digest in digests:
         label = digest.get("id") or "fallback"
         block = [f"[{label}] The user asked:\n{digest.get('user') or '(not recorded)'}"]
