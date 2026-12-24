@@ -46,6 +46,7 @@ def test_a_system_row_without_a_user_belongs_to_the_default_user():
     {"status": "DISPATCHING"}, {"status": "DELIVERED"}, {"status": "CANCELLED"},
     {"metadata_json": {"ordinary_chat": {"session_id": None}}},
     {"metadata_json": {"maintenance_user_queue": True}},
+    {"metadata_json": {"prompt_schedule": {"for_user": True}}},
     {"message_kind": "CONTEXT_MAINTENANCE"},
     {"lane": "control"},
     {"payload_json": {**PAYLOAD, "inter_bot_reset_only": True}},

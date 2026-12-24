@@ -154,7 +154,19 @@ def turn_admission_claim(service: Any, request: Any, *, store: Any = None):
     )
 
 
-def trigger_sent_at(service: Any, request: Any) -> float | None:
+def trigger_delivery(service: Any, request: Any) -> Any | None:
+    """The durable delivery that started this turn; None for a direct turn."""
+    delivery_id = getattr(request, "inter_bot_delivery_id", None)
+    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
+    if not delivery_id or store is None:
+        return None
+    try:
+        return store.get(str(delivery_id))
+    except Exception:  # noqa: BLE001 - only advisory turn_start fields read it
+        return None
+
+
+def trigger_sent_at(record: Any) -> float | None:
     """Epoch seconds when a durably queued turn's message was sent (TASK-3163).
 
     A message admitted through a delivery may start long after it was sent.
@@ -162,14 +174,6 @@ def trigger_sent_at(service: Any, request: Any) -> float | None:
     before that turn began does not interrupt its read-aloud. None for a
     direct turn, which starts as it is sent.
     """
-    delivery_id = getattr(request, "inter_bot_delivery_id", None)
-    store = getattr(getattr(service, "_inter_bot_dispatcher", None), "store", None)
-    if not delivery_id or store is None:
-        return None
-    try:
-        record = store.get(str(delivery_id))
-    except Exception:  # noqa: BLE001 - advisory field only
-        return None
     created = getattr(record, "created_at", None)
     from datetime import datetime, timezone
     if isinstance(created, str):

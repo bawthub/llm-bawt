@@ -350,7 +350,7 @@ def _schedule_row(body: dict[str, Any]) -> dict[str, Any]:
                           next_run_at=datetime(2026, 1, 1, 10, 30, tzinfo=timezone.utc))
     schedule = SimpleNamespace(
         target_mode="specific", timing_json=body["timing"], owner_user_id="sample-user",
-        creator_bot_id="sample-coder", requested_model=None, candidate_bot_ids=None, lifecycle="active",
+        creator_bot_id="sample-coder", for_user=body.get("for_user", False), requested_model=None, candidate_bot_ids=None, lifecycle="active",
         revision=1, created_at="2026-01-01T10:00:00+00:00", updated_at="2026-01-01T10:00:00+00:00",
         **{k: body.get(k) for k in ("name", "description", "prompt", "task_id", "task_owner_bot_id",
                                     "clear_context", "augment_memory", "missed_policy", "misfire_grace_seconds")})
@@ -1011,7 +1011,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("messages_preview_recent", _server.preview_recent_messages, {"bot_id": "sample-coder", "count": 2},
      _seed_messages),
     ("schedule_wakeup", _schedule_tools.schedule_wakeup,
-     {"message": "Check CI.", "in_minutes": 30, "task_id": "TASK-11", "idempotency_key": "ci-check"}, _seed_schedules),
+     {"message": "Check CI.", "for_user": False, "in_minutes": 30, "task_id": "TASK-11", "idempotency_key": "ci-check"}, _seed_schedules),
     ("schedule_wakeup", _schedule_tools.schedule_wakeup, {"action": "list"}, _seed_schedules),
     ("ops_approvals_list", _grant_tools.ops_approvals_list, {}, _seed_approvals),
     ("ops_approvals_get", _grant_tools.ops_approvals_get, {"request_id": "apr-2"}, _seed_approvals),

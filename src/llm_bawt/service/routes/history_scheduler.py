@@ -17,7 +17,7 @@ BATCH_SIZE = 500
 
 _ORIGINS = text("""
     SELECT m.id AS message_id, o.job_id AS schedule_id,
-           o.run_id AS occurrence_id, o.scheduled_for
+           o.run_id AS occurrence_id, o.scheduled_for, p.for_user
     FROM prompt_occurrences o
     JOIN prompt_schedules p ON p.job_id = o.job_id
     JOIN inter_bot_deliveries d ON d.id = o.delivery_id
@@ -27,8 +27,26 @@ _ORIGINS = text("""
       AND p.owner_user_id = :owner AND s.user_id = :owner
       AND ((d.author_entity_type = 'user' AND d.author_entity_id = :owner)
            OR (d.author_entity_type = 'bot' AND d.author_entity_id = p.creator_bot_id))
-      AND o.session_id = m.session_id
+      AND (o.session_id = m.session_id OR o.session_id IS NULL)
 """).bindparams(bindparam("message_ids", expanding=True))
+
+
+def scheduler_origin(schedule_id, occurrence_id, scheduled_for: str, for_user) -> dict:
+    """The one envelope history rows and live turn starts carry."""
+    return {"schedule_id": schedule_id, "occurrence_id": occurrence_id, "scheduled_for": scheduled_for,
+            # A reminder the reader asked for: its prompt is hidden, its reply counts as theirs.
+            "for_user": bool(for_user)}
+
+
+def live_scheduler_origin(record) -> dict | None:
+    """The same origin for a starting turn, from its delivery the scheduler produced."""
+    from ...delivery.ledger import proven_schedule
+
+    if record is None or proven_schedule(record) is None:
+        return None
+    meta = record.metadata["prompt_schedule"]
+    return scheduler_origin(meta["schedule_id"], meta["occurrence_id"], meta["scheduled_for"],
+                            meta.get("for_user"))
 
 
 def hydrate_scheduler_for_page(service, bot_id: str, page_messages: list[dict],
@@ -66,11 +84,8 @@ def hydrate_scheduler_for_page(service, bot_id: str, page_messages: list[dict],
                         scheduled = datetime.fromisoformat(scheduled.replace("Z", "+00:00"))
                     if scheduled.tzinfo is None:
                         scheduled = scheduled.replace(tzinfo=timezone.utc)
-                    origins[str(row["message_id"])] = {
-                        "schedule_id": row["schedule_id"],
-                        "occurrence_id": row["occurrence_id"],
-                        "scheduled_for": scheduled.isoformat(),
-                    }
+                    origins[str(row["message_id"])] = scheduler_origin(
+                        row["schedule_id"], row["occurrence_id"], scheduled.isoformat(), row["for_user"])
         return origins
     except Exception as exc:
         log.warning("Failed to enrich scheduling origins for history page: %s", exc)

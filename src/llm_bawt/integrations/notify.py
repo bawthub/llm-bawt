@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, time as dtime, timezone
 from urllib.parse import urlsplit
@@ -236,9 +237,11 @@ class Notifier:
 
     async def notify(self, bot_id: str, message: str, *, title: str | None = None,
                      urgency: str = "normal", link: str | None = None,
-                     dedupe_key: str | None = None, user_id: str | None = None) -> dict:
+                     dedupe_key: str | None = None, user_id: str | None = None,
+                     requested: bool = False) -> dict:
         """``user_id`` picks whose devices get the web push; None means the
-        app's default recipients."""
+        app's default recipients. ``requested`` is a push the user asked for at
+        this time (a reminder): quiet hours and rate limits don't apply to it."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -266,9 +269,11 @@ class Notifier:
                 if credentials is None:
                     ha_problem = "not_connected"
         now = self.now()
-        if urgency != "high" and settings.quiet_hours and settings.quiet_hours.active(now):
+        if urgency != "high" and not requested and settings.quiet_hours and settings.quiet_hours.active(now):
             return await done("suppressed:quiet_hours")
-        row, admitted = await asyncio.to_thread(self.store.admit, *audit, settings.limits,
+        limits = (Limits(0, sys.maxsize, settings.limits.dedupe_window_seconds) if requested
+                  else settings.limits)
+        row, admitted = await asyncio.to_thread(self.store.admit, *audit, limits,
                                                 now.timestamp())
         if admitted != "sending":
             return {"result": admitted, "id": row}

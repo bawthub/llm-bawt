@@ -126,18 +126,23 @@ def result(text):
     return json.loads(text)
 
 
+async def wake(**kwargs):
+    """A bot's own wake-up, unless the call says otherwise."""
+    return await schedule_tools.schedule_wakeup(**{"for_user": False, **kwargs})
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("caller", [None, BotAccessError("caller_unavailable"),
                                     SimpleNamespace(bot_id="byte", user_id="")])
 async def test_unsigned_caller_is_refused_and_nothing_is_written(rig, caller):
     rig.caller = caller
-    out = result(await schedule_tools.schedule_wakeup(message="hi", in_minutes=5))
+    out = result(await wake(message="hi", in_minutes=5))
     assert out["error"] == "unauthorized" and rig.calls == []
 
 
 @pytest.mark.anyio
 async def test_create_uses_signed_owner_and_callback_defaults(rig):
-    out = result(await schedule_tools.schedule_wakeup(
+    out = result(await wake(
         message="check the deploy", in_minutes=30, task_id="task-1713", idempotency_key="k1"))
     method, path, user, body, _ = [c for c in rig.calls if c[0] == "POST"][0]
     assert (method, path, user) == ("POST", "/v1/prompt-schedules", "owner")
@@ -159,12 +164,12 @@ async def test_create_uses_signed_owner_and_callback_defaults(rig):
 
 @pytest.mark.anyio
 async def test_retry_with_same_key_returns_original_even_when_time_moved(rig, monkeypatch):
-    first = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5, idempotency_key="same"))
+    first = result(await wake(message="a", in_minutes=5, idempotency_key="same"))
     monkeypatch.setattr(schedule_tools, "_now", lambda: NOW + timedelta(seconds=40))
-    again = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5, idempotency_key="same"))
+    again = result(await wake(message="a", in_minutes=5, idempotency_key="same"))
     assert again["id"] == first["id"] and again["duplicate"] is True and len(rig.schedules) == 1
     rig.caller = SimpleNamespace(bot_id="al", user_id="owner")
-    other = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5, idempotency_key="same"))
+    other = result(await wake(message="a", in_minutes=5, idempotency_key="same"))
     assert other["id"] != first["id"] and len(rig.schedules) == 2
 
 
@@ -193,7 +198,7 @@ async def test_retry_with_same_key_returns_original_even_when_time_moved(rig, mo
      "Friday, October 30, 2026 at 3:17 AM EDT"),
 ])
 async def test_times_are_the_users_and_said_back_in_words(rig, kwargs, timing, fires):
-    out = result(await schedule_tools.schedule_wakeup(message="a", **kwargs))
+    out = result(await wake(message="a", **kwargs))
     assert rig.calls[0][3]["timing"] == timing
     assert out["fires"] == fires and "note" not in out
     listed = result(await schedule_tools.schedule_wakeup(action="list"))
@@ -204,13 +209,13 @@ async def test_times_are_the_users_and_said_back_in_words(rig, kwargs, timing, f
 async def test_an_unknown_zone_is_said_never_read_as_utc(rig):
     rig.zone = None
     for kwargs in ({"at": "2026-10-30T07:17"}, {"cron": "17 7 * * *"}):
-        out = result(await schedule_tools.schedule_wakeup(message="a", **kwargs))
+        out = result(await wake(message="a", **kwargs))
         assert out["error"] == "invalid_request" and "time zone is unknown" in out["message"]
     assert rig.calls == []
     # These need no zone; the result says the clock time still has to be checked.
-    out = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=30))
+    out = result(await wake(message="a", in_minutes=30))
     assert out["fires"].endswith("3:30 PM UTC") and "time zone is unknown" in out["note"]
-    out = result(await schedule_tools.schedule_wakeup(message="b", at="2026-10-30T07:17", timezone="Asia/Tokyo"))
+    out = result(await wake(message="b", at="2026-10-30T07:17", timezone="Asia/Tokyo"))
     assert out["fires"] == "Friday, October 30, 2026 at 7:17 AM JST"
 
 
@@ -218,7 +223,7 @@ async def test_an_unknown_zone_is_said_never_read_as_utc(rig):
 async def test_the_name_is_the_label_or_how_the_message_starts(rig):
     for kwargs in ({"message": "a", "label": " Call mom "}, {"message": "Water the plants\non the porch"},
                    {"message": "word " * 40}):
-        await schedule_tools.schedule_wakeup(in_minutes=5, **kwargs)
+        await wake(in_minutes=5, **kwargs)
     names = [c[3]["name"] for c in rig.calls if c[0] == "POST"]
     assert names[:2] == ["Call mom", "Water the plants on the porch"]
     assert len(names[2]) <= 60 and names[2].endswith("word…")
@@ -238,7 +243,7 @@ async def test_the_name_is_the_label_or_how_the_message_starts(rig):
     ({"message": "a", "in_minutes": 5, "task_id": "1713"}, "TASK-"),
 ])
 async def test_invalid_create_writes_nothing(rig, kwargs, needle):
-    out = result(await schedule_tools.schedule_wakeup(**kwargs))
+    out = result(await wake(**kwargs))
     assert out["error"] == "invalid_request" and needle in out["message"] and rig.calls == []
 
 
@@ -250,14 +255,14 @@ async def test_invalid_create_writes_nothing(rig, kwargs, needle):
 ])
 async def test_other_targets_are_checked(rig, target, tags, needle):
     rig.tags = tags
-    out = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5, target_bot_id=target))
+    out = result(await wake(message="a", in_minutes=5, target_bot_id=target))
     assert out["error"] == "refused" and needle in out["message"] and rig.calls == []
 
 
 @pytest.mark.anyio
 async def test_private_bot_may_schedule_itself(rig):
     rig.caller = SimpleNamespace(bot_id="mira", user_id="owner")
-    out = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5))
+    out = result(await wake(message="a", in_minutes=5))
     assert out["bot_id"] == "mira"
 
 
@@ -273,11 +278,11 @@ async def test_list_and_cancel_see_only_own_or_targeting_wakeups(rig):
     hand("forged-own", "wakeup:byte:0123456789abcdef:x", "al")
     hand("forged-target", "wakeup:snark:0123456789abcdef:x", "byte")
     rig.caller = SimpleNamespace(bot_id="al", user_id="owner")
-    al_own = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5))["id"]
+    al_own = result(await wake(message="a", in_minutes=5))["id"]
     rig.caller = SimpleNamespace(bot_id="snark", user_id="owner")
-    for_me = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5, target_bot_id="byte"))["id"]
+    for_me = result(await wake(message="a", in_minutes=5, target_bot_id="byte"))["id"]
     rig.caller = SimpleNamespace(bot_id="byte", user_id="owner")
-    mine = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5, target_bot_id="al"))["id"]
+    mine = result(await wake(message="a", in_minutes=5, target_bot_id="al"))["id"]
     rig.schedules[mine]["name"] = "A completely renamed real wake-up"
     listed = result(await schedule_tools.schedule_wakeup(action="list"))
     assert sorted(w["id"] for w in listed["wakeups"]) == sorted([for_me, mine])
@@ -303,14 +308,14 @@ async def test_app_rejection_and_outage_are_reported(rig, monkeypatch):
         return Response(422, {"detail": "Use a valid IANA timezone"})
 
     monkeypatch.setattr(schedule_tools, "_request", rejected)
-    out = result(await schedule_tools.schedule_wakeup(message="a", cron="* * * * *", timezone="Asia/Tokyo"))
+    out = result(await wake(message="a", cron="* * * * *", timezone="Asia/Tokyo"))
     assert out == {"error": "rejected", "message": "Use a valid IANA timezone", "status_code": 422}
 
     async def down(*args, **kwargs):
         raise OSError("down")
 
     monkeypatch.setattr(schedule_tools, "_request", down)
-    out = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5))
+    out = result(await wake(message="a", in_minutes=5))
     assert out["error"] == "unavailable" and "unknown" in out["message"]
 
 
@@ -318,12 +323,12 @@ async def test_app_rejection_and_outage_are_reported(rig, monkeypatch):
 async def test_untagged_wakeup_inherits_the_current_turn_task(rig):
     """TASK-2056: so a stale one can skip itself when it fires."""
     rig.turn_task = "TASK-2056"
-    await schedule_tools.schedule_wakeup(message="check review", in_minutes=30)
+    await wake(message="check review", in_minutes=30)
     body = [c for c in rig.calls if c[0] == "POST"][-1][3]
     assert body["task_id"] == "TASK-2056"
     assert body["prompt"].startswith("[Scheduled wake-up from byte, TASK-2056]")
     # An explicit task wins over the turn's.
-    await schedule_tools.schedule_wakeup(message="other", in_minutes=31, task_id="TASK-1")
+    await wake(message="other", in_minutes=31, task_id="TASK-1")
     assert [c for c in rig.calls if c[0] == "POST"][-1][3]["task_id"] == "TASK-1"
 
 
@@ -337,7 +342,7 @@ async def test_an_associated_turn_cuid_resolves_to_its_short_id(rig, monkeypatch
 
     monkeypatch.setattr(task_api, "api_get", fake_get)
     rig.turn_task = "cmw492nry00gx0mp8d9kvwglt"
-    await schedule_tools.schedule_wakeup(message="check", in_minutes=30)
+    await wake(message="check", in_minutes=30)
     assert [c for c in rig.calls if c[0] == "POST"][-1][3]["task_id"] == "TASK-2070"
 
 
@@ -350,13 +355,13 @@ async def test_an_unknown_cuid_leaves_the_wakeup_untagged(rig, monkeypatch):
 
     monkeypatch.setattr(task_api, "api_get", fake_get)
     rig.turn_task = "cmwunknown"
-    await schedule_tools.schedule_wakeup(message="check", in_minutes=30)
+    await wake(message="check", in_minutes=30)
     assert [c for c in rig.calls if c[0] == "POST"][-1][3]["task_id"] is None
 
 
 @pytest.mark.anyio
 async def test_no_current_turn_task_leaves_the_wakeup_untagged(rig):
-    await schedule_tools.schedule_wakeup(message="ping", in_minutes=5)
+    await wake(message="ping", in_minutes=5)
     assert [c for c in rig.calls if c[0] == "POST"][-1][3]["task_id"] is None
 
 
@@ -374,7 +379,7 @@ async def test_duplicate_shortcut_refuses_unsigned_or_other_creator_row(rig, cre
     identifier = schedule_identifier("owner", wakeup_create_key("byte", nonce))
     rig.schedules[identifier] = {"id": identifier, "creator_bot_id": creator, "bot_id": "byte",
                                  "name": f"wakeup:byte:{nonce}:forged", "lifecycle": "active"}
-    out = result(await schedule_tools.schedule_wakeup(message="real", in_minutes=5, idempotency_key="predictable"))
+    out = result(await wake(message="real", in_minutes=5, idempotency_key="predictable"))
     assert out["error"] == "rejected" and out["status_code"] == 409
     assert not any(c[0] == "POST" for c in rig.calls)
     assert rig.schedules[identifier]["creator_bot_id"] == creator
@@ -383,8 +388,29 @@ async def test_duplicate_shortcut_refuses_unsigned_or_other_creator_row(rig, cre
 @pytest.mark.anyio
 async def test_wakeup_records_the_task_owner_at_creation(rig):
     rig.owners = {"TASK-5": "caid"}
-    await schedule_tools.schedule_wakeup(message="check gate", in_minutes=10, task_id="TASK-5")
+    await wake(message="check gate", in_minutes=10, task_id="TASK-5")
     body = [c for c in rig.calls if c[0] == "POST"][-1][3]
     assert body["task_owner_bot_id"] == "caid"
-    await schedule_tools.schedule_wakeup(message="ping", in_minutes=11)
+    await wake(message="ping", in_minutes=11)
     assert [c for c in rig.calls if c[0] == "POST"][-1][3]["task_owner_bot_id"] is None
+
+
+@pytest.mark.anyio
+async def test_a_create_must_say_who_the_wakeup_is_for(rig):
+    out = result(await schedule_tools.schedule_wakeup(message="a", in_minutes=5))
+    assert out["error"] == "invalid_request" and out["message"].startswith("for_user is required")
+    out = result(await schedule_tools.schedule_wakeup())
+    assert "message is required" in out["message"] and "for_user is required" in out["message"]
+    assert rig.calls == []
+
+
+@pytest.mark.anyio
+async def test_a_reminder_the_user_asked_for_is_stored_as_theirs(rig):
+    """TASK-4087: it isn't about the work this turn happens to be on."""
+    rig.turn_task = "TASK-2056"
+    await wake(message="Call the vet", in_minutes=30, for_user=True)
+    body = [c for c in rig.calls if c[0] == "POST"][-1][3]
+    assert body["for_user"] is True and body["task_id"] is None
+    assert body["prompt"].startswith("[Reminder the user asked byte for") and body["prompt"].endswith("\n\nCall the vet")
+    await wake(message="check CI", in_minutes=30)
+    assert [c for c in rig.calls if c[0] == "POST"][-1][3]["for_user"] is False

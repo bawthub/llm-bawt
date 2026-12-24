@@ -16,6 +16,9 @@ created or that target the caller, never the user's own hand-made schedules.
 Times are the user's (TASK-4078): one without a zone means the user's own
 (``user_time_zone``), and every result says in words when the wake-up fires
 there. An unknown zone is reported, never quietly read as UTC.
+
+The caller must say whether the user asked for it (``for_user``, TASK-4087): the
+system alerts them when such a reminder fires. A bot's own wake-up stays silent.
 """
 from __future__ import annotations
 
@@ -232,7 +235,7 @@ def _name(label: str | None, message: str) -> str:
     access=Access.NOT_HISTORY,
     description=(
         "Set a reminder or wake-up: a durable future message to a bot (default you). create needs "
-        "message plus one of at, in_minutes, cron; times are the user's local time. Tell the user "
+        "message, for_user and one of at, in_minutes, cron; times are the user's local time. Tell the user "
         "the returned fires time. Use instead of CronCreate. list/cancel your wake-ups."
     ),
 )
@@ -240,6 +243,9 @@ async def schedule_wakeup(
     action: Literal["create", "list", "cancel"] = "create",
     message: Annotated[str | None, Field(
         max_length=20000, description="Required to create: what you'll be told when it fires.")] = None,
+    for_user: Annotated[bool | None, Field(
+        description="Required to create: true if the user asked for this reminder (they are alerted "
+                    "when it fires), false for your own wake-up.")] = None,
     target_bot_id: Annotated[str | None, Field(max_length=64)] = None,
     at: Annotated[str | None, Field(
         max_length=64, description="Local date and time, e.g. 2026-10-30T07:17.")] = None,
@@ -254,7 +260,7 @@ async def schedule_wakeup(
 ) -> str:
     """Durable wake-up: a future message to a bot that survives restarts, /new and compaction.
 
-    create: message plus one of at (ISO; without an offset it is local time in
+    create: message, for_user and one of at (ISO; without an offset it is local time in
     timezone), in_minutes or cron (recurring, in timezone). timezone defaults to
     the user's own. target_bot_id defaults to you. An agent bot runs
     it in a fresh context, no memory augment/extract; a chat bot runs it as a
@@ -302,6 +308,10 @@ async def schedule_wakeup(
         # Both gaps at once: a model fixing one per call needs a call for each.
         missing = "message is required: the text you'll be told when it fires"
         problem = f"{missing}; also {problem}" if problem else missing
+    if for_user is None:
+        missing = ("for_user is required: true if the user asked for this reminder (they are alerted "
+                   "when it fires), false for your own wake-up")
+        problem = f"{problem}; also {missing}" if problem else missing
     if problem:
         return _error("invalid_request", problem)
     target = (target_bot_id or bot).strip().lower()
@@ -311,7 +321,8 @@ async def schedule_wakeup(
     task = short_task_ref(task_id)
     if task is None and (task_id or "").strip():
         return _error("invalid_request", "task_id must look like TASK-123")
-    if task is None:
+    if task is None and not for_user:
+        # A person's reminder isn't about the work this turn happens to be on.
         task = await short_task_id(await asyncio.to_thread(current_turn_task))
     replayable = bool(idempotency_key and idempotency_key.strip())
     nonce = (hashlib.sha256(idempotency_key.strip().encode()).hexdigest()[:16]
@@ -328,11 +339,13 @@ async def schedule_wakeup(
     if at and datetime.fromisoformat(timing["once_at"]) <= _now():
         return _error("invalid_request",
                       f"at is already past. It is now {spoken_time(_now(), chosen or zone or 'UTC')}.")
-    header = f"[Scheduled wake-up from {bot}" + (f", {task}" if task else "") + "]"
+    source = bot + (f", {task}" if task else "")
+    header = (f"[Reminder the user asked {source} for: your reply is sent to them as an alert]"
+              if for_user else f"[Scheduled wake-up from {source}]")
     body = {
         "name": _name(label, message), "description": f"task_id={task}" if task else "",
         "task_id": task, "task_owner_bot_id": await task_owner(task) if task else None,
-        "prompt": f"{header}\n\n{message.strip()}", "bot_id": target, "target_mode": "specific",
+        "prompt": f"{header}\n\n{message.strip()}", "for_user": for_user, "bot_id": target, "target_mode": "specific",
         "timing": timing, "clear_context": True, "augment_memory": False,
         # A late wake-up beats none: missed runs fire on recovery for up to
         # the API's maximum grace (7 days), not the 1h UI default.

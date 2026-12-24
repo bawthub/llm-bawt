@@ -16,6 +16,7 @@ def snap(**overrides):
     (snap(timing={"kind": "cron", "cron_expression": "0 * * * *"}), "scheduled"),  # recurring
     (snap(creator_bot_id=None), "scheduled"),  # user-created
     (snap(task_id=None), "scheduled"),  # untagged
+    (snap(for_user=True), "scheduled"),  # a reminder the user asked for
     (snap(), "manual"),  # explicit run-now
 ])
 def test_exempt_occurrences_are_never_looked_up(monkeypatch, snapshot, kind):

@@ -1,0 +1,163 @@
+"""A reminder the user asked for alerts them when it fires (TASK-4087)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from llm_bawt.integrations import notify, notify_bell
+from llm_bawt.service import reminder_alert
+from llm_bawt.service.reminder_alert import GIVE_UP_AFTER, LATE_AFTER, Alert, ReminderAlerts, is_reminder_turn, reminder_text
+from tests.test_prompt_delivery import BOT, NOW, OWNER, end_wakeup, enqueue, occurrence, reserve, rig  # noqa: F401
+
+SOON = NOW + timedelta(seconds=5)
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def public_bot(monkeypatch):
+    monkeypatch.setattr(reminder_alert, "_content_is_private", lambda bot_id: False)
+
+
+def fire(rig, outcome=None, **kwargs):  # noqa: F811
+    _, run = reserve(rig, once=True, creator=BOT, **{"for_user": True, **kwargs})
+    record = enqueue(rig, run)
+    with rig.engine.begin() as conn:
+        conn.execute(text("INSERT INTO turn_logs(id, response_text, assistant_message_id) VALUES (:id, 'Call the vet!', 'a 1')"),
+                     {"id": record.turn_id})
+    if outcome:
+        end_wakeup(rig, run, record, outcome)
+    return run, record
+
+
+def test_a_finished_reminder_is_due_with_the_reply_and_a_link_to_it(rig):  # noqa: F811
+    run, record = fire(rig, "succeeded")
+    [alert] = ReminderAlerts(rig.engine).due(SOON)
+    assert alert == Alert(run, BOT, OWNER, "Call the vet!", f"/chat/{BOT}?message=a%201")
+    assert is_reminder_turn(rig.engine, record.turn_id)
+
+
+def test_a_bots_own_wakeup_or_a_cancelled_reminder_alerts_nobody(rig):  # noqa: F811
+    _, record = fire(rig, "succeeded", for_user=False)
+    fire(rig, "cancelled")
+    assert ReminderAlerts(rig.engine).due(SOON + LATE_AFTER) == []
+    assert not is_reminder_turn(rig.engine, record.turn_id)
+
+
+def test_a_failed_reminder_still_says_what_it_was(rig):  # noqa: F811
+    fire(rig, "failed")
+    [alert] = ReminderAlerts(rig.engine).due(SOON)
+    assert (alert.message, alert.link) == ("Reminder: Literal saved prompt", f"/chat/{BOT}")
+
+
+def test_a_busy_bot_delays_the_alert_only_briefly_and_never_doubles_it(rig):  # noqa: F811
+    run, record = fire(rig)
+    alerts = ReminderAlerts(rig.engine)
+    created = reminder_alert.db_utc(occurrence(rig, run).created_at)
+    assert alerts.due(created + LATE_AFTER / 2) == []
+    [alert] = alerts.due(created + LATE_AFTER + timedelta(seconds=1))
+    assert alert.message == "Reminder: Literal saved prompt"
+    alerts._mark(run, "sent")
+    end_wakeup(rig, run, record, "succeeded")
+    assert occurrence(rig, run).user_alert == "sent"
+    assert alerts.due(SOON + LATE_AFTER) == []
+
+
+def test_a_private_bots_words_stay_out_of_the_bell(rig, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(reminder_alert, "_content_is_private", lambda bot_id: True)
+    fire(rig, "succeeded")
+    [alert] = ReminderAlerts(rig.engine).due(SOON)
+    assert "vet" not in alert.message and alert.link.endswith("a%201")
+
+
+def test_an_alert_that_cannot_be_sent_gives_up_eventually(rig):  # noqa: F811
+    fire(rig, "succeeded")
+    alerts = ReminderAlerts(rig.engine)
+    assert not alerts.due(SOON)[0].give_up
+    assert alerts.due(SOON + GIVE_UP_AFTER)[0].give_up
+
+
+def test_only_a_tool_made_reminder_loses_its_header():
+    prompt = "[Reminder the user asked al for: your reply is sent to them as an alert]\n\nCall the vet"
+    assert reminder_text({"creator_bot_id": "al", "prompt": prompt}) == "Call the vet"
+    assert reminder_text({"creator_bot_id": None, "prompt": prompt}) == prompt
+
+
+class Bell:
+    def __init__(self, monkeypatch):
+        self.status, self.read, self.entries, self.pushes, self.result = 200, False, [], [], "sent"
+        bell = self
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                bell.entries.append(request)
+                return httpx.Response(bell.status, json={"ok": True})
+            return httpx.Response(200, json={"items": [{"read": bell.read}]})
+
+        class Notifier:
+            def __init__(self, *args):
+                pass
+
+            async def notify(self, bot_id, message, **kwargs):
+                bell.pushes.append((bot_id, message, kwargs))
+                return {"result": bell.result, "id": "x"}
+
+        monkeypatch.setattr(notify_bell, "bell_http", lambda: httpx.AsyncClient(
+            base_url="http://bell.example.test", transport=httpx.MockTransport(handler)))
+        monkeypatch.setattr(notify, "Notifier", Notifier)
+        monkeypatch.setattr(notify, "sender_name", lambda bot_id: "Sample")
+        monkeypatch.setattr(reminder_alert, "SEEN_WAIT_S", 0)
+
+
+@pytest.fixture
+def bell(monkeypatch):
+    return Bell(monkeypatch)
+
+
+ALERT = Alert("run-1", BOT, OWNER, "Call the vet!", f"/chat/{BOT}?message=a1")
+
+
+@pytest.mark.anyio
+async def test_the_bell_comes_first_then_a_push(rig, bell):  # noqa: F811
+    assert await ReminderAlerts(rig.engine)._deliver(ALERT)
+    assert b'"reminder-run-1"' in bell.entries[0].content and b'"reminder"' in bell.entries[0].content
+    [(bot_id, message, kwargs)] = bell.pushes
+    assert (bot_id, message) == (BOT, "Call the vet!")
+    assert kwargs == {"urgency": "high", "link": ALERT.link, "dedupe_key": "reminder-run-1",
+                      "user_id": OWNER, "requested": True}
+
+
+@pytest.mark.anyio
+async def test_no_push_when_the_open_chat_already_showed_it(rig, bell):  # noqa: F811
+    bell.read = True
+    assert await ReminderAlerts(rig.engine)._deliver(ALERT)
+    assert bell.pushes == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status,result,done", [
+    (200, "not_configured", True),  # no phone set up: the bell is the alert
+    (200, "ha_error:503", False),
+    (503, "sent", False),  # BawtHub is down: try both again
+])
+async def test_what_counts_as_alerted(rig, bell, status, result, done):  # noqa: F811
+    bell.status, bell.result = status, result
+    assert await ReminderAlerts(rig.engine)._deliver(ALERT) is done
+
+
+@pytest.mark.anyio
+async def test_a_sweep_sends_each_due_alert_once(rig, bell):  # noqa: F811
+    run, _ = fire(rig, "succeeded")
+    alerts = ReminderAlerts(rig.engine)
+    await alerts.send_due()
+    await alerts.send_due()
+    await next(iter(alerts._sending.values()))
+    await alerts.send_due()
+    assert len(bell.pushes) == 1 and occurrence(rig, run).user_alert == "sent"

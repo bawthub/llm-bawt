@@ -26,6 +26,24 @@ def db_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else utc(value)
 
 
+def occurrence_snapshot(job, schedule, *, scheduled_for, start_deadline, coalesced_from=None) -> dict:
+    """What a run keeps of its schedule, so a later edit can't change it."""
+    return {
+        "owner_user_id": schedule.owner_user_id, "creator_bot_id": schedule.creator_bot_id,
+        "for_user": schedule.for_user,
+        "task_id": schedule.task_id, "task_owner_bot_id": schedule.task_owner_bot_id,
+        "bot_id": job.bot_id,
+        "target_mode": schedule.target_mode, "candidate_bot_ids": schedule.candidate_bot_ids,
+        "name": schedule.name, "prompt": schedule.prompt,
+        "model": schedule.requested_model, "clear_context": schedule.clear_context,
+        "augment_memory": schedule.augment_memory,
+        "timing": schedule.timing_json, "revision": schedule.revision,
+        "scheduled_for": scheduled_for.isoformat(),
+        "start_deadline": start_deadline.isoformat(),
+        "coalesced_from": coalesced_from.isoformat() if coalesced_from else None,
+    }
+
+
 class PromptScheduleStore:
     def __init__(self, engine):
         self.engine = engine
@@ -80,19 +98,8 @@ class PromptScheduleStore:
                      started_at=now, finished_at=now if reason else None, error_message=reason)
         session.add(run)
         session.flush()
-        snapshot = {
-            "owner_user_id": schedule.owner_user_id, "creator_bot_id": schedule.creator_bot_id,
-            "task_id": schedule.task_id, "task_owner_bot_id": schedule.task_owner_bot_id,
-            "bot_id": job.bot_id,
-            "target_mode": schedule.target_mode, "candidate_bot_ids": schedule.candidate_bot_ids,
-            "name": schedule.name, "prompt": schedule.prompt,
-            "model": schedule.requested_model, "clear_context": schedule.clear_context,
-            "augment_memory": schedule.augment_memory,
-            "timing": schedule.timing_json, "revision": schedule.revision,
-            "scheduled_for": slot.isoformat(),
-            "start_deadline": (deadline or slot).isoformat(),
-            "coalesced_from": coalesced_from.isoformat() if coalesced_from else None,
-        }
+        snapshot = occurrence_snapshot(job, schedule, scheduled_for=slot,
+                                       start_deadline=deadline or slot, coalesced_from=coalesced_from)
         session.add(PromptOccurrence(
             run_id=run.id, job_id=job.id, occurrence_key=key or slot.isoformat(),
             scheduled_for=slot, schedule_revision=schedule.revision,

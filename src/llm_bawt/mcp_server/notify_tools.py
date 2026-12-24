@@ -60,6 +60,21 @@ def _check(bot_id: str):
     return None, caller
 
 
+def _is_reminder(store: NotifyStore, bot_id: str, user_id: str) -> bool:
+    """Whether the calling turn is a reminder the system already alerts for (TASK-4087)."""
+    from llm_bawt.service.reminder_alert import is_reminder_turn
+    from .bot_access_identity import current_turn_id
+
+    turn_id = current_turn_id(bot_id, user_id)
+    if not turn_id:
+        return False
+    try:
+        return is_reminder_turn(store.engine, turn_id)
+    except Exception:  # a second alert beats none
+        notify_bell.logger.warning("notify: reminder check failed", exc_info=True)
+        return False
+
+
 def _resolve_link(link: str | None, bot_id: str, caller) -> tuple[str | None, str | None]:
     """``(link, refusal)``: every push opens what it is about (TASK-2921).
 
@@ -126,6 +141,11 @@ async def notify_user(
     if refusal:
         row = await asyncio.to_thread(store.record, bot_id, urgency, message, dedupe_key, refusal)
         return {"result": refusal, "id": row}
+    if await asyncio.to_thread(_is_reminder, store, bot_id, caller.user_id):
+        result = "suppressed:reminder"
+        row = await asyncio.to_thread(store.record, bot_id, urgency, message, dedupe_key, result)
+        return {"result": result, "id": row,
+                "detail": "BawtHub alerts the user with your reply to this reminder; just reply"}
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,

@@ -18,7 +18,7 @@ def fixture(monkeypatch):
                            connect_args={"check_same_thread": False})
     with engine.begin() as conn:
         for ddl in [
-            "CREATE TABLE prompt_schedules (job_id TEXT PRIMARY KEY, owner_user_id TEXT, creator_bot_id TEXT)",
+            "CREATE TABLE prompt_schedules (job_id TEXT PRIMARY KEY, owner_user_id TEXT, creator_bot_id TEXT, for_user BOOLEAN)",
             "CREATE TABLE prompt_occurrences (run_id TEXT, job_id TEXT, scheduled_for TEXT, delivery_id TEXT, session_id TEXT)",
             "CREATE TABLE inter_bot_deliveries (id TEXT, user_message_id TEXT, target_bot_id TEXT, author_entity_type TEXT, author_entity_id TEXT, metadata_json TEXT)",
             "CREATE TABLE messages (id TEXT, bot_id TEXT, role TEXT, session_id TEXT)",
@@ -35,11 +35,11 @@ def fixture(monkeypatch):
 
 def seed(engine, *, key="one", owner="alice", bot="bot", role="user",
          session_owner=None, delivery_owner=None, delivery_type="user",
-         linked=True, occurrence_session=None, creator=None):
+         linked=True, occurrence_session=None, creator=None, for_user=False):
     mid, sid, did, job = (f"{prefix}-{key}" for prefix in ("m", "s", "d", "job"))
     with engine.begin() as conn:
-        conn.execute(text("INSERT INTO prompt_schedules VALUES (:job,:owner,:creator)"),
-                     {"job": job, "owner": owner, "creator": creator})
+        conn.execute(text("INSERT INTO prompt_schedules VALUES (:job,:owner,:creator,:for_user)"),
+                     {"job": job, "owner": owner, "creator": creator, "for_user": for_user})
         conn.execute(text("INSERT INTO sessions VALUES (:sid,:bot,:owner)"), {"sid": sid, "bot": bot, "owner": session_owner or owner})
         conn.execute(text("INSERT INTO messages VALUES (:mid,:bot,:role,:sid)"), {"mid": mid, "bot": bot, "role": role, "sid": sid})
         conn.execute(text("INSERT INTO inter_bot_deliveries VALUES (:did,:mid,:bot,:type,:owner,:meta)"), {
@@ -49,7 +49,7 @@ def seed(engine, *, key="one", owner="alice", bot="bot", role="user",
         if linked:
             conn.execute(text("INSERT INTO prompt_occurrences VALUES (:run,:job,:time,:did,:sid)"), {
                 "run": f"run-{key}", "job": job, "time": "2026-08-02T16:00:00+00:00",
-                "did": did, "sid": occurrence_session or sid,
+                "did": did, "sid": None if occurrence_session == "none" else occurrence_session or sid,
             })
     return {"id": mid, "role": role, "content": "Scheduled prompt", "timestamp": 1000.0, "session_id": sid}
 
@@ -64,14 +64,14 @@ def test_hyphenated_bot_keeps_its_schedule_label(fixture):
     assert set(result) == {row["id"]}
 
 
-def test_join_exposes_only_three_trusted_fields(fixture):
+def test_join_exposes_only_the_trusted_fields(fixture):
     engine, service, calls = fixture
     row = seed(engine)
     calls.clear()
     result = history_scheduler.hydrate_scheduler_for_page(service, "bot", [row], "alice")
     assert result == {row["id"]: {
         "schedule_id": "job-one", "occurrence_id": "run-one",
-        "scheduled_for": "2026-08-02T16:00:00+00:00",
+        "scheduled_for": "2026-08-02T16:00:00+00:00", "for_user": False,
     }}
     assert len(calls) == 1
     assert "metadata" not in calls[0][0]
@@ -107,6 +107,15 @@ def test_bot_created_wakeup_keeps_its_badge_only_for_its_persisted_creator(fixtu
             seed(engine, key="other-bot-author", creator="snark", delivery_type="bot", delivery_owner="al"),
             seed(engine, key="no-creator", delivery_type="bot", delivery_owner="snark")]
     assert set(history_scheduler.hydrate_scheduler_for_page(service, "bot", rows, "alice")) == {good["id"]}
+
+
+def test_a_chat_bots_reminder_is_marked_as_the_users_own(fixture):
+    """TASK-4087: a chat bot's run is stored without a thread of its own."""
+    engine, service, _ = fixture
+    row = seed(engine, creator="bot", delivery_type="bot", delivery_owner="bot",
+               occurrence_session="none", for_user=True)
+    result = history_scheduler.hydrate_scheduler_for_page(service, "bot", [row], "alice")
+    assert result[row["id"]]["for_user"] is True
 
 
 def test_forged_message_fields_and_delivery_metadata_do_not_confer_origin(fixture):

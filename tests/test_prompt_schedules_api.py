@@ -281,13 +281,16 @@ async def test_real_tool_http_transport_sets_creator_and_lists_renames(client, m
     monkeypatch.setattr(schedule_tools, "signed_caller", lambda: SimpleNamespace(bot_id="al", user_id="test"))
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda *args: None)
     monkeypatch.setattr(schedule_tools, "current_turn_task", lambda: None)
-    created = json.loads(await schedule_tools.schedule_wakeup(message="Offline callback", in_minutes=60))
+    created = json.loads(await schedule_tools.schedule_wakeup(message="Offline callback", in_minutes=60,
+                                                              for_user=True))
     assert "error" not in created, created
     identifier = created["id"]
     url = f"/v1/prompt-schedules/{identifier}?user=test"
     assert client.get(url).json()["creator_bot_id"] == "al"
+    assert client.get(url).json()["for_user"] is True
     assert client.patch(url, json={"expected_revision": 1, "name": "No prefix anymore"}).status_code == 200
     handmade = create(client, payload() | {"name": "wakeup:al:forged:handmade", "bot_id": "al"})
+    assert handmade["for_user"] is False
     listed = json.loads(await schedule_tools.schedule_wakeup(action="list"))
     assert [s["id"] for s in listed["wakeups"]] == [identifier]
     assert handmade["id"] not in [s["id"] for s in listed["wakeups"]]

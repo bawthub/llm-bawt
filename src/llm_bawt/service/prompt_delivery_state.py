@@ -60,6 +60,10 @@ def transition(session, job, schedule, occurrence, run, state: str, now: datetim
         "cancelled": JobStatus.SKIPPED, "skipped": JobStatus.SKIPPED,
     }[state]
     if state not in NONTERMINAL:
+        # Committed with the outcome, so a restart can't lose the alert.
+        if (occurrence.snapshot_json.get("for_user") and state != "cancelled"
+                and occurrence.user_alert is None):
+            occurrence.user_alert = "due"
         run.finished_at = now
         run.duration_ms = max(0, int((now - db_utc(run.started_at)).total_seconds() * 1000))
         job.last_run_at = now

@@ -12,7 +12,7 @@ from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
-from .prompt_schedule_store import db_utc
+from .prompt_schedule_store import db_utc, occurrence_snapshot
 from .scheduler import JobRun, JobType, ScheduledJob
 
 
@@ -53,7 +53,7 @@ def schedule_view(job, schedule, last_run=None):
                 enabled=job.enabled, next_run_at=(db_utc(job.next_run_at) if schedule.lifecycle == "active" and job.enabled and job.next_run_at else None),
                 timing=schedule.timing_json, last_run=last_run,
                 **{key: getattr(schedule, key) for key in (
-                    "owner_user_id", "creator_bot_id", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
+                    "owner_user_id", "creator_bot_id", "for_user", "description", "prompt", "task_id", "task_owner_bot_id", "requested_model",
                     "target_mode", "candidate_bot_ids", "clear_context", "augment_memory", "missed_policy",
                     "misfire_grace_seconds", "lifecycle", "revision", "created_at", "updated_at")})
 
@@ -257,14 +257,7 @@ class PromptManagement:
             run = JobRun(job_id=identifier, bot_id=job.bot_id, started_at=now)
             session.add(run)
             session.flush()
-            snapshot = dict(owner_user_id=owner, creator_bot_id=schedule.creator_bot_id,
-                            task_id=schedule.task_id, task_owner_bot_id=schedule.task_owner_bot_id,
-                            bot_id=job.bot_id, name=schedule.name, prompt=schedule.prompt,
-                            target_mode=schedule.target_mode, candidate_bot_ids=schedule.candidate_bot_ids,
-                            model=schedule.requested_model, clear_context=schedule.clear_context,
-                            augment_memory=schedule.augment_memory,
-                            timing=schedule.timing_json, revision=schedule.revision, scheduled_for=now.isoformat(),
-                            start_deadline=deadline.isoformat(), coalesced_from=None)
+            snapshot = occurrence_snapshot(job, schedule, scheduled_for=now, start_deadline=deadline)
             occurrence = PromptOccurrence(run_id=run.id, job_id=identifier, occurrence_key=occurrence_key,
                                           kind="manual", scheduled_for=now, schedule_revision=schedule.revision,
                                           snapshot_json=snapshot, created_at=now, updated_at=now)

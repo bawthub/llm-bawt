@@ -18,8 +18,8 @@ _raw_turn_capability: ContextVar[str | None] = ContextVar("mcp_raw_turn_capabili
 local_model_turn: ContextVar[bool] = ContextVar("mcp_local_model_turn", default=False)
 
 
-def current_turn_trigger_message_id(bot_id: str, user_id: str | None) -> str | None:
-    """The calling turn's trigger message, if this call carries a turn for that bot/user."""
+def _current_turn(bot_id: str, user_id: str | None):
+    """The calling turn, if this call carries one for that bot/user."""
     raw = _raw_turn_capability.get()
     if raw is None:
         raw = current_task_turn_capability()
@@ -29,9 +29,19 @@ def current_turn_trigger_message_id(bot_id: str, user_id: str | None) -> str | N
         turn = open_task_turn_context(raw)
     except Exception:
         return None
-    if turn.identity_only or turn.bot_id != bot_id or turn.user_id != user_id:
-        return None
-    return turn.trigger_message_id or None
+    return turn if turn.bot_id == bot_id and turn.user_id == user_id else None
+
+
+def current_turn_id(bot_id: str, user_id: str | None) -> str | None:
+    """The calling turn's id. An identity-only turn's id is real, only its session isn't."""
+    turn = _current_turn(bot_id, user_id)
+    return turn.turn_id if turn else None
+
+
+def current_turn_trigger_message_id(bot_id: str, user_id: str | None) -> str | None:
+    """The calling turn's trigger message, if this call carries a turn for that bot/user."""
+    turn = _current_turn(bot_id, user_id)
+    return (turn.trigger_message_id or None) if turn and not turn.identity_only else None
 
 
 def trusted_caller() -> TrustedCaller | None:

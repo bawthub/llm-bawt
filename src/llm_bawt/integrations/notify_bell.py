@@ -4,8 +4,9 @@ A push that reached Home Assistant (``sent`` or ``partial:*``) is also
 recorded as one BawtHub notification-center entry, so the bell is the push
 history. Recording is best-effort: the push already happened, so a BawtHub
 failure never changes the push result. The internal route upserts on the
-push id, so a retry can't add a second entry. Logs carry the push id and an
-HTTP status or error type, never the pushed text.
+push id, so a retry can't add a second entry. A reminder (TASK-4087) is
+recorded first, with result ``reminder``, and pushed only if it stays unread.
+Logs carry the push id and an HTTP status or error type, never the pushed text.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from agent_bridge.shared_tls import shared_tls
 logger = logging.getLogger(__name__)
 
 BELL_PATH = "/internal/notifications/push"
+HISTORY_PATH = "/internal/notifications"
 _TIMEOUT = httpx.Timeout(5.0)
 
 
@@ -68,3 +70,14 @@ async def record_push_bell(http: httpx.AsyncClient, *, push_id: str, bot_id: str
         logger.warning("notify bell %s not recorded: HTTP %s", push_id, response.status_code)
         return False
     return True
+
+
+async def push_bell_read(http: httpx.AsyncClient, *, push_id: str, user_id: str) -> bool:
+    """Whether the user has already seen this entry; False when it can't be told."""
+    try:
+        response = await http.get(HISTORY_PATH, params={"user": user_id, "push_id": push_id})
+        items = response.json().get("items") if response.is_success else None
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("notify bell %s not readable: %s", push_id, type(error).__name__)
+        return False
+    return bool(items and items[0].get("read"))

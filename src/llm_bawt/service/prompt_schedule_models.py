@@ -2,7 +2,9 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, Column, DateTime, Index, Text, UniqueConstraint, text
+from sqlalchemy import (
+    JSON, Boolean, CheckConstraint, Column, DateTime, Index, Text, UniqueConstraint, false, text,
+)
 from sqlmodel import Field, SQLModel
 
 from .prompt_timing import PromptTiming
@@ -28,6 +30,9 @@ class PromptSchedule(SQLModel, table=True):
     # Set only by the server at create, from a proven schedule_wakeup identity;
     # never from input. Its runs are authored by this bot (TASK-1790).
     creator_bot_id: str | None = None
+    # A reminder a person asked for: they are alerted when it fires (TASK-4087).
+    # Stated at create, never guessed from the text. A bot's own wake-up is false.
+    for_user: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default=false()))
     name: str = Field(max_length=120)
     description: str = Field(default="", sa_column=Column(Text, nullable=False))
     prompt: str = Field(sa_column=Column(Text, nullable=False))
@@ -86,6 +91,9 @@ class PromptOccurrence(SQLModel, table=True):
     # consuming main turn is stamped only after actual model output.
     main_notice_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
     main_notice_turn_id: str | None = None
+    # The person's alert for a reminder (TASK-4087): NULL, then "due" once the
+    # run ends, then "sent" (or "failed" after giving up). See reminder_alert.
+    user_alert: str | None = None
     enqueue_attempts: int = 0
     last_error: str | None = Field(default=None, sa_column=Column(Text))
     created_at: datetime = Field(default_factory=now_utc, sa_column=Column(DateTime(timezone=True), nullable=False))

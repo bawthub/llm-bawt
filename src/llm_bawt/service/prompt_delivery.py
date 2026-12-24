@@ -22,6 +22,7 @@ from ..delivery.prompt_capabilities import (
 from .prompt_delivery_state import gate_reason, receipt, schedule_author, transition
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_schedule_store import PromptScheduleStore
+from .reminder_alert import ReminderAlerts
 from .scheduler import ScheduledJob, JobRun
 from .wakeup_failure import FAILED_STATES, failed_notice, recipients
 from .wakeup_staleness import skipped_notice, wakeup_stale_reason
@@ -57,6 +58,7 @@ class PromptDeliveryWorker:
         self.engine = engine
         self.service = service
         self.store = PromptScheduleStore(engine)
+        self._alerts = ReminderAlerts(engine)
         self._last_retention = None
         self._reconcile_after = ""
         self._notices = []
@@ -76,6 +78,7 @@ class PromptDeliveryWorker:
                 logger.warning("Prompt delivery event publication failed for %s", record.id, exc_info=True)
             finally:
                 dispatcher.wake(record.target_bot_id)
+        await self._alerts.send_due()
 
     def _sweep(self, dispatcher):
         now = datetime.now(timezone.utc)
@@ -187,6 +190,7 @@ class PromptDeliveryWorker:
                         "scheduled_for": snapshot["scheduled_for"],
                         # The audience user; a bot-created run's author is the bot.
                         "owner_user_id": snapshot["owner_user_id"],
+                        **({"for_user": True} if snapshot.get("for_user") else {}),
                         **({"execution": CHAT_EXECUTION} if chat else {}),
                         # TASK-3261: an unpinned card wake-up runs as an ordinary
                         # turn; dispatch picks its session under the target lock.

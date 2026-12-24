@@ -48,6 +48,8 @@ class ScheduleInput(BaseModel):
     task_id: str | None = Field(default=None, max_length=128, pattern=r"^TASK-\d+$")
     # The task's owner when the wake-up was made (TASK-2056 stale check).
     task_owner_bot_id: str | None = Field(default=None, max_length=128)
+    # A reminder the user asked for: alert them when it fires (TASK-4087).
+    for_user: bool = False
     bot_id: str | None = Field(default=None, max_length=128)
     target_mode: Literal["specific", "auto"] = "specific"
     candidate_bot_ids: list[str] | None = None

@@ -122,7 +122,8 @@ def rig(tmp_path, monkeypatch):
     with engine.begin() as conn:
         conn.execute(text("""CREATE TABLE sessions (id TEXT PRIMARY KEY, bot_id TEXT, user_id TEXT,
             status TEXT, started_at TEXT, ended_at TEXT, archived_at TEXT, session_metadata TEXT)"""))
-        conn.execute(text("""CREATE TABLE turn_logs (id TEXT PRIMARY KEY, status TEXT, ended_at TEXT, error_text TEXT)"""))
+        conn.execute(text("""CREATE TABLE turn_logs (id TEXT PRIMARY KEY, status TEXT, ended_at TEXT, error_text TEXT,
+            response_text TEXT, assistant_message_id TEXT)"""))
         conn.execute(text("""CREATE TABLE inter_bot_deliveries (
             ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, sender_bot_id TEXT,
             author_entity_type TEXT, author_entity_id TEXT, target_bot_id TEXT, message TEXT,
@@ -148,12 +149,12 @@ def rig(tmp_path, monkeypatch):
 
 
 def reserve(rig, *, clear=True, once=False, now=NOW, grace=3600, creator=None, task=None,
-            task_owner=None, model="second"):
+            task_owner=None, model="second", for_user=False):
     timing = (PromptTiming(kind="once", once_at=now + timedelta(seconds=1)) if once else
               PromptTiming(kind="interval", interval_seconds=60, anchor_at=now + timedelta(seconds=1)))
     job = create_schedule(rig.engine, owner=OWNER, bot_id=BOT, name="Automation", prompt="Literal saved prompt",
                           now=now, timing=timing, clear_context=clear, creator_bot_id=creator, task_id=task,
-                          task_owner_bot_id=task_owner, requested_model=model, misfire_grace_seconds=grace)
+                          task_owner_bot_id=task_owner, requested_model=model, misfire_grace_seconds=grace, for_user=for_user)
     run = rig.worker.store.reserve_due(now + timedelta(seconds=1))[0]
     return job, run
 
@@ -426,7 +427,7 @@ def test_validator_actual_catalog_default_explicit_and_harness(rig):
     with pytest.raises(ValueError, match="Unknown model"):
         resolve_prompt_target(rig.service, BOT, "removed", OWNER)
     rig.bot.harness = "codex"
-    with pytest.raises(ValueError, match="isolation"):
+    with pytest.raises(ValueError, match="Disposable can't run reminders"):
         resolve_prompt_target(rig.service, BOT, None, OWNER)
 
 
@@ -1112,7 +1113,7 @@ def test_resolve_prompt_target_accepts_chat_bots_but_not_other_harnesses(rig):
     as_chat_bot(rig)
     assert resolve_prompt_target(rig.service, BOT, "second", OWNER) == CHAT_REF
     rig.bot.agent_backend = rig.bot.harness = "codex"
-    with pytest.raises(ValueError, match="isolation"):
+    with pytest.raises(ValueError, match="Disposable can't run reminders"):
         resolve_prompt_target(rig.service, BOT, None, OWNER)
 
 

@@ -654,6 +654,7 @@
         "result": "{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"Check CI.\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"America/New_York\"},\"fires\":\"Thursday, January 1, 2026 at 5:30 AM EST\"}"
       },
       "args": {
+        "for_user": false,
         "idempotency_key": "ci-check",
         "in_minutes": 30,
         "message": "Check CI.",

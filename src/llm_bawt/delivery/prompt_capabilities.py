@@ -44,7 +44,8 @@ def resolve_prompt_target(service, bot_id: str, requested_model: str | None, own
         # conversation, so it can see the current chat (TASK-2817).
         harness = "chat"
     elif backend != "claude-code" or harness not in {"claude-code", "claude-proxy"}:
-        raise ValueError("Scheduled prompts require Claude Code explicit thread/model isolation")
+        raise ValueError(f"{getattr(bot, 'name', None) or bot_id} can't run reminders or schedules yet: "
+                         "only chat bots and Claude Code bots can. Pick one of those instead")
     catalog = config.ensure_model_catalog()
     if catalog is None:
         raise ValueError("Scheduled prompt model catalog unavailable")

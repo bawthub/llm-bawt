@@ -4,7 +4,7 @@ A bot's wake-up ("check on TASK-N later") is stale when, by the time it fires,
 the task is finished, in REVIEW, archived, or was handed off: the target
 owned it when the wake-up was made and no longer does. Recurring and
 user-created schedules are exempt: only one-time wake-ups with a proven
-creator bot and a task are checked.
+creator bot and a task are checked. A reminder the user asked for always fires.
 
 Task state lives in BawtHub, so it is read outside the outbox locks. Any
 lookup failure fails open: the wake-up fires as before.
@@ -34,6 +34,7 @@ def checked(snapshot: dict, kind: str) -> bool:
     return bool(
         kind == "scheduled"
         and snapshot.get("creator_bot_id")
+        and not snapshot.get("for_user")
         and snapshot.get("task_id")
         and (snapshot.get("timing") or {}).get("kind") == "once"
     )
