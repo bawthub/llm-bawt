@@ -16,6 +16,7 @@ from ..bot_identities import SYSTEM_BOT_ID, WILDCARD_BOT_ID
 from ..bot_tags import BehaviorTag, BotTags
 from ..default_user import default_user_id
 from ..runtime_settings import RuntimeSettingsResolver
+from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 
 logger = logging.getLogger(__name__)
 
@@ -85,57 +86,60 @@ class JobRun(SQLModel, table=True):
     error_message: Optional[str] = Field(default=None, sa_column=Column(Text))
 
 
+_schema_guard = SchemaBootstrapGuard()
+
+
 def create_scheduler_tables(engine) -> None:
-    """Create scheduler tables if they don't exist."""
-    SQLModel.metadata.create_all(engine, tables=[ScheduledJob.__table__, JobRun.__table__])
-    _migrate_postgres_jobtype_enum(engine)
+    """Create or upgrade the scheduler tables, once per process."""
+    _schema_guard.run(engine, "scheduler", _bootstrap_schema)
+
+
+def _bootstrap_schema(conn) -> None:
+    dialect = conn.dialect.name
+    SQLModel.metadata.create_all(conn, tables=[ScheduledJob.__table__, JobRun.__table__])
+    if dialect == "postgresql":
+        _migrate_postgres_jobtype_enum(conn)
+        ensure_relations(conn, {"ix_job_runs_unfinished": (
+            "CREATE INDEX IF NOT EXISTS ix_job_runs_unfinished ON job_runs (started_at)"
+            " WHERE finished_at IS NULL")})
     from .prompt_schedule_models import PromptOccurrence, PromptSchedule
-    SQLModel.metadata.create_all(engine, tables=[PromptSchedule.__table__, PromptOccurrence.__table__])
+    SQLModel.metadata.create_all(conn, tables=[PromptSchedule.__table__, PromptOccurrence.__table__])
     # Existing installations predate automatic targeting and wake-up creators.
     # Additive columns; leave TASK-1197 parameter snapshots intact.
-    with engine.begin() as conn:
-        from .prompt_schedule_management import upgrade_prompt_schedules
-        upgrade_prompt_schedules(conn, engine.dialect.name)
-        from .scheduled_run_notice import upgrade_notice_columns
-        upgrade_notice_columns(conn, engine.dialect.name)
-        # Idempotent upgrade of legacy paused/cancelled rows. Only schedule-owned
-        # jobs are touched; maintenance jobs retain their due pointers.
-        conn.execute(text("UPDATE scheduled_jobs SET next_run_at = NULL "
-                          "WHERE next_run_at IS NOT NULL AND id IN "
-                          "(SELECT job_id FROM prompt_schedules WHERE lifecycle <> 'active')"))
+    from .prompt_schedule_management import upgrade_prompt_schedules
+    upgrade_prompt_schedules(conn, dialect)
+    from .scheduled_run_notice import upgrade_notice_columns
+    upgrade_notice_columns(conn, dialect)
+    # Idempotent upgrade of legacy paused/cancelled rows. Only schedule-owned
+    # jobs are touched; maintenance jobs retain their due pointers.
+    conn.execute(text("UPDATE scheduled_jobs SET next_run_at = NULL "
+                      "WHERE next_run_at IS NOT NULL AND id IN "
+                      "(SELECT job_id FROM prompt_schedules WHERE lifecycle <> 'active')"))
 
 
-def _migrate_postgres_jobtype_enum(engine) -> None:
+def _migrate_postgres_jobtype_enum(conn) -> None:
     """Ensure Postgres jobtype enum includes all currently supported labels."""
-    if engine.dialect.name != "postgresql":
+    labels = {
+        row[0]
+        for row in conn.execute(
+            text(
+                """
+                SELECT e.enumlabel
+                FROM pg_enum e
+                JOIN pg_type t ON t.oid = e.enumtypid
+                WHERE t.typname = 'jobtype'
+                """
+            )
+        )
+    }
+    if not labels:  # no such type
         return
 
-    with engine.begin() as conn:
-        type_exists = conn.execute(
-            text("SELECT 1 FROM pg_type WHERE typname = 'jobtype'")
-        ).scalar()
-        if not type_exists:
-            return
-
-        labels = {
-            row[0]
-            for row in conn.execute(
-                text(
-                    """
-                    SELECT e.enumlabel
-                    FROM pg_enum e
-                    JOIN pg_type t ON t.oid = e.enumtypid
-                    WHERE t.typname = 'jobtype'
-                    """
-                )
-            )
-        }
-
-        for member in JobType:
-            if member.name not in labels:
-                safe_label = member.name.replace("'", "''")
-                conn.execute(text(f"ALTER TYPE jobtype ADD VALUE IF NOT EXISTS '{safe_label}'"))
-                logger.info("Added missing enum value to jobtype: %s", member.name)
+    for member in JobType:
+        if member.name not in labels:
+            safe_label = member.name.replace("'", "''")
+            conn.execute(text(f"ALTER TYPE jobtype ADD VALUE IF NOT EXISTS '{safe_label}'"))
+            logger.info("Added missing enum value to jobtype: %s", member.name)
 
 
 class JobScheduler:
@@ -168,7 +172,6 @@ class JobScheduler:
         # TASK-2109: called after a maintenance run starts or finishes, so open
         # automation pages refresh (the app marks the `maintenance_jobs` topic).
         self.on_runs_changed = None
-        self.state_nudge = None
         from .runtime_health import LoopHealth
         self.maintenance_health = LoopHealth()
         self.prompt_health = LoopHealth()
@@ -208,10 +211,6 @@ class JobScheduler:
             try:
                 await self._prompt_sweep()
                 self.prompt_health.succeeded()
-                # TASK-2109: a sweep may move occurrences without a commit
-                # notify; the state watcher re-reads their fingerprint.
-                if self.state_nudge is not None:
-                    self.state_nudge()
             except Exception as exc:
                 self.prompt_health.failed(exc)
                 logger.exception("Prompt scheduler sweep failed; will retry")

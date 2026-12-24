@@ -10,6 +10,7 @@ from sqlmodel import Session, create_engine, select
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
 from llm_bawt.service.prompt_schedule_store import PromptScheduleStore, db_utc
 from llm_bawt.service.prompt_timing import PromptTiming
+from llm_bawt.service import scheduler
 from llm_bawt.service.scheduler import JobRun, JobScheduler, JobType, ScheduledJob, create_scheduler_tables
 
 NOW = datetime(2026, 9, 15, 12, tzinfo=timezone.utc)
@@ -53,8 +54,9 @@ def test_legacy_inactive_due_pointers_are_backfilled_without_touching_maintenanc
         job.next_run_at = NOW  # Legacy paused row from before the upgrade.
         session.add(job)
         session.commit()
-    create_scheduler_tables(engine)
-    create_scheduler_tables(engine)  # Repeat startup is safe.
+    for _ in range(2):  # Repeat startup is safe.
+        scheduler._schema_guard.reset_for_tests(engine)
+        create_scheduler_tables(engine)
     with Session(engine) as session:
         assert session.get(ScheduledJob, paused).next_run_at is None
         assert session.get(ScheduledJob, active).next_run_at is not None

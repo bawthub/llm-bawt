@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import exists
 from sqlmodel import Session, select
 
+from .commit_wake import notify_in_transaction
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_timing import PromptTiming, utc
 from .scheduler import JobRun, JobStatus, JobType, ScheduledJob
@@ -82,6 +83,8 @@ class PromptScheduleStore:
                 .order_by(ScheduledJob.next_run_at, ScheduledJob.id).limit(limit)
                 .with_for_update(skip_locked=True, of=ScheduledJob)
             ).all()
+            if jobs:
+                notify_in_transaction(session.connection())  # new occurrences: tell open pages
             for job in jobs:
                 schedule = session.get(PromptSchedule, job.id)
                 timing = schedule.timing()

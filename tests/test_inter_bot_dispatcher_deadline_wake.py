@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from llm_bawt.service import inter_bot_dispatcher as dispatcher_module
+from llm_bawt.service.leader_side_pumps import LeaderSidePumps
 from llm_bawt.service.inter_bot_dispatcher import (
     MIN_DEADLINE_WAIT_S,
     InterBotDeliveryDispatcher,
@@ -70,8 +71,9 @@ class _Store:
         return (min(future) if future else None), self.clock.now()
 
 
-class _SidePumps:
+class _SidePumps(LeaderSidePumps):
     def __init__(self, durations):
+        super().__init__(service=None, store=None)
         self.durations = list(durations)
 
     async def run_pass(self, _emit):
@@ -150,14 +152,39 @@ def test_retry_due_in_one_second_runs_at_one_second():
     assert _drive(body) == [1.0]
 
 
-def test_deadline_crossed_during_side_work_runs_right_after_it():
+def test_slow_side_work_does_not_delay_a_deadline():
     async def body():
         store = _Store(_Clock(), rows=[(1.0, True)])
         await _run_for(_dispatcher(store, side=[1.2]), 5.0)
         return store.claimed
 
-    [claimed] = _drive(body)
-    assert claimed == 1.2 + MIN_DEADLINE_WAIT_S
+    assert _drive(body) == [1.0]
+
+
+def test_sweeps_during_a_side_pass_get_one_more_pass_and_a_failure_ends_nothing():
+    async def body():
+        pumps = _SidePumps([])
+        release, started = asyncio.Event(), []
+
+        async def run_pass(_emit):
+            started.append(True)
+            if len(started) == 1:
+                await release.wait()
+                raise RuntimeError("database went away")
+
+        pumps.run_pass = run_pass
+        for _ in range(3):
+            pumps.start_pass(None)
+            await asyncio.sleep(0)
+        assert len(started) == 1 and pumps.running_tasks() == [pumps.pass_task]
+        release.set()
+        await pumps.pass_task
+        assert len(started) == 2
+        pumps.start_pass(None)
+        await pumps.pass_task
+        return len(started)
+
+    assert asyncio.run(body()) == 3
 
 
 def test_overdue_unclaimable_head_does_not_spin():

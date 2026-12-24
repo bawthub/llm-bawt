@@ -462,7 +462,7 @@ async def lifespan(app):
     service._commit_wake_task = asyncio.create_task(
         run_commit_wake_listener(service, model_engine), name="commit-wake-listener")
     # TASK-2109: one loop turns commit wakes into browser `state_changed` events.
-    from .state_events import MAINTENANCE_JOBS, mark as mark_state, nudge as nudge_state, run_state_watcher
+    from .state_events import MAINTENANCE_JOBS, mark as mark_state, run_state_watcher
     service._state_watcher_task = asyncio.create_task(
         run_state_watcher(service, model_engine), name="state-watcher")
     # TASK-1183: opted-in operations' start/finish entries into the BawtHub bell.
@@ -496,7 +496,6 @@ async def lifespan(app):
     if scheduler is not None:
         scheduler.wake_hub = service._commit_wake_hub
         scheduler.on_runs_changed = lambda: mark_state(service, MAINTENANCE_JOBS)
-        scheduler.state_nudge = lambda: nudge_state(service)
         await scheduler.start()
         log.info("Scheduler started (maintenance interval=%ss; prompt sweep=5s)",
                  config.SCHEDULER_CHECK_INTERVAL_SECONDS)

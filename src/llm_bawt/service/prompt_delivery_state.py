@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 
 from ..message_authorship import AuthorReference
+from .commit_wake import notify_in_transaction
 from .prompt_schedule_models import NONTERMINAL
 from .prompt_schedule_store import db_utc
 from .scheduler import JobStatus
@@ -43,6 +44,9 @@ def gate_reason(job, schedule, occurrence, run, now: datetime) -> tuple[str, str
 
 def transition(session, job, schedule, occurrence, run, state: str, now: datetime,
                *, error: str | None = None, evidence: dict | None = None) -> None:
+    if occurrence.state != state:
+        # Open schedule pages follow the state watcher, which this commit wakes.
+        notify_in_transaction(session.connection())
     occurrence.state = state
     occurrence.last_error = error
     occurrence.updated_at = now

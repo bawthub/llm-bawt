@@ -132,9 +132,8 @@ def test_run_coalesces_a_burst_of_wakes_into_one_pass():
 
 def test_helpers_are_noops_without_a_watcher():
     service = SimpleNamespace()
-    state_events.nudge(service)
     state_events.mark(service, "media")
-    state_events.nudge(None)
+    state_events.mark(None, "media")
 
 
 class _BotSubscriber(_Subscriber):

@@ -5,7 +5,7 @@ else its leader does on the same cadence lives here: new-session receipts and
 their outbox, Nextcloud Talk replies, the quiesce control producer and the
 cancelled-delivery sender notices (TASK-1327) and the approver notices
 (TASK-1661). A sweep calls
-``run_pass`` once; ``stop`` tears the work down before leadership is released.
+``start_pass`` and never waits for it; ``stop`` tears the work down before leadership is released.
 """
 
 from __future__ import annotations
@@ -38,6 +38,8 @@ class LeaderSidePumps:
         self.cancel_notices = cancel_notices
         self.failure_notices = failure_notices
         self.approver_notices = approver_notices
+        self.pass_task: asyncio.Task | None = None
+        self._pass_again = False
         self.talk_reply_task: asyncio.Task | None = None
         self.quiesce_bridge_task: asyncio.Task | None = None
         self._new_session_outbox = None
@@ -67,8 +69,25 @@ class LeaderSidePumps:
             approver_notices=ApprovalFanoutPump(store) if engine is not None else None,
         )
 
+    def start_pass(self, emit: Emit) -> None:
+        """Run one sweep's side work beside the sweep, so claims never wait for it.
+
+        A sweep that comes while a pass runs gets one more pass after it.
+        """
+        self._pass_again = True
+        if self.pass_task is None or self.pass_task.done():
+            self.pass_task = asyncio.create_task(self._passes(emit), name="leader-side-pass")
+
+    async def _passes(self, emit: Emit) -> None:
+        while self._pass_again:
+            self._pass_again = False
+            try:
+                await self.run_pass(emit)
+            except Exception:  # the next sweep, at most one interval away, retries
+                logger.exception("Leader side pass failed")
+
     async def run_pass(self, emit: Emit) -> None:
-        """One sweep's side work. Raises like the sweep it runs in."""
+        """One pass over every pump."""
         if getattr(self.store, "engine", None) is not None:
             await self._settle_session_receipts(emit)
         if self.talk_replies is not None and (self.talk_reply_task is None or self.talk_reply_task.done()):
@@ -176,7 +195,7 @@ class LeaderSidePumps:
 
     def running_tasks(self) -> list[asyncio.Task]:
         """Tasks the dispatcher cancels with its own workers on stop."""
-        return [task for task in (self.talk_reply_task, self.quiesce_bridge_task)
+        return [task for task in (self.pass_task, self.talk_reply_task, self.quiesce_bridge_task)
                 if task is not None and not task.done()]
 
     async def stop(self) -> None:

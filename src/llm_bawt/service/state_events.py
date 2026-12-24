@@ -83,13 +83,13 @@ TOPICS = frozenset({OPS_JOBS, OPS_RELEASES, GPU, QUEUE_HOLD, APPROVAL_POLICIES, 
 MIN_INTERVAL_SECONDS = 1.0
 
 # One read per topic; each returns a row tuple that changes exactly when the
-# UI's view of that topic does. All tables are small (hundreds of rows).
+# UI's view of that topic does. Ledgers that only grow (ops_jobs) are read
+# through their indexes: one aggregate with a FILTER reads every wide row.
 _FINGERPRINTS: dict[str, str] = {
     OPS_JOBS: (
-        "SELECT count(*), max(finished_at),"
-        " md5(coalesce(string_agg(id || ':' || state, ',' ORDER BY id)"
-        "  FILTER (WHERE finished_at IS NULL), ''))"
-        " FROM ops_jobs"
+        "SELECT (SELECT count(*) FROM ops_jobs), (SELECT max(finished_at) FROM ops_jobs),"
+        " (SELECT md5(coalesce(string_agg(id || ':' || state, ',' ORDER BY id), ''))"
+        "  FROM ops_jobs WHERE finished_at IS NULL)"
     ),
     OPS_RELEASES: "SELECT count(*), coalesce(sum(event_seq), 0), max(updated_at) FROM ops_release_runs",
     GPU: (
@@ -307,12 +307,6 @@ def watcher_of(service: Any) -> StateWatcher | None:
     return getattr(service, "_state_watcher", None)
 
 
-def nudge(service: Any) -> None:
-    watcher = watcher_of(service)
-    if watcher is not None:
-        watcher.nudge()
-
-
 def mark(service: Any, *topics: str) -> None:
     watcher = watcher_of(service)
     if watcher is not None:
@@ -329,5 +323,5 @@ async def run_state_watcher(service: Any, engine: Any) -> None:
 
 
 __all__ = ["APPROVAL_POLICIES", "EVENT_TYPE", "LIVE_JOBS_EVENT_TYPE", "LIVE_JOB_TOPICS", "FREEZE", "GPU", "MAINTENANCE_JOBS", "MEDIA", "NOTIFICATIONS", "OPS_CATALOG", "OPS_CATALOG_PROPOSALS", "OPS_JOBS",
-           "OPS_RELEASES", "PLAYGROUND", "QUEUE_HOLD", "SCHEDULES", "UTILITY_USAGE", "NEXTCLOUD_TALK", "StateWatcher", "TOPICS", "mark", "nudge", "publish_state_changed",
+           "OPS_RELEASES", "PLAYGROUND", "QUEUE_HOLD", "SCHEDULES", "UTILITY_USAGE", "NEXTCLOUD_TALK", "StateWatcher", "TOPICS", "mark", "publish_state_changed",
            "read_fingerprints", "run_state_watcher", "state_changed_event", "watcher_of"]

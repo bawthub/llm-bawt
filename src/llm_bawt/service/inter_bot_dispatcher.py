@@ -448,7 +448,7 @@ class InterBotDeliveryDispatcher:
                 self._schedule_eligible_targets(eligible)
                 side_pumps = getattr(self, "side_pumps", None)
                 if side_pumps is not None:
-                    await side_pumps.run_pass(self._emit)
+                    side_pumps.start_pass(self._emit)
             except Exception:
                 consecutive_failures += 1
                 backoff = min(30.0, float(2 ** min(consecutive_failures - 1, 5)))
