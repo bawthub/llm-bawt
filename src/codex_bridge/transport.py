@@ -17,8 +17,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from llm_bawt import secret_files
 
 if TYPE_CHECKING:
     from openai_codex_sdk import Codex
@@ -109,24 +112,18 @@ class CodexTransport:
         """Return the live ``Codex``, lazy-constructing on first use."""
         if self._codex is not None:
             return self._codex
-        # Validate auth.json on every (re)build so the failure surfaces
+        self._codex = self.codex_for_environment(os.environ)
+        logger.info("Codex SDK ready (codex_bin=%s)", self._codex_bin or "<bundled>")
+        return self._codex
+
+    def codex_for_environment(self, environment: Mapping[str, str]) -> "Codex":
+        """Build an SDK handle whose subprocess gets ``environment`` minus the bridge's secrets."""
+        # Validate auth.json on every build so the failure surfaces
         # before we hand a doomed Codex back to the caller.
         validate_auth_json()
         from openai_codex_sdk import Codex
 
-        opts: dict | None = (
-            {"codex_path_override": self._codex_bin} if self._codex_bin else None
-        )
-        self._codex = Codex(opts)
-        logger.info("Codex SDK ready (codex_bin=%s)", self._codex_bin or "<bundled>")
-        return self._codex
-
-    def codex_for_environment(self, environment: dict[str, str]) -> "Codex":
-        """Build a request-scoped SDK handle without mutating shared state."""
-        validate_auth_json()
-        from openai_codex_sdk import Codex
-
-        opts: dict = {"env": dict(environment)}
+        opts: dict = {"env": secret_files.without(environment)}
         if self._codex_bin:
             opts["codex_path_override"] = self._codex_bin
         return Codex(opts)

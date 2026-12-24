@@ -21,6 +21,7 @@ that disagrees with the model's proxy routing, is an error.
 from __future__ import annotations
 
 import hashlib
+import os
 from abc import ABC, abstractmethod
 from typing import Callable, ClassVar
 
@@ -94,7 +95,11 @@ class LegacyNativeRoute(NativeAuthRoute):
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         # The SDK overlays this on the parent env: suppress a retired setup
         # token even when neither the broker nor a legacy file provides one.
-        env: dict[str, str] = {"CLAUDE_CODE_OAUTH_TOKEN": ""}
+        # The bridge's own API key, if it has one, stays available here only.
+        env: dict[str, str] = {
+            "CLAUDE_CODE_OAUTH_TOKEN": "",
+            "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
+        }
         fresh_token = _get_fresh_oauth_token(
             force_refresh=force_refresh,
             rejected_token_sha256=self._rejected_digest(force_refresh),

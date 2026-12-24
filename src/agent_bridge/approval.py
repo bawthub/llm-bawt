@@ -7,8 +7,10 @@ places:
 * the **app** (``llm_bawt``) — compiles DB rows into ``ApprovalPolicy`` bundles
   and serves them to bridges, and recomputes grant keys when a user resolves an
   approval; and
-* the **bridges** (``claude_code_bridge``, ``codex_bridge``) — evaluate the
-  compiled bundle inside the per-tool permission hook before a tool runs.
+* the **Claude bridge** (``claude_code_bridge``) — evaluates the compiled bundle
+  inside the per-tool permission hook before a tool runs. Codex has no such
+  hook: its native tools are not checked against these rules (see
+  ``docs/approval-policies.md``).
 
 Storage (SQLModel), HTTP, Redis, and SDK glue all live elsewhere. Keep this
 file pure: stdlib only, no logging side effects on the hot path, deterministic.

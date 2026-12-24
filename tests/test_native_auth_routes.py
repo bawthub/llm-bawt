@@ -211,8 +211,9 @@ def test_legacy_route_is_unchanged(monkeypatch, parent_env, gateway):
     env = _sdk_env(None)  # no access_path → legacy
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "credentials-file-token"
     assert env.get("ANTHROPIC_BASE_URL") == (GATEWAY if gateway else None)
+    # The CLI still gets the bridge's own values, which legacy never replaced.
     for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
-        assert key not in env  # legacy never touched these
+        assert _effective(env)[key] == PARENT[key]
     assert sources.calls == [("legacy", False)]
 
 
@@ -499,3 +500,22 @@ def test_api_key_tripwire_reaches_the_user_as_the_turn_error(monkeypatch, parent
     assert "endpoint is anthropic-api but no Anthropic API key is connected" in error.text
     assert "repoint the bot to anthropic-oauth or connect a key" in error.text
     assert CLAUDE_CREDENTIAL_ERROR_MARKER not in error.text
+
+
+def test_bot_shells_never_inherit_the_bridges_secrets(monkeypatch):
+    """TASK-3999: a bot running `env` sees none of the bridge's own secrets."""
+    from codex_bridge.transport import CodexTransport
+    from llm_bawt import secret_files
+
+    for name in secret_files.NAMES:
+        monkeypatch.setenv(name, "bridge-secret")
+    Sources(monkeypatch)
+    for route in (AnthropicOAuthRoute(), AnthropicApiKeyRoute()):
+        env = {**os.environ, **_sdk_env(route)}
+        assert [n for n in secret_files.NAMES if env[n] == "bridge-secret"] == []
+
+    monkeypatch.setattr("codex_bridge.transport.validate_auth_json", lambda: {})
+    transport = CodexTransport(codex_bin="/bin/true")
+    for codex in (transport.ensure_codex(), transport.codex_for_environment(os.environ)):
+        env = codex._exec.env_override
+        assert not set(secret_files.NAMES) & set(env) and env["PATH"] == os.environ["PATH"]

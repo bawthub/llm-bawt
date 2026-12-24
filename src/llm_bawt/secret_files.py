@@ -11,7 +11,7 @@ Compose mounts an empty value as an empty directory, which counts as unset.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from pathlib import Path
 
 # Every plain secret the stack still reads from the environment.
@@ -26,6 +26,11 @@ NAMES = (
     "LLM_BAWT_TALK_PROVISIONER_TOKEN",
     "HF_TOKEN",
 )
+
+
+def without(environ: Mapping[str, str]) -> dict[str, str]:
+    """``environ`` minus every plain secret, for a child process that needs none of them."""
+    return {name: value for name, value in environ.items() if name not in NAMES}
 
 
 def read(path: str) -> str:

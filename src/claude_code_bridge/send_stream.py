@@ -176,7 +176,12 @@ class ClaudeStreamMixin:
         # operator opted back in (see agent_bridge.harness_telemetry).
         from agent_bridge.harness_telemetry import claude_telemetry_env
 
-        sdk_env = claude_telemetry_env()
+        from llm_bawt import secret_files
+
+        # The SDK overlays this on the bridge's own environment, so a bot's
+        # `env` would print the bridge's secrets into stored tool output. The
+        # credential route below sets the one its turn uses.
+        sdk_env = {**dict.fromkeys(secret_files.NAMES, ""), **claude_telemetry_env()}
         # TASK-3964: under bypassPermissions the CLI otherwise tells the model
         # to read and edit files through Bash, whose edits the changes panel
         # can't see. 0 drops that note and restores the Bash tool's own "use
