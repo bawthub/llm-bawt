@@ -113,8 +113,8 @@ SEARCH_INDEX = "messages_content_tsv_idx"
 SEARCH_TRIGGER = "messages_content_tsv_fill"
 # A tsvector is capped at 1 MB. Longer content is indexed from its first
 # 100,000 characters instead of failing the write.
-SEARCH_FUNCTIONS = (
-    """
+SEARCH_FUNCTIONS = {
+    "messages_content_tsv": """
     CREATE OR REPLACE FUNCTION messages_content_tsv(content text) RETURNS tsvector
     LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
 BEGIN
@@ -124,7 +124,7 @@ EXCEPTION WHEN program_limit_exceeded THEN
 END
 $fn$
     """,
-    """
+    "messages_content_tsv_fill": """
     CREATE OR REPLACE FUNCTION messages_content_tsv_fill() RETURNS trigger
     LANGUAGE plpgsql AS $fn$
 BEGIN
@@ -133,7 +133,7 @@ BEGIN
 END
 $fn$
     """,
-)
+}
 
 
 def upgrade() -> None:
@@ -157,15 +157,23 @@ def upgrade() -> None:
 def install_search(conn) -> None:
     """Make ``messages.content_tsv`` filled, kept up to date and indexed.
 
-    Does nothing where the trigger and every partition's index already work.
+    Does nothing where the functions, and every partition's trigger and index,
+    already work.
     """
-    trigger = conn.execute(text("""
-        SELECT 1 FROM pg_trigger
-        WHERE tgrelid = to_regclass('messages') AND tgname = :name AND NOT tgisinternal
-          AND tgenabled = 'O' AND tgfoid = to_regproc('messages_content_tsv_fill')
-          AND strpos(pg_get_triggerdef(oid), ' BEFORE INSERT OR UPDATE OF content ON ') > 0
-          AND strpos(pg_get_triggerdef(oid), ' FOR EACH ROW EXECUTE FUNCTION ') > 0
-    """), {"name": SEARCH_TRIGGER}).first() is not None
+    functions = all(
+        conn.execute(text("SELECT prosrc FROM pg_proc WHERE oid = to_regproc(:name)"), {"name": name}).scalar()
+        == ddl.split("$fn$")[1]
+        for name, ddl in SEARCH_FUNCTIONS.items())
+    # Each partition has its own copy of the trigger, which can be disabled alone.
+    trigger = functions and conn.execute(text("""
+        SELECT bool_and(EXISTS (
+            SELECT 1 FROM pg_trigger
+            WHERE tgrelid = t.relid AND tgname = :name
+              AND tgenabled = 'O' AND tgfoid = to_regproc('messages_content_tsv_fill')
+              AND strpos(pg_get_triggerdef(oid), ' BEFORE INSERT OR UPDATE OF content ON ') > 0
+              AND strpos(pg_get_triggerdef(oid), ' FOR EACH ROW EXECUTE FUNCTION ') > 0))
+        FROM pg_partition_tree(to_regclass('messages')) t
+    """), {"name": SEARCH_TRIGGER}).scalar_one() is True
     index = conn.execute(text("""
         SELECT bool_and(x.indisvalid AND x.indisready)
                AND bool_or(x.indrelid = to_regclass('messages')
@@ -189,7 +197,7 @@ def install_search(conn) -> None:
         conn.execute(text(f"DROP INDEX {name}"))
     if ready:
         return
-    for function in SEARCH_FUNCTIONS:
+    for function in SEARCH_FUNCTIONS.values():
         conn.execute(text(function))
     if not trigger:
         conn.execute(text(

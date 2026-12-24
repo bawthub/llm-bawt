@@ -107,6 +107,11 @@ def test_old_tables_get_later_columns_and_search_and_their_rows_stay(existing, r
 @pytest.mark.parametrize("damage", [
     [f"DROP TRIGGER {TRIGGER} ON messages"],
     [f"ALTER TABLE messages DISABLE TRIGGER {TRIGGER}"],
+    [f"ALTER TABLE messages_p_alpha DISABLE TRIGGER {TRIGGER}"],
+    ["CREATE OR REPLACE FUNCTION messages_content_tsv_fill() RETURNS trigger LANGUAGE plpgsql"
+     " AS 'BEGIN RETURN NEW; END'"],
+    ["CREATE OR REPLACE FUNCTION messages_content_tsv(content text) RETURNS tsvector LANGUAGE sql"
+     " AS 'SELECT to_tsvector(''simple'', content)'"],
     [f"DROP TRIGGER {TRIGGER} ON messages",
      f"CREATE TRIGGER {TRIGGER} AFTER INSERT ON messages FOR EACH ROW EXECUTE FUNCTION messages_content_tsv_fill()"],
     [f"DROP INDEX {INDEX}"],
@@ -115,7 +120,8 @@ def test_old_tables_get_later_columns_and_search_and_their_rows_stay(existing, r
     [f"DROP INDEX {INDEX}", "CREATE INDEX leftover ON messages_p_alpha USING gin (content_tsv)",
      "UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'leftover'::regclass"],
     [f"UPDATE pg_index SET indisvalid = false WHERE indexrelid = {LEAF_INDEX}"],
-], ids=["no-trigger", "disabled-trigger", "wrong-trigger", "no-index", "parent-only-index",
+], ids=["no-trigger", "disabled-trigger", "disabled-on-one-partition", "wrong-fill-function",
+        "wrong-vector-function", "wrong-trigger", "no-index", "parent-only-index",
         "wrong-index", "interrupted-build", "invalid-partition-index"])
 def test_broken_search_is_repaired(existing, revision, expected, damage):
     with existing.begin() as conn:
