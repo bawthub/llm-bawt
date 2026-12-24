@@ -53,3 +53,26 @@ def test_history_facade_keeps_service_imports_stable() -> None:
     assert history.build_context_seed is history_seed.build_context_seed
     assert history.maybe_build_session_seed is history_seed.maybe_build_session_seed
     assert history._clear_history_direct is history_pages._clear_history_direct
+
+
+def test_summary_times_carry_their_offset(monkeypatch) -> None:
+    """A bare "16:48" or a server-local time can't be shown right in the browser."""
+    from types import SimpleNamespace
+
+    from llm_bawt.memory import summarization
+    from llm_bawt.service.routes import history_summaries
+
+    rows = [
+        {"id": "a", "content": "x", "timestamp": 1.0, "session_start": 1766671200, "session_end": 1766677500.5,
+         "message_count": 2, "method": "llm"},
+        {"id": "b", "content": "y", "timestamp": 2.0, "session_start": None, "session_end": None},
+    ]
+    monkeypatch.setattr(history_summaries, "get_service", lambda: SimpleNamespace(config=None, _default_bot="helper"))
+    monkeypatch.setattr(
+        summarization, "HistorySummarizer", lambda *_: SimpleNamespace(list_summaries=lambda: rows))
+
+    listed = history_summaries.list_summaries(bot_id="helper").summaries
+
+    assert (listed[0].session_start_time, listed[0].session_end_time) == (
+        "2025-12-25T14:00:00+00:00", "2025-12-25T15:45:00.500000+00:00")
+    assert (listed[1].session_start_time, listed[1].session_end_time) == (None, None)

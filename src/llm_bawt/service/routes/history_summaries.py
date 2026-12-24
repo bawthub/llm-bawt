@@ -1,5 +1,7 @@
 """History summarization orchestration and summary-management routes."""
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Query
 
 from ..dependencies import get_service
@@ -26,7 +28,6 @@ def preview_summarizable_sessions(
     bot_id: str = Query(None, description="Bot ID"),
 ):
     """Preview sessions that would be summarized (dry run)."""
-    from datetime import datetime
 
     service = get_service()
     effective_bot_id = bot_id or service._default_bot
@@ -141,12 +142,16 @@ def rebuild_history_summaries(
     except Exception as e:
         raise internal_error(e, "Failed to rebuild history summaries") from e
 
+def _iso_utc(timestamp: float | None) -> str | None:
+    """With its offset, so a client in any time zone shows the right hour."""
+    return datetime.fromtimestamp(timestamp, tz=UTC).isoformat() if timestamp else None
+
+
 @management_router.get("/v1/history/summaries", response_model=ListSummariesResponse, tags=["History"])
 def list_summaries(
     bot_id: str = Query(None, description="Bot ID"),
 ):
     """List existing history summaries."""
-    from datetime import datetime
     from ...memory.summarization import HistorySummarizer
 
     service = get_service()
@@ -158,15 +163,12 @@ def list_summaries(
 
         summary_infos = []
         for summ in summaries:
-            start_ts = summ.get("session_start")
-            end_ts = summ.get("session_end")
-
             summary_infos.append(SummaryInfo(
                 id=summ.get("id", ""),
                 content=summ.get("content", ""),
                 timestamp=summ.get("timestamp", 0),
-                session_start_time=datetime.fromtimestamp(start_ts).strftime("%Y-%m-%d %H:%M") if start_ts else None,
-                session_end_time=datetime.fromtimestamp(end_ts).strftime("%H:%M") if end_ts else None,
+                session_start_time=_iso_utc(summ.get("session_start")),
+                session_end_time=_iso_utc(summ.get("session_end")),
                 message_count=summ.get("message_count", 0),
                 method=summ.get("method", "unknown"),
             ))
