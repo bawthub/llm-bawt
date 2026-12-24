@@ -39,11 +39,12 @@ from ...task_turn_context import (
 )
 from ...utils.config import DEFAULT_TASK_API_URL
 from .. import bot_admin_access
+from ..request_body import capped_route
 from .service_auth import NO_STORE
 
-router = APIRouter(tags=["BawtHub relay"])
 
-MAX_BODY = 8 * 1024 * 1024
+router = APIRouter(tags=["BawtHub relay"],
+                   route_class=capped_route(8 * 1024 * 1024, "body too large", NO_STORE))
 TIMEOUT = 60.0
 PASS_REQUEST = ("content-type", "accept")
 PASS_RESPONSE = ("content-type", "cache-control", "content-disposition")
@@ -120,8 +121,6 @@ async def relay(path: str, request: Request) -> Response:
     turn = relay_turn(request.headers.get(TASK_TURN_CONTEXT_HEADER))
     target = relay_path(path)
     body = await request.body()
-    if len(body) > MAX_BODY:
-        raise HTTPException(413, "body too large", headers=NO_STORE)
     headers = {k: v for k, v in request.headers.items() if k.lower() in PASS_REQUEST}
     headers["X-Agent-Bot-Id"] = turn.bot_id
     if not relay_allowed(target):

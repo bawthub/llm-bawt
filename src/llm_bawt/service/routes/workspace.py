@@ -8,16 +8,17 @@ from urllib.parse import urlsplit
 
 import httpx
 from agent_bridge.workspace import CLONE_FAILURE_MESSAGES, CloneInput, WorkspaceError, clone_input
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from .. import bridge_gate
 from ..dependencies import get_service
+from ..request_body import capped_route
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(route_class=capped_route(4096, "Invalid clone request."))
 
 
 def _bridge_url() -> str:
@@ -123,15 +124,10 @@ async def workspace_list():
 
 @router.post("/v1/workspace/clone")
 async def workspace_clone(request: Request):
-    raw = bytearray()
-    async for chunk in request.stream():
-        raw.extend(chunk)
-        if len(raw) > 4096:
-            return _error(400, "Invalid clone request.", "invalid_clone")
     try:
-        item = clone_input(json.loads(raw))
+        item = clone_input(json.loads(await request.body()))
     except WorkspaceError as exc:
         return _error(exc.status, exc.detail, exc.code)
-    except (ValueError, UnicodeError):
+    except (HTTPException, ValueError, UnicodeError):
         return _error(400, "Invalid clone request.", "invalid_clone")
     return await _proxy("POST", item)

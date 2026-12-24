@@ -33,11 +33,13 @@ from ...media.response_audio import (
     public_view,
 )
 from ...media.store import MediaAssetNotFound, get_media_store
+from ..request_body import capped_route
 from .service_auth import read_body, require_service_token
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["response-audio"])
+router = APIRouter(tags=["response-audio"],
+                   route_class=capped_route(MAX_AUDIO_BYTES, "audio exceeds the 10 minute cap"))
 _PRODUCER = [Depends(require_service_token)]
 
 #: Bounded lookup size for reconnect / history hydration.
@@ -149,8 +151,6 @@ async def upload_audio(
     raw = await request.body()
     if not raw:
         raise HTTPException(status_code=400, detail="empty body")
-    if len(raw) > MAX_AUDIO_BYTES:
-        raise HTTPException(status_code=413, detail="audio exceeds the 10 minute cap")
     if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         raise HTTPException(status_code=415, detail="expected a WAV body")
     try:

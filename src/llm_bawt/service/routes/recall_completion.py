@@ -12,11 +12,11 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ...recall.budgets import BoundedWorker, tokens
 from ...recall.contracts import EMPTY_COMPLETION_DETAIL, RecallError
+from ..request_body import capped_route
 from ..schemas import RawCompletionRequest
 from ..utility_completion import complete_utility
 
@@ -43,26 +43,19 @@ class RecallCompletionRequest(BaseModel):
         return value
 
 
-class RecallCompletionRoute(APIRoute):
-    """Cap body bytes before parsing and don't echo source text in 422 details."""
+class RecallCompletionRoute(capped_route(MAX_REQUEST_BYTES, "recall_input_too_large")):
+    """Don't echo source text in 422 details."""
 
     def get_route_handler(self):
         original = super().get_route_handler()
 
-        async def bounded_handler(request: Request):
-            body = bytearray()
-            async for chunk in request.stream():
-                if len(body) + len(chunk) > MAX_REQUEST_BYTES:
-                    return JSONResponse({"detail": "recall_input_too_large"}, status_code=413)
-                body.extend(chunk)
-            # Fill Starlette's request-body cache for FastAPI's parsing handler.
-            request._body = bytes(body)
+        async def quiet_handler(request: Request):
             try:
                 return await original(request)
             except RequestValidationError:
                 return JSONResponse({"detail": "invalid_recall_request"}, status_code=422)
 
-        return bounded_handler
+        return quiet_handler
 
 
 router = APIRouter(route_class=RecallCompletionRoute)

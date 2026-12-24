@@ -84,10 +84,18 @@ from ...media.asset_kinds import (
 )
 from ...media.object_store import BlobBackendUnavailable
 from ..http_errors import internal_error
+from ..request_body import capped_route
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["Uploads"])
+
+def _max_request_bytes() -> int:
+    """The largest accepted upload, as base64 in a JSON body."""
+    return max(MAX_RAW_UPLOAD_BYTES, max_file_upload_bytes()) * 4 // 3 + 64 * 1024
+
+
+router = APIRouter(tags=["Uploads"], route_class=capped_route(_max_request_bytes, "Upload too large"))
+
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +366,8 @@ async def upload_asset(
     if "application/json" in content_type:
         try:
             body = await request.json()
+        except HTTPException:  # too large
+            raise
         except ValueError as e:  # JSON/Unicode decode errors describe the caller's input
             raise HTTPException(status_code=400, detail=f"Invalid JSON body: {e}") from e
         except Exception as e:
