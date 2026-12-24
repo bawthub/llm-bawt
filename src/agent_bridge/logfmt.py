@@ -11,7 +11,8 @@ Layout (the only place it is defined; ``LOG_FORMAT=json`` switches to JSON):
   ``extra={"req": …}``; they are never truncated. Other ``key=value``
   values longer than ``VALUE_CAP`` are cut with a ``<key>_len=`` marker.
 * A redaction filter masks tokens, keys and passwords as a backstop
-  (patterns: ``agent_bridge.secret_scrub``).
+  (patterns: ``agent_bridge.secret_scrub``). Text over ``SCRUB_WINDOW`` is
+  cut before they run and ends in ``raw_len=<original length>``.
 
 Readers are bots grepping ``docker logs``: grep ``req=<id>`` to follow a
 turn, `` ERROR `` or `` WARN `` for problems, or an event name.
@@ -38,6 +39,15 @@ from .secret_scrub import scrub_log
 CORRELATION_KEYS: tuple[str, ...] = ("req", "bot", "task", "session", "tool_use")
 VALUE_CAP = 200
 MESSAGE_CAP = 4000
+# Longest raw text the secret patterns ever read. They cost about 0.3 s per
+# megabyte, on the caller's event loop.
+SCRUB_WINDOW = 16_384
+TRACEBACK_WINDOW = 65_536
+# Dropped from the end of a cut text: a secret the cut went through no longer
+# matches its pattern there. Longer than any key or token in ordinary use.
+SCRUB_MARGIN = 8_192
+SCRUB_TAIL = 4_096
+RAW_LEN = "raw_len"
 
 _LEVEL_NAMES = {
     logging.DEBUG: "DEBUG",
@@ -138,7 +148,7 @@ def quote(value: Any) -> str:
 
 
 def _is_correlation(key: str) -> bool:
-    return key in CORRELATION_KEYS or key in ("request_id", "session_id") or key.endswith("_id")
+    return key in CORRELATION_KEYS or key == RAW_LEN or key.endswith("_id")
 
 
 def cap_values(msg: str) -> str:
@@ -171,6 +181,21 @@ def cap_message(msg: str) -> str:
     return " ".join([f"{head}… len={len(msg)}", *kept])
 
 
+def bound_text(raw: str, window: int = SCRUB_WINDOW) -> str:
+    """``raw`` itself when it fits ``window``; otherwise its already scrubbed
+    start, its true length, and any correlation ids from its last characters."""
+    if len(raw) <= window:
+        return raw
+    # Scrubbing never lengthens the unmasked end, so an unmasked half of a cut
+    # secret sits inside the margin dropped here.
+    head = scrub_log(raw[:window])[:-SCRUB_MARGIN]
+    # The tail may start inside a token: read it from its first whitespace on.
+    tail = scrub_log(re.sub(r"^\S*", "", raw[-SCRUB_TAIL:], count=1))
+    kept = [m.group(0) for m in _KV.finditer(tail)
+            if _is_correlation(m.group(1)) and len(m.group(2)) <= VALUE_CAP and m.group(0) not in head]
+    return " ".join([f"{head}… {RAW_LEN}={len(raw)}", *kept])
+
+
 class RedactFilter(logging.Filter):
     """Backstop on the message; the formatter also redacts the message,
     correlation values and exception text, so this only keeps other handlers clean."""
@@ -180,7 +205,7 @@ class RedactFilter(logging.Filter):
             msg = record.getMessage()
         except Exception:
             return True
-        red = scrub_log(msg)
+        red = scrub_log(bound_text(msg))
         if red != msg:
             record.msg, record.args = red, ()
         return True
@@ -195,7 +220,7 @@ class LogfmtFormatter(logging.Formatter):
         self.json_mode = json_mode
 
     def fields(self, record: logging.LogRecord) -> dict[str, Any]:
-        msg = _plain(record.getMessage(), getattr(record, "markup", True) is not False)
+        msg = _plain(bound_text(record.getMessage()), getattr(record, "markup", True) is not False)
         corr = dict(_ctx.get())
         for key in CORRELATION_KEYS:
             val = getattr(record, key, None)
@@ -220,9 +245,9 @@ class LogfmtFormatter(logging.Formatter):
         # Redact raw strings: quoting/JSON escaping hides their shape, and
         # masking an already quoted line could swallow a closing quote.
         f["msg"] = scrub_log(f["msg"])
-        f["corr"] = {k: scrub_log(v) for k, v in f["corr"].items()}
+        f["corr"] = {k: scrub_log(bound_text(v)) for k, v in f["corr"].items()}
         if exc:
-            exc = scrub_log(exc)
+            exc = scrub_log(bound_text(exc, TRACEBACK_WINDOW))
         if self.json_mode:
             out: dict[str, Any] = {"ts": f["ts"], "level": f["level"], "component": f["component"], "msg": f["msg"]}
             out.update(f["corr"])

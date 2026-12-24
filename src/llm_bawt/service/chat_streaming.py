@@ -122,8 +122,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             stream=request.stream,
         )
 
-        # Log incoming request (verbose mode will show the full payload)
-        log.api_request(ctx, request.model_dump(exclude_none=True))
+        # Log incoming request (a verbose terminal also shows a prompt preview)
+        log.api_request(ctx, request.model_dump(exclude_none=True) if log.previews_prompts else None)
 
         bot_id = request.bot_id or self._default_bot
         user_id = await request_user_id(self.config, request.user)

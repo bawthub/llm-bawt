@@ -10,6 +10,7 @@ import time
 import pytest
 
 from agent_bridge import logfmt
+from agent_bridge.secret_scrub import scrub_log
 
 
 @pytest.fixture
@@ -307,3 +308,62 @@ def test_redaction_of_quoted_secret_in_exception_summary(monkeypatch, json_mode)
     finally:
         root.handlers[:] = saved[0]
         root.setLevel(saved[1])
+
+
+# --- TASK-4120: the secret patterns never read more than a bounded text ------
+
+SECRET = "sk-" + "Zq9" * 40
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_multi_megabyte_message_is_bounded_before_scrubbing(monkeypatch, json_mode):
+    if json_mode:
+        monkeypatch.setenv("LOG_FORMAT", "json")
+    read = []
+    monkeypatch.setattr(logfmt, "scrub_log", lambda v: read.append(len(v)) or scrub_log(v))
+    root = logging.getLogger()
+    saved, buf = (root.handlers[:], root.level), io.StringIO()
+    try:
+        logfmt.configure_logging("app", stream=buf)
+        text = "big_payload session=s-1 " + "x" * 5_000_000 + " task=T-9"
+        logging.getLogger("llm_bawt.x").info("%s", text)
+        try:
+            raise ValueError("y" * 5_000_000)
+        except ValueError:
+            logging.getLogger("llm_bawt.x").warning("warned", exc_info=True)
+            logging.getLogger("llm_bawt.x").exception("failed")
+    finally:
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+    out = buf.getvalue()
+    assert max(read) <= logfmt.TRACEBACK_WINDOW
+    assert len(out) < 2 * logfmt.TRACEBACK_WINDOW
+    assert "big_payload" in out and f"raw_len={len(text)}" in out
+    assert "session=s-1" in out and "task=T-9" in out
+    assert "ValueError: yyy" in out
+
+
+@pytest.mark.parametrize("secret", [SECRET, f"password={SECRET[3:]}", f"Bearer {SECRET[3:]}", f'token="{SECRET[3:]}"'])
+@pytest.mark.parametrize("window", [logfmt.SCRUB_WINDOW, logfmt.TRACEBACK_WINDOW])
+def test_secret_across_a_cut_is_never_shown(secret, window):
+    size = window * 2
+    cuts = (window, window - logfmt.SCRUB_MARGIN, size - logfmt.SCRUB_TAIL)
+    for cut in cuts:
+        for offset in range(0, len(secret) + 2, 3):
+            start = cut - offset
+            pad = ("ab " * size)[:start - 1] + " "
+            raw = (pad + secret + " " + "cd " * size)[:size]
+            out = logfmt.bound_text(raw, window)
+            assert "Zq9" not in out, (cut, offset)
+            assert f"raw_len={size}" in out
+
+
+def test_text_within_the_window_is_untouched():
+    text = "x" * logfmt.SCRUB_WINDOW
+    assert logfmt.bound_text(text) is text
+
+
+def test_bounded_text_is_not_bounded_again():
+    raw = "session=abc " + "x" * 100_000 + " task=T-1"
+    once = logfmt.bound_text(raw)
+    assert logfmt.bound_text(once) is once and once.endswith("raw_len=100021 task=T-1")

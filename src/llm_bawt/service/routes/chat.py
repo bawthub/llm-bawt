@@ -20,7 +20,7 @@ from ...message_authorship import AuthorReference
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..dependencies import get_service
 from ...delivery.gate_steer_escalation import SendNow
-from ..logging import get_service_logger
+from ..logging import get_service_logger, request_summary
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from ...prompt_text import prompt_text
@@ -1175,7 +1175,8 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
             )
 
     # Log request BEFORE validation so we can debug failures
-    log.debug(f"Request payload: {request.model_dump(exclude_none=True)}")
+    if log.debug_enabled:
+        log.debug("%s", request_summary(request))
 
     # TASK-251: explicit thread selection — validate ownership/lifecycle up
     # front (404 for missing/cross-user, 410 for deleted) so a bad thread id

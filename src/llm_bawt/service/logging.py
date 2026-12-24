@@ -27,7 +27,6 @@ Usage:
     log.info("Something happened")
 """
 
-import json
 import logging
 import os
 import sys
@@ -96,6 +95,48 @@ def redact_image_data(obj: Any) -> Any:
     if isinstance(obj, list):
         return [redact_image_data(item) for item in obj]
     return obj
+
+
+def request_summary(request: Any) -> str:
+    """One log line on a chat request: ids, sizes and counts, never content.
+
+    Only ``len`` touches the content, so its cost does not grow with it.
+    """
+    roles: dict[str, list[int]] = {}
+    images = image_chars = other_parts = attachments = 0
+    for message in request.messages:
+        chars = 0
+        if isinstance(message.content, str):
+            chars = len(message.content)
+        for part in message.content if isinstance(message.content, list) else ():
+            if isinstance(part.get("text"), str):
+                chars += len(part["text"])
+            elif "image_url" in part:
+                image = part["image_url"]
+                url = image.get("url") if isinstance(image, dict) else image
+                images += 1
+                image_chars += len(url) if isinstance(url, str) else 0
+            else:
+                other_parts += 1
+        attachments += len(message.attachment_ids or ())
+        count = roles.setdefault(message.role, [0, 0])
+        count[0] += 1
+        count[1] += chars
+    fields = {
+        "bot": request.bot_id, "session": request.session_id, "model": request.model,
+        "user": request.user, "user_message_id": request.user_message_id,
+        "assistant_message_id": request.assistant_message_id,
+        "inter_bot_delivery_id": request.inter_bot_delivery_id,
+        "parent_turn_id": request.parent_turn_id, "lane": request.lane,
+        "stream": request.stream, "tts": request.tts_mode, "voice": request.voice_input,
+        "messages": len(request.messages),
+        **{f"{role}_{unit}": n for role, count in roles.items()
+           for unit, n in zip(("messages", "chars"), count)},
+        "images": images, "image_chars": image_chars, "attachments": attachments,
+        "other_parts": other_parts, "animations": len(request.animations or ()),
+    }
+    return "chat_request " + " ".join(
+        f"{key}={_logfmt.quote(value)}" for key, value in fields.items() if value not in (None, ""))
 
 
 # Global state
@@ -343,6 +384,15 @@ class ServiceLogger:
         self._logger = logging.getLogger(name)
         self._console = get_console()
 
+    @property
+    def debug_enabled(self) -> bool:
+        return self._logger.isEnabledFor(logging.DEBUG)
+
+    @property
+    def previews_prompts(self) -> bool:
+        """``api_request`` shows the prompt: verbose, on a real terminal."""
+        return _verbose and not self._console.quiet
+
     # -------------------------------------------------------------------------
     # Standard logging methods (delegate to underlying logger)
     # -------------------------------------------------------------------------
@@ -448,14 +498,6 @@ class ServiceLogger:
                 self._console.print(f"  [bold green]← Client[/bold green] | {len(messages)} msg(s)")
                 if user_prompt:
                     self._console.print(f"  [green]prompt:[/green] {escape(user_prompt)}")
-
-        # Debug: dump request payload (with image data redacted)
-        if _debug and payload:
-            try:
-                sanitized = redact_image_data(payload)
-                self._logger.debug("Request payload: %s", json.dumps(sanitized, ensure_ascii=False, default=str))
-            except Exception:
-                self._logger.debug("Request payload: (unserializable)")
 
     @_never_raise
     def api_response(self, ctx: RequestContext, status: int = 200, tokens: int | None = None) -> None:

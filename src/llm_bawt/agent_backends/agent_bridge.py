@@ -16,6 +16,7 @@ inherited.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import queue
 import threading
@@ -245,11 +246,16 @@ class AgentBridgeBackend(AgentBackend):
     keeps_history = True
 
     def __init__(self) -> None:
-        self._config = Config()
         # Per-request state is stored in threading.local to avoid races
         # between concurrent stream_raw() calls (e.g. different bots).
         self._thread_local = threading.local()
         self._active_request_id: str | None = None
+
+    @functools.cached_property
+    def _config(self) -> Config:
+        # Built by the first run that needs it: a capability lookup makes a
+        # backend on the event loop and must not read settings from disk there.
+        return Config()
 
     def _resolve_session_key(self, config: dict) -> str:
         explicit = str(config.get("session_key") or "").strip()
