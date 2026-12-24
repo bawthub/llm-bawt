@@ -413,10 +413,13 @@ class PreviewSupervisor:
             return await self._failed(front, "dependency install failed")
         if not self.gated:
             await self.fallback.stop()  # Vite takes the port itself
+        env = _child_env()
+        if self.gated:
+            env.update(self.fallback.preview_env())
         try:
             with LOG_PATH.open("ab") as log:
                 self._proc = await asyncio.create_subprocess_exec(
-                    *(GATED_PAIR if self.gated else PAIR), cwd=front, env=_child_env(), stdout=log,
+                    *(GATED_PAIR if self.gated else PAIR), cwd=front, env=env, stdout=log,
                     stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         except Exception as exc:  # e.g. checkout removed, spawn resource error
             # Nothing was started: restore the fallback page and back off.

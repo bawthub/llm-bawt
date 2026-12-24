@@ -19,7 +19,10 @@ doesn't open this gate. Everything else, WebSocket upgrades included, gets 401.
 
 The preview itself holds no sign-in secret and can't read the session table
 (TASK-4024). The gate names the user to it in ``X-Forwarded-User``, after
-dropping every identity header the client sent, so the preview trusts that one.
+dropping every identity header the client sent, and proves it with a secret
+drawn when the gate starts, which the supervisor hands to the preview
+(:meth:`PreviewGate.preview_env`). BawtHub believes no identity header without
+its proxy's secret (BawtHub docs/IDENTITY_PROXY_TRUST.md, TASK-3986).
 
 Proxying is plain HTTP/1.1: every request head on a connection is parsed and
 checked (so a keep-alive connection can't carry an unchecked request), its
@@ -63,8 +66,11 @@ MAX_MINT_BODY = 4096
 #: A profile id, as BawtHub's userDirectory accepts it: safe in a header.
 USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 #: What the preview's server believes from a trusted proxy (BawtHub's
-#: middleware/auth.ts); only the gate may set these.
+#: lib/identity/headerTrust.ts); only the gate may set these.
+USER_HEADER = "X-Forwarded-User"
+PROXY_SECRET_HEADER = "X-BawtHub-Proxy-Secret"
 IDENTITY_HEADERS = frozenset({
+    PROXY_SECRET_HEADER.lower(),
     "x-forwarded-user", "x-forwarded-email", "x-auth-request-user",
     "x-auth-request-email", "remote-user", "remote-email",
 })
@@ -208,6 +214,7 @@ class PreviewGate:
         self._token_hash = token_hash
         self._clock = clock
         self._key = secrets.token_bytes(32)
+        self._proxy_secret = secrets.token_hex(32)
         self._nonces: dict[str, tuple[float, str]] = {}
         self._cookie = cookie_name(house)
         self._server: asyncio.base_events.Server | None = None
@@ -227,6 +234,11 @@ class PreviewGate:
         if server is not None:
             server.close()
             await server.wait_closed()
+
+    def preview_env(self) -> dict[str, str]:
+        """What the preview behind this gate needs to believe who it names."""
+        return {"BAWTHUB_IDENTITY_HEADER": USER_HEADER,
+                "BAWTHUB_IDENTITY_PROXY_SECRET": self._proxy_secret}
 
     # -- links and cookies -------------------------------------------------
     def mint(self, user: str) -> str:
@@ -434,7 +446,8 @@ class PreviewGate:
                 forwarded = value if forwarded is None else f"{forwarded}, {value}"
                 continue
             lines.append(f"{name}: {value}")
-        lines.append(f"X-Forwarded-User: {user}")
+        lines.append(f"{USER_HEADER}: {user}")
+        lines.append(f"{PROXY_SECRET_HEADER}: {self._proxy_secret}")
         if cookies:
             lines.append("Cookie: " + "; ".join(cookies))
         if peer:

@@ -512,12 +512,17 @@ async def test_the_preview_learns_the_user_only_from_the_gate():
             "X-Forwarded-User: grace", "x-forwarded-email: grace@example.test",
             "Remote-User: grace", "X_Forwarded_User: grace",
             "X-Auth-Request-Email: grace@example.test",
+            "X-BawtHub-Proxy-Secret: grace",
         ])
         jar = f"{cookie}; better-auth.session_token=s; __Secure-better-auth.session_data=d; theme=dark"
         out = await _request(gate.port, _get("/api/x", cookie=jar, extra=forged))
         assert out.startswith("HTTP/1.1 200")
         seen = hg.parse_head(up.heads[-1].encode("latin-1"))
         assert seen.all("x-forwarded-user") == ["ada"]
+        env = gate.preview_env()
+        assert env["BAWTHUB_IDENTITY_HEADER"].lower() == "x-forwarded-user"
+        assert seen.all("x-bawthub-proxy-secret") == [env["BAWTHUB_IDENTITY_PROXY_SECRET"]]
+        assert len(env["BAWTHUB_IDENTITY_PROXY_SECRET"]) >= 32  # BawtHub's minimum
         assert not any("grace" in value for _, value in seen.headers)
         assert seen.all("cookie") == ["theme=dark"]  # no sign-in cookie reaches the preview
     finally:
@@ -614,6 +619,10 @@ async def test_gated_supervisor_keeps_the_gate_on_the_port_while_the_preview_run
         else:
             pytest.fail("the preview never answered through the gate")
         assert gate.serving  # the gate never handed the port over
+        with open(f"/proc/{s._proc.pid}/environ", "rb") as env:
+            started_with = env.read().decode().split("\0")
+        for name, value in gate.preview_env().items():
+            assert f"{name}={value}" in started_with
         assert (await _request(gate.port, _get("/"))).startswith("HTTP/1.1 401")
     finally:
         await s._stop_run()

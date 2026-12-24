@@ -215,7 +215,8 @@ is a limited login the installer creates, and it has no service token. With the
 sign-in gate on, BawtHub asks `/__gate/mint` for a link with that house's gate
 token, of which the house holds only the SHA-256 (`BAWTHUB_PREVIEW_GATE_FILE`), and names the signed-in user; the gate then sets
 `X-Forwarded-User` for the preview and drops the client's identity headers and
-BawtHub sign-in cookies.
+BawtHub sign-in cookies. It proves that header with a secret it draws at every
+start and passes only to its own preview.
 
 ## Preview frontend
 
