@@ -26,6 +26,8 @@ from llm_bawt.approval_defaults import _STABLE_SHELL_DEFAULT_POLICIES
     "docker compose -p app --env-file .env restart frontend-prod",
     "sudo docker stop other bawthub-frontend-prod-1",
     "bash -c 'git pull; make rebuild-prod'",
+    "docker --context default -D container stop -t 5 bawthub-frontend-prod-1",
+    "docker compose --file=a.yml --ansi never build --no-cache frontend-prod",
 ])
 def test_seeded_agent_release_mutations_are_denied(command):
     rules = _STABLE_SHELL_DEFAULT_POLICIES
@@ -44,6 +46,10 @@ def test_seeded_agent_release_mutations_are_denied(command):
     'grep -n "docker compose up frontend-prod" notes.md',
     'docker compose up -d frontend && echo frontend-prod',
     'docker compose logs frontend-prod',
+    'docker inspect stop frontend-prod',
+    'docker -D inspect stop frontend-prod',
+    'docker compose -f a.yml logs up frontend-prod',
+    'docker exec web kill bawthub-frontend-prod-1',
 ])
 def test_seeded_guards_do_not_match_read_only_commands(command):
     rules = _STABLE_SHELL_DEFAULT_POLICIES
@@ -56,6 +62,7 @@ def test_seeded_patterns_fit_the_store_and_fail_fast():
     for rule in _STABLE_SHELL_DEFAULT_POLICIES:
         assert len(rule["pattern"]) <= 8192
         for near_miss in ("make " + "-j4 A=1 word " * 400, "docker compose " + "-f a.yml " * 400 + "up " + "x " * 400,
+                          "docker compose " + "-f " * 800, "docker " + "-f a " * 400 + "compose " + "-p b " * 400,
                           "docker rm " + "name " * 800, "git status && " * 300 + "make"):
             started = time.perf_counter()
             assert re.search(rule["pattern"], near_miss) is None

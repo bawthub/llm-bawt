@@ -66,6 +66,16 @@ def _shell_command_pattern(command: str) -> str:
     return rf"\A(?:{direct}|{prefix(_SHELL_WORD)}(?:{'|'.join(quoted)}))"
 
 
+# `docker`/`docker compose` options before the subcommand. Only the listed ones
+# take a separate value (--context, --config, --host, --log-level, --tlscert...,
+# --file, --project-*, --profile, --progress, --env-file, --parallel, --ansi), so
+# `docker inspect stop x` never reads `stop` as the subcommand. Prefixes keep the
+# finished pattern within the store's size limit.
+_DOCKER_OPTIONS = (
+    r"(?:(?:co(?:mpose|ntainer)|"
+    r"(?:-(?:[cHlfp]|-(?:con|ho|log|tls[ck]|fi|pro|env|pa|an)[a-z-]*)[ \t]+(?!-)|-){word})[ \t]+)*"
+)
+
 # Conservative default rule set (TASK-296). High/critical, shell-destructive only.
 _STABLE_SHELL_DEFAULT_POLICIES: list[dict[str, Any]] = [
     {
@@ -79,8 +89,7 @@ _STABLE_SHELL_DEFAULT_POLICIES: list[dict[str, Any]] = [
         "id": "seed-agent-deny-direct-prod-container-mutation",
         "backend_scope": "*", "tool_name": "Bash", "matcher_type": "regex",
         "pattern": _shell_command_pattern(
-            # One {word} run covers global, `container` and `compose` options.
-            rf"{_BIN_PATH}docker[ \t]+(?:{{word}}[ \t]+)*?"
+            rf"{_BIN_PATH}docker[ \t]+{_DOCKER_OPTIONS}"
             r"(?:up|down|stop|start|restart|rm|kill|build)[ \t]+"
             r"(?:{word}[ \t]+)*?(?:bawthub-frontend-prod-1|frontend-prod){end}"),
         "action": "deny", "severity": "critical", "category": "deploy", "order": 2,
