@@ -558,7 +558,8 @@ class GpuHandoff:
         state = await asyncio.to_thread(self.store.status)
         held = state.phase == "tts_restarting" and state.tts_restart_key == key
         restart = {"request_id": request_id, "job_id": None, "job_state": None, "dispatched_at": None,
-                   "observed_started_at": None, "observed_restart_count": None, "reason": None}
+                   "observed_started_at": None, "observed_restart_count": None, "observed_health": None,
+                   "reason": None}
         if job is None:
             # The fence and the job commit atomically, so a held fence always has one.
             restart["reason"] = "awaiting_job" if held else "no_job"
@@ -575,7 +576,7 @@ class GpuHandoff:
                     job["state"] != "succeeded" and job["state"] not in _UNCERTAIN_STATES):
                 restart["reason"] = "awaiting_start_evidence"
                 return {"outcome": "held", "restart": restart}
-            restart["reason"] = await self._start_evidence(restart, job["dispatched_at"])
+            restart["reason"] = await self._restart_evidence(restart, job["dispatched_at"])
             if restart["reason"] is not None:
                 return {"outcome": "held", "restart": restart}
         try:
@@ -617,7 +618,7 @@ class GpuHandoff:
         held = state.phase == phase and state.tts_restart_key == key
         power = {"action": action, "request_id": request_id, "job_id": None, "job_state": None,
                  "dispatched_at": None, "observed_started_at": None, "observed_restart_count": None,
-                 "reason": None}
+                 "observed_health": None, "reason": None}
         if job is None:
             power["reason"] = "awaiting_job" if held else "no_job"
             return {"outcome": "in_progress" if held else "refused", "owner": state.owner, "power": power}
@@ -635,7 +636,7 @@ class GpuHandoff:
                 power["reason"] = "awaiting_evidence"
                 return {"outcome": "held", "owner": state.owner, "power": power}
             power["reason"] = await (self._stop_evidence(power) if action == "sleep"
-                                     else self._wake_evidence(power, job["dispatched_at"]))
+                                     else self._running_evidence(power))
             if power["reason"] is not None:
                 return {"outcome": "held", "owner": state.owner, "power": power}
             owner = target
@@ -657,46 +658,36 @@ class GpuHandoff:
             return "awaiting_stop_evidence"
         return None
 
-    async def _wake_evidence(self, power: dict, dispatched_at: str) -> str | None:
+    async def _running_evidence(self, record: dict) -> str | None:
         """None when exactly one TTS instance is running and not unhealthy.
 
-        A wake only needs TTS up; unlike a restart it need not prove this job
-        started it. TTS that is already running (started by hand, or restarted
-        by Docker's policy after a crash) used to hold the wake forever on
-        ``awaiting_start_evidence`` / ``policy_restart_observed``, leaving voice
-        silent with Moshi listening (TASK-2833). Health ``starting`` is enough:
-        the voice backend waits for Moshi itself."""
+        How it got there doesn't matter: TTS started by hand, or restarted by
+        Docker's policy after a crash, used to hold the GPU for good (TASK-2833).
+        The restart count is only reported. Health ``starting`` is enough for a
+        wake: the voice backend waits for Moshi itself."""
         try:
             observed = await self.adapter.observe_service("tts")
         except HandoffConflict as exc:
             return "ambiguous_instances" if exc.code == "ambiguous_instances" else "observation_unavailable"
-        power.update(observed_started_at=observed.get("started_at"),
-                     observed_restart_count=observed.get("restart_count"))
+        record.update(observed_started_at=observed.get("started_at"),
+                      observed_restart_count=observed.get("restart_count"),
+                      observed_health=observed.get("health"))
         if observed.get("running") is not True or observed.get("health") not in ("healthy", "starting", None):
             return "unhealthy"
         return None
 
-    async def _start_evidence(self, restart: dict, dispatched_at: str, *,
-                              healthy: tuple = ("healthy",)) -> str | None:
-        """None when exactly one fresh TTS instance started after the job's
-        dispatch by an API start (restart count reset to 0); else the hold reason."""
-        try:
-            observed = await self.adapter.observe_service("tts")
-        except HandoffConflict as exc:
-            return "ambiguous_instances" if exc.code == "ambiguous_instances" else "observation_unavailable"
-        restart.update(observed_started_at=observed.get("started_at"),
-                       observed_restart_count=observed.get("restart_count"))
-        if observed.get("running") is not True or observed.get("health") not in healthy:
+    async def _restart_evidence(self, restart: dict, dispatched_at: str) -> str | None:
+        """None when the running TTS is healthy and started after the job's
+        dispatch; else the hold reason."""
+        reason = await self._running_evidence(restart)
+        if reason is not None:
+            return reason
+        if restart["observed_health"] != "healthy":
             return "unhealthy"
-        count = observed.get("restart_count")
-        if type(count) is not int:
-            return "observation_unavailable"
-        if count != 0:
-            return "policy_restart_observed"
         try:
-            started = datetime.fromisoformat(observed["started_at"])
+            started = datetime.fromisoformat(restart["observed_started_at"])
             dispatched = datetime.fromisoformat(dispatched_at)
-        except (KeyError, TypeError, ValueError):
+        except (TypeError, ValueError):
             return "awaiting_start_evidence"
         if started.tzinfo is None or dispatched.tzinfo is None or started <= dispatched:
             return "awaiting_start_evidence"

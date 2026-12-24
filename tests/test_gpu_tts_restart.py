@@ -615,9 +615,17 @@ def test_success_with_start_evidence_releases(world):
     assert world.health.urls[0] == "http://reconciler/v1/health/services/bawthub.tts"
 
 
+def test_a_crash_docker_recovered_from_still_releases(world):
+    run(world.controller.tts_restart(request_id="r1"))
+    finish(world, "succeeded", exit_code=0)
+    world.health.instances = [instance(restarts=1)]
+    result = status(world)
+    assert (result["outcome"], result["restart"]["observed_restart_count"]) == ("released", 1)
+    assert world.handoff.status().phase == "idle"
+
+
 @pytest.mark.parametrize(("instances", "error", "reason"), [
     ([instance(started=datetime.now(UTC) - timedelta(hours=1))], None, "awaiting_start_evidence"),
-    ([instance(restarts=1)], None, "policy_restart_observed"),
     ([instance(), instance(iid="b")], None, "ambiguous_instances"),
     ([instance(health="starting")], None, "unhealthy"),
     ([instance(state="exited")], None, "unhealthy"),
