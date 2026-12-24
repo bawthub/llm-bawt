@@ -308,6 +308,37 @@ def test_an_accepted_row_from_before_the_update_reattaches_without_words(deliver
     assert len(turns) == 1 and (SECRET in turns[0]) is not private
 
 
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize(("accepted", "metadata", "status", "error"), [
+    (True, {}, "FAILED", "isn't known"),
+    (False, {}, "FAILED", "isn't known"),  # claimed, answer never seen
+    (True, {"steer_started": {"generation": 0}}, "DELIVERED", None),
+    (False, {"steer_claimed_generation": 0, "steer_generation": 1}, "FAILED", "was not sent"),
+])
+def test_a_steer_from_before_the_update_never_becomes_a_new_turn(  # noqa: F811
+    delivery_store, busy, accepted, metadata, status, error,
+):
+    store, sender, target = delivery_store
+    record = _preseeded(store, sender, target, True)
+    steered = f"turn-{uuid.uuid4().hex}"
+    if busy:
+        steered = _running_turn(store, target, _session(store, target, False))
+    assert steered != record.turn_id
+    with store.engine.begin() as conn:
+        conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET delivery_mode='steer', target_turn_id=:steered,
+                transport_accepted_at=CASE WHEN :accepted THEN now() END,
+                metadata_json=COALESCE(metadata_json, '{}'::jsonb) || CAST(:metadata AS jsonb)
+            WHERE id=:id
+        """), {"id": record.id, "steered": steered, "accepted": accepted, "metadata": json.dumps(metadata)})
+    before = _turns(store, target)
+    assert store.claim_next(target, claim_owner="test", steer_capable=frozenset({"next", "now"})) is None
+    row = store.get(record.id)
+    assert row.status == status and row.target_turn_id == steered
+    assert error in row.last_error if error else row.last_error is None
+    assert _turns(store, target) == before
+
+
 @pytest.mark.parametrize("private", [True, False])
 @pytest.mark.parametrize("manual", [False, True])
 def test_a_retry_never_copies_an_unprotected_private_row(delivery_store, private, manual):  # noqa: F811

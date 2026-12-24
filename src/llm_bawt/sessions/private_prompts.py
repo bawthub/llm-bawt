@@ -40,6 +40,11 @@ UNPROTECTED_MESSAGE = (
     "its text isn't saved again. Send it again."
 )
 
+UNPROTECTED_STEER_MESSAGE = (
+    "This private message was sent into a running reply before an update, and it "
+    "isn't known whether the bot got it. Check the reply before you send it again."
+)
+
 
 class PrivatePromptLost(InlineAttachmentLost):
     """The held text of a private message is gone."""

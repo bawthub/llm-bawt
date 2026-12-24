@@ -19,7 +19,9 @@ from .inter_bot_steer_only import (
     NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_steer_only, settle_not_needed,
 )
 from .maintenance_delivery import MaintenanceBarrier
-from .sessions.private_prompts import PROMPT_KEY, UNPROTECTED_MESSAGE, session_is_private
+from .sessions.private_prompts import (
+    PROMPT_KEY, UNPROTECTED_MESSAGE, UNPROTECTED_STEER_MESSAGE, session_is_private,
+)
 from .steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
 
 QUEUED = "QUEUED"
@@ -145,8 +147,10 @@ class DeliveryClaim:
                 # TASK-3968: the session decides, not the marker: an earlier
                 # version queued private rows with their words and no marker.
                 unprotected = PROMPT_KEY not in payload and session_is_private(conn, payload.get("session_id"))
-                if unprotected and head.get("transport_accepted_at") is None:
-                    fail_unstarted(store, conn, head, UNPROTECTED_MESSAGE, reason_code="private_unprotected")
+                if unprotected and not (
+                    head.get("delivery_mode") == "turn" and head.get("transport_accepted_at") is not None
+                ):
+                    settle_unprotected(store, conn, head)
                     return None
                 private = unprotected or PROMPT_KEY in payload  # never steered
                 prefer_steer = bool(payload.get("prefer_steer", True)) and not private
@@ -361,7 +365,7 @@ class DeliveryClaim:
                         protocol_options = {"terminal_protocol": True,
                                             "assistant_message_id": payload.get("assistant_message_id")}
                     if unprotected:
-                        # Already accepted by its bridge: reattach to that run
+                        # A turn its bridge already accepted: reattach to that run
                         # without writing the words again.
                         user_prompt, payload = "", private_reservation(payload)
                     if not write_reservation(
@@ -454,6 +458,30 @@ def fail_unstarted(store, conn, head, error: str, *, reason_code: str) -> None:
             last_error=:error, next_retry_at=NULL, updated_at=now()
         WHERE id=:id AND status='QUEUED' RETURNING *
     """), {"id": head["id"], "error": error}).mappings().first(), reason_code=reason_code)
+
+
+def settle_unprotected(store, conn, head) -> None:
+    """End a private row queued with its words by an earlier version, unsent.
+
+    A steer that may have reached its turn is never replayed as a new one: its
+    own STARTED proves delivery, otherwise the outcome is reported as unknown.
+    """
+    from .inter_bot_delivery_steer_fence import steer_started
+
+    if steer_started(head):
+        DeliveryTransitionEvents.stage(conn, conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET status='DELIVERED', kind='ADDITION',
+                delivered_at=COALESCE(delivered_at, now()), last_error=NULL,
+                next_retry_at=NULL, updated_at=now()
+            WHERE id=:id AND status='QUEUED' RETURNING *
+        """), {"id": head["id"]}).mappings().first(), reason_code="private_steer_started")
+        return
+    maybe_sent = head.get("transport_accepted_at") is not None or (
+        head.get("delivery_mode") == "steer" and not unsent_steer(head))
+    fail_unstarted(
+        store, conn, head, UNPROTECTED_STEER_MESSAGE if maybe_sent else UNPROTECTED_MESSAGE,
+        reason_code="private_steer_uncertain" if maybe_sent else "private_unprotected",
+    )
 
 
 def settle_refused_reservation(conn, head) -> DeliveryRecord | None:
