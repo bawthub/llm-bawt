@@ -39,8 +39,8 @@ from agent_bridge.shared_tls import shared_tls
 
 from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
+from .bot_profile_api import http_error, read_profile, write_profile
 from .registry import mcp
-from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -92,29 +92,11 @@ async def _continuation_scope_error(bot_id: str, context: TaskTurnContext | None
     try:
         active = await _get_active_session(caller)
     except Exception as exc:
-        return _http_error("Could not resolve the active thread", exc)
+        return http_error("Could not resolve the active thread", exc)
     if caller == bot_id and context.session_id != active.get("id"):
         return ("This turn is not in your active thread (e.g. a task thread), so the "
                 "follow-up would land in the main chat. Switch without continue_prompt.")
     return None
-
-
-async def _get_profile(bot_id: str) -> dict:
-    async with httpx.AsyncClient(verify=shared_tls()) as client:
-        resp = await client.get(f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile", timeout=15.0)
-        resp.raise_for_status()
-        return resp.json()
-
-
-async def _patch_endpoint(bot_id: str, endpoint_id: int) -> dict:
-    async with httpx.AsyncClient(verify=shared_tls()) as client:
-        resp = await client.patch(
-            f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile",
-            json={"endpoint_id": endpoint_id},
-            timeout=30.0,
-        )
-        resp.raise_for_status()
-        return resp.json()
 
 
 async def _list_endpoints(harness: str) -> list[dict]:
@@ -150,16 +132,6 @@ def _model_summary(profile: dict) -> dict:
         "harness": profile.get("harness"),
         "agent_backend": profile.get("agent_backend"),
     }
-
-
-def _http_error(prefix: str, exc: Exception) -> str:
-    if isinstance(exc, httpx.HTTPStatusError):
-        try:
-            detail = exc.response.json().get("detail")
-        except Exception:
-            detail = exc.response.text
-        return f"{prefix} ({exc.response.status_code}): {detail}"
-    return f"{prefix}: {exc}"
 
 
 async def _options_for(harness: str | None) -> list[dict]:
@@ -223,9 +195,9 @@ async def self_model(
             return {**base, "error": f"'{bot_id}' is a private bot; only it may change its own model."}
 
     try:
-        before = await _get_profile(bot_id)
+        before = await read_profile(bot_id)
     except Exception as exc:
-        return {**base, "error": _http_error("Could not read profile", exc)}
+        return {**base, "error": http_error("Could not read profile", exc)}
     current = _model_summary(before)
     harness = str(before.get("harness") or "").lower()
 
@@ -233,7 +205,7 @@ async def self_model(
         try:
             options = await _options_for(harness)
         except Exception as exc:
-            return {**base, "current": current, "error": _http_error("Could not list endpoints", exc)}
+            return {**base, "current": current, "error": http_error("Could not list endpoints", exc)}
         return {**base, "current": current, "options": options}
 
     if action != "switch":
@@ -247,10 +219,10 @@ async def self_model(
             return {**base, "current": current, "switched": False, "error": scope_error}
 
     try:
-        after = await _patch_endpoint(bot_id, endpoint_id)
+        after = await write_profile(bot_id, {"endpoint_id": endpoint_id}, before)
     except Exception as exc:
         return {**base, "previous": current, "switched": False,
-                "error": _http_error("Switch rejected", exc)}
+                "error": http_error("Switch rejected", exc)}
     new = _model_summary(after)
     changed_by = caller or bot_id
     result: dict[str, Any] = {

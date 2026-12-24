@@ -111,7 +111,10 @@ class Harness:
                 raise _not_found("http://app/v1/sessions/active")
             return dict(self.active[bot_id])
 
-        async def patch_endpoint(bot_id: str, endpoint_id: int) -> dict:
+        async def write_profile(bot_id: str, changes: dict, read: dict) -> dict:
+            assert read["endpoint_id"] == self.profiles[bot_id]["endpoint_id"]
+            [(field, endpoint_id)] = changes.items()
+            assert field == "endpoint_id"
             self.patches.append((bot_id, endpoint_id))
             if self.patch_error:
                 raise self.patch_error
@@ -126,8 +129,8 @@ class Harness:
             self.enqueued.append(kwargs)
             return self.enqueue_receipt
 
-        monkeypatch.setattr(smt, "_get_profile", get_profile)
-        monkeypatch.setattr(smt, "_patch_endpoint", patch_endpoint)
+        monkeypatch.setattr(smt, "read_profile", get_profile)
+        monkeypatch.setattr(smt, "write_profile", write_profile)
         monkeypatch.setattr(smt, "_list_endpoints", list_endpoints)
         monkeypatch.setattr(smt, "_enqueue_continue", enqueue)
         monkeypatch.setattr(smt, "_get_active_session", get_active_session)

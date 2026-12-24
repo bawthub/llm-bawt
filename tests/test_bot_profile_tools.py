@@ -89,7 +89,7 @@ def rig(monkeypatch):
 
     monkeypatch.setattr(tools, "current_task_turn_context", lambda: turn)
     monkeypatch.setattr(tools, "_resolve_access", resolve)
-    monkeypatch.setattr(tools, "_app", app)
+    monkeypatch.setattr(tools, "request_profile", app)
     monkeypatch.setattr(tools, "_protected_roles", lambda: frozenset({"fixture-manager"}))
     monkeypatch.setattr(tools, "_registered_backends",
                         lambda: frozenset({"fixture-harness", "fixture-proxy"}))
@@ -112,7 +112,7 @@ def _call(**kwargs) -> dict:
 
 def test_an_unsigned_call_is_refused_before_anything_is_read(monkeypatch):
     monkeypatch.setattr(tools, "_resolve_access", lambda: pytest.fail("policy read unsigned"))
-    monkeypatch.setattr(tools, "_app", lambda *_a: pytest.fail("app reached unsigned"))
+    monkeypatch.setattr(tools, "request_profile", lambda *_a: pytest.fail("app reached unsigned"))
 
     assert _call(changes={"description": "x"})["error"] == "unauthorized"
 
@@ -604,38 +604,6 @@ def test_the_house_capability_defaults_to_coordinate_and_follows_the_setting(mon
                         lambda: {tools.HOUSE_ASSIGN_CAPABILITY_SETTING: "fixture-cap"})
     tools._may_assign_houses(CALLER)
     assert asked == ["coordinate", "fixture-cap"]
-
-
-def test_the_app_call_forwards_the_signed_turn_so_the_route_records_the_bot(monkeypatch):
-    """TASK-1610: the route derives ``bot:<id>`` from this header, not the body."""
-    import httpx
-
-    from llm_bawt.mcp_server import task_association
-    from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
-
-    sent = {}
-
-    class Client:
-        def __init__(self, **_):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_exc):
-            return False
-
-        async def request(self, method, url, **kwargs):
-            sent.update(kwargs)
-            return "ok"
-
-    monkeypatch.setattr(httpx, "AsyncClient", Client)
-    binding = task_association.set_current_task_turn_capability("fixture-capability")
-    try:
-        assert asyncio.run(tools._app("PATCH", "fixture-bot", {"description": "x"})) == "ok"
-    finally:
-        task_association.reset_current_task_turn_capability(binding)
-    assert sent["headers"] == {TASK_TURN_CONTEXT_HEADER: "fixture-capability"}
 
 
 def test_omitting_changes_reads_profile_endpoints_and_tag_catalog(rig, monkeypatch):

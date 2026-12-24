@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 
+from .bot_profile_api import http_error, read_profile, write_profile
 from .history_owner import history_caller_user
 from .registry import mcp
 from .storage import get_storage
-from .task_api import path_id
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +20,6 @@ logger = logging.getLogger(__name__)
 _BUBBLE_ROLES = ("user", "assistant")
 # Preserve the bounded transcript used by self_tail, without a model dependency.
 _MAX_TAIL_CHARS = 600_000
-
-# Base URL of the llm-bawt app API. The MCP server runs in-process inside the
-# app container, so localhost is the app itself. Overridable for tests / alt
-# deployments. (server.py hardcodes this same host in three places — a shared
-# constant would be the right consolidation, tracked separately.)
-_APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
 
 
 def _format_bubbles(messages: list[dict]) -> tuple[str, int, bool]:
@@ -140,19 +133,6 @@ async def self_tail(
     }
 
 
-async def _fetch_bot_profile(bot_id: str) -> dict:
-    """GET a bot's DB profile via the app API. Raises on non-2xx / transport error."""
-    import httpx
-    from agent_bridge.shared_tls import shared_tls
-
-    async with httpx.AsyncClient(verify=shared_tls()) as client:
-        resp = await client.get(
-            f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile", timeout=15.0
-        )
-        resp.raise_for_status()
-        return resp.json()
-
-
 @mcp.tool(name="self_system_prompt")
 async def self_system_prompt(
     bot_id: str = "default",
@@ -199,9 +179,6 @@ async def self_system_prompt(
                echoed.
         On failure: {bot_id, action, error, ...}.
     """
-    import httpx
-    from agent_bridge.shared_tls import shared_tls
-
     bot_id = (bot_id or "").strip().lower()
     action = (action or "view").strip().lower()
     logger.debug("MCP tool invoked: self_system_prompt bot_id=%s action=%s", bot_id, action)
@@ -219,12 +196,9 @@ async def self_system_prompt(
     # ---- VIEW -------------------------------------------------------------
     if action == "view":
         try:
-            profile = await _fetch_bot_profile(bot_id)
-        except httpx.HTTPStatusError as e:
-            detail = "not found" if e.response.status_code == 404 else str(e)
-            return {"bot_id": bot_id, "action": action, "error": f"Could not read profile: {detail}"}
+            profile = await read_profile(bot_id)
         except Exception as e:
-            return {"bot_id": bot_id, "action": action, "error": f"Profile fetch failed: {e}"}
+            return {"bot_id": bot_id, "action": action, "error": http_error("Could not read profile", e)}
 
         prompt = profile.get("system_prompt") or ""
         return {
@@ -253,34 +227,17 @@ async def self_system_prompt(
 
     # Read the current prompt first to report a no-op and the change summary.
     try:
-        before = await _fetch_bot_profile(bot_id)
-    except httpx.HTTPStatusError as e:
-        detail = "not found" if e.response.status_code == 404 else str(e)
-        return {"bot_id": bot_id, "action": action, "error": f"Could not read current profile: {detail}"}
+        before = await read_profile(bot_id)
     except Exception as e:
-        return {"bot_id": bot_id, "action": action, "error": f"Profile fetch failed: {e}"}
+        return {"bot_id": bot_id, "action": action, "error": http_error("Could not read current profile", e)}
 
     old_prompt = before.get("system_prompt") or ""
 
-    # Write through the canonical PATCH path (upsert + registry reload + cache
-    # invalidation + SOUL push all happen server-side — no logic duplicated here).
+    # The PATCH route owns the upsert, registry reload, cache invalidation and SOUL push.
     try:
-        async with httpx.AsyncClient(verify=shared_tls()) as client:
-            resp = await client.patch(
-                f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile",
-                json={"system_prompt": new_prompt},
-                timeout=30.0,
-            )
-            resp.raise_for_status()
-            after = resp.json()
-    except httpx.HTTPStatusError as e:
-        return {
-            "bot_id": bot_id,
-            "action": action,
-            "error": f"Update rejected ({e.response.status_code}): {e.response.text}",
-        }
+        after = await write_profile(bot_id, {"system_prompt": new_prompt}, before)
     except Exception as e:
-        return {"bot_id": bot_id, "action": action, "error": f"Update failed: {e}"}
+        return {"bot_id": bot_id, "action": action, "error": http_error("Update failed", e)}
 
     updated_prompt = after.get("system_prompt") or ""
     return {

@@ -45,11 +45,11 @@ from typing import Any
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_tags import BehaviorTag
-from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError
+from llm_bawt.task_turn_context import TaskTurnContextError
 
+from .bot_profile_api import request_profile
 from .registry import mcp
-from .task_association import current_task_turn_capability, current_task_turn_context
-from .task_api import path_id
+from .task_association import current_task_turn_context
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +199,7 @@ async def _read(slug: str) -> str:
     if slug not in access.partitions or slug in access.private_bots:
         return _denied()
     try:
-        read = await _app("GET", slug)
+        read = await request_profile("GET", slug)
     except Exception:
         logger.exception("bots_profile_patch: profile read failed for %s", slug)
         return _error("unavailable", "could not read the profile")
@@ -277,19 +277,6 @@ async def _model_assignment(changes: dict[str, Any], profile: dict[str, Any]
                                                        or "this endpoint's route isn't usable"))
     harness = endpoint.get(HARNESS) or (CHAT_HARNESS if backend in _CHAT_BACKENDS else backend)
     return {MODEL: endpoint.get("model_key"), ENDPOINT: endpoint_id, HARNESS: harness}, None
-
-
-async def _app(method: str, slug: str, body: dict[str, Any] | None = None):
-    import httpx
-    from agent_bridge.shared_tls import shared_tls
-
-    async with httpx.AsyncClient(verify=shared_tls()) as client:
-        # The signed turn capability lets the route record ``bot:<id>`` as a
-        # verified caller (TASK-1610) rather than trusting the body.
-        capability = current_task_turn_capability()
-        headers = {TASK_TURN_CONTEXT_HEADER: capability} if capability else None
-        return await client.request(method, f"{_APP_BASE_URL}/v1/bots/{path_id(slug)}/profile",
-                                    json=body, headers=headers, timeout=_TIMEOUT_S)
 
 
 def _validate(changes: Any, reason: Any, expected: Any) -> str | None:
@@ -408,7 +395,7 @@ async def bots_profile_patch(
         return _denied()
 
     try:
-        read = await _app("GET", slug)
+        read = await request_profile("GET", slug)
     except Exception:
         logger.exception("bots_profile_patch: profile read failed for %s", slug)
         return _error("unavailable", "could not read the profile")
@@ -459,7 +446,7 @@ async def bots_profile_patch(
         body["expected_fields"] = pinned
 
     try:
-        written = await _app("PATCH", slug, body)
+        written = await request_profile("PATCH", slug, body)
     except Exception:
         logger.exception("bots_profile_patch: profile write failed for %s", slug)
         return _error("unavailable", "the write's outcome is unknown; read the profile before retrying")

@@ -659,9 +659,9 @@ def _seed_model(monkeypatch: pytest.MonkeyPatch) -> None:
         {"id": 2, "model_key": "sample-b", "access_path_key": "sample", "context_window_override": 128000},
     ]
     monkeypatch.setattr(self_model_tools, "_trusted_caller", lambda: SimpleNamespace(bot_id="sample-reviewer"))
-    monkeypatch.setattr(self_model_tools, "_get_profile", AsyncMock(return_value=profile))
+    monkeypatch.setattr(self_model_tools, "read_profile", AsyncMock(return_value=profile))
     monkeypatch.setattr(self_model_tools, "_list_endpoints", AsyncMock(return_value=options))
-    monkeypatch.setattr(self_model_tools, "_patch_endpoint", AsyncMock(return_value={
+    monkeypatch.setattr(self_model_tools, "write_profile", AsyncMock(return_value={
         **profile, "endpoint_id": 2, "default_model": "sample-b",
     }))
     monkeypatch.setattr(self_model_tools, "_enqueue_continue", AsyncMock(side_effect=AssertionError))
@@ -674,12 +674,11 @@ def _seed_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
                "updated_at": "2026-01-01T10:00:00Z"}
 
     class Routes(_DeliveryRoutes):
-        async def get(self, url, **kwargs):
+        async def request(self, method, url, json=None, **kwargs):
             assert url.endswith("/v1/bots/sample-reviewer/profile")
-            return self._response(profile)
-
-        async def patch(self, url, json, **kwargs):
-            assert url.endswith("/v1/bots/sample-reviewer/profile")
+            if method == "GET":
+                return self._response(profile)
+            assert json.pop("expected_fields") == {"system_prompt": "Review changes."}
             return self._response({**profile, **json, "updated_at": "2026-01-01T10:01:00Z"})
 
     monkeypatch.setattr(httpx, "AsyncClient", Routes)

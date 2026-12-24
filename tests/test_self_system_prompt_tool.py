@@ -8,9 +8,7 @@ turn" for them, and must still say "next turn" for unpinned bots.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Self
 
-import httpx
 import pytest
 
 from llm_bawt.agent_backends import list_backends
@@ -20,26 +18,20 @@ from llm_bawt.mcp_server import self_tools as st
 _BOUNDARIES = ("session boundary", "/new", "reset", "model switch", "/compact")
 
 
+def _fake_app(monkeypatch, profile: dict, old: str) -> None:
+    async def read(slug: str) -> dict:
+        return {**profile, "system_prompt": old}
+
+    async def write(slug: str, changes: dict, read: dict) -> dict:
+        assert read["system_prompt"] == old
+        return {**profile, **changes}
+
+    monkeypatch.setattr(st, "read_profile", read)
+    monkeypatch.setattr(st, "write_profile", write)
+
+
 def _edit(monkeypatch, profile: dict) -> dict:
-    class _FakeClient:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
-
-        async def __aenter__(self) -> Self:
-            return self
-
-        async def __aexit__(self, *exc: object) -> None:
-            return None
-
-        async def patch(self, url: str, json: dict, timeout: float) -> httpx.Response:
-            body = {**profile, "system_prompt": json["system_prompt"]}
-            return httpx.Response(200, json=body, request=httpx.Request("PATCH", url))
-
-    async def fetch(bot_id: str) -> dict:
-        return {**profile, "system_prompt": "old"}
-
-    monkeypatch.setattr(st, "_fetch_bot_profile", fetch)
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    _fake_app(monkeypatch, profile, "old")
     res = asyncio.run(st.self_system_prompt(bot_id="probe", action="edit", new_prompt="new"))
     assert res["updated"] is True
     return res
@@ -77,25 +69,7 @@ def test_catalog_summary_distinguishes_pinned_sessions() -> None:
 # TASK-1482: the edit reply is compact — lengths plus a short change summary,
 # never either full prompt (view first to keep the old one).
 def _edit_texts(monkeypatch, old: str, new: str) -> dict:
-    class _FakeClient:
-        def __init__(self, *args: Any, **kw: Any) -> None:
-            pass
-
-        async def __aenter__(self) -> Self:
-            return self
-
-        async def __aexit__(self, *exc: object) -> None:
-            return None
-
-        async def patch(self, url: str, json: dict, timeout: float) -> httpx.Response:
-            body = {"bot_type": "chat", "system_prompt": json["system_prompt"]}
-            return httpx.Response(200, json=body, request=httpx.Request("PATCH", url))
-
-    async def fetch(bot_id: str) -> dict:
-        return {"bot_type": "chat", "system_prompt": old}
-
-    monkeypatch.setattr(st, "_fetch_bot_profile", fetch)
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    _fake_app(monkeypatch, {"bot_type": "chat"}, old)
     return asyncio.run(st.self_system_prompt(bot_id="probe", action="edit", new_prompt=new))
 
 
