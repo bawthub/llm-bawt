@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, ClassVar
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..errors import final_error_frame as _final_error_frame
 from ..request_context import ProxyRequestContext, report_egress
@@ -164,6 +165,7 @@ class ProviderAdapter(ABC):
             from openai import AsyncOpenAI
 
             self._http_client = httpx.AsyncClient(
+                verify=shared_tls(),
                 timeout=httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15.0),
                 limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
             )

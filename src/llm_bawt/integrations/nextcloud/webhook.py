@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import Request, HTTPException
 
 from ...bot_types import durable_agent_backend
@@ -126,7 +127,7 @@ async def _send_outcome(
     log.info(f"📤 Sending ({len(message)} chars)")
 
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(verify=shared_tls()) as client:
             response = await client.post(url, headers=headers, content=body)
 
             if response.status_code == 201:

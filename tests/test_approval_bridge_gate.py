@@ -36,6 +36,7 @@ from agent_bridge.approval import (
     evaluate as evaluate_policies, grant_key,
 )
 from agent_bridge.events import AgentEventKind
+from agent_bridge.shared_tls import shared_tls  # noqa: F401 (AST namespace)
 from claude_code_bridge import playwright_preflight as preflight
 from claude_code_bridge.playwright_preflight import playwright_syntax_error  # noqa: F401 (AST test namespace)
 from claude_code_bridge.skill_hooks import command_gates  # noqa: F401 (AST test namespace)

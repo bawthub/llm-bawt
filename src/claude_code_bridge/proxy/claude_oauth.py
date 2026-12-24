@@ -15,6 +15,7 @@ import logging
 from collections.abc import AsyncIterator, Mapping
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -55,6 +56,7 @@ class ClaudeOAuthGateway:
 
     def __init__(self, client: httpx.AsyncClient | None = None) -> None:
         self.client = client or httpx.AsyncClient(
+            verify=shared_tls(),
             timeout=httpx.Timeout(600.0, connect=20.0), follow_redirects=False,
         )
 

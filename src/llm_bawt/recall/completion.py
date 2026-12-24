@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import asdict
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .budgets import compact_json, tokens
 from .contracts import (
@@ -48,7 +49,7 @@ class UtilitySynthesizer(Synthesizer):
                 "max_tokens": min(output_tokens, 1600)}
         if bot_id := CALLING_BOT.get():
             body["usage_bot_id"] = bot_id
-        async with httpx.AsyncClient(timeout=22.0, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=22.0, follow_redirects=False) as client:
             reader = BoundedHTTP(client, max_calls=1, max_bytes=MAX_MODEL_BYTES)
             try:
                 result = await reader.json("POST", f"{self.base_url}/v1/llm/recall-complete",

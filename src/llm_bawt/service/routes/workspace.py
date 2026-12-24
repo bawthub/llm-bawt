@@ -7,6 +7,7 @@ import logging
 from urllib.parse import urlsplit
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from agent_bridge.workspace import CLONE_FAILURE_MESSAGES, CloneInput, WorkspaceError, clone_input
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -69,7 +70,7 @@ async def _proxy(method: str, item: CloneInput | None = None):
         # Legacy tenants share the env secret; current bridges read its derived
         # replacement from the app-exported broker file.
         headers = bridge_gate.bridge_gates().outbound_headers(bridge_gate.BROKER)
-        async with httpx.AsyncClient(timeout=125.0, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=125.0, follow_redirects=False) as client:
             response = await client.request(
                 method, url + ("/workspace/clone" if item else "/workspace"),
                 headers=headers,

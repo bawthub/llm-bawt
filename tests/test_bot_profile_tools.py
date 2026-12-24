@@ -616,6 +616,9 @@ def test_the_app_call_forwards_the_signed_turn_so_the_route_records_the_bot(monk
     sent = {}
 
     class Client:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self):
             return self
 

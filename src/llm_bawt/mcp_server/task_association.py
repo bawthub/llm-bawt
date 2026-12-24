@@ -9,6 +9,7 @@ from contextvars import ContextVar, Token
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from agent_bridge.mcp_call_context import MCP_REQUEST_CONTEXT_HEADER
 
@@ -173,6 +174,7 @@ async def associate_current_task(task_ref: str) -> dict[str, Any]:
     # WHICH turn is associated still comes from the signed Fernet capability
     # above, which is a correctness mechanism, not auth.
     async with httpx.AsyncClient(
+        verify=shared_tls(),
         base_url=_INTERNAL_URL,
         timeout=_TIMEOUT,
         auth=service_auth(),

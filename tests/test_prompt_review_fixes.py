@@ -109,6 +109,9 @@ def test_mcp_cancel_cannot_bypass_generic_route(delivery_api, monkeypatch):
     from llm_bawt.mcp_server import inter_bot_tools
     client, store, _ = delivery_api
     class LocalClient:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self):
             return self
         async def __aexit__(self, *args):

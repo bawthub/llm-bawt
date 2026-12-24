@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from agent_bridge.continuity import (
     SeedFraming,
@@ -164,7 +165,7 @@ class ClaudeSessionMixin(McpToolContextMixin):
             )
             return False
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.put(
                     f"{self._app_api_url}/v1/sessions/{thread_session_id}/agent-session-key",
                     params={"bot_id": bot_id},

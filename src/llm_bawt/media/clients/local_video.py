@@ -7,6 +7,7 @@ import os
 from urllib.parse import urlsplit
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..gpu_handoff_store import HandoffConflict
 from .base import GenerationResult, MediaClient
@@ -15,7 +16,7 @@ from .base import GenerationResult, MediaClient
 class LocalVideoClient(MediaClient):
     def __init__(self, base_url: str | None = None):
         self.base_url = (base_url or os.getenv("LOCAL_MODEL_VIDEO_URL", "http://local-model-bridge:8685")).rstrip("/")
-        self._client = httpx.AsyncClient(base_url=self.base_url, timeout=httpx.Timeout(60, connect=10))
+        self._client = httpx.AsyncClient(verify=shared_tls(), base_url=self.base_url, timeout=httpx.Timeout(60, connect=10))
 
     async def generate(
         self, prompt: str, media_type: str, model: str, *, source_image: str | None = None,

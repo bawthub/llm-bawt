@@ -14,6 +14,7 @@ import time
 from contextvars import ContextVar
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ...providers.base import STATUS_CONNECTED
 from ...providers.xai_management import CONNECTION_ID, balance_url, prepaid_usd, reporting_headers
@@ -99,7 +100,7 @@ class XaiUsageAdapter(ApiKeyBalanceAdapter):
                                      "xAI management reporting is not connected; reconnect the management key")
         try:
             url = balance_url(record.meta.get("team_id"))
-            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=15.0, follow_redirects=False) as client:
                 response = await client.get(url, headers=reporting_headers(key))
             if response.status_code != 200:
                 code = response.status_code

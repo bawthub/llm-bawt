@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bawthub_auth import service_auth
 from llm_bawt.utils.config import DEFAULT_TASK_API_URL
@@ -175,6 +176,7 @@ def get_client() -> httpx.AsyncClient:
     global _client
     if _client is None:
         _client = httpx.AsyncClient(
+            verify=shared_tls(),
             base_url=BASE_URL,
             timeout=TIMEOUT,
             headers={"Content-Type": "application/json"},

@@ -437,6 +437,9 @@ def test_bots_send_message_never_forwards_a_capability(monkeypatch):
     posted = {}
 
     class Client:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self):
             return self
 

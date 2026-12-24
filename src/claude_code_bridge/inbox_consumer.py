@@ -28,8 +28,9 @@ class InboxAPI:
 
     async def __call__(self, path: str, body: dict) -> dict:
         import httpx
+        from agent_bridge.shared_tls import shared_tls
 
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=10) as client:
             response = await client.post(
                 f"{self.base_url}/v1/internal/inbox{path}", json=body, headers=headers(),
             )

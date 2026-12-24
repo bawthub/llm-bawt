@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.service.connection_secrets import ConnectionUnavailable, resolve_integration
 
@@ -129,7 +130,7 @@ class ProvisionerClient:
         log.debug(f"Provisioner URL: {url}")
         # DO NOT log payload - it will contain the token in response
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=self.timeout) as client:
             try:
                 response = await client.post(
                     url,
@@ -205,7 +206,7 @@ class ProvisionerClient:
 
         log.info(f"Renaming room {room_token} to '{new_name}'")
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=self.timeout) as client:
             try:
                 response = await client.post(
                     url,

@@ -16,6 +16,7 @@ import logging
 import time
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..balance import BALANCE_PROVIDER
 from ..base import UsageAdapter
@@ -65,7 +66,7 @@ class OpenRouterUsageAdapter(UsageAdapter):
         if stored.key is None:
             return self._fail(stored.status, stored.error)
         try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT) as client:
                 resp = await client.get(CREDITS_URL, headers={"Authorization": f"Bearer {stored.key}"})
         except httpx.HTTPError as exc:
             return self._fail(STATUS_ERROR, f"OpenRouter credit request failed: {type(exc).__name__}")

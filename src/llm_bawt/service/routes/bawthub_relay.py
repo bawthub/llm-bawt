@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
@@ -97,7 +98,7 @@ _client: httpx.AsyncClient | None = None
 def get_client() -> httpx.AsyncClient:
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=TIMEOUT, auth=service_auth(), follow_redirects=False)
+        _client = httpx.AsyncClient(verify=shared_tls(), timeout=TIMEOUT, auth=service_auth(), follow_redirects=False)
     return _client
 
 

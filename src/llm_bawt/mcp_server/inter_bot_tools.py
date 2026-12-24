@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
@@ -73,7 +74,7 @@ async def _find_delivery_by_key(
     sender_bot_id: str, target_bot_id: str, idempotency_key: str,
 ) -> dict | None:
     """Return the durable row already owning this key, if any (read-only)."""
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries",
             params={
@@ -94,7 +95,7 @@ async def _find_delivery_by_key(
 
 
 async def _get_json(path: str) -> dict | None:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(f"{_APP_BASE_URL}{path}", timeout=10.0)
         if response.status_code == 404:
             return None
@@ -210,7 +211,7 @@ async def _await_delivery(receipt: dict, wait_seconds: float) -> dict:
 async def _check_bot_in_turn(target_bot_id: str) -> dict | None:
     """Return active-turn data, failing open for legacy immediate sends."""
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(verify=shared_tls()) as client:
             response = await client.get(
                 f"{_APP_BASE_URL}/v1/bots/{path_id(target_bot_id)}/in-turn", timeout=5.0
             )
@@ -305,7 +306,7 @@ async def _enqueue_durable(
     if from_selector:
         body["from_selector"] = True
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(verify=shared_tls()) as client:
             response = await client.post(
                 f"{_APP_BASE_URL}/v1/inter-bot-deliveries",
                 json=body,
@@ -701,7 +702,7 @@ async def get_delivery(delivery_id: str) -> dict:
     """Inspect one durable inter-bot delivery by stable delivery ID."""
     if access := current_bot_access():
         return await ScopedDeliveryReader(access).get(delivery_id)
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}", timeout=10.0
         )
@@ -748,7 +749,7 @@ async def list_deliveries(
     params["include_chat"] = "true" if include_chat else "false"
     params["view"] = "compact"
     params["limit"] = min(max(int(limit), 1), _DELIVERY_LIST_MAX_LIMIT)
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries", params=params, timeout=10.0,
         )
@@ -765,7 +766,7 @@ async def list_deliveries(
 @mcp.tool(name="bots_delivery_cancel")
 async def cancel_delivery(delivery_id: str) -> dict:
     """Cancel a durable delivery while it is still QUEUED."""
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.post(
             f"{_APP_BASE_URL}/v1/inter-bot-deliveries/{path_id(delivery_id)}/cancel",
             timeout=10.0,
@@ -786,7 +787,7 @@ async def agent_context_health(
     user_id: str | None = None,
 ) -> dict:
     """Inspect resident context estimate, headroom, thresholds, and capabilities."""
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(
             f"{_APP_BASE_URL}/v1/agent-context/health",
             params={k: v for k, v in {"bot_id": bot_id, "user": user_id or current_user_id()}.items() if v},
@@ -804,7 +805,7 @@ async def agent_context_reset(
     user_id: str | None = None,
 ) -> dict:
     """Safely reset an idle agent session without deleting durable history."""
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.post(
             f"{_APP_BASE_URL}/v1/agent-context/reset",
             json={

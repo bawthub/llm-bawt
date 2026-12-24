@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -52,7 +53,7 @@ async def verify_voice_park(ledger: GpuHandoffStore) -> None:
     if not lease:
         raise HandoffConflict("Video ownership has no recorded voice lease")
     settings = await asyncio.to_thread(HomeAudioSettings.load, Config())
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(settings.voice_url() + "/v1/internal/voice/sessions", timeout=3,
                                     auth=voice_backend_auth())
         response.raise_for_status()

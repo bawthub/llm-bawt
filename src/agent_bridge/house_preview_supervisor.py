@@ -314,10 +314,11 @@ class PreviewSupervisor:
 
     async def _fetch_campus(self) -> dict | None:
         import httpx
+        from agent_bridge.shared_tls import shared_tls
 
         base = os.environ.get("LLM_BAWT_API_URL") or "http://app:8642"
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.get(f"{base}/v1/campus")
                 resp.raise_for_status()
                 return resp.json()
@@ -525,10 +526,11 @@ UNKNOWN = object()
 async def fetch_house_of_bot(bot: str) -> Any:
     """The house a bot's profile names (None = the mansion), or :data:`UNKNOWN`."""
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     base = os.environ.get("LLM_BAWT_API_URL") or "http://app:8642"
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
             resp = await client.get(f"{base}/v1/bots/{bot}/profile")
             if resp.status_code == 404:
                 return None

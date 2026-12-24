@@ -26,6 +26,7 @@ import logging
 import time
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ...providers.bridge_keys import ZaiEnvelopeError, ZaiKeyAdapter, is_zai_no_plan_envelope
 from ..base import UsageAdapter
@@ -138,7 +139,7 @@ class ZaiUsageAdapter(UsageAdapter):
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
 
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0) as client:
                 resp = await client.get(QUOTA_URL, headers=headers)
         except httpx.HTTPError as e:
             return self._base(

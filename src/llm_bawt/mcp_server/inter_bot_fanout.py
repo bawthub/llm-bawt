@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.inter_bot_send_targets import SelectorError, TargetSelector
 
@@ -145,7 +146,7 @@ async def send_batch(
     }
     key = fields.get("idempotency_key")
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(verify=shared_tls()) as client:
             response = await client.post(
                 f"{base_url}/v1/inter-bot-deliveries/batch", json=body,
                 headers=with_sender_turn(), timeout=60.0,

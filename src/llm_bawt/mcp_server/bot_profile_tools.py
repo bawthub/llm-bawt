@@ -232,11 +232,12 @@ async def _read(slug: str) -> str:
 async def _picker_endpoints(agent_backend: str | None) -> list[dict[str, Any]]:
     """The endpoints the UI model picker lists for a bot on ``agent_backend``."""
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     backend = (agent_backend or "").strip().lower()
     params = ({"harness": CHAT_HARNESS} if backend in _CHAT_BACKENDS
               else {"agent_backend": backend})
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.get(f"{_APP_BASE_URL}/v1/models/catalog/endpoints",
                                     params=params, timeout=_TIMEOUT_S)
     response.raise_for_status()
@@ -280,8 +281,9 @@ async def _model_assignment(changes: dict[str, Any], profile: dict[str, Any]
 
 async def _app(method: str, slug: str, body: dict[str, Any] | None = None):
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         # The signed turn capability lets the route record ``bot:<id>`` as a
         # verified caller (TASK-1610) rather than trusting the body.
         capability = current_task_turn_capability()

@@ -5,6 +5,7 @@ import asyncio
 from typing import Annotated
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from pydantic import Field
 
 from llm_bawt.integrations.home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
@@ -42,7 +43,7 @@ async def home_audio_devices() -> dict:
     """List allowed home audio targets and available voice catalog location."""
     config = Config()
     settings = (await asyncio.to_thread(HomeAudioSettings.load, config)).require_targets(config)
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(verify=shared_tls()) as http:
         client = HomeAudioClient(config, settings, http)
         return {"devices": await client.devices(),
                 "voices_url": settings.tts_url.rstrip("/") + "/v1/tts/voices"}
@@ -60,7 +61,7 @@ async def speech_generate(text: Text, bot_id: Identifier, voice: str | None = No
     config = Config()
     resolved = await asyncio.to_thread(_voice, bot_id, voice)
     settings = await asyncio.to_thread(HomeAudioSettings.load, config)
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(verify=shared_tls()) as http:
         client = HomeAudioClient(config, settings, http)
         raw = await client.render(text, resolved)
         asset = await asyncio.to_thread(get_media_store().upload, raw_bytes=raw,

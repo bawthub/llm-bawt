@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..bawthub_auth import service_auth
 from .registry import mcp
@@ -91,7 +92,7 @@ async def browser_check_session() -> dict[str, Any]:
     if not bot_id:
         return {"error": "a browser-check session needs a trusted bot turn"}
     try:
-        async with httpx.AsyncClient(base_url=base, timeout=10.0, auth=service_auth()) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), base_url=base, timeout=10.0, auth=service_auth()) as client:
             response = await client.post(_MINT_PATH, headers={"X-Agent-Bot-Id": bot_id})
             response.raise_for_status()
             minted = response.json()

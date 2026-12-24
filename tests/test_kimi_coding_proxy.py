@@ -311,7 +311,7 @@ def test_kimi_coding_usage_parses_live_subscription_shape(monkeypatch):
             return payload
 
     class _Client:
-        def __init__(self, *, timeout):
+        def __init__(self, *, timeout, **_):
             assert timeout == 20.0
 
         async def __aenter__(self):

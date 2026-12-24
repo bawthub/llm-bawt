@@ -129,11 +129,12 @@ Introspect = Callable[[str], Awaitable[dict]]
 def http_introspect(config: OAuthConfig) -> Introspect:
     async def call(token: str) -> dict:
         import httpx
+        from agent_bridge.shared_tls import shared_tls
 
         from ..bawthub_auth.service_token import service_auth
 
         try:
-            async with httpx.AsyncClient(timeout=5.0, auth=service_auth()) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5.0, auth=service_auth()) as client:
                 response = await client.post(config.introspect_url, json={"token": token})
         except httpx.HTTPError as error:
             raise IntrospectionUnavailable(type(error).__name__) from None

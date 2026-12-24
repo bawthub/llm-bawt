@@ -9,6 +9,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
 
 from ..bawthub_auth import service_auth
@@ -73,6 +74,7 @@ async def inspect_bawthub_tasks(viewport: Literal["phone", "desktop"] = "desktop
     body, signature = signed
     try:
         async with asyncio.timeout(_TIMEOUT), httpx.AsyncClient(
+            verify=shared_tls(),
             base_url=base, auth=service_auth(), trust_env=False, follow_redirects=False,
         ) as client, client.stream(
             "POST", INSPECTION_TASKS_PATH, content=body,

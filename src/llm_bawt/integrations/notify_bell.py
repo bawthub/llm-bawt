@@ -14,6 +14,7 @@ import os
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ def bell_base_url() -> str:
 
 def bell_http() -> httpx.AsyncClient:
     from llm_bawt.bawthub_auth import service_auth
-    return httpx.AsyncClient(base_url=bell_base_url(), timeout=_TIMEOUT, auth=service_auth())
+    return httpx.AsyncClient(verify=shared_tls(), base_url=bell_base_url(), timeout=_TIMEOUT, auth=service_auth())
 
 
 def delivered(result: str) -> bool:

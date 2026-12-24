@@ -123,6 +123,7 @@ async def admit(mail: dict[str, Any], peer: Peer, owner: str | None = None) -> d
     chat. Without one, DEFAULT_USER decides.
     """
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     address = f"{mail['from']['bot']}@{peer.label}"
     body = {
@@ -132,7 +133,7 @@ async def admit(mail: dict[str, Any], peer: Peer, owner: str | None = None) -> d
     }
     if isinstance(owner, str) and owner.strip():
         body["owner_user_id"] = owner.strip()
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         response = await client.post(f"{_APP_BASE_URL}/v1/inter-bot-deliveries", json=body, timeout=15.0)
     try:
         data = response.json()
@@ -157,6 +158,7 @@ async def admit(mail: dict[str, Any], peer: Peer, owner: str | None = None) -> d
 
 async def _push(config, slug: str, mail: dict[str, Any]) -> dict[str, Any]:
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     from ..integrations.connections import IntegrationError
     from ..integrations.mcp_servers.service import McpServers
@@ -174,7 +176,7 @@ async def _push(config, slug: str, mail: dict[str, Any]) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - McpServerError not_found and storage errors
         raise MailError(f"No connected install named {slug!r}") from None
     try:
-        async with httpx.AsyncClient(timeout=PUSH_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=PUSH_TIMEOUT_SECONDS) as client:
             response = await client.post(origin_of(server.url) + PATH_MAIL, json=mail, headers=headers)
     except httpx.HTTPError as exc:
         raise MailError(f"{slug} could not be reached ({type(exc).__name__})") from None

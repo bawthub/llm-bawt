@@ -14,6 +14,7 @@ import time
 from collections.abc import Iterable, Mapping
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.prompt_text import usable_text
 
@@ -39,7 +40,7 @@ async def refresh_bridge_prompts(app_api_url: str | None) -> None:
         return
     _refresh_at = now + RETRY_SECONDS  # also keeps parallel turns from all asking
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
             resp = await client.get(f"{app_api_url}/v1/prompts", params={"category": CATEGORY})
             resp.raise_for_status()
             saved = {item["key"]: item["body"] for item in resp.json()["prompts"]

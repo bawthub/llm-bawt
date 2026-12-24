@@ -11,6 +11,7 @@ import os
 from typing import Any, Literal
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..bawthub_auth import service_auth
 from ..bot_tags import BotTags, TagSnapshot
@@ -80,7 +81,7 @@ async def initiative_state(
     path = f"/internal/tasks/{path_id(task_id)}/initiative"
     run = None if action == "get" else _run(await asyncio.to_thread(BotTags().snapshot))
     try:
-        async with httpx.AsyncClient(base_url=_INTERNAL_URL, timeout=10.0,
+        async with httpx.AsyncClient(verify=shared_tls(), base_url=_INTERNAL_URL, timeout=10.0,
                                      auth=service_auth()) as client:
             if action == "get":
                 state = await client.get(path)

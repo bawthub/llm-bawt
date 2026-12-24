@@ -10,6 +10,7 @@ import logging
 import time
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.prompt_synced_defaults import shipped_body
 
@@ -44,7 +45,7 @@ class McpToolContextMixin:
         if not self._app_api_url:
             return body
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.get(
                     f"{self._app_api_url}/v1/prompts/{MCP_TOOL_CONTEXT_KEY}",
                     params={"scope_type": "bot", "scope_id": bot_slug},

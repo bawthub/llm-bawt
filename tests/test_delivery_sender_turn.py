@@ -179,7 +179,7 @@ def test_mcp_send_forwards_the_capability_only_under_the_sender_header(monkeypat
 
     sent: list = []
     module = inter_bot_tools if path == "single" else inter_bot_fanout
-    monkeypatch.setattr(module.httpx, "AsyncClient", lambda: _Client(sent))
+    monkeypatch.setattr(module.httpx, "AsyncClient", lambda **_: _Client(sent))
     call = (lambda: _single(inter_bot_tools)) if path == "single" else (lambda: _batch(inter_bot_fanout))
 
     asyncio.run(call())

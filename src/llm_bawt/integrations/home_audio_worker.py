@@ -7,6 +7,7 @@ import time
 import uuid
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .home_audio import HomeAudioClient, HomeAudioSettings, wav_duration
 from .home_audio_store import HomeAudioStore
@@ -96,7 +97,7 @@ class HomeAudioWorker:
         settings = await asyncio.to_thread(HomeAudioSettings.load, self.config)
         request = job["request"]
         target = request["target"]
-        async with httpx.AsyncClient() as http:
+        async with httpx.AsyncClient(verify=shared_tls()) as http:
             client = HomeAudioClient(self.config, settings, http)
             await client.wait_idle(target, job["expires_at"])
             store = get_media_store()

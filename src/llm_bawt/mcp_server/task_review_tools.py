@@ -18,6 +18,7 @@ import re
 from typing import Any, Literal, NotRequired, TypedDict
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bot_access import BotAccessError
 
@@ -62,6 +63,7 @@ class InternalReviewRouteMissing(Exception):
 
 async def _internal_post(path: str, json: dict) -> Any:
     async with httpx.AsyncClient(
+        verify=shared_tls(),
         base_url=_INTERNAL_URL, timeout=TIMEOUT, auth=service_auth()
     ) as client:
         response = await client.post(path, json=json)

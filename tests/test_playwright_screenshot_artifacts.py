@@ -91,7 +91,7 @@ def test_upload_data_url_returns_canonical_envelope(monkeypatch) -> None:
             return artifact
 
     class Client:
-        def __init__(self, *, timeout):
+        def __init__(self, *, timeout, **_):
             captured["timeout"] = timeout
 
         async def __aenter__(self):
@@ -129,7 +129,7 @@ def test_upload_data_url_rejects_response_without_asset_id(monkeypatch) -> None:
             return {"urls": {"original": "/not-real"}}
 
     class Client:
-        def __init__(self, *, timeout):
+        def __init__(self, *, timeout, **_):
             pass
 
         async def __aenter__(self):

@@ -29,9 +29,10 @@ PROBE_TIMEOUT_S = 10.0
 async def probe_health(url: str) -> bool:
     """Healthy only on HTTP 200 with ``redis: true`` (the reconcile's own contract)."""
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     try:
-        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT_S) as http:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=PROBE_TIMEOUT_S) as http:
             response = await http.get(url)
         return response.status_code == 200 and response.json().get("redis") is True
     except Exception:  # noqa: BLE001 - unreachable, refused, bad JSON: all down

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .base import GenerationResult, MediaClient, resolve_media_api_key
 from llm_bawt.settings_locations import MODELS_SETTINGS
@@ -40,6 +41,7 @@ class GrokMediaClient(MediaClient):
             logger.warning("GrokMediaClient: %s", NO_XAI_KEY)
 
         self._client = httpx.AsyncClient(
+            verify=shared_tls(),
             base_url=self.base_url,
             headers={
                 "Authorization": f"Bearer {self.api_key}",
@@ -139,7 +141,7 @@ class GrokMediaClient(MediaClient):
     async def download(self, media_url: str) -> bytes:
         """Download media from xAI's temporary URL."""
         # Use a separate client without base_url for absolute URLs
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=httpx.Timeout(120.0, connect=10.0)) as client:
             resp = await client.get(media_url)
             resp.raise_for_status()
             return resp.content

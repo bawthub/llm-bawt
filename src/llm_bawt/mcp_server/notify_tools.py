@@ -14,6 +14,7 @@ import asyncio
 from typing import Annotated, Literal
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
@@ -34,7 +35,7 @@ def _store(config) -> NotifyStore:
 
 
 def _http() -> httpx.AsyncClient:
-    return httpx.AsyncClient()
+    return httpx.AsyncClient(verify=shared_tls())
 
 
 def _bell_http() -> httpx.AsyncClient:

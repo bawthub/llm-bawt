@@ -286,6 +286,7 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
     async def _fetch_usage_once(self, result) -> tuple[dict | None, int | None]:
         """Fetch the official non-inference Codex usage endpoint once."""
         import httpx
+        from agent_bridge.shared_tls import shared_tls
 
         headers = {
             "Authorization": f"Bearer {result.token}",
@@ -295,7 +296,7 @@ class OpenAIChatGPTUsageAdapter(UsageAdapter):
         if result.account_id:
             headers["ChatGPT-Account-Id"] = result.account_id
         url = os.getenv(_USAGE_URL_ENV) or _USAGE_URL
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0) as client:
             resp = await client.get(url, headers=headers)
         if resp.status_code != 200:
             logger.warning("codex usage endpoint failed: HTTP %s", resp.status_code)

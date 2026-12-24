@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote_to_bytes
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .base import GenerationResult, MediaClient, resolve_media_api_key
 from llm_bawt.settings_locations import MODELS_SETTINGS
@@ -38,6 +39,7 @@ class OpenAIImageClient(MediaClient):
         if not self.api_key:
             logger.warning(f"OpenAIImageClient: no OpenAI API key; connect OpenAI API in {MODELS_SETTINGS}.")
         self._client = httpx.AsyncClient(
+            verify=shared_tls(),
             base_url=self.base_url,
             headers={"Authorization": f"Bearer {self.api_key}"},
             timeout=httpx.Timeout(DEFAULT_TIMEOUT, connect=10.0),
@@ -127,7 +129,7 @@ class OpenAIImageClient(MediaClient):
     async def download(self, media_url: str) -> bytes:
         if media_url.startswith("data:"):
             return self._decode_data_url(media_url).data
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=httpx.Timeout(120.0, connect=10.0)) as client:
             response = await client.get(media_url)
             response.raise_for_status()
             return response.content
@@ -150,6 +152,7 @@ class OpenAIImageClient(MediaClient):
         # A separate client with no provider auth or default headers, so the
         # API key never reaches the reference host; redirects are not followed.
         async with httpx.AsyncClient(
+            verify=shared_tls(),
             timeout=SOURCE_IMAGE_TIMEOUT, follow_redirects=False
         ) as client:
             async with client.stream("GET", source_image) as response:

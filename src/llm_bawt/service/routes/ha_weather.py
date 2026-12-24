@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Query
 
 from ...integrations.ha_credentials import HomeAssistantUnavailable, resolve_ha_credentials
@@ -44,7 +45,7 @@ async def get_ha_weather(entity_id: str = Query(default="weather.home")):
         return {"error": "Home Assistant not configured"}
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=10) as client:
             resp = await client.get(
                 f"{base_url}/api/states/{entity_id}",
                 headers={"Authorization": f"Bearer {token}"},

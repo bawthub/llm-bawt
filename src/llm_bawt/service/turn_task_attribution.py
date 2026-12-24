@@ -11,6 +11,7 @@ import asyncio
 import logging
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from sqlalchemy import text
 
 from ..bawthub_auth import service_auth
@@ -87,6 +88,7 @@ async def stamp_turn_task(store, *, turn_id, bot_id, user_id):
                 from ..mcp_server.task_api import API_PREFIX, BASE_URL
 
                 async with httpx.AsyncClient(
+                    verify=shared_tls(),
                     base_url=BASE_URL, timeout=0.5, auth=service_auth(),
                 ) as client:
                     response = await client.get(f"{API_PREFIX}/tasks", params={

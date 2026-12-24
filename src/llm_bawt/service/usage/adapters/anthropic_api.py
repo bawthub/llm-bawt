@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..canonical import STATUS_ERROR, STATUS_OK, STATUS_RATE_LIMITED, STATUS_UNAUTHORIZED, UsageSpend
 from .api_key_balance import ApiKeyBalanceAdapter, utc_datetime
@@ -131,7 +132,7 @@ class AnthropicApiUsageAdapter(ApiKeyBalanceAdapter):
                               error="Anthropic API spend or connection time unavailable")
         try:
             _, seven_start, month_start = _windows(now)
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=15.0) as client:
                 cost = await _pages(client, COST_URL, key, {
                     "starting_at": min(seven_start, month_start).isoformat(), "group_by[]": "description",
                     "bucket_width": "1d", "limit": "31",

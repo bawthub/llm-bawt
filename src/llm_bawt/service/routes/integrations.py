@@ -1,5 +1,6 @@
 """Connection configuration for external integrations; secrets stay server-side."""
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -121,14 +122,14 @@ class SpeakerChoice(BaseModel):
 @router.get("/home-assistant/speakers")
 async def announcement_speakers():
     """Speakers bots could announce on, and which ones the owner allows (TASK-3818)."""
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(verify=shared_tls()) as http:
         return await home_audio.list_speakers(get_service().config, http)
 
 
 @router.put("/home-assistant/speakers", dependencies=_SERVICE)
 async def save_announcement_speakers(body: SpeakerChoice):
     try:
-        async with httpx.AsyncClient() as http:
+        async with httpx.AsyncClient(verify=shared_tls()) as http:
             return await home_audio.save_speakers(get_service().config, http, body.targets, body.home)
     except home_audio.SpeakerError as exc:
         raise HTTPException(400, exc.code) from exc

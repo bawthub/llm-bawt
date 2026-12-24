@@ -20,6 +20,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Request
 from starlette.responses import StreamingResponse
 
@@ -55,7 +56,7 @@ def _http() -> httpx.AsyncClient:
     global _client
     if _client is None:
         # No read timeout: the GET stream stays open for the whole run.
-        _client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=None))
+        _client = httpx.AsyncClient(verify=shared_tls(), timeout=httpx.Timeout(10.0, read=None))
     return _client
 
 

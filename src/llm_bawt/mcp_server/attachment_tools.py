@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
 
 from .media_generation_tools import _sniff_image_format
@@ -65,7 +66,7 @@ def _read_chat_upload(asset_id: str) -> bytes:
 
 async def _fetch_task_upload(path: str) -> bytes:
     url = f"{_uploads_base()}{path}"
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0, follow_redirects=False) as client:
         resp = await client.get(url)
     if resp.status_code == 404:
         raise ImageRefError(f"no stored upload at {path}")

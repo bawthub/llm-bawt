@@ -34,6 +34,7 @@ import os
 import time
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..balance import BALANCE_PROVIDER
 from ...providers.bridge_keys import MoonshotKeyAdapter
@@ -117,7 +118,7 @@ class MoonshotUsageAdapter(ApiKeyBalanceAdapter):
             "Content-Type": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT) as client:
                 resp = await client.get(url, headers=headers)
         except httpx.HTTPError as e:
             # Network-level failure is an expected mode, not a crash.

@@ -103,6 +103,7 @@ async def _fetch_codex_models() -> list[dict]:
     (``agent_bridge.chatgpt_models``), so both sides shape rows identically.
     """
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     from claude_code_bridge.proxy.adapters.openai_chatgpt import (
         OpenAIChatGPTAdapter,
@@ -113,7 +114,7 @@ async def _fetch_codex_models() -> list[dict]:
     headers = {"Authorization": f"Bearer {bearer}", **adapter.extra_headers({})}
     client_version = await _codex_client_version()
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0) as client:
         resp = await client.get(
             f"{base_url.rstrip('/')}/models",
             params={"client_version": client_version},

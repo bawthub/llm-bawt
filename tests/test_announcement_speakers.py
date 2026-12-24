@@ -39,7 +39,7 @@ def home(monkeypatch, store, forms):  # noqa: F811
         return fake.answer()
 
     real = httpx.AsyncClient
-    monkeypatch.setattr(routes.httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(respond)))
+    monkeypatch.setattr(routes.httpx, "AsyncClient", lambda **_: real(transport=httpx.MockTransport(respond)))
     monkeypatch.setattr(home_audio, "RuntimeSettingsStore", lambda config: store._store)
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=CONFIG))
     monkeypatch.setattr(routes, "CredentialIntegrations", lambda config: forms)

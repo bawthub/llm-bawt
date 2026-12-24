@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from agent_bridge.mcp_tool_context import McpToolContextMixin
 
@@ -37,7 +38,7 @@ class CodexSessionMixin(McpToolContextMixin):
             )
             return
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.put(
                     f"{self._app_api_url}/v1/sessions/{thread_session_id}/agent-session-key",
                     params={"bot_id": bot_id},
@@ -82,7 +83,7 @@ class CodexSessionMixin(McpToolContextMixin):
         if not self._app_api_url or not bot_id:
             return True
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.get(f"{self._app_api_url}/v1/bots")
                 resp.raise_for_status()
                 for bot in resp.json().get("data", []):

@@ -138,8 +138,9 @@ class ToolImageMixin:
     ) -> dict | None:
         """POST image bytes and return the canonical upload-response envelope."""
         import httpx
+        from agent_bridge.shared_tls import shared_tls
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=15) as client:
                 resp = await client.post(
                     f"{self._app_api_url}/v1/uploads",
                     params={"source": "agent_attachment"},

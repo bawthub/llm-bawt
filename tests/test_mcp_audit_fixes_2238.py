@@ -221,6 +221,9 @@ def test_create_review_task_forwards_check_links(monkeypatch: pytest.MonkeyPatch
 # "uncertain", never "not dispatched"; a connect failure stays a refusal.
 def _failing_client(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> None:
     class Client:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self) -> Client:
             return self
 

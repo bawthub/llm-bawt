@@ -218,9 +218,10 @@ class ClaudeEventMixin(ToolImageMixin):
 
     async def _post_proxy_egress(self, payload: dict) -> None:
         import httpx
+        from agent_bridge.shared_tls import shared_tls
 
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=30) as client:
                 resp = await client.post(
                     f"{self._app_api_url}/v1/turn-logs/egress", json=payload,
                 )

@@ -71,10 +71,11 @@ async def _fetch_once(client, config, servers, slug: str, report: dict[str, list
 
 async def _poll(config, servers, slug: str) -> None:
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     report: dict[str, list] = {"ack": [], "failed": []}
     backoff = 5.0
-    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=REQUEST_TIMEOUT_SECONDS) as client:
         while True:
             try:
                 report = await _fetch_once(client, config, servers, slug, report)

@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .base import ArrAPIError, ClientSlot, arr_timeout, resolve_credentials
 
@@ -33,6 +34,7 @@ class SabnzbdClient:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self._client = httpx.AsyncClient(
+            verify=shared_tls(),
             base_url=self.base_url,
             timeout=timeout,
             headers={"Accept": "application/json"},

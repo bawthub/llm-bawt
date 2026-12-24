@@ -187,7 +187,7 @@ def test_video_bridge_lease_check_uses_selected_credential(token, voice_settings
         "parked": True, "park_id": "lease", "active_count": 0, "active_gpu_work": 0,
     }})
     client_type = httpx.AsyncClient
-    monkeypatch.setattr(video_server.httpx, "AsyncClient", lambda: client_type(transport=transport))
+    monkeypatch.setattr(video_server.httpx, "AsyncClient", lambda **_: client_type(transport=transport))
     asyncio.run(video_server.verify_voice_park(SimpleNamespace(voice_lease=lambda: "lease")))
     assert seen[0].url.path == "/api/v1/internal/voice/sessions"
     assert seen[0].headers[VOICE_PROXY_TOKEN_HEADER] == token

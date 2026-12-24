@@ -285,6 +285,9 @@ def test_bot_send_http_body_never_carries_a_service_field(monkeypatch):
     sent = {}
 
     class Client:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self):
             return self
 

@@ -135,8 +135,9 @@ def _target_refusal(target: str, caller_bot: str) -> str | None:
 async def _request(method: str, path: str, user: str, body: dict | None = None,
                    params: dict | None = None, *, headers: dict | None = None):
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         return await client.request(method, f"{_APP_BASE_URL}{path}", json=body, timeout=_TIMEOUT_S,
                                     params={"user": user, **(params or {})}, headers=headers)
 

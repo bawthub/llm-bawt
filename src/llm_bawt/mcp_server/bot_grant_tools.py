@@ -39,8 +39,9 @@ def _error(error: str, message: str, **extra: Any) -> str:
 
 async def _request(method: str, path: str, body: dict[str, Any] | None, capability: str):
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         return await client.request(method, f"{_APP_BASE_URL}{path}", json=body, timeout=_TIMEOUT_S,
                                     headers={TASK_TURN_CONTEXT_HEADER: capability})
 

@@ -11,6 +11,7 @@ import asyncio
 import logging
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 logger = logging.getLogger("codex_bridge.bridge")
 
@@ -116,7 +117,7 @@ class _ModelInfoCache:
             self._loaded = True
             return
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.get(f"{self._app_api_url}/v1/models")
                 resp.raise_for_status()
                 payload = resp.json() or {}

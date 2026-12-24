@@ -154,9 +154,10 @@ async def fetch_observations(server_url: str | None) -> dict:
     """The MCP server's own mode and counts; this process's if it can't be reached."""
     if server_url:
         import httpx
+        from agent_bridge.shared_tls import shared_tls
 
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=3.0) as client:
                 response = await client.get(server_url.rstrip("/") + OBSERVATIONS_PATH,
                                             headers=app_key_header())
             if response.status_code == 200:

@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 #: Ollama library names: ``name``, ``namespace/name``, each with an optional ``:tag``.
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?(?::[A-Za-z0-9][A-Za-z0-9._-]*)?$")
@@ -58,7 +59,7 @@ async def pull_lines(
     """Ollama's progress lines until it reports success; ``OllamaPullFailed`` otherwise."""
     timeout = httpx.Timeout(30.0, read=600.0)
     try:
-        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=timeout, transport=transport) as client:
             async with client.stream(
                 "POST", f"{root}/api/pull", json={"model": name, "stream": True}, headers=headers,
             ) as response:

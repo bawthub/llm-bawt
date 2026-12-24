@@ -278,9 +278,10 @@ async def post_continuity_receipt(app_api_url: str | None, thread_id: str | None
     if not thread_id or not app_api_url:
         return
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
             response = await client.post(
                 f"{app_api_url}/v1/sessions/{thread_id}/continuity-receipt",
                 params={"bot_id": bot_id},

@@ -92,7 +92,7 @@ def test_fetch_once_gets_official_usage_endpoint_without_model_request(monkeypat
             }
 
     class FakeClient:
-        def __init__(self, *, timeout):  # noqa: ANN001
+        def __init__(self, *, timeout, **_):  # noqa: ANN001
             calls["timeout"] = timeout
 
         async def __aenter__(self):

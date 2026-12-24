@@ -23,6 +23,7 @@ from datetime import datetime
 import re
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bawthub_auth import service_auth
 from llm_bawt.mcp_server.task_api import API_PREFIX, BASE_URL
@@ -100,7 +101,7 @@ class TaskSource(SourceProvider):
     @asynccontextmanager
     async def reader():
         """One bounded reader per recall: search plus three full authority checks."""
-        async with httpx.AsyncClient(timeout=4.0, follow_redirects=False,
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=4.0, follow_redirects=False,
                                      auth=service_auth()) as client:
             yield BoundedHTTP(client, max_calls=MAX_CALLS, max_bytes=TOTAL_BYTES)
 

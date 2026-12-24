@@ -19,6 +19,7 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .... import claude_accounts
 from ..base import UsageAdapter
@@ -213,7 +214,7 @@ class ClaudeUsageAdapter(UsageAdapter):
             "User-Agent": "llm-bawt-usage/1",
             "Content-Type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0) as client:
             resp = await client.get(USAGE_URL, headers=headers)
 
         if resp.status_code == 403:

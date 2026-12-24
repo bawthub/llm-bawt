@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from .ollama_pull import OllamaPullError, model_name
 
@@ -140,7 +141,7 @@ async def search(query: str, *, transport: httpx.AsyncBaseTransport | None = Non
     cached = _cached(("search", text))
     if cached is not None:
         return cached
-    async with httpx.AsyncClient(timeout=_TIMEOUT, transport=transport) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT, transport=transport) as client:
         response = await _get(client, f"{_SITE}/search", params={"q": text})
     if response.status_code == 404:
         raise LibraryUnavailable("Ollama's library search moved.")
@@ -165,7 +166,7 @@ async def download_size(raw: str, *, transport: httpx.AsyncBaseTransport | None 
     name, _, tag = model_name(raw).partition(":")
     path = name if "/" in name else f"library/{name}"
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT, transport=transport) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT, transport=transport) as client:
             response = await _get(client, f"{_REGISTRY}/v2/{path}/manifests/{tag or 'latest'}", headers={"Accept": _MANIFEST})
         manifest = response.json()
         blobs = {str(blob["digest"]): int(blob["size"]) for blob in [manifest["config"], *manifest["layers"]]}
@@ -183,7 +184,7 @@ async def versions(raw: str, *, transport: httpx.AsyncBaseTransport | None = Non
     ``LibraryUnavailable``.
     """
     name, _, tag = model_name(raw).partition(":")
-    async with httpx.AsyncClient(timeout=_TIMEOUT, transport=transport) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT, transport=transport) as client:
         listed = _cached(("versions", name))
         if listed is None:
             path = name if "/" in name else f"library/{name}"

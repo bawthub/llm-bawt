@@ -498,6 +498,9 @@ def test_the_single_send_body_carries_from_selector_only_when_set(monkeypatch):
     posted: list[dict[str, Any]] = []
 
     class Client:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self):
             return self
 
@@ -572,7 +575,7 @@ class _Client:
 
 def _post_batch(monkeypatch, status_code, data):
     seen: list[Any] = []
-    monkeypatch.setattr(inter_bot_fanout.httpx, "AsyncClient", lambda: _Client(status_code, data, seen))
+    monkeypatch.setattr(inter_bot_fanout.httpx, "AsyncClient", lambda **_: _Client(status_code, data, seen))
     result = asyncio.run(inter_bot_fanout.send_batch(
         "http://app", targets=["fx-a", "fx-c"], mode=_mode(delivery="steer_only"),
         exclude=["fx-b"], fields={"sender_bot_id": SENDER, "message": "hi"},
@@ -664,6 +667,9 @@ def _single_send_refused(monkeypatch, status_code, body):
     response = httpx.Response(status_code, json=body, request=request)
 
     class Client:
+        def __init__(self, **_):
+            pass
+
         async def __aenter__(self):
             return self
 

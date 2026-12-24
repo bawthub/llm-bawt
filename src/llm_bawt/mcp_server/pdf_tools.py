@@ -27,6 +27,7 @@ import re
 from typing import Any
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.media.serializers import public_urls
 
@@ -95,7 +96,7 @@ def _read_source(asset_id: str) -> bytes:
 
 async def _fetch_task_upload(path: str) -> bytes:
     """A task-UI upload from BawtHub's internal serve route (no sign-in there)."""
-    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=60.0, follow_redirects=False) as client:
         resp = await client.get(f"{_uploads_base()}{path}")
     if resp.status_code == 404:
         raise PdfConvertError(f"no stored upload at {path}")
@@ -193,7 +194,7 @@ def _link_figures(markdown: str, mark: str, figures: list[dict[str, Any]]) -> st
 async def _convert(pdf: bytes, max_pages: int) -> dict[str, Any]:
     url = _converter_url()
     try:
-        async with httpx.AsyncClient(timeout=CONVERT_TIMEOUT) as client:
+        async with httpx.AsyncClient(verify=shared_tls(), timeout=CONVERT_TIMEOUT) as client:
             resp = await client.post(f"{url}/convert", params={"max_pages": max_pages}, content=pdf,
                                      headers={"Content-Type": "application/pdf"})
     except httpx.ConnectError as exc:

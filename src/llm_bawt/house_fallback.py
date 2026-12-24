@@ -18,6 +18,7 @@ async def push_system_notice(*, bot_id: str, user_id: str | None, title: str, me
     """Push through the user's notification settings and, once delivered,
     record it in their bell. Returns the push receipt."""
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     from .integrations import notify as notify_module
     from .integrations import notify_bell
@@ -28,7 +29,7 @@ async def push_system_notice(*, bot_id: str, user_id: str | None, title: str, me
 
     config = Config()
     store = await asyncio.to_thread(lambda: NotifyStore(get_shared_engine(config)))
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(verify=shared_tls()) as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,
             user_id=user_id)

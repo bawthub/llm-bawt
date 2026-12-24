@@ -287,12 +287,13 @@ async def _end_voice_calls(service, slug: str) -> None:
     which knows the voice backend on every install, Home Audio or not.
     """
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     from ...bawthub_auth import service_auth
     from ...mcp_server.task_api import BASE_URL
 
     try:
-        async with httpx.AsyncClient() as http:
+        async with httpx.AsyncClient(verify=shared_tls()) as http:
             response = await http.post(
                 BASE_URL.rstrip("/") + f"/api/v1/internal/voice/bots/{slug}/end-calls",
                 # The proxy admits /v1/internal only for a verified service caller.
@@ -325,6 +326,7 @@ async def _remove_bawthub_rows(slug: str, before: str, *, keep_data: bool = Fals
     with the retry call (the BawtHub call is idempotent).
     """
     import httpx
+    from agent_bridge.shared_tls import shared_tls
     from urllib.parse import quote
 
     from ...bawthub_auth import service_auth
@@ -337,7 +339,7 @@ async def _remove_bawthub_rows(slug: str, before: str, *, keep_data: bool = Fals
         if delay:
             await asyncio.sleep(delay)
         try:
-            async with httpx.AsyncClient() as http:
+            async with httpx.AsyncClient(verify=shared_tls()) as http:
                 response = await http.post(
                     url, params=params, headers={"X-Agent-Cron": "bot-delete"},
                     timeout=10, auth=service_auth())

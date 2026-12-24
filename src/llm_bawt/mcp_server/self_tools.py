@@ -144,8 +144,9 @@ async def self_tail(
 async def _fetch_bot_profile(bot_id: str) -> dict:
     """GET a bot's DB profile via the app API. Raises on non-2xx / transport error."""
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.get(
             f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile", timeout=15.0
         )
@@ -200,6 +201,7 @@ async def self_system_prompt(
         On failure: {bot_id, action, error, ...}.
     """
     import httpx
+    from agent_bridge.shared_tls import shared_tls
 
     bot_id = (bot_id or "").strip().lower()
     action = (action or "view").strip().lower()
@@ -264,7 +266,7 @@ async def self_system_prompt(
     # Write through the canonical PATCH path (upsert + registry reload + cache
     # invalidation + SOUL push all happen server-side — no logic duplicated here).
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(verify=shared_tls()) as client:
             resp = await client.patch(
                 f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile",
                 json={"system_prompt": new_prompt},

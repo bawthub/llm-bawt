@@ -36,6 +36,7 @@ import os
 from typing import Any, Literal
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..bot_tags import BehaviorTag, BotTags
 from ..task_turn_context import TaskTurnContext, TaskTurnContextError
@@ -73,7 +74,7 @@ async def _get_active_session(bot_id: str) -> dict:
 
     context = _trusted_caller()
     user = resolve_delivery_user(Config(), None, context.user_id if context else None)
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.get(
             f"{_APP_BASE_URL}/v1/sessions/active", params={"bot_id": bot_id, "user": user}, timeout=10.0,
         )
@@ -103,14 +104,14 @@ async def _continuation_scope_error(bot_id: str, context: TaskTurnContext | None
 
 
 async def _get_profile(bot_id: str) -> dict:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.get(f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile", timeout=15.0)
         resp.raise_for_status()
         return resp.json()
 
 
 async def _patch_endpoint(bot_id: str, endpoint_id: int) -> dict:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.patch(
             f"{_APP_BASE_URL}/v1/bots/{path_id(bot_id)}/profile",
             json={"endpoint_id": endpoint_id},
@@ -121,7 +122,7 @@ async def _patch_endpoint(bot_id: str, endpoint_id: int) -> dict:
 
 
 async def _list_endpoints(harness: str) -> list[dict]:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=shared_tls()) as client:
         resp = await client.get(
             f"{_APP_BASE_URL}/v1/models/catalog/endpoints",
             params={"harness": harness},

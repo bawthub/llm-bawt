@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -50,7 +51,7 @@ async def _controller():
     store = await asyncio.to_thread(GpuHandoffStore, get_shared_engine(config))
     ops = await asyncio.to_thread(get_ops_service, config)
     policies = await asyncio.to_thread(get_tool_approval_policy_store, config)
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(verify=shared_tls()) as http:
         adapter = LocalHandoffAdapter(config=config, http=http, video=_get_video_client("local-video"),
                                       ops=ops, policies=policies)
         yield GpuHandoff(store, adapter)

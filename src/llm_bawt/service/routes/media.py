@@ -363,7 +363,8 @@ async def local_video_gpu_status():
     calibration = await asyncio.to_thread(ledger.calibration)
     calibration_generation = await asyncio.to_thread(ledger.calibration_reservation)
     import httpx
-    async with httpx.AsyncClient() as http:
+    from agent_bridge.shared_tls import shared_tls
+    async with httpx.AsyncClient(verify=shared_tls()) as http:
         def operations():
             # Unfiltered: the agent list hides the handoff's own Moshi operations.
             return get_ops_service(get_service().config).list_operation_summaries(include_disabled=True)

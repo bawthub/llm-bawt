@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 from claude_agent_sdk.types import (
     PermissionResultAllow,
     PermissionResultDeny,
@@ -87,7 +88,7 @@ class ClaudeApprovalMixin:
             params = {}
             if self._policy_bundle is not None and self._policy_bundle.etag:
                 params["etag"] = self._policy_bundle.etag
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                 resp = await client.get(
                     f"{self._app_api_url}/v1/tool-approval-policies/bundle", params=params
                 )
@@ -677,7 +678,7 @@ class ClaudeApprovalMixin:
                         # boundary. If arbitration is unavailable, the deadline
                         # itself prevents later answers from claiming this Future.
                         try:
-                            async with httpx.AsyncClient(timeout=10) as client:
+                            async with httpx.AsyncClient(verify=shared_tls(), timeout=10) as client:
                                 response = await client.post(
                                     f"{self._app_api_url}/v1/chat/questions/{tool_use_id}/timeout",
                                     json={"session_key": session_key},
@@ -753,7 +754,7 @@ class ClaudeApprovalMixin:
                     try:
                         if not task_turn_capability or not self._app_api_url:
                             raise ValueError("verified exposure endpoint unavailable")
-                        async with httpx.AsyncClient(timeout=5) as client:
+                        async with httpx.AsyncClient(verify=shared_tls(), timeout=5) as client:
                             response = await client.post(
                                 f"{self._app_api_url}/v1/agent-content/exposure",
                                 headers={"X-LLM-Bawt-Task-Turn-Context": task_turn_capability},

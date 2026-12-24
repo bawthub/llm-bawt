@@ -12,6 +12,7 @@ import logging
 from datetime import datetime
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ...providers.bridge_keys import KimiCodingKeyAdapter
 from ..base import UsageAdapter
@@ -164,7 +165,7 @@ class KimiCodingUsageAdapter(UsageAdapter):
         key = stored.key
 
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
+            async with httpx.AsyncClient(verify=shared_tls(), timeout=20.0) as client:
                 response = await client.get(
                     USAGE_URL,
                     headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
