@@ -189,11 +189,11 @@ def test_changes_take_effect_with_the_next_report(env):
     assert datetime.fromisoformat(shown["next_at"]).hour == 18
 
 
-def test_the_scheduler_wakes_for_the_earliest_report_and_sleeps_without_any(env):
+def test_a_stopped_report_is_never_due(env):
     with env.engine.begin() as conn:
-        assert store.next_wake(conn) <= datetime.now(UTC)
+        assert store.due_watches(conn, datetime.now(UTC)) == [(BOT, USER)]
         store.change(conn, BOT, USER, state="stopped", now=datetime.now(UTC))
-        assert store.next_wake(conn) is None and store.due_watches(conn, datetime.now(UTC)) == []
+        assert store.due_watches(conn, datetime.now(UTC)) == []
 
 
 def test_three_unopened_reports_offer_weekly_once(env):

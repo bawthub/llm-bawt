@@ -1,8 +1,8 @@
 """Running topic reports (TASK-4073): collect, write, post.
 
-The scheduler's one ``topic_reports`` row wakes when the earliest report is
-due. Setup, Start reports and Try now call :func:`run_soon` so nobody waits
-for the scheduler's next look.
+The scheduler looks every :data:`CHECK_SECONDS`, without a ``scheduled_jobs``
+row (``jobs.dreams`` says why). Setup, Start reports and Try now call
+:func:`run_soon` so nobody waits for its next look.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 #: How old a story may be. Anything already seen is dropped whatever its age.
 WINDOW = {"daily": timedelta(days=3), "weekly": timedelta(days=8)}
+CHECK_SECONDS = 60
 
 
 def _own_model(service: Any, bot: Any):
@@ -165,6 +166,13 @@ def _words(conn, watch, report, bot_name, status, items, missing, answered, now,
     return writer.message(topic=topic, status=status, items=items, missing=missing, answered=answered,
                           slot=report["slot"], zone=watch["timezone"], next_at=next_at,
                           offer_weekly=status in ("written", "headlines") and store.offer_weekly(conn, watch))
+
+
+def any_due(service: Any) -> bool:
+    from ...utils.db import get_shared_engine
+
+    with get_shared_engine(service.config).connect() as conn:
+        return bool(store.due_watches(conn, datetime.now(UTC)))
 
 
 def run_due(service: Any) -> dict[str, Any]:

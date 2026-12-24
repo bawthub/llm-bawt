@@ -88,7 +88,6 @@ def record(conn, bot_id: str, *, user_id: str, job: FirstJob, now: datetime) -> 
     if job.topic is not None:
         reports.start(conn, bot_id=bot_id, user_id=user_id, topic=job.topic, local_time=job.local_time,
                       timezone=job.timezone, now=now)
-        reports.wake_scheduler(conn)
     return True
 
 

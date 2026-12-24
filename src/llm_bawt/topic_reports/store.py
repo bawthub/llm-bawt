@@ -104,15 +104,6 @@ def make_due(conn, bot_id: str, user_id: str, *, now: datetime, only_unanswered:
         {"now": now, "bot": bot_id, "user": user_id, "only": only_unanswered})
 
 
-def wake_scheduler(conn) -> None:
-    """Have the scheduler look when the earliest report is due, not when it next would have."""
-    due = next_wake(conn)
-    if due is not None:
-        conn.execute(text(
-            "UPDATE scheduled_jobs SET next_run_at = :due WHERE job_type = 'TOPIC_REPORTS'"
-            " AND next_run_at > :due"), {"due": due})
-
-
 def set_phone_declined(conn, bot_id: str, user_id: str, declined: bool) -> None:
     conn.execute(text(
         "UPDATE topic_watches SET phone_declined_at = CASE WHEN :declined THEN now() END"
@@ -133,13 +124,6 @@ def due_watches(conn, now: datetime) -> list[tuple[str, str]]:
     return [(row.bot_id, row.user_id) for row in conn.execute(text(
         "SELECT bot_id, user_id FROM topic_watches WHERE state = 'on' AND due_at <= :now"
         " AND (claimed_until IS NULL OR claimed_until <= :now) ORDER BY due_at"), {"now": now})]
-
-
-def next_wake(conn) -> datetime | None:
-    """When the scheduler has to look again."""
-    return conn.execute(text(
-        "SELECT min(greatest(due_at, coalesce(claimed_until, due_at))) FROM topic_watches"
-        " WHERE state = 'on'")).scalar_one()
 
 
 def claim(conn, bot_id: str, user_id: str, *, now: datetime) -> tuple[dict, dict] | None:
@@ -210,8 +194,6 @@ def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict],
             due = now
     conn.execute(text("UPDATE topic_watches SET due_at = :due, claimed_until = NULL WHERE id = :id"),
                  {"due": due, "id": watch["id"]})
-    if due == now:
-        wake_scheduler(conn)
     return {**current, "due_at": due, "claimed_until": None}
 
 

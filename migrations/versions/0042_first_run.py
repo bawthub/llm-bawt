@@ -12,7 +12,6 @@ Create Date: 2026-12-24
 from __future__ import annotations
 
 from alembic import context, op
-from sqlalchemy import text
 
 from llm_bawt.utils.schema import ensure_relations
 
@@ -87,11 +86,7 @@ TABLES = {
 def upgrade() -> None:
     if context.is_offline_mode():
         raise RuntimeError("0042_first_run inspects the live catalog; run it online, not with --sql")
-    conn = op.get_bind()
-    if conn.execute(text("SELECT 1 FROM pg_enum WHERE enumtypid = 'jobtype'::regtype"
-                         " AND enumlabel = 'TOPIC_REPORTS'")).first() is None:
-        conn.execute(text("ALTER TYPE jobtype ADD VALUE 'TOPIC_REPORTS'"))
-    ensure_relations(conn, TABLES)
+    ensure_relations(op.get_bind(), TABLES)
 
 
 def downgrade() -> None:

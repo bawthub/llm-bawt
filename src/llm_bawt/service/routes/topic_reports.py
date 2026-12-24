@@ -85,7 +85,6 @@ def apply(service, bot_id: str, user_id: str, *, run_now: bool = False, **chosen
                 store.change(conn, bot_id, user_id, now=now, **chosen)
                 if run_now:
                     store.make_due(conn, bot_id, user_id, now=now)
-            store.wake_scheduler(conn)
     except store.WatchError as error:
         raise HTTPException(422, str(error)) from error
     if run_now:

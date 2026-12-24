@@ -118,6 +118,7 @@ class JobScheduler:
         self._prompt_sweep = prompt_sweep
         self._prompt_task: Optional[asyncio.Task] = None
         self._dreams_task: Optional[asyncio.Task] = None
+        self._topic_reports_task: Optional[asyncio.Task] = None
         # Each due job runs as its own task, so a slow one holds up only itself.
         self._running_jobs: dict[str, asyncio.Task] = {}
         self._job_slots = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
@@ -139,12 +140,14 @@ class JobScheduler:
         if self._prompt_sweep is not None:
             self._prompt_task = asyncio.create_task(self._run_prompt_loop(), name="prompt-scheduler")
         self._dreams_task = asyncio.create_task(self._run_dreams_loop(), name="dreams")
+        self._topic_reports_task = asyncio.create_task(self._run_topic_reports_loop(), name="topic-reports")
         logger.debug(f"Scheduler started (check interval: {self.check_interval}s)")
     
     async def stop(self) -> None:
         """Stop the scheduler loop gracefully."""
         self._running = False
-        tasks = [task for task in (self._task, self._prompt_task, self._dreams_task, *self._running_jobs.values())
+        tasks = [task for task in (self._task, self._prompt_task, self._dreams_task, self._topic_reports_task,
+                                   *self._running_jobs.values())
                  if task is not None]
         for task in tasks:
             task.cancel()
@@ -181,6 +184,19 @@ class JobScheduler:
                     await self.task_processor.process_task(create_dreams_task(bot_id))
             except Exception:
                 logger.exception("Looking for bots owed a dream failed")
+            await asyncio.sleep(CHECK_SECONDS)
+
+    async def _run_topic_reports_loop(self) -> None:
+        """Each report has its own time of day, and no job row for the reason dreams have none."""
+        from .jobs.topic_reports import CHECK_SECONDS, any_due
+        from .tasks import create_topic_reports_task
+
+        while self._running:
+            try:
+                if await asyncio.to_thread(any_due, self.task_processor):
+                    await self.task_processor.process_task(create_topic_reports_task())
+            except Exception:
+                logger.exception("Looking for due topic reports failed")
             await asyncio.sleep(CHECK_SECONDS)
 
     async def _run_loop(self) -> None:
@@ -484,12 +500,6 @@ class JobScheduler:
                 if db_job and not interrupted and job.job_type != JobType.IDLE_CONTEXT_RESET:
                     db_job.last_run_at = start_time
                     db_job.next_run_at = start_time + timedelta(minutes=db_job.interval_minutes)
-                    if job.job_type == JobType.TOPIC_REPORTS:
-                        from ..topic_reports.store import next_wake
-
-                        # Each report has its own time of day; the interval is
-                        # only how long the job sleeps when there are none.
-                        db_job.next_run_at = min(db_job.next_run_at, next_wake(session) or db_job.next_run_at)
                     session.add(db_job)
                 
                 session.commit()
