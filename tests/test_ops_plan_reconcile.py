@@ -295,6 +295,14 @@ def test_a_failed_later_target_reverts_every_earlier_one_in_reverse(world):
     assert exc.detail["error"].startswith("bridge: health failed") and "every target reverted" in exc.detail["error"]
 
 
+def test_running_out_of_time_reverts_and_reports_every_target(world):
+    world.steps["crawl"].fail = {"verify_only": TimeoutError("operation execution deadline exceeded")}
+    exc = _failed(world)
+    assert exc.outcome_known is True
+    assert _statuses(exc.detail) == ["reverted", "untouched", "untouched"]
+    assert "TimeoutError" in exc.detail["error"] and "every target reverted" in exc.detail["error"]
+
+
 def test_an_uncertain_target_failure_still_reverts_the_others_and_is_unknown(world):
     world.steps["crawl"].fail = {"swap": _unknown}
     exc = _failed(world)

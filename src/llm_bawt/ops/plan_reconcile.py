@@ -305,7 +305,7 @@ class PlanReconciler:
                     self._phase(f"lock:{self.slugs[index]}")
                     self._guard(index, locks.enter_context, step._target_lock())
                 self._perform()
-        except (DeployFailed, TimeoutError):
+        except DeployFailed:
             raise
         except _TargetFailed as exc:  # before any write: the target refused, nothing changed
             self._fail(f"{self.slugs[exc.index]}: {exc}", known=True)
@@ -323,9 +323,7 @@ class PlanReconciler:
             for index, step in enumerate(self.steps):
                 self._advance(index, step, olds[index])
             self._end_checks()
-        except TimeoutError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - every failure after the first write reverts
+        except Exception as exc:  # noqa: BLE001 - every failure after the first write reverts, the deadline too
             self._unwind(exc)
         self._phase("cleanup")
         for _index, swap in self.swaps:
