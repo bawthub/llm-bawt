@@ -40,6 +40,7 @@ class BackgroundTasksMixin:
         TaskType.GUIDANCE_RUN: "_process_guidance_run",
         TaskType.HISTORY_COMPACTION: "_process_history_compaction",
         TaskType.DREAMS: "_process_dreams",
+        TaskType.TOPIC_REPORTS: "_process_topic_reports",
     }
 
     async def process_task(self, task: Task) -> TaskResult:
@@ -85,6 +86,11 @@ class BackgroundTasksMixin:
         from .jobs.dreams import run_dreams
 
         return run_dreams(self, task.bot_id)
+
+    def _process_topic_reports(self, task: Task) -> dict:
+        from .jobs.topic_reports import run_due
+
+        return run_due(self)
 
     def _process_profile_maintenance(self, task: Task) -> dict:
         """Process profile maintenance - curate candidate facts into a cited diff.

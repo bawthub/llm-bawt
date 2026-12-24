@@ -1,20 +1,29 @@
-"""``computer_use``: see and use the user's computer (TASK-3790).
+"""Tools for the user's computer.
 
-Runs only for the signed caller's own user, and only while that user has the
-switch on in the companion app. See :mod:`llm_bawt.computer_control`.
+``computer_use`` (TASK-3790) sees and uses it. It runs only for the signed
+caller's own user, and only while that user has the switch on in the companion
+app. See :mod:`llm_bawt.computer_control`.
+
+``computer_access_request`` (TASK-4073) asks the user to let bots run commands
+and read files on the computer BawtHub runs on. See :mod:`llm_bawt.computer_access`.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image
-from pydantic import Field
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 
+from llm_bawt import computer_access
 from llm_bawt import computer_control as control
 from llm_bawt.bot_access import BotAccessError
+from llm_bawt.utils.config import Config
+from llm_bawt.utils.db import get_shared_engine
 
-from .bot_access_identity import signed_caller
+from .bot_access_identity import signed_caller, trusted_caller
 from .registry import mcp
 from .tool_access import Access
 from ..redis_clients import connect_async, redis_url
@@ -106,3 +115,42 @@ async def computer_use(
         info["message"] = _MESSAGES[status]
     image = control.decode_image(reply.get("image"))
     return [Image(data=image, format="jpeg"), info] if image else [info]
+
+
+class AccessRequestResult(BaseModel):
+    status: Literal["requested", "already_on", "unauthorized", "unavailable"]
+    next_step: str | None = None
+
+
+@mcp.tool(
+    access=Access.NOT_HISTORY,  # TASK-4073: puts a card in the caller's own chat; changes nothing
+    description=(
+        "While computer access is off, ask the user to turn it on: puts a card in their chat. "
+        "purpose: one plain line on what the task needs the computer for. End your turn after "
+        "asking; their answer comes as a message. Only they can turn it on."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+)
+async def computer_access_request(
+    purpose: Annotated[str, Field(min_length=1, max_length=200)],
+) -> AccessRequestResult:
+    """Ask the user to let bots use the computer, through a card in chat.
+
+    The chat renders this call as the card (``ComputerAccessCard``). The card
+    calls the signed-in route; this tool has no way to change the state.
+    """
+    try:
+        caller = trusted_caller()
+    except BotAccessError:
+        caller = None
+    if caller is None or caller.kind != "turn":
+        return AccessRequestResult(status="unauthorized")
+    state = await asyncio.to_thread(lambda: computer_access.lock_state(get_shared_engine(Config())))
+    if state == computer_access.UNKNOWN:
+        return AccessRequestResult(status="unavailable")
+    if state is None:
+        return AccessRequestResult(
+            status="already_on", next_step="Computer access is on. Your next turn has the tools.")
+    return AccessRequestResult(
+        status="requested",
+        next_step="The card is in the user's chat. Leave this task waiting and end your turn.")

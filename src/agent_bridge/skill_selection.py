@@ -173,7 +173,7 @@ CLAUDE_BUNDLED_SKILLS = (
 
 
 def claude_skill_settings(selection: ManagedSelection | None,
-                          settings_path: str | None) -> str | None:
+                          settings_path: str | None, *, shell: bool = True) -> str | None:
     """The CLI ``--settings`` value: the settings file plus ``skillOverrides``.
 
     A deny-list's disables become ``"off"`` overrides, which remove the skill
@@ -188,6 +188,9 @@ def claude_skill_settings(selection: ManagedSelection | None,
     CLI's user settings source (every run keeps "user" in its sources), so
     its hooks and permissions are unchanged. A skill the file already
     overrides gets no name-only default, so the file's choice stands.
+
+    ``shell=False`` stops the CLI running the ``!`command` `` lines a skill's
+    text may hold, which it otherwise does itself when the skill loads.
     """
     own: dict = {}
     if settings_path:
@@ -200,7 +203,10 @@ def claude_skill_settings(selection: ManagedSelection | None,
     overrides = {name: "name-only" for name in CLAUDE_BUNDLED_SKILLS if name not in own}
     if selection is not None and selection.disabled:
         overrides.update({ref: "off" for ref in selection.disabled})
-    return json.dumps({"skillOverrides": overrides}, separators=(",", ":"))
+    settings: dict = {"skillOverrides": overrides}
+    if not shell:
+        settings["disableSkillShellExecution"] = True
+    return json.dumps(settings, separators=(",", ":"))
 
 
 def claude_skill_denials(selection: ManagedSelection | None = None) -> list[str]:

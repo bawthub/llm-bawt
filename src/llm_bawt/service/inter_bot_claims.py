@@ -49,17 +49,12 @@ def validate_inter_bot_claim(service: Any, request: Any):
         record = dispatcher.store.get(delivery_id)
         if record is None:
             raise ValueError("inter-bot delivery claim disappeared")
-        from ..message_authorship import SETUP_ORIENTATION_AUTHOR_ID
-        from .setup_orientation import PRODUCER
-
         metadata = record.metadata or {}
         producer = metadata.get("_request_identity_producer")
         # For a dispatch, only the claimed ordinary human row can supply
         # provenance. A web header on this request may not upgrade the row.
         if getattr(request, "_inspection_web_admission", None) is not None:
             request._inspection_web_admission = None
-        if producer == PRODUCER:
-            return AuthorReference.system(SETUP_ORIENTATION_AUTHOR_ID)
         author = record.author
         user_id = getattr(request, "user", None)
         ordinary = metadata.get("ordinary_chat")

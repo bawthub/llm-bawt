@@ -6,7 +6,7 @@ def command_for(config: dict, **overrides) -> dict:
     turn = {
         "backend": "claude-code", "prompt": "hello", "session_key": "s", "request_id": "r",
         "attachments": None, "trigger_message_id": None,
-        "room_freeze": None, "seed_framing": None, "remote_mcp": [], "private_session": None,
+        "room_freeze": None, "computer_access": None, "seed_framing": None, "remote_mcp": [], "private_session": None,
         "on_house_fallback": None, **overrides,
     }
     return bridge_command(config, **turn)

@@ -68,6 +68,7 @@ DELETED = (
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
     owned("session_resumption_receipts"), owned("companion_person_digests"), owned("companion_moments"),
     owned("companion_moment_cursors"), owned("bot_dreams"),
+    owned("topic_watches", reason="The daily report; its reports and told stories cascade with it."),
     owned("companion_digests", reason="Digests an older release wrote after a rollback; the table is normally absent."),
     # Content provenance (TASK-3307): the bot's turn records, the lineage
     # edges touching them, and its tool-write decisions.

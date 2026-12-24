@@ -19,12 +19,14 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent, Tool
 
-from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
+from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult, policy_result
+from .. import computer_access
 from .bot_access import ToolBotAccess
 from .bot_access_identity import local_model_turn, trusted_caller
 from .content_provenance import ToolContentProvenance
 from .inter_bot_sender import with_identity_note
 from .tool_access import Access
+from agent_bridge.computer_lock import HELD_MCP_TOOLS, HELD_MESSAGE
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
 from llm_bawt.ready_tools import OWN_KEY, SHARED_KEY, combine
@@ -43,7 +45,7 @@ ALWAYS_LOAD_META = "anthropic/alwaysLoad"
 REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
     "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
     "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_"),
-    "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_"),
+    "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_", "topic_"),
     "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_","monitors_", "media_", "generate_", "web_", "x_", "speech_", "home_audio_", "home_look_at", "avatar_preset", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_"),
 }
 
@@ -310,6 +312,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         # Avoid doomed ASK cards. The registered callable checks again at
         # execution, including approved execution's bypass of call_tool.
         await self.bot_access.preflight(name, public)
+        if name in HELD_MCP_TOOLS and await asyncio.to_thread(computer_access.tools_held):
+            return policy_result({"status": "held", "error": HELD_MESSAGE})
         await self.content_provenance.check(name, public, preflight=True)
         result = compact_call_result(await super().call_tool(name, arguments, context))
         return label_external_result(result, external_source(name))

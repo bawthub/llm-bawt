@@ -139,6 +139,27 @@ def test_a_turn_streams_and_completes(tmp_path, fake_codex):
 
 
 @REAL
+def test_a_locked_turn_starts_read_only_and_without_its_own_tools(tmp_path, fake_codex, monkeypatch):
+    """TASK-4073: the computer lock reaches the codex process that runs the turn."""
+    opened = []
+    monkeypatch.setattr("codex_bridge.local_plugins.configured_mcp_servers",
+                        lambda environment: ["bawthub", "crawl4ai"])
+    bridge = fake_codex(mode="complete")
+    real_open = bridge._open_app_server
+
+    async def record(environment, overrides):
+        opened.append(overrides)
+        return await real_open(environment, overrides)
+
+    bridge._open_app_server = record
+    asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), computer_access="locked"))
+    (overrides,) = opened
+    assert {"features.shell_tool=false", "mcp_servers.crawl4ai.enabled=false"} <= set(overrides)
+    start = next(m for m in fake.read_log(tmp_path / "received.jsonl") if m.get("method") == "thread/start")
+    assert start["params"]["sandbox"] == "read-only"
+
+
+@REAL
 @pytest.mark.parametrize("threshold,expected", [("225000", 225000), ("bad", None), (None, None)])
 def test_app_server_send_receives_the_per_run_compaction_setting(
     tmp_path, fake_codex, monkeypatch, threshold, expected,

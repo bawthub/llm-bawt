@@ -80,5 +80,4 @@ def test_nothing_else_queues_system_messages_by_hand():
     assert by_hand == {
         "delivery/notice.py",
         "delivery/control_lane.py",      # a control row, on its own lane
-        "service/setup_orientation.py",   # a new user's first chat, not a notice
     }

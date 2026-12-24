@@ -484,6 +484,12 @@ class JobScheduler:
                 if db_job and not interrupted and job.job_type != JobType.IDLE_CONTEXT_RESET:
                     db_job.last_run_at = start_time
                     db_job.next_run_at = start_time + timedelta(minutes=db_job.interval_minutes)
+                    if job.job_type == JobType.TOPIC_REPORTS:
+                        from ..topic_reports.store import next_wake
+
+                        # Each report has its own time of day; the interval is
+                        # only how long the job sleeps when there are none.
+                        db_job.next_run_at = min(db_job.next_run_at, next_wake(session) or db_job.next_run_at)
                     session.add(db_job)
                 
                 session.commit()

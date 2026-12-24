@@ -8,6 +8,7 @@ from .bawthub_auth_secrets import router as bawthub_auth_secrets_router
 from .internal_connections import router as internal_connections_router
 from .bot_grants import router as bot_grants_router
 from .bot_admin_access import router as bot_admin_access_router
+from .computer_access import router as computer_access_router
 from .bawthub_relay import router as bawthub_relay_router
 from .houses import router as houses_router
 from .bot_tags import router as bot_tags_router
@@ -52,6 +53,7 @@ from .ops_approvals import router as ops_approvals_router
 from .tasks import router as tasks_router
 from .task_events import router as task_events_router
 from .task_chain import router as task_chain_router
+from .topic_reports import router as topic_reports_router
 from .turn_logs import router as turn_logs_router
 from .recall_evidence import router as recall_evidence_router
 from .workspace_provenance import router as workspace_provenance_router
@@ -117,6 +119,8 @@ all_routers = [
     bot_tags_router,
     bot_grants_router,
     bot_admin_access_router,
+    computer_access_router,
+    topic_reports_router,
     bawthub_relay_router,
     houses_router,
     skills_router,

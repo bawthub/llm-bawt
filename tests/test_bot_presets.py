@@ -254,20 +254,16 @@ def test_subset_creates_exactly_those_bots_and_rerun_skips(crew_catalog):
     f.default_bot.assert_called_once()
 
 
-@pytest.mark.parametrize("guide", [False, True])
-def test_generated_subset_and_guide_apply_once(guide, generated_catalog):
-    delivery = object() if guide else None
-    dispatcher = MagicMock()
+@pytest.mark.parametrize("job", [None, {"topic": "space"}])
+def test_generated_subset_applies_once_and_the_first_job_goes_to_the_opened_bot(job, generated_catalog):
     with (
         _fakes() as f,
         patch.object(routes, "install_missing_roles") as install,
         patch.object(routes, "profile_actor", return_value="owner"),
-        patch.object(routes, "prepare_first_chat", return_value="Offer an introduction") as prompt,
-        patch.object(routes, "record_choice", return_value=delivery) as choice,
+        patch.object(routes.first_run, "start") as start,
     ):
-        routes.get_service()._inter_bot_dispatcher = dispatcher
         client = _client()
-        body = {"selection": ["stock/alpha", "stock/beta"], "guide_me": guide}
+        body = {"selection": ["stock/alpha", "stock/beta"], "first_job": job}
         first = client.post("/v1/setup/bot-presets?user_id=owner", json=body)
         again = client.post("/v1/setup/bot-presets?user_id=owner", json=body)
         assert first.status_code == again.status_code == 200
@@ -280,14 +276,9 @@ def test_generated_subset_and_guide_apply_once(guide, generated_catalog):
     assert [role.slug for role in install.call_args.kwargs["roles"]] == ["audit"]
     f.default_bot.assert_called_once()
     assert f.default_bot.call_args.args[1] == "alpha"
-    choice.assert_called_once()
-    assert choice.call_args.args[1].slug == "alpha"
-    assert choice.call_args.kwargs["opted_in"] == guide
-    if guide:
-        dispatcher.announce_admitted.assert_called_once_with(delivery)
-    else:
-        dispatcher.announce_admitted.assert_not_called()
-        prompt.assert_not_called()
+    # A retry repeats the call; ``first_run.start`` acts only once.
+    assert [call.args[1] for call in start.call_args_list] == (["alpha", "alpha"] if job else [])
+    assert all(call.kwargs["user_id"] == "owner" for call in start.call_args_list)
 
 
 def test_generated_role_conflict_blocks_only_the_dependent_bot(generated_catalog):
