@@ -819,6 +819,18 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         return uses_tool_loop(self, is_agent_backend=self._prompt_bot_type == "agent") and any(
             tool.name == name for tool in self._get_tool_definitions())
 
+    def _has_portrait(self) -> bool:
+        """Whether this bot has a portrait to make selfies from (TASK-4121)."""
+        if not self._db_available:
+            return False
+        try:
+            from ..media.bot_portraits import portrait_store
+
+            return portrait_store(self.config).exists(self.bot_id)
+        except Exception as e:  # noqa: BLE001 - never fail a turn over this
+            logger.warning("Portrait check failed for bot %s: %s", self.bot_id, e)
+            return False
+
     def _get_tool_definitions(self) -> list:
         """Local tool definitions plus ``tool_search`` for MCP discovery.
 
@@ -856,6 +868,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             local = {tool.name for tool in tools}
             mcp = getattr(self, "bawthub_mcp", None)
             catalog = [t for t in mcp.cached_catalog() if t.name not in local] if mcp is not None else []
+            if any(t.name == "generate_image" for t in catalog) and self._has_portrait():
+                ready = (*ready, "generate_image")  # its selfies (TASK-4121)
             core = sorted((t for t in catalog if t.name in ready), key=lambda t: t.name)
             remote = getattr(self, "remote_mcp", None)
             if remote is not None:

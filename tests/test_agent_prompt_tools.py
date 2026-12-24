@@ -68,7 +68,7 @@ class _PromptProbe:
         return None
 
     _sec_companion_digests = _sec_companion_moments = _sec_companion_modules = _sec_companion_base
-    _sec_dream_guidance = _sec_companion_base
+    _sec_dream_guidance = _sec_selfie_guidance = _sec_companion_base
 
     def _sec_conversation_gap(self, builder: PromptBuilder, prompt: str) -> None:
         return None

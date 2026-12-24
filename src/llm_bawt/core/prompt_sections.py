@@ -312,6 +312,25 @@ class PromptSectionsMixin:
                 metadata={"source": f"registry:{resolved.source}", "gate": "has had a dream"},
             )
 
+    def _sec_selfie_guidance(self, builder: PromptBuilder, prompt: str) -> None:
+        """That the bot can send selfies (registry ``chat.selfie_guidance``, TASK-4121).
+
+        Only for a bot with a portrait that is offered ``generate_image`` this
+        turn, which it isn't without a connected image provider.
+        """
+        if not (self._has_portrait() and self._offers_tool("generate_image")):
+            return
+        resolved = self.config_resolver.resolve_body(
+            "chat.selfie_guidance", scope_type="bot", scope_id=self.bot_id
+        )
+        if resolved and resolved.body and resolved.body.strip():
+            builder.add_section(
+                "selfie_guidance",
+                resolved.body,
+                position=SectionPosition.GLOBAL_INSTRUCTIONS,
+                metadata={"source": f"registry:{resolved.source}", "gate": "has a portrait"},
+            )
+
     def _sec_tts_output(self, builder: PromptBuilder, prompt: str) -> None:
         """TTS output instructions (chat bots only — manifest applies_to gates
         out agent backends, which use a per-turn user-message voice prefix

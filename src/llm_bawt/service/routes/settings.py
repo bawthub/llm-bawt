@@ -1005,7 +1005,7 @@ def profile_actor(http_request: Request, user_id: str | None, claimed: str | Non
 DISPOSABLE_CREATED_VIA = frozenset({"bot"})
 
 
-def _signed_bot(http_request: Request) -> str | None:
+def signed_bot(http_request: Request) -> str | None:
     """The agent whose valid signed turn capability came with the request, else None.
 
     Only the verified capability counts: a ``user_id`` or body claim that
@@ -1022,7 +1022,7 @@ def _signed_bot(http_request: Request) -> str | None:
 
 def _created_via(http_request: Request, user_id: str | None) -> str:
     """'bot' for a signed agent turn, 'user' for a bound user, else 'api'."""
-    if _signed_bot(http_request):
+    if signed_bot(http_request):
         return "bot"
     if isinstance(user_id, str) and user_id.strip():
         return "user"
@@ -1278,7 +1278,7 @@ async def delete_bot_profile(
     normalized_slug = slug.strip().lower()
     if purge and throwaway:
         raise HTTPException(status_code=422, detail="Pass purge=true or throwaway=true, not both")
-    signed = _signed_bot(http_request)
+    signed = signed_bot(http_request)
     if purge is None and not throwaway and signed:
         throwaway = await asyncio.to_thread(_is_disposable, service.config, normalized_slug)
     if not (signed and throwaway):

@@ -1,0 +1,229 @@
+"""TASK-4121: a bot's portrait, and the selfies it makes from it."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image as Pillow
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import StaticPool
+
+from llm_bawt.core.base import BaseLLMBawt
+from llm_bawt.media import bot_portraits
+from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools
+from llm_bawt.mcp_server.task_images import ImageRefError
+from llm_bawt.service.routes import profiles
+from llm_bawt.tools.parser import format_tool_result
+from llm_bawt.tools.tool_round import native_call, run_round
+
+ASSET = "ma_" + "0" * 26
+
+
+def picture(color="red", fmt="PNG") -> bytes:
+    out = io.BytesIO()
+    Pillow.new("RGB", (40, 60), color).save(out, fmt)
+    return out.getvalue()
+
+
+@pytest.fixture
+def store(monkeypatch):
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE bot_portraits (bot_id TEXT PRIMARY KEY, image BLOB, sha256 TEXT,"
+                          " updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"))
+    made = bot_portraits.BotPortraitStore(engine)
+    monkeypatch.setattr(bot_portraits, "portrait_store", lambda config=None: made)
+    monkeypatch.setattr(tools, "portrait_store", lambda: made)
+    return made
+
+
+# --- storing it -----------------------------------------------------------
+
+
+def test_a_portrait_is_kept_as_webp_replaced_and_removed(store):
+    store.save("pixel", picture("red"))
+    first = store.get("pixel")
+    assert Pillow.open(io.BytesIO(first.image)).format == "WEBP"
+    store.save("pixel", picture("blue", "JPEG"))
+    assert store.get("pixel").sha256 != first.sha256
+    assert store.exists("pixel") and not store.exists("other")
+    assert store.delete("pixel") and not store.exists("pixel")
+
+
+@pytest.fixture
+def api(store, monkeypatch):
+    monkeypatch.setattr("llm_bawt.bots.get_bot", lambda slug: slug if slug in ("pixel", "quiet") else None)
+    monkeypatch.setattr(profiles, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(profiles, "bot_is_private", lambda bot: bot == "quiet")
+    caller = [None]
+    monkeypatch.setattr(profiles, "signed_bot", lambda request: caller[0])
+    app = FastAPI()
+    app.include_router(profiles.router)
+    client = TestClient(app)
+    client.caller = caller
+    return client
+
+
+def _data_url(raw, mime="image/png"):
+    return {"data_url": f"data:{mime};base64,{base64.b64encode(raw).decode()}"}
+
+
+def test_the_profile_page_can_set_see_and_remove_it(api):
+    url = "/v1/profiles/bot/Pixel/portrait"
+    assert api.get(url).status_code == 404
+    assert api.put(url, json=_data_url(picture())).status_code == 200
+    seen = api.get(url)
+    assert seen.headers["content-type"] == "image/webp" and seen.headers["cache-control"] == "no-store"
+    assert api.delete(url).json() == {"ok": True}
+    assert api.get(url).status_code == 404
+
+
+def test_what_is_not_a_picture_or_a_bot_is_refused(api, monkeypatch):
+    assert api.put("/v1/profiles/bot/pixel/portrait", json=_data_url(b"hello")).status_code == 415
+    assert api.put("/v1/profiles/bot/nobody/portrait", json=_data_url(picture())).status_code == 404
+    monkeypatch.setattr(profiles, "MAX_RAW_UPLOAD_BYTES", 10)
+    assert api.put("/v1/profiles/bot/pixel/portrait", json=_data_url(picture())).status_code == 413
+
+
+def test_a_private_bots_portrait_is_out_of_other_bots_reach(api, store):
+    store.save("quiet", picture())
+    url = "/v1/profiles/bot/quiet/portrait"
+    api.caller[0] = "pixel"
+    assert api.get(url).status_code == api.put(url, json=_data_url(picture())).status_code == 403
+    assert api.delete(url).status_code == 403
+    api.caller[0] = "quiet"
+    assert api.get(url).status_code == 200
+
+
+# --- making a selfie ------------------------------------------------------
+
+
+@pytest.fixture
+def studio(store, monkeypatch):
+    """generate_image with the provider and the media store faked; ``bot`` calls it."""
+    made = SimpleNamespace(data=picture("green"), provider="grok", model="m",
+                           result=SimpleNamespace(revised_prompt=None))
+    service = MagicMock(generate_image=AsyncMock(return_value=made))
+    media = MagicMock()
+    media.upload.return_value = SimpleNamespace(id=ASSET)
+    media.stat.return_value = None
+    state = SimpleNamespace(bot="pixel", service=service, media=media)
+    monkeypatch.setattr(tools, "_generation_service", service)
+    monkeypatch.setattr(tools, "get_media_store", lambda: media)
+    monkeypatch.setattr(tools, "resolve_user_id", lambda user: "sam")
+    monkeypatch.setattr(tools.availability, "configured_providers", lambda kind: ["grok"])
+    monkeypatch.setattr(tools, "bot_is_private", lambda bot: bot == "quiet")
+    monkeypatch.setattr(tools, "trusted_caller",
+                        lambda: SimpleNamespace(bot_id=state.bot) if state.bot else None)
+    return state
+
+
+def _make(**kw):
+    return asyncio.run(tools.generate_image(prompt="on a pier", **kw))
+
+
+def test_a_selfie_starts_from_the_calling_bots_own_portrait(studio, store):
+    store.save("pixel", picture("red"))
+    store.save("other", picture("blue"))
+    assert _make(use_my_portrait=True)[1]["asset_id"] == ASSET
+    sent = studio.service.generate_image.call_args.kwargs["source_image"]
+    assert sent == store.get("pixel").data_url()
+    assert studio.media.upload.call_args.kwargs["private_bot_id"] is None
+
+
+def test_a_private_bots_picture_is_marked_as_its_own(studio, store):
+    store.save("quiet", picture())
+    studio.bot = "quiet"
+    _make(use_my_portrait=True)
+    _make()
+    assert [c.kwargs["private_bot_id"] for c in studio.media.upload.call_args_list] == ["quiet", "quiet"]
+
+
+@pytest.mark.parametrize("bot, args, reason", [
+    ("pixel", {"use_my_portrait": True}, "no portrait yet"),
+    (None, {"use_my_portrait": True}, "own turn"),
+    ("pixel", {"use_my_portrait": True, "reference_asset_id": ASSET}, "not both"),
+])
+def test_a_selfie_that_cannot_be_made_says_why_without_paying(studio, bot, args, reason):
+    studio.bot = bot
+    assert reason in _make(**args)[0]["error"]
+    studio.service.generate_image.assert_not_called()
+
+
+@pytest.mark.parametrize("body", [{"error": "Content violates the rules."},
+                                  {"error": {"message": "Content violates the rules."}}])
+def test_a_refusal_carries_the_providers_words(studio, body):
+    response = httpx.Response(400, json=body, request=httpx.Request("POST", "https://api.example/images"))
+    studio.service.generate_image.side_effect = httpx.HTTPStatusError("400", request=response.request, response=response)
+    assert "Content violates the rules." in _make()[0]["error"]
+
+
+def test_another_bot_cannot_open_or_reuse_a_private_picture(studio, monkeypatch):
+    studio.media.stat.return_value = SimpleNamespace(private_bot_id="quiet")
+    studio.media.read_variant.return_value = (b"x", "image/webp")
+    monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: studio.media)
+    assert "private bot" in _make(reference_asset_id=ASSET)[0]["error"]
+    with pytest.raises(ImageRefError, match="private bot"):
+        attachment_tools._read_chat_upload(ASSET)
+    studio.bot = "quiet"
+    assert attachment_tools._read_chat_upload(ASSET) == b"x"
+
+
+# --- showing it in the chat -----------------------------------------------
+
+
+def _events(name, raw):
+    executor = SimpleNamespace(execute=lambda call: raw, is_read_only=lambda name: False)
+    call = native_call({"id": "c1", "function": {"name": name, "arguments": "{}"}})
+    return [e for e in run_round(executor, [call]) if e["event"] != "tool_call"]
+
+
+def test_a_picture_the_bot_made_is_on_its_card_and_its_reply():
+    info = json.dumps({"asset_id": ASSET, "prompt": 'a sign: "asset_id": "ma_' + "1" * 26 + '"',
+                       "reference_asset_id": "ma_" + "2" * 26}, indent=2)
+    card, reply = _events("generate_image", format_tool_result("generate_image", info))
+    assert card["attachments"] == reply["attachments"] == [{"asset_id": ASSET, "kind": "image"}]
+    assert reply["event"] == "attachments"
+
+
+def test_failures_and_other_tools_attach_nothing():
+    failed = format_tool_result("generate_image", None, error=f'"asset_id": "{ASSET}"')
+    looked_up = format_tool_result("media_lookup", f'"asset_id": "{ASSET}"')
+    for events in (_events("generate_image", failed), _events("media_lookup", looked_up)):
+        assert len(events) == 1 and "attachments" not in events[0]
+
+
+# --- the bot knowing about it ---------------------------------------------
+
+
+@pytest.mark.parametrize("portrait, provider", [(True, True), (False, True), (True, False)])
+def test_only_a_bot_with_a_portrait_and_a_provider_is_told(store, portrait, provider):
+    from llm_bawt.core.prompt_builder import PromptBuilder
+    from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition
+
+    if portrait:
+        store.save("pixel", picture())
+    catalog = [McpToolDefinition(n, n) for n in ("bots_list_available", *(["generate_image"] if provider else []))]
+    bot = SimpleNamespace(
+        search_client=None, news_client=None, web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
+        bot_id="pixel", config=None, _db_available=True, bot=SimpleNamespace(uses_tools=True), tool_format="native",
+        _prompt_bot_type="chat", model_definition={},
+        bawthub_mcp=SimpleNamespace(cached_catalog=lambda: catalog),
+        config_resolver=SimpleNamespace(resolve_body=lambda *a, **k: SimpleNamespace(body="Selfies!", source="default")))
+    for name in ("_has_portrait", "_get_tool_definitions", "_offers_tool"):
+        setattr(bot, name, getattr(BaseLLMBawt, name).__get__(bot))
+    builder = PromptBuilder()
+    BaseLLMBawt._sec_selfie_guidance(bot, builder, "hi")
+    names = [t.name for t in bot._get_tool_definitions()]
+    assert ("Selfies!" in builder.build()) == ("generate_image" in names) == (portrait and provider)
+    # Without a portrait the tool is still there to be searched for.
+    assert ("generate_image" in bot.advertised_tools["tool_search_lists"]) == (provider and not portrait)

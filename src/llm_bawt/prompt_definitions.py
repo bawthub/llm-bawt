@@ -228,6 +228,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="dreams",
         metadata={"notes": "Added to a chat bot's prompt once it has had a dream with this user."},
     ),
+    "chat.selfie_guidance": PromptDefinition(
+        key="chat.selfie_guidance",
+        title="Selfies",
+        category="chat",
+        metadata={"notes": "Added to a chat bot's prompt when it has a portrait and can make images."},
+    ),
     "dreams.boil": PromptDefinition(
         key="dreams.boil", title="Dreams: Boil Down A Line", category="dreams",
         required_vars=("line",),

@@ -120,12 +120,15 @@ class MediaAssetStore:
         kind: str = "image",
         filename: str | None = None,
         storage_key: str | None = None,
+        private_bot_id: str | None = None,
     ) -> dict[str, Any]:
         """Insert a new media asset row.
 
         ``kind`` is ``image`` (normalised WebP + variants) or ``file``
         (opaque bytes, TASK-847); ``filename`` is the caller-supplied
         display name, kept for ``Content-Disposition`` and UI chips.
+        ``private_bot_id`` marks a picture a private bot made: never listed
+        in the library, never captioned, and out of other bots' reach.
 
         Returns the inserted row as a dict. If a row with the same
         ``sha256`` already exists, returns that existing row instead
@@ -154,11 +157,11 @@ class MediaAssetStore:
             INSERT INTO {TABLE_NAME}
                 (id, sha256, mime_type, original_mime_type, size_bytes,
                  width, height, kind, filename, storage_key, source, owner_user_id, expires_at,
-                 caption_status)
+                 caption_status, private_bot_id)
             VALUES
                 (:id, :sha256, :mime_type, :original_mime_type, :size_bytes,
                  :width, :height, :kind, :filename, :storage_key, :source, :owner_user_id, :expires_at,
-                 :caption_status)
+                 :caption_status, :private_bot_id)
             ON CONFLICT (sha256) WHERE storage_key IS NULL DO NOTHING
             RETURNING *
         """)
@@ -177,7 +180,9 @@ class MediaAssetStore:
             "owner_user_id": owner_user_id,
             "expires_at": expires_at,
             # TASK-3611: new images queue for a caption (media.captioner).
-            "caption_status": "pending" if kind == "image" and source != "tts_response" else None,
+            "caption_status": ("pending" if kind == "image" and source != "tts_response"
+                               and not private_bot_id else None),
+            "private_bot_id": private_bot_id,
         }
         with self.engine.connect() as conn:
             row = conn.execute(insert_sql, params).mappings().first()
@@ -292,7 +297,7 @@ class MediaAssetStore:
             raise ValueError("Invalid asset kind")
         if source is not None and source not in ALLOWED_SOURCES:
             raise ValueError("Invalid asset source")
-        clauses = []
+        clauses = ["private_bot_id IS NULL"]
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if q.strip():
             def like(column: str, name: str, needle: str) -> str:
@@ -317,7 +322,7 @@ class MediaAssetStore:
         if until is not None:
             clauses.append("created_at < :until")
             params["until"] = until
-        where =" WHERE " + " AND ".join(clauses) if clauses else ""
+        where = " WHERE " + " AND ".join(clauses)
         with self.engine.connect() as conn:
             totals = conn.execute(text(
                 f"SELECT COUNT(*) AS total, COALESCE(SUM(size_bytes), 0) AS total_bytes "
@@ -384,6 +389,7 @@ class MediaAsset(SQLModel, table=True):
     )
     source: str = Field(description="chat_upload | tool_generated | agent_attachment | tts_response")
     owner_user_id: Optional[str] = Field(default=None, index=True)
+    private_bot_id: Optional[str] = Field(default=None, description="the private bot that made this picture")
     created_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()")),
     )

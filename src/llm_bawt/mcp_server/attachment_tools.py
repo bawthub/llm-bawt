@@ -26,7 +26,7 @@ from mcp.server.mcpserver import Image
 
 from llm_bawt.task_refs import short_task_ref
 
-from .media_generation_tools import _sniff_image_format
+from .media_generation_tools import _sniff_image_format, may_read_asset
 from .registry import mcp
 from .tool_access import Access
 from .task_api import api_get, path_id
@@ -51,6 +51,8 @@ def _read_chat_upload(asset_id: str) -> bytes:
 
     store = get_media_store()
     try:
+        if not may_read_asset(store, asset_id):
+            raise ImageRefError(f"upload {asset_id} belongs to a private bot")
         data, _mime = store.read_variant(asset_id, "preview")
     except UnsupportedVariant as exc:
         raise ImageRefError(f"upload {asset_id} is not an image") from exc

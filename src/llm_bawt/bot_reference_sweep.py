@@ -59,6 +59,8 @@ NOT_BOT_REFERENCES = frozenset({
     "turn_logs.agent_backend", "ops_jobs.caller_backend",
     # A JSON candidate list on a schedule that belongs to another bot.
     "prompt_schedules.candidate_bot_ids",
+    # The media GC deletes the picture, file included, once the bot's messages are gone.
+    "media_assets.private_bot_id",
 })
 LOOKALIKE = re.compile(r"(^|_)(bot|bots|slug)(_|$)")
 

@@ -202,7 +202,7 @@ def _require_entity_id(x_entity_id: Optional[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _decode_data_url(data_url: str) -> tuple[bytes, str]:
+def decode_data_url(data_url: str) -> tuple[bytes, str]:
     """Return ``(raw_bytes, declared_mime)`` from a ``data:<mime>;base64,<...>`` URL.
 
     Raises 400 on malformed input. We trust the declared MIME only enough
@@ -386,7 +386,7 @@ async def upload_asset(
                 status_code=400,
                 detail="JSON body must include 'data_url' (string)",
             )
-        raw, declared_mime = _decode_data_url(data_url)
+        raw, declared_mime = decode_data_url(data_url)
         filename = _sanitize_filename(body.get("filename"))
     elif file is not None:
         # FastAPI parses multipart for us; ``file.content_type`` may be

@@ -80,6 +80,9 @@ def test_chat_storage_outage_is_an_item_error(monkeypatch):
     from llm_bawt.media.object_store import BlobBackendUnavailable
 
     class Store:
+        def stat(self, asset_id):
+            return None
+
         def read_variant(self, asset_id, variant):
             raise BlobBackendUnavailable("down")
 

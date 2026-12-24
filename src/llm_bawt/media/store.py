@@ -256,12 +256,16 @@ class MediaStore:
         filename: Optional[str] = None,
         kind: AssetKind | str | None = None,
         replace_key: str | None = None,
+        private_bot_id: str | None = None,
     ) -> MediaAsset:
         """Prepare, deduplicate, and persist an upload of any kind.
 
         ``replace_key`` explicitly opts file uploads into one mutable named slot:
         successive uploads replace its bytes and reuse its asset ID/row. Callers
         must serialize usage (including consumers); normal uploads stay immutable.
+
+        ``private_bot_id`` keeps a private bot's picture to that bot (see
+        :meth:`MediaAssetStore.insert`).
 
         ``kind`` defaults to :func:`kind_for_mime` — the four Pillow-safe
         image MIMEs take the normalising image pipeline, everything else is
@@ -368,6 +372,7 @@ class MediaStore:
                 expires_at=expires_at,
                 kind=strategy.name,
                 filename=filename,
+                private_bot_id=private_bot_id,
             )
             return _row_to_asset(row)
 
@@ -385,6 +390,7 @@ class MediaStore:
             filename=filename,
             source=source,
             owner_user_id=owner_user_id,
+            private_bot_id=private_bot_id,
             expires_at=expires_at,
         )
 

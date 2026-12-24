@@ -10,6 +10,7 @@ events the service's interceptor records.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Generator, Iterator, Sequence
@@ -28,6 +29,18 @@ HA_MAX_ITERATIONS = 3
 #: The reply when a loop runs out of rounds before the model answers
 #: (TASK-3483): never an empty reply.
 TOOL_LIMIT_REPLY = "I reached the tool limit before completing the request."
+
+#: The stored picture named in a ``generate_image`` result. A prompt echoed in
+#: the same JSON has its quotes escaped, so it can't match.
+_MADE_PICTURE = re.compile(r'(?<!\\)"asset_id":\s*"(ma_[0-9A-Z]{26})"')
+
+
+def pictures_made(name: str, raw: str) -> list[dict]:
+    """Attachment refs of the pictures a call made for the user (TASK-4121)."""
+    if name != "generate_image" or tool_result_is_error(raw):
+        return []
+    return [{"asset_id": asset_id, "kind": "image"}
+            for asset_id in dict.fromkeys(_MADE_PICTURE.findall(raw))]
 
 
 def tool_round_limit(config, ha_mode: bool = False) -> int:
@@ -127,13 +140,16 @@ def run_round(
                 "tool_use_id": rc.call_id, "trigger_message_id": trigger_message_id,
                 "response_id": response_id}
 
-    def result_event(rc: RoundCall, raw: str) -> dict:
+    def result_events(rc: RoundCall, raw: str) -> Iterator[dict]:
+        pictures = pictures_made(rc.name, raw)
         # Read the status before stripping its wrapper tag.
-        return {"event": "tool_result", "name": rc.name, "arguments": rc.arguments,
+        yield {"event": "tool_result", "name": rc.name, "arguments": rc.arguments,
                 "result": strip_tool_result_tags(raw) or "",
                 "is_error": tool_result_is_error(raw),
                 "tool_use_id": rc.call_id, "trigger_message_id": trigger_message_id,
-                "response_id": response_id}
+                "response_id": response_id, **({"attachments": pictures} if pictures else {})}
+        if pictures:  # shown on the reply too, as agent bridges do
+            yield {"event": "attachments", "attachments": pictures}
 
     def execute(rc: RoundCall) -> str:
         refusal = gate(rc) if gate else None
@@ -153,7 +169,7 @@ def run_round(
             return None
         results = run_parallel([(rc.name, lambda rc=rc: execute(rc)) for rc in calls])
         for rc, raw in zip(calls, results):
-            yield result_event(rc, raw)
+            yield from result_events(rc, raw)
         return results
 
     results = []
@@ -163,7 +179,7 @@ def run_round(
         yield call_event(rc)
         raw = refuse(rc) if rc.error else timed_call(rc.name, lambda rc=rc: execute(rc))
         results.append(raw)
-        yield result_event(rc, raw)
+        yield from result_events(rc, raw)
     return results
 
 

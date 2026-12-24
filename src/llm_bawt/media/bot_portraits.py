@@ -1,0 +1,67 @@
+"""The one portrait picture a bot has, used to make pictures of itself (TASK-4121).
+
+Kept out of ``media_assets`` on purpose: it belongs to the bot's profile, so it
+is never in the media library, never captioned and has no id to pass around.
+Migration 0043 owns the table.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from dataclasses import dataclass
+
+from sqlalchemy import text
+
+from .asset_kinds import model_image
+
+MIME = "image/webp"
+
+
+@dataclass(frozen=True)
+class BotPortrait:
+    image: bytes
+    sha256: str
+
+    def data_url(self) -> str:
+        return f"data:{MIME};base64,{base64.b64encode(self.image).decode('ascii')}"
+
+
+class BotPortraitStore:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def save(self, bot_id: str, raw: bytes) -> BotPortrait:
+        """Replace the bot's portrait. ValueError when ``raw`` isn't a readable picture."""
+        image = model_image(raw)
+        portrait = BotPortrait(image, hashlib.sha256(image).hexdigest())
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO bot_portraits (bot_id, image, sha256) VALUES (:bot, :image, :sha)
+                ON CONFLICT (bot_id) DO UPDATE
+                SET image = EXCLUDED.image, sha256 = EXCLUDED.sha256, updated_at = CURRENT_TIMESTAMP
+            """), {"bot": bot_id, "image": image, "sha": portrait.sha256})
+        return portrait
+
+    def get(self, bot_id: str) -> BotPortrait | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(text("SELECT image, sha256 FROM bot_portraits WHERE bot_id = :bot"),
+                               {"bot": bot_id}).first()
+        return BotPortrait(bytes(row.image), row.sha256) if row else None
+
+    def exists(self, bot_id: str) -> bool:
+        with self.engine.connect() as conn:
+            return conn.execute(text("SELECT 1 FROM bot_portraits WHERE bot_id = :bot"),
+                                {"bot": bot_id}).first() is not None
+
+    def delete(self, bot_id: str) -> bool:
+        with self.engine.begin() as conn:
+            return conn.execute(text("DELETE FROM bot_portraits WHERE bot_id = :bot"),
+                                {"bot": bot_id}).rowcount > 0
+
+
+def portrait_store(config=None) -> BotPortraitStore:
+    from ..utils.config import Config
+    from ..utils.db import get_shared_engine
+
+    return BotPortraitStore(get_shared_engine(config or Config()))

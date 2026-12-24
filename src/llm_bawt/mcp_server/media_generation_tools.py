@@ -29,14 +29,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
+import httpx
 from mcp.server.mcpserver import Image
 
+from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media import get_media_store
 from llm_bawt.mcp_server.turn_user import resolve_user_id
 from llm_bawt.media import availability
+from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.generation_service import MediaGenerationService
+from llm_bawt.service.private_attachments import bot_is_private
 
+from .bot_access_identity import trusted_caller
 from .registry import mcp
 from .tool_access import Access
 
@@ -46,6 +52,34 @@ _generation_service = MediaGenerationService()
 
 # Source tag recorded on the stored asset (one of media.store.ALLOWED_SOURCES).
 _SOURCE = "tool_generated"
+
+
+def _provider_reason(error: Exception) -> str:
+    """What the provider said when it refused, not just its status code."""
+    if not isinstance(error, httpx.HTTPStatusError):
+        return str(error)
+    try:
+        body = error.response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return str(error)
+    said = body.get("error") if isinstance(body, dict) else None
+    said = said.get("message") if isinstance(said, dict) else said
+    if not isinstance(said, str) or not said.strip():
+        return str(error)
+    return f"the provider refused it ({error.response.status_code}): {said.strip()[:300]}"
+
+
+def _caller_bot() -> str | None:
+    """The bot whose signed turn made this call; None for an unsigned client."""
+    caller = trusted_caller()
+    return caller.bot_id.strip().lower() if caller else None
+
+
+def may_read_asset(store: Any, asset_id: str) -> bool:
+    """False when a private bot made this picture and another bot is asking."""
+    asset = store.stat(asset_id)
+    owner = getattr(asset, "private_bot_id", None)
+    return not owner or owner == _caller_bot()
 
 
 def _sniff_image_format(raw: bytes) -> str:
@@ -71,8 +105,8 @@ def _sniff_image_format(raw: bytes) -> str:
     access=Access.NOT_HISTORY,
     description=(
         "Generate or edit an image; provider: grok|openai, or omit for the first with a key. "
-        "reference_asset_id reuses an image. Returns inline image and asset_id/URLs for "
-        "iteration."
+        "reference_asset_id reuses an image; use_my_portrait pictures you (a selfie). "
+        "Returns inline image and asset_id/URLs for iteration."
     ),
     structured_output=False,
 )
@@ -84,6 +118,7 @@ async def generate_image(
     aspect_ratio: str | None = None,
     resolution: str | None = None,
     user_id: str | None = None,
+    use_my_portrait: bool = False,
 ) -> list:
     """Generate an image with the requested provider (``grok`` or ``openai``).
 
@@ -95,6 +130,10 @@ async def generate_image(
     describing the change. Omit ``provider`` to use Grok when its xAI key is
     connected, else OpenAI; set it explicitly to compare providers.
 
+    For a selfie, or any picture of yourself, pass ``use_my_portrait=true``: the
+    picture starts from the portrait in your own profile. Describe the scene,
+    not your looks. To change a selfie you made, pass its ``reference_asset_id``.
+
     Args:
         prompt: What to draw, or how to change the referenced image.
         provider: Stable provider ID: ``grok`` or ``openai``; the first with a key when omitted.
@@ -103,6 +142,7 @@ async def generate_image(
         aspect_ratio: Provider-supported aspect ratio; provider default if omitted.
         resolution: Provider-supported resolution; provider default if omitted.
         user_id: Owner scope for the stored asset; defaults to the user this turn serves.
+        use_my_portrait: Start from your own portrait; can't be combined with reference_asset_id.
 
     Returns:
         A list of ``[<image>, <info>]`` where ``<info>`` is a dict containing
@@ -111,9 +151,16 @@ async def generate_image(
         On failure, returns ``[{"error": "..."}]``.
     """
     logger.info(
-        "MCP generate_image provider=%s model=%s prompt=%r reference=%s ar=%s res=%s",
-        provider, model, prompt[:120], reference_asset_id, aspect_ratio, resolution,
+        "MCP generate_image provider=%s model=%s prompt_chars=%d reference=%s portrait=%s ar=%s res=%s",
+        provider, model, len(prompt), reference_asset_id, use_my_portrait, aspect_ratio, resolution,
     )
+
+    if use_my_portrait and reference_asset_id:
+        return [{"error": "Pass use_my_portrait or reference_asset_id, not both."}]
+    try:
+        bot_id = _caller_bot()
+    except BotAccessError as e:
+        return [{"error": str(e)}]
 
     # Resolve the owner before generating, so a missing user never discards output.
     try:
@@ -133,10 +180,20 @@ async def generate_image(
     if reason:
         return [{"error": f"{reason} Image providers with a key: {', '.join(ready) or 'none'}."}]
 
-    # 1) Resolve the reference image (iteration) into a data URL, if asked.
+    # 1) Resolve the picture to start from into a data URL, if asked.
     source_image: str | None = None
-    if reference_asset_id:
+    if use_my_portrait:
+        if not bot_id:
+            return [{"error": "use_my_portrait works only for a bot in its own turn."}]
+        portrait = await asyncio.to_thread(portrait_store().get, bot_id)
+        if portrait is None:
+            return [{"error": "You have no portrait yet, so you can't make a picture of yourself. "
+                              "The user can add one under Portrait on your profile page."}]
+        source_image = portrait.data_url()
+    elif reference_asset_id:
         try:
+            if not await asyncio.to_thread(may_read_asset, store, reference_asset_id):
+                raise PermissionError("it belongs to a private bot")
             source_image = await asyncio.to_thread(store.read_preview_as_data_url, reference_asset_id)
         except Exception as e:  # unknown id, missing blob, backend down
             logger.warning(
@@ -165,9 +222,10 @@ async def generate_image(
         result = generated.result
     except Exception as e:
         logger.exception("generate_image: provider generation error")
-        return [{"error": f"Image generation error: {e}"}]
+        return [{"error": f"Image generation error: {_provider_reason(e)}"}]
 
     fmt = _sniff_image_format(raw)
+    private_bot_id = bot_id if bot_id and await asyncio.to_thread(bot_is_private, bot_id) else None
 
     # 4) Store the raw bytes (content-addressed; deduped). The bridge re-uploads
     #    these SAME bytes for the chat thumbnail and dedups to this same asset.
@@ -178,6 +236,7 @@ async def generate_image(
             original_mime=f"image/{fmt}",
             source=_SOURCE,
             owner_user_id=owner,
+            private_bot_id=private_bot_id,
         )
     except Exception as e:
         logger.exception("generate_image: media store upload failed")
