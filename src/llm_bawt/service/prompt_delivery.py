@@ -152,7 +152,7 @@ class PromptDeliveryWorker:
                 record = self._locked_delivery(session, found)
             else:
                 if snapshot.get("target_mode") == "auto":
-                    from .message_routing import route_opted_in
+                    from ..route_dispatch_gate import route_opted_in
 
                     if (not route_opted_in(session.connection(), snapshot["owner_user_id"], snapshot["bot_id"])
                             or rows[2].snapshot_json.get("bot_id") != snapshot["bot_id"]):

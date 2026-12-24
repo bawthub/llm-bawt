@@ -29,9 +29,10 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from sqlalchemy import text
+
+from ..delivery.session_choice import requested_mode
 from ..memory.read_scope import not_private_session
 from ..prompt_text import prompt_text
-
 from ..utils.bot_partition import sanitize_table_name
 from ..utils.error_text import note_fallback
 
@@ -40,7 +41,6 @@ log = logging.getLogger(__name__)
 MAX_AGE_HOURS = 12
 # The SDK prompt cache TTL: a session idle longer is re-read at full price.
 CACHE_WARM_SECONDS = 300
-MODES = ("auto", "task", "current", "fresh")
 TASK_ORIGIN = "task"
 
 
@@ -50,11 +50,6 @@ class Delivery:
     message_kind: str | None
     author_type: str
     metadata: Mapping[str, Any]
-
-
-def requested_mode(metadata: Mapping[str, Any] | None) -> str:
-    value = str((metadata or {}).get("session") or "auto").strip().lower()
-    return value if value in MODES else "auto"
 
 
 def _last_worked(conn, *, bot_id: str, user_id: str,
@@ -147,23 +142,6 @@ def model_key(config, ref) -> str | None:
         return None
     key = found.get("model_key") if isinstance(found, dict) else None
     return str(key) if key else None
-
-
-def routes_to_card(task_ref: str | None, message_kind: str | None,
-                   metadata: Mapping[str, Any] | None) -> bool:
-    """Whether a delivery with these fields asks for a session of its own.
-
-    Such a delivery never takes the main session's automatic health reset and
-    never shares a batched turn: its session is chosen at claim. An ``auto``
-    delivery batches and steers as an ordinary one; its warm resume applies
-    only when it runs on its own.
-    """
-    if not (task_ref or "").strip():
-        return False
-    meta = metadata or {}
-    if meta.get("ordinary_chat") is not None:
-        return False
-    return requested_mode(meta) in ("task", "fresh")
 
 
 def resumable(row: Mapping[str, Any] | None, *, threshold: int, percent: int,

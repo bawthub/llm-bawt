@@ -219,7 +219,7 @@ def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str
     from agent_bridge.maintenance import is_new_command
 
     from ..sessions.private_prompts import PROMPT_KEY
-    from ..service.ordinary_turn_queue import payload_steer_attachment_ids
+    from .images import payload_steer_attachment_ids
 
     payload = row["payload_json"] if isinstance(row["payload_json"], dict) else json.loads(row["payload_json"] or "{}")
     metadata = row.get("metadata_json") or {}

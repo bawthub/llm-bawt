@@ -610,7 +610,7 @@ def _lock_open_reservation(
     an open reservation, or isn't ``owner``'s; ``_PRODUCER_CHANGED`` when its
     producer changed between the unlocked head read and the lock.
     """
-    from ..service.turn_logs import TurnLog  # turn_logs imports this module
+    from ..service.turn_log_schema import TurnLog
 
     head = conn.execute(sa_text(
         "SELECT bot_id, request_json FROM turn_logs"

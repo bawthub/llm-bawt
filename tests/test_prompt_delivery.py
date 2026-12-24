@@ -583,6 +583,7 @@ def test_persistent_schedule_enqueue_retry_retains_original_session(rig, status,
 def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkeypatch):
     import copy
     import llm_bawt.bots as bots
+    from llm_bawt import route_dispatch_gate
     from llm_bawt.service import message_routing
 
     other_id = "disposable-schedule-bot-two"
@@ -605,7 +606,7 @@ def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkey
 
     monkeypatch.setattr(message_routing.MessageRouter, "_ensure_schema", lambda self: None)
     monkeypatch.setattr(message_routing.MessageRouter, "preview", preview)
-    monkeypatch.setattr(message_routing, "route_opted_in", lambda *args: True)
+    monkeypatch.setattr(route_dispatch_gate, "route_opted_in", lambda *args: True)
     job = rig.worker.store.create(
         owner=OWNER, bot_id=BOT, name="Automatic automation", prompt="Literal saved prompt",
         now=NOW, timing=PromptTiming(kind="interval", interval_seconds=60,

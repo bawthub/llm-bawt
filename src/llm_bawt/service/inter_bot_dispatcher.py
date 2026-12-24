@@ -60,7 +60,7 @@ SETTLED_DELIVERY_STATUSES = frozenset({"DELIVERED", "FAILED", "CANCELLED"})
 
 
 def _queued_steer_attachments(payload: dict) -> list[str] | None:
-    from .ordinary_turn_queue import payload_steer_attachment_ids
+    from ..delivery.images import payload_steer_attachment_ids
 
     return payload_steer_attachment_ids(payload) or None
 

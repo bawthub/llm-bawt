@@ -94,3 +94,20 @@ def image_warning(target: str, accepts: bool | None) -> str | None:
         return f"{target}'s model can't read images; it gets only the text."
     return (f"Can't confirm {target}'s model reads images; if it can't, it gets "
             "only the text. Describe what matters in the message too.")
+
+
+def payload_steer_attachment_ids(payload: dict) -> list[str] | None:
+    """Stored asset IDs a queued steer carries, [] for plain text, or None when
+    the message holds inline media a steer cannot carry (TASK-3718)."""
+    for message in reversed(payload.get("messages") or []):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and part.get("type") in ("image_url", "file") for part in content
+        ):
+            return None
+        ids = message.get("attachment_ids") or payload.get("attachment_ids") or []
+        return [str(i) for i in ids] if isinstance(ids, list) else None
+    ids = payload.get("attachment_ids") or []
+    return [str(i) for i in ids] if isinstance(ids, list) else None

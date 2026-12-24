@@ -12,16 +12,13 @@ ROOT = Path(llm_bawt.delivery.__file__).parent
 # move what the queue needs into ``delivery`` instead.
 UPWARD = {
     "approval_fanout",
-    "message_routing",
-    "ordinary_turn_queue",
     "prompt_delivery_state",
     "prompt_schedule_models",
     "scheduler",
     "session_lifecycle.intent",
     "session_lifecycle.lifecycle",
     "session_lifecycle.recovery",
-    "task_session_route",
-    "turn_logs",
+    "turn_log_schema",
     "turn_terminal_protocol",
     "turn_terminal_reservations",
     "turn_termination",

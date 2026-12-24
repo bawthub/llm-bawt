@@ -383,7 +383,7 @@ class _Claim:
             # TASK-3406: queued user text steers only a ready run in its
             # own conversation; otherwise it is an ordinary wait row
             # (later rows may still jump it, as before).
-            from ..service.ordinary_turn_queue import payload_steer_attachment_ids
+            from .images import payload_steer_attachment_ids
 
             # TASK-3718: stored images ride only a run that takes them.
             if payload_steer_attachment_ids(payload):

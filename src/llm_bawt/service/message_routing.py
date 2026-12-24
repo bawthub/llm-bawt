@@ -33,14 +33,6 @@ class SelectionChanged(RuntimeError):
     """The selected target lost admission before its lock was obtained."""
 
 
-def route_opted_in(conn, owner: str, bot_id: str) -> bool:
-    """Authoritative owner-specific consent; absent membership is disabled."""
-    return bool(conn.execute(text("""
-        SELECT enabled FROM message_route_eligibility
-        WHERE owner_user_id=:owner AND bot_id=:bot
-    """), {"owner": owner, "bot": bot_id}).scalar_one_or_none())
-
-
 def lock_routing_pool(conn, owner: str) -> None:
     """Serialize owner selection across routes and schedule preparations."""
     if conn.dialect.name == "postgresql":

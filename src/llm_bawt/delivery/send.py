@@ -621,7 +621,7 @@ class DeliverySender:
     async def _session_policy(self, body: DeliveryCreate, bot: Any, target: str, *, user_id: str,
                               backend: str | None, metadata: dict[str, Any]) -> tuple[Any, str | None]:
         """The session the send runs in, and why when the server chose a fresh one."""
-        from ..service.task_session_route import routes_to_card
+        from .session_choice import routes_to_card
 
         asked = (body.session_policy, body.reset_session_before_delivery, body.retain_history)
         policy = normalize_session_policy(

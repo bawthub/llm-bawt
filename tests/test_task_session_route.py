@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import pytest
 
+from llm_bawt.delivery.session_choice import requested_mode, routes_to_card
 from llm_bawt.service import task_session_route as route
-from llm_bawt.service.task_session_route import Delivery, choose, requested_mode, resumable
+from llm_bawt.service.task_session_route import Delivery, choose, resumable
 
 FRESH = "fresh-session"
 
@@ -116,7 +117,6 @@ def test_bots_send_message_publishes_session():
 
 
 def test_only_task_and_fresh_ask_for_their_own_turn():
-    routes_to_card = route.routes_to_card
     assert routes_to_card("TASK-1", None, {"session": "task"})
     assert routes_to_card("TASK-1", None, {"session": "fresh"})
     # Auto (handoffs and receipts included) batches and resets like any delivery.

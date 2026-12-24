@@ -17,6 +17,7 @@ from sqlalchemy import text
 from agent_bridge.maintenance import is_new_command
 
 from ..bot_types import durable_agent_backend
+from ..delivery.images import payload_steer_attachment_ids
 from ..inspection_admission import INSPECTION_QUEUE_FIELD, restore_queued_admission
 from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, canonical_uuid
@@ -134,23 +135,6 @@ def payload_has_media(payload: dict) -> bool:
             isinstance(part, dict) and part.get("type") in ("image_url", "file") for part in content
         )
     return bool(payload.get("attachment_ids"))
-
-
-def payload_steer_attachment_ids(payload: dict) -> list[str] | None:
-    """Stored asset IDs a queued steer carries, [] for plain text, or None when
-    the message holds inline media a steer cannot carry (TASK-3718)."""
-    for message in reversed(payload.get("messages") or []):
-        if not isinstance(message, dict) or message.get("role") != "user":
-            continue
-        content = message.get("content")
-        if isinstance(content, list) and any(
-            isinstance(part, dict) and part.get("type") in ("image_url", "file") for part in content
-        ):
-            return None
-        ids = message.get("attachment_ids") or payload.get("attachment_ids") or []
-        return [str(i) for i in ids] if isinstance(ids, list) else None
-    ids = payload.get("attachment_ids") or []
-    return [str(i) for i in ids] if isinstance(ids, list) else None
 
 
 class OrdinaryTurnQueue:

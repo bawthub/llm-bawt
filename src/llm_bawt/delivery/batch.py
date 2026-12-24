@@ -102,7 +102,7 @@ def plain(row: dict[str, Any], *, user_id: str, config) -> bool:
     if payload.get("reply_mode") == "waited" or any(payload.get(key) for key in _SOLO_PAYLOAD):
         return False
     # TASK-3261: a send asking for another session (task or fresh) runs alone.
-    from ..service.task_session_route import routes_to_card
+    from .session_choice import routes_to_card
 
     if routes_to_card(row.get("task_id"), row.get("message_kind"), meta):
         return False
