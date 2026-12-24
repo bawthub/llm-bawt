@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from .base import ToolCallRequest, ToolFormatHandler
+from ..parser import strip_tool_result_tags
 from ..taint import escape_react_markers, escape_tool_body
 from ...prompt_text import prompt_text
 from ...shared.output_sanitizer import strip_tool_protocol_leakage
@@ -13,9 +14,9 @@ from ...shared.output_sanitizer import strip_tool_protocol_leakage
 logger = logging.getLogger(__name__)
 
 
-_THOUGHT_MARKERS = (
+# Lines that are never part of an answer.
+_SCAFFOLD_MARKERS = (
     "thought:",
-    "action:",
     "action input:",
     "observation:",
 )
@@ -27,6 +28,7 @@ _ALT_TOOL_MARKERS = (
     "function:",
     "# function:",
 )
+_ARGUMENT_MARKERS = ("# arguments:", "arguments:")
 
 # Map of common tool name variations to actual tool names
 # Models often invent their own tool names; this normalizes them
@@ -52,6 +54,42 @@ def _normalize_tool_name(name: str) -> str:
     if normalized in TOOL_NAME_ALIASES:
         return TOOL_NAME_ALIASES[normalized]
     return name.strip()
+
+
+def _drop_call_lines(response: str) -> str:
+    """Remove the ReAct scaffolding and unparsed tool calls from a reply.
+
+    "Tool: hammer" in a parts list or "Action: call the bank" is the answer,
+    so such a line goes only when it really names a tool call.
+    """
+    lines = response.splitlines()
+    kept: list[str] = []
+    in_call = False
+    for index, line in enumerate(lines):
+        stripped = line.strip().lower()
+        if stripped.startswith(_SCAFFOLD_MARKERS):
+            continue
+        following = next((text.strip().lower() for text in lines[index + 1:] if text.strip()), "")
+        if stripped.startswith("action:"):
+            name = line.split(":", 1)[1].strip()
+            if not name or _names_call(name, following):
+                continue
+        elif stripped.startswith(_ALT_TOOL_MARKERS):
+            in_call = in_call or _names_call(line.split(":", 1)[1].strip(), following)
+        elif stripped.startswith(_ARGUMENT_MARKERS):
+            in_call = in_call or (stripped.split(":", 1)[1].strip() or following).startswith("{")
+        if in_call:
+            in_call = bool(stripped)  # A blank line ends the call.
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _names_call(name: str, following: str) -> bool:
+    """Whether a marker line with ``name`` starts a tool call, given the next line's text."""
+    if following.startswith(("{", "action input:", *_ARGUMENT_MARKERS)):
+        return True
+    return " " not in name and ("_" in name or _normalize_tool_name(name) in _local_tool_names())
 
 
 def _local_tool_names() -> frozenset[str]:
@@ -412,39 +450,10 @@ class ReActFormatHandler(ToolFormatHandler):
         if not response:
             return ""
 
-        # Extract Final Answer if present
         final_match = re.search(r"(?is)Final\s*Answer\s*:\s*(.*)$", response)
-        if final_match:
-            response = final_match.group(1).strip()
+        # What follows the marker is the answer, whatever its lines start with.
+        cleaned = final_match.group(1).strip() if final_match else _drop_call_lines(response)
 
-        # Remove ReAct markers (Thought:, Action:, Action Input:, Observation:)
-        cleaned_lines = []
-        skip_until_blank = False
-        for line in response.splitlines():
-            stripped = line.strip().lower()
-            
-            # Skip ReAct single-line markers (don't set skip_until_blank - these are one line)
-            if stripped.startswith(_THOUGHT_MARKERS):
-                continue
-            
-            # Skip alternative tool format markers (these have multi-line JSON after them)
-            if any(stripped.startswith(marker) for marker in _ALT_TOOL_MARKERS):
-                skip_until_blank = True
-                continue
-            if stripped.startswith("# arguments:") or stripped.startswith("arguments:"):
-                skip_until_blank = True
-                continue
-            
-            # Resume after blank line (end of tool block)
-            if skip_until_blank:
-                if not stripped:
-                    skip_until_blank = False
-                continue
-            
-            cleaned_lines.append(line)
-
-        cleaned = "\n".join(cleaned_lines)
-        
         # Remove XML-style tool calls
         cleaned = re.sub(r"<tool_call>.*?</tool_call>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
         cleaned = re.sub(r"<function_call>.*?</function_call>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
@@ -471,10 +480,4 @@ class ReActFormatHandler(ToolFormatHandler):
     def _normalize_result(self, result: Any) -> str:
         if isinstance(result, (dict, list)):
             return json.dumps(result, indent=2, default=str)
-        result_str = str(result)
-        # Strip legacy tool_result wrappers if present
-        if "<tool_result" in result_str:
-            result_str = re.sub(r"<tool_result[^>]*>", "", result_str, flags=re.IGNORECASE)
-            result_str = re.sub(r"</tool_result>", "", result_str, flags=re.IGNORECASE)
-            result_str = re.sub(r"\\[IMPORTANT:.*?\\]", "", result_str, flags=re.DOTALL)
-        return result_str.strip()
+        return strip_tool_result_tags(str(result)).strip()

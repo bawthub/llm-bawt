@@ -105,18 +105,10 @@ def strip_tool_result_tags(text: str) -> str:
 
     Used by the native tool-calling path where results go into structured
     ``function_call_output`` items and the XML wrapper is wasted tokens.
-    Also strips the ``[IMPORTANT: ...]`` error suffix injected for text-based formats.
     """
     m = _TOOL_RESULT_RE.match(text)
     if m:
-        inner = m.group(1)
-        # Drop the text-format error instruction suffix if present
-        remainder = text[m.end():]
-        if remainder.startswith("\n"):
-            remainder = remainder[1:]
-        if remainder.startswith("[IMPORTANT:"):
-            remainder = ""
-        return (inner + remainder).strip()
+        return (m.group(1) + text[m.end():].removeprefix("\n")).strip()
     return text
 
 

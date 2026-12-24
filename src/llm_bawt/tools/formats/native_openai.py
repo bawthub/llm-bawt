@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from .base import ToolCallRequest, ToolFormatHandler
+from ..parser import strip_tool_result_tags
 from ...prompt_text import prompt_text
 from ...shared.output_sanitizer import strip_tool_protocol_leakage
 
@@ -167,7 +168,7 @@ class NativeOpenAIFormatHandler(ToolFormatHandler):
         elif isinstance(result, (dict, list)):
             content = json.dumps(result, indent=2, default=str)
         else:
-            content = self._normalize_result(result)
+            content = strip_tool_result_tags(str(result)).strip()
         message = {"role": "tool", "content": content}
         if tool_call_id:
             message["tool_call_id"] = tool_call_id
@@ -177,13 +178,3 @@ class NativeOpenAIFormatHandler(ToolFormatHandler):
         if not response:
             return ""
         return strip_tool_protocol_leakage(response)
-
-    def _normalize_result(self, result: Any) -> str:
-        result_str = str(result)
-        if "<tool_result" in result_str:
-            import re
-
-            result_str = re.sub(r"<tool_result[^>]*>", "", result_str, flags=re.IGNORECASE)
-            result_str = re.sub(r"</tool_result>", "", result_str, flags=re.IGNORECASE)
-            result_str = re.sub(r"\\[IMPORTANT:.*?\\]", "", result_str, flags=re.DOTALL)
-        return result_str.strip()

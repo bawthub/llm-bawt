@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from llm_bawt.integrations.bawthub_mcp.client import McpToolDefinition
 from llm_bawt.models.message import Message
 from llm_bawt.tools.executor import ToolExecutor
+from llm_bawt.tools.formats.native_openai import NativeOpenAIFormatHandler
+from llm_bawt.tools.formats.react import ReActFormatHandler
 from llm_bawt.tools.parser import (
     TOOL_RESULT_MAX_CHARS, cap_tool_text, format_tool_result, strip_tool_result_tags,
     tool_result_is_error,
@@ -114,3 +118,10 @@ def test_every_loop_path_restores_loaded_tools(monkeypatch):
         messages=history, stream_fn=lambda _m, stop_sequences=None: iter(["done"]),
         tool_format="react", user_id="u"))
     assert seen == [[_NOTE, "hi"], [_NOTE, "hi"]]
+
+
+@pytest.mark.parametrize("handler", [ReActFormatHandler(), NativeOpenAIFormatHandler()])
+def test_a_result_keeps_its_backslashes(handler):
+    path = r"C:\Media\Trips\Old"
+    shown = handler.format_result("read_file", format_tool_result("read_file", path))
+    assert path in str(shown if isinstance(shown, str) else shown["content"])

@@ -483,6 +483,19 @@ This will search for test.'''
         assert "Sure, let me check." in sanitized
         assert "This will search for test." in sanitized
 
+    @pytest.mark.parametrize("answer", [
+        "You need:\nTool: hammer\nNails, 40 mm\nWood glue",
+        "Function: keeps the lid shut\nMaterial: steel",
+        "Action: call the bank\nBy: Friday",
+        "Arguments: for and against\nMore below",
+    ])
+    def test_sanitize_keeps_an_answer_that_only_looks_like_a_call(self, handler, answer):
+        assert handler.sanitize_response(answer) == answer
+
+    def test_sanitize_leaves_a_final_answer_alone(self, handler):
+        answer = "Tool: web_search\nAction: search_memories"
+        assert handler.sanitize_response(f"Thought: done\nFinal Answer: {answer}") == answer
+
     def test_stop_sequences_only_observation(self, handler):
         """Stop sequences include Observation markers and post-action continuation guards.
 
