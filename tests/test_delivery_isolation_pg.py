@@ -28,10 +28,10 @@ def test_a_row_that_cannot_be_recovered_does_not_stop_the_sweep(delivery_store, 
     bad, good = claims
     recover = DeliveryLeaseRecovery._recover_claim
 
-    def one_bad_row(store, conn, row, turn_ids):
+    def one_bad_row(store, conn, row):
         if row["id"] == bad.id:
             raise ValueError("unreadable metadata")
-        return recover(store, conn, row, turn_ids)
+        return recover(store, conn, row)
 
     monkeypatch.setattr(DeliveryLeaseRecovery, "_recover_claim", staticmethod(one_bad_row))
     assert [record.id for record in store.recover_expired()] == [good.id]
