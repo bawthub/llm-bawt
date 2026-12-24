@@ -340,3 +340,14 @@ def test_a_pending_catalog_edit_chains_its_card_until_decided(chain):
         assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
     finally:
         chain.sql("DELETE FROM ops_catalog_proposals WHERE batch_id = :batch", batch=batch)
+
+
+def test_open_breaks_alone_read_the_board_only_on_the_timer(chain):
+    chain.card()
+    chain.turn_end()
+    assert chain.checker.run_pass()["judged"] == {chain.short: "broken"}
+    reads, board = [], chain.checker.board
+    chain.checker.board = lambda: reads.append(1) or board()
+    assert chain.checker.run_pass(recheck_breaks=False) == {"checks": 0} and not reads
+    chain.checker.run_pass()
+    assert reads

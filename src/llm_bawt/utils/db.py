@@ -77,6 +77,10 @@ DEFAULT_MAX_OVERFLOW = 10
 # instead of held forever (Postgres restarts / NAT timeouts otherwise leave
 # zombies in the pool).
 DEFAULT_POOL_RECYCLE_SECONDS = 1800
+# How long a caller waits for a free connection before failing. Longer than the
+# lock timeout below, so one stuck lock frees its connection before the callers
+# queued behind it give up.
+POOL_TIMEOUT_SECONDS = 8.0
 # Deadman controls for lock regressions.  A request must fail and release its
 # connection instead of silently wedging the shared pool/event loop forever.
 DEFAULT_LOCK_TIMEOUT = "5s"
@@ -196,9 +200,9 @@ def build_engine(
         application_name: Short label that shows up in ``pg_stat_activity``
             (e.g. ``"llm-bawt:profiles"``, ``"llm-bawt:memory:helper"``).
             Strongly recommended.
-        pool_size: Steady-state pool size. **Default 2** — do not bump
+        pool_size: Steady-state pool size. Do not raise it
             without auditing total engine count first.
-        max_overflow: Burst slots above ``pool_size``. **Default 3**.
+        max_overflow: Burst slots above ``pool_size``.
         pool_pre_ping: Validate connections before checkout. Default True.
         pool_recycle: Seconds before a connection is recycled. Default 1800.
         echo: SQLAlchemy SQL echo (debug only).
@@ -220,6 +224,7 @@ def build_engine(
         max_overflow=max_overflow,
         pool_pre_ping=pool_pre_ping,
         pool_recycle=pool_recycle,
+        pool_timeout=POOL_TIMEOUT_SECONDS,
         connect_args=connect_args,
     )
     set_utc_on_connect(engine)
@@ -308,6 +313,15 @@ def get_shared_engine(
             application_name,
         )
         return engine
+
+
+def shared_pool_usage() -> dict[str, int]:
+    """Connections checked out of the shared pool(s) now, and the most allowed."""
+    pools = [engine.pool for engine in tuple(_SHARED_ENGINE_CACHE.values())]
+    if not pools:
+        return {}
+    return {"db_pool_in_use": sum(pool.checkedout() for pool in pools),
+            "db_pool_max": len(pools) * (DEFAULT_POOL_SIZE + DEFAULT_MAX_OVERFLOW)}
 
 
 def reset_shared_engines() -> None:

@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from ..task_chain.checker import ChainChecker
 from .dependencies import get_runtime_settings_store
 from .ops_receipt_outbox import announce
 
 log = logging.getLogger(__name__)
+
+#: Every delivery, job and approval event wakes this loop; one pass serves all
+#: that arrive within this long.
+COMBINE_SECONDS = 3.0
 
 
 def build_checker(service) -> ChainChecker | None:
@@ -37,14 +42,18 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> None:
     checker = None
     wake = subscribe(service)
     interval = backstop(service, idle_seconds)
+    breaks_checked: float | None = None
     while True:
         wait = interval
+        recheck = breaks_checked is None or time.monotonic() - breaks_checked >= interval
         try:
             checker = checker or build_checker(service)
             if checker is None:
                 log.info("chain check disabled: no dispatcher or no PostgreSQL")
                 return
-            await asyncio.to_thread(checker.run_pass)
+            await asyncio.to_thread(checker.run_pass, recheck_breaks=recheck)
+            if recheck:
+                breaks_checked = time.monotonic()
             deadline = await asyncio.to_thread(checker.next_deadline_seconds)
             if deadline is not None:
                 wait = min(interval, deadline + 1.0)
@@ -52,7 +61,9 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> None:
             raise
         except Exception:
             log.exception("chain check pass failed; retrying")
-        await wait_for_wake(wake, wait)
+        if await wait_for_wake(wake, wait):
+            await asyncio.sleep(COMBINE_SECONDS)
+            wake.clear()  # the pass about to run covers these too
 
 
 __all__ = ["build_checker", "run_task_chain_outbox"]

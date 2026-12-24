@@ -39,6 +39,7 @@ class LeaderSidePumps:
         self.failure_notices = failure_notices
         self.approver_notices = approver_notices
         self.talk_reply_task: asyncio.Task | None = None
+        self.quiesce_bridge_task: asyncio.Task | None = None
         self._new_session_outbox = None
         self._control_recheck: asyncio.TimerHandle | None = None
 
@@ -71,21 +72,18 @@ class LeaderSidePumps:
         if getattr(self.store, "engine", None) is not None:
             await self._settle_session_receipts(emit)
         if self.talk_replies is not None and (self.talk_reply_task is None or self.talk_reply_task.done()):
-            task = asyncio.create_task(
+            self.talk_reply_task = asyncio.create_task(
                 self.talk_replies.drain(self.store, self.service._turn_log_store),
                 name="talk-reply-drain",
             )
-            task.add_done_callback(_talk_reply_done)
-            self.talk_reply_task = task
+            self.talk_reply_task.add_done_callback(_talk_reply_done)
         if self.quiesce_control is not None:
             await self._produce_controls()
-        if self.quiesce_escalation is not None:
-            await self._escalate_controls()
-        if self.quiesce_aborts is not None:
-            try:
-                await self.quiesce_aborts.run_pass(self.service)
-            except Exception:
-                logger.exception("Quiesce holdout abort pass failed")
+        if ((self.quiesce_escalation is not None or self.quiesce_aborts is not None)
+                and (self.quiesce_bridge_task is None or self.quiesce_bridge_task.done())):
+            # Its own task: a slow or dead bridge takes seconds per bot to
+            # answer, and the sweep must stay free to claim everyone's messages.
+            self.quiesce_bridge_task = asyncio.create_task(self._press_held_runs(), name="quiesce-bridge-pass")
         if self.cancel_notices is not None:
             await self._send_notices(emit, self.cancel_notices)
         if self.failure_notices is not None:
@@ -132,14 +130,21 @@ class LeaderSidePumps:
             delay = min(max(result.retry_in, 0.5), CONTROL_RECHECK_CAP_SECONDS)
             self._control_recheck = asyncio.get_running_loop().call_later(delay, dispatcher.wake)
 
-    async def _escalate_controls(self) -> None:
-        """Escalate stuck controls once each; a failed pass never fails the sweep."""
-        from ..agent_backends.agent_bridge import get_agent_subscriber
+    async def _press_held_runs(self) -> None:
+        """Interrupt held runs behind a stuck control, then stop the holdouts.
+        A failed pass is logged and retried on a later sweep."""
+        if self.quiesce_escalation is not None:
+            from ..agent_backends.agent_bridge import get_agent_subscriber
 
-        try:
-            await self.quiesce_escalation.run_pass(get_agent_subscriber())
-        except Exception:
-            logger.exception("Quiesce escalation pass failed")
+            try:
+                await self.quiesce_escalation.run_pass(get_agent_subscriber())
+            except Exception:
+                logger.exception("Quiesce escalation pass failed")
+        if self.quiesce_aborts is not None:
+            try:
+                await self.quiesce_aborts.run_pass(self.service)
+            except Exception:
+                logger.exception("Quiesce holdout abort pass failed")
 
     def _cancel_control_recheck(self) -> None:
         handle, self._control_recheck = self._control_recheck, None
@@ -171,8 +176,8 @@ class LeaderSidePumps:
 
     def running_tasks(self) -> list[asyncio.Task]:
         """Tasks the dispatcher cancels with its own workers on stop."""
-        task = self.talk_reply_task
-        return [task] if task is not None and not task.done() else []
+        return [task for task in (self.talk_reply_task, self.quiesce_bridge_task)
+                if task is not None and not task.done()]
 
     async def stop(self) -> None:
         """Stop the self-managed timers (the caller cancels ``running_tasks``)."""

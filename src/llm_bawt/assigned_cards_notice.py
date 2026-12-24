@@ -37,6 +37,7 @@ MAX_LINES = 12
 TITLE_CHARS = 90
 BOARD_TTL_SECONDS = 10.0
 BOARD_TIMEOUT_SECONDS = 3.0
+FRESH_BOARD_TIMEOUT_SECONDS = 10.0
 
 _board_lock = threading.Lock()
 _board_cache: tuple[float, list[dict]] | None = None
@@ -154,11 +155,15 @@ def render(rows: list[dict], bot_id: str, coordinator: bool, *,
 
 # -- reads ---------------------------------------------------------------------
 
-def board_rows() -> list[dict]:
-    """Open-lane rows of the whole board, cached briefly across turns."""
+def board_rows(*, fresh: bool = False) -> list[dict]:
+    """Open-lane rows of the whole board, cached briefly across turns.
+
+    ``fresh`` skips the cache, for a caller acting on a card that may have just
+    changed; no turn waits on that one, so it also allows a slow answer.
+    """
     global _board_cache
     with _board_lock:
-        if _board_cache and time.monotonic() - _board_cache[0] < BOARD_TTL_SECONDS:
+        if not fresh and _board_cache and time.monotonic() - _board_cache[0] < BOARD_TTL_SECONDS:
             return _board_cache[1]
     import httpx
 
@@ -169,7 +174,7 @@ def board_rows() -> list[dict]:
     resp = httpx.get(
         f"{base}/api/tasks/board",
         params={"view": "status", "rows": "active", "updated": "all"},  # no limit: every row
-        auth=service_auth(), timeout=BOARD_TIMEOUT_SECONDS,
+        auth=service_auth(), timeout=FRESH_BOARD_TIMEOUT_SECONDS if fresh else BOARD_TIMEOUT_SECONDS,
     )
     resp.raise_for_status()
     rows = [row for lane in resp.json().get("lanes") or [] for row in lane.get("rows") or []

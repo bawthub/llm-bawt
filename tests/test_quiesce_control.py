@@ -349,6 +349,34 @@ def test_the_escalation_pass_runs_after_the_producer_and_its_failure_is_logged(m
         pumps, _ = _pumps(Producer(SimpleNamespace(linked=0, enqueued=0, retry_in=None)))
         pumps.quiesce_escalation = Escalator()
         await pumps.run_pass(_noop_emit)
+        await pumps.quiesce_bridge_task
 
     asyncio.run(scenario())
     assert seen == [subscriber] and "Quiesce escalation pass failed" in caplog.text
+
+
+def test_a_bridge_that_never_answers_holds_up_no_sweep():
+    calls = []
+
+    async def scenario():
+        stuck = asyncio.Event()
+
+        class Aborter:
+            async def run_pass(self, _service):
+                calls.append("abort")
+                await stuck.wait()
+
+        pumps, _ = _pumps(Producer(SimpleNamespace(linked=0, enqueued=0, retry_in=None)))
+        pumps.quiesce_aborts = Aborter()
+        for _ in range(3):
+            await asyncio.wait_for(pumps.run_pass(_noop_emit), 5)
+            await asyncio.sleep(0)
+        assert calls == ["abort"]  # one pass at a time
+        assert pumps.running_tasks() == [pumps.quiesce_bridge_task]
+        stuck.set()
+        await pumps.quiesce_bridge_task
+        await pumps.run_pass(_noop_emit)
+        await pumps.quiesce_bridge_task
+        assert calls == ["abort", "abort"] and pumps.running_tasks() == []
+
+    asyncio.run(scenario())

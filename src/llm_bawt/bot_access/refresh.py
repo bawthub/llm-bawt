@@ -148,6 +148,8 @@ class PolicyRefresher:
                         listener.exec_driver_sql(f"LISTEN {POLICY_CHANNEL}")
                         schema = listener.execute(text("SELECT current_schema()")).scalar_one()
                         raw = listener.connection.driver_connection
+                        # Kept for the life of the process, so not out of the pool.
+                        listener.detach()
                         self.snapshot.invalidate("snapshot_disconnected")
                         refresh_requested = True
                         retries = iter(LOAD_RETRY_DELAYS)

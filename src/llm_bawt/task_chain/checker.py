@@ -7,7 +7,8 @@ One pass, under a session advisory lock so only one app process runs it:
    release and restart operations are recorded as events.
 2. Due checks (one per ended turn) name the cards to judge: every open card
    of the bot whose turn ended, the card that turn worked on, and every card
-   with an open break.
+   with an open break. With no new check or event, open breaks are looked at
+   only on the loop's timer.
 3. Each card is judged against :func:`.evidence.gather`. A card with a next
    event resolves its open break. A card whose owner is still busy, or with a
    turn running on it, waits for that turn's end. Otherwise the chain is
@@ -29,10 +30,12 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from sqlalchemy import text
 
+from ..assigned_cards_notice import board_rows
 from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.vocabulary import BehaviorTag
 from ..message_authorship import AuthorReference
@@ -121,20 +124,6 @@ def _task_api() -> str:
     return os.getenv("LLM_BAWT_TASK_API_URL", DEFAULT_TASK_API_URL)
 
 
-def fetch_board() -> list[dict]:
-    """Every open row on the board, fresh (no cache: a card may have just changed)."""
-    import httpx
-
-    from ..bawthub_auth import service_auth
-
-    resp = httpx.get(f"{_task_api()}/api/tasks/board",
-                     params={"view": "status", "rows": "active", "updated": "all"},
-                     auth=service_auth(), timeout=BOARD_TIMEOUT_SECONDS)
-    resp.raise_for_status()
-    return [row for lane in resp.json().get("lanes") or [] for row in lane.get("rows") or []
-            if isinstance(row, dict)]
-
-
 def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
     """Record ``kind`` on the card's activity. Never raises: the notice already went."""
     import httpx
@@ -169,7 +158,7 @@ def block_card(task_ref: str, reason: str) -> None:
 class ChainChecker:
     def __init__(self, engine, deliveries, *, on_enqueued=None,
                  settings: Callable[[], dict[str, Any]] | None = None,
-                 board: Callable[[], list[dict]] = fetch_board,
+                 board: Callable[[], list[dict]] = partial(board_rows, fresh=True),
                  activity: Callable[[str, str, dict], None] = post_activity,
                  block: Callable[[str, str], None] = block_card,
                  protected: Callable[[str], bool] | None = None):
@@ -184,15 +173,20 @@ class ChainChecker:
 
     # -- entry ---------------------------------------------------------------------
 
-    def run_pass(self) -> dict[str, Any]:
-        """One pass; returns what it did. Skips when another process holds the lock."""
+    def run_pass(self, *, recheck_breaks: bool = True) -> dict[str, Any]:
+        """One pass; returns what it did. Skips when another process holds the lock.
+
+        Open breaks alone are worth a board read only with ``recheck_breaks``
+        (the timer); new checks or events re-judge them anyway.
+        """
         ensure_schema(self.engine)
         with self.engine.connect() as lock:
+            lock.detach()  # held across HTTP calls, so it must not occupy a pool slot
             if not lock.execute(text("SELECT pg_try_advisory_lock(hashtext(:k))"), {"k": LOCK_KEY}).scalar():
                 return {"skipped": "locked"}
             lock.commit()
             try:
-                return self._pass()
+                return self._pass(recheck_breaks)
             finally:
                 lock.execute(text("SELECT pg_advisory_unlock(hashtext(:k))"), {"k": LOCK_KEY})
                 lock.commit()
@@ -205,7 +199,7 @@ class ChainChecker:
                 " WHERE released_at IS NULL AND expiry_checked_at IS NULL")).scalar()
         return None if value is None else max(0.0, float(value))
 
-    def _pass(self) -> dict[str, Any]:
+    def _pass(self, recheck_breaks: bool) -> dict[str, Any]:
         self._expire_holds()
         self._record_settled()
         self._record_ops_events()
@@ -218,7 +212,7 @@ class ChainChecker:
                 " AND kind <> 'epoch' ORDER BY created_at, id")).mappings()]
             breaks = {r["task_ref"]: dict(r) for r in conn.execute(text(
                 "SELECT * FROM task_chain_breaks WHERE state <> 'resolved'")).mappings()}
-        if not checks and not events and not breaks:
+        if not checks and not events and not (breaks and recheck_breaks):
             return {"checks": 0}
         board = self.board()
         by_ref = {ref: card for card in board for ref in card_refs(card)}
@@ -483,4 +477,4 @@ class ChainChecker:
 
 
 __all__ = ["COORDINATOR_CAPABILITY", "ChainChecker", "RELEASE_SETTING", "RESTART_SETTING",
-           "block_card", "fetch_board", "post_activity"]
+           "block_card", "post_activity"]

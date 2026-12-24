@@ -186,6 +186,9 @@ def test_board_request_has_no_row_limit(monkeypatch):
     monkeypatch.setattr(acn, "_board_cache", None)
     assert acn.board_rows() == [row(1, "QUEUED")]
     assert "limit" not in seen and seen["updated"] == "all"
+    seen.clear()
+    assert acn.board_rows() and not seen  # cached
+    assert acn.board_rows(fresh=True) and seen  # a caller acting on a card reads again
 
 
 @pytest.fixture

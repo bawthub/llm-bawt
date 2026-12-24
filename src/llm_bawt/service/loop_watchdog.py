@@ -18,6 +18,8 @@ from pathlib import PurePath
 from types import FrameType
 from typing import TYPE_CHECKING
 
+from ..utils.db import shared_pool_usage
+
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
@@ -323,7 +325,7 @@ class LoopStallWatchdog:
                     return
             # No sink access while holding either monitor lock.
             lag, frames, episode, context, threads = warning
-            _emit_warning(lag, frames, episode, long=long, context={**context, **_host_load()}, threads=threads)
+            _emit_warning(lag, frames, episode, long=long, context={**context, **_host_load(), **shared_pool_usage()}, threads=threads)
 
     def snapshot(self) -> dict[str, float | int]:
         """Non-destructive rolling window; independent scrape clients cannot erase peaks."""
