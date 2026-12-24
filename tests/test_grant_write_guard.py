@@ -2,7 +2,8 @@
 
 A bot that could edit role capabilities, the runtime settings or grant tags
 directly could make itself a grant manager or ordain a peer outside the audited
-grant route. The only grant writer an MCP tool may reach is
+grant route. ``bots_role_create`` may add a role, but only one without
+capabilities. The only grant writer an MCP tool may reach is
 ``PUT /v1/bot-grants`` through ``bots_grant_set``; tag changes through
 ``bots_profile_patch`` are refused for grant tags (the app) and manager roles
 (the tool), covered in ``test_bot_profile_tools.py`` and
@@ -18,6 +19,9 @@ import llm_bawt.mcp_server as mcp_package
 
 PACKAGE = Path(mcp_package.__file__).parent
 GRANT_TOOL_MODULE = "bot_grant_tools.py"
+#: Creates roles, always without capabilities (TASK-4080; test_bot_create_tools.py).
+ROLE_CREATE_MODULE = "bot_create_tools.py"
+ROLE_CREATE_ROUTE = "/v1/bot-tags"
 
 #: Store and catalog methods that write settings, role tags or assignments.
 WRITE_METHODS = frozenset({
@@ -61,7 +65,8 @@ def test_no_mcp_module_calls_a_settings_or_tag_write_method():
 
 def test_no_mcp_module_names_a_settings_or_tag_write_route():
     found = [f"{path.name}: {value!r}" for path, tree in _modules()
-             for value in _strings(tree) if any(route in value for route in WRITE_ROUTES)]
+             for value in _strings(tree) if any(route in value for route in WRITE_ROUTES)
+             and not (path.name == ROLE_CREATE_MODULE and value.startswith(ROLE_CREATE_ROUTE))]
     assert found == []
 
 

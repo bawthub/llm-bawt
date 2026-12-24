@@ -174,6 +174,20 @@ for it, and say what you switched to (cost and context window differ by
 endpoint). Mira is refused unless she is the caller. Switching another bot
 sends the continuation as from you.
 
+## Creating a bot or a role
+
+When the user asks for one, make it; if it is your own idea, ask first. A
+refusal comes back as `error` and `message`: tell the user that reason.
+
+- `<mcp>bots_create(name, system_prompt, description, tags, slug, avatar, endpoint_id)`:
+  the new bot uses your model and runtime unless `endpoint_id` names another
+  from your runtime's list (`<mcp>bots_profile_patch` on yourself without `changes`).
+- `<mcp>bots_role_create(name, description, instructions, slug)`: a role tag with
+  the instructions its bots follow. It has no capabilities; a person adds those.
+  Give it to a bot with `tags` in `<mcp>bots_create`, or
+  `<mcp>bots_profile_patch`.
+- The private tag, grant tags and grant-manager roles are refused.
+
 ## Editing another bot's profile or tags
 
 `<mcp>bots_profile_patch(bot_id, changes, reason, expected=None)` is the supported

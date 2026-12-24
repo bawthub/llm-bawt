@@ -401,6 +401,9 @@ from . import self_model_tools as _self_model_tools  # noqa: F401, E402
 # Bot-to-bot profile edits with CAS + audit (TASK-1521)
 from . import bot_profile_tools as _bot_profile_tools  # noqa: F401, E402
 
+# A bot creates a bot or a role when asked (TASK-4080)
+from . import bot_create_tools as _bot_create_tools  # noqa: F401, E402
+
 # Grant tags (approve_ops) set by a grant manager bot, audited (TASK-1609)
 from . import bot_grant_tools as _bot_grant_tools  # noqa: F401, E402
 
