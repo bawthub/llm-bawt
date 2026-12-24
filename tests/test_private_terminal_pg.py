@@ -157,7 +157,7 @@ def test_a_session_ended_while_its_reply_is_sent_still_ends_the_turn(
     from llm_bawt import campus_events
     from llm_bawt.service import turn_terminal_projection as projection
 
-    monkeypatch.setattr(campus_events, "_redis", lambda config=None: sync_redis.Redis(
+    monkeypatch.setattr(campus_events, "app_redis", lambda config=None: sync_redis.Redis(
         unix_socket_path=private_redis, decode_responses=True))
     monkeypatch.setattr(persistence, "_publish_command", lambda *a: None)
     protocol, turn, _rows, publish = private_turn
