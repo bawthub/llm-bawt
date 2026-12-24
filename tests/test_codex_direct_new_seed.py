@@ -46,7 +46,7 @@ def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
                                 include_summaries=True, tts_mode=False,
                                 inject_user_prefix=False, session_id=None,
                                 animations=None, avatar_visible=False,
-                                inter_bot_bridge_request_id=None),
+                                inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None),
         timing_holder=[0, 0], token_usage_holder=[None], tool_call_details_holder=[],
         tool_context_holder=[""], trigger_message_id=None, tts_scrub=None,
         tts_scrubber=None, turn_log_id="turn", user_attachments=[],

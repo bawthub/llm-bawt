@@ -79,11 +79,10 @@ def test_claude_send_tombstoned_before_receipt_is_refused_without_side_effects(k
     asyncio.run(asyncio.wait_for(run(), timeout=5))
 
 
-@pytest.mark.parametrize("method", ["chat.abort", "chat.cancel"])
-def test_claude_cancel_rpc_also_tombstones(method):
+def test_claude_abort_rpc_also_tombstones():
     async def run():
         harness = _claude_harness()
-        await harness.abort("r1", method=method)
+        await harness.abort("r1")
         assert harness._session_queue.is_tombstoned(SESSION, "r1")
         await harness._handle_send(_claude_fields("r1"), "send-r1", harness.redis)
         _assert_one_cancelled_terminal(harness, "r1", REFUSED)

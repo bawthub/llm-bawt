@@ -392,6 +392,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     # creates a random bridge request that cannot consume the
                     # exact approval grant bound to this continuation.
                     extra_kwargs["bridge_request_id"] = request.inter_bot_bridge_request_id
+                if is_agent_backend and request.inter_bot_timeout_seconds:
+                    extra_kwargs["inactivity_timeout_s"] = request.inter_bot_timeout_seconds
                 def _open_plain_stream():
                     return llm_bawt.client.stream_raw(
                         messages, stop=adapter_stops or None, **gen_kwargs, **extra_kwargs

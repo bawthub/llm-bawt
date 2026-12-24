@@ -82,10 +82,13 @@ TEARDOWN_KILL_WAIT_S = 2.0
 ABORT_TEARDOWN_BOUND_S = 25.0
 """Upper bound on one run's teardown: backstop + kill wait + 1s slack."""
 
-ABORT_RPC_MARGIN_S = 5.0
-"""How long the app waits past ``ABORT_TEARDOWN_BOUND_S`` for the reply."""
+STOP_SWEEP_BOUND_S = 3.0
+"""How long a Stop may spend withdrawing queued steers before it cancels."""
 
-ABORT_RPC_TIMEOUT_S = ABORT_TEARDOWN_BOUND_S + ABORT_RPC_MARGIN_S
+ABORT_RPC_MARGIN_S = 5.0
+"""How long the app waits past the sweep and the teardown for the reply."""
+
+ABORT_RPC_TIMEOUT_S = STOP_SWEEP_BOUND_S + ABORT_TEARDOWN_BOUND_S + ABORT_RPC_MARGIN_S
 """The app's ``chat.abort`` RPC timeout. Every caller uses this one value so
 the app never gives up just as the bridge's teardown reply arrives."""
 
@@ -253,6 +256,7 @@ __all__ = [
     "AbortState",
     "END_REASON_ABORTED",
     "HOST_SHUTDOWN",
+    "STOP_SWEEP_BOUND_S",
     "TEARDOWN_DISCONNECT_BACKSTOP_S",
     "TEARDOWN_KILL_WAIT_S",
     "abort_cause_of",

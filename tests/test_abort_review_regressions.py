@@ -302,7 +302,7 @@ def _real_native_worker(store, monkeypatch, stream):
     lease_worker(ctx, store, owner, monkeypatch, lambda event: events.append(event))
     ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
                                   tts_mode=False, inject_user_prefix=False, session_id=None,
-                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None)
+                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None)
     ctx.llm_bawt = SimpleNamespace(
         bot=SimpleNamespace(tts_mode=False, uses_tools=False),
         client=SimpleNamespace(model_definition={"type": "test"}, stream_raw=stream),
@@ -433,7 +433,7 @@ def test_agent_worker_carries_the_bridge_abort_cause_to_the_turn_row(store, monk
     lease_worker(ctx, store, owner, monkeypatch, lambda event: None)
     ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
                                   tts_mode=False, inject_user_prefix=False, session_id=None,
-                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None)
+                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None)
     def stream(*args, **kwargs):
         yield "partial"
         yield {"event": "turn_cancelled", "abort_cause": HOST_SHUTDOWN}

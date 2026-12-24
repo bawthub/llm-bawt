@@ -1,13 +1,12 @@
 """Isolated regressions for Snark's queued-run and buffered-result failures."""
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from claude_agent_sdk.types import AssistantMessage, ToolResultBlock, ToolUseBlock, UserMessage
 
 from agent_bridge.session_queue import SessionQueue
-from claude_code_bridge.command_ops import ClaudeCommandMixin
 from claude_code_bridge.turn_watchdog import TurnWatchdog, TurnWatchdogTimeout
 
 
@@ -84,25 +83,8 @@ def test_cancel_queued_request_preserves_active_and_next_waiter():
     asyncio.run(run())
 
 
-def test_request_cancel_rpc_never_uses_session_wide_abort():
-    owner = ClaudeCommandMixin()
-    owner._backend_name, owner._session_queue, owner._publisher = "claude-code", Mock(), Mock()
-    # TASK-1232 P2: chat.cancel stops exactly this request (tombstone + cancel).
-    owner._session_queue.stop_request.return_value = True
-    redis = SimpleNamespace(xack=AsyncMock())
-    asyncio.run(owner._handle_rpc({
-        "backend": "claude-code", "method": "chat.cancel", "request_id": "rpc-1",
-        "params": {"sessionKey": "snark:operator", "requestId": "doomed"},
-    }, "entry", redis))
-    owner._session_queue.stop_request.assert_called_once_with("snark:operator", "doomed")
-    owner._session_queue.signal_cancel.assert_not_called()
-    owner._publisher.publish_rpc_result.assert_called_once_with("rpc-1", {
-        "ok": True, "cancelled": True, "request_id": "doomed",
-    })
-
-
-@pytest.mark.parametrize("backend", ["claude-code", "codex"])
-def test_app_timeout_cancels_only_supported_request_and_preserves_error(monkeypatch, backend):
+@pytest.mark.parametrize("backend", ["claude-code", "codex", "local-model"])
+def test_app_timeout_stops_the_silent_run_and_preserves_error(monkeypatch, backend):
     from agent_bridge import subscriber as transport
     from llm_bawt.agent_backends import agent_bridge
 
@@ -121,11 +103,8 @@ def test_app_timeout_cancels_only_supported_request_and_preserves_error(monkeypa
     owner.name = backend
     with pytest.raises(TimeoutError, match="original inactivity error"):
         list(owner.stream_raw("test", {"request_id": "doomed", "session_key": "snark:operator"}))
-    if backend == "claude-code":
-        local.send_rpc.assert_awaited_once_with(
-            "chat.cancel", {"sessionKey": "snark:operator", "requestId": "doomed"},
-            request_id="cancel_doomed", backend="claude-code",
-        )
-    else:
-        local.send_rpc.assert_not_awaited()
+    (method, params, _rpc_id), kwargs = local.send_rpc.await_args
+    assert (method, params) == ("chat.abort", {"sessionKey": "snark:operator", "requestId": "doomed"})
+    assert kwargs["backend"] == backend
+    local.send_rpc.assert_awaited_once()
     local.close.assert_awaited_once()

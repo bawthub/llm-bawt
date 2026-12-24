@@ -11,6 +11,7 @@ from agent_bridge.abort_contract import (
     ABORT_RPC_MARGIN_S,
     ABORT_RPC_TIMEOUT_S,
     ABORT_TEARDOWN_BOUND_S,
+    STOP_SWEEP_BOUND_S,
     HOST_SHUTDOWN,
     TEARDOWN_DISCONNECT_BACKSTOP_S,
     TEARDOWN_KILL_WAIT_S,
@@ -173,7 +174,7 @@ def test_teardown_waits_fit_inside_the_published_bound():
 
 def test_the_app_abort_rpc_outlives_the_teardown_bound():
     assert ABORT_RPC_MARGIN_S > 0
-    assert ABORT_RPC_TIMEOUT_S == ABORT_TEARDOWN_BOUND_S + ABORT_RPC_MARGIN_S
+    assert ABORT_RPC_TIMEOUT_S == STOP_SWEEP_BOUND_S + ABORT_TEARDOWN_BOUND_S + ABORT_RPC_MARGIN_S
 
 
 # -- SessionQueue cause attribution -----------------------------------------

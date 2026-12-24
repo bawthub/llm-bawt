@@ -307,6 +307,8 @@ class AgentBridgeBackend(AgentBackend):
         ``trigger_message_id`` is forwarded to the bridge so every emitted
         tool event carries the originating frontend user-message UUID.
         """
+        # A run that fails before it opens must not report the previous run's result.
+        self._thread_local.last_stream_result = None
         subscriber = get_agent_subscriber()
         if not subscriber:
             raise RuntimeError(
@@ -510,14 +512,7 @@ class AgentBridgeBackend(AgentBackend):
         if execution is not None and execution.dispatched():
             # Stop won while send_command was in flight. Publish AFTER
             # chat.send so cancellation cannot overtake it.
-            result = await sub.send_rpc(
-                "chat.abort", {"sessionKey": run.session_key, "requestId": run.request_id},
-                f"abort_{uuid.uuid4().hex}", timeout_s=ABORT_RPC_TIMEOUT_S,
-                backend=self.name,
-                bot_id=str(run.config.get("bot_id") or "").strip() or None,
-            )
-            if result.get("cancelled") is not True:
-                logger.warning("Dispatch-time abort unconfirmed request=%s", run.request_id)
+            await self._abort_run(sub, run)
         logger.info(
             "%s request via bridge: session=%s request_id=%s",
             self.name, run.session_key, run.request_id,
@@ -591,23 +586,27 @@ class AgentBridgeBackend(AgentBackend):
         except Exception:
             logger.warning("Could not publish user steer lifecycle", exc_info=True)
 
+    async def _abort_run(self, sub, run: _BridgeRun) -> None:
+        """Ask the run's bridge to stop exactly this request."""
+        result = await sub.send_rpc(
+            "chat.abort", {"sessionKey": run.session_key, "requestId": run.request_id},
+            f"abort_{uuid.uuid4().hex}", timeout_s=ABORT_RPC_TIMEOUT_S,
+            backend=self.name,
+            bot_id=str(run.config.get("bot_id") or "").strip() or None,
+        )
+        if result.get("cancelled") is not True:
+            logger.warning("Abort unconfirmed request=%s: %s", run.request_id, result)
+
     async def _cancel_silent_run(self, sub, run: _BridgeRun) -> None:
         """Cancel a run that passed the inactivity limit, where that is safe."""
         # Never cancel a run this process is handing to its successor on
         # shutdown (TASK-1286). A resumed run that is only quiet goes back to
         # recovery.
         detached = run.execution is not None and run.execution.detach_requested()
-        if self.name != "claude-code" or detached or run.resume is not None:
+        if detached or run.resume is not None:
             return
         try:
-            receipt = await sub.send_rpc(
-                "chat.cancel",
-                {"sessionKey": run.session_key, "requestId": run.request_id},
-                request_id=f"cancel_{run.request_id}",
-                backend=self.name,
-            )
-            if not receipt.get("ok"):
-                logger.error("Bridge cancellation rejected: %s", receipt)
+            await self._abort_run(sub, run)
         except Exception:
             logger.exception(
                 "Could not confirm cancellation of timed-out request %s", run.request_id,

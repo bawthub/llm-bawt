@@ -40,6 +40,8 @@ def test_streaming_client_preserves_grant_bound_request_without_leaking():
     messages = [Message(role="user", content="test")]
     assert list(agent.stream_raw(messages, bridge_request_id=identity["inter_bot_bridge_request_id"])) == ["ok"]
     assert captured[0]["request_id"] == identity["inter_bot_bridge_request_id"]
+    list(agent.stream_raw(messages, inactivity_timeout_s=1800.0))
+    assert captured[1]["timeout_seconds"] == 1800.0
     list(agent.stream_raw(messages))
-    assert "request_id" not in captured[1]
-    assert "request_id" not in agent._bot_config
+    assert not {"request_id", "timeout_seconds"} & captured[2].keys()
+    assert not {"request_id", "timeout_seconds"} & agent._bot_config.keys()

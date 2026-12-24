@@ -262,11 +262,11 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin):
             **fields,
         }, f"send-{request_id}", self.redis))
 
-    async def abort(self, request_id="turn-request", *, method="chat.abort"):
+    async def abort(self, request_id="turn-request"):
         await self._handle_rpc({
             "request_id": f"rpc-{request_id}",
             "backend": "claude-code",
-            "method": method,
+            "method": "chat.abort",
             "params": {"sessionKey": SESSION, "requestId": request_id},
         }, f"abort-{request_id}", self.redis)
 

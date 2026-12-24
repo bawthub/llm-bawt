@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Callable
 
-from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, AbortState
+from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, STOP_SWEEP_BOUND_S, AbortState
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
@@ -21,7 +21,7 @@ logger = logging.getLogger("claude_code_bridge.bridge")
 
 
 class ClaudeCommandMixin(BridgeShell):
-    """The commands and calls only Claude has: steer, answers, cancel, abort.
+    """The commands and calls only Claude has: steer, answers, abort.
 
     Split out of ``ClaudeCodeBridge`` (TASK-555); composed back via
     inheritance so ``self.*`` state and sibling-mixin methods resolve
@@ -63,9 +63,6 @@ class ClaudeCommandMixin(BridgeShell):
             # so the re-issued call on the continuation turn sails through.
             "approval.grant": self._handle_approval_grant,
         }
-
-    def _rpc_handlers(self) -> dict:
-        return {**super()._rpc_handlers(), "chat.cancel": self._rpc_cancel}
 
     def _on_listening(self, redis_url: str) -> None:
         # TASK-291: subscribe to approval-policy reload broadcasts so admin
@@ -202,21 +199,6 @@ class ClaudeCommandMixin(BridgeShell):
                 )
         await self._ack(async_redis, msg_id)
 
-    async def _rpc_cancel(self, _rpc_id: str, params: dict) -> dict:
-        """Transport failures belong to one request, not the whole session: a
-        queued caller must never abort its running sibling."""
-        target_request_id = params.get("requestId", "")
-        if target_request_id:
-            self._cancel_proxy_sampling(target_request_id)
-        # TASK-1232 P2: stop_request also tombstones the id, so a
-        # send for it that hasn't been received yet is refused.
-        cancelled = bool(target_request_id) and self._session_queue.stop_request(
-            params.get("sessionKey", ""), target_request_id,
-        )
-        if target_request_id and not cancelled:
-            self._clear_proxy_sampling_cancel(target_request_id)
-        return {"ok": True, "cancelled": cancelled, "request_id": target_request_id}
-
     async def _abort_request(self, session_key: str, target_request_id: str) -> tuple[AbortState, str]:
         """Cancel exactly ``target_request_id``; :func:`answer_abort` replies.
 
@@ -237,7 +219,7 @@ class ClaudeCommandMixin(BridgeShell):
         sweep = getattr(run, "sweep_for_stop", None)
         if sweep is not None and getattr(run, "request_id", None) == target_request_id:
             try:
-                await sweep()
+                await asyncio.wait_for(sweep(), STOP_SWEEP_BOUND_S)
             except Exception:
                 logger.exception("stop sweep failed: session=%s request=%s", session_key, target_request_id)
         cancelled = self._session_queue.stop_request(session_key, target_request_id)

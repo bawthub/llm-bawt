@@ -259,6 +259,7 @@ class AgentBackendClient(LLMClient):
         # never persist it on shared bot config or expose its identifiers.
         task_turn_capability = kwargs.pop("task_turn_capability", None)
         bridge_request_id = kwargs.pop("bridge_request_id", None)
+        inactivity_timeout_s = kwargs.pop("inactivity_timeout_s", None)
         bridge_reset_action = kwargs.pop("bridge_reset_action", None)
         # TASK-1318: the session-pinned prompt decision. Its bytes are already
         # the system message; the backend must send them verbatim.
@@ -285,6 +286,8 @@ class AgentBackendClient(LLMClient):
             config["task_turn_capability"] = task_turn_capability
         if bridge_request_id:
             config["request_id"] = bridge_request_id
+        if inactivity_timeout_s:
+            config["timeout_seconds"] = inactivity_timeout_s
         if bridge_reset_action:
             config["bridge_reset_action"] = bridge_reset_action
             if reset_skills is not None:

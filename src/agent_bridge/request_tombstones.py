@@ -1,6 +1,6 @@
 """Stopped request ids a bridge must refuse to run (TASK-1232 P2).
 
-Every ``chat.abort`` / ``chat.cancel`` writes a tombstone for its
+Every ``chat.abort`` writes a tombstone for its
 ``(session_key, request_id)``, whether or not that request is running. A
 ``chat.send`` for a tombstoned id is refused at receipt, before any preflight
 side effect (session reset, seed). A send never clears its tombstone.

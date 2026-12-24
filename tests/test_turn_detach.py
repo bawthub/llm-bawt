@@ -184,7 +184,7 @@ def test_a_silent_run_detaches_promptly_without_cancelling_the_bridge_run(monkey
 
     assert not consumer.is_alive()
     assert isinstance(outcome.get("error"), TurnExecutionDetached)
-    assert calls.commands == ["req-1"] and calls.rpcs == []  # no chat.cancel
+    assert calls.commands == ["req-1"] and calls.rpcs == []
     assert calls.closed == 1
     assert not execution._stream_thread.is_alive()
 
@@ -241,7 +241,7 @@ def test_a_run_whose_terminal_arrived_before_detach_ends_normally(monkeypatch):
     assert execution.detach_requested()
 
 
-def test_an_inactivity_timeout_after_detach_sends_no_chat_cancel(monkeypatch):
+def test_an_inactivity_timeout_after_detach_sends_no_abort(monkeypatch):
     backend, calls = _bridge(monkeypatch, _Redis())
     execution, outcome = _execution(), {}
 
@@ -253,7 +253,7 @@ def test_an_inactivity_timeout_after_detach_sends_no_chat_cancel(monkeypatch):
     monkeypatch.setattr(RedisSubscriber, "subscribe_run", timed_out)
     _consume(backend, execution, outcome)
     assert isinstance(outcome.get("error"), TurnExecutionDetached)
-    assert "chat.cancel" not in calls.rpcs
+    assert calls.rpcs == []
 
 
 @pytest.mark.integration
@@ -376,7 +376,7 @@ def _agent_worker(store, monkeypatch, stream):
     lease_worker(ctx, store, owner, monkeypatch, lambda event: events.append(event))
     ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
                                   tts_mode=False, inject_user_prefix=False, session_id=None,
-                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None)
+                                  animations=[], avatar_visible=False, inter_bot_bridge_request_id=None, inter_bot_timeout_seconds=None)
     ctx.llm_bawt = SimpleNamespace(
         bot=SimpleNamespace(tts_mode=False, uses_tools=False),
         client=SimpleNamespace(model_definition={"type": "test"}, stream_raw=lambda *a, **kw: stream(owner)),
