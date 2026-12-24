@@ -193,9 +193,9 @@ def test_the_job_covers_the_owner_even_before_a_restart(owner, engine):
     job = ScheduledJob(job_type=JobType.PROFILE_MAINTENANCE, bot_id="*",
                        config_json=json.dumps({"entity_id": "user", "entity_type": "user"}))
     jobs = JobScheduler(engine=engine, task_processor=MagicMock())
-    jobs._profile_needs_rebuild = MagicMock(return_value=(True, None))
+    jobs._profile_facts_waiting = MagicMock(return_value=(True, None))
     assert jobs._has_new_activity_for_job(job) == (True, None)
-    jobs._profile_needs_rebuild.assert_called_once_with("casey", "user")
+    jobs._profile_facts_waiting.assert_called_once_with("casey", "user")
     assert jobs._create_task_for_job(job).payload["entity_id"] == "casey"
 
     owner.id = ""

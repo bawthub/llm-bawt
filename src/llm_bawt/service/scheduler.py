@@ -595,47 +595,16 @@ class JobScheduler:
                 return None
             return float(latest_ts)
 
-    def _profile_needs_rebuild(self, entity_id: str, entity_type: str) -> tuple[bool, str | None]:
-        """Check if profile attributes were modified after the last summary build."""
-        safe_entity_id = (entity_id or "").strip().lower()
-        safe_entity_type = (entity_type or "user").strip().lower()
-        if not safe_entity_id:
-            return False, "No entity_id"
+    def _profile_facts_waiting(self, entity_id: str, entity_type: str) -> tuple[bool, str | None]:
+        """Whether the profile has new facts to curate, the job's only work."""
+        from ..profiles import STATUS_CANDIDATE, EntityType
+        from .dependencies import get_profile_manager
 
-        with self.engine.connect() as conn:
-            attr_row = conn.execute(
-                text(
-                    """
-                    SELECT MAX(updated_at) AS latest_updated_at
-                    FROM entity_profile_attributes
-                    WHERE entity_id = :entity_id
-                      AND entity_type = :entity_type
-                    """
-                ),
-                {"entity_id": safe_entity_id, "entity_type": safe_entity_type},
-            ).fetchone()
-            summary_row = conn.execute(
-                text(
-                    """
-                    SELECT summary_updated_at
-                    FROM entity_profiles
-                    WHERE entity_id = :entity_id
-                      AND entity_type = :entity_type
-                    """
-                ),
-                {"entity_id": safe_entity_id, "entity_type": safe_entity_type},
-            ).fetchone()
-
-            latest_attr = attr_row[0] if attr_row and isinstance(attr_row[0], datetime) else None
-            summary_at = summary_row[0] if summary_row and isinstance(summary_row[0], datetime) else None
-
-            if latest_attr is None:
-                return False, "No profile attributes found"
-            if summary_at is None:
-                return True, "Profile summary has never been built"
-            if latest_attr > summary_at:
-                return True, None
-            return False, "No profile attribute changes since last summary build"
+        waiting = get_profile_manager(self.task_processor.config).attributes_with_status(
+            EntityType(entity_type), entity_id, (STATUS_CANDIDATE,))
+        if waiting:
+            return True, f"{len(waiting)} new profile fact(s) to review"
+        return False, "No new profile facts to review"
 
     def _has_pending_history_summaries(
         self,
@@ -758,7 +727,7 @@ class JobScheduler:
                 entity_id = profile_entity(config.get("entity_id"), entity_type)
                 if not entity_id:
                     return False, "This install has no owner account yet"
-                return self._profile_needs_rebuild(entity_id, entity_type)
+                return self._profile_facts_waiting(entity_id, entity_type)
 
             if job.job_type == JobType.MEDIA_GC:
                 # Always-on: GC sweep is cheap when there are no orphans

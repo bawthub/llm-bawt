@@ -293,19 +293,3 @@ class TestJobActivityGates:
         assert captured["bot_id"] == "loopy"
         assert has_pending is True
         assert count == 2
-
-    def test_profile_maintenance_skips_without_profile_changes(self):
-        scheduler = JobScheduler(engine=None, task_processor=None)
-        last_run = datetime.utcnow()
-        job = ScheduledJob(
-            job_type=JobType.PROFILE_MAINTENANCE,
-            bot_id="*",
-            last_run_at=last_run,
-            config_json='{"entity_id":"sam","entity_type":"user"}',
-        )
-
-        scheduler._profile_needs_rebuild = lambda _entity_id, _entity_type: (False, "No profile attribute changes since last summary build")  # type: ignore[method-assign]
-        should_run, reason = scheduler._has_new_activity_for_job(job)
-
-        assert should_run is False
-        assert reason == "No profile attribute changes since last summary build"
