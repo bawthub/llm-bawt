@@ -38,7 +38,9 @@ PRIVATE_COMPLETION_FIELDS = (
     "_type", "turn_id", "lane", "assistant_message_id", "bot_id", "user_id", "session_id",
     "status", "end_reason", "token_usage", "balance_update", "model", "ts",
 )
-PRIVATE_REPLY_LOST = "The app restarted before this private reply was delivered, and private replies are not saved."
+PRIVATE_REPLY_LOST = (
+    "This private reply is gone: the conversation ended or the app restarted before it was delivered."
+)
 
 
 class SessionPersistence(ABC):
@@ -146,7 +148,8 @@ class _PrivateSession:
     touched: float
     owner: tuple[str, str] | None = None
     messages: list[Any] = field(default_factory=list)
-    #: turn id -> what that turn said (see ``EphemeralSink``)
+    #: turn id -> what that turn said (see ``EphemeralSink``). Only turns that
+    #: started in this entry are here.
     turns: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -156,6 +159,10 @@ class PrivateHistoryStore:
     Keyed by session. A session's content is dropped when it ends: the user
     moves the same bot to another session, deletes it, it sits idle past
     ``PRIVATE_IDLE_SECONDS``, or the app restarts. Nothing touches disk.
+
+    Only a turn starting (``claim``) opens an entry. Every other write needs
+    the entry it belongs to, so one that arrives after the session ended is
+    dropped instead of bringing the conversation back.
     """
 
     def __init__(self, idle_seconds: float = PRIVATE_IDLE_SECONDS, clock: Callable[[], float] = time.monotonic):
@@ -168,20 +175,25 @@ class PrivateHistoryStore:
         for sid in [sid for sid, entry in self._sessions.items() if now - entry.touched > self._idle]:
             del self._sessions[sid]
 
-    def _touch(self, session_id: str) -> _PrivateSession:
-        """The session's entry, created if needed. Caller holds the lock."""
+    def _live(self, session_id: str, turn_id: str | None = None) -> _PrivateSession | None:
+        """The session's entry, kept alive by this write; ``None`` when it has
+        ended, or when ``turn_id`` started before it. Caller holds the lock."""
         now = self._clock()
         self._sweep(now)
-        entry = self._sessions.setdefault(session_id, _PrivateSession(now))
+        entry = self._sessions.get(session_id)
+        if entry is None or (turn_id is not None and turn_id not in entry.turns):
+            return None
         entry.touched = now
         return entry
 
-    def append(self, session_id: str, message: Any) -> None:
+    def append(self, session_id: str, message: Any, turn_id: str | None = None) -> None:
         """Add one message; a repeated write of the same id changes nothing."""
         with self._lock:
-            messages = self._touch(session_id).messages
-            if message.db_id is None or all(message.db_id != kept.db_id for kept in messages):
-                messages.append(message)
+            entry = self._live(session_id, turn_id)
+            if entry is not None and (
+                message.db_id is None or all(message.db_id != kept.db_id for kept in entry.messages)
+            ):
+                entry.messages.append(message)
 
     def messages(self, session_id: str) -> list[Any]:
         with self._lock:
@@ -192,7 +204,9 @@ class PrivateHistoryStore:
     def keep_turn(self, session_id: str, turn_id: str, **content: Any) -> None:
         """Hold what a turn has said so far, or its final reply."""
         with self._lock:
-            self._touch(session_id).turns.setdefault(turn_id, {}).update(content)
+            entry = self._live(session_id, turn_id)
+            if entry is not None:
+                entry.turns[turn_id].update(content)
 
     def turn(self, session_id: str, turn_id: str) -> dict[str, Any]:
         with self._lock:
@@ -212,9 +226,17 @@ class PrivateHistoryStore:
             for sid in [sid for sid, entry in self._sessions.items() if entry.owner == owner and sid != session_id]:
                 del self._sessions[sid]
 
-    def claim(self, session_id: str, bot_id: str | None, user_id: str | None) -> None:
+    def claim(self, session_id: str, bot_id: str | None, user_id: str | None,
+              turn_id: str | None = None) -> None:
+        """A turn starts in ``session_id``: open its entry if it has none."""
         with self._lock:
-            self._touch(session_id).owner = (bot_id, user_id or "") if bot_id else None
+            now = self._clock()
+            self._sweep(now)
+            entry = self._sessions.setdefault(session_id, _PrivateSession(now))
+            entry.touched = now
+            entry.owner = (bot_id, user_id or "") if bot_id else None
+            if turn_id:
+                entry.turns.setdefault(turn_id, {})
 
     def end(self, session_id: str | None) -> None:
         if session_id:
@@ -277,9 +299,9 @@ class EphemeralSink(SessionPersistence):
         self.session_id = session_id
         self._store = store if store is not None else PRIVATE_HISTORY
 
-    def _append(self, message: Any) -> None:
+    def _append(self, message: Any, turn_id: str | None = None) -> None:
         message.session_id = self.session_id
-        self._store.append(self.session_id, message)
+        self._store.append(self.session_id, message, turn_id)
 
     def add_history_message(self, history_manager, role, content, message_id=None,
                             attachments=None, reasoning=None, session_id=None, author=None, **_):
@@ -299,13 +321,13 @@ class EphemeralSink(SessionPersistence):
 
     def add_memory_message(self, memory_client, role, content, session_id=None, _timestamp=None,
                            message_id=None, attachments=None, reasoning=None,
-                           author_entity_type=None, author_entity_id=None, *_, **__):
+                           author_entity_type=None, author_entity_id=None, *_, turn_id=None, **__):
         from ..models.message import Message
 
         self._append(Message(
             role, content, time.time(), db_id=message_id, session_id=self.session_id,
             author_entity_type=author_entity_type, author_entity_id=author_entity_id,
-        ))
+        ), turn_id)
         return message_id
 
     def load_history(self, history_manager, session_id):
@@ -349,8 +371,8 @@ class EphemeralSink(SessionPersistence):
         return {name: kept.get(name, value) for name, value in stored.items()}
 
     def store_snapshot(self, snapshot):
-        """The saved copy is what open chats get if the app stops before the
-        reply reaches them: the turn ended, and its reply is gone."""
+        """The saved copy is what open chats get if the session ends or the
+        app stops before the reply reaches them: the turn ended, its reply is gone."""
         self._store.keep_turn(self.session_id, snapshot["turn_id"], snapshot=copy.deepcopy(snapshot))
         completion = {name: snapshot["completion"].get(name) for name in PRIVATE_COMPLETION_FIELDS}
         if completion["status"] == "completed":
@@ -367,7 +389,8 @@ class EphemeralSink(SessionPersistence):
         return copy.deepcopy(kept) if kept is not None else stored
 
     def add_terminal_reply(self, snapshot) -> None:
-        """Add an ended turn's reply to the session. Safe to repeat."""
+        """Add an ended turn's reply to the session it ran in, if that has not
+        ended since. Safe to repeat."""
         from ..memory.heard_cut import PENDING_CUTS
 
         # A cut keeps the whole reply in the turn log so it can be undone; a
@@ -376,12 +399,13 @@ class EphemeralSink(SessionPersistence):
         if snapshot.get("tool_context"):
             self.add_memory_message(
                 None, "system", f"[Tool Results]\n{snapshot['tool_context']}",
-                message_id=snapshot["tools_message_id"],
+                message_id=snapshot["tools_message_id"], turn_id=snapshot["turn_id"],
             )
         if snapshot.get("response_text"):
             self.add_memory_message(
                 None, "assistant", snapshot["response_text"], message_id=snapshot["assistant_message_id"],
                 author_entity_type="bot", author_entity_id=snapshot["completion"]["bot_id"],
+                turn_id=snapshot["turn_id"],
             )
 
 
@@ -443,7 +467,7 @@ def bind_turn_for_session(turn_id: str | None, session_id: str | None,
     PRIVATE_HISTORY.enter(session_id, bot_id, user_id)
     sink = persistence_for_session(session_id)
     if sink.private and session_id:
-        PRIVATE_HISTORY.claim(session_id, bot_id, user_id)
+        PRIVATE_HISTORY.claim(session_id, bot_id, user_id, turn_id)
     bind_turn(turn_id, sink)
     return sink
 

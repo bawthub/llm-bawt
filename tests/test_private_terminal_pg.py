@@ -7,8 +7,12 @@ import json
 import pytest
 import redis.asyncio as aioredis
 from sqlalchemy import text
+from sqlmodel import SQLModel
 
 from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
+from llm_bawt.approval_models import ToolApprovalRequest
+from llm_bawt.service.chat_pending_questions import PendingQuestion
+from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
 from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
@@ -33,6 +37,7 @@ def private_turn(rig, private_redis, monkeypatch):
     turn = insert_turn(
         protocol.engine, bot_id=rig.bot, user_id=rig.user, history_session_id=rig.session_id,
     )
+    persistence.bind_turn_for_session(turn, rig.session_id, rig.bot, rig.user)
     rows = terminal_message_rows(protocol.engine, rig.bot)
     stream = f"{UNIFIED_EVENTS_PREFIX}{rig.bot}:{rig.user}"
 
@@ -114,6 +119,29 @@ def test_a_restart_before_delivery_ends_the_turn_and_says_the_reply_is_gone(priv
     assert "hush" not in saved_text(protocol, turn, rows)
 
 
+@pytest.mark.parametrize("reopened", [False, True])
+def test_a_reply_delivered_late_does_not_bring_the_conversation_back(private_turn, monkeypatch, reopened):
+    """The session ends after delivery has read the reply, before it is added."""
+    protocol, turn, rows, publish = private_turn
+    session_id = finish(protocol, turn).snapshot["history_session_id"]
+    load = protocol.load_projection
+
+    def load_then_end(lease):
+        projection = load(lease)
+        assert projection.snapshot["response_text"] == "hush answer"
+        persistence.PRIVATE_HISTORY.end(session_id)
+        if reopened:
+            persistence.PRIVATE_HISTORY.claim(session_id, "bot", "user", "a-later-turn")
+        return projection
+
+    monkeypatch.setattr(protocol, "load_projection", load_then_end)
+    publish()
+
+    assert persistence.PRIVATE_HISTORY.messages(session_id) == []
+    assert (session_id in persistence.PRIVATE_HISTORY) is reopened
+    assert "hush" not in saved_text(protocol, turn, rows)
+
+
 def test_stop_keeps_what_was_said_for_open_chats_only(private_turn):
     protocol, turn, rows, publish = private_turn
     protocol.write_partial(protocol.claim(turn), text_value="hush so far")
@@ -128,6 +156,8 @@ def test_stop_keeps_what_was_said_for_open_chats_only(private_turn):
 
 def test_recovery_in_the_same_process_reads_the_reply_so_far(private_turn):
     protocol, turn, _rows, _publish = private_turn
+    SQLModel.metadata.create_all(protocol.engine, tables=[
+        model.__table__ for model in (ToolCallRecord, PendingQuestion, ToolApprovalRequest)])
     protocol.write_partial(protocol.claim(turn), text_value="hush so far", reasoning="hush thinking")
     expire(protocol.engine, turn)
     row = load_recovery_evidence(protocol, protocol.claim(turn)).row

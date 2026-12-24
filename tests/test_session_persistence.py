@@ -88,6 +88,7 @@ def test_private_session_resolves_ephemeral_sink_and_binds_turn():
 
 def test_ephemeral_sink_round_trips_history_in_memory_only():
     store = sp.PrivateHistoryStore()
+    store.claim("priv-1", "bot", "u")
     sink = sp.EphemeralSink("priv-1", store=store)
     history = MagicMock()
     history.messages = []
@@ -113,13 +114,32 @@ def test_private_history_is_dropped_when_the_session_ends():
     store.enter("s-normal", "bot", "u")
     assert store.messages("priv-a") == [] and "priv-a" not in store
     # Explicit end (delete).
+    store.claim("priv-b", "bot", "u")
     store.append("priv-b", msg)
     sp.PrivateHistoryStore.end(store, "priv-b")
     assert "priv-b" not in store
     # Idle expiry.
+    store.claim("priv-c", "bot", "u")
     store.append("priv-c", msg)
     now[0] = 101
     assert store.messages("priv-c") == []
+
+
+def test_a_late_write_never_brings_an_ended_private_session_back():
+    store = sp.PrivateHistoryStore()
+    store.claim("priv-1", "bot", "u", "old")
+    store.keep_turn("priv-1", "old", response_text="so far")
+    store.end("priv-1")
+    store.append("priv-1", MagicMock())
+    store.keep_turn("priv-1", "old", response_text="secret")
+    assert "priv-1" not in store
+    # Reopened by a new turn: the old turn still has no place in it.
+    store.claim("priv-1", "bot", "u", "new")
+    store.append("priv-1", MagicMock(), "old")
+    store.keep_turn("priv-1", "old", response_text="secret")
+    assert store.messages("priv-1") == [] and store.turn("priv-1", "old") == {}
+    store.append("priv-1", MagicMock(), "new")
+    assert len(store.messages("priv-1")) == 1
 
 
 def test_bind_turn_for_session_ends_the_owners_other_private_sessions(monkeypatch):
