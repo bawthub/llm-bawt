@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **the migrations own every shared table (TASK-3977).** Head is `0045_studio_links`.
+Status: **the migrations own every shared table (TASK-3977).** Head is `0046_missed_dismissed`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -67,6 +67,7 @@ filled from its turn logs, and a balance kept in the `anthropic_api_balance_anch
 `0044_finish_drops` retries the index and column drops `0020` and `0037` skip while their table is busy, and
 clears quota fallbacks whose endpoint is gone.
 `0045_studio_links` lets a `media_generations` row point at a picture a bot made, and links the ones made before.
+`0046_missed_dismissed` adds `prompt_occurrences.missed_dismissed_at`.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

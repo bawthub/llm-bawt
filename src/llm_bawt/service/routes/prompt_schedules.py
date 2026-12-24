@@ -1,4 +1,5 @@
 """User-owned prompt schedule API; ordinary LAN trust and UI identity boundary."""
+import asyncio
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
@@ -12,6 +13,7 @@ from llm_bawt.bot_access.service import SERVICE_HEADER, open_service_capability
 
 from ..dependencies import get_profile_manager, get_service
 from ...delivery.prompt_capabilities import resolve_prompt_target
+from .. import coming_up
 from ..prompt_schedule_identity import CREATE_PURPOSE, create_invocation
 from ..prompt_schedule_management import PromptManagement
 from ..prompt_timing import PromptTiming, resolve_local
@@ -30,12 +32,18 @@ async def publish_change(user, identifier):
         logging.getLogger(__name__).warning("Schedule change event unavailable", exc_info=True)
 
 
+def publish_coming_up(user):
+    coming_up.publish(management().engine, user)
+
+
 async def notify_mutations(request: Request):
     yield
     # This runs after the response and its background tasks, so a task added
     # here would never run: publish directly.
     if request.method in {"POST", "PATCH", "DELETE"} and request.url.path.rsplit("/", 1)[-1] not in {"preview", "resolve-local"}:
-        await publish_change(owner(request.query_params.get("user")), request.path_params.get("identifier"))
+        user = owner(request.query_params.get("user"))
+        await publish_change(user, request.path_params.get("identifier"))
+        await asyncio.to_thread(publish_coming_up, user)
 
 
 router = APIRouter(prefix="/v1/prompt-schedules", tags=["Prompt schedules"],
@@ -106,6 +114,11 @@ class LocalTime(BaseModel):
     local: datetime
     timezone: str
     offset_minutes: int | None = Field(default=None, ge=-1440, le=1440)
+
+
+class DismissMissed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dismissed: bool = True
 
 
 class RunNow(BaseModel):
@@ -211,6 +224,12 @@ def create(body: CreateSchedule, user: str = Query(...), creator_bot_id: str | N
     return management().create(user, body, creator_bot_id=creator_bot_id)
 
 
+@router.get("/coming-up")
+def list_coming_up(user: str = Query(...)):
+    """The person's own reminders and reports, for the homepage."""
+    return coming_up.read(management().engine, owner(user))
+
+
 @router.get("/{identifier}")
 def get(identifier: str, user: str = Query(...)):
     return management().get(owner(user), identifier)
@@ -245,6 +264,12 @@ def resume(identifier: str, user: str = Query(...)):
     return management().lifecycle(owner(user), identifier, "resume")
 
 
+@router.post("/{identifier}/restore")
+def restore(identifier: str, user: str = Query(...)):
+    """Undo a cancel."""
+    return management().lifecycle(owner(user), identifier, "restore")
+
+
 @router.delete("/{identifier}")
 def cancel(identifier: str, user: str = Query(...)):
     return management().lifecycle(owner(user), identifier, "cancel")
@@ -267,3 +292,11 @@ def runs(identifier: str, user: str = Query(...), limit: int = Query(50, ge=1, l
 @router.post("/{identifier}/runs/{run_id}/cancel", status_code=202)
 def cancel_run(identifier: str, run_id: str, user: str = Query(...)):
     return management().cancel_run(owner(user), identifier, run_id)
+
+
+@router.post("/{identifier}/runs/{run_id}/dismiss")
+def dismiss_run(identifier: str, run_id: str, body: DismissMissed, user: str = Query(...)):
+    """Hide the notice that a run didn't go off, or bring it back."""
+    if not coming_up.dismiss_missed(management().engine, owner(user), identifier, run_id, body.dismissed):
+        raise HTTPException(404, "Run not found")
+    return {"dismissed": body.dismissed}
