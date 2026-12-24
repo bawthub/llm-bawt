@@ -195,7 +195,7 @@ def test_real_reddit_failure_is_not_an_answer_in_mcp(reddit, monkeypatch):
 
 @pytest.mark.parametrize("provider,kind", [("tavily", "web"), ("tavily", "news"),
                                           ("reddit", "reddit"), ("ddg", "news")])
-def test_real_provider_failures_reach_direct_tool_as_errors(request, provider, kind):
+def test_real_provider_failures_reach_direct_tool_as_errors(request, monkeypatch, provider, kind):
     client = request.getfixturevalue(provider)
     if provider == "tavily":
         client._client.search.side_effect = RuntimeError(PRIVATE)
@@ -203,6 +203,10 @@ def test_real_provider_failures_reach_direct_tool_as_errors(request, provider, k
         client._client.post.side_effect = RuntimeError(PRIVATE)
     else:
         client._client.news.side_effect = RuntimeError(PRIVATE)
+    # The web type opens its own clients; news and reddit use the executor's.
+    monkeypatch.setattr(multi, "available_providers", lambda config: [client.PROVIDER])
+    monkeypatch.setattr(multi, "is_search_available", lambda provider=None: False)
+    monkeypatch.setattr(multi, "get_search_client", lambda *args, **kwargs: client)
     executor = ToolExecutor(user_id="test-user", search_client=client)
     response = executor.execute(ToolCall(
         name="search", arguments={"type": kind, "query": "query"}, raw_text=""))

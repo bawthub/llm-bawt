@@ -149,32 +149,6 @@ class SearchClient(ABC):
         del time_range  # Not used by the default implementation
         return self.search(f"site:reddit.com {query}".strip(), max_results=max_results)
     
-    def format_results_for_llm(self, results: list[SearchResult]) -> str:
-        """Format search results for injection into LLM context.
-        
-        Produces a clean, readable format optimized for LLM consumption.
-        
-        Args:
-            results: List of search results
-            
-        Returns:
-            Formatted string suitable for tool result injection
-        """
-        if not results:
-            return "No results found for your search query."
-        
-        lines = [f"Found {len(results)} results:\n"]
-        
-        for i, result in enumerate(results, 1):
-            lines.append(f"{i}. **{result.title}**")
-            lines.append(f"   {result.snippet}")
-            lines.append(f"   Source: {result.url}")
-            if result.score is not None:
-                lines.append(f"   Relevance: {result.score:.2f}")
-            lines.append("")  # Blank line between results
-        
-        return "\n".join(lines)
-    
     def is_available(self) -> bool:
         """Check if this search client is properly configured and available.
         
@@ -182,3 +156,18 @@ class SearchClient(ABC):
         Override for clients that need API keys or other configuration.
         """
         return True
+
+
+def format_results_for_llm(results: list[SearchResult]) -> str:
+    """Search results as the numbered text a tool result carries."""
+    if not results:
+        return "No results found for your search query."
+    lines = [f"Found {len(results)} results:\n"]
+    for i, result in enumerate(results, 1):
+        lines.append(f"{i}. **{result.title}**")
+        lines.append(f"   {result.snippet}")
+        lines.append(f"   Source: {result.url}")
+        if result.score is not None:
+            lines.append(f"   Relevance: {result.score:.2f}")
+        lines.append("")  # Blank line between results
+    return "\n".join(lines)

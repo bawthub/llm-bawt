@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
@@ -87,6 +88,19 @@ class SearchOutcome:
     # Fallback provider -> the keyed web providers it stood in for (TASK-1619).
     fallbacks: dict[str, list[str]] = field(default_factory=dict)
 
+    @property
+    def note(self) -> str | None:
+        """Says which provider stood in for which, when one did."""
+        return " ".join(
+            f"{', '.join(failed)} failed (see errors); these results are from {fb} instead."
+            for fb, failed in self.fallbacks.items()) or None
+
+    def problem(self, config: "Config") -> str | None:
+        """Why there are no results, when that is a failure rather than an empty answer."""
+        if self.errors:
+            return None if self.results else " ".join(self.errors.values())
+        return None if self.providers else get_search_unavailable_reason(config)
+
 
 def _open_clients(config: "Config", provider_list: list[SearchProvider], max_results: int,
                   errors: dict[str, str]) -> list[tuple[SearchProvider, SearchClient]]:
@@ -107,6 +121,7 @@ async def search_all_detailed(
     *,
     max_results: int = 5,
     providers: list[SearchProvider | str] | None = None,
+    preferred: SearchProvider | None = None,
 ) -> SearchOutcome:
     """Fan ``query`` out to every configured provider in parallel and merge.
 
@@ -122,6 +137,8 @@ async def search_all_detailed(
             429), DuckDuckGo runs as a fallback: it answers under its own
             name, the failures stay in ``errors`` and ``fallbacks`` records
             what it stood in for.
+        preferred: Without ``providers``, ask only this one instead of every
+            configured provider. DuckDuckGo stands in for it, and says so.
 
     Returns:
         A :class:`SearchOutcome`. Results are interleaved round-robin across
@@ -129,7 +146,9 @@ async def search_all_detailed(
         tagged with its ``source``.
     """
     outcome = SearchOutcome()
-    if providers is None:
+    if providers is None and preferred is not None:
+        provider_list = [preferred]
+    elif providers is None:
         provider_list = await asyncio.to_thread(available_providers, config)
     else:
         provider_list = []
@@ -152,7 +171,7 @@ async def search_all_detailed(
         try:
             # search() is blocking (httpx sync / ddgs) — offload to a thread so
             # all providers run concurrently.
-            results = await asyncio.to_thread(client.search, query, max_results)
+            results = await asyncio.to_thread(client.search, query, max_results=max_results)
         except SearchError as e:
             outcome.errors[prov.value] = str(e)
             return None
@@ -172,7 +191,8 @@ async def search_all_detailed(
 
     # Default fan-out only: keyed web providers bench DuckDuckGo, so when all
     # of them fail there'd be no web results at all. Run it as the fallback.
-    failed_web = [p.value for p in provider_list if p in _KEYED_WEB and p.value in outcome.errors]
+    web = (*_KEYED_WEB, preferred)
+    failed_web = [p.value for p in provider_list if p in web and p.value in outcome.errors]
     if (providers is None and failed_web
             and not any(p.value in outcome.providers for p in _KEYED_WEB)
             and SearchProvider.DUCKDUCKGO not in provider_list
@@ -204,3 +224,11 @@ async def search_all_detailed(
 
     outcome.results = merged
     return outcome
+
+
+def search_all(config: "Config", query: str, *, max_results: int,
+               preferred: SearchProvider | None = None) -> SearchOutcome:
+    """:func:`search_all_detailed` for a synchronous caller, on its own loop's thread."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, search_all_detailed(
+            config, query, max_results=max_results, preferred=preferred)).result()

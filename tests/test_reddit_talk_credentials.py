@@ -241,7 +241,7 @@ def test_an_existing_executor_follows_a_reddit_disconnect_or_rotation(monkeypatc
 
 
 def _executor_searches(monkeypatch, config, initial, admission):
-    """An executor holding ``initial``; returns ``search()`` and the list of who served."""
+    """An executor holding ``initial`` for news; returns ``search()`` and the list of who served."""
     from llm_bawt.search.ddgs_client import DuckDuckGoClient
     from llm_bawt.search.reddit_client import RedditSearchClient
     from llm_bawt.tools.executor import ToolExecutor
@@ -250,11 +250,11 @@ def _executor_searches(monkeypatch, config, initial, admission):
     calls: list[str] = []
     monkeypatch.setattr(RedditSearchClient, "search",
                         lambda self, query, **_kw: calls.append(self._client_secret) or [])
-    monkeypatch.setattr(DuckDuckGoClient, "search", lambda self, query, **_kw: calls.append("ddg") or [])
+    monkeypatch.setattr(DuckDuckGoClient, "search_news", lambda self, query, **_kw: calls.append("ddg") or [])
     executor = ToolExecutor(user_id="synthetic", config=config, search_client=initial, **admission)
 
     def search():
-        executor.execute(ToolCall(name="search", arguments={"query": "q"}, raw_text=""))
+        executor.execute(ToolCall(name="search", arguments={"type": "news", "query": "q"}, raw_text=""))
 
     return search, calls
 

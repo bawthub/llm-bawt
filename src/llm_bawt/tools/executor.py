@@ -530,68 +530,60 @@ class ToolExecutor:
 
     def _execute_search(self, tool_call: ToolCall) -> str:
         """Execute search tool - web, news, or reddit search."""
-        self._ensure_search_client()
-        if not self.search_client:
-            error_msg = "Web search not available"
-            if self.config:
-                try:
-                    from ..search import get_search_unavailable_reason
-                    error_msg = get_search_unavailable_reason(self.config)
-                except Exception:
-                    pass
-            return format_tool_result(
-                tool_call.name,
-                None,
-                error=error_msg
-            )
-
-        search_type = tool_call.arguments.get("type", "web").lower()
-        query = tool_call.arguments.get("query", "")
-        max_results = tool_call.arguments.get("max_results", tool_call.arguments.get("n_results", 5))
+        args = tool_call.arguments
+        search_type = args.get("type", "web").lower()
+        query = args.get("query", "")
+        max_results = args.get("max_results", args.get("n_results", 5))
 
         if not query:
+            return format_tool_result(tool_call.name, None, error="Missing required parameter: query")
+        if search_type not in ("web", "news", "reddit"):
             return format_tool_result(
-                tool_call.name,
-                None,
-                error="Missing required parameter: query"
-            )
-
+                tool_call.name, None,
+                error=f"Invalid search type: '{search_type}'. Use 'web', 'news', or 'reddit'.")
         try:
-            if search_type == "news":
-                time_range = tool_call.arguments.get("time_range", "w")
-                results = self.search_client.search_news(
-                    query,
-                    max_results=max_results,
-                    time_range=time_range,
-                )
-                logger.info(f"News search '{query}' returned {len(results)} results")
-            elif search_type == "reddit":
-                time_range = tool_call.arguments.get("time_range", "w")
-                results = self.search_client.search_reddit(
-                    query,
-                    max_results=max_results,
-                    time_range=time_range,
-                )
-                logger.info(f"Reddit search '{query}' returned {len(results)} results")
-            elif search_type == "web":
-                results = self.search_client.search(query, max_results=max_results)
-                logger.info(f"Web search '{query}' returned {len(results)} results")
+            if search_type == "web":
+                formatted = self._search_web(query, int(max_results))
             else:
-                return format_tool_result(
-                    tool_call.name,
-                    None,
-                    error=f"Invalid search type: '{search_type}'. Use 'web', 'news', or 'reddit'."
-                )
-
-            formatted = self.search_client.format_results_for_llm(results)
-            note = self._search_fallback_note()
-            if note:
-                formatted = f"{note}\n\n{formatted}"
-            return format_tool_result(tool_call.name, formatted)
-
+                formatted = self._search_one(search_type, query, max_results, args.get("time_range", "w"))
         except Exception as e:
             logger.error(f"Search failed: {e}")
             return format_tool_result(tool_call.name, None, error=str(e))
+        return format_tool_result(tool_call.name, formatted)
+
+    def _search_web(self, query: str, max_results: int) -> str:
+        """The same fan-out the ``web_search`` MCP tool answers from, or ``SEARCH_PROVIDER`` alone."""
+        from ..search.base import format_results_for_llm
+        from ..search.factory import configured_provider
+        from ..search.multi import search_all
+
+        outcome = search_all(self.config, query, max_results=max_results,
+                             preferred=configured_provider(self.config))
+        problem = outcome.problem(self.config)
+        if problem:
+            raise RuntimeError(problem)
+        logger.info(f"Web search '{query}' returned {len(outcome.results)} results from {outcome.providers}")
+        formatted = format_results_for_llm(outcome.results[:max_results])
+        if outcome.errors:
+            note = " ".join([*outcome.errors.values(), *([outcome.note] if outcome.note else [])])
+            formatted = f"Note: {note}\n\n{formatted}"
+        return formatted
+
+    def _search_one(self, search_type: str, query: str, max_results: int, time_range: str) -> str:
+        """News or Reddit search on the one selected provider."""
+        from ..search import get_search_unavailable_reason
+        from ..search.base import format_results_for_llm
+
+        self._ensure_search_client()
+        if not self.search_client:
+            raise RuntimeError(get_search_unavailable_reason(self.config)
+                               if self.config else "Web search not available")
+        search = self.search_client.search_news if search_type == "news" else self.search_client.search_reddit
+        results = search(query, max_results=max_results, time_range=time_range)
+        logger.info(f"{search_type} search '{query}' returned {len(results)} results")
+        note = self._search_fallback_note()
+        formatted = format_results_for_llm(results)
+        return f"{note}\n\n{formatted}" if note else formatted
 
     def _search_fallback_note(self) -> str | None:
         """Say so when a stand-in served the configured provider's search.

@@ -456,5 +456,5 @@ def test_the_search_tool_says_when_ddg_stood_in_for_the_configured_provider(monk
     outcomes["brave"] = ConnectionUnavailable("not_connected")
     stood_in = search()
     assert "https://d.example" in stood_in
-    assert "These results are from duckduckgo instead." in stood_in
+    assert "brave failed (see errors); these results are from duckduckgo instead." in stood_in
     assert "Settings → Integrations (/settings/integrations)" in stood_in

@@ -106,6 +106,12 @@ def _as_provider(value: SearchProvider | str | None, unknown: str) -> SearchProv
         return None
 
 
+def configured_provider(config: "Config") -> SearchProvider | None:
+    """The one provider ``SEARCH_PROVIDER`` names, or None to use what is connected."""
+    configured = getattr(config, "SEARCH_PROVIDER", None)
+    return _as_provider(configured, "Unknown search provider in config: %s") if configured else None
+
+
 def _select(config: "Config", provider: SearchProvider | str | None,
             ) -> tuple[SearchProvider, Credentials | None] | None:
     """The provider to serve and its credentials, before any fallback.
@@ -115,9 +121,7 @@ def _select(config: "Config", provider: SearchProvider | str | None,
     """
     chosen = _as_provider(provider, "Unknown search provider: %s")
     if chosen is None:
-        configured = getattr(config, "SEARCH_PROVIDER", None)
-        if configured:
-            chosen = _as_provider(configured, "Unknown search provider in config: %s")
+        chosen = configured_provider(config)
     if chosen is None:
         for keyed, (label, _library, _needs) in _KEYED.items():
             creds = _credentials(config, keyed)

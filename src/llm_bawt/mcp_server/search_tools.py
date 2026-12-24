@@ -150,16 +150,11 @@ async def web_search(
     }
     if outcome.fallbacks:
         response["fallbacks"] = outcome.fallbacks
-        response["note"] = " ".join(
-            f"{', '.join(failed)} failed (see errors); these results are from {fb} instead."
-            for fb, failed in outcome.fallbacks.items())
+        response["note"] = outcome.note
     if outcome.errors:
         response["errors"] = outcome.errors
-        if not outcome.results:
-            response["error"] = " ".join(outcome.errors.values())
-    elif not outcome.providers:
-        from llm_bawt.search import get_search_unavailable_reason
-        response["error"] = get_search_unavailable_reason(config)
+    if problem := outcome.problem(config):
+        response["error"] = problem
 
     logger.info("web_search %r → %d results from %s; failed: %s",
                 q, len(outcome.results), outcome.providers, sorted(outcome.errors))

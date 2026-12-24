@@ -209,15 +209,17 @@ def test_tool_call_limit_allows_exactly_the_configured_count(limit, expected_ok)
     assert len(ok) == expected_ok
 
 
-def test_search_honours_n_results_alias_from_react():
+def test_search_honours_n_results_alias_from_react(monkeypatch):
+    from llm_bawt.search import multi
+
     seen = {}
 
-    class Search:
-        def search(self, query, max_results=5, **kw):
-            seen["max"] = max_results
-            return []
+    def search_all(config, query, *, max_results, preferred):
+        seen["max"] = max_results
+        return multi.SearchOutcome(providers=["brave"])
 
-    ex = _executor(search_client=Search())
+    monkeypatch.setattr(multi, "search_all", search_all)
+    ex = _executor()
     ex.execute(ToolCall(name="search", arguments={"query": "tea", "n_results": 2}, raw_text=""))
     assert seen["max"] == 2
 
