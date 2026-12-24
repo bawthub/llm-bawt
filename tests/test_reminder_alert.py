@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 
@@ -168,8 +169,16 @@ async def test_what_counts_as_alerted(rig, bell, status, result, done):  # noqa:
 async def test_a_sweep_sends_each_due_alert_once(rig, bell):  # noqa: F811
     run, _ = fire(rig, "succeeded")
     alerts = ReminderAlerts(rig.engine)
+    deliver, release = alerts._deliver, asyncio.Event()
+
+    async def held(alert):
+        await release.wait()
+        return await deliver(alert)
+
+    alerts._deliver = held
     await alerts.send_due()
-    await alerts.send_due()
+    await alerts.send_due()  # the first is still on its way
+    release.set()
     await next(iter(alerts._sending.values()))
     await alerts.send_due()
     assert len(bell.pushes) == 1 and occurrence(rig, run).user_alert == "sent"
