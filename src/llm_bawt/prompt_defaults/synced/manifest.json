@@ -147,12 +147,6 @@
       "format": "plain_text",
       "required_vars": [],
       "code_only": true
-    },
-    "tts-prepare": {
-      "title": "tts-prepare",
-      "category": "custom",
-      "format": "plain_text",
-      "required_vars": []
     }
   }
 }
