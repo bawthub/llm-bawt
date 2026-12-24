@@ -171,7 +171,7 @@ def make_app(monkeypatch, service, rows):
 @pytest.mark.parametrize("path", ["/v1/history", "/v1/history/around?message_id=m-one"])
 def test_history_routes_enrich_without_changing_generic_timeline(fixture, monkeypatch, path):
     engine, service, _ = fixture
-    row = seed(engine)
+    row = seed(engine, for_user=True)
     other = seed(engine, key="other", owner="bob")
     other["timestamp"] += 1
     app = make_app(monkeypatch, service, [row, other])
@@ -181,7 +181,7 @@ def test_history_routes_enrich_without_changing_generic_timeline(fixture, monkey
             payload = client.get(f"{path}{separator}bot_id=bot&user_id={owner}").json()
             assert len(payload["messages"]) == 2  # deliberately NOT a history ACL rewrite
             origins = [m["scheduler"] for m in payload["messages"] if m["scheduler"]]
-            assert [o["schedule_id"] for o in origins] == [expected]
+            assert [(o["schedule_id"], o["for_user"]) for o in origins] == [(expected, owner == "alice")]
             assert payload["messages"][0]["content"] == row["content"]
 
 
@@ -221,5 +221,6 @@ def test_session_route_owner_check_precedes_enrichment(fixture, monkeypatch):
         storage.get_messages.assert_not_called()
         accepted = client.get("/v1/sessions/s-one/messages?bot_id=bot&user=alice")
         assert accepted.status_code == 200
-        assert accepted.json()["messages"][0]["scheduler"]["occurrence_id"] == "run-one"
+        origin = accepted.json()["messages"][0]["scheduler"]
+        assert (origin["occurrence_id"], origin["for_user"]) == ("run-one", False)
     assert len(calls) == 1

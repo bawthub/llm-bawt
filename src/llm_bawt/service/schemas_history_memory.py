@@ -43,6 +43,7 @@ class ScheduledMessageOrigin(BaseModel):
     schedule_id: str
     occurrence_id: str
     scheduled_for: str
+    for_user: bool
 
 
 class SessionResumption(BaseModel):
