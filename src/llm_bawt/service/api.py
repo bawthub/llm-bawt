@@ -146,7 +146,7 @@ async def lifespan(app):
     # This ensures memory retrieval happens via MCP tools and can be logged clearly.
     _ensure_mcp_server(config)
 
-    # The normalized catalog is the only model authority. Migration/repair is
+    # The normalized catalog is the only model authority. Seeding/repair is
     # transactional and intentionally fatal: serving with unresolved bot pins is
     # worse than refusing startup with a concrete error.
     from ..memory.model_catalog_migration import ensure_model_catalog

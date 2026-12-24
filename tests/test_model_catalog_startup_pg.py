@@ -7,26 +7,17 @@ from llm_bawt.memory import model_catalog_migration as catalog
 from llm_bawt.runtime_settings import BotProfileStore
 
 pytestmark = pytest.mark.integration
-_STAMP = "SELECT obj_description('public.bot_profiles_check_model_endpoint()'::regprocedure, 'pg_proc')"
 
 
 @pytest.fixture
 def engine(private_app_pg):
     engine = BotProfileStore(private_app_pg).engine
     assert engine is not None
-    catalog.migrate_model_catalog(engine)
+    catalog.ensure_model_catalog(engine)
     return engine
 
 
-@pytest.mark.parametrize("unstamped", [False, True])
-def test_ready_catalog_needs_no_ddl_or_advisory_lock(engine, unstamped, monkeypatch):
-    if unstamped:
-        # Baseline adoption applies only while the current catalog equals the
-        # deployed baseline; any seed or DDL change moves past it and repairs.
-        monkeypatch.setattr(catalog, "_UNSTAMPED_BASELINE_VERSION", catalog._CATALOG_VERSION)
-        with engine.begin() as conn:
-            conn.execute(text("COMMENT ON FUNCTION public.bot_profiles_check_model_endpoint() IS NULL"))
-
+def test_a_ready_catalog_is_only_read(engine):
     def read_only(conn, *_):
         conn.exec_driver_sql("SET TRANSACTION READ ONLY")
         conn.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
@@ -40,24 +31,12 @@ def test_ready_catalog_needs_no_ddl_or_advisory_lock(engine, unstamped, monkeypa
         finally:
             event.remove(engine, "begin", read_only)
     assert result["startup_path"] == "read-only" and result["repaired_bots"] == []
-    with engine.connect() as conn:
-        assert conn.execute(text(_STAMP)).scalar_one() == (None if unstamped else catalog._CATALOG_VERSION)
 
 
-def test_old_version_runs_locked_repair_then_uses_read_only_path(engine, monkeypatch):
-    version = catalog._CATALOG_VERSION + " test-next-version"
-    monkeypatch.setattr(catalog, "_CATALOG_VERSION", version)
-    assert catalog.ensure_model_catalog(engine)["startup_path"] == "repair"
-    with engine.connect() as conn:
-        assert conn.execute(text(_STAMP)).scalar_one() == version
-    assert catalog.ensure_model_catalog(engine)["startup_path"] == "read-only"
-
-
-def test_missing_seed_and_constraint_take_repair_path(engine):
+def test_a_missing_access_path_takes_the_repair_path(engine):
     key = "local-llamacpp"
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM access_paths WHERE key=:key"), {"key": key})
-        conn.execute(text("ALTER TABLE models DROP CONSTRAINT models_pricing_threshold_nonnegative"))
     assert catalog.ensure_model_catalog(engine)["startup_path"] == "repair"
     with engine.connect() as conn:
         assert conn.execute(text("SELECT 1 FROM access_paths WHERE key=:key"), {"key": key}).scalar_one() == 1
@@ -89,12 +68,9 @@ def test_unresolved_assignment_still_fails_on_a_current_catalog(engine):
                 true, false, false, false, false, now(), now())
         """), {"endpoint": endpoint})
         conn.execute(text("UPDATE models SET key='fixture-renamed-model' WHERE id=:id"), {"id": model})
-    prior_stamp = catalog._CATALOG_VERSION
     try:
         with pytest.raises(RuntimeError, match="has no normalized endpoint"):
             catalog.ensure_model_catalog(engine)
-        with engine.connect() as conn:
-            assert conn.execute(text(_STAMP)).scalar_one() == prior_stamp
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM bot_profiles WHERE slug='fixture-unresolved-catalog'"))
@@ -173,13 +149,6 @@ def test_a_modelless_outside_agent_saves_and_needs_no_startup_repair(engine):
                 "SELECT default_model, agent_backend FROM bot_profiles WHERE slug='fixture-outside'"
             )).one()
         assert tuple(saved) == (None, "claude-code")
-        version = catalog._CATALOG_VERSION
-        with engine.begin() as conn:
-            conn.execute(text("COMMENT ON FUNCTION public.bot_profiles_check_model_endpoint() IS 'old'"))
-        result = catalog.ensure_model_catalog(engine)
-        assert result["startup_path"] == "repair" and result["repaired_bots"] == []
-        with engine.connect() as conn:
-            assert conn.execute(text(_STAMP)).scalar_one() == version
         assert catalog.ensure_model_catalog(engine)["startup_path"] == "read-only"
     finally:
         with engine.begin() as conn:

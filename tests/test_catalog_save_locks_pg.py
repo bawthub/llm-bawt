@@ -19,7 +19,7 @@ MODEL = "fixture-save-model"
 @pytest.fixture
 def engine(private_app_pg, monkeypatch):
     engine = BotProfileStore(private_app_pg).engine
-    catalog.migrate_model_catalog(engine)
+    catalog.ensure_model_catalog(engine)
     with engine.begin() as conn:
         conn.execute(text("""
             INSERT INTO models (key, vendor, display_name, default_context_window)
@@ -62,7 +62,6 @@ def test_endpoint_save_succeeds_while_a_turn_reads_the_catalog(engine):
 
 def test_endpoint_save_still_repairs_a_catalog_that_needs_it(engine):
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE models DROP CONSTRAINT models_pricing_threshold_nonnegative"))
         conn.execute(text("UPDATE access_paths SET base_url='http://box:11434/v1' WHERE key='ollama'"))
         conn.execute(text("UPDATE access_paths SET base_url=NULL WHERE key='ollama-anthropic'"))
     try:
@@ -72,9 +71,6 @@ def test_endpoint_save_still_repairs_a_catalog_that_needs_it(engine):
             assert conn.execute(text(
                 "SELECT base_url FROM access_paths WHERE key='ollama-anthropic'"
             )).scalar_one() == "http://box:11434"
-            assert conn.execute(text(
-                "SELECT 1 FROM pg_constraint WHERE conname='models_pricing_threshold_nonnegative'"
-            )).scalar_one() == 1
     finally:
         with engine.begin() as conn:
             conn.execute(text("UPDATE access_paths SET base_url=NULL WHERE key IN ('ollama', 'ollama-anthropic')"))

@@ -19,14 +19,6 @@ from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
 
-# The model catalog bootstrap still adds these, after the migrations have run.
-MODEL_CATALOG_PART = (
-    "DROP TRIGGER bot_profiles_model_endpoint_check ON bot_profiles",
-    "ALTER TABLE bot_profiles DROP CONSTRAINT bot_profiles_endpoint_fk,"
-    " DROP CONSTRAINT bot_profiles_harness_check,"
-    " ALTER COLUMN harness DROP NOT NULL, ALTER COLUMN harness DROP DEFAULT",
-    "DROP INDEX idx_bot_profiles_endpoint_id",
-)
 INSERT_BOT = ("INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory, voice_optimized,"
               " uses_tools, uses_search, uses_home_assistant, created_at, updated_at)"
               " VALUES ('{}', 'Helper', '', '', true, false, true, false, false, now(), now())")
@@ -62,9 +54,6 @@ def expected(fresh, revision):
 def existing(make_db, expected):  # noqa: F811
     engine = make_db()  # replaces the fresh database, so read that one first
     load_previous_release(engine)
-    with engine.begin() as conn:
-        for statement in MODEL_CATALOG_PART:
-            conn.exec_driver_sql(statement)
     return engine
 
 
@@ -76,14 +65,6 @@ def _column(engine, sql: str) -> list:
 def test_the_previous_release_ends_with_the_same_tables(existing, revision, expected):
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     assert_same(owned(existing, revision.TABLES), expected)
-
-
-def test_the_model_catalog_rules_on_an_existing_install_stay(make_db, revision):  # noqa: F811
-    engine = make_db()
-    load_previous_release(engine)
-    before = owned(engine, revision.TABLES)
-    assert alembic_state.upgrade_on_startup(engine) == HEAD
-    assert_same(owned(engine, revision.TABLES), before)
 
 
 def test_the_row_models_have_every_column_that_is_created(fresh):

@@ -19,7 +19,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def engine(private_app_pg, monkeypatch):
     engine = BotProfileStore(private_app_pg).engine
-    catalog.migrate_model_catalog(engine)
+    catalog.ensure_model_catalog(engine)
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM bot_profiles"))
         conn.execute(text("DELETE FROM models"))

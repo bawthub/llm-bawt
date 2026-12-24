@@ -43,7 +43,7 @@ class ModelWrite(BaseModel):
     # local models and under-budgets large cloud ones. Reject at write time so
     # the global default stays a deliberate fallback, not a substitute for
     # incomplete catalog data. Enforced in the DB by models_context_window
-    # (NOT NULL + CHECK > 0) in model_catalog_migration.py.
+    # (NOT NULL + CHECK > 0) in migration 0028.
     default_context_window: int = Field(gt=0)
     default_tool_support: str | None = None
     # Claude Code auto-compact window. None = global agent_compact_threshold.

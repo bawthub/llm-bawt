@@ -25,7 +25,7 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.content_provenance import ContentProvenanceStore
     from llm_bawt.integrations.home_audio_store import HomeAudioStore
     from llm_bawt.delivery.store import InterBotDeliveryStore
-    from llm_bawt.memory.model_catalog_migration import migrate_model_catalog
+    from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.ops.release_store import ReleaseStore
     from llm_bawt.ops.store import OpsStore
@@ -38,12 +38,12 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.utils.alembic_state import upgrade_on_startup
 
     # Dependencies matter: the migrations come first, as in the app;
-    # model migration needs bot_profiles and creates the referenced catalog.
+    # the catalog rows need the tables they create.
     return [
         ("utils.alembic_state:upgrade_on_startup", lambda: upgrade_on_startup(engine)),
         ("memory.postgresql:PostgreSQLMemoryBackend", lambda: PostgreSQLMemoryBackend(config, bot_id=SCRATCH_BOT_ID)),
         ("runtime_settings:BotProfileStore", lambda: BotProfileStore(config)),
-        ("memory.model_catalog_migration:migrate_model_catalog", lambda: migrate_model_catalog(engine)),
+        ("memory.model_catalog_migration:ensure_model_catalog", lambda: ensure_model_catalog(engine)),
         ("prompt_registry:PromptTemplateStore", lambda: PromptTemplateStore(config)),
         ("approval_policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
         ("content_provenance:ContentProvenanceStore", lambda: ContentProvenanceStore(engine)),

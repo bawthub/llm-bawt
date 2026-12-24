@@ -18,7 +18,6 @@
   "llm_bawt/media/assets.py": 1,
   "llm_bawt/memory/guidance.py": 2,
   "llm_bawt/memory/history_read_cursor.py": 1,
-  "llm_bawt/memory/model_catalog_migration.py": 24,
   "llm_bawt/memory/old_memory_cleanup.py": 1,
   "llm_bawt/memory/postgresql.py": 4,
   "llm_bawt/ops/bell.py": 1,

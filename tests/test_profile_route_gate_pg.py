@@ -1,7 +1,7 @@
 """PostgreSQL tests for the TASK-1302 A1′ profile route gate.
 
 The profile route's real ``_persist_bot_profile`` runs against the real
-``BotProfileStore``, the real normalized catalog (``migrate_model_catalog`` on
+``BotProfileStore``, the real normalized catalog (``ensure_model_catalog`` on
 this module's private DB, so the endpoint trigger is live) and real system
 gates. Stubbed: payload validation (covered in ``test_route_eligibility.py`` and
 ``test_model_consolidation.py``), the post-commit side effects, and provider
@@ -23,7 +23,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import event, text
 
-from llm_bawt.memory.model_catalog_migration import migrate_model_catalog
+from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.prompt_registry import PromptTemplateStore
 from llm_bawt.service.schemas_bots import BotCreateRequest, BotProfileUpsertRequest
@@ -58,7 +58,7 @@ def rig(private_app_pg, monkeypatch):
     store = BotProfileStore(private_app_pg)
     assert store.engine is not None
     ensure_gate_schema(store.engine)
-    migrate_model_catalog(store.engine)
+    ensure_model_catalog(store.engine)
     tag = uuid.uuid4().hex[:12]
     ctx = SimpleNamespace(store=store, engine=store.engine, config=private_app_pg,
                           owner=f"job-route-{tag}", bots=[], endpoints={}, models=[])

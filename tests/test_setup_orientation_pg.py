@@ -13,7 +13,7 @@ from llm_bawt.bot_create_transaction import BotCreateTransaction
 from llm_bawt.core.prompt_builder import PromptBuilder, SectionPosition
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.delivery.ledger import delivery_audience
-from llm_bawt.memory.model_catalog_migration import migrate_model_catalog
+from llm_bawt.memory.model_catalog_migration import ensure_model_catalog
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.message_authorship import AuthorReference, SETUP_ORIENTATION_AUTHOR_ID
 from llm_bawt.prompt_registry import get_prompt_resolver
@@ -41,7 +41,7 @@ def test_two_setup_submissions_commit_only_one_first_chat(private_app_pg):
     settings = RuntimeSettingsStore(private_app_pg)
     deliveries = InterBotDeliveryStore(private_app_pg)
     assert profiles.engine is settings.engine is deliveries.engine
-    migrate_model_catalog(profiles.engine)
+    ensure_model_catalog(profiles.engine)
     with profiles.engine.begin() as conn:
         model = conn.execute(text("""
             INSERT INTO models (key, vendor, display_name, default_context_window)

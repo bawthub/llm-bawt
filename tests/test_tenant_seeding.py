@@ -139,7 +139,7 @@ def test_apply_seeds_infra_only_and_bootstraps_bot_profiles_first():
 
     with (
         patch.object(seeder, "_bot_profile_store", side_effect=_bot_store),
-        patch.object(seeder, "_ensure_catalog_schema", side_effect=_schema),
+        patch.object(seeder, "_ensure_catalog_rows", side_effect=_schema),
         patch.object(seeder, "_seed_prompt_defaults", side_effect=_prompts),
         patch.object(seeder, "_seed_ops_catalog", side_effect=_ops),
         patch.object(seeder, "_seed_approval_policies", side_effect=_policies),

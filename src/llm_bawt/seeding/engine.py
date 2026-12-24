@@ -3,9 +3,8 @@
 What ``apply()`` provisions on a virgin database — the *infrastructure* a
 tenant needs before any bot can exist:
 
-- the normalized model-catalog schema + standard ``access_paths`` rows + the
-  ``bot_profiles`` endpoint trigger (:func:`migrate_model_catalog`);
-- the ``bot_profiles`` table itself (via :class:`BotProfileStore`);
+- every migration-owned table, and the standard ``access_paths`` rows
+  (:func:`ensure_model_catalog`);
 - built-in prompt-registry defaults.
 - disabled ops starter specifications and starter approval policies.
 - starter skill injection by role tag, into an empty assignment table only.
@@ -78,17 +77,10 @@ class TenantSeeder:
     # ── apply ──────────────────────────────────────────────────────────
 
     def apply(self) -> dict[str, Any]:
-        """Provision tenant infrastructure and return a created/existing report.
-
-        Order matters on a truly virgin database: the ``bot_profiles`` table
-        must exist BEFORE :func:`migrate_model_catalog` runs, because the
-        migration only installs the endpoint-check trigger (which derives the
-        ``default_model`` / ``agent_backend`` mirror columns) when the table is
-        present. Instantiating :class:`BotProfileStore` first guarantees that.
-        """
+        """Provision tenant infrastructure and return a created/existing report."""
         report: dict[str, Any] = {}
         self._bot_profile_store()
-        report["catalog_migration"] = self._ensure_catalog_schema()
+        report["catalog_migration"] = self._ensure_catalog_rows()
         report["prompts"] = self._seed_prompt_defaults()
         report["ops_operations"] = self._seed_ops_catalog()
         report["approval_policies"] = self._seed_approval_policies()
@@ -141,11 +133,11 @@ class TenantSeeder:
 
     # ── sections ───────────────────────────────────────────────────────
 
-    def _ensure_catalog_schema(self) -> dict[str, Any]:
-        """Normalized catalog schema, standard access paths, bot trigger."""
-        from ..memory.model_catalog_migration import migrate_model_catalog
+    def _ensure_catalog_rows(self) -> dict[str, Any]:
+        """Standard access paths, and bots on a usable endpoint."""
+        from ..memory.model_catalog_migration import ensure_model_catalog
 
-        return migrate_model_catalog(self.engine)
+        return ensure_model_catalog(self.engine)
 
     def _seed_models(self, conn, seeds: tuple[ModelSeed, ...]) -> dict[str, list[str]]:
         sql = text("""

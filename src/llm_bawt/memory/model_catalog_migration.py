@@ -1,25 +1,18 @@
-"""Normalized model catalog bootstrap, repair, and legacy-table removal.
+"""Rows the model catalog needs: standard access paths, and bots on a real endpoint.
 
 The normalized catalog (``models`` -> ``model_endpoints`` -> ``access_paths``)
-is the only model authority.  This migration is intentionally idempotent:
+is the only model authority. Migration 0028 owns its tables and the rules that
+tie bots to it. This module only writes rows, and only when some are missing:
 
-* create the normalized schema and standard access paths on a fresh install;
-* preserve every valid bot endpoint assignment exactly as stored;
-* deterministically repair only invalid/unresolved bot assignments from the
-  normalized tables;
-* install the canonical bot endpoint trigger; and
-* remove the obsolete flat model table/view and endpoint ``legacy_type`` shim.
-
-No normalized row is ever reconstructed from the removed flat catalog.
+* add the standard access paths a release ships;
+* preserve every valid bot endpoint assignment exactly as stored; and
+* deterministically repair only invalid bot assignments from the catalog.
 """
 
 from __future__ import annotations
 
-import argparse
-import hashlib
-import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import Engine, text
@@ -69,183 +62,6 @@ STANDARD_ACCESS_PATHS = (
     AccessPathSeed("llama-server", "local", "anthropic-messages", None, "configured"),
     AccessPathSeed("openai-compatible", "custom", "chat-completions", None, "configured"),
 )
-
-
-_CREATE_SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS models (
-    id BIGSERIAL PRIMARY KEY,
-    key VARCHAR(128) NOT NULL UNIQUE,
-    vendor VARCHAR(64) NOT NULL,
-    display_name VARCHAR(256) NOT NULL,
-    description TEXT,
-    default_context_window INTEGER NOT NULL,
-    default_tool_support VARCHAR(64),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT models_context_window_positive CHECK (default_context_window > 0)
-);
-
-CREATE TABLE IF NOT EXISTS access_paths (
-    id BIGSERIAL PRIMARY KEY,
-    key VARCHAR(128) NOT NULL UNIQUE,
-    vendor VARCHAR(64) NOT NULL,
-    protocol VARCHAR(32) NOT NULL,
-    base_url TEXT,
-    auth_mechanism VARCHAR(64) NOT NULL,
-    engine_kind VARCHAR(64),
-    system_prompt_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT access_paths_protocol_check
-        CHECK (protocol IN ('chat-completions', 'responses', 'anthropic-messages'))
-);
-
-CREATE TABLE IF NOT EXISTS model_endpoints (
-    id BIGSERIAL PRIMARY KEY,
-    model_id BIGINT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
-    access_path_id BIGINT NOT NULL REFERENCES access_paths(id) ON DELETE RESTRICT,
-    upstream_model_id VARCHAR(512),
-    serving_config JSONB NOT NULL DEFAULT '{}'::jsonb,
-    context_window_override INTEGER,
-    tool_support_override VARCHAR(64),
-    pricing JSONB,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT model_endpoints_model_access_key UNIQUE (model_id, access_path_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_model_endpoints_model_id ON model_endpoints(model_id);
-CREATE INDEX IF NOT EXISTS idx_model_endpoints_access_path_id ON model_endpoints(access_path_id);
-
-ALTER TABLE access_paths
-    ADD COLUMN IF NOT EXISTS system_prompt_overrides JSONB NOT NULL DEFAULT '{}'::jsonb;
-UPDATE access_paths SET system_prompt_overrides = '{}'::jsonb
- WHERE system_prompt_overrides IS NULL;
-ALTER TABLE access_paths
-    ALTER COLUMN system_prompt_overrides SET DEFAULT '{}'::jsonb,
-    ALTER COLUMN system_prompt_overrides SET NOT NULL;
-
--- Per-model Claude Code auto-compact window; NULL = global agent_compact_threshold.
-ALTER TABLE models ADD COLUMN IF NOT EXISTS compact_threshold INTEGER;
-ALTER TABLE models DROP CONSTRAINT IF EXISTS models_compact_threshold_positive;
-ALTER TABLE models ADD CONSTRAINT models_compact_threshold_positive
-    CHECK (compact_threshold IS NULL OR compact_threshold > 0);
-
--- Per-model long-context pricing tier boundary (input tokens). NULL = the
--- 200,000 default; 0 = no warning. Display-only: independent of context
--- window and compaction.
-ALTER TABLE models ADD COLUMN IF NOT EXISTS pricing_threshold INTEGER;
-ALTER TABLE models DROP CONSTRAINT IF EXISTS models_pricing_threshold_nonnegative;
-ALTER TABLE models ADD CONSTRAINT models_pricing_threshold_nonnegative
-    CHECK (pricing_threshold IS NULL OR pricing_threshold >= 0);
-"""
-
-
-_BOT_TRIGGER_SQL = """
-CREATE OR REPLACE FUNCTION bot_profiles_check_model_endpoint()
-RETURNS TRIGGER AS $$
-DECLARE
-    endpoint_protocol TEXT;
-    endpoint_vendor TEXT;
-    endpoint_model_key TEXT;
-    endpoint_auth TEXT;
-BEGIN
-    -- No model (TASK-3185): only an outside-agent identity, which never runs.
-    -- The API decides who may (tagged external and inactive); tags live in
-    -- another table and are written after the profile on create.
-    IF NEW.endpoint_id IS NULL THEN
-        NEW.default_model := NULL;
-        NEW.secondary_endpoint_id := NULL;
-        NEW.agent_backend := CASE NEW.harness
-            WHEN 'chat' THEN NULL
-            WHEN 'claude-proxy' THEN 'claude-code'
-            ELSE NEW.harness
-        END;
-        RETURN NEW;
-    END IF;
-
-    SELECT a.protocol, a.vendor, m.key, a.auth_mechanism
-      INTO endpoint_protocol, endpoint_vendor, endpoint_model_key, endpoint_auth
-      FROM model_endpoints e
-      JOIN access_paths a ON a.id = e.access_path_id
-      JOIN models m ON m.id = e.model_id
-     WHERE e.id = NEW.endpoint_id;
-
-    IF endpoint_protocol IS NULL THEN
-        RAISE EXCEPTION 'bot %: endpoint_id % does not exist', NEW.slug, NEW.endpoint_id
-        USING ERRCODE = 'foreign_key_violation';
-    END IF;
-
-    -- Chat also runs Messages routes reached with a key or none (TASK-3175).
-    IF NEW.harness = 'chat' AND NOT (
-           endpoint_protocol = 'chat-completions'
-           OR (endpoint_protocol = 'anthropic-messages'
-               AND endpoint_auth IN ('api-key', 'none', 'configured'))) THEN
-        RAISE EXCEPTION 'bot %: chat harness requires a chat-completions or key-reached Messages endpoint, got %',
-            NEW.slug, endpoint_protocol USING ERRCODE = 'check_violation';
-    ELSIF NEW.harness = 'codex' AND endpoint_protocol <> 'responses' THEN
-        RAISE EXCEPTION 'bot %: codex harness requires responses endpoint, got %',
-            NEW.slug, endpoint_protocol USING ERRCODE = 'check_violation';
-    ELSIF NEW.harness = 'claude-code'
-          AND (endpoint_protocol <> 'anthropic-messages' OR endpoint_vendor <> 'anthropic') THEN
-        RAISE EXCEPTION 'bot %: claude-code requires an Anthropic Messages endpoint',
-            NEW.slug USING ERRCODE = 'check_violation';
-    ELSIF NEW.harness = 'claude-proxy'
-          AND (endpoint_vendor = 'anthropic'
-               OR endpoint_protocol NOT IN ('anthropic-messages', 'responses', 'chat-completions')) THEN
-        RAISE EXCEPTION 'bot %: claude-proxy requires a non-Anthropic proxy endpoint',
-            NEW.slug USING ERRCODE = 'check_violation';
-    ELSIF NEW.harness NOT IN ('chat', 'codex', 'claude-code', 'claude-proxy') THEN
-        RAISE EXCEPTION 'bot %: unknown harness %', NEW.slug, NEW.harness
-        USING ERRCODE = 'check_violation';
-    END IF;
-
-    -- The normalized pair is canonical. These two columns are derived mirrors
-    -- retained for existing bot/runtime interfaces, never independent inputs.
-    NEW.default_model := endpoint_model_key;
-    NEW.agent_backend := CASE NEW.harness
-        WHEN 'chat' THEN NULL
-        WHEN 'claude-proxy' THEN 'claude-code'
-        ELSE NEW.harness
-    END;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS bot_profiles_model_backend_check ON bot_profiles;
-DROP TRIGGER IF EXISTS bot_profiles_model_endpoint_check ON bot_profiles;
-CREATE TRIGGER bot_profiles_model_endpoint_check
-BEFORE INSERT OR UPDATE ON bot_profiles
-FOR EACH ROW EXECUTE FUNCTION bot_profiles_check_model_endpoint();
-
-DROP FUNCTION IF EXISTS bot_profiles_check_model_backend();
-"""
-
-
-_BOT_CONSTRAINT_SQL = """
-ALTER TABLE bot_profiles
-    ALTER COLUMN harness SET DEFAULT 'chat',
-    ALTER COLUMN harness SET NOT NULL,
-    ADD CONSTRAINT bot_profiles_harness_check
-        CHECK (harness IN ('chat','claude-code','codex','claude-proxy')),
-    ADD CONSTRAINT bot_profiles_endpoint_fk
-        FOREIGN KEY (endpoint_id) REFERENCES model_endpoints(id)
-        ON UPDATE CASCADE ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
-CREATE INDEX IF NOT EXISTS idx_bot_profiles_endpoint_id ON bot_profiles(endpoint_id);
-"""
-_RETIRE_LEGACY_SQL = """
-DROP VIEW IF EXISTS model_definitions_compat;
-DROP TABLE IF EXISTS model_definitions CASCADE;
-ALTER TABLE model_endpoints DROP COLUMN IF EXISTS legacy_type;
-"""
-_BOT_TRIGGER_BODY = _BOT_TRIGGER_SQL.split("AS $$", 1)[1].split("$$ LANGUAGE", 1)[0]
-_CATALOG_VERSION = "llm-bawt model catalog " + hashlib.sha256(json.dumps([
-    _CREATE_SCHEMA_SQL, _BOT_TRIGGER_SQL, _BOT_CONSTRAINT_SQL, _RETIRE_LEGACY_SQL,
-    [asdict(seed) for seed in STANDARD_ACCESS_PATHS],
-], sort_keys=True).encode()).hexdigest()
-# Adopt only the exact already-deployed baseline without forcing a write on
-# upgrade. Never advance this value when changing the bootstrap DDL or seeds.
-_UNSTAMPED_BASELINE_VERSION = "llm-bawt model catalog 6ed183b73e9c1f15e3c88b38657270c3a74f39ab7328d91ad4a607caf3696be0"
 
 
 #: Auth on which a chat bot may run a Messages route (ProtocolCompatibility.BACKGROUND_AUTH).
@@ -330,28 +146,6 @@ def _seed_access_paths(conn) -> None:
     """))
 
 
-#: Harness retired with its bridge (TASK-1439). Its rows have no endpoint to
-#: repair onto, so the migration refuses rather than guessing a new harness.
-_REMOVED_HARNESS = "openclaw"
-
-
-def _refuse_removed_harness(conn) -> None:
-    slugs = conn.execute(
-        text("""
-            SELECT slug FROM bot_profiles
-             WHERE lower(coalesce(harness, '')) = :removed
-                OR lower(coalesce(agent_backend, '')) = :removed
-             ORDER BY slug
-        """),
-        {"removed": _REMOVED_HARNESS},
-    ).scalars().all()
-    if slugs:
-        raise RuntimeError(
-            f"bot_profiles rows still use the removed {_REMOVED_HARNESS!r} harness: "
-            f"{', '.join(slugs)}. Move them to another harness or delete them first."
-        )
-
-
 def _valid_assignment(bot, endpoint) -> bool:
     if bot["default_model"] is None and endpoint is None:
         return True  # a modelless outside-agent identity (TASK-3185)
@@ -363,25 +157,11 @@ def _valid_assignment(bot, endpoint) -> bool:
     )
 
 
-def _repair_bot_assignments(conn) -> list[str]:
-    table_exists = conn.execute(
-        text("""
-            SELECT 1 FROM information_schema.tables
-             WHERE table_schema = 'public' AND table_name = 'bot_profiles'
-        """)
-    ).fetchone()
-    if not table_exists:
-        return []
+def repair_bot_assignments(conn) -> list[str]:
+    """Put each bot without a usable endpoint on one for its model; return their slugs.
 
-    conn.execute(text("ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS harness VARCHAR(32)"))
-    conn.execute(text("ALTER TABLE bot_profiles ADD COLUMN IF NOT EXISTS endpoint_id BIGINT"))
-    _refuse_removed_harness(conn)
-    conn.execute(text("ALTER TABLE bot_profiles DROP CONSTRAINT IF EXISTS bot_profiles_default_model_fk"))
-    conn.execute(text("ALTER TABLE bot_profiles DROP CONSTRAINT IF EXISTS bot_profiles_harness_check"))
-    conn.execute(text("ALTER TABLE bot_profiles DROP CONSTRAINT IF EXISTS bot_profiles_endpoint_fk"))
-    conn.execute(text("DROP TRIGGER IF EXISTS bot_profiles_model_backend_check ON bot_profiles"))
-    conn.execute(text("DROP TRIGGER IF EXISTS bot_profiles_model_endpoint_check ON bot_profiles"))
-
+    Migration 0028 also runs this, before it adds the rules to an old install.
+    """
     endpoint_rows = conn.execute(text("""
         SELECT e.id, m.key, a.vendor, a.protocol, a.auth_mechanism AS auth
           FROM model_endpoints e
@@ -455,97 +235,11 @@ def _repair_bot_assignments(conn) -> list[str]:
             },
         )
         repaired.append(slug)
-
-    conn.execute(text(_BOT_CONSTRAINT_SQL))
-    conn.execute(text(_BOT_TRIGGER_SQL))
-
-    invalid = conn.execute(text("""
-        SELECT b.slug
-          FROM bot_profiles b
-          LEFT JOIN model_endpoints e ON e.id = b.endpoint_id
-          LEFT JOIN access_paths a ON a.id = e.access_path_id
-         WHERE (b.endpoint_id IS NULL AND b.default_model IS NOT NULL)
-            OR (b.endpoint_id IS NOT NULL AND b.harness = 'chat'
-                AND a.protocol IS DISTINCT FROM 'chat-completions'
-                AND NOT (a.protocol = 'anthropic-messages'
-                         AND a.auth_mechanism IN ('api-key', 'none', 'configured')))
-            OR (b.endpoint_id IS NOT NULL AND b.harness = 'codex' AND a.protocol IS DISTINCT FROM 'responses')
-            OR (b.endpoint_id IS NOT NULL AND b.harness = 'claude-code'
-                AND (a.vendor IS DISTINCT FROM 'anthropic'
-                     OR a.protocol IS DISTINCT FROM 'anthropic-messages'))
-            OR (b.endpoint_id IS NOT NULL AND b.harness = 'claude-proxy'
-                AND (a.vendor IS NULL OR a.vendor = 'anthropic'
-                     OR a.protocol NOT IN ('anthropic-messages','responses','chat-completions')))
-    """)).scalars().all()
-    if invalid:
-        raise RuntimeError(f"unresolved or incompatible bot endpoint assignments: {', '.join(invalid)}")
     return repaired
 
 
-_CATALOG_SCHEMA_READY = """
-SELECT
-    to_regclass('public.model_definitions') IS NULL
-    AND to_regclass('public.model_definitions_compat') IS NULL
-    AND to_regprocedure('public.bot_profiles_check_model_backend()') IS NULL
-    AND NOT EXISTS (
-        SELECT FROM (VALUES
-            ('models','compact_threshold',false,NULL),
-            ('models','pricing_threshold',false,NULL),
-            ('access_paths','system_prompt_overrides',true,'''{}''::jsonb'),
-            ('bot_profiles','harness',true,'''chat''::character varying'),
-            ('bot_profiles','endpoint_id',false,NULL)
-        ) AS required(rel,col,not_null,default_expr)
-        WHERE NOT EXISTS (
-            SELECT FROM pg_attribute a
-            LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
-            WHERE a.attrelid=to_regclass('public.' || required.rel) AND a.attname=required.col
-              AND NOT a.attisdropped AND (NOT required.not_null OR a.attnotnull)
-              AND (required.default_expr IS NULL OR pg_get_expr(d.adbin,d.adrelid)=required.default_expr)
-        )
-    ) AND NOT EXISTS (
-        SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.model_endpoints')
-          AND attname='legacy_type' AND NOT attisdropped
-    ) AND NOT EXISTS (
-        SELECT FROM (VALUES
-            ('bot_profiles','bot_profiles_harness_check'),
-            ('bot_profiles','bot_profiles_endpoint_fk'),
-            ('models','models_compact_threshold_positive'),
-            ('models','models_pricing_threshold_nonnegative')
-        ) AS required(rel,name)
-        WHERE NOT EXISTS (
-            SELECT FROM pg_constraint c WHERE c.conrelid=to_regclass('public.' || required.rel)
-              AND c.conname=required.name AND c.convalidated
-        )
-    ) AND NOT EXISTS (
-        SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.bot_profiles')
-          AND conname='bot_profiles_default_model_fk'
-    ) AND NOT EXISTS (
-        SELECT FROM (VALUES
-            ('model_endpoints','idx_model_endpoints_model_id'),
-            ('model_endpoints','idx_model_endpoints_access_path_id'),
-            ('bot_profiles','idx_bot_profiles_endpoint_id')
-        ) AS required(rel,name)
-        WHERE NOT EXISTS (
-            SELECT FROM pg_index i WHERE i.indrelid=to_regclass('public.' || required.rel)
-              AND i.indexrelid=to_regclass('public.' || required.name) AND i.indisvalid AND i.indisready
-        )
-    ) AND EXISTS (
-        SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
-        WHERE t.tgrelid=to_regclass('public.bot_profiles')
-          AND t.tgname='bot_profiles_model_endpoint_check' AND t.tgenabled IN ('O','A')
-          AND t.tgtype=23 AND t.tgattr='' AND t.tgqual IS NULL
-          AND p.oid=to_regprocedure('public.bot_profiles_check_model_endpoint()') AND p.prosrc=:body
-          AND (obj_description(p.oid,'pg_proc')=:version
-               OR (:version=:baseline AND obj_description(p.oid,'pg_proc') IS NULL))
-    )
-"""
-
-
 def _catalog_ready(conn) -> bool:
-    if not conn.execute(text(_CATALOG_SCHEMA_READY), {
-        "body": _BOT_TRIGGER_BODY, "version": _CATALOG_VERSION, "baseline": _UNSTAMPED_BASELINE_VERSION,
-    }).scalar_one():
-        return False
+    """Whether every row :func:`ensure_model_catalog` would write is already there."""
     keys = set(conn.execute(text("SELECT key FROM access_paths")).scalars())
     if not keys.issuperset(seed.key for seed in STANDARD_ACCESS_PATHS):
         return False
@@ -557,18 +251,14 @@ def _catalog_ready(conn) -> bool:
     """)).scalar_one():
         return False
     rows = conn.execute(text("""
-        SELECT b.harness, b.agent_backend, b.default_model, m.key, a.vendor, a.protocol,
+        SELECT b.harness, b.default_model, m.key, a.vendor, a.protocol,
                a.auth_mechanism AS auth
           FROM bot_profiles b
           LEFT JOIN model_endpoints e ON e.id=b.endpoint_id
           LEFT JOIN models m ON m.id=e.model_id
           LEFT JOIN access_paths a ON a.id=e.access_path_id
     """)).mappings()
-    return all(
-        _REMOVED_HARNESS not in ((row["harness"] or "").lower(), (row["agent_backend"] or "").lower())
-        and _valid_assignment(row, row if row["key"] is not None else None)
-        for row in rows
-    )
+    return all(_valid_assignment(row, row if row["key"] is not None else None) for row in rows)
 
 
 def _catalog_result(conn, repaired_bots: list[str]) -> dict[str, Any]:
@@ -577,28 +267,14 @@ def _catalog_result(conn, repaired_bots: list[str]) -> dict[str, Any]:
         "endpoints": conn.execute(text("SELECT COUNT(*) FROM model_endpoints")).scalar_one(),
         "access_paths": conn.execute(text("SELECT COUNT(*) FROM access_paths")).scalar_one(),
         "repaired_bots": repaired_bots,
-        "legacy_catalog_removed": True,
     }
 
 
 _CATALOG_LOCK = "SELECT pg_advisory_xact_lock(hashtext('normalized-model-catalog'))"
 
 
-def _migrate_catalog(conn) -> dict[str, Any]:
-    conn.execute(text(_CREATE_SCHEMA_SQL))
-    _seed_access_paths(conn)
-    repaired_bots = _repair_bot_assignments(conn)
-    # Remove compatibility objects and stamp only after repair and validation.
-    # Whatever fails above rolls back along with the stamp.
-    conn.execute(text(_RETIRE_LEGACY_SQL))
-    if conn.execute(text("SELECT to_regprocedure('public.bot_profiles_check_model_endpoint()') IS NOT NULL")).scalar_one():
-        conn.execute(text("COMMENT ON FUNCTION public.bot_profiles_check_model_endpoint() IS :version"),
-                     {"version": _CATALOG_VERSION})
-    return _catalog_result(conn, repaired_bots)
-
-
 def ensure_model_catalog(engine: Engine) -> dict[str, Any]:
-    """Bootstrap or repair the catalog only if it needs it (startup, every save).
+    """Seed and repair the catalog rows only if it needs it (startup, every save).
 
     A catalog that is already current is only read, so no exclusive lock queues
     behind, or deadlocks with, the turns using it.
@@ -608,48 +284,11 @@ def ensure_model_catalog(engine: Engine) -> dict[str, Any]:
             return {**_catalog_result(conn, []), "startup_path": "read-only"}
 
     # Release the first transaction's read locks before waiting for another
-    # starter. With the lock held, recheck in case it finished bootstrap.
+    # starter. With the lock held, recheck in case it did the same work.
     with engine.begin() as conn:
         conn.execute(text(_CATALOG_LOCK))
         if _catalog_ready(conn):
             return {**_catalog_result(conn, []), "startup_path": "read-only-after-lock"}
-        logger.info("Normalized model catalog requires bootstrap or repair")
-        return {**_migrate_catalog(conn), "startup_path": "repair"}
-
-
-def migrate_model_catalog(engine: Engine, dry_run: bool = False) -> dict[str, Any]:
-    """Install/repair the normalized catalog and delete obsolete flat storage."""
-    if dry_run:
-        with engine.connect() as conn:
-            tables = {
-                row[0]
-                for row in conn.execute(text("""
-                    SELECT table_name FROM information_schema.tables
-                     WHERE table_schema = 'public'
-                       AND table_name IN ('models','model_endpoints','access_paths','bot_profiles')
-                """))
-            }
-        return {"dry_run": True, "tables": sorted(tables)}
-
-    with engine.begin() as conn:
-        conn.execute(text(_CATALOG_LOCK))
-        return _migrate_catalog(conn)
-
-
-def main() -> None:
-    from ..utils.config import Config
-    from ..utils.db import get_shared_engine
-
-    parser = argparse.ArgumentParser(description="Install normalized model catalog")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--verbose", "-v", action="store_true")
-    args = parser.parse_args()
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
-    engine = get_shared_engine(Config())
-    if engine is None:
-        raise RuntimeError("Database unavailable")
-    print(json.dumps(migrate_model_catalog(engine, dry_run=args.dry_run), indent=2))
-
-
-if __name__ == "__main__":
-    main()
+        logger.info("Normalized model catalog is missing rows or needs a bot repair")
+        _seed_access_paths(conn)
+        return {**_catalog_result(conn, repair_bot_assignments(conn)), "startup_path": "repair"}
