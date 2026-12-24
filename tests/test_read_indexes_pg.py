@@ -36,9 +36,10 @@ def engine():
     return engine
 
 
-def _plan(engine, sql, params=None):
+def _plan(engine, sql, params=None, *, off=("seqscan",)):
     with engine.connect() as conn:
-        conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+        for setting in off:
+            conn.exec_driver_sql(f"SET LOCAL enable_{setting} = off")
         return "\n".join(conn.execute(sa_text(f"EXPLAIN {sql}"), params or {}).scalars())
 
 
@@ -65,7 +66,8 @@ def test_sweep_queries_use_their_partial_indexes(engine):
     settled = _plan(engine, _SETTLED_IDS, {**_PARAMS, "limit": 5})
     assert "ix_inter_bot_delivery_failure_pending" in settled
     assert "ix_inter_bot_delivery_quota_fallback" in _plan(
-        engine, _PENDING_DIGESTS, {"succeeded": ["ok"], "lim": 5})
+        engine, _PENDING_DIGESTS, {"succeeded": ["ok"], "lim": 5},
+        off=("seqscan", "nestloop", "mergejoin"))  # so each table is read by its own filter
     assert "ix_turn_logs_errors" in _plan(engine, _PENDING_FOLLOWUPS, {"code": "x", "lim": 5})
     assert "ix_inter_bot_delivery_target_turn" in _plan(
         engine, _REQUESTER_SQL, {"turn": "t", "bot": "b", "tasks": ["task-1"]})
