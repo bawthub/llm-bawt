@@ -3,7 +3,8 @@
 The coordinator is the bot whose role carries the ``coordinate`` capability; a
 bot's name or role name never decides. An install still needs its first one
 until it has a coordinator or a default bot, so an existing install is never
-given one, while a setup that stopped half way still is.
+given one, while a setup that stopped half way still is. A default counts only
+while it names a saved bot.
 """
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ def read_coordinators(config) -> SetupCoordinators:
     with engine.connect() as conn:
         bots = tuple(b for b in capability_holders(conn, COORDINATE) if b in saved)
     return SetupCoordinators(
-        required=not bots and optional_default_bot_id(config) is None, bots=bots,
+        required=not bots and optional_default_bot_id(config) not in saved, bots=bots,
         roles=_coordinating({**_STARTER, **local}), local_roles=_coordinating(local))
 
 

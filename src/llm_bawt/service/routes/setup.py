@@ -118,19 +118,24 @@ def _store_setup_preferences(service, body: TenantPreferences | None) -> dict[st
 
 
 def _write_first_bot_settings(conn, config, slug: str, preferences: dict[str, object]) -> None:
-    """Stage the default and preferences under the create's settings-table lock."""
+    """Stage the default and preferences under the create's settings-table lock.
+
+    An existing default is kept only while it names a saved bot (TASK-4069).
+    """
     settings = dict(preferences)
-    if not (config.DEFAULT_BOT or "").strip():
+    default = config.DEFAULT_BOT
+    if not (default or "").strip():
         encoded = conn.execute(text("""
             SELECT value_json FROM runtime_settings
             WHERE scope_type='global' AND scope_id='*' AND key='default_bot'
         """)).scalar_one_or_none()
         try:
-            current = json.loads(encoded) if encoded is not None else None
+            default = json.loads(encoded) if encoded is not None else None
         except ValueError:
-            current = None  # An unreadable setting is not a configured default.
-        if not str(current or "").strip():
-            settings["default_bot"] = slug
+            default = None  # An unreadable setting is not a configured default.
+    if conn.execute(text("SELECT 1 FROM bot_profiles WHERE slug = :slug"),
+                    {"slug": str(default or "").strip().lower()}).first() is None:
+        settings["default_bot"] = slug
     if settings:
         conn.execute(text("""
             INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at)
@@ -142,12 +147,14 @@ def _write_first_bot_settings(conn, config, slug: str, preferences: dict[str, ob
 
 def _record_first_default_bot(service, slug: str) -> None:
     """Recover the default for a profile saved by an earlier partial Setup."""
-    if optional_default_bot_id(service.config):
+    profiles = get_bot_profile_store(service.config)
+    default = optional_default_bot_id(service.config)
+    if default and profiles.get(default) is not None:
         return
     slug = slug.strip().lower()
     # A 409 can come from a refused identity with no saved profile (retired or
     # retained data, busy admission); only a real profile may become the default.
-    if get_bot_profile_store(service.config).get(slug) is None:
+    if profiles.get(slug) is None:
         return
     store = get_runtime_settings_store(service.config)
     if store.engine is None:
@@ -273,7 +280,7 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
         except HTTPException as exc:
             # Retry after a partial setup (bot saved, default write failed):
             # the wizard resumes on this 409, so finish the default here first.
-            # Never overwrites an existing default (TASK-2404).
+            # Never overwrites a default that names a saved bot (TASK-2404).
             if exc.status_code == 409:
                 await run_in_threadpool(_record_first_default_bot, service, body.slug)
             raise

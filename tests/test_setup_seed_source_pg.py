@@ -179,6 +179,7 @@ def _stage_neutral_catalog(target):
 
 
 def _setup_client(monkeypatch, store):
+    from llm_bawt.service import setup_coordinator
     from llm_bawt.service.routes import setup_presets as routes
     from tests.test_bot_presets import _Settings, _USABLE, _client
 
@@ -194,6 +195,10 @@ def _setup_client(monkeypatch, store):
     monkeypatch.setattr(routes, "get_service", lambda: service)
     monkeypatch.setattr(routes, "get_runtime_settings_store", lambda _: settings)
     monkeypatch.setattr(routes, "get_bot_profile_store", lambda _: store)
+    monkeypatch.setattr(setup_coordinator, "get_bot_profile_store", lambda _: store)
+    # An existing install: its saved bot is the default, so no coordinator is added.
+    default = store.list_all()[0].slug
+    monkeypatch.setattr(setup_coordinator, "optional_default_bot_id", lambda _: default)
     monkeypatch.setattr(routes, "usable_endpoints", lambda _: _USABLE)
     monkeypatch.setattr(routes, "check_agent_runtime", AsyncMock(return_value=SimpleNamespace(ready=True)))
     monkeypatch.setattr(routes, "_persist_bot_profile", persist)

@@ -327,6 +327,9 @@ def test_setup_orientation_receives_only_bound_user_and_is_announced_after_creat
     ('"chosen"', "", "chosen"),
     ('"  "', "", "helper"),
     (None, "configured", None),
+    # A default that names no saved bot gives way to the first one (TASK-4069).
+    ('"gone"', "", "helper"),
+    (None, "gone", "helper"),
 ])
 def test_welcome_recovery_can_see_settings_as_soon_as_it_can_see_the_delivery(
     tmp_path, existing_default, env_default, expected,
@@ -339,6 +342,8 @@ def test_welcome_recovery_can_see_settings_as_soon_as_it_can_see_the_delivery(
             scope_type TEXT, scope_id TEXT, key TEXT, value_json TEXT, updated_at TIMESTAMP,
             PRIMARY KEY (scope_type, scope_id, key)
         )"""))
+        conn.execute(text("CREATE TABLE bot_profiles (slug TEXT)"))
+        conn.execute(text("INSERT INTO bot_profiles VALUES ('chosen'), ('configured')"))
         if existing_default is not None:
             conn.execute(text("INSERT INTO runtime_settings VALUES ('global', '*', 'default_bot', :value, NULL)"),
                          {"value": existing_default})
@@ -576,6 +581,7 @@ def test_retry_conflict_keeps_an_existing_default():
     persist = AsyncMock(side_effect=HTTPException(status_code=409, detail="exists"))
     with (
         _first_bot_env(persist=persist),
+        patch.object(setup_routes, "get_bot_profile_store", return_value=_profiles(True)),
         patch.object(setup_routes, "get_runtime_settings_store", return_value=store),
         patch.object(setup_routes, "optional_default_bot_id", return_value="chosen"),
     ):
