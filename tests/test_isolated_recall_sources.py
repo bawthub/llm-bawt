@@ -249,7 +249,7 @@ async def test_policy_sanitation_collision_denies(monkeypatch):
     monkeypatch.setattr(db, "read", lambda *_: [
         {"slug": "test-bot", "include_in_global_search": True},
         {"slug": "testbot", "include_in_global_search": False}])
-    with pytest.raises(RecallError, match="policy_unavailable"):
+    with pytest.raises(RecallError, match="unauthorized"):
         await db.scope(SimpleNamespace(bot_id="test-bot", user_id="u", session_id="s", issued_at=1))
 
 
