@@ -4,10 +4,12 @@ import asyncio
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from ...sessions import persistence
 from ...sessions.session_events import publish_messages_removed, publish_reply_heard
+from ...task_turn_context import TASK_TURN_CONTEXT_HEADER
 from ..heard_reply import keep_full_reply, segments_for_page
 from ..dependencies import get_media_asset_store, get_service, require_known_bot
 from ..logging import get_service_logger
@@ -581,6 +583,21 @@ def _build_history_response(
     )
 
 
+def _open_private_messages(bot_id: str, session_id: str | None, user_id: str | None) -> list[dict] | None:
+    """An open private conversation from app memory, for its own user; ``None``
+    when this isn't one. The database has no row of it."""
+    if not session_id or not user_id:
+        return None
+    held = persistence.PRIVATE_HISTORY.owned_messages(session_id, bot_id, user_id)
+    if held is None:
+        return None
+    return _hydrate_window_authors([
+        {"id": m.db_id, "role": m.role, "content": m.content, "timestamp": m.timestamp, "session_id": session_id,
+         "author_entity_type": m.author_entity_type, "author_entity_id": m.author_entity_id}
+        for m in held if m.role in ("user", "assistant")
+    ], bot_id)
+
+
 @read_router.get("/v1/history", response_model=HistoryResponse, tags=["History"])
 def get_history(
     bot_id: str = Query(None, description="Bot ID (uses default if not specified)"),
@@ -606,6 +623,7 @@ def get_history(
             "the primary mode, unchanged."
         ),
     ),
+    bot_turn: Annotated[str | None, Header(alias=TASK_TURN_CONTEXT_HEADER, include_in_schema=False)] = None,
 ):
     """Get conversation history for a bot.
 
@@ -623,7 +641,8 @@ def get_history(
     Passing both ``before`` and ``after`` is rejected (400).
 
     ``session_id`` (TASK-251) scopes the page to one thread; cursors work
-    identically within the scoped transcript.
+    identically within the scoped transcript. An open private conversation is
+    returned only to its own ``user_id``, and never to a bot's turn.
     """
     if before and after:
         raise HTTPException(
@@ -638,7 +657,8 @@ def get_history(
     try:
         from .history_page_query import load_history_page
 
-        page = load_history_page(
+        private = None if bot_turn else _open_private_messages(effective_bot_id, session_id, user_id)
+        page = None if private is not None else load_history_page(
             service, effective_bot_id, limit, before, after, session_id, user_id,
         )
         if page is not None:
@@ -647,7 +667,7 @@ def get_history(
                 service, effective_bot_id, [], page_messages, candidate_count=None,
                 has_older=has_older, has_newer=has_newer, origin_user_id=user_id,
             )
-        visible_messages = _load_sorted_visible_messages(
+        visible_messages = private if private is not None else _load_sorted_visible_messages(
             service, effective_bot_id, session_id=session_id, user_id=user_id
         )
 

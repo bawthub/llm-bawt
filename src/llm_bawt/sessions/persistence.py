@@ -205,6 +205,15 @@ class PrivateHistoryStore:
             entry = self._sessions.get(session_id)
             return list(entry.messages) if entry else []
 
+    def owned_messages(self, session_id: str, bot_id: str, user_id: str) -> list[Any] | None:
+        """The open conversation, for the user who is having it: what their
+        window shows after a reload (TASK-4084). ``None`` for anyone else, or
+        once it has ended. Reading does not keep it alive."""
+        with self._lock:
+            self._sweep(self._clock())
+            entry = self._sessions.get(session_id)
+            return list(entry.messages) if entry and entry.owner == (bot_id, user_id) else None
+
     def keep_turn(self, session_id: str, turn_id: str, **content: Any) -> None:
         """Hold what a turn has said so far, or its final reply."""
         with self._lock:

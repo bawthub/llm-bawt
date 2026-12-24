@@ -204,6 +204,43 @@ def test_a_private_turn_says_so_on_its_events_and_rows(redis, monkeypatch):
     for found in (listed, [route.get_turn_log(turn) for turn in rows]):
         assert [(row.private, row.session_id) for row in found] == [(True, "priv-1"), (False, None)]
 
+    # TASK-4084: a reload gets the reply so far, for the turn's own user only.
+    sp.persistence_for_turn("t1").store_partial("t1", {"response_text": MARKER, "reasoning": "why"})
+    mine = route.get_turn_log("t1", user_id="user")
+    assert (mine.response, mine.reasoning) == (MARKER, "why")
+    for asked in ({}, {"user_id": "someone-else"}, {"user_id": "user", "bot_turn": "signed"}):
+        assert route.get_turn_log("t1", **asked).response is None
+    sp.PRIVATE_HISTORY.end("priv-1")
+    assert route.get_turn_log("t1", user_id="user").response is None
+
+
+def test_a_reload_gets_the_open_conversation_back(redis, monkeypatch):
+    """TASK-4084: from app memory, for its own user, until it ends."""
+    from llm_bawt.service.routes import history_page_query, history_pages
+
+    monkeypatch.setattr(history_pages, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *_: None)
+    monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, _bot: rows)
+    monkeypatch.setattr(history_page_query, "load_history_page", lambda *_: ([], False, False))
+    monkeypatch.setattr(history_pages, "_build_history_response", lambda *args, **flags: (
+        [(row["id"], row["content"]) for row in args[3]], flags["has_older"]))
+
+    def read(session="priv-1", user="user", limit=50, before=None, **extra):
+        return history_pages.get_history("bot", limit, user, before, None, session, **extra)
+
+    start(redis)
+    sink = sp.persistence_for_turn("t1")
+    for number, role in enumerate(("user", "system", "assistant", "user")):
+        sink.add_memory_message(None, role, f"{MARKER} {number}", message_id=f"m{number}", turn_id="t1")
+    said = [(f"m{number}", f"{MARKER} {number}") for number in (0, 2, 3)]
+    assert read() == (said, False)
+    assert read(limit=2) == (said[1:], True)
+    assert read(limit=2, before="m2") == (said[:1], False)
+    for other in ({"user": "someone-else"}, {"user": None}, {"session": None}, {"bot_turn": "signed"}):
+        assert read(**other) == ([], False)
+    sp.PRIVATE_HISTORY.end("priv-1")
+    assert read() == ([], False)
+
 
 def test_an_unlisted_private_turn_writes_nothing(redis, monkeypatch):
     """Its text would outlive the only record that it must be deleted."""
