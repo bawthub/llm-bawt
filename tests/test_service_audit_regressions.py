@@ -1,4 +1,5 @@
 """TASK-2250: offline cache, queue, continuity and fallback regressions."""
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,7 @@ from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, Mode
 from llm_bawt.service.health_checks import DEGRADED, DOWN, check_ops_queue
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
+from llm_bawt.service.tasks import Task, TaskType
 from tests.test_background_job_model_resolution import _make_service as background_service
 from tests.test_health_checks import NOW, _job
 from tests.test_instance_cache_local_mode import _fake_instance, _make_service
@@ -223,3 +225,26 @@ def test_failed_maintenance_probe_preserves_exhaustion_and_releases_claim(failur
     assert client.query() == "recovered"
     assert rig.store.get(PRIMARY_PROVIDER) is None
     assert len(rig.store.episodes()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_full_result_store_drops_the_oldest_results():
+    from llm_bawt.service.background_service import BackgroundService
+
+    svc = object.__new__(BackgroundService)
+    # Newest first by name, so an ordering by id would drop the wrong ones.
+    svc._results = {f"task-{n:04d}": object() for n in range(1000, 0, -1)}
+    svc._submitted_tasks, svc._result_events, svc.tasks_processed = {}, {}, 0
+    svc._queue_executor = None
+    svc._shutdown_event = asyncio.Event()
+    task = Task(task_type=TaskType.HISTORY_COMPACTION, payload={}, task_id="a-new-task", bot_id="fixture", user_id="user")
+    svc._task_queue = SimpleNamespace(get=lambda timeout: SimpleNamespace(task=task))
+
+    async def process(_task):
+        svc._shutdown_event.set()
+        return "done"
+
+    svc.process_task = process
+    await svc.worker_loop()
+    assert svc._results["a-new-task"] == "done" and len(svc._results) == 901
+    assert "task-1000" not in svc._results and "task-0001" in svc._results

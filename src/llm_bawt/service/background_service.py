@@ -274,8 +274,7 @@ class BackgroundService(
 
                 # Cleanup old results
                 if len(self._results) > 1000:
-                    oldest = sorted(self._results.keys())[:100]
-                    for key in oldest:
+                    for key in list(self._results)[:100]:  # insertion order: oldest first
                         self._results.pop(key, None)
                         self._submitted_tasks.pop(key, None)
                         self._result_events.pop(key, None)
