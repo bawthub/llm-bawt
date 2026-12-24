@@ -66,9 +66,9 @@ def test_empty_nonstream_chat_reply_fails_the_turn(_isolate, reply):
     service = _service(Mock(return_value=[reply]), model_type="openai")
     with pytest.raises(FailedModelReply, match=EMPTY_RESPONSE_ERROR):
         asyncio.run(service.chat_completion(_claimed(_request())))
-    service._finalize_turn.assert_not_called()  # no reply row for an empty reply
-    saved = service._update_turn_log.call_args.kwargs
+    [saved] = service._turn_log_store.ended
     assert (saved["status"], saved["error_text"]) == ("error", EMPTY_RESPONSE_ERROR)
+    assert not saved["response_text"].strip()  # no reply row for an empty reply
     events = [c.args[2] for c in service._redis_subscriber.publish_tool_event.await_args_list]
     done = [e for e in events if e["_type"] == "turn_complete"]
     assert [(e["status"], e["end_reason"]) for e in done] == [("error", "empty_response")]

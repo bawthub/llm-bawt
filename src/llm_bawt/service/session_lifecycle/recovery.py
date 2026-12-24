@@ -8,6 +8,7 @@ from agent_bridge.maintenance import is_new_command
 from ...inter_bot_delivery_ledger import DeliveryTransitionEvents
 from ...inter_bot_delivery_record import DeliveryRecord
 from ..turn_terminal_protocol import OBSERVATION_STATES
+from ..turn_terminal_reservations import interrupt_protocol_reservation
 
 
 class NewSessionRecovery:
@@ -65,12 +66,8 @@ class NewSessionRecovery:
                                         'true'::jsonb), updated_at=now()
             WHERE id=:id AND status='QUEUED' RETURNING *
         """), {"id": head["id"], "reason": reason}).mappings().first(), reason_code="reset_ambiguous")
-        conn.execute(text("""
-            UPDATE turn_logs SET status='error', end_reason='error',
-                error_text=:reason, ended_at=COALESCE(ended_at, now())
-            WHERE id=:turn AND ended_at IS NULL
-              AND terminal_protocol_state IS NULL
-        """), {"turn": head["turn_id"], "reason": reason})
+        interrupt_protocol_reservation(conn, head["turn_id"], status="error", error_text=reason,
+                                       audit={"cause": "reset_ambiguous"})
         return True
 
     @staticmethod
@@ -106,7 +103,6 @@ class NewSessionRecovery:
         if row is None:
             return None
         from ...inter_bot_delivery import InterBotDeliveryStore
-        from ...inter_bot_delivery_recovery import DeliveryLeaseRecovery
 
         # Hold the delivery fence, then serialize with Stop's audit writer.
         # Choose once before writing: a transient FAILED would also fire the
@@ -146,15 +142,11 @@ class NewSessionRecovery:
               AND transport_accepted_at IS NOT NULL RETURNING *
         """), params).mappings().one()
         DeliveryTransitionEvents.stage(conn, row, reason_code=reason_code)
+        # A turn that is already running belongs to its terminal owner.
         if user_stopped:
-            # Active protocol turns belong to their immutable terminal owner.
-            if turn and turn["terminal_protocol_state"] in (None, "reserved"):
-                DeliveryLeaseRecovery._settle_stopped_turn(conn, row["turn_id"])
+            interrupt_protocol_reservation(
+                conn, row["turn_id"], audit_key="user_stop", audit={"cause": "delivery_stopped"})
         else:
-            conn.execute(text("""
-                UPDATE turn_logs SET status='error', end_reason='error',
-                    error_text=:reason, ended_at=COALESCE(ended_at, now())
-                WHERE id=:turn AND ended_at IS NULL
-                  AND terminal_protocol_state IS NULL
-            """), {"turn": row["turn_id"], "reason": reason[:4000]})
+            interrupt_protocol_reservation(conn, row["turn_id"], status="error", error_text=reason[:4000],
+                                           audit={"cause": "reset_ambiguous"})
         return DeliveryRecord.from_mapping(row)

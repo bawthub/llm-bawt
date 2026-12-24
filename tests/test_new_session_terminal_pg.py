@@ -22,9 +22,9 @@ from llm_bawt.service.session_lifecycle.receipt import (
 from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from llm_bawt.service.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_observe import RunObservation
-from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol, protocol_insert_fields
+from llm_bawt.service.turn_terminal_protocol import protocol_insert_fields
 from tests.test_new_session_typed_pg import _admit, _dispatcher
-from tests.test_turn_terminal_protocol import expire, read
+from tests.test_turn_terminal_protocol import expire, publishing, read
 
 pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -77,7 +77,7 @@ def running(rig, monkeypatch):
         request_id, "claude-code", "boot", TeardownReport(exited=True)))
     monkeypatch.setattr(recovery, "observe_bound_run", AsyncMock(return_value=RunObservation(replay, None)))
     monkeypatch.setattr("llm_bawt.service.turn_terminal_effects.record_terminal_effects", Mock())
-    protocol = TurnTerminalProtocol(TurnLogStore(rig.config))
+    protocol = publishing(TurnLogStore(rig.config))
     subscriber = SimpleNamespace(_redis=SimpleNamespace(hgetall=AsyncMock(return_value={})), _pub_redis=None)
 
     def commit(*, project):

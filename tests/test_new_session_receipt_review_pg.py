@@ -14,6 +14,7 @@ from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.session_lifecycle.outbox import NewSessionOutbox
 from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION, NewSessionReceipt
 from tests.session_lifecycle_pg_fixtures import scheduled_intent
+from tests.test_turn_terminal_protocol import start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -44,7 +45,8 @@ def pending_receipt(rig, real_lifecycle):
         """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": successor,
                "reply": RESET_CONFIRMATION})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', ended_at=now(),
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                ended_at=now(),
                 response_text=:reply, assistant_message_id=:assistant,
                 trigger_message_id=:trigger WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"], "trigger": claim.user_message_id,
@@ -349,17 +351,18 @@ def test_accepted_reset_dispatch_timeout_never_replays(rig, real_lifecycle, mode
 def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, source, recovery, started):
     from llm_bawt.service.session_lifecycle.policy_receipt import BotPolicyReceipt
     from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
+    from llm_bawt.service.turn_logs import TurnLogStore
+    from llm_bawt.service.turn_termination import TurnAbortCoordinator
 
     NewSessionOutbox(rig.engine)
     claim = accepted_reset(rig, real_lifecycle, mode)
-    # Model a legacy open turn: Stop committed, then the app died before settle.
+    # Stop committed, the app died before settling it, and terminal recovery did.
     audit = {"abort_request": {"source": source, "requested_at": "2026-01-01T00:00:00+00:00"}}
+    start_run(rig.engine, claim.turn_id, status="cancelling", request_json=json.dumps(audit),
+              agent_request_id=f"request-{claim.id}" if started else None)
+    assert TurnAbortCoordinator(TurnLogStore(rig.config)).settle(
+        claim.turn_id, {"bridge_state": "cancelled", "confirmed": True})
     with rig.engine.begin() as conn:
-        conn.execute(text("""
-            UPDATE turn_logs SET status='cancelling', terminal_protocol_state=NULL,
-                request_json=:audit, agent_request_id=:request WHERE id=:turn
-        """), {"turn": claim.turn_id, "audit": json.dumps(audit),
-               "request": f"request-{claim.id}" if started else None})
         if recovery == "direct":
             row = NewSessionRecovery.mark_ambiguous(
                 conn, delivery_id=claim.id, claim_token=claim.claim_token,
@@ -406,7 +409,7 @@ def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, s
     assert turn["ended_at"] is not None and turn["error_text"] is None
     payload = json.loads(turn["request_json"])
     assert payload["abort_request"] == audit["abort_request"]
-    assert payload["user_stop"]["by"] == "recover_expired"
+    assert payload["user_stop"]["bridge_state"] == "cancelled"
     # Neither the claim nor its terminal can be replayed or rewritten.
     with rig.engine.begin() as conn:
         assert NewSessionRecovery.mark_ambiguous(

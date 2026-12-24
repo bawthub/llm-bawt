@@ -28,6 +28,7 @@ from llm_bawt.service.turn_gates import (
 from tests.test_delivery_claim_gate_pg import _claim, _enqueue, _row
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_gates_pg import _activate, _spec, gated  # noqa: F401  (gated is a fixture)
+from tests.test_turn_terminal_protocol import start_run
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -409,8 +410,7 @@ def test_stop_on_a_started_turn_holds_the_queue(gated):
     deliveries, running = _enqueue(gated, bot, "started")
     gated.owners.append(hold_owner(bot))
     assert _claim(deliveries, bot).id == running.id
-    with gated.store.engine.begin() as conn:  # started, with no bridge binding to abort
-        conn.execute(sa_text("UPDATE turn_logs SET status='streaming' WHERE id=:id"), {"id": running.turn_id})
+    start_run(gated.store.engine, running.turn_id)  # started, with no bridge binding to abort
 
     assert _stop(gated, running.turn_id, source="bot_list_stop") == "aborted:unbound"
 

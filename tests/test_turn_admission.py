@@ -7,6 +7,7 @@ per-bot lock, classification and reservation fence on PostgreSQL.
 
 from __future__ import annotations
 
+import uuid
 import asyncio
 import json
 from types import SimpleNamespace
@@ -287,23 +288,19 @@ def test_persist_turn_log_returns_admission_authority_without_reclaiming():
         model="m", bot_id="test-terminal", user_id="test-user",
         status="streaming", latency_ms=None, user_prompt="hi",
         prepared_messages=[], response_text="", assistant_message_id="assistant",
-        terminal_protocol=True,
     )
     assert result is authority
-    assert store.save_turn.call_args.kwargs["terminal_protocol"] is True
     store.claim.assert_not_called()
 
 
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "nonstream"])
-@pytest.mark.parametrize("configured", [False, True], ids=["database-less", "configured"])
 @pytest.mark.parametrize("admission", ["start", "idle_only", "claimed"])
-def test_missing_engine_only_allows_database_less_ordinary_start(stream, configured, admission):
+def test_no_turn_starts_without_a_database(stream, admission):
     from llm_bawt.service.turn_admission import AdmissionUnavailable
     from llm_bawt.service.turn_logs import TurnLogStore
 
     store = object.__new__(TurnLogStore)
     store.engine = None
-    store.database_configured = configured
     claim = AdmissionClaim(owner="test-owner", fence=lambda conn: True) if admission == "claimed" else None
     payload = {"messages": [], "admission": "idle_only" if admission == "idle_only" else "start"}
     kwargs = dict(
@@ -311,13 +308,10 @@ def test_missing_engine_only_allows_database_less_ordinary_start(stream, configu
         model="m", bot_id="snark", user_id="operator",
         status="streaming" if stream else "pending", latency_ms=None,
         user_prompt="hi", request_payload=payload, response_text="", tool_calls=None,
-        admission_claim=claim,
+        admission_claim=claim, assistant_message_id=str(uuid.uuid4()),
     )
-    if not configured and admission == "start":
-        assert store.save_turn(**kwargs) is None
-    else:
-        with pytest.raises(AdmissionUnavailable, match="database unavailable"):
-            store.save_turn(**kwargs)
+    with pytest.raises(AdmissionUnavailable, match="database unavailable"):
+        store.save_turn(**kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +337,7 @@ def _sqlite_row(turns, turn_id, *, status="reserved", owner=None, ended=False):
     from sqlmodel import Session
 
     from llm_bawt.service.turn_logs import TurnLog
+    from llm_bawt.service.turn_terminal_protocol import protocol_reservation_fields
 
     payload = {"admission": "idle_only"}
     if owner:
@@ -351,6 +346,8 @@ def _sqlite_row(turns, turn_id, *, status="reserved", owner=None, ended=False):
         session.add(TurnLog(
             id=turn_id, bot_id="snark", user_id="operator", status=status,
             request_json=json.dumps(payload), ended_at=(1 if ended else None),
+            **(protocol_reservation_fields(assistant_message_id=str(uuid.uuid4()))
+               if status == "reserved" else {}),
         ))
         session.commit()
 
@@ -362,7 +359,7 @@ def _consume(turns, turn_id, claim, *, admission="idle_only", stream=True):
         status="streaming" if stream else "pending",
         latency_ms=None, user_prompt="result",
         request_payload={"messages": [], "admission": admission},
-        response_text="", tool_calls=None, admission_claim=claim,
+        response_text="", tool_calls=None, admission_claim=claim, assistant_message_id=str(uuid.uuid4()),
     )
 
 
@@ -390,8 +387,7 @@ def test_consuming_a_reservation_keeps_its_audits(sqlite_turns):
     row = _mcp_claim(approvals)
     claim = _claimed_request(approvals, row)
     _sqlite_row(turns, "turn-c", owner=claim.owner)
-    audits = {"recovery": {"cause": "orphaned_by_restart"}, "abort_request": {"source": "chat_stop"},
-              "attempts": [{"n": 1, "status": "error", "error": "429"}]}  # TASK-1234 Fix 2
+    audits = {"recovery": {"cause": "orphaned_by_restart"}, "abort_request": {"source": "chat_stop"}}
     with turns.engine.begin() as conn:
         conn.execute(sa_text("UPDATE turn_logs SET request_json=:j WHERE id='turn-c'"), {"j": json.dumps({
             "admission": "idle_only", "reservation_owner": claim.owner, **audits,

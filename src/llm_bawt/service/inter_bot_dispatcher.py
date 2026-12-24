@@ -64,10 +64,9 @@ def _queued_steer_attachments(payload: dict) -> list[str] | None:
     return payload_steer_attachment_ids(payload) or None
 
 
-def delivery_run_request_ids(delivery_id: str) -> list[str]:
-    """The deterministic bridge run ids a delivery can use (first run and recovery)."""
-    base = f"req_delivery_{delivery_id.removeprefix('delivery-')}"
-    return [base, f"{base}_recovery_1"]
+def delivery_run_request_id(delivery_id: str) -> str:
+    """The deterministic bridge run id a delivery uses."""
+    return f"req_delivery_{delivery_id.removeprefix('delivery-')}"
 
 
 class InterBotDeliveryDispatcher:
@@ -475,8 +474,8 @@ class InterBotDeliveryDispatcher:
         # TASK-3899: a turn followed across an app restart settles here, never
         # through _emit, so its run stream is shortened here too.
         await shorten_settled_runs(self.service, [
-            request_id for record in recovered or () if record.status in SETTLED_DELIVERY_STATUSES
-            for request_id in delivery_run_request_ids(record.id)
+            delivery_run_request_id(record.id)
+            for record in recovered or () if record.status in SETTLED_DELIVERY_STATUSES
         ])
 
     async def _eligible_targets(self) -> list[str]:
@@ -998,32 +997,12 @@ class InterBotDeliveryDispatcher:
                     await self._emit(ambiguous)
                 return
             if self._is_context_overflow(error):
-                from ..bots import BotManager
-
-                bot = await self._db(lambda: BotManager(self.service.config).get_bot(record.target_bot_id))
-                backend = (
-                    (getattr(bot, "agent_backend", None) or getattr(bot, "harness", None))
-                    if bot else None
-                )
-                recovered = await self._db(self.store.recover_context_overflow,
-                    record.id,
-                    claim_token,
-                    backend=backend,
-                    error=error,
-                )
-                if recovered:
-                    await self._emit(recovered)
-                    return
-                reason = (
-                    "context overflow persisted after the single controlled recovery"
-                    if current.overflow_recovery_count >= 1
-                    else "context overflow cannot be replayed safely after output or tool side effects"
-                )
+                # A run's turn is never replayed, so sending it again can't help.
+                reason = "context overflow: the message did not fit in the bot's context window"
                 failed = await self._db(self.store.fail_claim, record.id, claim_token, reason)
                 if failed:
                     await self._emit(failed)
                 return
-            # Automatic retries are safe before target acceptance (reserved/no
             # Automatic retries are safe before target acceptance (reserved/no
             # turn) and for deterministic agent runs, where Redis request-id
             # dedupe reattaches rather than launching a second SDK turn. Local
@@ -1253,7 +1232,7 @@ class InterBotDeliveryDispatcher:
         if subscriber is None:
             return
         if record.status in SETTLED_DELIVERY_STATUSES:
-            await shorten_settled_runs(self.service, delivery_run_request_ids(record.id))
+            await shorten_settled_runs(self.service, [delivery_run_request_id(record.id)])
         from .inter_bot_delivery_events import lifecycle_event, maintenance_steer_event
 
         engine = getattr(self.store, "engine", None)  # TASK-1676: the wait-reason gate read

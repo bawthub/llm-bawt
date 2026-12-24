@@ -107,9 +107,9 @@ def restart(pipeline, private_redis, monkeypatch):  # noqa: F811
 
     async def status(**kwargs):
         if not live.value:
-            return None, None
+            return None
         return SimpleNamespace(request_id=row.agent_request_id, backend=row.agent_backend, boot_id="boot",
-                               state=SimpleNamespace(value="running")), None
+                               state=SimpleNamespace(value="running"))
 
     monkeypatch.setattr(recovery, "BridgeRunProbe",
                         lambda *a, **kw: SimpleNamespace(status=status, abort=h.abort))
@@ -153,7 +153,7 @@ def restart(pipeline, private_redis, monkeypatch):  # noqa: F811
 
             async def resume():
                 resumer = TurnRunResumer(service, h.protocol, asyncio.Event())
-                result = await terminal_recovery_pass(h.protocol, subscriber, report_only=False, resume=resumer)
+                result = await terminal_recovery_pass(h.protocol, subscriber, resume=resumer)
                 assert result.errors == 0 and list(resumer.tasks) == [h.turn]
                 return resumer.tasks[h.turn]
 

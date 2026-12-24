@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, Column, DateTime, String, Text, text as sa_text
 from sqlmodel import Field, SQLModel, Session, select
@@ -49,31 +49,11 @@ _RETIRED_INDEXES = ("ix_turn_logs_stream", "ix_turn_logs_bot_id", "ix_tool_call_
 # Terminal turn statuses — a turn in any of these is finished and no longer
 # "in turn".  Non-terminal (in-progress) statuses are "streaming" (streaming
 # path) and "pending" (non-streaming path).  Kept in ONE place so the
-# ended_at stamp in save_turn/update_turn and any "is this bot in turn?"
+# ended_at stamp and any "is this bot in turn?"
 # consumer agree on what "done" means.
 TERMINAL_TURN_STATUSES = frozenset(
     {"ok", "completed", "error", "timeout", "cancelled", "aborted"}
 )
-
-
-def _is_terminal(status: str | None, end_reason: str | None) -> bool:
-    """A turn is terminal once it has a terminal status OR an end_reason set.
-
-    end_reason is only ever written when a turn ends (stop/error/aborted/
-    question/tool_limit), so the streaming finalize path that stamps
-    end_reason without a terminal status (chat_streaming) still counts.
-    """
-    return (status in TERMINAL_TURN_STATUSES) or (end_reason is not None)
-
-
-def _terminal_ended_at(created_at: datetime, latency_ms: float | None = None) -> datetime:
-    """Best completion timestamp for a terminal turn update."""
-    if latency_ms is not None:
-        try:
-            return created_at + timedelta(milliseconds=float(latency_ms))
-        except Exception:
-            pass
-    return datetime.now(timezone.utc)
 
 
 def _extract_trigger_id(request_payload: dict) -> str | None:
@@ -170,8 +150,8 @@ class TurnLog(SQLModel, table=True):
     # prior QuestionMessage across tabs on turn_start{parent_turn_id}.
     parent_turn_id: str | None = Field(default=None, index=True, max_length=128)
     # Wall-clock completion timestamp.  NULL while the turn is in progress;
-    # stamped exactly once on the first terminal transition (see _is_terminal)
-    # in save_turn/update_turn.  This is the single, path-agnostic "is this
+    # stamped exactly once on the first terminal transition.
+    # This is the single, path-agnostic "is this
     # turn still running?" signal — `ended_at IS NULL` works identically for
     # streaming/non-streaming and local/agent-backend turns, unlike the
     # overloaded `status` string.  Also yields true turn duration and a clean
@@ -395,8 +375,7 @@ def bootstrap_turn_log_schema(conn) -> None:
         # ended_at after the column add, which would make every recent
         # completed turn look in-flight to active_only.  Stamp them from
         # created_at + latency.  Idempotent (only touches terminal rows
-        # that are still NULL); zombie streaming/pending rows correctly
-        # stay NULL and age out of the scan window.
+        # that are still NULL).
         conn.execute(sa_text(
             "UPDATE turn_logs SET"
             " ended_at = created_at + (COALESCE(latency_ms, 0) * interval '1 millisecond')"
@@ -404,6 +383,18 @@ def bootstrap_turn_log_schema(conn) -> None:
             " AND terminal_protocol_state IS NULL"
             " AND (status IN ('ok','completed','error','timeout','cancelled','aborted')"
             "      OR end_reason IS NOT NULL)"
+        ))
+        # Every turn is admitted with a protocol state, so an open row without
+        # one was left by an older version and nothing can finish it. An
+        # unconsumed reservation goes instead: ending it would leave its queued
+        # message a turn id it can never claim.
+        conn.execute(sa_text(
+            "DELETE FROM turn_logs WHERE status='reserved'"
+            " AND ended_at IS NULL AND terminal_protocol_state IS NULL"
+        ))
+        conn.execute(sa_text(
+            "UPDATE turn_logs SET status='aborted', end_reason='aborted', ended_at=now()"
+            " WHERE ended_at IS NULL AND terminal_protocol_state IS NULL"
         ))
         # ToolCallStore creates its table before this parent. Attach the
         # existing live SET NULL contract only on a freshly created parent;
@@ -415,7 +406,7 @@ def bootstrap_turn_log_schema(conn) -> None:
                 FOREIGN KEY (turn_id) REFERENCES public.turn_logs(id)
                 ON DELETE SET NULL NOT DEFERRABLE
             """))
-        # TASK-1461: the API balance ledger/counter is written in update_turn's
+        # TASK-1461: the API balance ledger/counter is written in the terminal
         # transaction, so it must exist whenever turn_logs does.
         from .usage.balance import bootstrap_balance_schema
         bootstrap_balance_schema(conn)

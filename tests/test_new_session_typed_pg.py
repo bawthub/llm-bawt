@@ -59,7 +59,8 @@ def _finish_bridge(rig, deliveries, record, *, reply=RESET_CONFIRMATION):
         """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id,
                "reply": reply})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text=:reply,
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                response_text=:reply,
                 assistant_message_id=:assistant, ended_at=now(),
                 trigger_message_id=:trigger WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"],

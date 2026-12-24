@@ -59,12 +59,6 @@ def test_protocol_identity_cannot_change_under_same_request(protocol, store):  #
                                 request_id="request", follower_lease=lease)
 
 
-def test_legacy_binding_needs_no_protocol_lease(protocol, store):  # noqa: F811
-    turn = insert_turn(protocol.engine, legacy=True)
-    bind(store, turn)
-    assert read(protocol.engine, turn).agent_request_id == "request"
-
-
 def test_execution_passes_exact_follower_lease_and_detaches_before_rebinding():
     store = SimpleNamespace(bind_agent_bridge=Mock())
     execution = TurnExecution("turn", Event(), is_agent=True, store=store)
@@ -143,7 +137,7 @@ def test_admission_records_that_nothing_has_run_yet(protocol, store, from_reserv
     lease = store.save_turn(
         turn_id=turn, request_id="request", path="/test", stream=False, model="test", **owner,
         status="pending", latency_ms=None, user_prompt="hi", request_payload={"messages": []},
-        response_text="", tool_calls=[], assistant_message_id=str(uuid.uuid4()), terminal_protocol=True,
+        response_text="", tool_calls=[], assistant_message_id=str(uuid.uuid4()),
     )
     assert lease is not None
     payload = turn_payload(read(protocol.engine, turn).request_json)

@@ -71,11 +71,6 @@ def test_exposed_delivery_transport_preserves_command_or_labels(
         "messages": [ChatMessage(role="user", content=body)], "stream": stream,
     }))
     if stream:
-        llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
-            get_session=lambda _: None, get_active_session=lambda **_: {"id": "thread"},
-        ))
-        service._turn_log_store.get_turn = Mock(return_value=None)
-        service._turn_log_store.reap_other_open_turns = Mock(return_value=[])
         llm.bot.uses_tools, llm.adapter = False, None
         llm._get_generation_kwargs = Mock(return_value={})
         llm.client.stream_raw = Mock(return_value=iter(("reply",)))

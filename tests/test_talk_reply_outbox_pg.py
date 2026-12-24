@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from llm_bawt.service.talk_reply_outbox import TalkReplyOutbox, TalkReplySubscription
 from llm_bawt.utils.db import get_shared_engine
+from tests.test_turn_terminal_protocol import end_turn
 
 
 @pytest.mark.integration
@@ -94,11 +95,12 @@ def test_finished_turn_late_reply_uses_real_turn_log_once(private_app_pg, monkey
     try:
         turns.save_turn(
             turn_id=turn_id, request_id="test", path="/test", stream=False,
-            model="test", bot_id=bot_id, user_id=user_id, status="ok",
-            latency_ms=0, user_prompt="help", request_payload={"messages": []},
-            response_text="Finished after webhook exited", tool_calls=None,
-            trigger_message_id=message_id,
+            model="test", bot_id=bot_id, user_id=user_id, status="streaming",
+            latency_ms=None, user_prompt="help", request_payload={"messages": []},
+            response_text="", tool_calls=None,
+            trigger_message_id=message_id, assistant_message_id=str(uuid.uuid4()),
         )
+        assert end_turn(turns, turn_id, response_text="Finished after webhook exited")
         outbox.register(TalkReplySubscription(
             message_id=message_id, bot_id=bot_id, user_id=user_id,
             source_type="turn", source_id=turn_id,

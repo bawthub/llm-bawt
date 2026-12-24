@@ -25,10 +25,7 @@ def test_claimed_chat_nonstream_persists_command_and_exact_answer(command, answe
     query = Mock(return_value=["task answer"])
     service = _service(query, model_type="openai")
     llm = service._get_llm_bawt.return_value
-    llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
-        get_session=lambda _sid: None,
-        get_active_session=lambda **_kw: {"id": "old-thread"},
-    ))
+    llm.history_manager._db_backend.get_active_session = lambda **_kw: {"id": "old-thread"}
     successor = SessionResetLineage.delivery_successor_id("delivery-test")
     service._rotate_chat_session = Mock(return_value=successor)
     command_message = Message(role="user", content=command)
@@ -44,8 +41,8 @@ def test_claimed_chat_nonstream_persists_command_and_exact_answer(command, answe
     assert llm.prepare_messages_for_query.call_args.args[0] == command
     assert llm._session_id_override == successor
     assert llm._session_override_seeds is True
-    assert service._finalize_turn.call_args.kwargs["response_text"] == answer
-    assert service._finalize_turn.call_args.kwargs["user_prompt"] == command
+    assert [turn["response_text"] for turn in service._turn_log_store.ended] == [answer]
+    assert service._after_turn_ended.call_args.kwargs["user_prompt"] == command
     assert service._maybe_summarize_on_new.call_args.kwargs["thread_binding"] == {
         "thread_session_id": "old-thread",
     }
@@ -92,14 +89,9 @@ def test_claimed_chat_stream_uses_shared_finalizer_and_app_confirmation(monkeypa
 
     service = _service(Mock(), model_type="openai")
     llm = service._get_llm_bawt.return_value
-    llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
-        get_session=lambda _sid: None,
-        get_active_session=lambda **_kw: {"id": "old-thread"},
-    ))
+    llm.history_manager._db_backend.get_active_session = lambda **_kw: {"id": "old-thread"}
     successor = SessionResetLineage.delivery_successor_id("delivery-test")
     service._rotate_chat_session = Mock(return_value=successor)
-    service._turn_log_store.get_turn = Mock(return_value=None)
-    service._turn_log_store.reap_other_open_turns = Mock(return_value=[])
     llm.bot.uses_tools = False
     llm._get_generation_kwargs = Mock(return_value={})
     llm.adapter = None

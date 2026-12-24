@@ -23,12 +23,6 @@ def _run(monkeypatch, attempts):
 
     service = _service(Mock(), model_type="openai")
     llm = service._get_llm_bawt.return_value
-    llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
-        get_session=lambda _sid: None,
-        get_active_session=lambda **_kw: {"id": "thread"},
-    ))
-    service._turn_log_store.get_turn = Mock(return_value=None)
-    service._turn_log_store.reap_other_open_turns = Mock(return_value=[])
     llm.bot.uses_tools = False
     llm._get_generation_kwargs = Mock(return_value={})
     llm.adapter = None

@@ -15,11 +15,7 @@ turn row). A stalled claimant that resumes afterwards then fails its fence
   left alone: ``recover_expired`` re-arms it on purpose, so the requeued
   delivery keeps its place ahead of later chats, and its next claim reuses it
   (review S2).
-  A row with no delivery id in its payload is matched to its delivery by
-  ``turn_id`` (TASK-2142: a re-armed row that already ran carries the chat
-  payload). A re-armed row that never started, whose delivery is terminal,
-  is ended ``aborted``; one with execution evidence is left to
-  ``orphan_turns``, which settles it only on run.status proof.
+  One that can't be released, whose delivery is terminal, is ended ``aborted``.
 - An unowned ordinary reservation is reported, never released.
 
 The released row is deleted, so the run's stamp goes on its producer's row
@@ -37,8 +33,8 @@ from typing import Any
 from sqlalchemy import text as sa_text
 
 from ...approval_models import CONT_DISPATCHING, CONTINUATION_LEASE_SECONDS
-from ...inter_bot_delivery_recovery import DeliveryLeaseRecovery
 from ..turn_admission import lock_target, release_reservation, requeue_stale_reservation
+from ..turn_terminal_reservations import interrupt_protocol_reservation
 from .base import Plan, RecoveryStep, SweepScope
 
 # Release stamps kept per delivery (TASK-1260); older ones drop off.
@@ -47,10 +43,7 @@ RELEASE_STAMP_LIMIT = 20
 _RESERVED = """
     SELECT t.id AS turn_id, t.bot_id, t.trigger_message_id, t.created_at,
            t.rj->>'reservation_owner' AS owner,
-           COALESCE(t.rj->>'inter_bot_delivery_id',
-                    (SELECT d.id FROM inter_bot_deliveries d
-                     WHERE d.turn_id = t.id AND d.delivery_mode <> 'steer'
-                     ORDER BY d.ordinal DESC LIMIT 1)) AS delivery_id
+           t.rj->>'inter_bot_delivery_id' AS delivery_id
     FROM (SELECT *, CASE WHEN pg_input_is_valid(request_json, 'jsonb')
                          THEN CAST(request_json AS jsonb) END AS rj
           FROM turn_logs) t
@@ -163,12 +156,9 @@ class OrphanedReservationsStep(RecoveryStep):
                     scope.engine, turn_id, delivery_id=candidate["delivery_id"],
                     bot_id=candidate["bot_id"], trigger_message_id=candidate["trigger_message_id"], connection=conn)
                 if not released and delivery is not None and delivery["status"] in ("FAILED", "CANCELLED"):
-                    # TASK-2142: a re-armed row release_reservation won't delete
-                    # (e.g. no delivery id in its payload). Its delivery is
-                    # terminal: end it if it never started; a row with
-                    # execution evidence is left for orphan_turns' run probe.
-                    released = DeliveryLeaseRecovery.settle_withdrawn_turn(
-                        conn, turn_id, cause=f"delivery {delivery['status'].lower()}")
+                    # Not releasable, but its delivery is over: end it.
+                    released = interrupt_protocol_reservation(conn, turn_id, audit={
+                        "cause": f"delivery {delivery['status'].lower()}", "by": "delivery_cancelled"})
                 if released:
                     conn.execute(sa_text("""
                         UPDATE inter_bot_deliveries

@@ -32,7 +32,7 @@ def start(turns, rig, lane=MAIN_LANE):
     turns.save_turn(
         turn_id=turn_id, request_id=None, path="/test", stream=True, model="m",
         bot_id=rig.bot, user_id=rig.user, status="streaming", latency_ms=None,
-        user_prompt="hi", request_payload=extensions, response_text="", tool_calls=[],
+        user_prompt="hi", request_payload=extensions, response_text="", tool_calls=[], assistant_message_id=str(uuid.uuid4()),
     )
     return turn_id
 
@@ -60,17 +60,6 @@ def test_lanes_are_busy_independently(rig, turns):
         assert classify_target(conn, rig.bot, exclude_turn_id=main).idle
         assert classify_target(conn, rig.bot, exclude_turn_id=side, lane=SIDE_LANE).idle
         assert not classify_target(conn, rig.bot, exclude_turn_id=side).idle
-
-
-def test_reap_closes_nothing_in_the_other_lane(rig, turns):
-    main = start(turns, rig)
-    side = start(turns, rig, SIDE_LANE)
-    for turn in (side, main):
-        turns.reap_other_open_turns(bot_id=rig.bot, current_turn_id=turn)
-    with rig.engine.connect() as conn:
-        open_ids = conn.execute(text(
-            "SELECT id FROM turn_logs WHERE bot_id=:b AND ended_at IS NULL"), {"b": rig.bot}).scalars().all()
-    assert set(open_ids) == {main, side}
 
 
 def test_running_side_refuses_end_then_ends_and_reopens_fresh(rig, turns):

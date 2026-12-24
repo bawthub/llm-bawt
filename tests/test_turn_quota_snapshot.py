@@ -16,6 +16,7 @@ from llm_bawt.service.turn_quota_snapshot import (
     record_turn_quota,
 )
 from llm_bawt.service.usage.canonical import STATUS_OK, ProviderUsage, UsageBalance, UsageLimit
+from tests.test_turn_terminal_protocol import end_turn
 
 PATH = "test-path"
 USAGE = {"input_tokens": 10, "output_tokens": 5, "access_path": {"key": PATH}}
@@ -24,7 +25,8 @@ USAGE = {"input_tokens": 10, "output_tokens": 5, "access_path": {"key": PATH}}
 @pytest.fixture
 def cached(monkeypatch):
     """One adapter owning PATH; tests fill or leave its cache slot."""
-    adapter = SimpleNamespace(provider="test-provider", account_scope="fixture-account")
+    adapter = SimpleNamespace(provider="test-provider", account_scope="fixture-account",
+                              balance_mode=None)
     adapter.report_identity = lambda: adapter.account_scope
     monkeypatch.setattr(usage, "_ACCESS_PATH_ADAPTERS", {PATH: adapter})
     monkeypatch.setattr(usage, "_REGISTRY", {adapter.provider: adapter})
@@ -59,7 +61,7 @@ def _finish(store, turn_id, token_usage=USAGE):
     with Session(store.engine) as session:
         session.add(TurnLog(id=turn_id, bot_id="b", user_id="u", status="streaming"))
         session.commit()
-    store.update_turn(turn_id=turn_id, status="ok", token_usage=token_usage)
+    end_turn(store, turn_id, status="ok", token_usage=token_usage)
     with Session(store.engine) as session:
         return session.exec(select(TurnLog).where(TurnLog.id == turn_id)).first()
 
@@ -100,7 +102,7 @@ def test_first_reading_is_kept_on_later_terminal_updates(cached):
     store = _store()
     _finish(store, "t-keep")
     cached(limits=[UsageLimit(id="w1", label="Window", used_pct=90.0)])
-    store.update_turn(turn_id="t-keep", status="ok", token_usage=USAGE)
+    end_turn(store, "t-keep", status="ok", token_usage=USAGE)
     with Session(store.engine) as session:
         row = session.exec(select(TurnLog).where(TurnLog.id == "t-keep")).first()
     assert json.loads(row.quota_snapshot_json)["limits"][0]["used_pct"] == 42.0

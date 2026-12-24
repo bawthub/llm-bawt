@@ -126,13 +126,10 @@ class TurnExecution:
         # Persist the actual request-local identity before command publication,
         # never from the bot's shared _active_request_id or first model output.
         # ``steer_caps`` (TASK-1243) is the run's encoded steer capabilities.
-        fence = {}
-        if self.terminal_follower is not None:
-            self.terminal_follower.check()
-            fence["follower_lease"] = self.terminal_follower.lease
+        self.terminal_follower.check()
         self.store.bind_agent_bridge(
             turn_id=self.turn_id, backend=backend, request_id=request_id, session_key=session_key,
-            steer_caps=steer_caps, **fence,
+            steer_caps=steer_caps, follower_lease=self.terminal_follower.lease,
         )
         with self._lock:
             self.backend, self.session_key, self.request_id = backend, session_key, request_id
@@ -145,14 +142,12 @@ class TurnExecution:
         command recorded as sending is always sent unless the process dies.
         """
         self.check_detached()
-        follower = self.terminal_follower
-        if follower is None:
-            return
         from .turn_terminal_protocol import FollowerFenceLost
 
         try:
             self.store.record_command_sending(
-                turn_id=self.turn_id, request_id=self.request_id, follower_lease=follower.lease,
+                turn_id=self.turn_id, request_id=self.request_id,
+                follower_lease=self.terminal_follower.lease,
             )
         except FollowerFenceLost as exc:
             self.detach()

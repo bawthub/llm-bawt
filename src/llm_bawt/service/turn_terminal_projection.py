@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from agent_bridge.terminal_publish import TerminalPublishResult, publish_terminal
+from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus, publish_terminal
 
 from .turn_terminal_history import cut_reply_to_heard, project_terminal_history
 from .turn_terminal_protocol import TurnTerminalProtocol
@@ -69,15 +69,19 @@ async def project_committed_terminal(
             # again, so open chats are then told it is gone.
             snapshot = (await asyncio.to_thread(protocol.load_projection, lease)).snapshot
     completion = snapshot["completion"]
-    if redis is None:
+    if not protocol.publishes:
+        # No Redis in this install: the saved reply is the whole ending.
+        result = TerminalPublishResult(TerminalPublishStatus.EXPIRED, None)
+    elif redis is None:
         # Redis was down when the app started. The reply is saved, so the next
         # turn remembers it; recovery publishes the completion.
         raise RuntimeError("terminal publication requires the service Redis publisher")
-    result = await publish_terminal(
-        redis, bot_id=completion["bot_id"], user_id=completion["user_id"], turn_id=turn_id,
-        publication_deadline_epoch=projection.publication_deadline_epoch,
-        completion=completion, tts_tail=snapshot.get("tts_tail"),
-    )
+    else:
+        result = await publish_terminal(
+            redis, bot_id=completion["bot_id"], user_id=completion["user_id"], turn_id=turn_id,
+            publication_deadline_epoch=projection.publication_deadline_epoch,
+            completion=completion, tts_tail=snapshot.get("tts_tail"),
+        )
     await asyncio.to_thread(protocol.record_publication, lease, result=result)
     # TASK-3207: open chats get the changed-file list as rows, not a refetch.
     from .changed_files_events import after_turn

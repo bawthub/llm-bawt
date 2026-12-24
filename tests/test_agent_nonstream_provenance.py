@@ -45,7 +45,7 @@ def test_owner_provenance_does_not_cross_rotation(monkeypatch, before_verified, 
 
     llm.prepare_messages_for_query.side_effect = prepare
     llm.client.stream_raw = execute
-    service._finalize_turn.side_effect = lambda **kw: observed.append(("final", service_codec._runtime_turn.get()))
+    service._after_turn_ended.side_effect = lambda **kw: observed.append(("final", service_codec._runtime_turn.get()))
     asyncio.run(service.chat_completion(_claimed(_request())))
     # The rotation is done before the worker starts: only the new session's
     # owner check counts, for the whole turn.
@@ -63,7 +63,7 @@ def test_agent_nonstream_failure_clears_all_executor_scopes(monkeypatch, phase):
     llm.prepare_messages_for_query.return_value = [Message(role="user", content="do the task")]
     monkeypatch.setattr("llm_bawt.task_turn_context.mint_for_agent_turn", lambda **kw: "proof")
     target = {"initial": llm.prepare_messages_for_query, "execute": llm.client.stream_raw,
-              "final": service._finalize_turn}[phase]
+              "final": service._after_turn_ended}[phase]
     target.side_effect = RuntimeError("fixture failure")
     exits = []
     original = service_codec.bind_service_turn
@@ -77,7 +77,7 @@ def test_agent_nonstream_failure_clears_all_executor_scopes(monkeypatch, phase):
             exits.append((capability, service_codec._runtime_turn.get()))
 
     monkeypatch.setattr(service_codec, "bind_service_turn", track)
-    if phase == "final":  # the model did reply; only saving it failed
+    if phase == "final":  # the model did reply; only the work after it failed
         asyncio.run(service.chat_completion(_claimed(_request())))
     else:
         with pytest.raises(FailedModelReply if phase == "execute" else RuntimeError):
@@ -92,7 +92,7 @@ def test_mismatched_initial_owner_cannot_mint_early_history_proof(monkeypatch, _
         "thread_session_id": "bound", "_service_owner": ("bound", "caid", "other-user")}
     observed = []
     llm.prepare_messages_for_query.side_effect = lambda *a, **kw: observed.append(service_codec._runtime_turn.get()) or []
-    service._finalize_turn.side_effect = lambda **kw: observed.append(service_codec._runtime_turn.get())
+    service._after_turn_ended.side_effect = lambda **kw: observed.append(service_codec._runtime_turn.get())
     asyncio.run(service.chat_completion(_claimed(_request())))
     assert observed == [None, None]
     assert len(_isolate) == 1  # unchanged backend/task mint only, no early proof

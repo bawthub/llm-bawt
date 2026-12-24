@@ -14,7 +14,6 @@ from .dependencies import (
 )
 from .lifespan_shutdown import cancel_tasks, run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
-from .partial_text import PartialText
 
 log = get_service_logger(__name__)
 
@@ -275,37 +274,22 @@ async def lifespan(app):
 
             bind_usage_push(asyncio.get_running_loop())
 
-            # DEACTIVATED: passive history drain causes duplicates with
-            # finalize_response().  The active chat.send path persists via
-            # finalize_response() and does not need this consumer.
-
             # No ui:* consumer-group sweep (TASK-1582): UI windows read by
             # cursor, and a retired ui:* group is destroyed only by its own
             # window once its state is migrated (agent_bridge.ui_stream).
 
             # Start persistence consumer for tool events → Postgres.
-            # TASK-286: also accumulates assistant text deltas per turn so a
-            # COLD reload (and a turn that completes after the client
-            # disconnects) recovers the response TEXT, not just tool calls.
-            _partial_text: dict[str, str] = {}
-            _partial_text_chunks: dict[str, PartialText] = {}
-            # TASK-360 (P4): accumulate per-turn reasoning ("thinking") the
-            # same way, flushed to turn_logs.reasoning so a COLD reload
-            # mid-turn recovers already-produced reasoning, not just text.
-            # TASK-1273: placed by reasoning_offset like text (TASK-957); the
-            # unified publish reorders deltas, so arrival-order appends stored
-            # a permutation that the live drawer seeded from on resume.
-            _partial_reasoning: dict[str, PartialText] = {}
-
             async def _tool_event_sink(event_data: dict) -> None:
                 """Observe the live phase on the loop, then persist off it.
 
                 TASK-2787: the Postgres writes are synchronous, so they run in
                 a worker thread. The drain awaits each event before reading the
-                next, which keeps tool and partial-text writes in stream order.
+                next, which keeps tool writes in stream order. Text is saved
+                by the turn itself (``TerminalFollower``), never from here.
                 """
                 service._live_turn_phases.observe(event_data)
-                await asyncio.to_thread(_persist_event, event_data)
+                if event_data.get("event") in ("tool_start", "tool_end"):
+                    await asyncio.to_thread(_persist_event, event_data)
 
             def _persist_event(event_data: dict) -> None:
                 """Write one drained event through its turn's sink (TASK-3002)."""
@@ -314,44 +298,8 @@ async def lifespan(app):
                 persistence_for_turn(event_data.get("turn_id")).record(_write_event, event_data)
 
             def _write_event(event_data: dict) -> None:
-                """Persist tool_start/tool_end + text_delta + reasoning_delta events to Postgres."""
+                """Persist tool_start/tool_end events to Postgres."""
                 store = service._turn_log_store
-                _type = event_data.get("_type")
-                if event_data.get("_text_persisted"):
-                    return  # the turn's own worker saved it before publishing
-                if _type == "reasoning_delta":
-                    turn_id = event_data.get("turn_id")
-                    if not turn_id:
-                        return
-                    delta = event_data.get("delta", "") or ""
-                    offset = event_data.get("reasoning_offset")
-                    rbuf = _partial_reasoning.setdefault(turn_id, PartialText()).add(delta, offset)
-                    # Pass the current text buffer too so the write never
-                    # clobbers already-flushed partial text (reasoning
-                    # usually precedes text, so the buffer is often "").
-                    store.update_partial_response(
-                        turn_id=turn_id,
-                        response_text=_partial_text.get(turn_id, ""),
-                        reasoning=rbuf,
-                    )
-                    return
-                if _type == "text_delta":
-                    turn_id = event_data.get("turn_id")
-                    if not turn_id:
-                        return
-                    delta = event_data.get("delta", "") or ""
-                    offset = event_data.get("text_offset")
-                    buf = _partial_text_chunks.setdefault(turn_id, PartialText()).add(delta, offset)
-                    _partial_text[turn_id] = buf
-                    store.update_partial_response(turn_id=turn_id, response_text=buf)
-                    return
-                if _type == "turn_complete":
-                    tid = event_data.get("turn_id")
-                    if tid:
-                        _partial_text.pop(tid, None)
-                        _partial_text_chunks.pop(tid, None)
-                        _partial_reasoning.pop(tid, None)
-                    return
                 event_type = event_data.get("event", "")
                 # Active chat turns persist synchronously through
                 # ToolEventCoordinator before public publication. The drain
@@ -411,9 +359,9 @@ async def lifespan(app):
             await abandon_redis_subscriber(service, redis_subscriber)
             redis_subscriber = None
 
-    if config.REDIS_URL and service._turn_log_store.engine is not None:
+    if service._turn_log_store.engine is not None:
+        # Every turn ends through this protocol, so its recovery always runs.
         from agent_bridge.subscriber import RedisSubscriber
-        from ..runtime_setting_resolution import resolve_global_runtime_setting
         from .turn_terminal_protocol import TurnTerminalProtocol
         from .turn_terminal_pump import run_terminal_recovery_pump
 
@@ -426,8 +374,7 @@ async def lifespan(app):
                 terminal_protocol, redis_subscriber,
                 service._terminal_recovery_stop,
                 resume=TurnRunResumer(service, terminal_protocol, service._terminal_recovery_stop),
-                mode_resolver=lambda: resolve_global_runtime_setting(config, "terminal_recovery_mode"),
-                subscriber_factory=lambda: RedisSubscriber(config.REDIS_URL),
+                subscriber_factory=(lambda: RedisSubscriber(config.REDIS_URL)) if config.REDIS_URL else None,
             ),
             name="terminal-recovery",
         )
@@ -446,14 +393,13 @@ async def lifespan(app):
     # transport. Start recovery only after subscriber initialization; when Redis
     # is unavailable rows remain QUEUED and no retry attempt is consumed.
     from .inter_bot_dispatcher import InterBotDeliveryDispatcher
-    from .recovery.orphan_turns import BridgeRunProbe
     from .recovery.sweep import RecoverySweep, StartupRecoveryCheck
 
     # TASK-1232: the startup recovery check. It runs once, when this process
     # takes dispatcher leadership, after the dispatcher's first
     # recover_expired; never on a timer.
     startup_recovery = StartupRecoveryCheck(RecoverySweep(
-        model_engine, probe=BridgeRunProbe(), started_at=process_started_at,
+        model_engine, started_at=process_started_at,
     ))
     service._inter_bot_dispatcher = InterBotDeliveryDispatcher(
         service, startup_recovery=startup_recovery,

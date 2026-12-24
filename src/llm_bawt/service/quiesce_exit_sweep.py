@@ -2,7 +2,7 @@
 
 Each pass reads the undrained members of every live QUIESCING job's current
 gate (:func:`..ops.quiesce_exit.undrained_members`), asks each member's own
-backend ``run.status`` (:meth:`.recovery.orphan_turns.BridgeRunProbe.status`,
+backend ``run.status`` (:meth:`.recovery.run_probe.BridgeRunProbe.status`,
 the one RPC path, at most :data:`CONCURRENCY` at once), reads the run's
 terminal record, and applies :func:`..ops.quiesce_exit.judge`: a live answer
 keeps a sighting, proof is stamped (turn row, else member row), anything
@@ -65,7 +65,7 @@ from ..ops.quiesce_exit import (SweepMember, WriteDeadline, ensure_sighting_sche
                                 record_sighting, stamp, undrained_members)
 from .run_accepts import purge_accepts
 from .dependencies import get_ops_service
-from .recovery.orphan_turns import BridgeRunProbe
+from .recovery.run_probe import BridgeRunProbe
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ class QuiesceExitSweep:
             try:
                 # One deadline for the member's whole network phase (review r1 A1).
                 async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
-                    reply, _result = await self.probe.status(backend=member.backend, session_key=member.session_key,
+                    reply = await self.probe.status(backend=member.backend, session_key=member.session_key,
                                                              request_id=member.request_id, label=member.turn_id)
                     if reply is not None and member.request_id:
                         terminal = await self._terminal(member.request_id)

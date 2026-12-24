@@ -134,7 +134,6 @@ def test_agent_nonstream_initial_and_final_history_http_owner_provenance(world, 
                 return [Message(role="user", content=prompt)]
 
             llm.prepare_messages_for_query.side_effect = prepare
-            service._finalize_turn.side_effect = lambda **kw: persist("assistant", kw["response_text"])
             original_bind = service_codec.bind_service_turn
             contexts, cleanups = [], []
             arguments = {"bot_id": "fixture_owner", "user_id": "fixture_user", "session_id": successor}
@@ -164,10 +163,11 @@ def test_agent_nonstream_initial_and_final_history_http_owner_provenance(world, 
                 return
 
             asyncio.run(service.chat_completion(request))
-            assert [entry["content"] for entry in stored] == ["do the task", "reset answer"]
+            assert [entry["content"] for entry in stored] == ["do the task"]
+            assert [ended["response_text"] for ended in service._turn_log_store.ended] == ["reset answer"]
             assert all(entry["session_id"] == successor for entry in stored)
-            assert stages == ["preflight", "execution"] * 2
-            assert len(measured) == 2
+            assert stages == ["preflight", "execution"]
+            assert len(measured) == 1
             if row_kind == "owned":
                 assert all(len(statements) == 1 and statements[0].startswith("INSERT") for statements in measured)
                 assert len([cap for cap in contexts if cap]) == 1
@@ -187,6 +187,6 @@ def test_agent_nonstream_initial_and_final_history_http_owner_provenance(world, 
                                      server_url="http://localhost:8000")
                 with original_bind(proof), pytest.raises(RuntimeError, match="access_denied"):
                     other.add_message("user", "spoof", session_id=successor)
-            assert len(stored) == 3
+            assert len(stored) == 2
     finally:
         event.remove(world.engine, "before_cursor_execute", query)

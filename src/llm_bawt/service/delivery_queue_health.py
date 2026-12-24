@@ -19,10 +19,8 @@ the claim's own selectors and authorities:
   claimed the candidate once it was due for ``STALE_QUEUED``: Degraded.
 
 A row behind the candidate waits on it, so it inherits the candidate's verdict
-and names it. No watchdog ends a long agent turn while the app runs:
-``recovery.orphan_turns`` settles only turns opened before startup (and
-follows them up for a bounded time, TASK-1846), and the turn reaper skips
-ordinary agent starts. A wait behind a stuck turn is therefore Degraded too, so
+and names it. No watchdog ends a long agent turn while its bridge says the run
+is still going (``turn_terminal_recovery``). A wait behind a stuck turn is therefore Degraded too, so
 it can't hide behind "target busy". Stuck means open longer than
 ``BUSY_TURN_CEILING`` with no tool call started or finished for
 ``SILENT_TURN_LIMIT``: age alone proves nothing, a long turn may be working

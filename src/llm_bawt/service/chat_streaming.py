@@ -321,10 +321,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
             await publish_side_ended_by_new(self, bot_id, user_id, user_prompt)
             return TurnHandle(model_alias, receipt=decision.receipt())
-        from .turn_terminal_admission import direct_protocol_options
-        protocol_options = await direct_protocol_options(
-            self.config, bot_id, request, admission_claim,
-        )
         from ..sessions.persistence import bind_turn_for_session
         # TASK-3002: bind the turn's session sink before its first write.
         await run_in_thread(
@@ -339,7 +335,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
                 prepared_messages=[], response_text="", agent_session_key=oc_session_key,
                 trigger_message_id=trigger_message_id, assistant_message_id=assistant_message_id,
                 parent_turn_id=parent_turn_id, admission_claim=admission_claim,
-                **protocol_options,
                 request_extensions=turn_start_extensions(
                     request, is_agent_backend=is_agent_backend, admission_claim=admission_claim,
                     side=side,
@@ -383,32 +378,20 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             )
         chat_reset = None
         if not is_agent_backend:
-            try:
-                from .session_lifecycle.execution import NewSessionExecution
+            from .session_lifecycle.execution import NewSessionExecution
 
-                chat_reset = await run_in_thread(
-                    NewSessionExecution.prepare_chat,
-                    self, llm_bawt, request, bot_id=bot_id,
-                    user_id=user_id, user_prompt=user_prompt,
-                )
-                if chat_reset is not None:
-                    # Bind history AND the terminal UI event to the exact keyed
-                    # successor, not an active thread selected on a later turn.
-                    request = request.model_copy(update={"session_id": chat_reset.session_id})
-            except Exception as exc:
-                # Off the loop: this write blocked it behind a schema lock (TASK-3320).
-                await asyncio.to_thread(
-                    self._update_turn_log,
-                    turn_id=turn_log_id, status="error",
-                    error_text=f"Chat reset setup failed: {safe_error_text(exc)}",
-                )
-                raise
-            if terminal_scope.follower is None:
-                cancel_event, done_event = await self._start_generation(bot_id)
-            else:
-                cancel_event, done_event = await self._start_generation(
-                    bot_id, cancel_event=cancel_event, done_event=done_event,
-                )
+            chat_reset = await run_in_thread(
+                NewSessionExecution.prepare_chat,
+                self, llm_bawt, request, bot_id=bot_id,
+                user_id=user_id, user_prompt=user_prompt,
+            )
+            if chat_reset is not None:
+                # Bind history AND the terminal UI event to the exact keyed
+                # successor, not an active thread selected on a later turn.
+                request = request.model_copy(update={"session_id": chat_reset.session_id})
+            cancel_event, done_event = await self._start_generation(
+                bot_id, cancel_event=cancel_event, done_event=done_event,
+            )
 
         from .session_lifecycle.execution import NativeSelectedHistory
 
@@ -425,92 +408,83 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         session_id: str = ""
         session_resumption = None
         if is_agent_backend:
-            try:
-                from .agent_new_rotation import prepare_delivery_new_binding
-                from .session_lifecycle.execution import NewSessionExecution
+            from .agent_new_rotation import prepare_delivery_new_binding
+            from .session_lifecycle.execution import NewSessionExecution
 
-                def _prepare_agent_reset(binding):
-                    # TASK-2395: binding, /new summarize (bounded thread
-                    # join), seed build and rotation are blocking DB/LLM
-                    # work; the caller runs this in a worker thread.
-                    if binding is None:
-                        binding = self._resolve_active_thread_binding(
-                            llm_bawt, retry_transient=True,
-                        )
-                    binding, delivery_new_id = prepare_delivery_new_binding(
-                        self, llm_bawt, request, bot_id=bot_id, user_id=user_id,
-                        user_prompt=user_prompt, thread_binding=binding,
-                        backend_name=backend_name,
+            def _prepare_agent_reset(binding):
+                # TASK-2395: binding, /new summarize (bounded thread
+                # join), seed build and rotation are blocking DB/LLM
+                # work; the caller runs this in a worker thread.
+                if binding is None:
+                    binding = self._resolve_active_thread_binding(
+                        llm_bawt, retry_transient=True,
                     )
-                    return NewSessionExecution.prepare_agent(
-                        self, llm_bawt, request, bot_id=bot_id,
-                        user_prompt=user_prompt, model_alias=model_alias,
-                        thread_binding=binding, delivery_id=delivery_new_id,
-                        backend_name=backend_name, prompt_record=prompt_record,
-                    )
+                binding, delivery_new_id = prepare_delivery_new_binding(
+                    self, llm_bawt, request, bot_id=bot_id, user_id=user_id,
+                    user_prompt=user_prompt, thread_binding=binding,
+                    backend_name=backend_name,
+                )
+                return NewSessionExecution.prepare_agent(
+                    self, llm_bawt, request, bot_id=bot_id,
+                    user_prompt=user_prompt, model_alias=model_alias,
+                    thread_binding=binding, delivery_id=delivery_new_id,
+                    backend_name=backend_name, prompt_record=prompt_record,
+                )
 
-                prepared_reset = await run_in_thread(_prepare_agent_reset, thread_binding)
-                inject_seed_messages = prepared_reset.seed_messages
-                thread_binding = prepared_reset.thread_binding
-                bridge_reset_action = prepared_reset.bridge_reset_action
-                bridge_prompt = prepared_reset.bridge_prompt
-                auto_new = prepared_reset.auto_new
-                session_id = (
-                    str(thread_binding.get("thread_session_id") or "").strip()
-                    if thread_binding else ""
+            prepared_reset = await run_in_thread(_prepare_agent_reset, thread_binding)
+            inject_seed_messages = prepared_reset.seed_messages
+            thread_binding = prepared_reset.thread_binding
+            bridge_reset_action = prepared_reset.bridge_reset_action
+            bridge_prompt = prepared_reset.bridge_prompt
+            auto_new = prepared_reset.auto_new
+            session_id = (
+                str(thread_binding.get("thread_session_id") or "").strip()
+                if thread_binding else ""
+            )
+            # Ordinary accepted bindings, including explicitly reopened
+            # archives, advance the bot-wide pointer before inference.
+            # Reset commands need a first-transition stamp at the rotation
+            # boundary; never advance this pointer on a keyed replay.
+            reset_turn = is_new_command(user_prompt) or prepared_reset.auto_new is not None
+            if (
+                session_id and not getattr(request, "inter_bot_session_policy", None)
+                and ((thread_binding or {}).get("explicit_thread") or not reset_turn)
+            ):
+                session_resumption = await run_in_thread(
+                    self._turn_log_store.accept_session_binding,
+                    turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,
+                    session_id=session_id, admission_claim=admission_claim,
+                    record_resumption=not reset_turn,
                 )
-                # Ordinary accepted bindings, including explicitly reopened
-                # archives, advance the bot-wide pointer before inference.
-                # Reset commands need a first-transition stamp at the rotation
-                # boundary; never advance this pointer on a keyed replay.
-                reset_turn = is_new_command(user_prompt) or prepared_reset.auto_new is not None
-                if (
-                    session_id and not getattr(request, "inter_bot_session_policy", None)
-                    and ((thread_binding or {}).get("explicit_thread") or not reset_turn)
-                ):
-                    session_resumption = await run_in_thread(
-                        self._turn_log_store.accept_session_binding,
-                        turn_id=turn_log_id, bot_id=bot_id, user_id=user_id,
-                        session_id=session_id, admission_claim=admission_claim,
-                        record_resumption=not reset_turn,
-                    )
-                from .session_continuity import record_session_continuity
-                # Config reads and the DB commit block; keep them off the loop
-                # (TASK-3000). Awaited, so ordering relative to the seed holds.
-                await run_in_thread(record_session_continuity, llm_bawt, thread_binding,
-                                    inject_seed_messages, bot_id=bot_id, user_id=user_id,
-                                    history_scope=prepared_reset.history_scope,
-                                    report_empty=prepared_reset.report_empty_seed,
-                                    seed_size=prepared_reset.seed_size)
-                from ..inspection_admission import inspection_is_fresh
-                from ..task_turn_context import mint_for_agent_turn
+            from .session_continuity import record_session_continuity
+            # Config reads and the DB commit block; keep them off the loop
+            # (TASK-3000). Awaited, so ordering relative to the seed holds.
+            await run_in_thread(record_session_continuity, llm_bawt, thread_binding,
+                                inject_seed_messages, bot_id=bot_id, user_id=user_id,
+                                history_scope=prepared_reset.history_scope,
+                                report_empty=prepared_reset.report_empty_seed,
+                                seed_size=prepared_reset.seed_size)
+            from ..inspection_admission import inspection_is_fresh
+            from ..task_turn_context import mint_for_agent_turn
 
-                web_admission = request._inspection_web_admission
-                inspection = None
-                if (
-                    web_admission and web_admission[:2] == (bot_id, user_id)
-                    and user_author == AuthorReference.user(user_id)
-                    and request._internal_approval_claim is None
-                    and inspection_is_fresh(web_admission.admitted_at, int(time.time()))
-                ):
-                    inspection = (web_admission.account_id, web_admission.origin, web_admission.admitted_at)
-                task_turn_capability = mint_for_agent_turn(
-                    backend=str(getattr(llm_bawt.bot, "agent_backend", "") or ""),
-                    session_id=session_id,
-                    turn_id=turn_log_id,
-                    trigger_message_id=trigger_message_id,
-                    bot_id=bot_id,
-                    user_id=user_id,
-                    inspection=inspection,
-                )
-            except Exception as exc:
-                # Off the loop: this write blocked it behind a schema lock (TASK-3320).
-                await asyncio.to_thread(
-                    self._update_turn_log,
-                    turn_id=turn_log_id, status="error",
-                    error_text=f"Agent turn setup failed: {safe_error_text(exc)}",
-                )
-                raise
+            web_admission = request._inspection_web_admission
+            inspection = None
+            if (
+                web_admission and web_admission[:2] == (bot_id, user_id)
+                and user_author == AuthorReference.user(user_id)
+                and request._internal_approval_claim is None
+                and inspection_is_fresh(web_admission.admitted_at, int(time.time()))
+            ):
+                inspection = (web_admission.account_id, web_admission.origin, web_admission.admitted_at)
+            task_turn_capability = mint_for_agent_turn(
+                backend=str(getattr(llm_bawt.bot, "agent_backend", "") or ""),
+                session_id=session_id,
+                turn_id=turn_log_id,
+                trigger_message_id=trigger_message_id,
+                bot_id=bot_id,
+                user_id=user_id,
+                inspection=inspection,
+            )
             if side:
                 from .side_chat import with_side_notice
 
@@ -520,16 +494,15 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             session_id = chat_reset.session_id
             auto_new = chat_reset.auto_new
             thread_binding = {"thread_session_id": session_id}
-        if terminal_scope.follower is not None:
-            from .turn_terminal_sessions import bind_terminal_session
+        from .turn_terminal_sessions import bind_terminal_session
 
-            # TASK-2814: resolves and commits the session binding in the DB.
-            session_id = await asyncio.to_thread(
-                bind_terminal_session,
-                terminal_scope.follower, llm_bawt, bot_id=bot_id, user_id=user_id,
-                resolved_session_id=session_id or getattr(request, "session_id", None),
-                is_agent=is_agent_backend,
-            )
+        # TASK-2814: resolves and commits the session binding in the DB.
+        session_id = await asyncio.to_thread(
+            bind_terminal_session,
+            terminal_scope.follower, llm_bawt, bot_id=bot_id, user_id=user_id,
+            resolved_session_id=session_id or getattr(request, "session_id", None),
+            is_agent=is_agent_backend,
+        )
         mcp_turn_capability: str | None = None
         if not is_agent_backend:
             # Regular bots call BawtHub MCP under this turn's own identity.
@@ -608,16 +581,9 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             _await_handled=_await_handled,
             _upstream_model=_upstream_model,
             terminal_follower=terminal_scope.follower,
-            terminal_history_session_id=session_id if terminal_scope.follower is not None else None,
+            terminal_history_session_id=session_id,
         )
-        from .turn_execution import TurnExecution, turn_executions
-        if terminal_scope.follower is not None:
-            _turn_ctx.execution = terminal_scope.follower.execution
-        else:
-            _turn_ctx.execution = TurnExecution(
-                turn_log_id, cancel_event, is_agent=is_agent_backend, store=self._turn_log_store,
-            )
-            turn_executions.register(_turn_ctx.execution)
+        _turn_ctx.execution = terminal_scope.follower.execution
         _turn_worker = TurnStreamWorker(_turn_ctx)
 
         # Announce turn kickoff to the unified SSE stream BEFORE the worker
@@ -726,9 +692,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # local_model_bridge, TASK-276/278), so every model streams on the
         # default thread pool and bots run concurrently.
         await asyncio.to_thread(terminal_scope.record_in_process_start)
-        terminal_scope.launch_worker(
-            loop, _turn_worker._stream_to_queue, execution=_turn_ctx.execution,
-        )
+        terminal_scope.launch_worker(loop, _turn_worker._stream_to_queue)
         return TurnHandle(
             model_alias, warnings=model_warnings or [], resumed=resumed, context=_turn_ctx,
         )

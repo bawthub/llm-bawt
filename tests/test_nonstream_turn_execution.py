@@ -24,7 +24,7 @@ from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.content_lineage import inherit_admitted_request
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_execution import turn_executions
-from tests.empty_sessions_engine import empty_sessions_engine
+from tests.turn_ending_fake import FakeTurnStore, install_fake_ending
 
 
 def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundService:
@@ -36,8 +36,19 @@ def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundServic
     service.config = SimpleNamespace(DEFAULT_BOT="nova", DEFAULT_USER="operator")
     service._redis_subscriber = SimpleNamespace(publish_tool_event=AsyncMock())
     service._resolve_request_model = Mock(return_value=("test-model", []))
-    service._persist_turn_log = Mock(return_value=None)
-    service._update_turn_log = Mock()
+    service._turn_log_store = FakeTurnStore()
+    backend = SimpleNamespace(
+        get_session=lambda _sid: None, get_active_session=lambda **_kw: {"id": "sess-1"},
+        get_or_create_active_session=lambda **_kw: "sess-1",
+    )
+
+    def admit(**row):
+        # Every request here is its bot's own turn, so its history is too.
+        backend.bot_id, backend.user_id = row["bot_id"], row["user_id"]
+        return service._turn_log_store.admit(**row)
+
+    service._persist_turn_log = Mock(side_effect=admit)
+    service._after_turn_ended = Mock()
     service._end_generation = Mock()
     service._start_generation = AsyncMock(side_effect=lambda _bot, **events: (
         events.get("cancel_event") or threading.Event(), events.get("done_event") or threading.Event(),
@@ -48,11 +59,6 @@ def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundServic
     )
     service._maybe_summarize_on_new = Mock()
     service._maybe_rotate_agent_session = Mock()
-    service._finalize_turn = Mock()
-    service._turn_log_store = SimpleNamespace(
-        engine=empty_sessions_engine(), accept_session_binding=Mock(),
-        get_turn=Mock(return_value=None), reap_other_open_turns=Mock(return_value=[]),
-    )
     service._get_llm_bawt = Mock(return_value=SimpleNamespace(
         client=SimpleNamespace(
             model_definition={"type": model_type},
@@ -61,9 +67,7 @@ def _service(stream_raw, *, model_type: str = "claude-code") -> BackgroundServic
         ),
         bot=SimpleNamespace(tts_mode=False, agent_backend="claude-code", uses_tools=False),
         bot_id="caid", user_id="operator", adapter=None, tool_format="none",
-        history_manager=SimpleNamespace(_db_backend=SimpleNamespace(
-            get_session=lambda _sid: None, get_active_session=lambda **_kw: {"id": "sess-1"},
-        )),
+        history_manager=SimpleNamespace(_db_backend=backend),
         _get_generation_kwargs=dict,
         prepare_messages_for_query=Mock(return_value=[]),
     ))
@@ -100,6 +104,7 @@ def _isolate(monkeypatch):
     from llm_bawt.service import chat_streaming
     from llm_bawt.service.turn_admission import AdmissionClaim
 
+    install_fake_ending(monkeypatch)
     # These service fakes have no delivery database. The provenance regression
     # below restores the real boundary and supplies actual durable delivery rows.
     monkeypatch.setattr("llm_bawt.service.content_lineage.inherit_admitted_request",
@@ -342,7 +347,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     llm._get_generation_kwargs = dict
     llm.bot.uses_tools = True
     llm.bot_id, llm.user_id = "caid", "operator"
-    llm.tool_format, llm.adapter, llm.history_manager, llm._ha_mode = "react", None, None, False
+    llm.tool_format, llm.adapter, llm._ha_mode = "react", None, False
     llm.bawthub_mcp, llm.remote_mcp = bawthub_mcp, None
     llm.ha_native_client = SimpleNamespace(is_ha_tool=lambda name: name.startswith("Hass"),
                                            call_tool=Mock(return_value="light on"))
@@ -412,8 +417,8 @@ def test_native_nonstream_tools_use_service_turn_identity(
             "trigger_message_id": request.user_message_id,
             "bot_id": "caid", "user_id": "operator", "identity_only": True,
         } for token in minted] and len(minted) == 1
-        finalized = service._finalize_turn.call_args.kwargs
-        assert "provenance is unavailable" not in str(finalized["tool_call_details"])
+        saved = service._after_turn_ended.call_args.kwargs
+        assert "provenance is unavailable" not in str(saved["tool_call_details"])
         assert store.seen(ContentTurn("caid", "operator", turn_id,
                                       request.user_message_id))
         assert _isolate == []  # Native tool loop, not an agent bridge.
@@ -433,8 +438,6 @@ def test_direct_usage_is_carried_from_worker_to_nonstream_terminal_event(monkeyp
         get_model_max_tokens=lambda _: 4096,
     ), {"type": "openai", "access_path": "xai-chat", "access_vendor": "xai",
         "protocol": "responses"})
-    captured = []
-
     def execute(*_args, **_kwargs):
         client.begin_turn_usage()
         report_usage(client, {"usage": {
@@ -445,13 +448,12 @@ def test_direct_usage_is_carried_from_worker_to_nonstream_terminal_event(monkeyp
     client.stream_raw = execute
     service = _service(None, model_type="openai")
     service._get_llm_bawt.return_value.client = client
-    service._finalize_turn.side_effect = lambda **_: captured.append(client.get_token_usage())
     monkeypatch.setattr("llm_bawt.service.chat_streaming.validate_inter_bot_claim",
                         lambda *_: AuthorReference.bot("fixture-sender"))
     asyncio.run(service.chat_completion(_claimed(_request())))
     terminal = next(event for event in _published(service) if event["_type"] == "turn_complete")
-    assert captured[0]["total_cost_usd"] == 0.004
-    assert terminal["token_usage"] == captured[0]
+    assert terminal["token_usage"]["total_cost_usd"] == 0.004
+    assert terminal["token_usage"] == service._turn_log_store.ended[0]["token_usage"]
     assert terminal["token_usage"]["cost_kind"] == "billed"
     assert client.get_token_usage() is None
 
@@ -535,7 +537,8 @@ def test_accepted_agent_new_seeds_outgoing_then_routes_to_fresh_thread(monkeypat
     order = []
     execute = Mock(side_effect=StopAfterSetup)
     service = _service(execute)
-    service._persist_turn_log.side_effect = lambda **_kw: order.append("admit")
+    admit = service._persist_turn_log.side_effect
+    service._persist_turn_log.side_effect = lambda **row: order.append("admit") or admit(**row)
     binding = (
         {"thread_session_id": "old-thread", "thread_resume_id": "old-sdk"}
         if mode == "typed" else {"thread_session_id": "fresh-thread"}
@@ -610,8 +613,7 @@ def test_original_runtime_stream_passes_only_row_verified_service_context(monkey
     row = {"id": "successor", "bot_id": "caid", "user_id": "operator", "session_metadata": {}}
     if row_kind == "other_user":
         row["user_id"] = "other_fixture_user"
-    llm.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(
-        get_session=lambda _sid: row if row_kind != "missing" else None))
+    llm.history_manager._db_backend.get_session = lambda _sid: row if row_kind != "missing" else None
     service._resolve_thread_sdk_key = BridgeSessionResetMixin._resolve_thread_sdk_key.__get__(service)
     service._bind_agent_thread = BridgeSessionResetMixin._bind_agent_thread.__get__(service)
     service._turn_log_store.get_turn = Mock(return_value=None)
@@ -664,9 +666,8 @@ def test_post_admission_agent_setup_failure_closes_turn(monkeypatch, stream):
     with pytest.raises(RuntimeError, match="rotation failed"):
         asyncio.run(run())
     service._persist_turn_log.assert_called_once()
-    service._update_turn_log.assert_called_once()
-    assert service._update_turn_log.call_args.kwargs["status"] == "error"
-    assert "rotation failed" in service._update_turn_log.call_args.kwargs["error_text"]
+    [outcome] = service._turn_log_store.ended
+    assert outcome["status"] == "error" and "rotation failed" in outcome["error_text"]
 
 
 def test_nonstream_route_answers_a_queued_ack_instead_of_202(monkeypatch):
@@ -762,7 +763,7 @@ def test_agent_nonstream_query_honors_the_session_pin() -> None:
 
 
 def _protocol_admission(service, monkeypatch):
-    """Inject the internal opt-in result, without enabling runtime admissions."""
+    """A mocked protocol, for tests that inspect or fail its individual calls."""
     from llm_bawt.service.turn_terminal_follower import TerminalFollower
     from llm_bawt.service.turn_terminal_protocol import FollowerLease
 
@@ -780,6 +781,7 @@ def _protocol_admission(service, monkeypatch):
     monkeypatch.setattr(
         "llm_bawt.service.turn_terminal_finalize.project_execution_terminal_from_worker", Mock(),
     )
+    service._persist_turn_log.side_effect = None
     service._persist_turn_log.return_value = FollowerLease(
         "turn-delivery-test", "insert-token", datetime.now(timezone.utc),
     )
@@ -850,7 +852,6 @@ def test_protocol_nonstream_returns_only_the_terminal_winner(monkeypatch):
     response = asyncio.run(service.chat_completion(_claimed(_request())))
     assert response.choices[0].message.content == "Stop-owned partial"
     assert response.choices[0].finish_reason == "cancelled"
-    service._finalize_turn.assert_not_called()
     events = _published(service)
     assert not any(event["_type"] == "turn_complete" for event in events)
     assert turn_executions.get("turn-delivery-test") is None
@@ -864,8 +865,6 @@ def test_protocol_nonstream_inference_error_commits_before_raising(monkeypatch):
     candidate = protocol.commit.call_args.kwargs
     assert candidate["status"] == "error" and candidate["end_reason"] == "upstream_error"
     assert candidate["error_text"].startswith("provider failed [bridge abort:")
-    service._finalize_turn.assert_not_called()
-    service._update_turn_log.assert_not_called()
     events = _published(service)
     assert not any(event["_type"] == "turn_complete" for event in events)
 

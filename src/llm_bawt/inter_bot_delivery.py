@@ -45,7 +45,6 @@ from .inter_bot_delivery_steer_fence import (
     fail_conflict, fail_not_run_exhausted, has_conflict, not_run_exhausted, pending_rejection,
     record_not_run, rejection_error, rejection_merge,
 )
-from .inter_bot_delivery_user import resolve_delivery_user
 from .inter_bot_inbox_claim import INBOX, InboxRunBinding, inbox_marker
 from .utils.config import Config
 from .utils.db import get_shared_engine
@@ -106,14 +105,13 @@ EXPIRED_ACCEPTED_ERROR = (
 
 
 def settle_expired_accepted(conn, row) -> None:
-    """Close and charge the turn of a delivery just failed for the 7-day window.
+    """End the reservation of a delivery just failed for the 7-day window.
 
     Shared by the queued sweep and lease recovery so both expiry paths leave
     the same turn_logs state.
     """
     from .service.session_lifecycle.recovery import NewSessionRecovery
     from .service.turn_terminal_reservations import interrupt_protocol_reservation
-    from .service.usage.balance import charge_settled_turns
 
     if NewSessionRecovery.is_reset(row):
         conn.execute(sa_text("""
@@ -124,13 +122,6 @@ def settle_expired_accepted(conn, row) -> None:
     interrupt_protocol_reservation(conn, row["turn_id"], status="error",
                                    error_text=row["last_error"],
                                    audit={"cause": "recovery_window_expired"})
-    charge_settled_turns(conn, conn.execute(sa_text("""
-        UPDATE turn_logs SET status='error', end_reason='error',
-            error_text=:error, ended_at=COALESCE(ended_at, now())
-        WHERE id=:turn_id AND ended_at IS NULL
-          AND terminal_protocol_state IS NULL
-        RETURNING id, created_at, token_usage_json
-    """), {"turn_id": row["turn_id"], "error": row["last_error"]}))
 
 
 class InterBotDeliveryStore:
@@ -828,58 +819,6 @@ class InterBotDeliveryStore:
             ), {"turn_id": row["turn_id"]})
         return DeliveryRecord.from_mapping(row) if row else None
 
-    def recover_context_overflow(
-        self,
-        delivery_id: str,
-        claim_token: str,
-        *,
-        backend: str | None,
-        error: str,
-    ) -> DeliveryRecord | None:
-        if self.engine is None or not claim_token:
-            return None
-        from .agent_context import recover_delivery_after_overflow
-
-        with self.engine.begin() as conn:
-            # Follow claim_next's lock order: target first, then delivery row.
-            # The preliminary read is not authority; status, claim and target
-            # are checked again under the row lock before any mutation.
-            target = conn.execute(sa_text("""
-                SELECT target_bot_id FROM inter_bot_deliveries WHERE id=:id
-            """), {"id": delivery_id}).scalar_one_or_none()
-            if not target:
-                return None
-            from .service.turn_admission import lock_target
-
-            lock_target(conn, target)
-            head = conn.execute(sa_text("""
-                SELECT * FROM inter_bot_deliveries
-                WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim
-                FOR UPDATE
-            """), {"id": delivery_id, "claim": claim_token}).mappings().first()
-            if not head or head["target_bot_id"] != target:
-                return None
-            # Legacy overflow retry deletes and replaces the same TurnLog ID.
-            # A marked outcome must survive; explicit retries use a new delivery.
-            if conn.execute(sa_text(
-                "SELECT terminal_protocol_state FROM turn_logs WHERE id=:turn"
-            ), {"turn": head["turn_id"]}).scalar_one_or_none() is not None:
-                return None
-            # Generic overflow recovery rotates the active personal thread and
-            # changes the logical RPC. Automation must never take that path.
-            if (head.get("metadata_json") or {}).get("prompt_schedule"):
-                return None
-            payload = head["payload_json"] if isinstance(head["payload_json"], dict) else {}
-            user_id = resolve_delivery_user(self.config, payload.get("user"))
-            row = recover_delivery_after_overflow(
-                conn,
-                head=head,
-                backend=backend,
-                user_id=user_id,
-                error=error,
-            )
-        return DeliveryRecord.from_mapping(row) if row else None
-
     def fail_claim(
         self, delivery_id: str, claim_token: str, error: str, *,
         connection: Connection | None = None,
@@ -920,12 +859,6 @@ class InterBotDeliveryStore:
                 from .service.turn_terminal_reservations import interrupt_protocol_reservation
                 interrupt_protocol_reservation(conn, row["turn_id"], status="error",
                                                error_text=error[:4000], audit={"cause": "delivery_failed"})
-                conn.execute(sa_text("""
-                    UPDATE turn_logs SET status='error', end_reason='error',
-                        error_text=:error, ended_at=now()
-                    WHERE id=:turn_id AND status='reserved'
-                      AND terminal_protocol_state IS NULL
-                """), {"turn_id": row["turn_id"], "error": error[:4000]})
         return DeliveryRecord.from_mapping(row) if row else None
 
     def mark_failed(self, delivery_id: str, error: str) -> DeliveryRecord | None:

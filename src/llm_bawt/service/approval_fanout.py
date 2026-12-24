@@ -378,8 +378,9 @@ class ApprovalFanoutPump:
         if cancelled is not None:
             DeliveryTransitionEvents.stage(conn, cancelled, reason_code="approval_resolved")
             # TASK-2142: a requeued notice's re-armed row must not outlive it.
-            from ..inter_bot_delivery_recovery import DeliveryLeaseRecovery
-            DeliveryLeaseRecovery.settle_withdrawn_turn(conn, cancelled["turn_id"], cause=reason)
+            from .turn_terminal_reservations import interrupt_protocol_reservation
+            interrupt_protocol_reservation(
+                conn, cancelled["turn_id"], audit={"cause": reason, "by": "delivery_cancelled"})
             return True
         status = conn.execute(sa_text("SELECT status FROM inter_bot_deliveries WHERE id=:id"),
                               {"id": delivery_id}).scalar()

@@ -42,7 +42,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
     def _stream_to_queue(self):
         # The app already minted this exact conversation proof after reset and
-        # binding. Keep it thread/request-local through history + finalization;
+        # binding. Keep it thread/request-local through the turn;
         # never attach it to the cached MemoryClient or forward agent headers.
         from ..bot_access.service import bind_service_turn
         from ..clients.direct_usage import direct_turn_usage_scope
@@ -73,8 +73,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
         _publish_event_direct = self._publish_event_direct
         from .tool_changed_files import ToolChangedFilesCoordinator
         _changed_files = ToolChangedFilesCoordinator(ctx.svc._turn_log_store.engine)
-        _turn_usage = TurnUsageCoordinator(
-            ctx.svc._turn_log_store, getattr(ctx, "terminal_follower", None))
+        _turn_usage = TurnUsageCoordinator(ctx.terminal_follower)
         _enrich_attachment_refs = self._enrich_attachment_refs
         _redis_sub = ctx._redis_sub
         _upstream_model = ctx._upstream_model
@@ -121,22 +120,14 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             except Exception:
                 return False
 
-        def _usage_so_far() -> dict | None:
-            from .session_lifecycle.auto_new import stamp_auto_new
-
-            return stamp_auto_new(
-                self._resolve_turn_token_usage(llm_bawt, token_usage_holder[0]),
-                getattr(ctx, "auto_new", None),
-            )
-
-        def selected_history_context(phase):
+        def selected_history_context():
             from contextlib import nullcontext
 
             selected = getattr(ctx, "selected_history", None)
             if selected is None:
                 return nullcontext()  # existing agent/reset scope unchanged
             return selected.history_context(
-                request, llm_bawt, phase=phase, bot_id=bot_id, user_id=user_id,
+                request, llm_bawt, bot_id=bot_id, user_id=user_id,
                 turn_id=turn_log_id, trigger_message_id=trigger_message_id,
             )
 
@@ -144,9 +135,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             begin_usage = getattr(llm_bawt.client, "begin_turn_usage", None)
             if not is_agent_backend and callable(begin_usage):
                 begin_usage()
-            terminal_follower = getattr(ctx, "terminal_follower", None)
-            if terminal_follower is not None:
-                terminal_follower.check()
+            terminal_follower = ctx.terminal_follower
+            terminal_follower.check()
             # Check if already cancelled before starting
             if cancel_event.is_set():
                 cancelled_holder[0] = True
@@ -179,8 +169,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # cached instance never leaks a prior turn's thread override into
             # a continuous (no-session_id) request.
             _sid = getattr(request, "session_id", None)
-            if terminal_follower is not None and not ctx.terminal_history_session_id:
-                raise ValueError("protocol worker requires its bound history session")
+            if not ctx.terminal_history_session_id:
+                raise ValueError("the worker requires its bound history session")
             llm_bawt._session_id_override = (
                 _sid.strip() if isinstance(_sid, str) and _sid.strip() else None
             )
@@ -238,8 +228,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             working_memory = WorkingMemoryTurn.begin(ctx)
             agent_context_suffix = working_memory.extend_suffix(agent_context_suffix)
 
-            if terminal_follower is not None:
-                terminal_follower.check()
+            terminal_follower.check()
             if not is_agent_backend:
                 from ..core.base import warm_mcp_catalog
 
@@ -250,7 +239,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     llm_bawt, refs=attachments_to_persist, images=user_attachments,
                     unavailable=getattr(ctx, "private_files", None), media_store=media_store)
                 agent_context_suffix = "\n\n".join(filter(None, [file_note, agent_context_suffix])) or None
-            with selected_history_context("initial"):
+            with selected_history_context():
                 messages = llm_bawt.prepare_messages_for_query(
                     user_prompt,
                     user_attachments=user_attachments or None,
@@ -260,9 +249,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     context_prefix=getattr(ctx, "content_note", None),
                     author=user_author,
                     orientation_session_id=(ctx.thread_binding or {}).get("thread_session_id"),
-                    **({
-                        "history_write_session_id": ctx.terminal_history_session_id,
-                    } if terminal_follower is not None else {}),
+                    history_write_session_id=ctx.terminal_history_session_id,
                 )
             outbound_task = (
                 ctx.bridge_prompt if ctx.bridge_prompt is not None else
@@ -332,8 +319,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             if cancel_event.is_set():
                 cancelled_holder[0] = True
                 return
-            if terminal_follower is not None:
-                terminal_follower.check()
+            terminal_follower.check()
 
             # Choose streaming method based on whether bot uses tools.
             # Agent-backend models (e.g. claude-code/codex) already handle
@@ -470,9 +456,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 "bot_id": bot_id, "user_id": user_id,
             })
 
-            # Fires once, on the SDK/bridge-CONFIRMED first output of this
-            # turn, to reap any other still-open turns for this bot.
-            _confirmed_start_reaped = [False]
             _pin_confirmer = SessionPinConfirmer(ctx, system_prompt_pin, turn_id=turn_log_id)
 
             _interceptor = ToolEventInterceptor(
@@ -487,11 +470,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 scheduled_notices=scheduled_notices,
                 tool_calls=_oc_tool_calls,
                 exec_stamps=_exec_stamps,
-                confirmed_start_reaped=_confirmed_start_reaped,
             )
 
             # Stream chunks to queue
-            cancelled_holder[0] = consume_stream_chunks(
+            stopped = consume_stream_chunks(
                 _interceptor.run(stream_iter),
                 cancel_event=cancel_event,
                 loop=loop,
@@ -499,7 +481,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 full_response_holder=full_response_holder,
                 stop_on_cancel=not is_agent_backend,
             )
-            if cancelled_holder[0]:
+            if stopped:
+                # Only ever set: the stream itself may have said it was cancelled.
+                cancelled_holder[0] = True
                 log.info("Generation cancelled - newer request received")
 
             # TASK-215: post-hoc embedding classifier. Runs only when
@@ -538,7 +522,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 cancelled_holder[0] = True
             elif not cancel_event.is_set():
                 put_queue_item_threadsafe(loop, chunk_queue, e)
-            elapsed_ms = (time.time() - timing_holder[0]) * 1000 if timing_holder[0] else None
             if not externally_aborted:
                 # Feeds the persisted failure marker; driver text stays in the log.
                 error_text = client_error_text(e, f"Turn {turn_log_id} stream failed", "Stream interrupted")
@@ -550,8 +533,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     bridge_state = abort_bridge_run_before_app_error(
                         self, turn_log_id, execution, loop, error=e)
                     error_text = f"{error_text} [bridge abort: {bridge_state}]"
-                # Protocol rows reject the generic writer. Carry the actual
-                # failure into the frozen terminal instead of losing it there.
+                # The finalizer freezes this failure into the turn's ending.
                 ctx.terminal_error_text = error_text
                 # TASK-2836: keep the bridge's structured code as evidence.
                 code = getattr(e, "error_code", None)
@@ -561,15 +543,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         self._turn_log_store.set_error_code(turn_log_id, code)
                     except Exception:
                         log.warning("error_code record failed for %s", turn_log_id)
-                if getattr(ctx, "terminal_follower", None) is None:
-                    self._update_turn_log(
-                        turn_id=turn_log_id,
-                        status="error",
-                        latency_ms=elapsed_ms,
-                        response_text=full_response_holder[0] or None,
-                        error_text=error_text,
-                        token_usage=_usage_so_far(),
-                    )
         finally:
             if not is_agent_backend and "stream_iter" in locals():
                 try:
@@ -583,9 +556,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 if "_logged_messages" in locals()
                 else (messages if "messages" in locals() else [])
             )
-            with selected_history_context("final"):
-                TurnStreamFinalizer(
-                    ctx,
-                    publish_event_direct=_publish_event_direct,
-                    enrich_attachment_refs=_enrich_attachment_refs,
-                ).finalize(prepared_messages=prepared_messages)
+            TurnStreamFinalizer(
+                ctx,
+                enrich_attachment_refs=_enrich_attachment_refs,
+            ).finalize(prepared_messages=prepared_messages)

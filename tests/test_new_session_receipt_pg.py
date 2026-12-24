@@ -57,7 +57,8 @@ def test_provider_ack_and_exact_persisted_receipt(rig, real_lifecycle, lifecycle
         """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id,
                "reply": RESET_CONFIRMATION})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text=:reply,
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                response_text=:reply,
                 assistant_message_id=:assistant, ended_at=now(),
                 trigger_message_id=:trigger
             WHERE id=:turn
@@ -163,7 +164,8 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
         """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": new_id,
                "reply": expected})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text=:reply,
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                response_text=:reply,
                 assistant_message_id=:assistant, ended_at=now(), trigger_message_id=:trigger
             WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"], "trigger": claim.user_message_id,

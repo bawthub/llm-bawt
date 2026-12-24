@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -15,10 +16,10 @@ from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
 from llm_bawt.service.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_finalize import project_execution_terminal
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
-from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol
+from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.test_terminal_publish import private_redis
-from tests.test_turn_terminal_protocol import expire, insert_turn, read
+from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
 
 __all__ = ["private_redis", "rig"]
 pytestmark = [pytest.mark.integration, pytest.mark.offline_integration]
@@ -29,7 +30,7 @@ def projection_case(rig, private_redis):
     from llm_bawt.service.turn_logs import TurnLogStore
     from tests.pg_isolation import isolated_pg_store
 
-    protocol = TurnTerminalProtocol(isolated_pg_store(TurnLogStore))
+    protocol = publishing(isolated_pg_store(TurnLogStore))
     assert protocol.engine is rig.engine
     rows = terminal_message_rows(protocol.engine, rig.bot)
     turn = insert_turn(
@@ -74,7 +75,7 @@ def test_nul_bytes_project_once_and_rerun_adds_no_duplicates(rig, private_redis)
     from llm_bawt.service.turn_logs import TurnLogStore
     from tests.pg_isolation import isolated_pg_store
 
-    protocol = TurnTerminalProtocol(isolated_pg_store(TurnLogStore))
+    protocol = publishing(isolated_pg_store(TurnLogStore))
     rows = terminal_message_rows(protocol.engine, rig.bot)
     turn = insert_turn(
         protocol.engine, bot_id=rig.bot, user_id=rig.user, history_session_id=rig.session_id,
@@ -261,6 +262,18 @@ def test_publication_expiry_still_finishes_history_before_closing_work(projectio
     assert row.terminal_history_projected_at
     assert turn not in protocol.recoverable_ids()
     assert json.loads(row.terminal_snapshot_json) == frozen
+
+
+def test_an_install_without_redis_ends_the_turn_once_the_reply_is_saved(projection_case):
+    protocol, rows, turn, frozen, _, _ = projection_case
+    protocol.turn_store.config = SimpleNamespace(REDIS_URL="")
+    result = asyncio.run(project_committed_terminal(protocol, turn, None, rows_for_bot=lambda bot: rows))
+    assert result.status is TerminalPublishStatus.EXPIRED
+    assert len(history_rows(rows)) == 2
+    row = read(protocol.engine, turn)
+    assert row.terminal_protocol_state == "publication_expired"
+    assert row.terminal_history_projected_at
+    assert turn not in protocol.recoverable_ids()
 
 
 def test_lease_loss_after_redis_ack_cannot_record_stale_owner_receipt(projection_case, monkeypatch):

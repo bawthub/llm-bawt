@@ -263,7 +263,6 @@ class TurnLifecycleMixin:
         request_extensions: dict | None = None,
         admission_claim=None,
         connection=None,
-        terminal_protocol: bool = False,
     ):
         """Persist one turn record to short-lived DB storage.
 
@@ -300,7 +299,6 @@ class TurnLifecycleMixin:
                 parent_turn_id=parent_turn_id,
                 admission_claim=admission_claim,
                 connection=connection,
-                **({"terminal_protocol": True} if terminal_protocol else {}),
             )))
         except Exception as e:
             from .turn_admission import AdmissionFenceLost, AdmissionUnavailable, TargetBusy
@@ -314,59 +312,6 @@ class TurnLifecycleMixin:
         from ..sessions.persistence import persistence_for_turn
 
         return persistence_for_turn(turn_id)
-
-    def _update_turn_log(
-        self,
-        *,
-        turn_id: str,
-        status: str | None = None,
-        latency_ms: float | None = None,
-        response_text: str | None = None,
-        prepared_messages: list | None = None,
-        tool_calls: list[dict] | None = None,
-        error_text: str | None = None,
-        assistant_message_id: str | None = None,
-        agent_session_key: str | None = None,
-        agent_request_id: str | None = None,
-        animation: str | None = None,
-        token_usage: dict | None = None,
-        end_reason: str | None = None,
-        abort_cause: str | None = None,
-        advertised_tools: dict | None = None,
-    ) -> None:
-        """Update an existing turn log row with new data."""
-        try:
-            request_payload = None
-            if prepared_messages is not None:
-                request_payload = {
-                    "messages": [_message_to_dict(msg) for msg in prepared_messages],
-                }
-                if advertised_tools:
-                    # TASK-3194: names only, so "which tools did this turn see?"
-                    # is answerable from the DB.
-                    request_payload["advertised_tools"] = advertised_tools
-            self._turn_log_store.update_turn(**self._turn_persistence(turn_id).turn_log_fields(dict(
-                turn_id=turn_id,
-                status=status,
-                latency_ms=latency_ms,
-                response_text=response_text,
-                request_payload=request_payload,
-                tool_calls=_normalize_tool_call_details(tool_calls) if tool_calls is not None else None,
-                error_text=error_text,
-                assistant_message_id=assistant_message_id,
-                agent_session_key=agent_session_key,
-                agent_request_id=agent_request_id,
-                animation=animation,
-                token_usage=token_usage,
-                end_reason=end_reason,
-                abort_cause=abort_cause,
-            )))
-            if (status in {"ok", "completed", "error", "timeout", "cancelled", "aborted"} or end_reason is not None):
-                dispatcher = getattr(self, "_inter_bot_dispatcher", None)
-                if dispatcher is not None:
-                    dispatcher.wake()
-        except Exception as e:
-            log.debug("Failed to update turn log: %s", e)
 
     def _extract_agent_backend_tool_calls(
         self,
@@ -445,135 +390,15 @@ class TurnLifecycleMixin:
             self.__dict__.get("_compaction_pending", set()).discard((bot_id, user_id))
             log.warning("Could not queue history compaction for %s: %s", bot_id, e)
 
-    def _finalize_turn(
-        self,
-        *,
-        llm_bawt,
-        turn_id: str,
-        response_text: str,
-        tool_context: str,
-        tool_call_details: list[dict],
-        prepared_messages: list,
-        user_prompt: str,
-        model: str,
-        bot_id: str,
-        user_id: str,
-        elapsed_ms: float,
-        stream: bool,
-        animation: str | None = None,
-        token_usage: dict | None = None,
-        attachments: list[dict] | None = None,
-        reasoning: str | None = None,
-        status: str = "ok",
-        end_reason: str | None = None,
-        assistant_message_id: str | None = None,
-    ) -> None:
-        """Finalize a turn in one place for both non-streaming and streaming paths.
-
-        ``status``/``end_reason`` default to a normal ``ok`` completion. The abort
-        path passes ``status="aborted"`` so a Stop still COMMITS the partial
-        assistant text to history (instead of discarding the in-progress message)
-        while preserving the aborted terminal state (TASK-286).
-        """
-        if not response_text:
-            # Empty responses still end the turn. Without this, non-streaming
-            # callbacks that are cancelled or legitimately return no text leave
-            # ended_at NULL forever and block every queued successor.
-            self._update_turn_log(
-                turn_id=turn_id,
-                status=status,
-                latency_ms=elapsed_ms,
-                prepared_messages=prepared_messages,
-                advertised_tools=getattr(llm_bawt, "advertised_tools", None),
-                response_text="",
-                tool_calls=tool_call_details,
-                assistant_message_id=assistant_message_id,
-                animation=animation,
-                token_usage=token_usage,
-                end_reason=end_reason or ("aborted" if status in {"cancelled", "aborted"} else "stop"),
-            )
-            return
-
-        # Safety-net output cleaning in case adapter-level cleanup did not run upstream.
-        adapter = getattr(llm_bawt, "adapter", None)
-        if adapter:
-            cleaned = adapter.clean_output(response_text)
-            if cleaned != response_text:
-                log.info(
-                    "Adapter '%s' cleaned response: %s -> %s chars",
-                    adapter.name,
-                    len(response_text),
-                    len(cleaned),
-                )
-                response_text = cleaned
-
-        token_usage = self._resolve_turn_token_usage(llm_bawt, token_usage)
-
-        extracted_tool_calls = self._extract_agent_backend_tool_calls(llm_bawt=llm_bawt)
-        if extracted_tool_calls and not tool_call_details:
-            # Only use extracted calls when streaming didn't already capture them.
-            # Streaming-captured calls have call_id for reliable dedup; extracted
-            # calls from the agent backend API may lack it.
-            tool_call_details.extend(extracted_tool_calls)
-            # For agent backends (e.g. Claude Code), tools execute remotely so
-            # tool_context is empty.  Synthesize it from the extracted calls
-            # so that tool usage is persisted alongside the response.
-            if not tool_context:
-                parts = []
-                for tc in extracted_tool_calls:
-                    name = tc.get("tool") or tc.get("name", "unknown")
-                    result = tc.get("result", "")
-                    parts.append(f"[{name}]\n{result}")
-                tool_context = "\n\n".join(parts)
-
-        # TASK-2992: the user interrupted playback before this write; store only what they heard.
-        # The cut is stored only after the turn log durably holds the whole reply, so no
-        # failure can lose text and the cut can be undone (TASK-3893). A private turn
-        # logs no text, so its reply is never cut.
-        from ..memory.heard_cut import PENDING_CUTS, apply_pending_cut, heard_segments
-        if self._turn_persistence(turn_id).private:
-            PENDING_CUTS.take(assistant_message_id)
-        stored_text = apply_pending_cut(assistant_message_id, response_text)
-        segments = heard_segments(stored_text, response_text)
-        if stored_text != response_text and not (segments and self._turn_log_store.save_full_reply(
-                turn_id=turn_id, message_id=assistant_message_id,
-                response_text=response_text, latency_ms=elapsed_ms)):
-            log.warning("Heard cut skipped for %s: no full copy could be saved", assistant_message_id)
-            stored_text = response_text
-        llm_bawt.finalize_response(stored_text, tool_context, attachments=attachments, reasoning=reasoning, message_id=assistant_message_id)
-
-        self._update_turn_log(
-            turn_id=turn_id,
-            status=status,
-            latency_ms=elapsed_ms,
-            prepared_messages=prepared_messages,
-            advertised_tools=getattr(llm_bawt, "advertised_tools", None),
-            response_text=response_text,
-            tool_calls=tool_call_details,
-            assistant_message_id=assistant_message_id,
-            animation=animation,
-            token_usage=token_usage,
-            end_reason=end_reason,
-        )
-        if stored_text != response_text:
-            from ..sessions.session_events import publish_reply_heard
-            publish_reply_heard(bot_id, user_id, assistant_message_id, stored_text, segments)
-        self._after_turn_ended(
-            llm_bawt=llm_bawt, turn_id=turn_id, response_text=response_text,
-            tool_call_details=tool_call_details, prepared_messages=prepared_messages,
-            user_prompt=user_prompt, model=model, bot_id=bot_id, user_id=user_id,
-            elapsed_ms=elapsed_ms, stream=stream,
-        )
-
     def _after_turn_ended(
         self, *, llm_bawt, turn_id: str, response_text: str, tool_call_details: list[dict],
         prepared_messages: list, user_prompt: str, model: str, bot_id: str, user_id: str,
-        elapsed_ms: float, stream: bool, session_id: str | None = None, reply_loaded: bool = True,
+        elapsed_ms: float, session_id: str | None,
     ) -> None:
         """What every ended turn with a reply does once the reply is saved.
 
-        ``reply_loaded`` is False when the reply was written straight to the
-        database, so the bot's loaded history doesn't hold it yet.
+        The reply was written straight to the database, so the bot's loaded
+        history doesn't hold it yet.
         """
         if not response_text:
             return
@@ -601,11 +426,10 @@ class TurnLifecycleMixin:
 
         self._maybe_compact_history(
             llm_bawt, bot_id=bot_id, user_id=user_id, session_id=session_id,
-            unloaded_reply="" if reply_loaded else response_text,
+            unloaded_reply=response_text,
         )
 
-        if stream:
-            log.llm_response(response_text, elapsed_ms=elapsed_ms)
+        log.llm_response(response_text, elapsed_ms=elapsed_ms)
 
         if self.config.DEBUG_TURN_LOG or os.environ.get("LLM_BAWT_DEBUG_TURN_LOG"):
             self._turn_persistence(turn_id).write_debug_turn(
@@ -620,11 +444,8 @@ class TurnLifecycleMixin:
             )
 
 
-def log_prompt(svc, turn_id: str, prepared_messages: list, follower=None) -> None:
+def log_prompt(svc, turn_id: str, prepared_messages: list, follower) -> None:
     """Save what this turn sent to the model. Never fails the turn."""
-    if follower is None:
-        svc._update_turn_log(turn_id=turn_id, prepared_messages=prepared_messages)
-        return
     from .turn_execution import TurnExecutionDetached
 
     try:

@@ -6,7 +6,7 @@ import io
 import json
 import threading
 from types import SimpleNamespace
-from unittest.mock import Mock, AsyncMock
+from unittest.mock import AsyncMock
 
 import pytest
 from rich.console import Console
@@ -15,9 +15,11 @@ from sqlmodel import Session, SQLModel, create_engine
 from agent_bridge.tool_results import ToolResultPayload
 from llm_bawt.service.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
-from llm_bawt.service.turn_termination import TurnAbortCoordinator, settle_open_turn, turn_payload
-from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
+from llm_bawt.service.turn_terminal_follower import TerminalFollower
+from llm_bawt.service.turn_terminal_protocol import FollowerLease, TurnTerminalProtocol
+from llm_bawt.service.turn_termination import TurnAbortCoordinator, turn_payload
 from llm_bawt.service.routes.turn_logs import _records_to_calls
+from tests.test_turn_terminal_protocol import end_turn, insert_turn
 
 
 @pytest.fixture
@@ -29,9 +31,10 @@ def store():
     store = TurnLogStore.__new__(TurnLogStore)
     store.engine = engine
     store.ttl_hours = None
+    insert_turn(engine, id="turn", bot_id="al", user_id="operator",
+                agent_session_key="al:operator", agent_request_id="req-original")
+    insert_turn(engine, id="sibling", bot_id="al", user_id="operator")
     with Session(engine) as session:
-        session.add(TurnLog(id="turn", bot_id="al", user_id="operator", status="streaming", agent_session_key="al:operator", agent_request_id="req-original"))
-        session.add(TurnLog(id="sibling", bot_id="al", user_id="operator", status="streaming"))
         session.add(ToolCallRecord(turn_id="turn", call_id="call", tool_use_id="tool", tool_name="Bash"))
         session.add(ToolCallRecord(turn_id="sibling", call_id="other", tool_name="Bash"))
         session.commit()
@@ -43,15 +46,16 @@ def tool(store, record_id=1):
         return session.get(ToolCallRecord, record_id)
 
 
-@pytest.mark.parametrize("later_status", ["ok", "completed", "error", "streaming", "timeout"])
+@pytest.mark.parametrize("later_status", ["ok", "completed", "error", "timeout"])
 def test_abort_is_monotonic_and_settles_only_matching_tools(store, later_status):
     coordinator = TurnAbortCoordinator(store)
     assert coordinator.request("turn", source="chat_stop", peer="proxy")
     assert store.get_turn("turn").status == "cancelling"
     assert tool(store).ended_at is None
-    store.update_turn(turn_id="turn", status="aborted", end_reason="aborted")
+    # Whatever the worker had to say, a pressed Stop owns the outcome.
+    assert end_turn(store, "turn", status=later_status, response_text="partial")
     ended = store.get_turn("turn").ended_at
-    store.update_turn(turn_id="turn", status=later_status, end_reason="stop", response_text="partial", request_payload={"messages": []})
+    assert not end_turn(store, "turn", status=later_status, response_text="late")
     row = store.get_turn("turn")
     assert (row.status, row.end_reason, row.ended_at) == ("aborted", "aborted", ended)
     assert row.response_text == "partial"
@@ -80,33 +84,29 @@ def test_an_unreadable_request_payload_leaves_a_warning(request_json, warned, ca
 
 
 def test_a_turn_with_an_unreadable_request_payload_still_stops_and_settles(store):
-    from datetime import datetime, timezone
-
     with Session(store.engine) as session:
         session.get(TurnLog, "turn").request_json = "not json"
         session.commit()
     assert TurnAbortCoordinator(store).request("turn", source="chat_stop", peer=None)
     assert json.loads(store.get_turn("turn").request_json)["abort_request"]["source"] == "chat_stop"
     with Session(store.engine) as session:
-        row = session.get(TurnLog, "turn")
-        row.request_json = "[1]"
-        assert settle_open_turn(session, row, audit_key="user_stop", audit={"bridge_state": "cancelled"},
-                                now=datetime.now(timezone.utc))
+        session.get(TurnLog, "turn").request_json = "[1]"
         session.commit()
+    assert TurnAbortCoordinator(store).settle("turn", {"bridge_state": "cancelled"})
     row = store.get_turn("turn")
     assert (row.status, row.end_reason) == ("aborted", "aborted")
     assert json.loads(row.request_json)["user_stop"]["bridge_state"] == "cancelled"
 
 
 def test_completed_turn_cannot_be_aborted(store):
-    store.update_turn(turn_id="turn", status="ok", end_reason="stop")
+    end_turn(store, "turn")
     assert not TurnAbortCoordinator(store).request("turn", source="chat_stop", peer=None)
     assert store.get_turn("turn").status == "ok"
 
 
 def test_late_tool_result_reconciles_without_reopening_or_duplicate(store):
     TurnAbortCoordinator(store).request("turn", source="unknown", peer=None)
-    store.update_turn(turn_id="turn", status="aborted", end_reason="aborted")
+    end_turn(store, "turn", status="aborted", end_reason="aborted")
     calls = ToolCallStore(store.engine)
     record_id, _ = calls.save_result(turn_id="turn", call_id="different-call", tool_use_id="tool", tool_name="Bash", bot_id="al", user_id="operator", payload=ToolResultPayload.from_value("real output"), ended_at=123.0, is_error=False)
     assert record_id == 1
@@ -118,7 +118,7 @@ def test_late_tool_result_reconciles_without_reopening_or_duplicate(store):
 
 
 def test_late_start_and_legacy_history_remain_terminal(store):
-    store.update_turn(turn_id="turn", status="error", end_reason="upstream_error")
+    end_turn(store, "turn", status="error", end_reason="upstream_error")
     calls = ToolCallStore(store.engine)
     record_id = calls.save_start(turn_id="turn", bot_id="al", user_id="operator", call_id="late", tool_name="Read")
     assert _records_to_calls([tool(store, record_id)])[0]["status"] == "interrupted"
@@ -138,7 +138,7 @@ def test_abort_is_persisted_before_request_scoped_rpc(store, monkeypatch):
     async def send_rpc(method, params, request_id, **kwargs):
         assert store.get_turn("turn").status == "cancelling"
         assert params == {"sessionKey": "al:operator", "requestId": "req-original"}
-        store.update_turn(turn_id="turn", status="ok", end_reason="stop", response_text="EOF partial")
+        end_turn(store, "turn", response_text="EOF partial")
         return AbortReply.build(backend="claude-code", boot_id="b", request_id="req-original",
                                 state=AbortState.CANCELLED, detail="task_cancelled").to_dict()
     rpc = AsyncMock(side_effect=send_rpc)
@@ -185,130 +185,30 @@ def test_unconfirmed_abort_still_stops_and_records_it_unconfirmed(store, monkeyp
 
 
 def finalizer_context(store, monkeypatch, *, partial="partial"):
-    svc = SimpleNamespace(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {}, _update_turn_log=store.update_turn)
-    def persist(**kwargs):
-        store.update_turn(turn_id="turn", status=kwargs.get("status", "ok"), end_reason=kwargs.get("end_reason"), response_text=kwargs["response_text"])
-    svc._finalize_turn = persist
+    svc = SimpleNamespace(config=None, _turn_log_store=store, _resolve_turn_token_usage=lambda *args: {},
+                          _extract_agent_backend_tool_calls=lambda **kwargs: [],
+                          _after_turn_ended=lambda **kwargs: None)
     ctx = SimpleNamespace(svc=svc, turn_log_id="turn", bridge_reset_action=None, timing_holder=[1., 2.], cancelled_holder=[False], llm_bawt=None, model_failure=None, token_usage_holder=[{}], full_response_holder=[partial], tool_context_holder=[""], tool_call_details_holder=[], user_prompt="test", model_alias="test-model", bot_id="al", user_id="operator", animation_holder=[None], agent_attachments_holder=[], reasoning_holder=[""], assistant_message_id="assistant", question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None], tts_scrub=False, tts_scrubber=None, thread_binding={"thread_session_id": "thread"}, loop=None, chunk_queue=[], is_agent_backend=True, done_event=threading.Event())
     monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.put_queue_item_threadsafe", lambda loop, queue, value: queue.append(value))
     return ctx
 
 
-@pytest.mark.parametrize("partial", [
-    "",
-    "Partial **answer**.",
-    "First **paragraph**.\n\nLast sentence.",
-    "First **paragraph**.\n\n",
-])
-def test_upstream_error_speech_retains_failure_marker_and_offsets(store, monkeypatch, partial):
-    from llm_bawt.bots import StreamingTTSScrubber
+def lease_worker(ctx, store, owner, monkeypatch, publish):
+    """Give *ctx* the lease its admission would hold, and publish each ending it wins to *publish*."""
+    row = store.get_turn(owner.turn_id)
+    ctx.terminal_follower = TerminalFollower(
+        TurnTerminalProtocol(store),
+        FollowerLease(row.id, row.follower_owner, row.follower_lease_until, row.assistant_message_id), owner)
+    ctx.terminal_history_session_id = row.history_session_id
 
-    ctx = finalizer_context(store, monkeypatch, partial=partial)
-    ctx.tts_scrub = True
-    ctx.tts_scrubber = StreamingTTSScrubber()
-    prefix = ctx.tts_scrubber.feed(partial)
-    store.update_turn(
-        turn_id="turn", status="error", end_reason="upstream_error",
-        error_text="Backend unavailable.",
-    )
-    events = []
-    TurnStreamFinalizer(ctx, publish_event_direct=events.append, enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    speech = [event for event in events if event["_type"] == "tts_delta"]
-    assert len(speech) == 1
-    assert speech[0]["tts_offset"] == len(prefix)
-    terminal = events[-1]
-    assert terminal["_type"] == "turn_complete" and terminal["status"] == "error"
-    text = terminal["tts_text"]
-    assert text == prefix + speech[0]["delta"]
-    assert text.count("Turn failed") == 1 and "Backend unavailable." in text
-    assert "**" not in text
-    if partial:
-        assert ("Partial answer." if partial.startswith("Partial") else "First paragraph.") in text
-    if "Last sentence." in partial:
-        assert "Last sentence." in text
+    def project(protocol, turn_id, subscriber, loop, *, publish_lock=None):
+        snapshot = json.loads(store.get_turn(turn_id).terminal_snapshot_json)
+        if snapshot["tts_tail"]:
+            publish(snapshot["tts_tail"])
+        publish(snapshot["completion"])
 
-
-@pytest.mark.parametrize("reason", ["question", "approval"])
-def test_legacy_textless_deferral_keeps_successful_terminal(store, monkeypatch, reason):
-    ctx = finalizer_context(store, monkeypatch, partial="")
-    getattr(ctx, f"{reason}_id_holder")[0] = "deferred-id"
-    ctx.svc._pending_question_store = SimpleNamespace(get=lambda _: None)
-    events = []
-    TurnStreamFinalizer(ctx, publish_event_direct=events.append,
-                        enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    row = store.get_turn("turn")
-    assert row.status == "ok" and row.end_reason == reason
-    assert events[-1]["status"] == "completed" and events[-1]["end_reason"] == reason
-    assert events[-1][f"{reason}_id"] == "deferred-id"
-
-
-@pytest.mark.parametrize("empty_response", [False, True])
-def test_legacy_empty_reply_is_recorded_as_empty_response_not_timeout(store, monkeypatch, empty_response):
-    ctx = finalizer_context(store, monkeypatch, partial="")
-    ctx.empty_response = empty_response
-    events = []
-    TurnStreamFinalizer(ctx, publish_event_direct=events.append,
-                        enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    row = store.get_turn("turn")
-    terminal = events[-1]
-    if empty_response:
-        assert (row.status, row.end_reason) == ("error", "empty_response")
-        assert row.error_text == "the model returned an empty reply"
-        assert (terminal["status"], terminal["end_reason"]) == ("error", "empty_response")
-        assert terminal["error_text"] == "the model returned an empty reply"
-    else:
-        assert (row.status, row.end_reason) == ("timeout", "error")
-        assert (terminal["status"], terminal["end_reason"]) == ("timeout", "error")
-
-
-@pytest.mark.parametrize("partial", ["", "partial"])
-def test_finalizer_race_preserves_partial_and_cancelled_outcome(store, monkeypatch, partial):
-    ctx = finalizer_context(store, monkeypatch, partial=partial)
-    original = ctx.svc._finalize_turn
-    def racing_persist(**kwargs):
-        TurnAbortCoordinator(store).request("turn", source="unknown", peer=None)
-        original(**kwargs)
-    ctx.svc._finalize_turn = racing_persist
-    if not partial:
-        TurnAbortCoordinator(store).request("turn", source="unknown", peer=None)
-    events = []
-    TurnStreamFinalizer(ctx, publish_event_direct=events.append, enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    assert events[-1]["status"] == "cancelled" and events[-1]["end_reason"] == "aborted"
-    assert events[-1]["response_text"] == partial
-    assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
-
-
-def test_persistence_and_diagnostic_failure_still_emits_terminal_and_closes(store, monkeypatch):
-    ctx = finalizer_context(store, monkeypatch)
-    ctx.svc._finalize_turn = Mock(side_effect=RuntimeError("bad [/]"))
-    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.log.error", Mock(side_effect=RuntimeError("logger failed")))
-    events = []
-    TurnStreamFinalizer(ctx, publish_event_direct=events.append, enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    assert events[-1]["status"] == "error"
-    assert tool(store).ended_at is not None
-    assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
-
-
-def test_publish_failure_cannot_orphan_http_stream(store, monkeypatch):
-    ctx = finalizer_context(store, monkeypatch)
-    with pytest.raises(RuntimeError, match="publish"):
-        TurnStreamFinalizer(ctx, publish_event_direct=Mock(side_effect=RuntimeError("publish")), enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
-
-
-def test_approval_failure_is_committed_before_terminal_guard(store, monkeypatch):
-    ctx = finalizer_context(store, monkeypatch)
-    ctx.approval_persist_failed_holder[0] = {"error": "approval DB unavailable"}
-    # Match the real _finalize_turn default: an omitted reason becomes stop.
-    ctx.svc._finalize_turn = lambda **kw: store.update_turn(
-        turn_id="turn", status=kw.get("status", "ok"),
-        end_reason=kw.get("end_reason") or "stop", response_text=kw["response_text"],
-    )
-    events = []
-    TurnStreamFinalizer(ctx, publish_event_direct=events.append, enrich_attachment_refs=lambda refs: refs).finalize(prepared_messages=[])
-    assert store.get_turn("turn").end_reason == "approval_persist_failed"
-    assert "approval DB unavailable" in store.get_turn("turn").error_text
-    assert events[-1]["end_reason"] == "approval_persist_failed"
+    monkeypatch.setattr(
+        "llm_bawt.service.turn_terminal_finalize.project_execution_terminal_from_worker", project)
 
 
 def test_response_and_error_logging_treat_markup_as_literal(monkeypatch):
@@ -327,27 +227,12 @@ def test_response_and_error_logging_treat_markup_as_literal(monkeypatch):
     assert "failure: [/]" in output.getvalue()
 
 
-# TASK-1231B: the bridge's machine cause reaches the turn row, and only there.
-def test_host_shutdown_cause_is_stamped_and_read_back_by_the_retry_predicate(store):
-    from agent_bridge.abort_contract import HOST_SHUTDOWN
-    from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
-
-    store.update_turn(turn_id="turn", status="aborted", end_reason="aborted", abort_cause=HOST_SHUTDOWN)
-    row = store.get_turn("turn")
-    assert (row.status, row.end_reason) == ("aborted", "aborted")  # A1: the cause never moves end_reason
-    assert json.loads(row.request_json)["abort_cause"]["cause"] == HOST_SHUTDOWN
-    assert restart_abort_cause(row) == HOST_SHUTDOWN
-    # A late write within the same attempt keeps the per-attempt key.
-    store.update_turn(turn_id="turn", request_payload={"messages": []})
-    assert restart_abort_cause(store.get_turn("turn")) == HOST_SHUTDOWN
-
-
 def test_user_stop_owns_the_cause_of_a_cancelling_turn(store):
     from agent_bridge.abort_contract import HOST_SHUTDOWN
     from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
 
     assert TurnAbortCoordinator(store).request("turn", source="chat_stop", peer=None)
-    store.update_turn(turn_id="turn", status="aborted", end_reason="aborted", abort_cause=HOST_SHUTDOWN)
+    end_turn(store, "turn", status="aborted", end_reason="aborted", abort_cause=HOST_SHUTDOWN)
     row = store.get_turn("turn")
     assert "abort_cause" not in json.loads(row.request_json)
     assert restart_abort_cause(row) is None
@@ -356,8 +241,8 @@ def test_user_stop_owns_the_cause_of_a_cancelling_turn(store):
 def test_abort_cause_never_rewrites_an_ended_turn(store):
     from agent_bridge.abort_contract import HOST_SHUTDOWN
 
-    store.update_turn(turn_id="turn", status="ok", end_reason="stop")
-    store.update_turn(turn_id="turn", status="aborted", end_reason="aborted", abort_cause=HOST_SHUTDOWN)
+    end_turn(store, "turn")
+    end_turn(store, "turn", status="aborted", end_reason="aborted", abort_cause=HOST_SHUTDOWN)
     row = store.get_turn("turn")
     assert (row.status, row.end_reason) == ("ok", "stop")
     assert "abort_cause" not in json.loads(row.request_json or "{}")

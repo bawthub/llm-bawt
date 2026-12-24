@@ -1,8 +1,6 @@
 """API-owned bounded terminal recovery pump.
 
 Per-turn database leases, not process leadership, own work across replicas.
-The app recovers by default (``terminal_recovery_mode``); a report-only pass does
-not claim, renew, abort or project anything.
 The caller supplies the shutdown Event and owns the loop's task lifetime.
 """
 from __future__ import annotations
@@ -33,15 +31,13 @@ class RecoveryPass:
     errors: int
 
 
-async def terminal_recovery_pass(protocol, subscriber, *, report_only: bool = True,
+async def terminal_recovery_pass(protocol, subscriber, *,
                                  subscriber_factory=None, resume=None) -> RecoveryPass:
     ids = await asyncio.to_thread(protocol.recoverable_ids, limit=RECOVERY_BATCH_SIZE)
-    if report_only or not ids:
+    if not ids:
         return RecoveryPass(tuple(ids), 0, 0)
     owned_subscriber = None
-    if subscriber is None:
-        if subscriber_factory is None:
-            raise RuntimeError("terminal recovery transport unavailable")
+    if subscriber is None and subscriber_factory is not None:
         # Redis clients connect lazily on commands. Failed startup must not
         # disable recovery for this API's entire lifetime. Retry each pass;
         # private fallback pools never become inference/tool-drain subscribers.
@@ -73,29 +69,18 @@ async def terminal_recovery_pass(protocol, subscriber, *, report_only: bool = Tr
 
 
 async def run_terminal_recovery_pump(protocol, subscriber, stop: asyncio.Event, *,
-                                     report_only: bool = True, mode_resolver=None, subscriber_factory=None,
-                                     resume=None):
-    """One loop per API lifespan; dynamic DB settings are read off the API loop.
+                                     subscriber_factory=None, resume=None):
+    """One loop per API lifespan, with or without a Redis to publish to.
 
     ``resume(turn_id)`` follows a confirmed-live run again (TASK-3745).
     """
     while not stop.is_set():
         try:
-            mode = (await asyncio.to_thread(mode_resolver) if mode_resolver is not None
-                    else "report" if report_only else "recover")
-            if mode not in {"off", "report", "recover"}:
-                log.warning("Unknown terminal recovery mode %r; reporting only", mode)
-                mode = "report"
-            if stop.is_set():
-                break
-            if mode != "off":
-                transport = {"subscriber_factory": subscriber_factory} if subscriber_factory is not None else {}
-                if resume is not None:
-                    transport["resume"] = resume
-                result = await terminal_recovery_pass(protocol, subscriber, report_only=mode != "recover", **transport)
-                if result.candidates:
-                    log.info("Terminal recovery %s: candidates=%s attempted=%s errors=%s",
-                             mode, len(result.candidates), result.attempted, result.errors)
+            result = await terminal_recovery_pass(
+                protocol, subscriber, subscriber_factory=subscriber_factory, resume=resume)
+            if result.candidates:
+                log.info("Terminal recovery: candidates=%s attempted=%s errors=%s",
+                         len(result.candidates), result.attempted, result.errors)
         except Exception:
             log.exception("Terminal recovery discovery failed")
         try:

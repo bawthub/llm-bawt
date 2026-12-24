@@ -70,11 +70,6 @@ class RecoveryStep(ABC):
     @abstractmethod
     async def plan(self, scope: SweepScope, candidate: dict[str, Any]) -> Plan: ...
 
-    async def plan_all(self, scope: SweepScope, candidates: list[dict[str, Any]]) -> list[Plan]:
-        """One plan per candidate, in order. A step whose planning waits on I/O
-        overrides this to plan concurrently; ``apply`` always runs serially."""
-        return [await self.plan(scope, candidate) for candidate in candidates]
-
     async def apply(self, scope: SweepScope, candidate: dict[str, Any], plan: Plan) -> dict[str, Any] | None:
         """Do ``plan``; return what was done, or None when the candidate raced away."""
         raise NotImplementedError(f"{self.name} plans no actions")
@@ -82,7 +77,8 @@ class RecoveryStep(ABC):
     async def run(self, scope: SweepScope) -> StepReport:
         report = StepReport(self.name)
         candidates = await self.detect(scope)
-        for candidate, plan in zip(candidates, await self.plan_all(scope, candidates), strict=True):
+        for candidate in candidates:
+            plan = await self.plan(scope, candidate)
             report.found.append(candidate)
             entry = {**candidate, **({"action": plan.action} if plan.action else {}), **plan.detail}
             if plan.action is None:

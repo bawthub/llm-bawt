@@ -32,7 +32,6 @@ from .ops_blocked_notification import OpsBlockedNotifier
 from .schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
 from .tool_call_store import ToolCallStore
 from .inter_bot_claims import turn_admission_claim
-from .inter_bot_dispatcher_recovery import StartupRecoveryRunner
 from .run_stream_retention import shorten_settled_runs
 from .turn_admission import RESERVED, TargetBusy, turn_request_extensions
 
@@ -209,13 +208,12 @@ class ContinuationStillRunning(RuntimeError):
 
 
 class ContinuationTurnAbandoned(RuntimeError):
-    """This continuation's started turn is still open long after recovery gave up."""
+    """This continuation's started turn is still open long after any run should have ended."""
 
 
-# Restart recovery stops probing an open turn FOLLOW_UP_LIMIT_SECONDS after the
-# restart, so nothing would end that turn's row later. The margin covers the time
-# the turn had already run before the restart (agent turns: max 99 min).
-STARTED_TURN_LIMIT_S = StartupRecoveryRunner.FOLLOW_UP_LIMIT_SECONDS + 2 * 3600.0
+# Terminal recovery ends a started turn once its run has ended, so a turn still
+# open after this long has a run that never will (agent turns: max 99 min).
+STARTED_TURN_LIMIT_S = 8 * 3600.0
 
 
 # Waiting behind a running turn is normal; the poll interval backs off with
@@ -379,12 +377,6 @@ async def dispatch_mcp_result_continuation(
         # grant). Busy -> TargetBusy -> deferred, and no grant is sent.
         # While reserved, ordinary starts and other producers lose.
         # Fail closed: no admission authority means no unfenced dispatch.
-        from .turn_terminal_admission import protocol_admission_enabled
-
-        protocol_options = {}
-        if await asyncio.to_thread(protocol_admission_enabled, service.config, row.bot_id):
-            protocol_options = {"terminal_protocol": True,
-                                "assistant_message_id": identity["assistant_message_id"]}
         reserve = getattr(turn_store, "reserve_idle_turn", None)
         if reserve is None or not await asyncio.to_thread(
             reserve,
@@ -400,7 +392,7 @@ async def dispatch_mcp_result_continuation(
             trigger_message_id=identity["user_message_id"],
             owner=admission_claim.owner,
             fence=admission_claim.fence,
-            **protocol_options,
+            assistant_message_id=identity["assistant_message_id"],
         ):
             raise RuntimeError("Turn admission unavailable; refusing unfenced continuation")
         from ..content_provenance import ContentTurn

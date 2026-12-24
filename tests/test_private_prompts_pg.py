@@ -79,7 +79,7 @@ def test_an_approval_reservation_of_a_private_session_holds_no_words(delivery_st
         reserve_turn(store.engine, turn_id=turn_id, bot_id=target, user_id="operator", user_prompt=SECRET,
                      request_json=_payload(session_id=_session(store, target, private),
                                            continuation_payload={"result": SECRET}, inter_bot_turn_id=turn_id),
-                     trigger_message_id=None, owner="claim")
+                     trigger_message_id=None, owner="claim", assistant_message_id=str(uuid.uuid4()))
         assert (SECRET in _stored(store, target)) is not private
         with store.engine.begin() as conn:
             conn.execute(sa_text("DELETE FROM turn_logs WHERE id=:id"), {"id": turn_id})

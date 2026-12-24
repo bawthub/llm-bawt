@@ -109,7 +109,7 @@ def test_a_chat_client_usage_carries_the_idle_gap_action():
     svc = SimpleNamespace(_resolve_turn_token_usage=lambda llm, explicit: explicit or client.get_token_usage())
     ctx = SimpleNamespace(svc=svc, llm_bawt=SimpleNamespace(client=client),
                           token_usage_holder=[None], auto_new=decision)
-    finalizer = TurnStreamFinalizer(ctx, publish_event_direct=Mock(), enrich_attachment_refs=Mock())
+    finalizer = TurnStreamFinalizer(ctx, enrich_attachment_refs=Mock())
     usage = finalizer._usage_so_far()
     assert usage["context_action"] == "auto_new"
     assert usage["context_action_reason"] == "idle_gap"

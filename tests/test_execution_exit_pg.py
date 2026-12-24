@@ -25,6 +25,7 @@ from tests.test_turn_gates_pg import (  # noqa: F401 — gated is a fixture
     _spec,
     gated,
 )
+from tests.test_turn_terminal_protocol import end_turn
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -61,8 +62,7 @@ def test_a_confirmed_terminal_drains_the_member_and_survives_later_turn_writes(g
     assert payload["messages"] == [{"role": "user", "content": "hi"}]  # the rest of the payload is kept
     assert payload["execution_exit"]["boot_id"] == "boot-1"
 
-    store.update_turn(turn_id=turn, status="ok", end_reason="completed",
-                      request_payload={"messages": [{"role": "user", "content": "settled"}]})
+    end_turn(store, turn, status="ok", end_reason="completed")
     assert _payload(store, turn)["execution_exit"]["exited"] is True  # a per-attempt key
     assert _drain(store, gate.id)[turn] == (True, "execution_exit:a")
 

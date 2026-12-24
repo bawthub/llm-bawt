@@ -466,12 +466,6 @@ def test_a_failed_balance_read_degrades_to_a_refresh_not_a_dropped_event(monkeyp
     assert update["provider"] == "anthropic_api" and update["refresh"] is True and update["balance"] is None
 
 
-def test_balance_update_for_turn_id_reads_nothing_without_a_database():
-    from llm_bawt.service.usage.balance import balance_update_for_turn_id
-
-    assert balance_update_for_turn_id(None, "turn") is None
-
-
 # -- every turn_complete producer carries balance_update ------------------------
 
 

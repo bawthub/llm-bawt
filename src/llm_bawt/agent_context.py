@@ -17,7 +17,6 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
-from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .utils.config import Config
 from .utils.db import get_shared_engine
 
@@ -159,116 +158,6 @@ def rotate_delivery_session(
         conn, head=head, payload=payload,
         target_bot_id=target_bot_id, user_id=user_id,
     )
-
-
-def recover_delivery_after_overflow(
-    conn,
-    *,
-    head: Any,
-    backend: str | None,
-    user_id: str,
-    error: str,
-) -> dict[str, Any] | None:
-    """Rotate and requeue one logical delivery after one confirmed overflow."""
-    if int(head.get("overflow_recovery_count") or 0) >= 1:
-        return None
-    caps = capabilities_for_backend(backend)
-    if caps.reset_retain_history:
-        policy = SessionPolicy.RESET_RETAIN_HISTORY
-    elif caps.reset_without_history:
-        policy = SessionPolicy.RESET_WITHOUT_HISTORY
-    else:
-        return None
-    target = head["target_bot_id"]
-    conn.execute(
-        sa_text("SELECT pg_advisory_xact_lock(hashtext(:target))"),
-        {"target": target},
-    )
-    other_open = conn.execute(sa_text("""
-        SELECT id FROM turn_logs
-        WHERE bot_id=:target AND lane='main' AND ended_at IS NULL AND id != :turn_id
-        ORDER BY created_at DESC LIMIT 1
-    """), {"target": target, "turn_id": head["turn_id"]}).scalar_one_or_none()
-    if other_open:
-        return None
-    side_effects = conn.execute(sa_text("""
-        SELECT
-            EXISTS(SELECT 1 FROM tool_call_records WHERE turn_id=:turn_id),
-            EXISTS(
-                SELECT 1 FROM turn_logs
-                WHERE id=:turn_id AND length(COALESCE(response_text, '')) > 0
-            )
-    """), {"turn_id": head["turn_id"]}).one()
-    if bool(side_effects[0]) or bool(side_effects[1]):
-        # A later tool-loop iteration can overflow after earlier tools already
-        # executed. Replaying the whole logical turn would duplicate side effects.
-        return None
-    old_session = conn.execute(sa_text("""
-        SELECT id FROM sessions
-        WHERE bot_id=:bot AND user_id=:user
-          AND status='active' AND ended_at IS NULL
-        ORDER BY started_at DESC LIMIT 1 FOR UPDATE
-    """), {"bot": target, "user": user_id}).scalar_one_or_none()
-    new_session = str(uuid.uuid5(
-        uuid.NAMESPACE_URL, f"inter-bot-overflow:{head['id']}:1"
-    ))
-    from .memory.session_reset_lineage import SessionResetLineage
-    from .working_memory.session_state import PINNED
-
-    # Keep the existing overflow namespace; a persisted delivery must not
-    # acquire a different successor when recovered after a process restart.
-    # Overflow recovery is not an explicit suppression request, so it pins (N1).
-    SessionResetLineage.rotate(
-        None, connection=conn, bot_id=target, user_id=user_id,
-        new_id=new_session, idempotency_key=f"{head['id']}:overflow:1",
-        accept_pointer=True, working_memory_mode=PINNED,
-        context_lifecycle={
-            "action": policy.value,
-            "reason": "confirmed context overflow",
-            "delivery_id": head["id"],
-            "old_session_id": old_session,
-        },
-    )
-    from .memory.postgresql import _sanitize_table_name
-
-    conn.execute(sa_text("""
-        UPDATE messages SET session_id=:new_session
-        WHERE bot_id=:storage_bot AND id=:message_id
-    """), {
-        "new_session": new_session,
-        "storage_bot": _sanitize_table_name(target),
-        "message_id": head["user_message_id"],
-    })
-    payload = dict(head.get("payload_json") or {})
-    payload["session_id"] = new_session
-    payload["inter_bot_session_policy"] = policy.value
-    payload["inter_bot_seed_session_id"] = old_session
-    payload["inter_bot_bridge_request_id"] = (
-        f"req_delivery_{head['id'].removeprefix('delivery-')}_recovery_1"
-    )
-    conn.execute(sa_text("DELETE FROM turn_logs WHERE id=:id"), {"id": head["turn_id"]})
-    row = conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET
-            status='QUEUED', available_at=now(), next_retry_at=now(),
-            claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL,
-            transport_accepted_at=NULL, target_turn_id=NULL, delivery_mode=NULL,
-            session_policy=:policy, reset_status='ROTATED',
-            reset_reason='confirmed context overflow', old_session_id=:old_session,
-            new_session_id=:new_session, reset_at=now(),
-            overflow_recovery_count=1, payload_json=CAST(:payload AS jsonb),
-            last_error=:error, updated_at=now()
-        WHERE id=:id AND status='DISPATCHING'
-        RETURNING *
-    """), {
-        "id": head["id"],
-        "policy": policy.value,
-        "old_session": old_session,
-        "new_session": new_session,
-        "payload": json.dumps(payload, ensure_ascii=False, default=str),
-        "error": error[:4000],
-    }).mappings().first()
-    DeliveryTransitionEvents.stage(conn, row, reason_code="context_overflow")
-    return dict(row) if row else None
 
 
 class AgentContextStore:

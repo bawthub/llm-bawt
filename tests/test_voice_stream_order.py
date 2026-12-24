@@ -35,18 +35,16 @@ def test_worker_flushes_pre_injection_text_before_barrier_and_tool_boundary(turn
     assert relevant[-1]["text_offset"] == ctx.stream_text_offset == 17
 
 
-def test_lifecycle_control_frame_does_not_confirm_model_output_or_reap(turn_store, monkeypatch):
+def test_lifecycle_control_frame_does_not_confirm_model_output(turn_store, monkeypatch):
     def stream(_owner):
         yield {"event": "steer_lifecycle", "message_id": "voice", "state": "started"}
 
     worker, ctx, _, _, events = test_turn_detach._agent_worker(turn_store, monkeypatch, stream)
     from unittest.mock import Mock
-    ctx.svc._turn_log_store.reap_other_open_turns = Mock(return_value=[])
     observed = Mock()
     monkeypatch.setattr("llm_bawt.service.turn_stream_worker.SessionPinConfirmer.observe", observed)
     worker._stream_to_queue()
     observed.assert_not_called()
-    ctx.svc._turn_log_store.reap_other_open_turns.assert_not_called()
     assert any(e.get("_type") == "steer_lifecycle" for e in events)
 
 

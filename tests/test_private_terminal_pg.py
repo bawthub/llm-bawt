@@ -15,11 +15,10 @@ from llm_bawt.service.chat_pending_questions import PendingQuestion
 from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence
 from llm_bawt.service.turn_terminal_projection import project_committed_terminal, terminal_message_rows
-from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 from llm_bawt.sessions import persistence
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.test_terminal_publish import private_redis
-from tests.test_turn_terminal_protocol import expire, insert_turn, read
+from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
 
 __all__ = ["private_redis", "rig"]
 pytestmark = [pytest.mark.integration, pytest.mark.offline_integration]
@@ -33,7 +32,7 @@ def private_turn(rig, private_redis, monkeypatch):
     monkeypatch.setattr(persistence, "_lookup_private", lambda sid: sid == rig.session_id)
     monkeypatch.setattr(persistence, "PRIVATE_HISTORY", persistence.PrivateHistoryStore())
     persistence._private_cache.clear()
-    protocol = TurnTerminalProtocol(isolated_pg_store(TurnLogStore))
+    protocol = publishing(isolated_pg_store(TurnLogStore))
     turn = insert_turn(
         protocol.engine, bot_id=rig.bot, user_id=rig.user, history_session_id=rig.session_id,
     )

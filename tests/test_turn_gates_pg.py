@@ -41,6 +41,7 @@ from tests.hang_guard import finishes
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_admission import _mcp_claim
+from tests.test_turn_terminal_protocol import current_lease, start_run
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -119,6 +120,8 @@ def _open(store, bot, status="streaming", *, request_id=None):
                                    user_prompt, response_text, ended_at, agent_request_id)
             VALUES (:id, now(), '/test', true, :bot, 'operator', :status, '', '', NULL, :req)
         """), {"id": turn_id, "bot": bot, "status": status, "req": request_id})
+    if status in ("streaming", "cancelling"):
+        start_run(store.engine, turn_id, status=status)
     return turn_id
 
 
@@ -130,7 +133,7 @@ def _save(store, bot, *, turn_id=None, admission=None, claim=None):
     store.save_turn(
         turn_id=turn_id, request_id="r", path="/v1/chat/completions", stream=True, model="m",
         bot_id=bot, user_id="operator", status="streaming", latency_ms=None, user_prompt="hi",
-        request_payload=payload, response_text="", tool_calls=None, admission_claim=claim,
+        request_payload=payload, response_text="", tool_calls=None, admission_claim=claim, assistant_message_id=str(uuid.uuid4()),
     )
     return turn_id
 
@@ -189,7 +192,7 @@ def _approval_reservation(store, approvals, bot, request_id):
     turn_id = f"turn-approval-{uuid.uuid4().hex}"
     store.reserve_idle_turn(turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="c",
                             request_json={"admission": "idle_only"},
-                            trigger_message_id=str(uuid.uuid4()),
+                            trigger_message_id=str(uuid.uuid4()), assistant_message_id=str(uuid.uuid4()),
                             owner=row.continuation_claim_token, fence=fence)
     return row, turn_id
 
@@ -315,7 +318,8 @@ def test_b2_activation_first_refuses_the_producer(gated):
     assert store.get_turn(turn_id) is None
     with pytest.raises(SystemGateRefused):
         store.reserve_idle_turn(turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="x",
-                                request_json={}, trigger_message_id=str(uuid.uuid4()), owner="o")
+                                request_json={}, trigger_message_id=str(uuid.uuid4()),
+                                assistant_message_id=str(uuid.uuid4()), owner="o")
     assert store.get_turn(turn_id) is None
 
     frozen_bot = gated.bot()
@@ -514,9 +518,9 @@ def test_b4_hold_after_acceptance_keeps_the_member_and_exempts_reattach(gated):
     assert _blocks(store, bot, "save_turn", claimed.turn_id) is None  # C1 re-attach
     assert _blocks(store, bot, "delivery_claim", claimed.turn_id) is None
     assert _blocks(store, bot, "steer", claimed.turn_id) is not None  # steers are not re-attach
-    _save(store, bot, turn_id=claimed.turn_id, admission="idle_only",
-          claim=_delivery_claim(deliveries, claimed))
-    assert store.get_turn(claimed.turn_id).status == "streaming"
+    with pytest.raises(AdmissionFenceLost, match="execution evidence"):  # a started run never starts twice
+        _save(store, bot, turn_id=claimed.turn_id, admission="idle_only",
+              claim=_delivery_claim(deliveries, claimed))
     with pytest.raises(SystemGateRefused):  # any other start is still held
         _save(store, bot)
 
@@ -550,6 +554,7 @@ def test_b4_held_approval_refunds_and_reclaims_after_thaw(gated):
         store.reserve_idle_turn(
             turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="c",
             request_json={"admission": "idle_only"}, trigger_message_id=str(uuid.uuid4()),
+            assistant_message_id=str(uuid.uuid4()),
             owner=approvals_row.continuation_claim_token,
             fence=approvals.continuation_claim_fence(row.id, approvals_row.continuation_claim_token),
         )
@@ -733,7 +738,8 @@ def test_claim_admission_without_gate_rows_is_unaffected(gated):
     turn_id = f"turn-{uuid.uuid4().hex}"
     store.reserve_idle_turn(turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="x",
                             request_json={"admission": "idle_only"},
-                            trigger_message_id=str(uuid.uuid4()), owner="owner-a")
+                            trigger_message_id=str(uuid.uuid4()), assistant_message_id=str(uuid.uuid4()),
+                            owner="owner-a")
     _save(store, bot, turn_id=turn_id, admission="idle_only",
           claim=AdmissionClaim(owner="owner-a", fence=lambda conn: True))
     assert store.get_turn(turn_id).status == "streaming"
@@ -745,7 +751,8 @@ def test_claim_admission_without_gate_rows_is_unaffected(gated):
 
 
 def _bind(store, turn_id, request_id):
-    store.bind_agent_bridge(turn_id=turn_id, backend="claude-code", session_key="s", request_id=request_id)
+    store.bind_agent_bridge(turn_id=turn_id, backend="claude-code", session_key="s", request_id=request_id,
+                            follower_lease=current_lease(store.engine, turn_id))
 
 
 def _delete_turns(store, *turn_ids):

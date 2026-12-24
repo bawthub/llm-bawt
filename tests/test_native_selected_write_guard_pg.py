@@ -123,26 +123,16 @@ def supported_purge(native_runtime, rig, monkeypatch, record_property):
     return purge, results
 
 
-@pytest.mark.parametrize("phase", ["before-initial", "before-final"])
 @pytest.mark.parametrize("stream", [False, True])
 def test_supported_physical_purge_after_admission_denies_real_native_append(
         native_runtime, real_storage, rig, session_fk, supported_purge, monkeypatch,
-        record_property, phase, stream):
+        record_property, stream):
     from llm_bawt.service.session_lifecycle.execution import NativeSelectedHistory
 
     runtime = native_runtime
     purge, purges = supported_purge
     body = _body(rig, stream=stream)
-    proofs, invocations, attempts, transport_errors, terminal_events = [], [], [], [], []
-    from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    original_publish = TurnStreamWorker._publish_event_direct
-
-    def publish(worker, payload):
-        if payload.get("_type") == "turn_complete":
-            terminal_events.append(payload)
-        return original_publish(worker, payload)
-
-    monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", publish)
+    proofs, invocations, attempts, transport_errors = [], [], [], []
     original_take = NativeSelectedHistory.take.__func__
     original_call = runtime.memory.client._call_server
     original_upsert = real_storage.get_backend(rig.bot)._message_rows.upsert
@@ -182,29 +172,16 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
         assert len(proofs) == 1 and proofs[0].capability
         proof = task_turn_context.open_task_turn_context(proofs[0].capability)
         assert proof.session_id == rig.session_id
-        if phase == "before-final":
-            assert [role for role, _, _ in runtime.appends] == ["user"]
-            with rig.engine.connect() as conn:
-                assert conn.execute(text("SELECT count(*) FROM messages WHERE id=:id AND bot_id=:bot"),
-                    {"id": body["user_message_id"], "bot": rig.bot}).scalar_one() == 1
         purge()
         # Same original cryptographically valid proof survives the committed
         # physical purge; it is not renewed into a replacement owner authority.
         assert task_turn_context.open_task_turn_context(proofs[0].capability) == proof
 
-    if phase == "before-initial":
-        original_add = runtime.memory.history.add_message
-        def add(role, *args, **kwargs):
-            if role == "user":
-                purge_checked()  # after admission AND actual history load, before append
-            return original_add(role, *args, **kwargs)
-        monkeypatch.setattr(runtime.memory.history, "add_message", add)
-    else:
-        original_stream = runtime.llm.client.stream_raw
-        def model(messages, **kwargs):
-            yield from original_stream(messages, **kwargs)
-            purge_checked()
-        monkeypatch.setattr(runtime.llm.client, "stream_raw", model)
+    original_add = runtime.memory.history.add_message
+    def add(role, *args, **kwargs):
+        purge_checked()  # after admission AND actual history load, before append
+        return original_add(role, *args, **kwargs)
+    monkeypatch.setattr(runtime.memory.history, "add_message", add)
 
     with capture_sql(rig.engine) as whole:
         response = runtime.http.post("/v1/chat/completions", json=body)
@@ -212,32 +189,12 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
     assert len(purges) == 1
     assert len(proofs) == 1
     assert {token for _, token in invocations} == {proofs[0].capability}
-    if stream and phase == "before-initial":
+    if stream:
         # Denial happens before the first byte, so the stream returns the
         # real HTTP error instead of 200 + an in-band SSE error frame.
         assert response.status_code >= 400, response.text
         assert "access_denied" in response.text
         assert "data: " not in response.text
-    elif phase == "before-final":
-        assert response.status_code == 200
-        if stream:
-            frames = [json.loads(line[6:]) for line in response.text.splitlines()
-                      if line.startswith("data: ") and line != "data: [DONE]"]
-        else:
-            frames = [response.json()]
-            assert frames[0]["choices"][0]["message"]["content"] == "native answer"
-        errors = [frame["error"] for frame in frames if "error" in frame]
-        # Existing streaming-finalizer contract reports persistence failure
-        # on authoritative turn_complete, NOT in the HTTP response, which has
-        # the model's reply. Keep this limitation explicit.
-        assert not errors
-        assert any(frame["choices"][0]["finish_reason"] == "stop" for frame in frames)
-        assert len(terminal_events) == 1
-        terminal = terminal_events[0]
-        assert terminal["status"] == "error" and terminal["end_reason"] == "upstream_error"
-        assert "access_denied" in terminal["error_text"]
-        record_property("streaming_finalizer_terminal", json.dumps(terminal))
-        record_property("direct_sse_final_append_error_surfaced", False)
     else:
         assert response.status_code >= 400, response.text
         # The HTTP body is sanitized (TASK-1565); the denial detail is only
@@ -249,14 +206,14 @@ def test_supported_physical_purge_after_admission_denies_real_native_append(
     assert len(transport_errors) == 1 and "access_denied" in transport_errors[0]
     assert "INSERT INTO" not in transport_errors[0] and rig.session_id not in transport_errors[0]
     assert "INSERT INTO" not in response.text and rig.session_id not in response.text
-    assert len(attempts) == (1 if phase == "before-initial" else 2)
+    assert len(attempts) == 1
     role, denied, tx = attempts[-1]
-    assert role == ("user" if phase == "before-initial" else "assistant")
+    assert role == "user"
     owner_dml(denied)
     assert tx == ["rollback"]  # no write commit or fabricated Message success
     _record(record_property, "zero_source_denied_append", denied)
-    assert runtime.memory.stages == ["preflight", "execution"] * len(attempts)
-    assert not runtime.model_calls if phase == "before-initial" else len(runtime.model_calls) == 1
+    assert runtime.memory.stages == ["preflight", "execution"]
+    assert not runtime.model_calls
     assert service_codec._runtime_turn.get() is None
     assert service_codec._runtime_native_selected.get() is False
     with rig.engine.connect() as conn:

@@ -159,7 +159,8 @@ def test_public_bot_send_preserves_formatted_task_through_exact_receipt(rig, rea
         """), {"bot": rig.bot, "id": payload["assistant_message_id"],
                "reply": TASK_REPLY, "session": claimed.new_session_id})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok',ended_at=now(),response_text=:reply,
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                ended_at=now(),response_text=:reply,
                 assistant_message_id=:assistant,trigger_message_id=:trigger WHERE id=:turn
         """), {"reply": TASK_REPLY, "assistant": payload["assistant_message_id"],
                "trigger": claimed.user_message_id, "turn": claimed.turn_id})

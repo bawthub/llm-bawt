@@ -48,7 +48,7 @@ def envelope(token):
 def native_envelope(arguments):
     request, llm = _proven_request(), _llm()
     selected = _take(request, llm)
-    with _window(selected, request, llm, "initial"):
+    with _window(selected, request, llm):
         return service_codec.ServicePrincipal(BOT, USER).mint("messages_add", arguments)
 
 
@@ -84,7 +84,7 @@ def test_marker_is_native_only_nested_and_restored(signer):
         ordinary = principal.mint("messages_add", args)
         assert not service_codec.open_service_native_selected(ordinary, "messages_add", args)
         with pytest.raises(RuntimeError, match="cleanup"):
-            with _window(selected, request, llm, "initial"):
+            with _window(selected, request, llm):
                 native = principal.mint("messages_add", args)
                 assert service_codec.open_service_native_selected(native, "messages_add", args)
                 with service_codec.bind_service_turn(selected.capability):

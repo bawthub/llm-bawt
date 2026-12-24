@@ -117,7 +117,7 @@ class _Durable:
                 stream=True, model="m", bot_id=record.target_bot_id, user_id="operator",
                 status="streaming", latency_ms=None, user_prompt=record.message,
                 request_payload={"messages": []}, response_text="", tool_calls=None,
-                admission_claim=claim,
+                admission_claim=claim, assistant_message_id=str(uuid.uuid4()),
             )
         except TargetBusy as exc:
             self.refusals.append(exc)
@@ -218,27 +218,6 @@ def test_claim_takes_the_shared_target_lock(gated):
     worker.join(timeout=10)
     assert not worker.is_alive()
     assert result["claimed"] and result["claimed"].id == record.id
-
-
-@pytest.mark.integration
-def test_rearmed_accepted_member_reclaims_under_its_gate(gated):
-    """C1: re-attaching to a turn the gate captured as accepted is exempt."""
-    store, bot = gated.store, gated.bot()
-    deliveries, record = _enqueue(gated, bot)
-    claimed = _claim(deliveries, bot)
-    with store.engine.begin() as conn:  # the bridge request was bound before chat.send
-        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-bound' WHERE id=:id"),
-                     {"id": claimed.turn_id})
-    gate = _activate(store, _spec(gated.owner(), GateScope.for_bots(bot)))
-    assert any(m.turn_id == claimed.turn_id and m.disposition == "accepted" for m in gate.members)
-    with store.engine.begin() as conn:  # recover_expired's re-arm of an expired lease
-        conn.execute(sa_text("""
-            UPDATE inter_bot_deliveries SET status='QUEUED', claim_token=NULL, claim_owner=NULL,
-                lease_expires_at=NULL, available_at=now(), next_retry_at=now() WHERE id=:id
-        """), {"id": claimed.id})
-
-    reclaimed = _claim(deliveries, bot)
-    assert reclaimed and reclaimed.id == record.id and reclaimed.status == "DISPATCHING"
 
 
 @pytest.mark.integration

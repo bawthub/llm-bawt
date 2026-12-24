@@ -108,7 +108,7 @@ class PreparedChatSession:
 
 @dataclass
 class NativeSelectedHistory:
-    """One HTTP admission row and ONE capability for two native history windows.
+    """One HTTP admission row and ONE capability for the native history window.
 
     Never attached to a cached LLMBawt/MemoryClient, forwarded to inference, or
     renewed from a stale row. An expired supplied token reaches the existing
@@ -119,7 +119,7 @@ class NativeSelectedHistory:
     capability: str | None
     turn_id: str
     trigger_message_id: str
-    _next_phase: str = "initial"
+    _used: bool = False
 
     @staticmethod
     def _matches(request: Any, llm_bawt: Any, owner: tuple, *,
@@ -187,21 +187,21 @@ class NativeSelectedHistory:
             from ..logging import get_service_logger
 
             get_service_logger(__name__).warning("Could not sign HTTP selected history context")
-            capability = None  # no retry at the final window
+            capability = None  # never retried
         return cls(owner, capability, turn_id, trigger_message_id)
 
-    def history_context(self, request: Any, llm_bawt: Any, *, phase: str,
+    def history_context(self, request: Any, llm_bawt: Any, *,
                         bot_id: str, user_id: str, turn_id: str, trigger_message_id: str):
-        """Validate the actual destination and lifecycle at EACH history window."""
+        """Validate the actual destination as the one history window opens."""
         from ...bot_access.service import bind_service_turn
 
         valid = (
-            phase == self._next_phase and phase in ("initial", "final")
+            not self._used
             and (turn_id, trigger_message_id) == (self.turn_id, self.trigger_message_id)
             and self._matches(request, llm_bawt, self.owner,
                               bot_id=bot_id, user_id=user_id, check_override=True)
         )
-        self._next_phase = "final" if valid and phase == "initial" else "done"
+        self._used = True
         return bind_service_turn(self.capability if valid else None,
                                  _native_selected=valid and self.capability is not None)
 

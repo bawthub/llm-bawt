@@ -18,6 +18,7 @@ from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_turn_admission import _mcp_claim
 from tests.turn_fakes import finished_turn
+from tests.test_turn_terminal_protocol import end_turn, start_run
 
 pytestmark = pytest.mark.usefixtures("private_app_pg")
 
@@ -60,7 +61,7 @@ def _owner_claim(owner="owner-a", fence=None):
 
 def _save(
     store, bot, *, turn_id=None, admission=None, claim=None, connection=None,
-    protocol=False, assistant_id=None,
+    assistant_id=None,
 ):
     payload = {"messages": []}
     if admission:
@@ -71,7 +72,7 @@ def _save(
         user_id="operator", status="streaming", latency_ms=None, user_prompt="hi",
         request_payload=payload, response_text="", tool_calls=None,
         admission_claim=claim, connection=connection,
-        terminal_protocol=protocol, assistant_message_id=assistant_id,
+        assistant_message_id=assistant_id or str(uuid.uuid4()),
     )
 
 
@@ -79,7 +80,8 @@ def _reserve(store, bot, turn_id, *, owner="owner-a", fence=None):
     return store.reserve_idle_turn(
         turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="continuation",
         request_json={"admission": "idle_only"}, trigger_message_id=str(uuid.uuid4()),
-        owner=owner, fence=fence,
+        # One turn keeps one reply id, however often it is reserved again.
+        assistant_message_id=str(uuid.uuid5(uuid.NAMESPACE_URL, turn_id)), owner=owner, fence=fence,
     )
 
 
@@ -96,7 +98,7 @@ def test_protocol_admission_returns_the_initial_committed_lease(pg_turns):
     turns, bot = pg_turns
     turn_id = f"turn-{uuid.uuid4().hex}"
     assistant_id = str(uuid.uuid4())
-    lease = _save(turns, bot, turn_id=turn_id, protocol=True, assistant_id=assistant_id)
+    lease = _save(turns, bot, turn_id=turn_id, assistant_id=assistant_id)
     row = turns.get_turn(turn_id)
     assert row.terminal_protocol_state == "binding"
     assert row.assistant_message_id == assistant_id and row.history_session_id is None
@@ -115,7 +117,7 @@ def test_protocol_admission_lease_and_marker_rollback_with_the_shared_transactio
     with pytest.raises(RuntimeError, match="rollback admission"):
         with turns.engine.begin() as connection:
             lease = _save(
-                turns, bot, turn_id=turn_id, protocol=True,
+                turns, bot, turn_id=turn_id,
                 assistant_id=str(uuid.uuid4()), connection=connection,
             )
             row = connection.execute(sa_text(
@@ -127,20 +129,6 @@ def test_protocol_admission_lease_and_marker_rollback_with_the_shared_transactio
 
 
 @pytest.mark.integration
-def test_new_protocol_insert_cannot_adopt_a_legacy_reservation(pg_turns):
-    turns, bot = pg_turns
-    turn_id = f"turn-{uuid.uuid4().hex}"
-    _reserve(turns, bot, turn_id)
-    before = turns.get_turn(turn_id).model_dump()
-    with pytest.raises(AdmissionFenceLost, match="cannot adopt"):
-        _save(
-            turns, bot, turn_id=turn_id, protocol=True,
-            assistant_id=str(uuid.uuid4()), claim=_owner_claim(),
-        )
-    assert turns.get_turn(turn_id).model_dump() == before
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("committed", [False, True], ids=["binding", "committed"])
 def test_durable_retry_reservation_never_rearms_a_protocol_attempt(pg_turns, committed):
     from llm_bawt.service.turn_admission import write_reservation
@@ -148,7 +136,7 @@ def test_durable_retry_reservation_never_rearms_a_protocol_attempt(pg_turns, com
 
     turns, bot = pg_turns
     turn_id = f"turn-{uuid.uuid4().hex}"
-    lease = _save(turns, bot, turn_id=turn_id, protocol=True, assistant_id=str(uuid.uuid4()))
+    lease = _save(turns, bot, turn_id=turn_id, assistant_id=str(uuid.uuid4()))
     if committed:
         TurnTerminalProtocol(turns).commit(
             lease, status="error", end_reason="setup_error", error_text="immutable outcome",
@@ -158,7 +146,7 @@ def test_durable_retry_reservation_never_rearms_a_protocol_attempt(pg_turns, com
         assert not write_reservation(
             conn, turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="retry",
             request_json={"inter_bot_delivery_id": "delivery"},
-            trigger_message_id=str(uuid.uuid4()),
+            trigger_message_id=str(uuid.uuid4()), assistant_message_id=str(uuid.uuid4()),
         )
     assert turns.get_turn(turn_id).model_dump() == before
 
@@ -900,10 +888,13 @@ def test_idle_http_ack_survives_dispatcher_crash_before_bridge_send(pg_turns):
 @pytest.mark.integration
 def test_terminal_takeover_blocks_bridge_binding_under_row_lock(pg_turns):
     from llm_bawt.service.turn_execution import TurnExecution, TurnExecutionCancelled
+    from llm_bawt.service.turn_terminal_follower import TerminalFollower
+    from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 
     turns, bot = pg_turns
     turn_id = _open(turns, bot)
     owner = TurnExecution(turn_id, threading.Event(), is_agent=True, store=turns)
+    TerminalFollower(TurnTerminalProtocol(turns), start_run(turns.engine, turn_id), owner)
     errors = []
 
     def bind():
@@ -1244,31 +1235,6 @@ def test_reserve_never_rearms_a_started_or_finished_same_id_turn(pg_turns, finis
     assert (turn.ended_at is not None) is finished
 
 
-@pytest.mark.integration
-def test_delivery_retry_still_rearms_its_ended_turn(pg_turns):
-    """claim_next semantics are unchanged: a failed delivery turn is re-armed."""
-    from llm_bawt.service.turn_admission import write_reservation
-
-    store, bot = pg_turns
-    turn_id = _open(store, bot)
-    with store.engine.begin() as conn:
-        conn.execute(sa_text(
-            """UPDATE turn_logs SET status='error', ended_at=now(), end_reason='question',
-               question_id='old-question', reasoning='old reasoning', response_text='old response',
-               quota_snapshot_json='{}', task_ref='TASK-1', task_attribution_source='explicit'
-               WHERE id=:id"""), {"id": turn_id})
-        assert write_reservation(
-            conn, turn_id=turn_id, bot_id=bot, user_id="operator", user_prompt="retry",
-            request_json={}, trigger_message_id=None,
-        )
-    turn = store.get_turn(turn_id)
-    assert turn.status == "reserved" and turn.ended_at is None
-    assert turn.response_text == ""
-    for field in ("end_reason", "question_id", "reasoning", "quota_snapshot_json",
-                  "task_ref", "task_attribution_source"):
-        assert getattr(turn, field) is None, field
-
-
 @pytest.fixture
 def pg_approvals(pg_turns):
     from llm_bawt.approval_policies import ToolApprovalPolicyStore
@@ -1543,7 +1509,7 @@ def test_tool_start_first_is_interrupted_when_parent_commits_after_start(pg_turn
         worker.start()
         # timing-ok: a guarded handoff, not a wall-clock performance assertion
         assert started.wait(10)
-        turns.update_turn(turn_id=turn_id, status="ok", end_reason="stop")
+        end_turn(turns, turn_id, status="ok", end_reason="stop")
     finally:
         resume.set()
         worker.join(10)
@@ -1572,7 +1538,7 @@ def test_tool_start_after_parent_terminal_is_interrupted_by_recheck(pg_turns):
     turn_id = _open(turns, bot)
     user_id = turns.get_turn(turn_id).user_id
     try:
-        turns.update_turn(turn_id=turn_id, status="ok", end_reason="stop")
+        end_turn(turns, turn_id, status="ok", end_reason="stop")
         ToolCallStore(turns.engine).save_start(
             turn_id=turn_id, bot_id=bot, user_id=user_id, call_id="late-review",
             tool_name="tasks_reviews_add",

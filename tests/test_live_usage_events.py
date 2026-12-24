@@ -101,7 +101,7 @@ def test_turn_usage_coordinator_checkpoints_and_builds_both_channels() -> None:
         def __init__(self) -> None:
             self.updates = []
 
-        def update_turn(self, **kwargs) -> None:
+        def record_progress(self, **kwargs) -> None:
             self.updates.append(kwargs)
 
     store = Store()
@@ -117,7 +117,6 @@ def test_turn_usage_coordinator_checkpoints_and_builds_both_channels() -> None:
 
     assert event is not None
     assert store.updates == [{
-        "turn_id": "turn-1",
         "token_usage": {"resident_tokens": 139_613, "usage_status": "partial"},
     }]
     assert event["_type"] == "turn_usage"
@@ -134,7 +133,7 @@ def test_turn_usage_coordinator_checkpoints_and_builds_both_channels() -> None:
 def test_usage_checkpoint_write_failure_does_not_end_the_turn() -> None:
     """TASK-1385: a lock timeout on a mid-run checkpoint must not raise."""
     class LockedStore:
-        def update_turn(self, **_kwargs) -> None:
+        def record_progress(self, **_kwargs) -> None:
             raise RuntimeError("canceling statement due to lock timeout")
 
     event = TurnUsageCoordinator(LockedStore()).capture(
@@ -173,7 +172,7 @@ def test_post_done_context_update_persists_final_status_and_breakdown() -> None:
         def __init__(self) -> None:
             self.updates = []
 
-        def update_turn(self, **kwargs) -> None:
+        def record_progress(self, **kwargs) -> None:
             self.updates.append(kwargs)
 
     store = Store()
@@ -186,7 +185,7 @@ def test_post_done_context_update_persists_final_status_and_breakdown() -> None:
         user_id="user", model="model", token_usage=final,
     )
     assert event["token_usage"] == final
-    assert store.updates[-1] == {"turn_id": "turn-1", "token_usage": final}
+    assert store.updates[-1] == {"token_usage": final}
     assert coordinator.http_chunk(event)["token_usage"]["context_breakdown"] == {"read_ms": 18.2}
 
 

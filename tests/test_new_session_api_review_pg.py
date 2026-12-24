@@ -72,7 +72,8 @@ def finish(rig, lifecycle, record, *, backend, continuity, seed=None):
         """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": claim.new_session_id,
                "reply": RESET_CONFIRMATION})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok',ended_at=now(),response_text=:reply,
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                ended_at=now(),response_text=:reply,
                 assistant_message_id=:assistant,trigger_message_id=:trigger WHERE id=:turn
         """), {"assistant": payload["assistant_message_id"],
                 "trigger": claim.user_message_id, "turn": claim.turn_id,

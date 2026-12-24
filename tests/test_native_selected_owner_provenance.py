@@ -65,9 +65,9 @@ def _take(request, llm, **updates):
     })
 
 
-def _window(selected, request, llm, phase, **updates):
+def _window(selected, request, llm, **updates):
     return selected.history_context(request, llm, **{
-        "phase": phase, "bot_id": BOT, "user_id": USER,
+        "bot_id": BOT, "user_id": USER,
         "turn_id": TURN, "trigger_message_id": MID, **updates,
     })
 
@@ -165,20 +165,17 @@ def test_take_clears_once_and_mints_one_invocation_bound_token(signer, monkeypat
     assert _take(request, llm) is None
     principal = llm.history_manager._db_backend._memory_client._service_principal
     assert service_codec._runtime_turn.get() is None
-    tokens = []
-    for phase in ("initial", "final"):
-        with _window(selected, request, llm, phase):
-            tokens.append(service_codec._runtime_turn.get())
-            envelope = principal.mint("messages_add", _arguments())
-            assert service_codec.open_service_native_selected(envelope, "messages_add", _arguments()) is True
-            assert service_codec.open_service_session_owner(envelope, "messages_add", _arguments()) == (BOT, USER)
-            # Invocation binding remains exact; unrelated tools gain no owner.
-            with pytest.raises(Exception):
-                service_codec.open_service_session_owner(envelope, "messages_add", _arguments(content="changed"))
-            unrelated = principal.mint("sessions_get", {"session_id": SID})
-            assert service_codec.open_service_session_owner(unrelated, "sessions_get", {"session_id": SID}) is None
-        assert service_codec._runtime_turn.get() is None
-    assert tokens == [selected.capability, selected.capability]
+    with _window(selected, request, llm):
+        assert service_codec._runtime_turn.get() == selected.capability
+        envelope = principal.mint("messages_add", _arguments())
+        assert service_codec.open_service_native_selected(envelope, "messages_add", _arguments()) is True
+        assert service_codec.open_service_session_owner(envelope, "messages_add", _arguments()) == (BOT, USER)
+        # Invocation binding remains exact; unrelated tools gain no owner.
+        with pytest.raises(Exception):
+            service_codec.open_service_session_owner(envelope, "messages_add", _arguments(content="changed"))
+        unrelated = principal.mint("sessions_get", {"session_id": SID})
+        assert service_codec.open_service_session_owner(unrelated, "sessions_get", {"session_id": SID}) is None
+    assert service_codec._runtime_turn.get() is None
     mint.assert_called_once_with(session_id=SID, bot_id=BOT, user_id=USER,
                                  turn_id=TURN, trigger_message_id=MID)
     assert "selected_history" not in vars(llm)
@@ -257,14 +254,10 @@ def test_missing_or_disagreeing_authority_uses_fallback(monkeypatch, change):
     mint.assert_not_called()
 
 
-@pytest.mark.parametrize("phase", ["initial", "final"])
 @pytest.mark.parametrize("change", ["request", "override", "principal", "native", "sender", "turn", "trigger"])
-def test_each_history_window_revalidates_destination_and_phase(signer, phase, change):
+def test_the_history_window_revalidates_its_destination(signer, change):
     request, llm = _proven_request(), _llm()
     selected = _take(request, llm)
-    if phase == "final":
-        with _window(selected, request, llm, "initial"):
-            assert service_codec._runtime_turn.get() == selected.capability
     kwargs = {}
     if change == "request":
         request.session_id = OTHER_SID
@@ -280,24 +273,19 @@ def test_each_history_window_revalidates_destination_and_phase(signer, phase, ch
         kwargs["turn_id"] = "turn-" + "b" * 32
     elif change == "trigger":
         kwargs["trigger_message_id"] = OTHER_SID
-    with _window(selected, request, llm, phase, **kwargs):
+    with _window(selected, request, llm, **kwargs):
         assert service_codec._runtime_turn.get() is None
     assert service_codec._runtime_turn.get() is None
 
 
-@pytest.mark.parametrize("phases,expected", [
-    (["final", "initial"], [False, False]),
-    (["initial", "initial", "final"], [True, False, False]),
-    (["initial", "final", "final"], [True, True, False]),
-])
-def test_history_windows_are_one_shot_lifecycle_not_a_replay_cache(signer, phases, expected):
+def test_the_history_window_opens_once(signer):
     request, llm = _proven_request(), _llm()
     selected = _take(request, llm)
     seen = []
-    for phase in phases:
-        with _window(selected, request, llm, phase):
+    for _ in range(2):
+        with _window(selected, request, llm):
             seen.append(service_codec._runtime_turn.get() is not None)
-    assert seen == expected
+    assert seen == [True, False]
 
 
 def test_signing_failure_falls_back_without_retrying_stale_row(monkeypatch):
@@ -306,9 +294,8 @@ def test_signing_failure_falls_back_without_retrying_stale_row(monkeypatch):
     request, llm = _proven_request(), _llm()
     selected = _take(request, llm)
     assert selected is not None and selected.capability is None
-    for phase in ("initial", "final"):
-        with _window(selected, request, llm, phase):
-            assert service_codec._runtime_turn.get() is None
+    with _window(selected, request, llm):
+        assert service_codec._runtime_turn.get() is None
     mint.assert_called_once()
     assert request._http_selected_session_owner is None
 
@@ -329,10 +316,8 @@ def test_expired_supplied_token_fails_closed_without_remint(signer, monkeypatch)
     request, llm = _proven_request(), _llm()
     selected = _take(request, llm)
     principal = llm.history_manager._db_backend._memory_client._service_principal
-    with _window(selected, request, llm, "initial"):
-        principal.mint("messages_add", _arguments())
     clock.now += turn_codec.TASK_TURN_CONTEXT_TTL_SECONDS + 1
-    with _window(selected, request, llm, "final"):
+    with _window(selected, request, llm):
         assert service_codec._runtime_turn.get() == selected.capability
         with pytest.raises(turn_codec.TaskTurnContextError, match="expired"):
             principal.mint("messages_add", _arguments())
@@ -357,14 +342,13 @@ def test_concurrent_history_contexts_are_isolated_and_restore_parent(signer):
         selected = _take(request, llm, turn_id=turn)
         seen = []
         with service_codec.bind_service_turn("parent"):
-            for phase in ("initial", "final"):
-                with _window(selected, request, llm, phase, turn_id=turn):
-                    barrier.wait(timeout=10)
-                    assert service_codec._runtime_native_selected.get() is True
-                    seen.append(turn_codec.open_task_turn_context(service_codec._runtime_turn.get()).session_id)
-                    barrier.wait(timeout=10)
-                assert service_codec._runtime_turn.get() == "parent"
-                assert service_codec._runtime_native_selected.get() is False
+            with _window(selected, request, llm, turn_id=turn):
+                barrier.wait(timeout=10)
+                assert service_codec._runtime_native_selected.get() is True
+                seen.append(turn_codec.open_task_turn_context(service_codec._runtime_turn.get()).session_id)
+                barrier.wait(timeout=10)
+            assert service_codec._runtime_turn.get() == "parent"
+            assert service_codec._runtime_native_selected.get() is False
         assert service_codec._runtime_turn.get() is None
         assert service_codec._runtime_native_selected.get() is False
         return seen
@@ -372,8 +356,8 @@ def test_concurrent_history_contexts_are_isolated_and_restore_parent(signer):
     with ThreadPoolExecutor(max_workers=2) as pool:
         one = pool.submit(run, SID, TURN)
         two = pool.submit(run, OTHER_SID, "turn-" + "b" * 32)
-        assert one.result(timeout=15) == [SID, SID]
-        assert two.result(timeout=15) == [OTHER_SID, OTHER_SID]
+        assert one.result(timeout=15) == [SID]
+        assert two.result(timeout=15) == [OTHER_SID]
     assert service_codec._runtime_turn.get() is None
 
 
@@ -388,7 +372,7 @@ def test_native_stream_worker_history_only_scopes_and_cleanup(signer, monkeypatc
     caller_thread = threading.get_ident()
     cancel = threading.Event()
     service = SimpleNamespace(_turn_log_store=SimpleNamespace(engine=object(), get_turn=lambda _id: None),
-                              _update_turn_log=Mock(), _resolve_turn_token_usage=lambda *args: None)
+                              _resolve_turn_token_usage=lambda *args: None)
     llm.bot = SimpleNamespace(tts_mode=False, uses_tools=False)
     llm._get_generation_kwargs = lambda: {}
     llm.adapter = None
@@ -446,7 +430,8 @@ def test_native_stream_worker_history_only_scopes_and_cleanup(signer, monkeypatc
         cancelled_holder=[False], token_usage_holder=[None], agent_attachments_holder=[],
         question_id_holder=[None], approval_id_holder=[None], approval_persist_failed_holder=[None],
         _redis_sub=None, _tool_event_coordinator=None, _approval_handled=set(),
-        _await_handled=set(), _upstream_model=[None],
+        _await_handled=set(), _upstream_model=[None], terminal_follower=Mock(),
+        terminal_history_session_id=SID,
     )
     worker = worker_module.TurnStreamWorker(ctx)
 
@@ -464,7 +449,7 @@ def test_native_stream_worker_history_only_scopes_and_cleanup(signer, monkeypatc
         pool.submit(run).result(timeout=15)
     phases = dict(observed)
     assert phases["initial"] == selected.capability
-    assert phases["final"] == selected.capability
+    assert phases["final"] is None  # the ending needs no history permission
     if failure not in ("initial", "cancel"):
         assert "execute" in phases and phases["execute"] is None
     assert service_codec._runtime_turn.get() is None

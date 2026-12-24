@@ -1,4 +1,5 @@
 """Reviewer probe for actual restart-child dispatch; run from tests/."""
+import uuid
 import asyncio
 import json
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 from tests.test_delivery_inbox_batch_pg import _claim, _opt_in, _send
 from tests.test_delivery_inbox_batch_review_pg import _shutdown
 from tests.test_turn_gates_pg import gated  # noqa: F401
+from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -72,7 +74,7 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
     members = [_send(gated, bot, message)[1] for message in ("B", "C")] if batch else []
     claimed = _claim(deliveries, bot)
     stored_payload = deliveries.payload(head.id)
-    captured = []
+    captured, leases = [], []
 
     class AuditService(TurnLifecycleMixin):
         pass
@@ -88,8 +90,8 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
     async def capture(request):
         validate_inter_bot_claim(service, request)
         claim = turn_admission_claim(service, request)
-        TurnLifecycleMixin._persist_turn_log(
-            service, turn_id=head.turn_id, request_id="batch-audit-probe",
+        leases.append(TurnLifecycleMixin._persist_turn_log(
+            service, assistant_message_id=str(uuid.uuid4()), turn_id=head.turn_id, request_id="batch-audit-probe",
             path="/v1/chat/completions", stream=True, model=None,
             bot_id=bot, user_id=request.user or "test-user", status="streaming",
             latency_ms=None, user_prompt=request.messages[-1].content,
@@ -99,7 +101,7 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
                 request, is_agent_backend=True, admission_claim=claim,
             ),
             admission_claim=claim,
-        )
+        ))
         captured.append(request)
         raise Captured()
 
@@ -127,7 +129,15 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
         {"role": "system", "content": "prepared context"},
         {"role": "user", "content": captured[0].messages[-1].content},
     ]
-    service._update_turn_log(turn_id=head.turn_id, prepared_messages=enriched)
+    ending = TurnTerminalProtocol(gated.store)
+    [lease] = leases
+    session_id = str(uuid.uuid4())
+    with gated.store.engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO sessions (id, bot_id, user_id, status) VALUES (:id, :bot, :user, 'active')
+        """), {"id": session_id, "bot": bot, "user": captured[0].user or "test-user"})
+    ending.bind_history_session(lease, session_id=session_id)
+    ending.record_progress(lease, request_payload={"messages": enriched})
     enriched_audit = json.loads(gated.store.get_turn(head.turn_id).request_json)
     assert enriched_audit["messages"] == enriched
     assert enriched_audit["inter_bot_delivery_id"] == head.id
@@ -135,28 +145,18 @@ def test_dispatch_preserves_batch_audit_ids_through_completion(gated, batch):  #
 
     # Even a later payload with forged correlation cannot overwrite membership
     # already stamped by the trusted dispatcher for this attempt.
-    gated.store.update_turn(
-        turn_id=head.turn_id,
-        request_payload={
-            "messages": enriched, "inter_bot_delivery_id": "forged-head",
-            **({"inter_bot_delivery_ids": ["forged-head"]} if batch else {}),
-        },
-    )
+    ending.record_progress(lease, request_payload={
+        "messages": enriched, "inter_bot_delivery_id": "forged-head",
+        **({"inter_bot_delivery_ids": ["forged-head"]} if batch else {}),
+    })
     overwritten = json.loads(gated.store.get_turn(head.turn_id).request_json)
     assert overwritten["inter_bot_delivery_id"] == head.id
     assert overwritten.get("inter_bot_delivery_ids") == audit.get("inter_bot_delivery_ids")
 
-    finalized = []
-    service._finalize_turn(
-        llm_bawt=SimpleNamespace(finalize_response=lambda *args, **kwargs: finalized.append(args)),
-        turn_id=head.turn_id, response_text="done", tool_context="", tool_call_details=[],
-        prepared_messages=enriched, user_prompt=captured[0].messages[-1].content,
-        model="test", bot_id=bot, user_id="test-user", elapsed_ms=1,
-        stream=False, end_reason="stop",
-    )
+    assert ending.commit(lease, status="ok", end_reason="stop", response_text="done").won
     row = gated.store.get_turn(head.turn_id)
     completed_audit = json.loads(row.request_json)
-    assert finalized and row.status == "ok" and row.ended_at is not None
+    assert row.status == "ok" and row.ended_at is not None
     assert row.response_text == "done" and row.end_reason == "stop"
     assert completed_audit["messages"] == enriched
     assert completed_audit["inter_bot_delivery_id"] == head.id
@@ -173,16 +173,15 @@ def test_delivery_audit_membership_is_attempt_scoped(gated, replacement):  # noq
         assert write_reservation(
             conn, turn_id=turn_id, bot_id=bot, user_id="test-user", user_prompt="old batch",
             request_json={"inter_bot_delivery_id": "old-head", "inter_bot_delivery_ids": ["old-head", "old-member"]},
-            trigger_message_id=None,
+            trigger_message_id=None, assistant_message_id=str(uuid.uuid4()),
         )
-    gated.store.update_turn(turn_id=turn_id, status="error", end_reason="error")
     payload = {"messages": [], "inter_bot_delivery_id": "head"}
     if replacement:
         payload["inter_bot_delivery_ids"] = replacement
     with gated.store.engine.begin() as conn:
         assert write_reservation(
             conn, turn_id=turn_id, bot_id=bot, user_id="test-user", user_prompt="retry",
-            request_json=payload, trigger_message_id=None,
+            request_json=payload, trigger_message_id=None, assistant_message_id=str(uuid.uuid4()),
         )
     audit = json.loads(gated.store.get_turn(turn_id).request_json)
     assert audit["inter_bot_delivery_id"] == "head"

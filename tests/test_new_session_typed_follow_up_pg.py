@@ -58,7 +58,8 @@ def _finished_follow_up(rig, provider, command):
             VALUES (:bot,:id,'assistant','task answer',3,:session)
         """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": successor})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok',response_text='task answer',ended_at=now(),
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                response_text='task answer',ended_at=now(),
                 assistant_message_id=:assistant,trigger_message_id=:trigger WHERE id=:turn
         """), {"turn": claim.turn_id, "assistant": payload["assistant_message_id"],
                "trigger": claim.user_message_id})

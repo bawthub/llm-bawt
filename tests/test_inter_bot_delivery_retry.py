@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-import time
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -17,8 +16,7 @@ from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
 from llm_bawt.inter_bot_delivery_recovery import RESTART_RETRY_PENDING
 from llm_bawt.inter_bot_delivery_retry import (
-    RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_abort_cause,
-    restart_retry_delivery, retry_failed_delivery,
+    RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_retry_delivery, retry_failed_delivery,
 )
 from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.inter_bot_reply_channel import delivery_reply_channel_note
@@ -195,7 +193,7 @@ def end_turn(store, record, *, status="aborted", audit=None):
     with store.engine.begin() as conn:
         write_reservation(conn, turn_id=record.turn_id, bot_id=record.target_bot_id,
                           user_id="operator", user_prompt=record.message, request_json=request,
-                          trigger_message_id=record.user_message_id)
+                          trigger_message_id=record.user_message_id, assistant_message_id=str(uuid.uuid4()))
         conn.execute(text("""
             UPDATE turn_logs SET status=:status, end_reason=:status, ended_at=now()
             WHERE id=:id
@@ -429,38 +427,6 @@ def test_refused_restart_retry_is_recorded_on_the_failed_row(delivery, turn_clea
     recorded = store.get(original.id).metadata[RESTART_RETRY_OUTCOME]
     assert recorded["outcome"] == "refused" and reason in recorded["reason"]
     assert failed.metadata[RESTART_RETRY_OUTCOME] == recorded
-
-
-def test_stale_host_shutdown_cause_does_not_qualify_the_next_attempt(delivery, turn_cleanup):
-    """Vex 1231B r1 S2: attempt 1's cause is dropped by the re-arm, so an
-    attempt 2 that merely aborted is not restart-retried."""
-    from llm_bawt.service.turn_logs import TurnLogStore
-
-    store, slug = delivery
-    turns = TurnLogStore(store.config)
-    original = submit(store, slug)
-
-    def arm(attempt):
-        with store.engine.begin() as conn:
-            write_reservation(conn, turn_id=original.turn_id, bot_id=original.target_bot_id,
-                              user_id="operator", user_prompt=original.message,
-                              request_json={"messages": [], "attempt": attempt},
-                              trigger_message_id=original.user_message_id)
-
-    arm(1)
-    turns.update_turn(turn_id=original.turn_id, status="aborted", end_reason="aborted",
-                      abort_cause="host_shutdown")
-    assert restart_abort_cause(turns.get_turn(original.turn_id)) == "host_shutdown"
-
-    arm(2)  # the delivery re-arm starts attempt 2 on the same row
-    turns.update_turn(turn_id=original.turn_id, status="aborted", end_reason="aborted")
-    turn = turns.get_turn(original.turn_id)
-    assert (turn.status, turn.ended_at is not None) == ("aborted", True)
-    assert restart_abort_cause(turn) is None
-
-    store.mark_failed(original.id, "streamed durable turn ended with status=aborted")
-    assert restart_retry_delivery(store, original.id) is None
-    assert not _children(store, original.id)
 
 
 def test_restart_child_killed_again_stays_failed(delivery, turn_cleanup):

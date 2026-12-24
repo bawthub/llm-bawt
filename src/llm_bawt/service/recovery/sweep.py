@@ -3,10 +3,9 @@
 One procedure, run once per process: when this process takes dispatcher
 leadership at startup, after the dispatcher's first ``recover_expired``
 (``StartupRecoveryCheck``, the dispatcher's ``StartupCheck``). It never runs
-on a timer. The one exception is the TASK-1846 follow-up: while that pass left
-a pre-startup turn whose run it could not prove gone, the dispatcher re-runs
-only ``orphan_turns`` (``StartupRecoveryCheck.follow_up``) at a fixed interval. ``RecoverySweep.run`` is also callable directly; no HTTP route
-calls it yet. A mutating pass holds this process's ``asyncio.Lock`` and a
+on a timer. Turns the last process left running are not its business: the
+terminal recovery pump (``turn_terminal_pump``) follows or ends each one.
+``RecoverySweep.run`` is also callable directly; no HTTP route calls it yet. A mutating pass holds this process's ``asyncio.Lock`` and a
 PostgreSQL advisory transaction lock for its whole run; a pass that finds
 either busy skips and reports ``busy``. A dry run takes no lock and changes
 nothing.
@@ -26,7 +25,6 @@ from sqlalchemy import text as sa_text
 from .audit import RunStamp
 from .base import Plan, RecoveryStep, StepReport, SweepScope
 from .maintenance import CancelledContinuationsStep, PostCheckStep, UnresolvedToolsStep
-from .orphan_turns import OrphanTurnsStep, RunProbe
 from .purge_ops import publish_purge_resolutions, purge_ops
 from .reservations import OrphanedReservationsStep
 from .stop_swept import StopSweptSteersStep
@@ -62,19 +60,15 @@ class PurgeOpsStep(RecoveryStep):
 
 
 class RecoverySweep:
-    # ``orphan_turns`` first: a settled turn leaves its target idle, which a
-    # delivery reservation's release requires. ``stop_swept_steers`` (TASK-3437)
-    # queues steers a Stop withdrew just before the restart.
-    DEFAULT_STEPS = ("orphan_turns", "stop_swept_steers", "reservations", "continuations", "unresolved_tools", "post_check")
+    # ``stop_swept_steers`` (TASK-3437) queues steers a Stop withdrew just before
+    # the restart.
+    DEFAULT_STEPS = ("stop_swept_steers", "reservations", "continuations", "unresolved_tools", "post_check")
 
-    def __init__(self, engine, *, probe: RunProbe | None = None, started_at: datetime | None = None):
-        """``started_at``: when this process started. ``orphan_turns`` only
-        touches turns created before it and treats newer turns as this
-        process's own (limits: ``orphan_turns`` module docstring)."""
+    def __init__(self, engine, *, started_at: datetime | None = None):
+        """``started_at``: when this process started."""
         self.engine = engine
         self.started_at = started_at or datetime.now(timezone.utc)
         self._steps: dict[str, RecoveryStep] = {step.name: step for step in (
-            OrphanTurnsStep(probe, started_at=self.started_at),
             StopSweptSteersStep(started_at=self.started_at), OrphanedReservationsStep(),
             CancelledContinuationsStep(), UnresolvedToolsStep(), PostCheckStep(),
         )}
@@ -147,27 +141,6 @@ class RecoverySweep:
             conn.close()
 
 
-# Probe states a later pass can change: the run was live, or its bridge did
-# not answer. Turns without a bridge request id or recorded backend never are.
-_NOT_FOLLOWED = frozenset({"unaddressed"})
-
-
-# TASK-2142: runs recover_expired re-armed as reserved after this process
-# started. While one is open its delivery may yet be withdrawn, leaving the
-# run for ``orphan_turns`` to prove gone, so the follow-up keeps probing.
-_REARMED_RUNS = """
-    SELECT count(*) FROM turn_logs t
-    WHERE t.status = 'reserved' AND t.ended_at IS NULL AND t.agent_request_id IS NOT NULL
-      AND t.created_at < :started_at
-      AND EXISTS (SELECT 1 FROM inter_bot_deliveries d WHERE d.turn_id = t.id)
-"""
-
-
-def _awaits_its_run(entry: dict[str, Any]) -> bool:
-    probe = entry.get("probe")
-    return isinstance(probe, dict) and probe.get("state") not in _NOT_FOLLOWED
-
-
 class StartupRecoveryCheck:
     """The dispatcher's ``StartupCheck``: every default step, once, at startup.
 
@@ -176,17 +149,12 @@ class StartupRecoveryCheck:
     boot shows what the check found and changed."""
 
     ACTOR = "recovery_startup"
-    FOLLOW_UP_ACTOR = "recovery_follow_up"
 
     def __init__(self, sweep: RecoverySweep):
         self.sweep = sweep
-        # A full pass that found the sweep busy (e.g. a previous term's
-        # follow-up held it) ran no step: the next follow-up owes it in full.
-        self._full_pass_owed = False
 
     async def run_at_startup(self) -> dict[str, Any]:
-        result = await self._with_rearmed(await self.sweep.run(dry_run=False, actor=self.ACTOR))
-        self._full_pass_owed = bool(result.get("busy"))
+        result = await self.sweep.run(dry_run=False, actor=self.ACTOR)
         if result.get("busy"):
             logger.info("startup recovery check skipped: another pass holds the sweep")
             return result
@@ -194,76 +162,4 @@ class StartupRecoveryCheck:
                    | ({"error": step["error"]} if step.get("error") else {})
                    for step in result["steps"]}
         logger.info("startup recovery check %s: %s", result.get("sweep_run_id"), summary)
-        for step in result["steps"]:
-            if step["step"] == "orphan_turns":
-                for entry in step["ambiguous"]:
-                    logger.info("startup recovery left open turn %s (%s): %s",
-                                entry["turn_id"], entry["bot_id"], entry["why"])
-        return result
-
-    async def _with_rearmed(self, result: dict[str, Any]) -> dict[str, Any]:
-        """Stamp how many re-armed runs remain open (``follow_up_due``, TASK-2142)."""
-        if result.get("busy"):
-            return result
-
-        def count() -> int:
-            with self.sweep.engine.connect() as conn:
-                return int(conn.execute(sa_text(_REARMED_RUNS),
-                                        {"started_at": self.sweep.started_at}).scalar() or 0)
-
-        try:
-            result["rearmed_runs"] = await asyncio.to_thread(count)
-        except Exception:
-            logger.exception("recovery: counting re-armed runs failed; follow-up not extended")
-        return result
-
-    async def wait_for_runs(self, result: dict[str, Any], timeout: float) -> None:
-        """Wait until a run this pass left open ends, or ``timeout`` (TASK-2108).
-
-        Blocks on the runs' ``agent:run:<id>`` streams, so a turn settles when
-        its run finishes rather than at the next interval. A busy or failed
-        pass, or no Redis transport, waits the full interval.
-        """
-        request_ids = [] if self._full_pass_owed or result.get("busy") else [
-            entry.get("agent_request_id")
-            for step in result.get("steps", ()) if step.get("step") == "orphan_turns" and not step.get("error")
-            for entry in step.get("ambiguous", ()) if _awaits_its_run(entry)
-        ]
-        from ...agent_backends.agent_bridge import get_agent_subscriber
-
-        subscriber = get_agent_subscriber() if request_ids else None
-        if subscriber is None or not hasattr(subscriber, "wait_any_run_done"):
-            await asyncio.sleep(timeout)
-            return
-        await subscriber.wait_any_run_done([r for r in request_ids if r], timeout)
-
-    def follow_up_due(self, result: dict[str, Any]) -> bool:
-        """Whether a pass left a turn a later probe can settle (TASK-1846).
-
-        The candidate set is fixed by this process's start, so it only shrinks.
-        A busy or failed ``orphan_turns`` pass decided nothing: it is due again,
-        and so is a skipped full pass, whatever this result says.
-        """
-        if self._full_pass_owed or result.get("busy") or result.get("rearmed_runs"):
-            return True
-        for step in result.get("steps", ()):
-            if step.get("step") == "orphan_turns":
-                return bool(step.get("error")) or any(_awaits_its_run(e) for e in step.get("ambiguous", ()))
-        return False
-
-    async def follow_up(self) -> dict[str, Any]:
-        """Re-probe what startup left: ``orphan_turns`` only, same fences and cutoff.
-
-        A run that was live at restart answers ``not_found`` once it ends; the
-        turn then settles exactly as at startup. A live run is left again.
-        A full pass that was skipped as busy runs here instead, in full.
-        """
-        if self._full_pass_owed:
-            logger.info("recovery follow-up runs the full pass skipped as busy")
-            return await self.run_at_startup()
-        result = await self._with_rearmed(
-            await self.sweep.run(dry_run=False, steps=["orphan_turns"], actor=self.FOLLOW_UP_ACTOR))
-        for step in result.get("steps", ()):
-            for entry in step.get("done", ()):
-                logger.info("recovery follow-up settled turn %s (%s)", entry.get("turn_id"), entry.get("bot_id"))
         return result

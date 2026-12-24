@@ -8,8 +8,7 @@ Every pay-per-token usage adapter declares ``balance_mode``:
   still ledgered (for spend detail), but nothing is counted down locally.
 
 ``spent_usd`` moves only inside the transaction that ends a turn
-(``record_turn_charge``, from every terminal writer: ``turn_terminal_effects``
-and ``charge_settled_turns``). The ledger holds the cost already charged for
+(``record_turn_charge``, from ``turn_terminal_effects``). The ledger holds the cost already charged for
 each turn, so a replayed finalize changes nothing and a revised cost charges
 only the difference. Only turns created after ``anchor_at`` whose usage carries
 a frozen ``access_path`` count: a model alias is catalog intent, not proof of
@@ -233,12 +232,6 @@ def charge_ledger_entry(conn, *, entry_id: str, adapter: Any, path: str, created
            "unpriced": int(cost is None) - int(was_unpriced), "now": datetime.now(timezone.utc)})
 
 
-def charge_settled_turns(conn, rows) -> None:
-    """Charge turns a raw-SQL writer ended (``RETURNING id, created_at, token_usage_json``)."""
-    for turn_id, created_at, token_usage_json in list(rows):  # drain before charging on conn
-        record_turn_charge(conn, turn_id=turn_id, created_at=created_at, token_usage_json=token_usage_json)
-
-
 def backfill_ledger(conn, *, provider: str | None = None, since: datetime | None = None) -> int:
     """Rebuild ledger rows from terminal turn logs (creation, migration, repair only)."""
     from . import _ACCESS_PATH_ADAPTERS
@@ -443,11 +436,15 @@ def balance_update_for_turn(engine, token_usage_json: Any, *, connection=None) -
     reported path also asks for a ``provider_usage`` push (TASK-3179), which is
     how windows learn a provider-reported credit or new subscription windows.
     """
-    path = _frozen_path(_usage(token_usage_json))
     from .usage_push import request_usage_push
 
-    request_usage_push(path)
-    adapter = balance_adapter_for_path(path)
+    try:
+        path = _frozen_path(_usage(token_usage_json))
+        request_usage_push(path)
+        adapter = balance_adapter_for_path(path)
+    except Exception:
+        logger.warning("balance_update skipped: usage lookup failed", exc_info=True)
+        return None
     if adapter is None:
         return None
     update: dict[str, Any] = {"provider": adapter.provider, "access_path_key": path}
@@ -468,21 +465,3 @@ def balance_update_for_turn(engine, token_usage_json: Any, *, connection=None) -
         return refresh
     updated = row.updated_at.timestamp() if row is not None else time.time()
     return {**update, "balance": balance.model_dump() if balance else None, "updated_at": updated}
-
-
-def balance_update_for_turn_id(engine, turn_id: str) -> dict | None:
-    """``balance_update_for_turn`` for a producer that holds only the turn id.
-
-    Reads the committed ``token_usage_json``; ``None`` without a database or if
-    that read fails (logged).
-    """
-    if engine is None:
-        return None
-    try:
-        with engine.connect() as conn:
-            raw = conn.execute(text("SELECT token_usage_json FROM turn_logs WHERE id=:id"),
-                               {"id": turn_id}).scalar()
-    except Exception:
-        logger.warning("balance_update could not read turn %s", turn_id, exc_info=True)
-        return None
-    return balance_update_for_turn(engine, raw)

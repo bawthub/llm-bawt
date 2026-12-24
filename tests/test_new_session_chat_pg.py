@@ -115,7 +115,8 @@ def test_chat_claim_rotation_and_exact_receipt(rig, command, answer):
         """), {"bot": rig.bot, "id": payload["assistant_message_id"],
                "answer": answer, "session": plan.session_id})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text=:answer, ended_at=now(),
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                response_text=:answer, ended_at=now(),
                 assistant_message_id=:assistant, trigger_message_id=:trigger
             WHERE id=:turn
         """), {"answer": answer, "assistant": payload["assistant_message_id"],
@@ -186,7 +187,8 @@ def test_chat_receipt_refuses_missing_chat_proof(rig, fault):
         """), {"bot": rig.bot, "id": payload["assistant_message_id"],
                "answer": answer, "session": successor})
         conn.execute(text("""
-            UPDATE turn_logs SET status='ok', response_text=:answer, ended_at=now(),
+            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
+                response_text=:answer, ended_at=now(),
                 assistant_message_id=:assistant, trigger_message_id=:trigger
             WHERE id=:turn
         """), {"answer": "different turn answer" if fault == "wrong_answer" else answer,

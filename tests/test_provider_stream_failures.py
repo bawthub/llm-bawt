@@ -140,7 +140,7 @@ def test_worker_records_partial_text_and_disconnect(monkeypatch, superseded):
     source = ast.parse(inspect.getsource(turn_stream_worker))
     handler = next(node for node in ast.walk(source)
                    if isinstance(node, ast.ExceptHandler)
-                   and any(isinstance(call, ast.Attribute) and call.attr == "_update_turn_log"
+                   and any(isinstance(call, ast.Attribute) and call.attr == "terminal_error_text"
                            for call in ast.walk(node)))
     body = ast.parse("consume()").body
     harness = ast.parse("def run():\n    pass\n")
@@ -151,7 +151,7 @@ def test_worker_records_partial_text_and_disconnect(monkeypatch, superseded):
     queue = NS(put_nowait=queued.append)
     loop = NS(call_soon_threadsafe=lambda callback, item: callback(item))
     cancel = Event()
-    service = NS(_update_turn_log=Mock())
+    service = NS()
 
     def consume():
         try:
@@ -177,7 +177,6 @@ def test_worker_records_partial_text_and_disconnect(monkeypatch, superseded):
     assert queued == ["Partial answer"] + ([] if superseded else [failure])
     # TASK-3843: the saved reply names the cause either way.
     assert ctx.model_failure == f"explained: {failure}"
-    saved = service._update_turn_log.call_args.kwargs
-    assert saved["status"] == "error"
-    assert saved["response_text"] == "Partial answer"
-    assert saved["error_text"]
+    # The ending saves what this leaves behind.
+    assert holder == ["Partial answer"]
+    assert ctx.terminal_error_text

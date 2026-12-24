@@ -126,10 +126,6 @@ def test_live_requeue_keeps_consumed_protocol_claim_for_recovery(delivery_store,
 
 @pytest.fixture
 def protocol_delivery(delivery_store, monkeypatch):  # noqa: F811
-    from llm_bawt.service import turn_terminal_admission
-
-    monkeypatch.setattr(turn_terminal_admission, "resolve_bot_runtime_setting", lambda *args: True)
-    monkeypatch.setattr(turn_terminal_admission, "resolve_global_runtime_setting", lambda *args: "recover")
     store, sender, target = delivery_store
     monkeypatch.setattr(store.config, "REDIS_URL", "redis://fixture-unused")
     delivery, _ = _enqueue(store, sender, target, "protocol reservation")
@@ -171,20 +167,16 @@ def test_hold_requeue_reclaim_and_consume_preserves_producer_assistant_id(protoc
     assert read(store.engine, claim.turn_id).terminal_protocol_state == "binding"
 
 
-@pytest.mark.parametrize("action", ["stop", "fail", "withdraw"])
+@pytest.mark.parametrize("action", ["stop", "fail"])
 def test_terminal_producer_outcome_freezes_unconsumed_reservation(protocol_delivery, action):
-    from llm_bawt.inter_bot_delivery_recovery import DeliveryLeaseRecovery
     from llm_bawt.service.turn_admission import revoke_reservation
     from tests.test_turn_terminal_protocol import read
 
     store, delivery, claim, _ = protocol_delivery
     if action == "stop":
         revoke_reservation(store.engine, claim.turn_id, disposition="user_stop", audit={"by": "test"})
-    elif action == "fail":
-        store.fail_claim(delivery.id, claim.claim_token, "pre-start failure")
     else:
-        with store.engine.begin() as conn:
-            assert DeliveryLeaseRecovery.settle_withdrawn_turn(conn, claim.turn_id, cause="withdrawn")
+        store.fail_claim(delivery.id, claim.claim_token, "pre-start failure")
     row = read(store.engine, claim.turn_id)
     assert row.ended_at is not None and row.terminal_protocol_state == "pending"
     frozen = json.loads(row.terminal_snapshot_json)
@@ -201,22 +193,3 @@ def test_preclaim_dead_letter_cannot_freeze_a_claimed_reservation(protocol_deliv
     assert read(store.engine, claim.turn_id).model_dump() == before
     current = store.get(delivery.id)
     assert current.status == "DISPATCHING" and current.claim_token == claim.claim_token
-
-
-def test_legacy_overflow_retry_cannot_delete_a_protocol_outcome(delivery_store, monkeypatch):  # noqa: F811
-    from unittest.mock import Mock
-
-    store, sender, target = delivery_store
-    delivery = _owned_turn(store, sender, target, ended=True)
-    with store.engine.connect() as conn:
-        token = conn.execute(text("SELECT claim_token FROM inter_bot_deliveries WHERE id=:id"),
-                             {"id": delivery.id}).scalar_one()
-        before = dict(conn.execute(text("SELECT * FROM turn_logs WHERE id=:id"),
-                                   {"id": delivery.turn_id}).mappings().one())
-    forbidden = Mock(side_effect=AssertionError("must not rotate/delete/reinfer"))
-    monkeypatch.setattr("llm_bawt.agent_context.recover_delivery_after_overflow", forbidden)
-    assert store.recover_context_overflow(delivery.id, token, backend="claude-code", error="overflow") is None
-    forbidden.assert_not_called()
-    with store.engine.connect() as conn:
-        assert dict(conn.execute(text("SELECT * FROM turn_logs WHERE id=:id"),
-                                 {"id": delivery.turn_id}).mappings().one()) == before

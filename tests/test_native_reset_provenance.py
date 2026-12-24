@@ -100,7 +100,7 @@ def test_native_nonstream_failure_restores_executor_context(monkeypatch, failure
     service._rotate_chat_session = Mock(return_value=SessionResetLineage.delivery_successor_id("delivery-test"))
     llm.prepare_messages_for_query.return_value = [Message(role="user", content="/new task")]
     target = {"prepare": llm.prepare_messages_for_query,
-              "query": llm.client.stream_raw, "finalize": service._finalize_turn}[failure]
+              "query": llm.client.stream_raw, "finalize": service._after_turn_ended}[failure]
     target.side_effect = RuntimeError("fixture failure")
     monkeypatch.setattr("llm_bawt.task_turn_context.mint_task_turn_context", lambda **kw: "proof")
     original = service_codec.bind_service_turn
@@ -118,7 +118,7 @@ def test_native_nonstream_failure_restores_executor_context(monkeypatch, failure
 
     monkeypatch.setattr(service_codec, "bind_service_turn", track)
     request = _claimed(_request().model_copy(update={"messages": [ChatMessage(role="user", content="/new task")]}))
-    if failure == "finalize":  # the model did reply; only saving it failed
+    if failure == "finalize":  # the model did reply; only the work after it failed
         asyncio.run(service.chat_completion(request))
     else:
         with pytest.raises(FailedModelReply if failure == "query" else RuntimeError):

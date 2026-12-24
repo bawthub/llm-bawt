@@ -65,11 +65,11 @@ def reconcile_finished_tool_safely(engine, *, turn_id: str) -> None:
 # AUDIT_KEYS survive every rewrite of a turn row's request_json, including the
 # delivery re-arm writes that start a new attempt (write_reservation,
 # save_turn's reserved UPDATE). ATTEMPT_KEYS describe a single attempt: they
-# survive late writes within it (update_turn) but never carry into the next.
+# survive late writes within it but never carry into the next.
 # TASK-1318: "system_prompt_pin" is written only by SystemPromptPinStore; on
 # the pin turn it carries the pinned prompt bytes other turns point at.
 AUDIT_KEYS = (
-    "abort_request", "ordinary_request_digest", "user_stop", "recovery", "manual_settle", "attempts",
+    "abort_request", "ordinary_request_digest", "user_stop", "recovery", "manual_settle",
     "system_prompt_pin",
 )
 # Delivery membership belongs to this admitted attempt: keep it during message
@@ -87,8 +87,6 @@ ATTEMPT_KEYS = (
     "abort_cause", EXECUTION_EXIT_KEY, "inter_bot_delivery_id", "inter_bot_delivery_ids", BRIDGE_COMMAND_KEY,
     IN_PROCESS_RUN_KEY,
 )
-# TASK-1234 Fix 2: how many earlier attempts ``attempts`` keeps (newest last).
-ATTEMPT_HISTORY_LIMIT = 10
 
 
 def with_unstarted_run(payload: dict | None) -> dict:
@@ -142,35 +140,6 @@ def request_payload_with_audit(previous: str | None, payload: dict | None, *, re
     return dump_payload(merged)
 
 
-def _iso(value) -> str | None:
-    return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value else None)
-
-
-def rearm_request_payload(prior, payload: dict) -> str:
-    """request_json for a write that starts a new attempt on an existing row.
-
-    TASK-1234 Fix 2. ``prior`` is the row before the write (``request_json``,
-    ``status``, ``end_reason``, ``error_text``, ``created_at``, ``ended_at``) or
-    None. Audits carry over; a prior attempt that actually started is appended
-    to ``attempts``, since the row's own columns now describe the new attempt
-    (``created_at`` is when the current attempt was admitted). A row still
-    ``reserved`` never started and leaves nothing to record; a reservation a
-    Stop settled is recorded as its ``aborted`` attempt.
-    """
-    merged = _preserved_payload(prior["request_json"] if prior else None, payload, rearm=True)
-    if prior is not None and prior["status"] != "reserved":
-        history = [entry for entry in merged.get("attempts") or [] if isinstance(entry, dict)]
-        error = prior["error_text"]
-        history.append({
-            "n": (history[-1].get("n") or len(history)) + 1 if history else 1,
-            "started": _iso(prior["created_at"]), "ended": _iso(prior["ended_at"]),
-            "status": prior["status"], "end_reason": prior["end_reason"],
-            "error": str(error)[:500] if error else None,
-        })
-        merged["attempts"] = history[-ATTEMPT_HISTORY_LIMIT:]
-    return dump_payload(merged)
-
-
 def merge_audit(request_json: str | None, key: str, values: dict) -> str:
     """``request_json`` with ``values`` merged into the ``key`` audit dict."""
     payload = turn_payload(request_json)
@@ -191,107 +160,6 @@ def stamp_abort_cause(row, cause: str | None) -> None:
     payload = turn_payload(row.request_json)
     payload["abort_cause"] = {"cause": cause, "at": datetime.now(timezone.utc).isoformat()}
     row.request_json = dump_payload(payload)
-
-
-def settle_open_turn(session: Session, row, *, audit_key: str, audit: dict, now: datetime) -> bool:
-    """The one fenced settle for an open turn held FOR NO KEY UPDATE.
-
-    First writer wins: a row that already ended is left untouched (False).
-    Every abort-class settle ends ``aborted``/``aborted``, the only pair the
-    clients treat as a stopped reply (A1). The cause lives in the audit under
-    ``audit_key`` (``user_stop`` or ``recovery``), never in ``end_reason``.
-    """
-    if row.ended_at is not None:
-        # Before the protocol check: a stopped turn that recovery already ended
-        # would otherwise fail the whole delivery sweep, every pass (TASK-3736).
-        return False
-    if row.terminal_protocol_state is not None:
-        from .turn_terminal_protocol import FollowerFenceLost
-        raise FollowerFenceLost("protocol interruption requires the immutable commit path")
-    payload = turn_payload(row.request_json)
-    payload[audit_key] = {**audit, "settled_at": now.isoformat()}
-    row.request_json = dump_payload(payload)
-    row.status, row.end_reason, row.ended_at = "aborted", "aborted", now
-    session.add(row)
-    from .turn_terminal_effects import record_terminal_effects
-    record_terminal_effects(session, row)
-    return True
-
-
-# TASK-1015: an unacknowledged Stop is bounded. Fresh cancellation intent is
-# never reaped (the worker may still acknowledge), but once no live owner
-# exists in this process and the request is older than the longest bridge
-# budget, nothing can ever acknowledge it — the row would read "cancelling"
-# forever. It settles aborted/aborted with recovery.cause=abort_unconfirmed:
-# honest about the unknown, and still rendered as a stopped reply (A1).
-UNCONFIRMED_ABORT_GRACE_SECONDS = 1800.0
-
-
-def _abort_requested_at(row) -> datetime | None:
-    try:
-        audit = turn_payload(row.request_json).get("abort_request") or {}
-        stamp = datetime.fromisoformat(str(audit.get("requested_at")))
-    except (TypeError, ValueError, AttributeError):
-        return None
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
-
-
-def reap_unowned_turns(store, bot_id: str, current_turn_id: str) -> list[dict]:
-    """Reap abandoned ordinary turns, never live owners or fresh cancellation intent."""
-    from .turn_execution import turn_executions
-    from .turn_logs import TurnLog
-
-    with Session(store.engine) as session:
-        current = session.get(TurnLog, current_turn_id)
-        if current is None:
-            return []
-        rows = session.exec(select(TurnLog).where(
-            TurnLog.bot_id == bot_id,
-            TurnLog.lane == current.lane,
-            TurnLog.ended_at.is_(None),
-            TurnLog.terminal_protocol_state.is_(None),
-            TurnLog.id != current_turn_id,
-            TurnLog.created_at < current.created_at,
-            TurnLog.id.not_in(turn_executions.active_ids()),
-        ).with_for_update(key_share=True)).all()
-        now = datetime.now(timezone.utc)
-        result = []
-        for row in rows:
-            # An ordinary agent START has no durable execution owner yet. Its
-            # bridge command may have been accepted even when this process no
-            # longer has a TurnExecution handle. A newer turn's first output
-            # cannot prove that command stopped, so never clear this admission
-            # fence by guessing a timeout (including after a Stop request).
-            if turn_payload(row.request_json).get("ordinary_request_digest"):
-                continue
-            if row.status == "cancelling":
-                requested = _abort_requested_at(row)
-                if requested is None or (now - requested).total_seconds() < UNCONFIRMED_ABORT_GRACE_SECONDS:
-                    continue
-                settle_open_turn(session, row, audit_key="recovery", now=now, audit={
-                    "cause": "abort_unconfirmed", "by": "reap_unowned_turns",
-                    "current_turn_id": current_turn_id,
-                })
-            else:
-                # Not an abort: the stale-reap timeout keeps update_turn's
-                # timeout→completed repair path (turn_logs.update_turn).
-                row.status, row.end_reason, row.ended_at = "timeout", "timeout", now
-                session.add(row)
-                from .turn_terminal_effects import record_terminal_effects
-                record_terminal_effects(session, row)
-            result.append({"id": row.id, "user_id": row.user_id, "usage": row.token_usage_json})
-        session.commit()
-    for reaped in result:
-        try:
-            reconcile_finished_tool(store.engine, turn_id=reaped["id"])
-        except Exception:
-            logging.getLogger(__name__).exception(
-                "post-commit tool reconciliation failed for turn=%s", reaped["id"],
-            )
-    # turn_complete for each reaped turn pushes its committed balance (TASK-1461).
-    from .usage.balance import balance_update_for_turn
-    return [{"id": r["id"], "user_id": r["user_id"],
-             "balance_update": balance_update_for_turn(store.engine, r["usage"])} for r in result]
 
 
 class TurnAbortCoordinator:
@@ -336,53 +204,22 @@ class TurnAbortCoordinator:
         """
         from .turn_logs import TurnLog
 
-        # The protocol marker is fixed at INSERT. Release the read transaction
-        # before the primitive takes its own row lock; nested row locks would
-        # deadlock on PostgreSQL. The primitive rechecks the terminal winner.
-        with Session(self.store.engine) as lookup:
-            row = lookup.get(TurnLog, turn_id)
-            protocol_turn = row is not None and row.terminal_protocol_state is not None
-        if protocol_turn:
-            from .turn_terminal_protocol import TurnTerminalProtocol
-            result = TurnTerminalProtocol(self.store).interrupt(
-                turn_id, status="aborted", end_reason="aborted",
-                audit_key="user_stop", audit=audit,
-            )
-            if not result.won:
-                with Session(self.store.engine) as session:
-                    row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
-                    if row is not None:
-                        now = datetime.now(timezone.utc)
-                        payload = turn_payload(row.request_json)
-                        payload["user_stop"] = {**audit, "settled": False, "recorded_at": now.isoformat()}
-                        row.request_json = dump_payload(payload)
-                        session.add(row)
-                        session.commit()
-            else:
-                reconcile_finished_tool_safely(self.store.engine, turn_id=turn_id)
-            return result.won
-
+        from .turn_terminal_protocol import TurnTerminalProtocol
+        result = TurnTerminalProtocol(self.store).interrupt(
+            turn_id, status="aborted", end_reason="aborted", audit_key="user_stop", audit=audit,
+        )
+        if result.won:
+            reconcile_finished_tool_safely(self.store.engine, turn_id=turn_id)
+            return True
+        # The worker's terminal stands; still record what the bridge said.
         with Session(self.store.engine) as session:
             row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
-            if row is None:
-                return False
-            now = datetime.now(timezone.utc)
-            settled = settle_open_turn(session, row, audit_key="user_stop", audit=audit, now=now)
-            if not settled:
-                # The worker's terminal stands; still record what the bridge said.
-                payload = turn_payload(row.request_json)
-                payload["user_stop"] = {**audit, "settled": False, "recorded_at": now.isoformat()}
-                row.request_json = dump_payload(payload)
+            if row is not None:
+                row.request_json = merge_audit(row.request_json, "user_stop", {
+                    **audit, "settled": False, "recorded_at": datetime.now(timezone.utc).isoformat()})
                 session.add(row)
-            session.commit()
-        if settled:
-            try:
-                reconcile_finished_tool(self.store.engine, turn_id=turn_id)
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "post-commit tool reconciliation failed for turn=%s", turn_id,
-                )
-        return settled
+                session.commit()
+        return False
 
     def record_outcome(self, turn_id: str, outcome: str) -> None:
         from .turn_logs import TurnLog

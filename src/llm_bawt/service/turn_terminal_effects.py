@@ -1,10 +1,8 @@
 """Writes that ride a turn's terminal update, inside that update's transaction.
 
-Every ORM writer that ends a turn calls this, holding the turn row lock:
-``TurnLogStore.update_turn`` (for every update of an ended turn),
-``turn_termination.settle_open_turn`` (Stop and recovery) and the stale-turn
-reap. Each effect must therefore be idempotent for a replayed update and must
-only act on what changed.
+``TurnTerminalProtocol`` calls this, holding the turn row lock, for every way a
+turn can end. Each effect must be idempotent for a replayed update and must only
+act on what changed.
 """
 
 from __future__ import annotations

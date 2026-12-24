@@ -123,8 +123,9 @@ class DeliveryClaim:
                     DeliveryTransitionEvents.stage(conn, cancelled, reason_code=fence_code)
                     if cancelled is not None:
                         # TASK-2142: a requeued notice's re-armed row must not outlive it.
-                        from .inter_bot_delivery_recovery import DeliveryLeaseRecovery
-                        DeliveryLeaseRecovery.settle_withdrawn_turn(conn, cancelled["turn_id"], cause=fenced)
+                        from .service.turn_terminal_reservations import interrupt_protocol_reservation
+                        interrupt_protocol_reservation(
+                            conn, cancelled["turn_id"], audit={"cause": fenced, "by": "delivery_cancelled"})
                     return None
                 if gate_blocks(conn, target, GateActor("delivery_claim", head["turn_id"]),
                                exclude_owner_id=exempt_owner, exclude_gate_ids=forced) is not None:
@@ -352,14 +353,7 @@ class DeliveryClaim:
                             payload, user_prompt = inter_bot_batch.attach(
                                 conn, head, followers, payload,
                             )
-                    from .service.turn_terminal_admission import protocol_admission_enabled
-
-                    protocol_options = {}
-                    if head.get("transport_accepted_at") is None and protocol_admission_enabled(
-                        store.config, target,
-                    ):
-                        protocol_options = {"terminal_protocol": True,
-                                            "assistant_message_id": payload.get("assistant_message_id")}
+                    assistant_message_id = payload.get("assistant_message_id")
                     if unprotected:
                         # A turn its bridge already accepted: reattach to that run
                         # without writing the words again.
@@ -372,7 +366,7 @@ class DeliveryClaim:
                         user_prompt=user_prompt,
                         request_json=payload,
                         trigger_message_id=head["user_message_id"],
-                        **protocol_options,
+                        assistant_message_id=assistant_message_id,
                     ):
                         # Undo preparation, but settle the unusable queue head
                         # in the outer transaction so it cannot wedge later work.

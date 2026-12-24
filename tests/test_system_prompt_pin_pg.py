@@ -23,6 +23,7 @@ from llm_bawt.service.system_prompt_pin import (
     SystemPromptPinStore,
     prompt_sha256,
 )
+from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 from llm_bawt.service.turn_termination import request_payload_with_audit
 from tests.pg_isolation import require_test_db_config
 
@@ -89,6 +90,16 @@ class Rig:
             return conn.execute(
                 text("SELECT session_metadata FROM sessions WHERE id=:sid"), {"sid": self.session_id},
             ).scalar_one() or {}
+
+    def backfill(self, turn_id, payload):
+        """Record the prepared messages the way the running turn's worker does."""
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                UPDATE turn_logs SET status='streaming', terminal_protocol_state='open',
+                    history_session_id=:session, assistant_message_id=:reply WHERE id=:id
+            """), {"id": turn_id, "session": self.session_id, "reply": str(uuid.uuid4())})
+        protocol = TurnTerminalProtocol(self.turns)
+        protocol.record_progress(protocol.claim(turn_id), request_payload=payload)
 
     def turn_request(self, turn_id):
         with self.engine.connect() as conn:
@@ -298,7 +309,7 @@ def test_pin_text_survives_backfill_and_rearm(rig):
     first = rig.add_turn()
     rig.resolve(first, "V1", cold=True)
     # The worker's prepared-messages backfill runs after the pin write.
-    rig.turns.update_turn(turn_id=first, request_payload={"messages": [{"role": "system", "content": "V1"}]})
+    rig.backfill(first, {"messages": [{"role": "system", "content": "V1"}]})
     payload = rig.turn_request(first)
     assert payload[PIN_KEY]["text"] == "V1" and payload["messages"][0]["content"] == "V1"
     # A delivery re-arm starts a new attempt on the same row; the pin text is an audit.
@@ -523,7 +534,7 @@ def test_first_turn_after_bare_new_pins_the_reset_render(rig, resume):
 
 def test_reset_render_survives_the_turn_backfill(rig):
     reset_turn = _bare_new_with_render(rig)
-    rig.turns.update_turn(turn_id=reset_turn, request_payload={"messages": []})
+    rig.backfill(reset_turn, {"messages": []})
     first = rig.add_turn()
     assert rig.resolve(first, "V2", resume="seed").text == "R0"
 

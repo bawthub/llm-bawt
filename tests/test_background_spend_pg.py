@@ -18,6 +18,7 @@ from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.usage.background_spend import BackgroundSpendRecorder
 from llm_bawt.service.usage.balance import ApiBalanceStore, anchored_balance
 from tests.pg_isolation import require_test_db_config
+from tests.test_turn_terminal_protocol import end_turn
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -68,7 +69,7 @@ def _chat_turn(rig, cost):
             INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt)
             VALUES (:id, :created, '/test', false, :bot, 'bg-user', 'streaming', 'test')
         """), {"id": turn_id, "bot": bot, "created": datetime.now(timezone.utc)})
-    store.update_turn(turn_id=turn_id, status="ok", end_reason="stop",
+    end_turn(store, turn_id, status="ok", end_reason="stop",
                       token_usage={"input_tokens": 1, "output_tokens": 1, "access_path": PATH,
                                    "total_cost_usd": cost})
 

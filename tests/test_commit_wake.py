@@ -7,7 +7,6 @@ import threading
 import time
 from types import SimpleNamespace
 
-import pytest
 from sqlalchemy import create_engine
 
 from llm_bawt.service import commit_wake
@@ -147,105 +146,6 @@ def test_home_audio_worker_claims_the_next_clip_without_waiting():
         assert len(claims) == 4
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    run(main())
-
-
-class _RunRedis:
-    """Just enough async Redis for ``wait_any_run_done``."""
-
-    def __init__(self):
-        self.terminal: set[str] = set()
-        self.streams: dict[str, list] = {}
-        self.appended = asyncio.Event()
-
-    async def exists(self, key):
-        return int(key in self.terminal)
-
-    async def xrevrange(self, key, count=1):
-        return list(reversed(self.streams.get(key, [])))[:count]
-
-    async def xread(self, cursors, count=50, block=0):
-        deadline = time.monotonic() + block / 1000
-        while time.monotonic() < deadline:
-            out = []
-            for key, after in cursors.items():
-                fresh = [(i, f) for i, f in self.streams.get(key, []) if i > after]
-                if fresh:
-                    out.append((key, fresh))
-            if out:
-                return out
-            await asyncio.sleep(0.01)
-        return []
-
-    def add(self, key, fields):
-        entries = self.streams.setdefault(key, [])
-        entries.append((f"{len(entries) + 1}-0", fields))
-
-
-def _subscriber(redis):
-    from agent_bridge.subscriber import RedisSubscriber as AgentSubscriber
-
-    sub = AgentSubscriber.__new__(AgentSubscriber)
-    sub._redis = sub._pub_redis = redis
-    return sub
-
-
-def test_wait_any_run_done_returns_when_a_run_publishes_done():
-    async def main():
-        redis = _RunRedis()
-        redis.add("agent:run:r1", {"type": "delta"})
-        sub = _subscriber(redis)
-
-        async def finish():
-            await asyncio.sleep(0.1)
-            redis.add("agent:run:r1", {"done": "1"})
-        asyncio.create_task(finish())
-        assert await sub.wait_any_run_done(["r1", "r2"], 1) is True
-        assert await sub.wait_any_run_done(["r2"], 0.1) is False
-        redis.terminal.add("agent:run:r2:terminal")
-    run(main())
-
-
-def test_wait_any_run_done_sees_an_existing_terminal_record(monkeypatch):
-    from agent_bridge import subscriber as mod
-
-    monkeypatch.setattr(mod, "run_terminal_key", lambda rid: f"term:{rid}")
-
-    async def main():
-        redis = _RunRedis()
-        redis.terminal.add("term:r9")
-        assert await _subscriber(redis).wait_any_run_done(["r9"], 5) is True
-    run(main())
-
-
-def test_follow_up_wakes_on_run_end_with_a_minimum_gap():
-    from llm_bawt.service.inter_bot_dispatcher_recovery import StartupRecoveryRunner
-
-    class Check:
-        def __init__(self):
-            self.waits = []
-
-        async def wait_for_runs(self, result, timeout):
-            self.waits.append(timeout)
-
-    async def main():
-        runner = StartupRecoveryRunner(Check())
-        runner.FOLLOW_UP_MIN_GAP_SECONDS = 0.1
-        await asyncio.wait_for(runner._wait_for_next_pass({"steps": []}), 1)
-        assert runner.check.waits == [runner.FOLLOW_UP_SECONDS]
-    run(main())
-
-
-@pytest.mark.parametrize("last", [None])
-def test_follow_up_after_a_failed_pass_sleeps_the_interval(last):
-    from llm_bawt.service.inter_bot_dispatcher_recovery import StartupRecoveryRunner
-
-    async def main():
-        runner = StartupRecoveryRunner(SimpleNamespace(wait_for_runs=None))
-        runner.FOLLOW_UP_SECONDS = 0.05
-        started = time.monotonic()
-        await runner._wait_for_next_pass(last)
-        assert time.monotonic() - started >= 0.05
     run(main())
 
 

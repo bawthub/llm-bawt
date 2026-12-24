@@ -1,8 +1,6 @@
 """One fenced recovery attempt: durable evidence → observe → commit → project.
 
-No runtime scheduling/admission is enabled by this module. Never starts a model
-run or replays the live pipeline. Legacy NULL-marker rows are rejected by the
-protocol itself. Losing a lease detaches without granting fallback authority.
+Never starts a model run or replays the live pipeline. Losing a lease detaches without granting fallback authority.
 """
 from __future__ import annotations
 
@@ -14,7 +12,7 @@ from threading import Event
 from redis.exceptions import RedisError
 
 from agent_bridge.run_contract import RunContractError, RunTerminal, run_terminal_key
-from .recovery.orphan_turns import BridgeRunProbe
+from .recovery.run_probe import BridgeRunProbe
 from .turn_execution import TurnExecution, turn_executions
 from .turn_terminal_evidence import load_recovery_evidence, recovery_candidate
 from .turn_terminal_fold import IncompleteReplay, fold_retained_run
@@ -29,7 +27,7 @@ TERMINAL_READ_SECONDS = 5.0
 
 async def retained_terminal(redis, row, boot_id):
     """The compact terminal hash can outlive a missing/expired run stream."""
-    if not row.agent_request_id or not row.agent_backend:
+    if redis is None or not row.agent_request_id or not row.agent_backend:
         return None
     try:
         async with asyncio.timeout(TERMINAL_READ_SECONDS):
@@ -74,10 +72,14 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
     private to this attempt; it never replaces a real worker's registry handle
     or pretends that worker returned. Existing execution-exit gates stay intact.
     """
+    # An install without Redis has neither: its turns ran in this app, so there
+    # is no bridge run to read back and nothing to publish.
+    redis = subscriber._redis if subscriber is not None else None
+    publisher = subscriber._pub_redis if subscriber is not None else None
     lease = await asyncio.to_thread(protocol.claim, turn_id)
     if lease is None:
         return await project_committed_terminal(
-            protocol, turn_id, subscriber._pub_redis, rows_for_bot=rows_for_bot,
+            protocol, turn_id, publisher, rows_for_bot=rows_for_bot,
         )
     execution = TurnExecution(turn_id, Event(), is_agent=True, store=protocol.turn_store)
     follower = TerminalFollower(protocol, lease, execution)
@@ -100,8 +102,8 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
             # Only a current backend/request/boot-matched positive liveness
             # answer defers; missing/trimmed/transport failures still fall back.
             probe = BridgeRunProbe(lambda: subscriber, timeout_seconds=5.0)
-            reply, _ = await probe.status(backend=row.agent_backend, session_key=row.agent_session_key,
-                                          request_id=row.agent_request_id, label=turn_id)
+            reply = await probe.status(backend=row.agent_backend, session_key=row.agent_session_key,
+                                       request_id=row.agent_request_id, label=turn_id)
             follower.check()
             return (reply is not None and reply.request_id == row.agent_request_id
                     and reply.backend == row.agent_backend
@@ -109,9 +111,9 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
                     and reply.state.value in {"running", "queued", "preflight"})
 
         may_defer = row.status != "cancelling"
-        if bound and row.terminal_protocol_state == "open":
+        if bound and redis is not None and row.terminal_protocol_state == "open":
             observation = await observe_bound_run(
-                follower, subscriber._redis, request_id=row.agent_request_id,
+                follower, redis, request_id=row.agent_request_id,
                 session_key=row.agent_session_key, backend=row.agent_backend,
                 boot_id=evidence.boot_id, confirmed_live=confirmed_live if may_defer else None,
             )
@@ -139,7 +141,7 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         # A missing stream may be a silent live tool whose 900 s TTL elapsed.
         # Use retained exit evidence, otherwise bounded exact-request abort.
         if terminal is None or not terminal.proves_exit:
-            terminal = await retained_terminal(subscriber._redis, row, evidence.boot_id)
+            terminal = await retained_terminal(redis, row, evidence.boot_id)
         follower.check()
         stop_state = "not_needed" if terminal is not None and terminal.proves_exit else "unconfirmed"
         if bound and stop_state != "not_needed":
@@ -152,7 +154,7 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
                                       request_id=row.agent_request_id)
             follower.check()
             stop_state = reply.state.value if reply is not None else "unconfirmed"
-            terminal = await retained_terminal(subscriber._redis, row, evidence.boot_id)
+            terminal = await retained_terminal(redis, row, evidence.boot_id)
         follower.check()
         if terminal is not None:
             # Existing request/backend validation preserves truthful independent
@@ -186,5 +188,5 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
                 resume(turn_id)
     # A committed winner is replayed from its own bytes, including when Stop
     # won the final race. History and publication are separately idempotent.
-    await project_committed_terminal(protocol, turn_id, subscriber._pub_redis, rows_for_bot=rows_for_bot)
+    await project_committed_terminal(protocol, turn_id, publisher, rows_for_bot=rows_for_bot)
     return result

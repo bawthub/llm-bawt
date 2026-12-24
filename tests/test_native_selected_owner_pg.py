@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
@@ -24,13 +23,13 @@ from starlette.testclient import TestClient
 
 from llm_bawt.bot_access import service as service_codec
 from llm_bawt.bots import Bot, BotManager
-from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.core import ServiceLLMBawt
 from llm_bawt.service.schemas import ChatCompletionRequest
 from tests.session_lifecycle_pg_fixtures import rig
 from tests.test_message_native_upsert import capture_sql
 from tests.test_message_native_upsert_pg import http_runtime, real_storage
 from tests.test_nonstream_turn_execution import _service
+from tests.turn_ending_fake import install_fake_ending
 
 __all__ = ["rig", "http_runtime", "real_storage"]
 pytestmark = [
@@ -147,9 +146,7 @@ def native_runtime(request, real_storage, rig, monkeypatch):
     service.config.DEFAULT_USER, service.config.DEFAULT_BOT = rig.user, rig.bot
     service.config.DEBUG_TURN_LOG = False
     service._get_llm_bawt.return_value = llm
-    service._finalize_turn = BackgroundService._finalize_turn.__get__(service)
-    service._turn_log_store.get_turn = Mock(return_value=None)
-    service._turn_log_store.reap_other_open_turns = Mock(return_value=[])
+    install_fake_ending(monkeypatch)
     monkeypatch.setattr(chat, "get_service", lambda: service)
     monkeypatch.setattr(dependencies, "_service", service)
     monkeypatch.setattr(chat_streaming, "prepare_stream_request_attachments",
@@ -216,8 +213,10 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
     assert len(runtime.model_calls) == 1
     assert any(m.content == "test" for m in runtime.model_calls[0])  # real scoped read
     assert any(m.content == "hello selected" for m in runtime.model_calls[0])
-    assert [role for role, _, _ in runtime.appends] == ["user", "assistant"]
-    assert runtime.memory.stages == ["preflight", "execution"] * 2
+    # The reply is written by the turn's ending, never by this client.
+    assert [role for role, _, _ in runtime.appends] == ["user"]
+    assert runtime.service._turn_log_store.ended[-1]["response_text"] == "native answer"
+    assert runtime.memory.stages == ["preflight", "execution"]
     assert len(runtime.reads) == 1 and runtime.reads[0]  # not an empty mock read
     _record(record_property, "context_history_reads", runtime.reads[0])
     assert len(runtime.admissions) == 1
@@ -243,20 +242,17 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
         assert "sessions.user_id =" in owner_dml[0]
         assert "RETURNING" in owner_dml[0] and "FOR UPDATE" not in owner_dml[0]
         assert not any(s.startswith("SET ") for s in sql)
-        if role == "assistant":
-            assert len(sql.all_statements) == 2  # actual UPSERT + delegated ping
-        else:
-            # TASK-2061 retired the auto-title writer: a title-less session no
-            # longer adds a session read + UPDATE to the user append.
-            assert len(sql.all_statements) == 2, sql.all_statements
-            assert not any("UPDATE sessions" in s for s in sql), sql
+        # TASK-2061 retired the auto-title writer: a title-less session no
+        # longer adds a session read + UPDATE to the user append.
+        assert len(sql.all_statements) == 2, sql.all_statements
+        assert not any("UPDATE sessions" in s for s in sql), sql
     # Active: the pinned row is the active session (one read + ping). Archived:
     # the active read finds nothing, so the pinned row is read by id too.
     assert session_total == (2 if status == "active" else 14), runtime.session_reads
     # The thread's raw read and its summary read both name the thread, so each
     # is owner-checked at preflight and execution (five statements a check).
     _owner_checks(runtime.reads[0], 4)
-    assert len(whole.all_statements) == 34 + session_total, whole.all_statements
+    assert len(whole.all_statements) == 32 + session_total, whole.all_statements
     assert _receipt(whole)["read_bearing_owner_dml"] == 2
     # Admission and context SELECTs remain in the WHOLE HTTP receipt; do not
     # sell the append optimization as a zero-SELECT whole request.
@@ -268,8 +264,7 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
                                  "WHERE bot_id=:bot ORDER BY timestamp"), {"bot": rig.bot}).mappings().all()
     assert {(r["id"], r["role"], r["content"], r["session_id"]) for r in rows} == {
         (rig.message_id, "user", "test", rig.session_id),
-        (body["user_message_id"], "user", "hello selected", rig.session_id),
-        (body["assistant_message_id"], "assistant", "native answer", rig.session_id)}
+        (body["user_message_id"], "user", "hello selected", rig.session_id)}
     # Same cached actual MemoryClient after coordinator cleanup retains fallback.
     with capture_sql(rig.engine) as after:
         runtime.memory.client.add_message("assistant", "after cleanup", session_id=rig.session_id)
@@ -315,12 +310,10 @@ def test_no_ingress_actual_service_keeps_fallback_and_ignores_json_proof(native_
 
     asyncio.run(run())
     assert len(native_runtime.model_calls) == 1
-    assert [role for role, _, _ in native_runtime.appends] == ["user", "assistant"]
+    assert [role for role, _, _ in native_runtime.appends] == ["user"]
     for role, _, sql in native_runtime.appends:
         _owner_checks(sql, 2)
         _record(record_property, "no_ingress_" + role, sql)
-        if role == "assistant":
-            _fallback(sql)
 
 
 @pytest.mark.parametrize("mismatch", ["bot", "user", "session", "cleared"])
@@ -347,8 +340,6 @@ def test_real_admission_tuple_disagreement_falls_back(native_runtime, rig, monke
         assert sid == rig.session_id
         _owner_checks(sql, 2)
         _record(record_property, mismatch + "_" + role, sql)
-        if role == "assistant":
-            _fallback(sql)
 
 
 def test_actual_http_json_spoof_cannot_replace_admitted_row(native_runtime, rig):
@@ -358,86 +349,6 @@ def test_actual_http_json_spoof_cannot_replace_admitted_row(native_runtime, rig)
     for _, sid, sql in native_runtime.appends:
         assert sid == rig.session_id
         _owner_checks(sql, 0)  # actual DB admission, never the spoofed JSON tuple
-
-
-def test_actual_http_expired_initial_proof_is_not_renewed_for_final(native_runtime, rig,
-                                                                  monkeypatch, record_property):
-    from llm_bawt import task_turn_context
-    from llm_bawt.service.session_lifecycle.execution import NativeSelectedHistory
-
-    # Real Fernet crypto/validation, with only its clock advanced (no sleep and
-    # no fabricated token). Service envelopes are minted at the new clock;
-    # their embedded initial task capability is genuinely beyond its TTL.
-    now = [int(time.time())]
-    monkeypatch.setattr("cryptography.fernet.time", SimpleNamespace(time=lambda: now[0]))
-    from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-
-    real_stream = native_runtime.llm.client.stream_raw
-    real_publish = TurnStreamWorker._publish_event_direct
-    terminals = []
-    real_take = NativeSelectedHistory.take.__func__
-    proofs = []
-
-    def take(cls, *args, **kwargs):
-        selected = real_take(cls, *args, **kwargs)
-        proofs.append(selected)
-        return selected
-
-    def expire(messages, **kwargs):
-        yield from real_stream(messages, **kwargs)
-        now[0] += task_turn_context.TASK_TURN_CONTEXT_TTL_SECONDS + 1
-
-    def publish(worker, payload):
-        if payload.get("_type") == "turn_complete":
-            terminals.append(payload)
-        return real_publish(worker, payload)
-
-    monkeypatch.setattr(NativeSelectedHistory, "take", classmethod(take))
-    monkeypatch.setattr(native_runtime.llm.client, "stream_raw", expire)
-    monkeypatch.setattr(TurnStreamWorker, "_publish_event_direct", publish)
-    with capture_sql(rig.engine) as sql:
-        response = native_runtime.http.post("/v1/chat/completions", json=_body(rig))
-    _record(record_property, "expired_proof_whole_http", sql)
-    # The model did reply; the turn's own ending says that saving it was refused.
-    _assert_response(response, False)
-    assert [(end["status"], end["error_text"]) for end in terminals] == [
-        ("error", "finalize_error: Current-turn context is invalid or expired")]
-    assert len(proofs) == 1 and proofs[0].capability is not None
-    assert [role for role, _, _ in native_runtime.appends] == ["user"]
-    assert sum("ON CONFLICT (bot_id, id)" in s for s in sql) == 1
-    with rig.engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM messages WHERE bot_id=:bot AND role='assistant'"),
-                            {"bot": rig.bot}).scalar_one() == 0
-    assert service_codec._runtime_turn.get() is None
-
-
-@pytest.mark.parametrize("stream", [False, True])
-def test_real_finalizer_persists_system_tool_context_to_exact_selected_session(
-        native_runtime, rig, monkeypatch, record_property, stream):
-    # Supplemental finalizer-role proof: insert a simulated native tool result
-    # at the model-result/finalizer boundary. No history/finalize/storage method
-    # is replaced; the actual _finalize_turn invokes actual finalize_response.
-    real_finalize = native_runtime.service._finalize_turn
-
-    def with_tool_result(**kwargs):
-        return real_finalize(**{**kwargs, "tool_context": "isolated tool evidence"})
-
-    monkeypatch.setattr(native_runtime.service, "_finalize_turn", with_tool_result)
-    response = native_runtime.http.post("/v1/chat/completions", json=_body(rig, stream=stream))
-    _assert_response(response, stream)
-    assert [role for role, _, _ in native_runtime.appends] == ["user", "system", "assistant"]
-    for role, sid, sql in native_runtime.appends:
-        assert sid == rig.session_id
-        _owner_checks(sql, 0)
-        _record(record_property, "tool_context_" + role, sql)
-        if role != "user":
-            assert len(sql.all_statements) == 2
-    with rig.engine.connect() as conn:
-        rows = conn.execute(text("SELECT role, content, session_id FROM messages "
-                                 "WHERE bot_id=:bot ORDER BY timestamp"), {"bot": rig.bot}).all()
-    assert rows == [("user", "test", rig.session_id), ("user", "hello selected", rig.session_id),
-                    ("system", "[Tool Results]\nisolated tool evidence", rig.session_id),
-                    ("assistant", "native answer", rig.session_id)]
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -454,7 +365,7 @@ def test_barrier_concurrent_owner_runtime_instances_do_not_share_proofs(
         conn.execute(text("INSERT INTO sessions (id,bot_id,user_id,status) "
                           "VALUES (:sid,:bot,:user,'archived')"),
                      {"sid": second_sid, "bot": rig.bot, "user": second_user})
-    barriers = {role: threading.Barrier(2) for role in ("user", "assistant")}
+    barrier = threading.Barrier(2)
     seen, instances = [], {}
     for user, sid in ((rig.user, rig.session_id), (second_user, second_sid)):
         memory = native_runtime.memory.client_for(user=user)
@@ -471,7 +382,7 @@ def test_barrier_concurrent_owner_runtime_instances_do_not_share_proofs(
             proof = task_turn_context.open_task_turn_context(token)
             assert (proof.bot_id, proof.user_id, proof.session_id) == (rig.bot, user, sid)
             assert kwargs["session_id"] == sid
-            barriers[role].wait(timeout=10)  # timing-ok: concurrent history/auth window hang guard
+            barrier.wait(timeout=10)  # timing-ok: concurrent history/auth window hang guard
             result = original(role, content, **kwargs)
             assert service_codec._runtime_turn.get() == token
             seen.append((role, user, sid, token))
@@ -495,11 +406,10 @@ def test_barrier_concurrent_owner_runtime_instances_do_not_share_proofs(
     _record(record_property, "concurrent_distinct_owners_whole_http", sql)
     for response in responses:
         _assert_response(response, stream)
-    assert len(seen) == 4
+    assert len(seen) == 2
     assert len({token for _, _, _, token in seen}) == 2
     for user in (rig.user, second_user):
-        assert {role for role, owner, _, _ in seen if owner == user} == {"user", "assistant"}
-        assert len({token for _, owner, _, token in seen if owner == user}) == 1
+        assert [role for role, owner, _, _ in seen if owner == user] == ["user"]
     assert service_codec._runtime_turn.get() is None
     with rig.engine.connect() as conn:
         actual = conn.execute(text("SELECT id,session_id FROM messages WHERE bot_id=:bot"),
@@ -507,4 +417,3 @@ def test_barrier_concurrent_owner_runtime_instances_do_not_share_proofs(
     actual = dict(actual)
     for body in bodies:
         assert actual[body["user_message_id"]] == body["session_id"]
-        assert actual[body["assistant_message_id"]] == body["session_id"]

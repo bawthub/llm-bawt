@@ -115,15 +115,6 @@ def test_lost_observation_cannot_launch_a_provider(scope):
     loop.run_in_executor.assert_not_called()
 
 
-def test_legacy_admission_does_not_start_a_protocol_follower(scope):
-    scope.admitted(None, turn_id="legacy", cancel_event=Event(), is_agent=True)
-    assert scope.follower is None
-    loop = DeferredLoop()
-    assert scope.launch_worker(loop, lambda: "legacy response") == "worker-future"
-    assert loop.worker() == "legacy response"
-    scope.close_if_unlaunched()
-
-
 def test_pre_launch_failure_uses_original_fence_not_an_interrupt_or_reclaim(scope):
     admit(scope)
     scope.fail_setup("reset setup failed")

@@ -14,12 +14,11 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.publisher import RUN_STREAM_PREFIX, UNIFIED_EVENTS_PREFIX
 from llm_bawt.service import turn_terminal_recovery as recovery
 from llm_bawt.service.turn_terminal_projection import terminal_message_rows
-from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 from tests.session_lifecycle_pg_fixtures import rig  # noqa: F401
 from tests.test_terminal_projection import history_rows
 from tests.test_terminal_publish import private_redis  # noqa: F401
 from tests.test_terminal_replay import done, event
-from tests.test_turn_terminal_protocol import expire, insert_turn, read
+from tests.test_turn_terminal_protocol import expire, insert_turn, publishing, read
 
 pytestmark = [pytest.mark.integration, pytest.mark.offline_integration]
 
@@ -29,7 +28,7 @@ def pipeline(rig, private_redis, monkeypatch):  # noqa: F811
     from llm_bawt.service.turn_logs import TurnLogStore
     from tests.pg_isolation import isolated_pg_store
 
-    protocol = TurnTerminalProtocol(isolated_pg_store(TurnLogStore))
+    protocol = publishing(isolated_pg_store(TurnLogStore))
     from llm_bawt.approval_models import ToolApprovalRequest
     from llm_bawt.service.chat_pending_questions import PendingQuestion
     from llm_bawt.service.run_accepts import ensure_accept_schema

@@ -170,8 +170,7 @@ def encode_token_usage(
 class TurnUsageCoordinator:
     """Own latest-snapshot persistence and public live usage payloads."""
 
-    def __init__(self, turn_log_store: Any, follower: Any = None) -> None:
-        self._turn_log_store = turn_log_store
+    def __init__(self, follower: Any) -> None:
         # The turn's lease holder. Only it may write to a leased turn's row.
         self._follower = follower
 
@@ -199,10 +198,7 @@ class TurnUsageCoordinator:
         from .turn_execution import TurnExecutionDetached
 
         try:
-            if self._follower is not None:
-                self._follower.record_progress(token_usage=snapshot)
-            else:
-                self._turn_log_store.update_turn(turn_id=turn_id, token_usage=snapshot)
+            self._follower.record_progress(token_usage=snapshot)
         except TurnExecutionDetached:
             raise  # another owner has this turn; stop observing it
         except Exception as err:

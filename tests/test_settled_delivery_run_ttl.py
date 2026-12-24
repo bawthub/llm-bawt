@@ -12,7 +12,7 @@ from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.service import inter_bot_delivery_events as events
 from llm_bawt.service.inter_bot_dispatcher import (
     InterBotDeliveryDispatcher,
-    delivery_run_request_ids,
+    delivery_run_request_id,
 )
 from llm_bawt.service.run_stream_retention import SETTLED_RUN_STREAM_TTL_S
 
@@ -38,10 +38,8 @@ def _quiet_events(monkeypatch):
     monkeypatch.setattr(events, "maintenance_steer_event", lambda record: None)
 
 
-def test_request_ids_cover_first_run_and_recovery():
-    assert delivery_run_request_ids("delivery-abc") == [
-        "req_delivery_abc", "req_delivery_abc_recovery_1",
-    ]
+def test_the_run_id_comes_from_the_delivery():
+    assert delivery_run_request_id("delivery-abc") == "req_delivery_abc"
 
 
 @pytest.mark.parametrize("status", ["DELIVERED", "FAILED", "CANCELLED"])
@@ -50,7 +48,7 @@ def test_settled_delivery_shortens_its_streams(status):
     record = _record(status)
     asyncio.run(_dispatcher(subscriber)._emit(record))
     subscriber.shorten_run_streams.assert_awaited_once_with(
-        ["req_delivery_abc", "req_delivery_abc_recovery_1"], SETTLED_RUN_STREAM_TTL_S,
+        ["req_delivery_abc"], SETTLED_RUN_STREAM_TTL_S,
     )
 
 
@@ -82,8 +80,7 @@ def test_recovery_shortens_only_what_it_settled():
     ]
     asyncio.run(dispatcher._recover_expired())
     subscriber.shorten_run_streams.assert_awaited_once_with([
-        "req_delivery_done", "req_delivery_done_recovery_1",
-        "req_delivery_lost", "req_delivery_lost_recovery_1",
+        "req_delivery_done", "req_delivery_lost",
     ], SETTLED_RUN_STREAM_TTL_S)
 
 

@@ -92,7 +92,7 @@ class TestPostgresReservationHandoff:
         return rig, store, TurnTerminalProtocol(store), f"turn-{uuid.uuid4().hex}"
 
     @staticmethod
-    def reserve(handoff, *, enabled):
+    def reserve(handoff):
         from llm_bawt.service.turn_admission import lock_target, write_reservation
 
         rig, store, _, turn = handoff  # noqa: F811
@@ -100,7 +100,7 @@ class TestPostgresReservationHandoff:
             lock_target(conn, rig.bot)
             return write_reservation(conn, turn_id=turn, bot_id=rig.bot, user_id=rig.user,
                                      user_prompt="queued prompt", request_json={},
-                                     trigger_message_id=rig.message_id, terminal_protocol=enabled,
+                                     trigger_message_id=rig.message_id,
                                      assistant_message_id=str(uuid.uuid5(uuid.NAMESPACE_URL, turn)))
 
     @staticmethod
@@ -115,36 +115,23 @@ class TestPostgresReservationHandoff:
 
     def test_fresh_marker_survives_rearm_and_consumption_pins_its_original_uuid(self, handoff):
         _, store, protocol, turn = handoff  # noqa: F811
-        assert self.reserve(handoff, enabled=True)
+        assert self.reserve(handoff)
         initial = read(store.engine, turn)
         assert initial.terminal_protocol_state == "reserved"
         assert initial.follower_owner is None and turn not in protocol.recoverable_ids()
-        assert self.reserve(handoff, enabled=True)
-        assert self.reserve(handoff, enabled=False)  # rollout rollback cannot demote it
+        assert self.reserve(handoff)
         assert read(store.engine, turn).assistant_message_id == initial.assistant_message_id
         lease = self.consume(handoff)
         row = read(store.engine, turn)
         assert lease.assistant_message_id == initial.assistant_message_id == row.assistant_message_id
         assert row.terminal_protocol_state == "binding" and row.follower_owner == lease.token
         assert row.history_session_id is None
-        assert not self.reserve(handoff, enabled=True)
+        assert not self.reserve(handoff)
         assert read(store.engine, turn).follower_owner == lease.token
-
-    def test_legacy_reservation_is_not_adopted_when_setting_changes(self, handoff):
-        from llm_bawt.service.turn_admission import AdmissionFenceLost
-
-        _, store, _, turn = handoff
-        assert self.reserve(handoff, enabled=False)
-        assert self.reserve(handoff, enabled=True)
-        assert read(store.engine, turn).terminal_protocol_state is None
-        with pytest.raises(AdmissionFenceLost, match="legacy"):
-            self.consume(handoff, terminal_protocol=True)
-        assert self.consume(handoff) is None
-        assert read(store.engine, turn).terminal_protocol_state is None
 
     def test_postgres_revocation_is_atomic_with_outer_rollback(self, handoff):
         _, store, protocol, turn = handoff  # noqa: F811
-        assert self.reserve(handoff, enabled=True)
+        assert self.reserve(handoff)
         with pytest.raises(RuntimeError, match="rollback"), store.engine.begin() as conn:
             protocol.interrupt(turn, status="aborted", end_reason="aborted", connection=conn)
             raise RuntimeError("rollback")
@@ -153,7 +140,7 @@ class TestPostgresReservationHandoff:
         with store.engine.begin() as conn:
             winner = protocol.interrupt(turn, status="aborted", end_reason="aborted", connection=conn)
         assert json.loads(read(store.engine, turn).terminal_snapshot_json) == winner.snapshot
-        assert not self.reserve(handoff, enabled=True)
+        assert not self.reserve(handoff)
 
     def test_approval_stale_release_and_retry_keep_durable_identity(self, handoff):
         from types import SimpleNamespace

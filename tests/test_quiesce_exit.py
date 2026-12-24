@@ -17,7 +17,7 @@ from llm_bawt.ops import quiesce_exit
 from llm_bawt.ops.quiesce_exit import SweepMember, WriteDeadline, judge
 from llm_bawt.service import quiesce_exit_sweep
 from llm_bawt.service.quiesce_exit_sweep import QuiesceExitSweep
-from llm_bawt.service.recovery.orphan_turns import BridgeRunProbe
+from llm_bawt.service.recovery.run_probe import BridgeRunProbe
 from tests import virtual_clock
 
 SIGHTED = RunSighting("req-1", "claude-code", "boot-a", pid1=True)
@@ -330,9 +330,9 @@ def test_status_publication_is_inside_the_probe_timeout():
 
     sub = RedisSubscriber.__new__(RedisSubscriber)
     sub._pub_redis = Redis()
-    (reply, result), elapsed = _timed(lambda: _bounded(BridgeRunProbe(lambda: sub, timeout_seconds=PROBE_S).status(
+    reply, elapsed = _timed(lambda: _bounded(BridgeRunProbe(lambda: sub, timeout_seconds=PROBE_S).status(
         backend="claude-code", session_key="s", request_id="req-1")))
-    assert reply is None and result.state == "timeout"
+    assert reply is None
     # timing-ok: virtual clock (run_timing): loop.time() is exact and never waits
     assert PROBE_S <= elapsed < 2 * PROBE_S
 
@@ -532,9 +532,9 @@ def _wire(state, boot="boot-b"):
 
 
 def test_probe_status_returns_the_parsed_reply_with_pid1():
-    reply, result = asyncio.run(BridgeRunProbe(lambda: _Rpc(_wire("not_found"))).status(
+    reply = asyncio.run(BridgeRunProbe(lambda: _Rpc(_wire("not_found"))).status(
         backend="claude-code", session_key="s", request_id="req-1"))
-    assert reply == _reply() and result.state == "not_found" and result.backend_matched
+    assert reply == _reply()
 
 
 def test_sweep_member_stamps_proof_and_keeps_sightings(monkeypatch):
@@ -680,7 +680,7 @@ def test_a_detached_abort_ends_by_its_deadline_even_when_publication_stalls(monk
 
         class Probe(BridgeRunProbe):
             async def status(self, **kwargs):
-                return _reply(boot_id="boot-a", request_id=kwargs["request_id"]), None
+                return _reply(boot_id="boot-a", request_id=kwargs["request_id"])
 
         monkeypatch.setattr(quiesce_exit_sweep, "undrained_members", lambda engine: list(members))
         sweep = QuiesceExitSweep(None, subscriber=lambda: sub, probe=Probe(lambda: sub))

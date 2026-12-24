@@ -29,6 +29,7 @@ from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_logs import DeliveryTargetBusy, TurnLogStore
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
+from tests.test_turn_terminal_protocol import end_turn, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -344,7 +345,7 @@ def test_recovered_ownerless_head_releases_unaccepted_reservation_for_both_admis
         turn_id=normal_id, request_id="req-normal", path="/v1/chat/completions",
         stream=True, model="test", bot_id=target, user_id="casey", status="streaming",
         latency_ms=None, user_prompt="ordinary turn", request_payload={"messages": []},
-        response_text="", tool_calls=None,
+        response_text="", tool_calls=None, assistant_message_id=str(uuid.uuid4()),
     )
     with store.engine.begin() as conn:
         conn.execute(sa_text(
@@ -487,7 +488,7 @@ def test_busy_target_and_dispatch_race_requeue_safely(delivery_store):
             user_prompt="user turn",
             request_payload={"messages": []},
             response_text="",
-            tool_calls=None,
+            tool_calls=None, assistant_message_id=str(uuid.uuid4()),
         )
 
     requeued = store.requeue(claimed.id, claimed.claim_token or "", "target became busy", delay_seconds=0)
@@ -744,12 +745,9 @@ def test_restart_recovery_reuses_same_delivery_turn_and_message_ids(delivery_sto
     claimed = store.claim_next(target, claim_owner="old-owner", steer_capable=False, lease_seconds=60)
     assert claimed and claimed.id == original.id
 
-    # Simulate app death after target acceptance began: deterministic turn exists
+    # Simulate app death before the run started: its reservation still exists
     # and the lease expires. Recovery queues reattachment instead of minting IDs.
     with store.engine.begin() as conn:
-        conn.execute(sa_text("""
-            UPDATE turn_logs SET status='pending' WHERE id=:turn_id
-        """), {"turn_id": original.turn_id})
         conn.execute(sa_text("""
             UPDATE inter_bot_deliveries
             SET lease_expires_at=now() - interval '1 second'
@@ -773,8 +771,8 @@ def test_restart_recovery_reuses_same_delivery_turn_and_message_ids(delivery_sto
     assert payload["assistant_message_id"] == original_payload["assistant_message_id"]
 
 
-def _native_claim(store, sender, target, message, turn_status):
-    """A chat-bot (in-process) delivery whose app died mid-claim, terminal protocol off."""
+def _native_claim(store, sender, target, message, *, started):
+    """A chat-bot (in-process) delivery whose app died mid-claim."""
     original, _ = store.enqueue(
         sender_bot_id=sender, target_bot_id=target, message=message,
         payload={"messages": [{"role": "user", "content": message}],
@@ -783,29 +781,27 @@ def _native_claim(store, sender, target, message, turn_status):
     )
     claimed = store.claim_next(target, claim_owner="old-owner", steer_capable=False, lease_seconds=60)
     assert claimed and claimed.id == original.id
-    with store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET status=:s WHERE id=:turn_id"),
-                     {"s": turn_status, "turn_id": original.turn_id})
+    if started:
+        start_run(store.engine, original.turn_id)
     _expire_lease(store, original.id)
     return original
 
 
 def test_started_native_chat_turn_is_settled_not_replayed_on_lease_recovery(delivery_store):
     """TASK-2817: nothing dedupes a re-run of an in-process chat turn, so a run
-    that may have fired tools (notify_user) is failed and its turn closed."""
+    that may have fired tools (notify_user) is failed once recovery ends its turn."""
     store, sender, target = delivery_store
-    original = _native_claim(store, sender, target, "native run, then the app died", "streaming")
+    original = _native_claim(store, sender, target, "native run, then the app died", started=True)
+    assert not [row for row in store.recover_expired() if row.id == original.id]
+    end_turn(TurnLogStore(store.config), original.turn_id, status="error", end_reason="error")
     recovered = [row for row in store.recover_expired() if row.id == original.id]
     assert recovered and recovered[0].status == "FAILED"
-    assert "not replayed" in recovered[0].last_error
-    turn = TurnLogStore(store.config).get_turn(original.turn_id)
-    assert turn.ended_at is not None and turn.status == "aborted"
     assert store.claim_next(target, claim_owner="new-owner", steer_capable=False) is None
 
 
 def test_unstarted_native_chat_turn_still_retries_on_lease_recovery(delivery_store):
     store, sender, target = delivery_store
-    original = _native_claim(store, sender, target, "native, never started", "reserved")
+    original = _native_claim(store, sender, target, "native, never started", started=False)
     recovered = [row for row in store.recover_expired() if row.id == original.id]
     assert recovered and recovered[0].status == QUEUED
 
@@ -925,8 +921,7 @@ def _request_stop_for_delivery(store, turn_id):
     from llm_bawt.service.turn_termination import TurnAbortCoordinator
 
     turn_store = TurnLogStore(store.config)
-    with store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET status='streaming' WHERE id=:id"), {"id": turn_id})
+    start_run(store.engine, turn_id)
     assert TurnAbortCoordinator(turn_store).request(turn_id, source="chat_stop", peer=None)
 
 
@@ -982,6 +977,7 @@ def test_stopped_delivery_lease_recovery_does_not_requeue(delivery_store):
     claim = store.claim_next(target, claim_owner="old-owner", steer_capable=True)
     assert claim
     _request_stop_for_delivery(store, original.turn_id)
+    _settle_stop(store, original.turn_id)
     with store.engine.begin() as conn:
         conn.execute(sa_text("UPDATE inter_bot_deliveries SET lease_expires_at=now() - interval '1 second' WHERE id=:id"), {"id": original.id})
     recovered = store.recover_expired()
@@ -1196,115 +1192,6 @@ def test_duplicate_idempotency_key_rejects_different_session_policy(delivery_sto
         )
 
 
-def test_confirmed_overflow_rotates_same_delivery_once(delivery_store):
-    store, sender, target = delivery_store
-    old_session = str(uuid.uuid4())
-    from llm_bawt.memory.postgresql import ensure_bot_partitions
-    with store.engine.begin() as conn:
-        ensure_bot_partitions(conn, target)
-        conn.execute(sa_text("""
-            INSERT INTO sessions (id, bot_id, user_id, status, started_at)
-            VALUES (:id, :bot, 'operator', 'active', now())
-        """), {"id": old_session, "bot": target})
-    original, _ = _enqueue(store, sender, target, "overflow recovery")
-    from llm_bawt.memory.postgresql import _sanitize_table_name
-    with store.engine.begin() as conn:
-        conn.execute(sa_text("""
-            INSERT INTO messages (
-                bot_id, id, role, content, timestamp, session_id
-            ) VALUES (:bot, :id, 'user', 'overflow recovery', 1, :session)
-        """), {
-            "bot": _sanitize_table_name(target),
-            "id": original.user_message_id,
-            "session": old_session,
-        })
-    assistant_before = store.payload(original.id)["assistant_message_id"]
-    claimed = store.claim_next(target, claim_owner="owner-one", steer_capable=False)
-    recovered = store.recover_context_overflow(
-        original.id,
-        claimed.claim_token or "",
-        backend="claude-code",
-        error="Your input exceeds the context window of this model",
-    )
-
-    assert recovered.status == QUEUED
-    assert recovered.id == original.id
-    assert recovered.user_message_id == original.user_message_id
-    assert recovered.turn_id == original.turn_id
-    assert recovered.overflow_recovery_count == 1
-    assert recovered.session_policy == "reset_retain_history"
-    assert recovered.old_session_id == old_session
-    assert recovered.new_session_id
-    payload = store.payload(original.id)
-    assert payload["inter_bot_bridge_request_id"].endswith("_recovery_1")
-    assert payload["assistant_message_id"] == assistant_before
-    assert payload["inter_bot_seed_session_id"] == old_session
-    assert recovered.new_session_id == str(uuid.uuid5(
-        uuid.NAMESPACE_URL, f"inter-bot-overflow:{original.id}:1"
-    ))
-    with store.engine.connect() as conn:
-        rows = conn.execute(sa_text("""
-            SELECT id, session_id FROM messages
-            WHERE bot_id=:bot AND id=:id
-        """), {
-            "bot": _sanitize_table_name(target),
-            "id": original.user_message_id,
-        }).all()
-        predecessor = conn.execute(sa_text(
-            "SELECT session_metadata FROM sessions WHERE id=:id"
-        ), {"id": old_session}).scalar_one()
-        successor = conn.execute(sa_text(
-            "SELECT session_metadata FROM sessions WHERE id=:id"
-        ), {"id": recovered.new_session_id}).scalar_one()
-        pointer = conn.execute(sa_text(
-            "SELECT last_session_id FROM bot_profiles WHERE slug=:bot"
-        ), {"bot": target}).scalar_one()
-    assert rows == [(original.user_message_id, recovered.new_session_id)]
-    assert predecessor["reset_successor_id"] == recovered.new_session_id
-    assert successor["reset_predecessor_ids"] == [old_session]
-    assert successor["rotation_delivery_id"] == f"{original.id}:overflow:1"
-    # Overflow recovery is not a suppression request (WORKING_MEMORY.md 10.1).
-    assert successor["working_memory"] == {"mode": "pinned"}
-    assert pointer == recovered.new_session_id
-
-    reclaimed = store.claim_next(target, claim_owner="owner-two", steer_capable=False)
-    assert reclaimed.id == original.id
-    assert store.recover_context_overflow(
-        original.id,
-        reclaimed.claim_token or "",
-        backend="claude-code",
-        error="maximum context length exceeded again",
-    ) is None
-    current = store.get(original.id)
-    assert current.overflow_recovery_count == 1
-    assert current.new_session_id == recovered.new_session_id
-
-
-def test_overflow_after_tool_side_effect_does_not_replay(delivery_store):
-    store, sender, target = delivery_store
-    original, _ = _enqueue(store, sender, target, "unsafe overflow")
-    claimed = store.claim_next(target, claim_owner="owner", steer_capable=False)
-    with store.engine.begin() as conn:
-        conn.execute(sa_text("""
-            INSERT INTO tool_call_records (
-                turn_id, tool_name, arguments_json, result_text,
-                result_payload_available, iteration, created_at
-            ) VALUES (
-                :turn_id, 'Bash', '{}', 'ran', FALSE, 1, now()
-            )
-        """), {"turn_id": original.turn_id})
-    assert store.recover_context_overflow(
-        original.id,
-        claimed.claim_token or "",
-        backend="claude-code",
-        error="Your input exceeds the context window",
-    ) is None
-    current = store.get(original.id)
-    assert current.status == DISPATCHING
-    assert current.overflow_recovery_count == 0
-    assert current.new_session_id is None
-
-
 def test_submission_result_reports_requested_durable_mode(delivery_store):
     from llm_bawt.inter_bot_delivery import submission_result
 
@@ -1449,11 +1336,8 @@ def test_stop_on_finished_orphan_then_lease_expiry_settles_turn_and_drains(deliv
     claim = store.claim_next(target, claim_owner="dead-app", steer_capable=False, lease_seconds=60)
     assert claim and claim.id == original.id
     assert store.mark_transport_accepted(original.id, claim.claim_token or "")
-    with store.engine.begin() as conn:
-        conn.execute(sa_text("""
-            UPDATE turn_logs SET status='streaming', agent_session_key=:key, agent_request_id=:req
-            WHERE id=:id
-        """), {"id": original.turn_id, "key": f"{target}:operator", "req": f"req_{original.id}"})
+    start_run(store.engine, original.turn_id,
+              agent_session_key=f"{target}:operator", agent_request_id=f"req_{original.id}")
 
     # No in-process follower survives the restart; the bridge already finished.
     rpc = AsyncMock(return_value={
@@ -1480,9 +1364,9 @@ def test_stop_on_finished_orphan_then_lease_expiry_settles_turn_and_drains(deliv
     assert next_claim and next_claim.id == following.id
 
 
-def test_lease_recovery_of_stopped_delivery_settles_its_open_turn(delivery_store):
-    """Stop intent recorded, but the app died before settling: recovery must not
-    cancel the delivery and leave the turn row open (the deadlock's last link)."""
+def test_lease_recovery_of_a_stopped_delivery_waits_for_its_turn_to_end(delivery_store):
+    """Stop intent recorded, but the app died before settling: lease recovery must
+    not cancel the delivery while the turn row is open (the deadlock's last link)."""
     store, sender, target = delivery_store
     original, _ = _enqueue(store, sender, target, "stopped, then the app died")
     following, _ = _enqueue(store, sender, target, "must not deadlock")
@@ -1491,24 +1375,23 @@ def test_lease_recovery_of_stopped_delivery_settles_its_open_turn(delivery_store
     _request_stop_for_delivery(store, original.turn_id)
 
     _expire_lease(store, original.id)
+    assert not [row for row in store.recover_expired() if row.id == original.id]
+    assert store.get(original.id).status == "DISPATCHING"
+    _settle_stop(store, original.turn_id)  # what terminal recovery does with it
     recovered = [row for row in store.recover_expired() if row.id == original.id]
     assert recovered and recovered[0].status == "CANCELLED"
     _assert_turn_user_stopped(store, original.turn_id)
+    abort = json.loads(TurnLogStore(store.config).get_turn(original.turn_id).request_json)["abort_request"]
+    assert abort["source"] == "chat_stop"
     next_claim = store.claim_next(target, claim_owner="new-app", steer_capable=False)
     assert next_claim and next_claim.id == following.id
 
 
-def test_lease_recovery_settle_records_the_stop_audit(delivery_store):
-    store, sender, target = delivery_store
-    original, _ = _enqueue(store, sender, target, "stopped, then the app died")
-    assert store.claim_next(target, claim_owner="dead-app", steer_capable=False, lease_seconds=60)
-    _request_stop_for_delivery(store, original.turn_id)
-    _expire_lease(store, original.id)
-    store.recover_expired()
-    stop = _assert_turn_user_stopped(store, original.turn_id)
-    assert (stop["bridge_state"], stop["confirmed"], stop["by"]) == ("lease_expired", False, "recover_expired")
-    abort = json.loads(TurnLogStore(store.config).get_turn(original.turn_id).request_json)["abort_request"]
-    assert abort["source"] == "chat_stop"
+def _settle_stop(store, turn_id):
+    from llm_bawt.service.turn_termination import TurnAbortCoordinator
+
+    assert TurnAbortCoordinator(TurnLogStore(store.config)).settle(
+        turn_id, {"bridge_state": "cancelled", "confirmed": True, "source": "chat_stop"})
 
 
 def _claim_state(store, delivery_id):
@@ -1533,10 +1416,7 @@ def _orphaned_claim(store, sender, target, *, stopped=True, ended=True, policy=S
     if stopped:
         _request_stop_for_delivery(store, original.turn_id)
     if ended:  # what abort_turn does once the bridge confirms the cancel
-        from llm_bawt.service.turn_termination import TurnAbortCoordinator
-        assert TurnAbortCoordinator(TurnLogStore(store.config)).settle(
-            original.turn_id, {"bridge_state": "cancelled", "confirmed": True, "source": "chat_stop"},
-        )
+        _settle_stop(store, original.turn_id)
     return original, following
 
 
@@ -1587,17 +1467,13 @@ def test_orphan_recovery_settles_an_accepted_reset_once_its_turn_ends(delivery_s
     """An accepted reset waits while its turn is open. Once the turn has ended
     it settles without waiting for the lease; a recorded Stop then wins without
     discarding the ambiguous reset's no-replay evidence."""
-    from llm_bawt.service.turn_termination import TurnAbortCoordinator
-
     store, sender, target = delivery_store
     reset, _ = _orphaned_claim(store, sender, target, ended=False, policy=SessionPolicy.RESET_WITHOUT_HISTORY)
     assert store.mark_transport_accepted(reset.id, store.get(reset.id).claim_token or "")
     assert not [row for row in store.recover_expired(live_owner="dispatcher-new") if row.id == reset.id]
     assert store.get(reset.id).status == "DISPATCHING"
 
-    assert TurnAbortCoordinator(TurnLogStore(store.config)).settle(
-        reset.turn_id, {"bridge_state": "cancelled", "confirmed": True, "source": "chat_stop"},
-    )
+    _settle_stop(store, reset.turn_id)
     recovered = [row for row in store.recover_expired(live_owner="dispatcher-new") if row.id == reset.id]
     assert recovered and recovered[0].status == "CANCELLED"
     assert recovered[0].metadata["new_session_ambiguous"] is True
@@ -1659,11 +1535,8 @@ def test_stop_racing_consumption_never_revokes_a_live_runs_delivery(delivery_sto
 
     def consume_then_lock(conn, bot_id):
         if not consumed:  # the claimant wins the target lock first and commits
-            with store.engine.begin() as other:
-                other.execute(sa_text("""
-                    UPDATE turn_logs SET status='streaming', agent_session_key=:key, agent_request_id=:req
-                    WHERE id=:id AND status='reserved'
-                """), {"id": original.turn_id, "key": f"{target}:operator", "req": f"req_{original.id}"})
+            start_run(store.engine, original.turn_id,
+                      agent_session_key=f"{target}:operator", agent_request_id=f"req_{original.id}")
             consumed.append(True)
         real_lock_target(conn, bot_id)
 
@@ -1722,7 +1595,7 @@ def test_stop_on_a_reservation_whose_producer_keeps_changing_is_contended_and_wr
 
 
 def test_rearm_keeps_audits_but_drops_per_attempt_keys(delivery_store):
-    """TASK-1232 r2-M1: both re-arm writes keep AUDIT_KEYS; ATTEMPT_KEYS drop."""
+    """TASK-1232 r2-M1: a re-armed reservation keeps AUDIT_KEYS; ATTEMPT_KEYS drop."""
     from llm_bawt.service.turn_admission import write_reservation
 
     store, sender, target = delivery_store
@@ -1732,77 +1605,17 @@ def test_rearm_keeps_audits_but_drops_per_attempt_keys(delivery_store):
     audits = {"recovery": {"cause": "orphaned_by_restart"}, "manual_settle": {"by": "snark"},
               "user_stop": {"bridge_state": "not_found"}}
     with store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET request_json=:j, status='aborted', ended_at=now() WHERE id=:id"), {
+        conn.execute(sa_text("UPDATE turn_logs SET request_json=:j WHERE id=:id"), {
             "id": original.turn_id,
             "j": json.dumps({"messages": [], **audits, "abort_cause": {"cause": "host_shutdown"}}),
         })
         write_reservation(conn, turn_id=original.turn_id, bot_id=target, user_id="operator",
                           user_prompt=original.message, request_json={"messages": [], "attempt": 2},
-                          trigger_message_id=original.user_message_id)
+                          trigger_message_id=original.user_message_id, assistant_message_id=str(uuid.uuid4()))
     rearmed = json.loads(TurnLogStore(store.config).get_turn(original.turn_id).request_json)
     assert rearmed["attempt"] == 2
     assert {key: rearmed[key] for key in audits} == audits
     assert "abort_cause" not in rearmed
-
-
-# TASK-1234 Fix 2: a re-arm keeps a bounded history of the attempts it replaced,
-# and created_at means "when the current attempt was admitted".
-def _end_attempt(store, turn_id, *, status, error, started, ended, request_json=None):
-    with store.engine.begin() as conn:
-        conn.execute(sa_text("""
-            UPDATE turn_logs SET status=:status, end_reason=:status, error_text=:error,
-                created_at=:started, ended_at=:ended, request_json=COALESCE(:j, request_json)
-            WHERE id=:id
-        """), {"id": turn_id, "status": status, "error": error, "started": started, "ended": ended,
-               "j": json.dumps(request_json) if request_json is not None else None})
-
-
-def _rearm(store, original, attempt):
-    from llm_bawt.service.turn_admission import write_reservation
-
-    with store.engine.begin() as conn:
-        assert write_reservation(conn, turn_id=original.turn_id, bot_id=original.target_bot_id, user_id="operator",
-                                 user_prompt=original.message, request_json={"messages": [], "attempt": attempt},
-                                 trigger_message_id=original.user_message_id)
-    return TurnLogStore(store.config).get_turn(original.turn_id)
-
-
-def test_rearm_records_each_started_attempt_and_restamps_created_at(delivery_store):
-    store, sender, target = delivery_store
-    original, _ = _enqueue(store, sender, target, "retried twice")
-    assert store.claim_next(target, claim_owner="owner", steer_capable=False)
-    first = datetime.now(timezone.utc) - timedelta(minutes=30)
-    _end_attempt(store, original.turn_id, status="error", error="HTTP 429 " + "x" * 600,
-                 started=first, ended=first + timedelta(minutes=7))
-    second = _rearm(store, original, 2)
-    assert second.status == "reserved" and second.ended_at is None
-    assert second.created_at.replace(tzinfo=second.created_at.tzinfo or timezone.utc) > first + timedelta(minutes=7)
-    history = json.loads(second.request_json)["attempts"]
-    assert len(history) == 1
-    assert (history[0]["n"], history[0]["status"], history[0]["end_reason"]) == (1, "error", "error")
-    assert datetime.fromisoformat(history[0]["started"]) == first
-    assert history[0]["error"].startswith("HTTP 429") and len(history[0]["error"]) == 500
-
-    # A re-arm of a reservation that never started records nothing.
-    assert json.loads(_rearm(store, original, 3).request_json)["attempts"] == history
-    _end_attempt(store, original.turn_id, status="aborted", error=None, started=first, ended=first)
-    third = json.loads(_rearm(store, original, 4).request_json)
-    assert [entry["n"] for entry in third["attempts"]] == [1, 2] and third["attempt"] == 4
-
-
-def test_rearm_history_is_bounded_to_the_newest_attempts(delivery_store):
-    from llm_bawt.service.turn_termination import ATTEMPT_HISTORY_LIMIT
-
-    store, sender, target = delivery_store
-    original, _ = _enqueue(store, sender, target, "retried many times")
-    assert store.claim_next(target, claim_owner="owner", steer_capable=False)
-    now = datetime.now(timezone.utc)
-    full = [{"n": n, "status": "error"} for n in range(1, ATTEMPT_HISTORY_LIMIT + 1)]
-    _end_attempt(store, original.turn_id, status="error", error="boom", started=now, ended=now,
-                 request_json={"messages": [], "attempts": full})
-    history = json.loads(_rearm(store, original, 2).request_json)["attempts"]
-    assert len(history) == ATTEMPT_HISTORY_LIMIT
-    assert [entry["n"] for entry in history] == list(range(2, ATTEMPT_HISTORY_LIMIT + 2))
 
 
 def test_sender_turn_is_stored_and_a_keyed_replay_keeps_the_first(delivery_store):

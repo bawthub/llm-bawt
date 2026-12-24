@@ -37,7 +37,6 @@ def test_native_committed_reset_history_has_zero_authorization_selects(world, mo
     from llm_bawt.mcp_server.client import MemoryClient
     from llm_bawt.mcp_server.task_association import TaskTurnCapabilityMiddleware
     from llm_bawt.service import chat_streaming
-    from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
     from llm_bawt.utils.history import HistoryManager
     from tests.test_mcp_approval_interceptor import FakeStore
@@ -142,9 +141,6 @@ def test_native_committed_reset_history_has_zero_authorization_selects(world, mo
                 return [Message(role="user", content=prompt)]
 
             llm.prepare_messages_for_query.side_effect = prepare
-            service._finalize_turn.side_effect = lambda **kw: persist("assistant", kw["response_text"])
-            service._turn_log_store.get_turn = Mock(return_value=None)
-            service._turn_log_store.reap_other_open_turns = Mock(return_value=[])
             llm.bot.uses_tools, llm.adapter = False, None
             llm._get_generation_kwargs = Mock(return_value={})
             llm.client.stream_raw = Mock(return_value=iter(("task answer",)))
@@ -152,8 +148,6 @@ def test_native_committed_reset_history_has_zero_authorization_selects(world, mo
                                 AsyncMock(return_value=(command, [], [], None)))
             monkeypatch.setattr(chat_streaming, "ToolEventCoordinator", Mock())
             monkeypatch.setattr(TurnStreamWorker, "_publish_unified", AsyncMock())
-            monkeypatch.setattr(TurnStreamFinalizer, "_finalize",
-                lambda finalizer, **kw: persist("assistant", finalizer.ctx.full_response_holder[0]))
             monkeypatch.setattr("llm_bawt.entity_presentation.EntityPresentationResolver",
                 lambda *_a: SimpleNamespace(resolve_many_safe=lambda refs: {
                     (r.entity_type, r.entity_id): r.to_dict() for r in refs}))
@@ -183,11 +177,12 @@ def test_native_committed_reset_history_has_zero_authorization_selects(world, mo
                 return await service.chat_completion(request)
 
             asyncio.run(run())
-            assert [entry["content"] for entry in stored] == [
-                command, RESET_CONFIRMATION if command == "/new" else "task answer"]
+            assert [entry["content"] for entry in stored] == [command]
+            assert [ended["response_text"] for ended in service._turn_log_store.ended] == [
+                RESET_CONFIRMATION if command == "/new" else "task answer"]
             assert all(entry["session_id"] == successor for entry in stored)
-            assert stages == ["preflight", "execution"] * 2
-            assert len(write_sql) == 2
+            assert stages == ["preflight", "execution"]
+            assert len(write_sql) == 1
             assert all(len(statements) == 1 and statements[0].startswith("INSERT") for statements in write_sql)
             assert cleanups == [None]
             assert all("x-llm-bawt-task-turn-context" not in {k.lower() for k in h} for h in headers)
@@ -205,6 +200,6 @@ def test_native_committed_reset_history_has_zero_authorization_selects(world, mo
                     "VALUES (:id, 'fixture_owner', 'fixture_other_user', 'active')"), {"id": foreign_session})
             with bind(native_proofs[0]), pytest.raises(RuntimeError, match="access_denied"):
                 client.add_message("user", "session spoof", session_id=foreign_session)
-            assert len(stored) == 3
+            assert len(stored) == 2
     finally:
         event.remove(world.engine, "before_cursor_execute", query)

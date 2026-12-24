@@ -9,7 +9,9 @@ import pytest
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.turn_admission import AdmissionClaim
-from tests.test_nonstream_turn_execution import _service
+from tests.test_nonstream_turn_execution import _isolate, _service
+
+__all__ = ["_isolate"]
 
 
 def test_retry_of_queued_new_does_not_rotate_durable_thread_twice(monkeypatch):
@@ -70,7 +72,7 @@ def test_retry_of_queued_new_does_not_rotate_durable_thread_twice(monkeypatch):
         with pytest.raises(RuntimeError, match="transient setup error"):
             asyncio.run(attempt())
     assert service._persist_turn_log.call_count == 2
-    assert service._update_turn_log.call_count == 2
+    assert [turn["status"] for turn in service._turn_log_store.ended] == ["error", "error"]
     llm.client.stream_raw.assert_not_called()
     assert service._rotate_chat_session.call_count == 1, (
         "same durable /new delivery rotated a second time on retry"

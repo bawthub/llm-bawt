@@ -12,8 +12,6 @@ from typing import Any, Mapping
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import Connection
 
-from .bot_types import is_native_turn
-from .inter_bot_delivery_claim import QUEUED
 from .inter_bot_delivery_ledger import DeliveryTransitionEvents
 from .inter_bot_delivery_record import DeliveryRecord
 from .inter_bot_inbox_claim import INBOX, inbox_marker
@@ -78,26 +76,6 @@ class DeliveryLeaseRecovery:
         return list(released)
 
     @staticmethod
-    def _settle_stopped_turn(conn: Connection, turn_id: str, *, audit_key: str = "user_stop") -> bool:
-        """Settle a stopped (or unreplayable) delivery's open turn in the caller's transaction."""
-        from sqlmodel import Session, select
-
-        from .service.turn_logs import TurnLog
-        from .service.turn_termination import settle_open_turn
-        from .service.turn_terminal_reservations import interrupt_protocol_reservation
-
-        if interrupt_protocol_reservation(conn, turn_id, audit_key=audit_key,
-                                          audit={"cause": "delivery_stopped"}):
-            return True
-        with Session(bind=conn) as session:
-            row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
-            return bool(row is not None and settle_open_turn(
-                session, row, audit_key=audit_key, now=datetime.now(timezone.utc), audit={
-                    "bridge_state": "lease_expired", "confirmed": False, "by": "recover_expired",
-                },
-            ))
-
-    @staticmethod
     def recover_expired(store, *, live_owner: str | None = None) -> list[DeliveryRecord]:
         """Recover expired claims; singleton fencing excludes live peers.
 
@@ -110,8 +88,8 @@ class DeliveryLeaseRecovery:
         if store.engine is None:
             return []
         from .service.session_lifecycle.recovery import NewSessionRecovery
+        from .service.turn_terminal_reservations import interrupt_protocol_reservation
         recovered: list[DeliveryRecord] = []
-        settled_turn_ids: list[str] = []
         orphan = (" OR (d.delivery_mode='turn' AND t.ended_at IS NOT NULL"
                   " AND d.claim_owner IS DISTINCT FROM :live_owner)") if live_owner else ""
         with store.engine.begin() as conn:
@@ -152,7 +130,6 @@ class DeliveryLeaseRecovery:
                     continue
                 is_turn = row.get("delivery_mode") != "steer"
                 expired = False
-                native_interrupted = False
                 accepted = row.get("transport_accepted_at") is not None
                 if (is_turn and row.get("turn_protocol_state") not in (None, "reserved")
                         and row.get("turn_ended_at") is None):
@@ -234,14 +211,6 @@ class DeliveryLeaseRecovery:
                 ):
                     expired = True
                     assignments = "status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, last_error=:error"
-                elif (is_turn and is_native_turn(row.get("metadata_json"))
-                      and row.get("turn_status") not in (None, "reserved")):
-                    # TASK-2817: an in-process chat turn has no bridge dedupe to
-                    # reattach to. Once it may have run (and fired tools such as
-                    # notify_user) it is settled, never replayed.
-                    native_interrupted = True
-                    assignments = ("status='FAILED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, "
-                                   "next_retry_at=NULL, last_error='native chat turn interrupted; not replayed'")
                 elif int(row["attempt_count"] or 0) < int(row["max_attempts"] or 0):
                     assignments = "status='QUEUED', claim_token=NULL, claim_owner=NULL, lease_expires_at=NULL, available_at=now(), next_retry_at=now(), last_error='delivery lease expired; retrying same logical message'"
                 else:
@@ -254,37 +223,12 @@ class DeliveryLeaseRecovery:
                 if is_turn and not user_stopped and row.get("turn_ended_at") is not None:
                     updated = _stamp_start_terminal(conn, updated) or updated
                 DeliveryTransitionEvents.stage(conn, updated, reason_code=reason_code if user_stopped else "lease_recovery")
-                if native_interrupted and DeliveryLeaseRecovery._settle_stopped_turn(
-                        conn, row["turn_id"], audit_key="recovery"):
-                    settled_turn_ids.append(row["turn_id"])
                 if user_stopped:
                     # TASK-1232 P4: a user Stop ends the turn too. Settling only
                     # the delivery leaves an open turn blocking later messages.
-                    if DeliveryLeaseRecovery._settle_stopped_turn(conn, row["turn_id"]):
-                        settled_turn_ids.append(row["turn_id"])
-                if updated["status"] == QUEUED and is_turn:
-                    # TASK-2142: a row the run already consumed carries the
-                    # chat payload, not the reservation's delivery link. Re-stamp
-                    # it so the reservation sweep can tie the re-armed row to
-                    # this delivery and settle it if the delivery never runs again.
-                    # TASK-1256: a run that started before its lease expired is
-                    # its own attempt. Record it in ``attempts`` now, because the
-                    # next claim sees a ``reserved`` row and records nothing.
-                    conn.execute(sa_text("""
-                        UPDATE turn_logs SET status='reserved', ended_at=NULL,
-                            end_reason=NULL, error_text=NULL,
-                            request_json=CAST(:request_json AS jsonb)::text
-                        WHERE id=:turn_id AND ended_at IS NULL
-                          AND terminal_protocol_state IS NULL
-                    """), {
-                        "turn_id": row["turn_id"],
-                        "request_json": DeliveryLeaseRecovery._archived_rearm_payload(
-                            conn, row["turn_id"], row["id"]),
-                    })
+                    interrupt_protocol_reservation(
+                        conn, row["turn_id"], audit_key="user_stop", audit={"cause": "delivery_stopped"})
                 recovered.append(DeliveryRecord.from_mapping(updated))
-        from .service.turn_termination import reconcile_finished_tool_safely
-        for turn_id in settled_turn_ids:
-            reconcile_finished_tool_safely(store.engine, turn_id=turn_id)
         # TASK-1258: a turn its host killed on a whole-stack restart gets the
         # same restart retry as the live dispatcher's aborted branch. Every
         # sweep finishes pending ones, including those an earlier sweep left.
@@ -294,76 +238,3 @@ class DeliveryLeaseRecovery:
         from .delivery.recovery import settle_ended_parked
         recovered.extend(settle_ended_parked(store))
         return recovered
-
-    @staticmethod
-    def _archived_rearm_payload(conn: Connection, turn_id: str, delivery_id: str) -> str:
-        """``request_json`` for re-arming an open turn row after a lease expiry.
-
-        A started attempt (status other than ``reserved``) is closed into
-        ``attempts`` through the shared history writer, as an ``aborted``
-        attempt ending now; per-attempt keys drop. A never-started reservation
-        keeps its payload. Either way the row stays tied to its delivery.
-        """
-        from .service.turn_termination import ATTEMPT_KEYS, rearm_request_payload, turn_payload
-        lock = " FOR NO KEY UPDATE" if conn.dialect.name == "postgresql" else ""
-        prior = conn.execute(sa_text(
-            "SELECT request_json, status, end_reason, error_text, created_at, ended_at"
-            " FROM turn_logs WHERE id=:id" + lock
-        ), {"id": turn_id}).mappings().first()
-        payload = turn_payload(prior["request_json"] if prior else None)
-        if prior is not None and prior["status"] != "reserved":
-            for key in ATTEMPT_KEYS:
-                payload.pop(key, None)
-        # Stamp the recovered reservation's owner after dropping old attempt
-        # metadata; prior batch followers must not survive into the new claim.
-        payload["inter_bot_delivery_id"] = str(delivery_id)
-        if prior is None or prior["status"] == "reserved":
-            return json.dumps(payload, ensure_ascii=False, default=str)
-        started = {
-            **dict(prior), "status": "aborted", "end_reason": "aborted",
-            "ended_at": datetime.now(timezone.utc),
-            "error_text": prior["error_text"] or "delivery lease expired before the attempt finished",
-        }
-        return rearm_request_payload(started, payload)
-
-    @staticmethod
-    def settle_withdrawn_turn(conn: Connection, turn_id: str | None, *, cause: str) -> bool:
-        """End the re-armed reservation of a QUEUED delivery that was just cancelled.
-
-        TASK-2142: ``recover_expired`` re-arms a requeued delivery's turn row as
-        ``reserved`` so its next claim reuses it. A QUEUED delivery cancelled
-        instead (approval withdrawn, fenced at claim) has no next claim, and an
-        open reserved row would wedge the target's queue. Only an open
-        ``reserved`` row that never started is ended here (``aborted``, the
-        cause in its ``recovery`` audit, like a Stop on a reservation). A row
-        with execution evidence may belong to a bridge run an app-only restart
-        left running: it stays fenced until the recovery sweep's
-        ``orphan_turns`` probe proves the run gone (review r1 B1).
-        """
-        if not turn_id:
-            return False
-        from sqlmodel import Session, select
-
-        from .service.turn_logs import TurnLog
-        from .service.turn_termination import settle_open_turn
-
-        with Session(bind=conn) as session:
-            row = session.exec(select(TurnLog).where(
-                TurnLog.id == turn_id, TurnLog.status == "reserved",
-                TurnLog.ended_at.is_(None),  # type: ignore[union-attr]
-            ).with_for_update(key_share=True)).first()
-            if row is None or row.agent_request_id or row.agent_session_key or row.response_text:
-                return False
-            if conn.execute(sa_text("SELECT 1 FROM tool_call_records WHERE turn_id=:id LIMIT 1"),
-                            {"id": turn_id}).first():
-                return False
-            if row.terminal_protocol_state == "reserved":
-                from .service.turn_terminal_reservations import interrupt_protocol_reservation
-                return interrupt_protocol_reservation(conn, turn_id,
-                                                      audit={"cause": cause, "by": "delivery_cancelled"})
-            settled = bool(settle_open_turn(
-                session, row, audit_key="recovery", now=datetime.now(timezone.utc),
-                audit={"cause": cause, "by": "delivery_cancelled"},
-            ))
-            session.flush()
-            return settled

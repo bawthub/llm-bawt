@@ -96,8 +96,8 @@ def test_failed_turn_is_logged_as_an_error(_isolate):
     service = _service(Mock(side_effect=FAILURE), model_type="openai")
     with pytest.raises(FailedModelReply):
         asyncio.run(service.chat_completion(_claimed(_request())))
-    logged = [call.kwargs for call in service._update_turn_log.call_args_list if call.kwargs.get("status") == "error"]
-    assert [entry["error_text"] for entry in logged] == [str(FAILURE)]
+    assert [(turn["status"], turn["error_text"]) for turn in service._turn_log_store.ended] == [
+        ("error", str(FAILURE))]
 
 
 def test_protocol_turn_commits_the_provider_error(_isolate, monkeypatch):

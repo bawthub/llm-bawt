@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import copy
 import json
 import threading
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from unittest.mock import Mock
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, text, update
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session
 
@@ -46,6 +47,44 @@ def insert_turn(engine, *, legacy=False, expired_owner=True, unbound=False, **ov
         session.add(row)
         session.commit()
     return values["id"]
+
+
+def start_run(engine, turn_id, **values):
+    """Turn a reserved or hand-made row into the running one its worker would own."""
+    with engine.begin() as connection:
+        row = connection.execute(select(
+            TurnLog.assistant_message_id, TurnLog.history_session_id).where(TurnLog.id == turn_id)).one()
+        connection.execute(update(TurnLog).where(TurnLog.id == turn_id).values({
+            "status": "streaming", **protocol_insert_fields(
+                connection=connection,
+                assistant_message_id=row.assistant_message_id or str(uuid.uuid4()),
+                history_session_id=row.history_session_id or str(uuid.uuid4()),
+            ), **values,
+        }))
+    return current_lease(engine, turn_id)
+
+
+def current_lease(engine, turn_id):
+    """The lease the turn's current follower holds."""
+    row = read(engine, turn_id)
+    return FollowerLease(row.id, row.follower_owner, row.follower_lease_until, row.assistant_message_id)
+
+
+def publishing(store):
+    """An ending for *store* that waits for Redis, as one with a Redis configured does."""
+    store, config = copy.copy(store), getattr(store, "config", None)
+    redis = {"REDIS_URL": "redis://fixture-unused"}
+    store.config = config.model_copy(update=redis) if hasattr(config, "model_copy") else SimpleNamespace(**redis)
+    return TurnTerminalProtocol(store)
+
+
+def end_turn(store, turn_id, *, status="ok", end_reason="stop", **candidate):
+    """End an open turn on *store* the way its worker does; False if it had already ended."""
+    ending = TurnTerminalProtocol(store)
+    if (row := read(store.engine, turn_id)) is not None and row.ended_at is None and (
+            row.terminal_protocol_state in (None, "binding")):
+        start_run(store.engine, turn_id, status=row.status)
+    return ending._commit(turn_id, lease=None, status=status, end_reason=end_reason, **candidate).won
 
 
 def read(engine, turn_id):
@@ -633,9 +672,8 @@ def test_live_usage_is_checkpointed_through_the_lease(protocol):
     from llm_bawt.service.turn_usage import TurnUsageCoordinator
 
     turn, lease = _leased(protocol)
-    refused = Mock(side_effect=AssertionError("unleased write"))
     follower = SimpleNamespace(record_progress=lambda **fields: protocol.record_progress(lease, **fields))
-    usage = TurnUsageCoordinator(SimpleNamespace(update_turn=refused), follower)
+    usage = TurnUsageCoordinator(follower)
     seen = dict(turn_id=turn, trigger_message_id=None, bot_id="b", user_id="u", model="m")
     assert usage.capture(**seen, token_usage={"input_tokens": 3}) is not None
     assert json.loads(read(protocol.engine, turn).token_usage_json)["input_tokens"] == 3

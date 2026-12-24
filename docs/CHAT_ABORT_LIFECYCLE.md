@@ -31,10 +31,10 @@ unknown unless a trusted identity mechanism supplies one.
    They are retryable against the same exact request. No timer hides the turn
    and no synthetic completion claims that execution stopped.
 
-The existing explicit stale-reaper timeout repair is retained only for ordinary
-abandoned turns. Reaping excludes registered live workers and cancellation intent,
-and settles unresolved tools transactionally for rows it does terminate. Other
-terminal outcomes cannot regress/reopen. The request audit survives final
+There is no stale-turn reaper. Every turn ends through `TurnTerminalProtocol`,
+held by the worker's lease; when that worker is gone, startup recovery and the
+terminal pump end the turn from recorded evidence. Unresolved tools settle in the
+same transaction. Terminal outcomes cannot regress/reopen. The request audit survives final
 prompt-payload replacement and records the acknowledgement outcome and timestamp.
 
 ## Tools

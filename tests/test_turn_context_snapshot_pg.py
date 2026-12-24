@@ -10,6 +10,7 @@ from llm_bawt.agent_context import AgentContextStore
 from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, PARENT_TABLES, ensure_bot_partitions, partition_name
 from tests.pg_isolation import require_test_db_config
+from tests.test_turn_terminal_protocol import end_turn, start_run
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 @pytest.fixture
@@ -80,9 +81,8 @@ def test_completion_writes_bot_owner_session_snapshot(rig):
     job, bot, user, old, _ = rig
     turn_id = add_turn(rig, finished=False)
     store = TurnLogStore(job.config)
-    store.update_turn(turn_id=turn_id, status="ok", end_reason="stop",
-                      token_usage={"resident_tokens": 100001},
-                      agent_session_key="test-provider-key")
+    start_run(job.engine, turn_id, agent_session_key="test-provider-key")
+    end_turn(store, turn_id, status="ok", end_reason="stop", token_usage={"resident_tokens": 100001})
     with job.engine.connect() as conn:
         snapshot = conn.execute(text("""
             SELECT session_metadata->'context_stats' FROM sessions WHERE id=:id
@@ -113,7 +113,7 @@ def test_missing_trigger_defers_projection_until_owner_is_known(rig):
     job, bot, user, active, _ = rig
     old = add_turn(rig, finished=False)
     store = TurnLogStore(job.config)
-    store.update_turn(turn_id=old, status="ok", end_reason="stop",
+    end_turn(store, old, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 120001})
     missing_message = str(uuid.uuid4())
     pending = f"turn-{uuid.uuid4().hex}"
@@ -121,7 +121,7 @@ def test_missing_trigger_defers_projection_until_owner_is_known(rig):
         turn_id=pending, request_id=None, path="/test", stream=True,
         model=None, bot_id=bot, user_id=user, status="streaming", latency_ms=None,
         user_prompt="pending", request_payload={"messages": [{"role": "user", "id": missing_message}]},
-        response_text="", tool_calls=None, trigger_message_id=missing_message,
+        response_text="", tool_calls=None, trigger_message_id=missing_message, assistant_message_id=str(uuid.uuid4()),
     )
     health = job.context.health(bot_id=bot, user_id=user, backend="claude-code",
                                 configured_ceiling=372000)
@@ -133,7 +133,7 @@ def test_missing_trigger_defers_projection_until_owner_is_known(rig):
             INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
             VALUES (:bot, :id, 'user', 'pending', 1, :session)
         """), {"bot": bot, "id": missing_message, "session": active})
-    store.update_turn(turn_id=pending, status="ok", end_reason="stop",
+    end_turn(store, pending, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 5000})
     assert job.context.health(bot_id=bot, user_id=user, backend="claude-code",
                               configured_ceiling=372000)["resident_prompt_tokens"] == 5000
@@ -146,7 +146,7 @@ def test_archived_trigger_does_not_invalidate_active_snapshot(rig):
     job, bot, user, active, _ = rig
     old = add_turn(rig, finished=False)
     store = TurnLogStore(job.config)
-    store.update_turn(turn_id=old, status="ok", end_reason="stop",
+    end_turn(store, old, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 120001})
     archived, message = str(uuid.uuid4()), str(uuid.uuid4())
     with job.engine.begin() as conn:
@@ -160,7 +160,7 @@ def test_archived_trigger_does_not_invalidate_active_snapshot(rig):
         stream=False, model=None, bot_id=bot, user_id=user, status="streaming",
         latency_ms=None, user_prompt="archived",
         request_payload={"messages": [{"role": "user", "id": message}]},
-        response_text="", tool_calls=None, trigger_message_id=message,
+        response_text="", tool_calls=None, trigger_message_id=message, assistant_message_id=str(uuid.uuid4()),
     )
     with job.engine.connect() as conn:
         snapshot = conn.execute(text("""
@@ -172,7 +172,7 @@ def test_archived_trigger_does_not_invalidate_active_snapshot(rig):
             INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
             VALUES (:bot, :id, 'user', 'archived', 1, :session)
         """), {"bot": bot, "id": message, "session": archived})
-    store.update_turn(turn_id=archived_turn, status="error", end_reason="upstream_error")
+    end_turn(store, archived_turn, status="error", end_reason="upstream_error")
     with job.engine.connect() as conn:
         rows = conn.execute(text("""
             SELECT id, session_metadata->'context_stats' AS snapshot
@@ -191,7 +191,7 @@ def test_admission_and_terminal_insert_invalidate_older_session_snapshot(rig):
     job, bot, user, old, _ = rig
     first = add_turn(rig, finished=False)
     store = TurnLogStore(job.config)
-    store.update_turn(turn_id=first, status="ok", end_reason="stop",
+    end_turn(store, first, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 120001})
     message_id = str(uuid.uuid4())
     with job.engine.begin() as conn:
@@ -204,13 +204,13 @@ def test_admission_and_terminal_insert_invalidate_older_session_snapshot(rig):
         turn_id=second, request_id=None, path="/test", stream=False,
         model=None, bot_id=bot, user_id=user, status="streaming", latency_ms=None,
         user_prompt="later", request_payload={"messages": [{"role": "user", "id": message_id}]},
-        response_text="", tool_calls=None, trigger_message_id=message_id,
+        response_text="", tool_calls=None, trigger_message_id=message_id, assistant_message_id=str(uuid.uuid4()),
     )
     health = job.context.health(bot_id=bot, user_id=user, backend="claude-code",
                                 configured_ceiling=372000)
     assert health["usage_turn_id"] == second
     assert health["resident_prompt_tokens"] is None
-    store.update_turn(turn_id=second, status="error", end_reason="upstream_error")
+    end_turn(store, second, status="error", end_reason="upstream_error")
     third_message_id = str(uuid.uuid4())
     with job.engine.begin() as conn:
         conn.execute(text("""
@@ -220,10 +220,11 @@ def test_admission_and_terminal_insert_invalidate_older_session_snapshot(rig):
     third = f"turn-{uuid.uuid4().hex}"
     store.save_turn(
         turn_id=third, request_id=None, path="/test", stream=False,
-        model=None, bot_id=bot, user_id=user, status="error", latency_ms=None,
+        model=None, bot_id=bot, user_id=user, status="streaming", latency_ms=None,
         user_prompt="terminal", request_payload={"messages": [{"role": "user", "id": third_message_id}]},
-        response_text="", tool_calls=None, trigger_message_id=third_message_id,
+        response_text="", tool_calls=None, trigger_message_id=third_message_id, assistant_message_id=str(uuid.uuid4()),
     )
+    end_turn(store, third, status="error", end_reason="upstream_error")
     health = job.context.health(bot_id=bot, user_id=user, backend="claude-code",
                                 configured_ceiling=372000)
     assert health["usage_turn_id"] == third and health["resident_prompt_tokens"] is None
@@ -250,14 +251,16 @@ def test_completion_snapshot_is_owner_scoped(rig):
             INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)
             VALUES (:bot, :id, 'user', 'other', 1, :session)
         """), {"bot": bot, "id": message_id, "session": other_session})
-    TurnLogStore(job.config).save_turn(
-        turn_id=f"turn-{uuid.uuid4().hex}", request_id=None,
+    store, turn_id = TurnLogStore(job.config), f"turn-{uuid.uuid4().hex}"
+    store.save_turn(
+        turn_id=turn_id, request_id=None,
         path="/test", stream=False, model=None, bot_id=bot, user_id=other_user,
-        status="ok", latency_ms=None, user_prompt="other",
+        status="streaming", latency_ms=None, user_prompt="other",
         request_payload={"messages": [{"role": "user", "id": message_id}]},
-        response_text="ok", tool_calls=None, trigger_message_id=message_id,
-        token_usage={"resident_tokens": 120001},
+        response_text="", tool_calls=None, trigger_message_id=message_id,
+        assistant_message_id=str(uuid.uuid4()),
     )
+    end_turn(store, turn_id, token_usage={"resident_tokens": 120001})
     with job.engine.connect() as conn:
         rows = conn.execute(text("""
             SELECT id, session_metadata->'context_stats' AS snapshot
@@ -286,9 +289,9 @@ def test_late_older_completion_cannot_overwrite_tied_newer_turn(rig):
             """), {"id": turn_id, "bot": bot, "user": user,
                    "message": message_id})
     store = TurnLogStore(job.config)
-    store.update_turn(turn_id=newer, status="ok", end_reason="stop",
+    end_turn(store, newer, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 120001})
-    store.update_turn(turn_id=older, status="ok", end_reason="stop",
+    end_turn(store, older, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 5000})
     health = job.context.health(bot_id=bot, user_id=user, backend="claude-code",
                                 configured_ceiling=372000)
@@ -302,31 +305,23 @@ def test_late_older_completion_cannot_overwrite_tied_newer_turn(rig):
 
 
 
-def test_orphan_reap_invalidates_older_session_snapshot(rig):
+def test_an_interrupted_turn_invalidates_the_older_session_snapshot(rig):
     from llm_bawt.service.turn_logs import TurnLogStore
 
     job, bot, user, old, message_id = rig
     first = add_turn(rig, finished=False)
     store = TurnLogStore(job.config)
-    store.update_turn(turn_id=first, status="ok", end_reason="stop",
+    end_turn(store, first, status="ok", end_reason="stop",
                       token_usage={"resident_tokens": 120001})
     abandoned = f"turn-{uuid.uuid4().hex}"
-    current = f"turn-{uuid.uuid4().hex}"
-    with job.engine.begin() as conn:
-        for turn_id, minutes in ((abandoned, 2), (current, 1)):
-            conn.execute(text("""
-                INSERT INTO turn_logs (id, created_at, path, stream, bot_id,
-                    user_id, status, user_prompt, response_text, trigger_message_id)
-                VALUES (:id, now()-make_interval(mins=>:minutes), '/test',
-                    false, :bot, :user, 'streaming', '', '', :message)
-            """), {"id": turn_id, "minutes": minutes, "bot": bot,
-                   "user": user, "message": message_id})
-    assert store.reap_other_open_turns(bot_id=bot, current_turn_id=current) == [
-        {"id": abandoned, "user_id": user, "balance_update": None}
-    ]
+    store.save_turn(
+        turn_id=abandoned, request_id=None, path="/test", stream=False,
+        model=None, bot_id=bot, user_id=user, status="streaming", latency_ms=None,
+        user_prompt="", request_payload={}, response_text="", tool_calls=None,
+        trigger_message_id=message_id, assistant_message_id=str(uuid.uuid4()),
+    )
+    end_turn(store, abandoned, status="timeout", end_reason="orphaned")
     health = job.context.health(bot_id=bot, user_id=user, backend="claude-code",
                                 configured_ceiling=372000)
     assert health["usage_turn_id"] == abandoned
     assert health["resident_prompt_tokens"] is None
-    with job.engine.connect() as conn:
-        conn.execute(text("DELETE FROM turn_logs WHERE id=:id"), {"id": current})

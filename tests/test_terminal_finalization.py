@@ -27,7 +27,6 @@ def stream_case(protocol, monkeypatch):
     store = SimpleNamespace(
         get_turn=lambda turn_id: read(protocol.engine, turn_id),
         changed_files_summary=Mock(return_value={"files": [{"path": "frozen.txt"}]}),
-        update_turn=Mock(side_effect=AssertionError("generic terminal writer forbidden")),
     )
     ctx = finalizer_context(store, monkeypatch, partial=" final **reply** ")
     ctx.turn_log_id = turn
@@ -38,9 +37,7 @@ def stream_case(protocol, monkeypatch):
     ctx.stream_text_offset = 23
     ctx.llm_bawt = SimpleNamespace(
         adapter=SimpleNamespace(clean_output=lambda text: text.strip()),
-        finalize_response=Mock(side_effect=AssertionError("mutable history forbidden")),
     )
-    ctx.svc._finalize_turn = Mock(side_effect=AssertionError("legacy finalizer forbidden"))
     ctx.svc._extract_agent_backend_tool_calls = Mock(return_value=[])
     ctx.svc._resolve_turn_token_usage = Mock(return_value={"input_tokens": 7, "output_tokens": 3})
     project = Mock()
@@ -49,12 +46,11 @@ def stream_case(protocol, monkeypatch):
     )
     bump = Mock()
     monkeypatch.setattr("llm_bawt.service.turn_stream_finalize.bump_after_finalize", bump)
-    direct = Mock(side_effect=AssertionError("unacknowledged terminal event forbidden"))
     finalizer = TurnStreamFinalizer(
-        ctx, publish_event_direct=direct,
+        ctx,
         enrich_attachment_refs=lambda refs: [{**ref, "url": "/frozen"} for ref in refs],
     )
-    return ctx, finalizer, project, bump, direct
+    return ctx, finalizer, project, bump
 
 
 def snapshot(protocol, ctx):
@@ -62,7 +58,7 @@ def snapshot(protocol, ctx):
 
 
 def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_case):
-    ctx, finalizer, project, bump, direct = stream_case
+    ctx, finalizer, project, bump = stream_case
     ctx.tool_context_holder[0] = "[Read]\nfrozen result"
     ctx.reasoning_holder[0] = "frozen reasoning"
     ctx.agent_attachments_holder[:] = [{"asset_id": "image"}]
@@ -97,10 +93,6 @@ def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_
     )
     assert ctx.full_response_holder[0] == "final **reply**"
     assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
-    ctx.svc._finalize_turn.assert_not_called()
-    ctx.llm_bawt.finalize_response.assert_not_called()
-    ctx.svc._turn_log_store.update_turn.assert_not_called()
-    direct.assert_not_called()
     bump.assert_called_once()
 
 
@@ -136,7 +128,7 @@ def test_a_failed_confirmation_lookup_commits_nothing(protocol, stream_case, mon
 
 
 def test_stream_stop_winner_is_the_only_history_and_publication_source(protocol, stream_case):
-    ctx, finalizer, project, bump, _ = stream_case
+    ctx, finalizer, project, bump = stream_case
     winner = protocol.interrupt(
         ctx.turn_log_id, status="aborted", end_reason="aborted", response_text="Stop-owned partial",
     ).snapshot
@@ -148,8 +140,8 @@ def test_stream_stop_winner_is_the_only_history_and_publication_source(protocol,
     project.assert_called_once()
 
 
-def test_stream_error_survives_the_guarded_legacy_writer(protocol, stream_case):
-    ctx, finalizer, _, _, _ = stream_case
+def test_stream_error_is_marked_in_the_saved_reply(protocol, stream_case):
+    ctx, finalizer, *_ = stream_case
     ctx.terminal_error_text = "backend failed"
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
@@ -160,9 +152,43 @@ def test_stream_error_survives_the_guarded_legacy_writer(protocol, stream_case):
     assert "backend failed" in frozen["response_text"]
 
 
+@pytest.mark.parametrize("partial", [
+    "",
+    "Partial **answer**.",
+    "First **paragraph**.\n\nLast sentence.",
+    "First **paragraph**.\n\n",
+])
+def test_upstream_error_speech_retains_failure_marker_and_offsets(protocol, stream_case, partial):
+    ctx, finalizer, *_ = stream_case
+    ctx.full_response_holder[0] = partial
+    ctx.terminal_error_text = "Backend unavailable."
+    ctx.tts_scrubber = StreamingTTSScrubber()
+    prefix = ctx.tts_scrubber.feed(partial)
+    finalizer.finalize(prepared_messages=[])
+    frozen = snapshot(protocol, ctx)
+    assert frozen["tts_tail"]["tts_offset"] == len(prefix)
+    spoken = frozen["completion"]["tts_text"]
+    assert spoken == prefix + frozen["tts_tail"]["delta"]
+    assert spoken.count("Turn failed") == 1 and "Backend unavailable." in spoken
+    assert "**" not in spoken
+    if partial:
+        assert ("Partial answer." if partial.startswith("Partial") else "First paragraph.") in spoken
+    if "Last sentence." in partial:
+        assert "Last sentence." in spoken
+
+
+def test_an_approval_that_could_not_be_saved_is_the_turns_reason(protocol, stream_case):
+    ctx, finalizer, *_ = stream_case
+    ctx.approval_persist_failed_holder[0] = {"error": "approval DB unavailable"}
+    finalizer.finalize(prepared_messages=[])
+    completion = snapshot(protocol, ctx)["completion"]
+    assert completion["end_reason"] == "approval_persist_failed"
+    assert "approval DB unavailable" in completion["error_text"]
+
+
 @pytest.mark.parametrize("cancelled", [False, True])
 def test_empty_stream_still_commits_explicit_terminal(protocol, stream_case, cancelled):
-    ctx, finalizer, _, _, _ = stream_case
+    ctx, finalizer, *_ = stream_case
     ctx.full_response_holder[0] = ""
     ctx.cancelled_holder[0] = cancelled
     finalizer.finalize(prepared_messages=[])
@@ -172,7 +198,7 @@ def test_empty_stream_still_commits_explicit_terminal(protocol, stream_case, can
 
 
 def test_empty_model_reply_commits_empty_response_error(protocol, stream_case):
-    ctx, finalizer, _, _, _ = stream_case
+    ctx, finalizer, *_ = stream_case
     ctx.full_response_holder[0] = ""
     ctx.empty_response = True
     finalizer.finalize(prepared_messages=[])
@@ -185,7 +211,7 @@ def test_empty_model_reply_commits_empty_response_error(protocol, stream_case):
 
 @pytest.mark.parametrize("reason", ["question", "approval"])
 def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reason):
-    ctx, finalizer, project, _, _ = stream_case
+    ctx, finalizer, project, _ = stream_case
     ctx.full_response_holder[0] = ""
     getattr(ctx, f"{reason}_id_holder")[0] = "deferred-id"
     ctx.svc._pending_question_store = SimpleNamespace(get=lambda _id: None)
@@ -204,7 +230,7 @@ def test_textless_deferral_is_completed_not_timeout(protocol, stream_case, reaso
     ({"house": "h1", "end_turn": True}, True, "timeout"),
 ], ids=["moved", "already-there", "failed"])
 def test_textless_turn_ended_by_a_house_move_is_completed(protocol, stream_case, result, is_error, status):
-    ctx, finalizer, _, _, _ = stream_case
+    ctx, finalizer, *_ = stream_case
     ctx.full_response_holder[0] = ""
     ctx.tool_call_details_holder[:] = [{
         "tool": "mcp__bawthub__self_house", "parameters": {"action": "move_in"}, "call_id": "call-1",
@@ -217,34 +243,32 @@ def test_textless_turn_ended_by_a_house_move_is_completed(protocol, stream_case,
 
 
 def test_projection_failure_never_changes_or_republishes_the_committed_candidate(protocol, stream_case):
-    ctx, finalizer, project, _, direct = stream_case
+    ctx, finalizer, project, _ = stream_case
     project.side_effect = ConnectionError("Redis unavailable")
     finalizer.finalize(prepared_messages=[])
     row = read(protocol.engine, ctx.turn_log_id)
     assert row.terminal_protocol_state == "pending" and row.ended_at
     assert snapshot(protocol, ctx)["response_text"] == "final **reply**"
-    direct.assert_not_called()
     assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
 
 
 def test_commit_failure_publishes_no_speculative_success(protocol, stream_case, monkeypatch):
-    ctx, finalizer, project, _, direct = stream_case
+    ctx, finalizer, project, _ = stream_case
     monkeypatch.setattr(protocol, "commit", Mock(side_effect=ConnectionError("DB unavailable")))
     finalizer.finalize(prepared_messages=[])
     assert read(protocol.engine, ctx.turn_log_id).terminal_snapshot_json is None
     project.assert_not_called()
-    direct.assert_not_called()
     assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
 
 
-def test_terminal_preparation_has_no_history_side_effect_and_preserves_tool_inputs():
+def test_terminal_preparation_preserves_tool_inputs():
     calls = [{"tool": "Read", "result": "result"}]
     original = deepcopy(calls)
     svc = SimpleNamespace(
         _extract_agent_backend_tool_calls=Mock(return_value=[]),
         _resolve_turn_token_usage=lambda llm, usage: usage,
     )
-    llm = SimpleNamespace(adapter=None, finalize_response=Mock())
+    llm = SimpleNamespace(adapter=None)
     result = prepare_terminal_content(
         svc, llm, response_text="answer", tool_context="", tool_call_details=calls,
         token_usage={"input_tokens": 4},
@@ -254,11 +278,10 @@ def test_terminal_preparation_has_no_history_side_effect_and_preserves_tool_inpu
         "advertised_tools": None,
     }}
     assert calls == original
-    llm.finalize_response.assert_not_called()
 
 
 def test_unbound_stream_failure_never_prepares_cached_usage_or_invents_history(protocol, stream_case):
-    ctx, finalizer, project, _, _ = stream_case
+    ctx, finalizer, project, _ = stream_case
     turn = insert_turn(protocol.engine, unbound=True)
     ctx.turn_log_id, ctx.terminal_history_session_id = turn, None
     ctx.terminal_follower = Mock(protocol=protocol, lease=protocol.claim(turn))
@@ -306,7 +329,7 @@ def test_a_leased_turn_still_compacts_and_writes_the_debug_log(protocol, stream_
     from llm_bawt.memory.session_compaction import CompactionWindow
     from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 
-    ctx, finalizer, project, _, _ = stream_case
+    ctx, finalizer, project, _ = stream_case
     svc = type("Service", (TurnLifecycleMixin,), {})()
     vars(svc).update(vars(ctx.svc))
     order, tasks, debug = Mock(), [], Mock()
@@ -333,7 +356,7 @@ def test_a_leased_turn_still_compacts_and_writes_the_debug_log(protocol, stream_
 
 
 def test_the_ending_records_which_tools_the_turn_was_offered(protocol, stream_case):
-    ctx, finalizer, _, _, _ = stream_case
+    ctx, finalizer, *_ = stream_case
     ctx.llm_bawt.advertised_tools = {"tools": ["search"], "tool_search_lists": []}
     finalizer.finalize(prepared_messages=[])
     payload = json.loads(read(protocol.engine, ctx.turn_log_id).request_json)
@@ -345,7 +368,7 @@ def test_the_bridges_own_cancel_keeps_its_cause(protocol, stream_case):
     from agent_bridge.abort_contract import HOST_SHUTDOWN
     from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
 
-    ctx, finalizer, _, _, _ = stream_case
+    ctx, finalizer, *_ = stream_case
     ctx.cancelled_holder[0], ctx.abort_cause = True, HOST_SHUTDOWN
     finalizer.finalize(prepared_messages=[])
     row = read(protocol.engine, ctx.turn_log_id)

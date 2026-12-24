@@ -40,6 +40,7 @@ def rig(monkeypatch):
         is_agent_backend=False, tts_scrubber=None, stream_text_offset=None,
         _upstream_model=[None], token_usage_holder=[None], agent_attachments_holder=[],
         reasoning_holder=[""], model_alias="fixture-model", _redis_sub=None,
+        terminal_follower=Mock(),
     )
     out = SimpleNamespace(
         ctx=ctx, llm=llm, client=client, schema=schema, events=events, queued=queued,
@@ -62,9 +63,7 @@ class _Wired:
         rig = self.rig
         inner = NativeToolStream(rig.ctx).stream(messages, gen_kwargs)
         interceptor = ToolEventInterceptor(
-            rig.ctx, svc=SimpleNamespace(_update_turn_log=Mock(), config=None,
-                                         _turn_log_store=SimpleNamespace(
-                                             reap_other_open_turns=Mock(return_value=[]))),
+            rig.ctx, svc=SimpleNamespace(config=None, _turn_log_store=SimpleNamespace()),
             publish_event_direct=lambda event: rig.publish(event),
             persist_publish_approval=Mock(), persist_publish_await=Mock(),
             changed_files=SimpleNamespace(persist=Mock(return_value=None)),
@@ -73,7 +72,6 @@ class _Wired:
             scheduled_notices=SimpleNamespace(observe=Mock()),
             tool_calls=PendingToolCallCorrelator(),
             exec_stamps=SimpleNamespace(on_executing=Mock(), on_tool_started=Mock()),
-            confirmed_start_reaped=[True],
         )
         def texts():
             for item in interceptor.run(inner):

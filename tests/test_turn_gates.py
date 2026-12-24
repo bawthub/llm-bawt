@@ -141,7 +141,7 @@ def test_a_missing_turn_drains_on_member_row_evidence_or_never_bound(row, expect
 
 
 def test_execution_exit_survives_late_turn_writes_and_drops_on_rearm():
-    """update_turn rewrites request_json through request_payload_with_audit: a
+    """A late write rewrites request_json through request_payload_with_audit: a
     stamped exit must survive that, and a re-arm (new attempt) must drop it."""
     from llm_bawt.service.turn_termination import request_payload_with_audit
 

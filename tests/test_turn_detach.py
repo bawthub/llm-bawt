@@ -10,11 +10,10 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import fields as dataclass_fields
-from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlmodel import Session, SQLModel
+from sqlmodel import SQLModel
 
 from agent_bridge.subscriber import RedisSubscriber
 from llm_bawt.agent_backends import agent_bridge
@@ -29,6 +28,7 @@ from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
 from llm_bawt.service.tool_call_store import ToolCallRecord
 from tests import virtual_clock
 from tests.sqlite_support import fast_sqlite_engine
+from tests.test_turn_terminal_protocol import insert_turn
 
 
 # Real threads are released by events; this bound only stops a regression from
@@ -114,9 +114,14 @@ class _Turns:
     def bind_agent_bridge(self, **kwargs):
         pass
 
+    def record_command_sending(self, **kwargs):
+        pass
+
 
 def _execution(turn="turn-1") -> TurnExecution:
-    return TurnExecution(turn, threading.Event(), is_agent=True, store=_Turns())
+    execution = TurnExecution(turn, threading.Event(), is_agent=True, store=_Turns())
+    execution.terminal_follower = SimpleNamespace(check=lambda: None, lease="lease")
+    return execution
 
 
 def _bridge(monkeypatch, redis, *, close_gate: threading.Event | None = None, name="claude-code"):
@@ -212,7 +217,6 @@ def test_a_command_is_recorded_as_sending_exactly_when_it_is_sent(monkeypatch, s
         recorded.append(kw)
 
     monkeypatch.setattr("agent_bridge.consumer_liveness.mansion_consumer_live", live)
-    execution.terminal_follower = SimpleNamespace(check=lambda: None, lease="lease")
     execution.store = SimpleNamespace(
         bind_agent_bridge=lambda **_kw: stop_at("bind"), record_command_sending=sending,
     )
@@ -268,6 +272,7 @@ def test_the_worker_does_not_return_while_the_stream_thread_hangs_in_close(monke
             loop, lambda: _consume(backend, execution, outcome, timeout_seconds=3))
         try:
             while redis.calls < 1:
+                assert not future.done(), outcome
                 await asyncio.sleep(0.005)
             execution.detach()
             await asyncio.sleep(2.4)
@@ -342,17 +347,14 @@ def turn_store(tmp_path):
     store = TurnLogStore.__new__(TurnLogStore)
     store.engine = engine
     store.ttl_hours = None
-    with Session(engine) as session:
-        session.add(TurnLog(id="A", bot_id="test", user_id="operator", status="streaming",
-                            created_at=datetime.now(timezone.utc)))
-        session.commit()
+    insert_turn(engine, id="A", bot_id="test", user_id="operator", expired_owner=False)
     return store
 
 
 def _agent_worker(store, monkeypatch, stream):
     from llm_bawt.service.turn_stream_context import TurnStreamContext
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    from tests.test_turn_termination import finalizer_context
+    from tests.test_turn_termination import finalizer_context, lease_worker
 
     ctx = TurnStreamContext(**{field.name: None for field in dataclass_fields(TurnStreamContext)})
     for key, value in vars(finalizer_context(store, monkeypatch)).items():
@@ -363,15 +365,7 @@ def _agent_worker(store, monkeypatch, stream):
     ctx.cancel_event, ctx.execution, ctx.is_agent_backend = owner.cancel_event, owner, True
     ctx.done_event = threading.Event()
     ctx.svc._end_generation = lambda cancel, done, bot: done.set()
-    ctx.svc._finalize_turn = lambda **kw: store.update_turn(
-        turn_id="A", status=kw.get("status", "ok"), end_reason=kw.get("end_reason"),
-        response_text=kw["response_text"],
-    )
-
-    def update_log(**kw):
-        kw.pop("prepared_messages", None)
-        store.update_turn(**kw)
-    ctx.svc._update_turn_log = update_log
+    lease_worker(ctx, store, owner, monkeypatch, lambda event: events.append(event))
     ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
                                   tts_mode=False, inject_user_prefix=False, session_id=None,
                                   animations=[], avatar_visible=False, inter_bot_bridge_request_id=None)
@@ -392,11 +386,14 @@ def _agent_worker(store, monkeypatch, stream):
     return TurnStreamWorker(ctx), ctx, owner, chunks, events
 
 
-def test_a_detached_worker_leaves_the_turn_open_and_publishes_no_terminal(turn_store, monkeypatch):
+@pytest.mark.parametrize("run_ended", [False, True])
+def test_a_detached_worker_leaves_the_turn_open_and_publishes_no_terminal(turn_store, monkeypatch, run_ended):
+    """Also when the run had just ended: the next process reads its end back."""
     def stream(owner):
         yield "partial"
         owner.detach()
-        raise TurnExecutionDetached()
+        if not run_ended:
+            raise TurnExecutionDetached()
 
     worker, ctx, owner, chunks, events = _agent_worker(turn_store, monkeypatch, stream)
     worker._stream_to_queue()
@@ -408,20 +405,6 @@ def test_a_detached_worker_leaves_the_turn_open_and_publishes_no_terminal(turn_s
     assert not any(isinstance(chunk, Exception) for chunk in chunks)
     assert chunks[-1] is None  # the HTTP generator is still released
     assert ctx.done_event.is_set() and turn_executions.get("A") is None
-
-
-def test_a_stream_that_finished_before_detach_still_finalizes(turn_store, monkeypatch):
-    def stream(owner):
-        yield "whole reply"
-        owner.detach()  # shutdown arrives after the run ended on its own
-
-    worker, ctx, owner, chunks, events = _agent_worker(turn_store, monkeypatch, stream)
-    worker._stream_to_queue()
-
-    row = turn_store.get_turn("A")
-    assert row.status != "streaming" and row.response_text == "whole reply"
-    assert not owner.detached_exit
-    assert turn_executions.get("A") is None
 
 
 # ── dispatcher.stop() ───────────────────────────────────────────────────────

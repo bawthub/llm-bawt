@@ -22,10 +22,13 @@ from llm_bawt.service.chat_stream_worker import consume_stream_chunks
 from llm_bawt.service.turn_abort import abort_turn
 from llm_bawt.service.turn_execution import TurnExecution, turn_executions
 from llm_bawt.service.turn_logs import TurnLog, TurnLogStore
+from llm_bawt.service.turn_terminal_follower import TerminalFollower
+from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol, protocol_reservation_fields
 from llm_bawt.service.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_termination import TurnAbortCoordinator
 from tests import virtual_clock
 from tests.sqlite_support import fast_sqlite_engine
+from tests.test_turn_terminal_protocol import current_lease, end_turn, insert_turn
 
 # Hang guard for waits on this test's own threads: a broken path fails here
 # instead of hanging; a healthy one returns in milliseconds.
@@ -41,8 +44,8 @@ def store(tmp_path):
     store.ttl_hours = None
     with Session(engine) as session:
         for i, name in enumerate(("A", "B")):
-            session.add(TurnLog(id=name, bot_id="test", user_id="operator", status="streaming",
-                               created_at=datetime.now(timezone.utc) + timedelta(seconds=i)))
+            insert_turn(engine, id=name, bot_id="test", user_id="operator", expired_owner=False,
+                        created_at=datetime.now(timezone.utc) + timedelta(seconds=i))
         session.add(ToolCallRecord(turn_id="A", tool_name="Bash", call_id="tool-A"))
         session.commit()
     yield store
@@ -53,6 +56,7 @@ def store(tmp_path):
 
 def execution(store, turn="A", agent=True):
     owner = TurnExecution(turn, threading.Event(), is_agent=agent, store=store)
+    TerminalFollower(TurnTerminalProtocol(store), current_lease(store.engine, turn), owner)
     turn_executions.register(owner)
     return owner
 
@@ -120,7 +124,7 @@ def test_terminal_turn_cannot_publish_bridge_command(store, monkeypatch, termina
     from llm_bawt.service.turn_execution import TurnExecutionCancelled
 
     owner = execution(store)
-    store.update_turn(turn_id="A", status=terminal, end_reason=terminal)
+    end_turn(store, "A", status=terminal, end_reason=terminal)
     subscriber = Mock()
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: subscriber)
     with pytest.raises(TurnExecutionCancelled, match="no longer permits"):
@@ -134,12 +138,14 @@ def test_terminal_turn_cannot_publish_bridge_command(store, monkeypatch, termina
 def test_unconsumed_reservation_cannot_bind_bridge_command(store):
     from llm_bawt.service.turn_execution import TurnExecutionCancelled
 
+    owner = execution(store)
     with Session(store.engine) as session:
         row = session.get(TurnLog, "A")
         row.status = "reserved"
+        for name, value in protocol_reservation_fields(assistant_message_id=row.assistant_message_id).items():
+            setattr(row, name, value)
         session.add(row)
         session.commit()
-    owner = execution(store)
     with pytest.raises(TurnExecutionCancelled, match="no longer permits"):
         owner.bind_bridge(backend="claude-code", session_key="test:operator", request_id="req-A")
     assert store.get_turn("A").agent_request_id is None
@@ -279,11 +285,11 @@ def test_abort_during_command_publication_is_sent_after_chat_send(store, monkeyp
 
 
 def _real_native_worker(store, monkeypatch, stream):
-    """The real TurnStreamWorker over a native ``stream``, persisting through the finalizer fixture."""
+    """The real TurnStreamWorker over a native ``stream``, ending through its lease."""
     from dataclasses import fields
     from llm_bawt.service.turn_stream_context import TurnStreamContext
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    from tests.test_turn_termination import finalizer_context
+    from tests.test_turn_termination import finalizer_context, lease_worker
 
     ctx = TurnStreamContext(**{field.name: None for field in fields(TurnStreamContext)})
     for key, value in vars(finalizer_context(store, monkeypatch)).items():
@@ -293,13 +299,7 @@ def _real_native_worker(store, monkeypatch, stream):
     ctx.cancel_event, ctx.execution, ctx.is_agent_backend = owner.cancel_event, owner, False
     ctx.done_event = threading.Event()
     ctx.svc._end_generation = lambda cancel, done, bot: done.set()
-    ctx.svc._finalize_turn = lambda **kw: store.update_turn(
-        turn_id="A", status=kw.get("status", "ok"), end_reason=kw.get("end_reason"), response_text=kw["response_text"],
-    )
-    def update_log(**kw):
-        kw.pop("prepared_messages", None)
-        store.update_turn(**kw)
-    ctx.svc._update_turn_log = update_log
+    lease_worker(ctx, store, owner, monkeypatch, lambda event: events.append(event))
     ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
                                   tts_mode=False, inject_user_prefix=False, session_id=None,
                                   animations=[], avatar_visible=False, inter_bot_bridge_request_id=None)
@@ -336,6 +336,7 @@ def test_non_voice_optimized_worker_keeps_visual_markdown_and_emits_clean_audio(
     assert [event["tts_offset"] for event in speech] == [0, len("Hello\n")]
     assert events[-1]["_type"] == "turn_complete"
     assert events[-1]["tts_text"] == "Hello\nSee docs."
+    assert events[-1]["response_text"] == raw  # for a client that missed a delta
     assert chunks[-1] is None
 
 
@@ -344,7 +345,7 @@ def _assert_worker_closed_with_partial(store, ctx, closed, chunks, events):
     row = store.get_turn("A")
     assert (row.status, row.end_reason) == ("aborted", "aborted") and row.response_text == "partial"
     assert chunks == ["partial", None]
-    assert events[-1]["status"] == "cancelled"
+    assert (events[-1]["status"], events[-1]["response_text"]) == ("cancelled", "partial")
     assert all("not forwarded" not in event.get("delta", "") for event in events)
     assert ctx.done_event.is_set() and turn_executions.get("A") is None
 
@@ -387,8 +388,8 @@ def test_stop_from_inside_the_workers_own_stream_settles_on_the_fallback_and_kee
         store, monkeypatch, raise_after_abort):
     """Stop runs synchronously inside the generator the worker is iterating, so
     the worker cannot finalize until Stop returns: Stop settles on its
-    worker_unfinalized fallback (grace zeroed; waiting it out proves nothing),
-    and the worker's late finalize still keeps the partial without reopening."""
+    worker_unfinalized fallback (grace zeroed; waiting it out proves nothing)
+    with the text saved so far, and the worker's late finalize changes nothing."""
     from llm_bawt.service import turn_abort
 
     monkeypatch.setattr(turn_abort, "WORKER_FINALIZE_GRACE_SECONDS", 0.0)
@@ -396,6 +397,7 @@ def test_stop_from_inside_the_workers_own_stream_settles_on_the_fallback_and_kee
     def stream(*args, **kwargs):
         try:
             yield "partial"
+            yield {"event": "stream_idle"}  # a quiet provider: the text so far is saved
             results.append(asyncio.run(abort_turn(service(store), store.get_turn("A"), source="chat_stop", peer=None)))
             if raise_after_abort:
                 raise RuntimeError("transport interrupted during cancelling")
@@ -418,7 +420,7 @@ def test_agent_worker_carries_the_bridge_abort_cause_to_the_turn_row(store, monk
     from llm_bawt.inter_bot_delivery_retry import restart_abort_cause
     from llm_bawt.service.turn_stream_context import TurnStreamContext
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
-    from tests.test_turn_termination import finalizer_context
+    from tests.test_turn_termination import finalizer_context, lease_worker
 
     ctx = TurnStreamContext(**{field.name: None for field in fields(TurnStreamContext)})
     for key, value in vars(finalizer_context(store, monkeypatch)).items():
@@ -428,13 +430,7 @@ def test_agent_worker_carries_the_bridge_abort_cause_to_the_turn_row(store, monk
     ctx.cancel_event, ctx.execution, ctx.is_agent_backend = owner.cancel_event, owner, True
     ctx.done_event = threading.Event()
     ctx.svc._end_generation = lambda cancel, done, bot: done.set()
-    ctx.svc._finalize_turn = lambda **kw: store.update_turn(
-        turn_id="A", status=kw.get("status", "ok"), end_reason=kw.get("end_reason"), response_text=kw["response_text"],
-    )
-    def update_log(**kw):
-        kw.pop("prepared_messages", None)
-        store.update_turn(**kw)
-    ctx.svc._update_turn_log = update_log
+    lease_worker(ctx, store, owner, monkeypatch, lambda event: None)
     ctx.request = SimpleNamespace(client_system_context=None, ha_mode=False, include_summaries=False,
                                   tts_mode=False, inject_user_prefix=False, session_id=None,
                                   animations=[], avatar_visible=False, inter_bot_bridge_request_id=None)
@@ -485,78 +481,8 @@ def test_native_stop_closes_iterator_without_draining_remaining_reply(store, mon
     assert (stopped.status, stopped.end_reason) == ("aborted", "aborted")
     assert json.loads(stopped.request_json)["user_stop"]["bridge_state"] == "worker_unfinalized"
     # The worker's late finalize cannot reopen the settled row.
-    store.update_turn(turn_id="A", status="ok", end_reason="stop")
+    end_turn(store, "A", status="ok", end_reason="stop")
     assert store.get_turn("A").status == "aborted"
-
-
-def test_reaper_preserves_cancelling_and_active_siblings(store):
-    owner = execution(store)
-    assert store.reap_other_open_turns(bot_id="test", current_turn_id="B") == []
-    turn_executions.remove(owner.turn_id)
-    TurnAbortCoordinator(store).request("A", source="chat_stop", peer=None)
-    assert store.reap_other_open_turns(bot_id="test", current_turn_id="B") == []
-    assert store.get_turn("A").status == "cancelling"
-    store.update_turn(turn_id="A", status="ok", end_reason="stop")
-
-
-def test_reaper_bounds_unacknowledged_cancel_without_live_owner(store, monkeypatch):
-    """TASK-1015: fresh intent survives; a stale ownerless Stop settles."""
-    import llm_bawt.service.turn_termination as termination
-
-    TurnAbortCoordinator(store).request("A", source="chat_stop", peer=None)
-    assert store.reap_other_open_turns(bot_id="test", current_turn_id="B") == []
-    monkeypatch.setattr(termination, "UNCONFIRMED_ABORT_GRACE_SECONDS", -1.0)
-    owner = execution(store)  # a live owner still blocks the bound
-    assert store.reap_other_open_turns(bot_id="test", current_turn_id="B") == []
-    turn_executions.remove(owner.turn_id)
-    reaped = store.reap_other_open_turns(bot_id="test", current_turn_id="B")
-    assert [r["id"] for r in reaped] == ["A"]
-    row = store.get_turn("A")
-    # A1: abort-class settles are aborted/aborted; the cause is in the audit.
-    assert (row.status, row.end_reason) == ("aborted", "aborted")
-    assert json.loads(row.request_json)["recovery"]["cause"] == "abort_unconfirmed"
-    assert row.ended_at is not None
-    assert store.get_turn("A").status == "aborted"
-
-
-def test_reaper_settles_unknown_tools(store):
-    assert store.reap_other_open_turns(bot_id="test", current_turn_id="B") == [
-        {"id": "A", "user_id": "operator", "balance_update": None}]
-    with Session(store.engine) as session:
-        row = session.get(ToolCallRecord, 1)
-        assert row.ended_at is not None and row.result_text is None and row.result_complete is False
-
-
-@pytest.mark.parametrize("bound", [False, True], ids=["pre-publication", "possibly-published"])
-@pytest.mark.parametrize("stopping", [False, True], ids=["running", "stopping"])
-def test_reaper_cannot_clear_ambiguous_ordinary_admission(store, monkeypatch, bound, stopping):
-    from llm_bawt.service import turn_termination
-
-    with Session(store.engine) as session:
-        row = session.get(TurnLog, "A")
-        row.request_json = json.dumps({"ordinary_request_digest": "exact-request"})
-        if bound:
-            row.agent_request_id = "req-A"
-        session.add(row)
-        session.commit()
-    if stopping:
-        TurnAbortCoordinator(store).request("A", source="chat_stop", peer=None)
-        monkeypatch.setattr(turn_termination, "UNCONFIRMED_ABORT_GRACE_SECONDS", -1.0)
-
-    assert store.reap_other_open_turns(bot_id="test", current_turn_id="B") == []
-    row = store.get_turn("A")
-    assert row.ended_at is None
-    assert row.status == ("cancelling" if stopping else "streaming")
-    with Session(store.engine) as session:
-        assert session.get(ToolCallRecord, 1).ended_at is None
-
-
-def test_terminal_approval_failure_keeps_diagnostic_enrichment(store):
-    store.update_turn(turn_id="A", status="error", end_reason="approval_persist_failed")
-    store.update_turn(turn_id="A", status="error", end_reason="approval_persist_failed", error_text="approval DB unavailable")
-    assert store.get_turn("A").error_text == "approval DB unavailable"
-    store.update_turn(turn_id="A", status="ok", end_reason="stop", error_text="wrong late overwrite")
-    assert store.get_turn("A").error_text == "approval DB unavailable"
 
 
 def test_redis_failure_does_not_turn_successful_stop_into_500(store, monkeypatch):
@@ -564,10 +490,10 @@ def test_redis_failure_does_not_turn_successful_stop_into_500(store, monkeypatch
     owner.bind_bridge(backend="codex", session_key="test:operator", request_id="req-A")
     owner.dispatched()
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=AsyncMock(return_value={"aborted": True})))
-    svc = service(store)
-    svc._redis_subscriber = SimpleNamespace(publish_tool_event=AsyncMock(side_effect=RuntimeError("Redis down")))
-    assert asyncio.run(abort_turn(svc, store.get_turn("A"), source="chat_stop", peer=None)).startswith("aborted:")
-    svc._redis_subscriber.publish_tool_event.assert_awaited_once()
+    publish = AsyncMock(side_effect=RuntimeError("Redis down"))
+    monkeypatch.setattr("llm_bawt.service.turn_terminal_finalize.project_execution_terminal", publish)
+    assert asyncio.run(abort_turn(service(store), store.get_turn("A"), source="chat_stop", peer=None)).startswith("aborted:")
+    publish.assert_awaited_once()
     assert store.get_turn("A").status == "aborted"
 
 
@@ -674,10 +600,11 @@ def test_user_stop_snapshot_publishes_the_settled_end_reason(store, monkeypatch)
     _orphan_bound_to_bridge(store, monkeypatch)
     rpc = AsyncMock(return_value=_normalized_abort_reply("not_found"))
     monkeypatch.setattr(agent_bridge, "get_agent_subscriber", lambda: SimpleNamespace(send_rpc=rpc))
-    svc = service(store)
-    svc._redis_subscriber = SimpleNamespace(publish_tool_event=AsyncMock())
-    asyncio.run(abort_turn(svc, store.get_turn("A"), source="chat_stop", peer=None))
-    event = svc._redis_subscriber.publish_tool_event.await_args.args[2]
+    publish = AsyncMock()
+    monkeypatch.setattr("llm_bawt.service.turn_terminal_finalize.project_execution_terminal", publish)
+    asyncio.run(abort_turn(service(store), store.get_turn("A"), source="chat_stop", peer=None))
+    publish.assert_awaited_once()
+    event = json.loads(store.get_turn("A").terminal_snapshot_json)["completion"]
     assert (event["status"], event["end_reason"]) == ("cancelled", "aborted")
 
 
@@ -703,7 +630,7 @@ def test_user_stop_keeps_the_workers_own_terminal_when_it_finalizes_in_time(stor
         # cancelling), exactly when a real native worker starts teardown.
         assert owner.cancel_event.wait(HANG_GUARD_S)
         assert store.get_turn("A").status == "cancelling"
-        store.update_turn(turn_id="A", status="aborted", end_reason="aborted")
+        end_turn(store, "A", status="aborted", end_reason="aborted")
 
     async def main():
         worker = asyncio.create_task(asyncio.to_thread(finalize_on_stop))
@@ -723,26 +650,22 @@ def test_user_stop_keeps_the_workers_own_terminal_when_it_finalizes_in_time(stor
 
 
 def test_late_finalize_cannot_reopen_or_erase_settle_audits(store):
-    """S6 fence: a worker finalizing after a settle writes request_payload, which
-    today keeps only abort_request/ordinary_request_digest and drops the rest."""
+    """S6 fence: a worker finalizing after a settle keeps every audit."""
     audits = {
         "abort_request": {"source": "chat_stop", "outcome": "not_found"},
         "user_stop": {"bridge_state": "not_found", "confirmed": False},
         "recovery": {"step": "1d", "stream_last_id": "1-2"},
         "manual_settle": {"by": "snark"},
     }
+    assert end_turn(store, "A", status="aborted", end_reason="aborted")
     with Session(store.engine) as session:
         row = session.get(TurnLog, "A")
-        row.status, row.end_reason = "aborted", "aborted"
-        row.ended_at = datetime.now(timezone.utc)
         row.request_json = json.dumps(audits)
         session.add(row)
         session.commit()
-    store.update_turn(turn_id="A", status="completed", end_reason="stop", response_text="late reply",
-                      request_payload={"messages": [{"role": "user", "content": "hi"}]})
+    assert not end_turn(store, "A", response_text="late reply")
     row = store.get_turn("A")
     assert (row.status, row.end_reason) == ("aborted", "aborted")
     payload = json.loads(row.request_json)
-    assert payload["messages"] == [{"role": "user", "content": "hi"}]
     for key, value in audits.items():
         assert payload[key] == value

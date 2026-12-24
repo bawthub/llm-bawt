@@ -52,7 +52,7 @@ def harness(monkeypatch):
     projection = AsyncMock()
     monkeypatch.setattr(mod, "project_committed_terminal", projection)
     abort = AsyncMock(return_value=None)
-    status = AsyncMock(return_value=(None, None))
+    status = AsyncMock(return_value=None)
     monkeypatch.setattr(mod, "BridgeRunProbe", lambda factory, **kwargs: SimpleNamespace(abort=abort, status=status))
     monkeypatch.setattr(mod.TurnExecution, "record_exit", Mock(return_value=True))
     yield SimpleNamespace(engine=engine, protocol=protocol, turn=turn, observer=observer, redis=redis,
@@ -176,8 +176,8 @@ def test_pending_but_confirmed_live_run_is_left_for_next_pass(harness, state):
     h = harness
     h.observer.return_value = RunObservation(RetainedRun(ReplayDisposition.PENDING, "pending"),
                                              "recovery_run_not_terminal")
-    h.status.return_value = (SimpleNamespace(request_id="request", backend="claude-code",
-        boot_id="boot", state=SimpleNamespace(value=state)), None)
+    h.status.return_value = SimpleNamespace(request_id="request", backend="claude-code",
+        boot_id="boot", state=SimpleNamespace(value=state))
     assert run(h) is None
     row = read(h.engine, h.turn)
     assert row.ended_at is None and row.terminal_snapshot_json is None
@@ -244,8 +244,8 @@ def test_live_run_is_released_for_the_very_next_pass(harness):
         return RunObservation(RetainedRun(ReplayDisposition.PENDING, "pending"), "recovery_run_live")
 
     h.observer.side_effect = observe
-    h.status.return_value = (SimpleNamespace(request_id="request", backend="claude-code",
-        boot_id="boot", state=SimpleNamespace(value="running")), None)
+    h.status.return_value = SimpleNamespace(request_id="request", backend="claude-code",
+        boot_id="boot", state=SimpleNamespace(value="running"))
     assert run(h) is None
     h.status.assert_awaited_once()
     h.abort.assert_not_awaited()

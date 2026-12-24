@@ -75,14 +75,12 @@ def protocol_reservation_fields(*, assistant_message_id: str | None) -> dict:
 def consume_protocol_reservation(connection, *, turn_id: str, bot_id: str, user_id: str):
     """Consume after the producer's admission fence, in that same transaction.
 
-    Legacy NULL rows stay legacy. A consumed protocol ID can never be rearmed.
+    A consumed ID can never be rearmed.
     """
     from .turn_admission import AdmissionFenceLost
 
     row = connection.execute(select(TurnLog.__table__).where(TurnLog.id == turn_id)
                              .with_for_update()).mappings().one()
-    if row["terminal_protocol_state"] is None:
-        return None
     if (row["terminal_protocol_state"] != "reserved" or row["status"] != "reserved"
             or row["bot_id"] != bot_id or row["user_id"] != user_id
             or any(row[key] is not None for key in (
@@ -182,6 +180,11 @@ class TurnTerminalProtocol:
     def __init__(self, turn_store) -> None:
         self.turn_store = turn_store
         self.engine = turn_store.engine
+
+    @property
+    def publishes(self) -> bool:
+        """Whether this install has a Redis for completions; unknown means yes."""
+        return bool(getattr(getattr(self.turn_store, "config", None), "REDIS_URL", True))
 
     @staticmethod
     def _row(session: Session, turn_id: str) -> TurnLog:
@@ -496,9 +499,18 @@ class TurnTerminalProtocol:
             row.terminal_publication_deadline = now + PUBLICATION_HORIZON
             # Terminal commit revokes observation; projection requires a new claim.
             row.follower_owner = row.follower_lease_until = None
+            failure = (row.bot_id, row.model, status, end_reason, row.error_text)
             session.add(row)
             session.commit()
-            return TerminalCommitResult(json.loads(_json(snapshot)), won=True)
+        if status in {"error", "timeout"}:
+            # Every failed turn names its reason in the service log (TASK-3471).
+            # From the row, so a private turn's text stays out of it.
+            bot, model, status, end_reason, reason = failure
+            logger.warning(
+                "Turn %s (bot=%s model=%s) ended %s/%s: %s", turn_id, bot, model,
+                status, end_reason, (reason or "no error text recorded")[:500],
+            )
+        return TerminalCommitResult(json.loads(_json(snapshot)), won=True)
 
     def load_projection(self, lease: FollowerLease) -> TerminalProjection:
         """Read committed bytes under the projection owner's current fence."""

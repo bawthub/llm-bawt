@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from llm_bawt.service.turn_logs import TurnLogStore
+from llm_bawt.service.turn_terminal_protocol import TurnTerminalProtocol
 from llm_bawt.service.usage.balance import (
     ApiBalanceStore,
     anchored_balance,
@@ -27,6 +28,7 @@ from llm_bawt.service.usage.balance import (
 )
 from tests.pg_isolation import require_test_db_config
 from tests.pg_lock_wait import wait_blocked_by
+from tests.test_turn_terminal_protocol import end_turn
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
@@ -68,15 +70,25 @@ def _open_turn(rig, created_at=None) -> str:
     turn_id = f"turn-{uuid.uuid4().hex}"
     with store.engine.begin() as conn:
         conn.execute(text("""
-            INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt)
-            VALUES (:id, :created, '/test', false, :bot, 'balance-user', 'streaming', 'test')
-        """), {"id": turn_id, "bot": bot,
+            INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,
+                assistant_message_id, history_session_id, terminal_protocol_state,
+                follower_owner, follower_lease_until)
+            VALUES (:id, :created, '/test', false, :bot, 'balance-user', 'streaming', 'test',
+                :reply, :reply, 'open', 'crashed', now() - interval '1 hour')
+        """), {"id": turn_id, "bot": bot, "reply": str(uuid.uuid4()),
                "created": created_at or datetime.now(timezone.utc)})
     return turn_id
 
 
+def _checkpoint(rig, turn_id, usage) -> None:
+    ending = TurnTerminalProtocol(rig[0])
+    lease = ending.claim(turn_id)
+    ending.record_progress(lease, token_usage=usage)
+    ending.release(lease)
+
+
 def _finish(rig, turn_id, usage) -> None:
-    rig[0].update_turn(turn_id=turn_id, status="ok", end_reason="stop", token_usage=usage)
+    end_turn(rig[0], turn_id, status="ok", end_reason="stop", token_usage=usage)
 
 
 def _turn(rig, usage, created_at=None) -> str:
@@ -130,18 +142,16 @@ def test_existing_positive_constraint_upgrades_without_rewriting_balances(rig):
     assert balances.read(PROVIDER).anchor_usd == 0
 
 
-def test_finalize_charges_once_and_a_revision_charges_only_the_difference(rig):
+def test_an_ended_turn_is_charged_once_whatever_a_late_writer_says(rig):
     rig[1].set_anchor(PROVIDER, Decimal("100"))
     turn = _turn(rig, _usage(2.5))
     assert _counter(rig) == (Decimal("2.5"), 0)
-    _finish(rig, turn, _usage(2.5))  # replayed finalize
-    rig[0].update_turn(turn_id=turn, response_text="late enrichment")  # terminal update, same cost
+    _finish(rig, turn, _usage(2.5))  # replayed ending
+    _finish(rig, turn, _usage("3.10000001"))  # a late, different cost
     assert _counter(rig) == (Decimal("2.5"), 0)
-    _finish(rig, turn, _usage("3.10000001"))  # revised cost
-    assert _counter(rig) == (Decimal("3.10000001"), 0)
-    assert tuple(_ledger(rig, turn)) == (PROVIDER, "anthropic-api", Decimal("3.10000001"))
+    assert tuple(_ledger(rig, turn)) == (PROVIDER, "anthropic-api", Decimal("2.5"))
     balance, reason = anchored_balance(rig[1].read(PROVIDER), None)
-    assert reason is None and balance.remaining_usd == pytest.approx(96.89999999)
+    assert reason is None and balance.remaining_usd == pytest.approx(97.5)
 
 
 def test_xai_manual_anchor_recounts_charges_from_provider_mode(rig, monkeypatch):
@@ -174,7 +184,7 @@ def test_xai_manual_anchor_recounts_charges_from_provider_mode(rig, monkeypatch)
 def test_open_turn_usage_is_not_charged_until_the_turn_ends(rig):
     rig[1].set_anchor(PROVIDER, Decimal("100"))
     turn = _open_turn(rig)
-    rig[0].update_turn(turn_id=turn, token_usage=_usage(1.0))  # partial checkpoint
+    _checkpoint(rig, turn, _usage(1.0))  # partial checkpoint
     assert _counter(rig) == (Decimal(0), 0) and _ledger(rig, turn) is None
     _finish(rig, turn, _usage(1.5))
     assert _counter(rig) == (Decimal("1.5"), 0)
@@ -194,7 +204,7 @@ def test_only_turns_after_the_anchor_on_a_balance_path_count(rig):
 
 
 @pytest.mark.parametrize("bad_cost", [None, -1, "NaN", "Infinity", True, "abc"])
-def test_unpriced_turn_is_an_uncounted_estimate_until_it_is_priced(rig, bad_cost):
+def test_unpriced_turn_is_an_uncounted_estimate(rig, bad_cost):
     rig[1].set_anchor(PROVIDER, Decimal("100"))
     _turn(rig, _usage(1))
     turn = _turn(rig, _usage(bad_cost))
@@ -203,8 +213,6 @@ def test_unpriced_turn_is_an_uncounted_estimate_until_it_is_priced(rig, bad_cost
     assert reason is None and (balance.remaining_usd, balance.unpriced_turns) == (99.0, 1)
     _finish(rig, turn, _usage(bad_cost))  # replay stays one unpriced turn
     assert _counter(rig) == (Decimal(1), 1)
-    _finish(rig, turn, _usage(0.75))
-    assert _counter(rig) == (Decimal("1.75"), 0)
 
 
 def test_reanchor_restarts_the_count_and_old_turns_never_return(rig):
@@ -313,48 +321,29 @@ def test_invalid_legacy_anchor_is_dropped_not_trusted(rig):
 # -- every terminal writer charges (Loopy r1 Blocker 1) ------------------------
 
 
-def test_stop_or_recovery_settle_charges_the_checkpointed_cost(rig):
-    from sqlmodel import Session, select
-
-    from llm_bawt.service.turn_logs import TurnLog
-    from llm_bawt.service.turn_termination import settle_open_turn
-
-    store, balances, _bot = rig
-    balances.set_anchor(PROVIDER, Decimal("100"))
-    turn = _open_turn(rig)
-    store.update_turn(turn_id=turn, token_usage=_usage(1.25))  # partial checkpoint
-    with Session(store.engine) as session:
-        row = session.exec(select(TurnLog).where(TurnLog.id == turn).with_for_update()).one()
-        assert settle_open_turn(session, row, audit_key="recovery", audit={"cause": "orphaned_by_restart"},
-                                now=datetime.now(timezone.utc))
-        session.commit()
-    assert _counter(rig) == (Decimal("1.25"), 0)
-    _finish(rig, turn, _usage(1.25))  # the late worker finalize replays: no double charge
-    assert _counter(rig) == (Decimal("1.25"), 0)
-
-
-def test_stale_reap_charges_and_returns_the_balance_update(rig, monkeypatch):
+def test_an_interrupted_turn_charges_the_checkpointed_cost(rig, monkeypatch):
     from llm_bawt.service import usage as usage_registry
 
     monkeypatch.setattr(usage_registry.get_adapter(PROVIDER), "credential_connected_at", lambda: None)
-    store, balances, bot = rig
+    store, balances, _bot = rig
     balances.set_anchor(PROVIDER, Decimal("100"))
-    stale = _open_turn(rig)
-    store.update_turn(turn_id=stale, token_usage=_usage(3))
-    current = _open_turn(rig, datetime.now(timezone.utc) + timedelta(seconds=1))
-    [reaped] = store.reap_other_open_turns(bot_id=bot, current_turn_id=current)
-    assert reaped["id"] == stale and _counter(rig) == (Decimal(3), 0)
-    assert reaped["balance_update"]["balance"]["remaining_usd"] == 97.0
+    turn = _open_turn(rig)
+    _checkpoint(rig, turn, _usage(3))
+    ended = TurnTerminalProtocol(store).interrupt(turn, status="aborted", end_reason="aborted")
+    assert ended.won and _counter(rig) == (Decimal(3), 0)
+    assert ended.snapshot["completion"]["balance_update"]["balance"]["remaining_usd"] == 97.0
+    _finish(rig, turn, _usage(3))  # the late worker's ending: no double charge
+    assert _counter(rig) == (Decimal(3), 0)
 
 
-def test_expired_delivery_settle_charges_the_checkpointed_cost(rig):
+def test_a_turn_left_by_its_expired_delivery_is_charged_once_when_it_ends(rig):
     from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
 
     store, balances, bot = rig
     deliveries = InterBotDeliveryStore(require_test_db_config())
     balances.set_anchor(PROVIDER, Decimal("100"))
     turn = _open_turn(rig)
-    store.update_turn(turn_id=turn, token_usage=_usage(0.5))
+    _checkpoint(rig, turn, _usage(0.5))
     delivery = f"bal-{uuid.uuid4().hex}"
     with store.engine.begin() as conn:
         conn.execute(text("""
@@ -364,7 +353,9 @@ def test_expired_delivery_settle_charges_the_checkpointed_cost(rig):
         """), {"id": delivery, "bot": bot, "msg": f"msg-{delivery}", "turn": turn})
     try:
         assert delivery in [r.id for r in deliveries.fail_expired_accepted_queued()]
-        assert store.get_turn(turn).ended_at is not None
+        assert store.get_turn(turn).ended_at is None and _counter(rig) == (Decimal(0), 0)
+        # Recovery ends the open turn, and that is what charges it.
+        assert TurnTerminalProtocol(store).interrupt(turn, status="aborted", end_reason="aborted").won
         assert _counter(rig) == (Decimal("0.5"), 0)
     finally:
         with store.engine.begin() as conn:

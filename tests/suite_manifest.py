@@ -96,7 +96,6 @@ PG_ACCEPTANCE_SUITES = (
     "test_codex_reset_evidence.py::test_native_codex_ack_requires_exact_persisted_policy_binding",
     "test_codex_reset_evidence.py::test_standalone_codex_receipt_requires_empty_successor_binding",
     "test_session_rotation_review_pg.py::",
-    "test_session_overflow_lock_review_pg.py::",
     "test_inter_bot_delivery.py::",
     "test_message_routing.py::",
     "test_inter_bot_delivery_retry.py::",
@@ -205,7 +204,6 @@ PG_ACCEPTANCE_SUITES = (
     "test_guidance_run_pg.py::",
     "test_guidance_view_pg.py::",
     "test_history_read_cursor_pg.py::",
-    "test_abandon_legacy_turn_pg.py::",
     "test_ops_freeze_executor_pg.py::",
     "test_thread_auto_archive_pg.py::",
     "test_task_chain_pg.py::",
@@ -221,7 +219,6 @@ PG_ACCEPTANCE_SUITES = (
     "test_heard_reply_undo.py::test_cut_twice_then_undo_gives_the_exact_original",
     "test_heard_reply_undo.py::test_no_cut_when_the_log_has_no_full_copy",
     "test_heard_reply_undo.py::test_no_cut_until_the_log_is_final",
-    "test_heard_reply_undo.py::test_full_copy_is_durable_and_late_partial_text_cannot_replace_it",
 )
 
 PG_SELECTORS = tuple("tests/" + suite.removesuffix("::") for suite in PG_ACCEPTANCE_SUITES)

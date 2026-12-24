@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 import asyncio
 from types import SimpleNamespace
 
@@ -179,7 +180,7 @@ def test_stale_stream_cannot_consume_successor_reservation(monkeypatch):
             path="/v1/chat/completions", stream=True, model="test-model",
             bot_id=old.bot_id, user_id=old.user_id, status="streaming",
             latency_ms=None, user_prompt="result",
-            request_payload=turn_request_extensions(request), response_text="", tool_calls=None,
+            request_payload=turn_request_extensions(request), response_text="", tool_calls=None, assistant_message_id=str(uuid.uuid4()),
         )
     saved = turns.get_turn(identity["inter_bot_turn_id"])
     assert saved.status == "reserved"

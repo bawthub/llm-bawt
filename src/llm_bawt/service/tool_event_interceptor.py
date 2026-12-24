@@ -13,7 +13,6 @@ collaborator or a field of :class:`InterceptorState`.
 
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -82,7 +81,6 @@ class ToolEventInterceptor:
         scheduled_notices: Any,
         tool_calls: Any,
         exec_stamps: Any,
-        confirmed_start_reaped: list[bool],
         known_call_ids: dict[str, str] | None = None,
         known_compactions: list[dict] | None = None,
     ) -> None:
@@ -97,10 +95,9 @@ class ToolEventInterceptor:
         self.scheduled_notices = scheduled_notices
         self.tool_calls = tool_calls
         self.exec_stamps = exec_stamps
-        self.confirmed_start_reaped = confirmed_start_reaped
         self.state = InterceptorState()
         self.compactions = TurnCompactions(known_compactions)
-        self._protocol_partial_text = ""
+        self._partial_text = ""
         # TASK-3378: call ids already shown as pending rows, by tool_use_id,
         # so the real tool_start reuses the id and the UI fills that row in.
         # A resumed run (TASK-3745) seeds the ids its recorded calls already have.
@@ -149,13 +146,11 @@ class ToolEventInterceptor:
         if len(s) < min_chars:
             return
         st.text_buf.clear()
-        follower = getattr(self.ctx, "terminal_follower", None)
-        if follower is not None:
-            self._protocol_partial_text += s
-            follower.write_partial(
-                text_value=self._protocol_partial_text,
-                reasoning=self.ctx.reasoning_holder[0] or None,
-            )
+        self._partial_text += s
+        self.ctx.terminal_follower.write_partial(
+            text_value=self._partial_text,
+            reasoning=self.ctx.reasoning_holder[0] or None,
+        )
         self.ctx.stream_text_offset = st.text_chars
         self.publish({
             "_type": "text_delta",
@@ -170,17 +165,11 @@ class ToolEventInterceptor:
             "text_offset": st.text_chars - js_len(s),
             "delta": s,
             "ts": time.time(),
-            **self._saved_mark(follower),
         })
         # Every turn may be spoken. Feed the SAME raw text through the
         # block-boundary scrubber for audio; text_delta above keeps the
         # original markdown for the visual stream.
         self._publish_tts(s)
-
-    @staticmethod
-    def _saved_mark(follower) -> dict:
-        """Tell the event drain this text is already in the turn's row."""
-        return {"_text_persisted": True} if follower is not None else {}
 
     def _publish_tts(self, s: str, *, end_block: bool = False) -> None:
         tts_scrubber = self.ctx.tts_scrubber
@@ -205,12 +194,10 @@ class ToolEventInterceptor:
             return
         delta = "".join(st.reasoning_buf)
         offset = st.reasoning_units - st.reasoning_buf_units
-        follower = getattr(self.ctx, "terminal_follower", None)
-        if follower is not None:
-            follower.write_partial(
-                text_value=self._protocol_partial_text,
-                reasoning=self.ctx.reasoning_holder[0],
-            )
+        self.ctx.terminal_follower.write_partial(
+            text_value=self._partial_text,
+            reasoning=self.ctx.reasoning_holder[0],
+        )
         st.reasoning_buf.clear()
         st.reasoning_buf_units = 0
         st.reasoning_buf_started = 0.0
@@ -219,7 +206,6 @@ class ToolEventInterceptor:
             "trigger_message_id": self.trigger_message_id,
             "bot_id": self.bot_id, "user_id": self.user_id,
             "delta": delta, "reasoning_offset": offset, "ts": time.time(),
-            **self._saved_mark(follower),
         })
         yield {"_type": "reasoning_delta", "delta": delta}
 
@@ -257,13 +243,10 @@ class ToolEventInterceptor:
                     "text_offset": st.text_chars, "ts": time.time(),
                 })
                 # A lifecycle control frame is not model output and must not
-                # confirm a prompt pin or reap other turns.
+                # confirm a prompt pin.
                 continue
             self.pin_confirmer.observe(item)  # TASK-1318: model output confirms a pin move
             self.scheduled_notices.observe(item)
-            if not self.confirmed_start_reaped[0]:
-                self.confirmed_start_reaped[0] = True
-                self._reap_on_confirmed_start()
 
             # Inject paragraph break when transitioning from tool events back
             # to text content. This flows into full_response_holder (persisted
@@ -296,14 +279,8 @@ class ToolEventInterceptor:
                     yield from self._on_reasoning(item)
                     continue
                 if evt == "turn_cancelled":
-                    if getattr(ctx, "terminal_follower", None) is not None:
-                        ctx.cancelled_holder[0] = True
-                        ctx.abort_cause = item.get("abort_cause")
-                    else:
-                        self.svc._update_turn_log(
-                            turn_id=self.turn_id, status="aborted", end_reason="aborted",
-                            abort_cause=item.get("abort_cause"),
-                        )
+                    ctx.cancelled_holder[0] = True
+                    ctx.abort_cause = item.get("abort_cause")
                     continue
                 if evt == "metadata":
                     if item.get("upstream_model"):
@@ -389,9 +366,9 @@ class ToolEventInterceptor:
             if stopped:
                 break
 
-        # Legacy tail behavior is unchanged; a stopped protocol-native worker
-        # must not publish buffered content after the Stop commit.
-        if getattr(ctx, "terminal_follower", None) is None or ctx.is_agent_backend or not ctx.cancel_event.is_set():
+        # A stopped in-process worker must not publish buffered content after
+        # the Stop commit.
+        if ctx.is_agent_backend or not ctx.cancel_event.is_set():
             yield from self.flush_reasoning()
             self.flush_text()
 
@@ -426,55 +403,6 @@ class ToolEventInterceptor:
             log.warning("Could not save the pre-approved mark for %s", tool_use_id, exc_info=True)
             return False
 
-    def _reap_on_confirmed_start(self) -> None:
-        """Reap other still-open turns for this bot, once per turn.
-
-        Runs on the SDK/bridge-CONFIRMED first output (not the optimistic
-        save_turn insert or turn_start publish) and clears their indicators.
-        """
-        bot_id, user_id, turn_id = self.bot_id, self.user_id, self.turn_id
-        try:
-            reaped = self.svc._turn_log_store.reap_other_open_turns(
-                bot_id=bot_id, current_turn_id=turn_id,
-            )
-            redis_sub = self.ctx._redis_sub
-            for rt in reaped:
-                ruid = rt.get("user_id") or user_id
-                evt = {
-                    "_type": "turn_complete",
-                    "turn_id": rt["id"],
-                    "lane": rt.get("lane", "main"),
-                    "bot_id": bot_id,
-                    "user_id": ruid,
-                    # TASK-709: no session_id on turn_logs; the client's
-                    # fallback clears by turn_id on null session_id.
-                    "session_id": None,
-                    "balance_update": rt.get("balance_update"),
-                    "status": "timeout",
-                    "end_reason": "timeout",
-                    "ts": time.time(),
-                }
-                # Publish to the reaped turn's OWN {bot_id}:{user_id} stream so
-                # the right client clears (its user may differ).
-                if redis_sub:
-                    try:
-                        asyncio.run_coroutine_threadsafe(
-                            redis_sub.publish_tool_event(bot_id, ruid, evt),
-                            self.ctx.loop,
-                        )
-                    except Exception as pub_err:
-                        log.debug(
-                            "reap turn_complete publish failed for %s: %s",
-                            rt["id"], pub_err,
-                        )
-            if reaped:
-                log.info(
-                    "Reaped %d stale open turn(s) for bot %s on confirmed start of %s",
-                    len(reaped), bot_id, turn_id,
-                )
-        except Exception as reap_err:
-            log.debug("confirmed-start reap failed for %s: %s", bot_id, reap_err)
-
     def _on_reasoning(self, item: dict) -> Iterator[dict]:
         # Model reasoning ("thinking"): published to the unified stream and
         # yielded downstream as reasoning_content. Dict-only, so it NEVER
@@ -484,39 +412,21 @@ class ToolEventInterceptor:
         if not rtext:
             return
         st = self.state
-        follower = getattr(self.ctx, "terminal_follower", None)
-        if follower is not None and not st.reasoning_buf:
+        if not st.reasoning_buf:
             # Preserve text→reasoning order when text is waiting below its
             # publication threshold; never save reasoning over missing text.
             self.flush_text()
-        # Absolute reasoning offset (units emitted BEFORE this delta) lets a
-        # refreshed client splice each live delta against the cold-reload
-        # seed (TASK-506); UTF-16 units (TASK-799).
-        r_offset = st.reasoning_units
         units = js_len(rtext)
         st.reasoning_units += units
         self.ctx.reasoning_holder[0] += rtext
-        if follower is not None:
-            if not st.reasoning_buf:
-                st.reasoning_buf_started = time.monotonic()
-            st.reasoning_buf.append(rtext)
-            st.reasoning_buf_units += units
-            if st.reasoning_buf_units >= _REASONING_CHECKPOINT_UNITS or (
-                time.monotonic() - st.reasoning_buf_started >= 0.25
-            ):
-                yield from self.flush_reasoning()
-            return
-        self.publish({
-            "_type": "reasoning_delta",
-            "turn_id": self.turn_id,
-            "trigger_message_id": self.trigger_message_id,
-            "bot_id": self.bot_id,
-            "user_id": self.user_id,
-            "delta": rtext,
-            "reasoning_offset": r_offset,
-            "ts": time.time(),
-        })
-        yield {"_type": "reasoning_delta", "delta": rtext}
+        if not st.reasoning_buf:
+            st.reasoning_buf_started = time.monotonic()
+        st.reasoning_buf.append(rtext)
+        st.reasoning_buf_units += units
+        if st.reasoning_buf_units >= _REASONING_CHECKPOINT_UNITS or (
+            time.monotonic() - st.reasoning_buf_started >= 0.25
+        ):
+            yield from self.flush_reasoning()
 
     def _on_live_usage(self, item: dict) -> Iterator[dict]:
         usage_event = self.turn_usage.capture(

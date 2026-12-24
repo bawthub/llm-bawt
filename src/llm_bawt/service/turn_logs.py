@@ -14,15 +14,13 @@ from sqlalchemy import exists as sa_exists, func, text as sa_text
 from sqlalchemy.orm import defer
 from sqlmodel import Session, delete, select
 
-from ..utils.config import Config, has_database_credentials
+from ..utils.config import Config
 from ..utils.schema import SchemaBootstrapGuard
 from .tool_call_store import ToolCallRecord, ToolCallStore
 from .turn_log_schema import (  # noqa: F401 — re-exported for existing importers
     TERMINAL_TURN_STATUSES,
     TurnLog,
     _extract_trigger_id,
-    _is_terminal,
-    _terminal_ended_at,
     backfill_trigger_message_ids,
     bootstrap_turn_log_schema,
 )
@@ -44,7 +42,6 @@ from .turn_admission import (
     reserve_turn,
 )
 from .turn_gates import GateActor, ensure_gate_schema, gate_blocks, pin_member_request
-from .turn_termination import reconcile_finished_tool_safely
 
 logger = logging.getLogger(__name__)
 
@@ -67,19 +64,12 @@ class TurnLogStore:
     _cleanup_interval_seconds: float = 300.0
     _backfill_done: bool = False
     _schema_guard = SchemaBootstrapGuard()
-    # Admission fails closed unless the deployment genuinely has no database
-    # (unknown -> assume configured). See ``save_turn``.
-    database_configured: bool = True
 
     def __init__(self, config: Config, ttl_hours: int | None = None):
         self.config = config
         # None disables expiry entirely — turn logs are retained forever.
         self.ttl_hours = max(1, int(ttl_hours)) if ttl_hours is not None else None
         self.engine = None
-        try:
-            self.database_configured = has_database_credentials(config)
-        except Exception:
-            self.database_configured = True  # unknown: fail closed
         try:
             from ..utils.db import get_shared_engine
             self.engine = get_shared_engine(config)  # TASK-202: shared pool
@@ -168,32 +158,20 @@ class TurnLogStore:
         parent_turn_id: str | None = None,
         admission_claim: AdmissionClaim | None = None,
         connection=None,
-        terminal_protocol: bool = False,
-    ) -> FollowerLease | None:
+    ) -> FollowerLease:
         """Persist one turn entry (and run TTL cleanup if a TTL is configured).
 
         ``admission_claim`` is the producer's trusted claim over a fenced
         reservation (approval continuations); see ``fence_consumption``.
 
         This write IS the turn's admission: it raises ``AdmissionUnavailable``
-        rather than no-op when a configured database is unreachable, or when a
-        durable producer (claim / IDLE_ONLY) has no authority to admit it. Only
-        a database-less deployment (no shared targets, no durable producers)
-        starts ordinary turns without a row.
-
-        ``terminal_protocol`` is an internal opt-in for a fresh admission. It
-        returns the INSERT token for immediate renewal, never a second claim.
-        Existing legacy rows/reservations are not upgraded by this interface.
+        rather than starting a turn with no row. It returns the admission's
+        lease for immediate renewal, never a second claim.
         """
-        if terminal_protocol and (
-            not bot_id or not user_id or status not in {"pending", "streaming"}
-        ):
-            raise ValueError("protocol admission requires an owned, not-yet-executing turn")
+        if not bot_id or not user_id or status not in {"pending", "streaming"}:
+            raise ValueError("turn admission requires an owned, not-yet-executing turn")
         if self.engine is None:
-            if (terminal_protocol or self.database_configured or admission_claim is not None
-                    or TurnAdmission.from_payload(request_payload) is TurnAdmission.IDLE_ONLY):
-                raise AdmissionUnavailable("turn admission database unavailable; turn not started")
-            return
+            raise AdmissionUnavailable("turn admission database unavailable; turn not started")
 
         self._cleanup_expired_if_due()
 
@@ -216,206 +194,143 @@ class TurnLogStore:
         if lane != MAIN_LANE and admission_claim is not None:
             raise ValueError("durable work runs only in the main lane")
         if connection is not None and (
-            connection.engine is not self.engine or bot_id is None
+            connection.engine is not self.engine
             or admission is not TurnAdmission.START or admission_claim is not None
         ):
             raise ValueError("shared turn admission connection requires an ordinary start on this engine")
-        if bot_id:
-            busy: TargetBusy | None = None
-            with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
-                lock_target(conn, bot_id)
-                # Consumption is fenced in this same transaction as creation and
-                # release are: a superseded claim, or a caller that is not the
-                # reservation's owner, changes nothing (AdmissionFenceLost).
-                existing_status = fence_consumption(
-                    conn, turn_id=turn_id, claim=admission_claim,
-                )
-                if terminal_protocol and existing_status is not None:
-                    marker = conn.execute(sa_text(
-                        "SELECT terminal_protocol_state FROM turn_logs WHERE id=:id"
-                    ), {"id": turn_id}).scalar_one_or_none()
-                    if marker != "reserved":
-                        from .turn_admission import AdmissionFenceLost
-                        raise AdmissionFenceLost("protocol INSERT cannot adopt an existing legacy turn or reservation")
-                # TASK-1233 backstop: a live gate refuses like a busy target (C1 re-attach exempt).
-                block = gate_blocks(conn, bot_id, GateActor("save_turn", turn_id))
-                state = classify_target(conn, bot_id, exclude_turn_id=turn_id, lane=lane)
-                if block is not None or not state.admits(admission):
-                    if admission is TurnAdmission.IDLE_ONLY and existing_status == RESERVED:
-                        # Release this request's own reservation (ownership
-                        # proven above, under the same lock).
-                        conn.execute(
-                            sa_text("DELETE FROM turn_logs WHERE id=:id AND status='reserved'"),
-                            {"id": turn_id},
-                        )
-                    busy = SystemGateRefused(block) if block is not None else TargetBusy(
-                        f"target '{bot_id}' is {state.describe()}"
-                    )
-                else:
-                    if existing_status is not None:
-                        if existing_status != "reserved":
-                            raise RuntimeError(f"turn id already exists: {turn_id}")
-                        from .turn_terminal_protocol import consume_protocol_reservation
-                        initial_lease = consume_protocol_reservation(
-                            conn, turn_id=turn_id, bot_id=bot_id, user_id=user_id,
-                        )
-                        if initial_lease is not None:
-                            assistant_message_id = initial_lease.assistant_message_id
-                        # A reservation is not a started turn. Stamp admission
-                        # time so the new unknown gauge supersedes turns that
-                        # finished while this request was queued.
-                        from .turn_termination import request_payload_with_audit, with_unstarted_run
-                        admitted_payload = (request_payload if initial_lease is None
-                                            else with_unstarted_run(request_payload))
-                        conn.execute(
-                            sa_text(
-                                "UPDATE turn_logs SET created_at=:created_at, request_id=:request_id, path=:path,"
-                                " stream=:stream, model=:model, bot_id=:bot_id, user_id=:user_id,"
-                                " status=:status, latency_ms=:latency_ms, user_prompt=:user_prompt,"
-                                " request_json=:request_json, response_text=:response_text,"
-                                " error_text=:error_text, trigger_message_id=:trigger_message_id,"
-                                " assistant_message_id=:assistant_message_id,"
-                                " agent_session_key=:agent_session_key,"
-                                " agent_request_id=:agent_request_id, animation=:animation,"
-                                " token_usage_json=:token_usage_json, parent_turn_id=:parent_turn_id"
-                                " WHERE id=:turn_id"
-                            ),
-                            {
-                                "turn_id": turn_id,
-                                "created_at": created_at,
-                                "request_id": request_id,
-                                "path": path,
-                                "stream": stream,
-                                "model": model,
-                                "bot_id": bot_id,
-                                "user_id": user_id,
-                                "status": status,
-                                "latency_ms": latency_ms,
-                                "user_prompt": user_prompt,
-                                # r2-M1: consuming the reservation keeps its audits
-                                # (row locked by fence_consumption above).
-                                "request_json": request_payload_with_audit(conn.execute(
-                                    sa_text("SELECT request_json FROM turn_logs WHERE id=:id"),
-                                    {"id": turn_id},
-                                ).scalar_one_or_none(), admitted_payload or None, rearm=True),
-                                "response_text": response_text,
-                                "error_text": error_text,
-                                "trigger_message_id": trigger_message_id,
-                                "assistant_message_id": assistant_message_id,
-                                "agent_session_key": agent_session_key,
-                                "agent_request_id": agent_request_id,
-                                "animation": animation,
-                                "token_usage_json": token_usage_json,
-                                "parent_turn_id": parent_turn_id,
-                            },
-                        )
-                        from .turn_context_snapshot import record_turn_context
-                        record_turn_context(conn, SimpleNamespace(
-                            id=turn_id, bot_id=bot_id, user_id=user_id,
-                            trigger_message_id=trigger_message_id,
-                            created_at=created_at, ended_at=None,
-                            token_usage_json=None, agent_session_key=agent_session_key,
-                        ))
-                        return initial_lease
-
-                    # Ordinary turn insert stays inside the advisory-lock transaction
-                    # so it cannot cross a delivery claim between check and commit.
-                    finished_at = (_terminal_ended_at(created_at, latency_ms)
-                                   if _is_terminal(status, None) else None)
-                    protocol_fields = {}
-                    initial_lease = None
-                    admitted_payload = request_payload
-                    if terminal_protocol:
-                        from .turn_termination import with_unstarted_run
-                        admitted_payload = with_unstarted_run(request_payload)
-                        from .turn_terminal_protocol import FollowerLease, protocol_insert_fields
-                        protocol_fields = protocol_insert_fields(
-                            connection=conn, assistant_message_id=assistant_message_id,
-                        )
-                        # The already-minted/validated ID is supplied explicitly
-                        # below; the remaining fields belong to the same INSERT.
-                        protocol_fields.pop("assistant_message_id")
-                        initial_lease = FollowerLease(
-                            turn_id, protocol_fields["follower_owner"],
-                            protocol_fields["follower_lease_until"],
-                        )
+        busy: TargetBusy | None = None
+        with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
+            lock_target(conn, bot_id)
+            # Consumption is fenced in this same transaction as creation and
+            # release are: a superseded claim, or a caller that is not the
+            # reservation's owner, changes nothing (AdmissionFenceLost).
+            existing_status = fence_consumption(
+                conn, turn_id=turn_id, claim=admission_claim,
+            )
+            # TASK-1233 backstop: a live gate refuses like a busy target (C1 re-attach exempt).
+            block = gate_blocks(conn, bot_id, GateActor("save_turn", turn_id))
+            state = classify_target(conn, bot_id, exclude_turn_id=turn_id, lane=lane)
+            if block is not None or not state.admits(admission):
+                if admission is TurnAdmission.IDLE_ONLY and existing_status == RESERVED:
+                    # Release this request's own reservation (ownership
+                    # proven above, under the same lock).
                     conn.execute(
-                        TurnLog.__table__.insert().values(
-                            id=turn_id,
-                            created_at=created_at,
-                            request_id=request_id,
-                            path=path,
-                            stream=stream,
-                            model=model,
-                            bot_id=(bot_id or None),
-                            user_id=(user_id or None),
-                            status=status,
-                            latency_ms=latency_ms,
-                            user_prompt=user_prompt,
-                            request_json=json.dumps(admitted_payload, ensure_ascii=False, default=str) if admitted_payload else None,
-                            response_text=response_text,
-                            error_text=error_text,
-                            trigger_message_id=trigger_message_id,
-                            assistant_message_id=assistant_message_id,
-                            agent_session_key=agent_session_key,
-                            agent_request_id=agent_request_id,
-                            animation=animation,
-                            token_usage_json=token_usage_json,
-                            parent_turn_id=parent_turn_id,
-                            lane=lane,
-                            ended_at=finished_at,
-                            **protocol_fields,
-                        )
+                        sa_text("DELETE FROM turn_logs WHERE id=:id AND status='reserved'"),
+                        {"id": turn_id},
+                    )
+                busy = SystemGateRefused(block) if block is not None else TargetBusy(
+                    f"target '{bot_id}' is {state.describe()}"
+                )
+            else:
+                if existing_status is not None:
+                    if existing_status != "reserved":
+                        raise RuntimeError(f"turn id already exists: {turn_id}")
+                    from .turn_terminal_protocol import consume_protocol_reservation
+                    initial_lease = consume_protocol_reservation(
+                        conn, turn_id=turn_id, bot_id=bot_id, user_id=user_id,
+                    )
+                    assistant_message_id = initial_lease.assistant_message_id
+                    # A reservation is not a started turn. Stamp admission
+                    # time so the new unknown gauge supersedes turns that
+                    # finished while this request was queued.
+                    from .turn_termination import request_payload_with_audit, with_unstarted_run
+                    admitted_payload = with_unstarted_run(request_payload)
+                    conn.execute(
+                        sa_text(
+                            "UPDATE turn_logs SET created_at=:created_at, request_id=:request_id, path=:path,"
+                            " stream=:stream, model=:model, bot_id=:bot_id, user_id=:user_id,"
+                            " status=:status, latency_ms=:latency_ms, user_prompt=:user_prompt,"
+                            " request_json=:request_json, response_text=:response_text,"
+                            " error_text=:error_text, trigger_message_id=:trigger_message_id,"
+                            " assistant_message_id=:assistant_message_id,"
+                            " agent_session_key=:agent_session_key,"
+                            " agent_request_id=:agent_request_id, animation=:animation,"
+                            " token_usage_json=:token_usage_json, parent_turn_id=:parent_turn_id"
+                            " WHERE id=:turn_id"
+                        ),
+                        {
+                            "turn_id": turn_id,
+                            "created_at": created_at,
+                            "request_id": request_id,
+                            "path": path,
+                            "stream": stream,
+                            "model": model,
+                            "bot_id": bot_id,
+                            "user_id": user_id,
+                            "status": status,
+                            "latency_ms": latency_ms,
+                            "user_prompt": user_prompt,
+                            # r2-M1: consuming the reservation keeps its audits
+                            # (row locked by fence_consumption above).
+                            "request_json": request_payload_with_audit(conn.execute(
+                                sa_text("SELECT request_json FROM turn_logs WHERE id=:id"),
+                                {"id": turn_id},
+                            ).scalar_one_or_none(), admitted_payload, rearm=True),
+                            "response_text": response_text,
+                            "error_text": error_text,
+                            "trigger_message_id": trigger_message_id,
+                            "assistant_message_id": assistant_message_id,
+                            "agent_session_key": agent_session_key,
+                            "agent_request_id": agent_request_id,
+                            "animation": animation,
+                            "token_usage_json": token_usage_json,
+                            "parent_turn_id": parent_turn_id,
+                        },
                     )
                     from .turn_context_snapshot import record_turn_context
                     record_turn_context(conn, SimpleNamespace(
                         id=turn_id, bot_id=bot_id, user_id=user_id,
                         trigger_message_id=trigger_message_id,
-                        created_at=created_at, ended_at=finished_at,
-                        token_usage_json=token_usage_json,
-                        agent_session_key=agent_session_key,
+                        created_at=created_at, ended_at=None,
+                        token_usage_json=None, agent_session_key=agent_session_key,
                     ))
                     return initial_lease
-            raise busy  # after the commit: the own-reservation release must persist
 
-        row = TurnLog(
-            id=turn_id,
-            created_at=created_at,
-            request_id=request_id,
-            path=path,
-            stream=stream,
-            model=model,
-            bot_id=(bot_id or None),
-            user_id=(user_id or None),
-            status=status,
-            latency_ms=latency_ms,
-            user_prompt=user_prompt,
-            request_json=json.dumps(request_payload, ensure_ascii=False, default=str) if request_payload else None,
-            response_text=response_text,
-            # TASK-364: tool_calls_json retired — tool_call_records is canonical.
-            # Column left in place (tombstoned) but no longer written or read.
-            error_text=error_text,
-            trigger_message_id=trigger_message_id,
-            agent_session_key=agent_session_key,
-            agent_request_id=agent_request_id,
-            animation=animation,
-            token_usage_json=token_usage_json,
-            parent_turn_id=parent_turn_id,
-            lane=lane,
-            # Rare: a turn created already-terminal (e.g. errored before any
-            # processing) should not look perpetually in-flight.
-            ended_at=(
-                _terminal_ended_at(created_at, latency_ms)
-                if _is_terminal(status, None) else None
-            ),
-        )
-        if row.ended_at is not None:
-            from .turn_quota_snapshot import record_turn_quota
-            record_turn_quota(row)
-
-        with Session(self.engine) as session:
-            session.add(row)
-            session.commit()
+                # Ordinary turn insert stays inside the advisory-lock transaction
+                # so it cannot cross a delivery claim between check and commit.
+                from .turn_terminal_protocol import FollowerLease, protocol_insert_fields
+                from .turn_termination import with_unstarted_run
+                protocol_fields = protocol_insert_fields(
+                    connection=conn, assistant_message_id=assistant_message_id,
+                )
+                conn.execute(
+                    TurnLog.__table__.insert().values(
+                        id=turn_id,
+                        created_at=created_at,
+                        request_id=request_id,
+                        path=path,
+                        stream=stream,
+                        model=model,
+                        bot_id=bot_id,
+                        user_id=user_id,
+                        status=status,
+                        latency_ms=latency_ms,
+                        user_prompt=user_prompt,
+                        request_json=json.dumps(with_unstarted_run(request_payload), ensure_ascii=False, default=str),
+                        response_text=response_text,
+                        error_text=error_text,
+                        trigger_message_id=trigger_message_id,
+                        agent_session_key=agent_session_key,
+                        agent_request_id=agent_request_id,
+                        animation=animation,
+                        token_usage_json=token_usage_json,
+                        parent_turn_id=parent_turn_id,
+                        lane=lane,
+                        **protocol_fields,
+                    )
+                )
+                from .turn_context_snapshot import record_turn_context
+                record_turn_context(conn, SimpleNamespace(
+                    id=turn_id, bot_id=bot_id, user_id=user_id,
+                    trigger_message_id=trigger_message_id,
+                    created_at=created_at, ended_at=None,
+                    token_usage_json=token_usage_json,
+                    agent_session_key=agent_session_key,
+                ))
+                return FollowerLease(
+                    turn_id, protocol_fields["follower_owner"], protocol_fields["follower_lease_until"],
+                )
+        raise busy  # after the commit: the own-reservation release must persist
 
     def _encode_token_usage(self, token_usage: dict | None, model: str | None) -> str | None:
         """Usage JSON with the serving access path frozen in (see turn_usage)."""
@@ -469,20 +384,19 @@ class TurnLogStore:
                     or row.status not in {"pending", "streaming"}
                     or (row.agent_request_id is not None and row.agent_request_id != request_id)):
                 raise TurnExecutionCancelled(f"turn '{turn_id}' no longer permits bridge publication")
-            if row.terminal_protocol_state is not None:
-                from .turn_terminal_protocol import FollowerFenceLost, FollowerLease, TurnTerminalProtocol, _db_now
-                if not isinstance(follower_lease, FollowerLease):
-                    raise FollowerFenceLost("protocol bridge binding requires the current follower")
-                TurnTerminalProtocol._fence(row, follower_lease, _db_now(session))
-                if row.terminal_protocol_state != "open":
-                    raise FollowerFenceLost("bridge binding requires a pinned history session")
-                if ((row.agent_backend is not None and row.agent_backend != backend)
-                        or (row.agent_session_key is not None and row.agent_session_key != session_key)):
-                    raise FollowerFenceLost("protocol bridge identity is immutable once bound")
-                if row.agent_request_id is None:  # a rebind may already have sent it
-                    from .turn_termination import BRIDGE_COMMAND_KEY, merge_audit
-                    row.request_json = merge_audit(
-                        row.request_json, BRIDGE_COMMAND_KEY, {"request_id": request_id, "state": "unsent"})
+            from .turn_terminal_protocol import FollowerFenceLost, FollowerLease, TurnTerminalProtocol, _db_now
+            if not isinstance(follower_lease, FollowerLease):
+                raise FollowerFenceLost("protocol bridge binding requires the current follower")
+            TurnTerminalProtocol._fence(row, follower_lease, _db_now(session))
+            if row.terminal_protocol_state != "open":
+                raise FollowerFenceLost("bridge binding requires a pinned history session")
+            if ((row.agent_backend is not None and row.agent_backend != backend)
+                    or (row.agent_session_key is not None and row.agent_session_key != session_key)):
+                raise FollowerFenceLost("protocol bridge identity is immutable once bound")
+            if row.agent_request_id is None:  # a rebind may already have sent it
+                from .turn_termination import BRIDGE_COMMAND_KEY, merge_audit
+                row.request_json = merge_audit(
+                    row.request_json, BRIDGE_COMMAND_KEY, {"request_id": request_id, "state": "unsent"})
             row.agent_backend = backend
             row.agent_session_key = session_key
             row.agent_request_id = request_id
@@ -523,277 +437,6 @@ class TurnLogStore:
             row.request_json = merge_audit(row.request_json, IN_PROCESS_RUN_KEY, {"state": "started"})
             session.add(row)
             session.commit()
-
-    def update_turn(
-        self,
-        *,
-        turn_id: str,
-        status: str | None = None,
-        latency_ms: float | None = None,
-        response_text: str | None = None,
-        request_payload: dict | None = None,
-        tool_calls: list[dict] | None = None,
-        error_text: str | None = None,
-        assistant_message_id: str | None = None,
-        agent_session_key: str | None = None,
-        agent_request_id: str | None = None,
-        animation: str | None = None,
-        token_usage: dict | None = None,
-        end_reason: str | None = None,
-        question_id: str | None = None,
-        parent_turn_id: str | None = None,
-        tts_scrubbed: bool | None = None,
-        abort_cause: str | None = None,
-    ) -> None:
-        """Update an existing turn log row with new data."""
-        if self.engine is None:
-            return
-        with Session(self.engine) as session:
-            row = session.exec(select(TurnLog).where(TurnLog.id == turn_id).with_for_update(key_share=True)).first()
-            if row is None:
-                logger.debug("update_turn: no row with id=%s", turn_id)
-                return
-            if row.terminal_protocol_state is not None:
-                # Protocol content, identity and accounting require its lease or
-                # interrupt authority, even before the terminal snapshot exists.
-                # Do not leave an unfenced "enrichment" or timeout-repair bypass.
-                logger.warning(
-                    "update_turn refused for leased turn %s: %s was not saved", turn_id,
-                    ", ".join(name for name, value in {
-                        "status": status, "latency_ms": latency_ms, "response_text": response_text,
-                        "request_payload": request_payload, "tool_calls": tool_calls,
-                        "error_text": error_text, "assistant_message_id": assistant_message_id,
-                        "agent_session_key": agent_session_key, "agent_request_id": agent_request_id,
-                        "animation": animation, "token_usage": token_usage, "end_reason": end_reason,
-                        "question_id": question_id, "parent_turn_id": parent_turn_id,
-                        "tts_scrubbed": tts_scrubbed, "abort_cause": abort_cause,
-                    }.items() if value is not None) or "nothing")
-                return
-            prior_status = row.status
-            prior_end_reason = row.end_reason
-            from .turn_termination import stamp_abort_cause
-            stamp_abort_cause(row, abort_cause)  # TASK-1231B; judged on the prior state
-            if prior_status == "cancelling":
-                if _is_terminal(status, end_reason):
-                    status, end_reason = "aborted", "aborted"
-                else:
-                    status = None  # a late streaming update cannot revoke intent
-            # Terminal outcomes are monotonic. Preserve the existing stale-reap
-            # repair exception, but never let EOF/late errors undo cancellation.
-            repair_timeout = (prior_status == "timeout" and prior_end_reason == "timeout"
-                              and status in ("ok", "completed") and end_reason not in (None, "timeout"))
-            if row.ended_at is not None and not repair_timeout:
-                # Preserve diagnostic enrichment for the same outcome (notably
-                # approval_persist_failed), but reject a conflicting late error.
-                if status not in (None, prior_status) or (
-                    prior_end_reason is not None and end_reason not in (None, prior_end_reason)
-                ):
-                    error_text = None
-                status = None
-                if row.end_reason is not None:
-                    end_reason = None
-            if status is not None:
-                row.status = status
-            if latency_ms is not None:
-                row.latency_ms = latency_ms
-            if response_text is not None:
-                row.response_text = response_text
-            if request_payload is not None:
-                from .turn_termination import request_payload_with_audit
-                row.request_json = request_payload_with_audit(row.request_json, request_payload)
-                # Backfill trigger_message_id if it wasn't set on initial persist
-                # (common when prepared_messages were empty at creation time).
-                if not row.trigger_message_id:
-                    tid = _extract_trigger_id(request_payload)
-                    if tid:
-                        row.trigger_message_id = tid
-            # TASK-364: tool_calls_json retired (tombstoned) — no longer written.
-            if error_text is not None:
-                row.error_text = error_text
-            if assistant_message_id is not None:
-                row.assistant_message_id = assistant_message_id
-            if agent_session_key is not None:
-                row.agent_session_key = agent_session_key
-            if agent_request_id is not None:
-                row.agent_request_id = agent_request_id
-            if animation is not None:
-                row.animation = animation
-            if token_usage is not None:
-                row.token_usage_json = self._encode_token_usage(token_usage, row.model)
-            if tts_scrubbed is not None:
-                row.tts_scrubbed = tts_scrubbed
-            if end_reason is not None:
-                row.end_reason = end_reason
-            if question_id is not None:
-                row.question_id = question_id
-            if parent_turn_id is not None:
-                row.parent_turn_id = parent_turn_id
-            # Stamp completion once: streaming, finalization and abort writers
-            # all funnel through update_turn.
-            if row.ended_at is None and _is_terminal(status, end_reason):
-                row.ended_at = _terminal_ended_at(row.created_at, latency_ms)
-            elif (
-                prior_status == "timeout"
-                and prior_end_reason == "timeout"
-                and status in ("ok", "completed")
-                and end_reason not in (None, "timeout")
-            ):
-                # A queued agent turn can be incorrectly stamped timeout by a
-                # stale-turn reap, then later complete normally when the bridge
-                # drains the queue. In that repair path, the successful
-                # finalization is authoritative and should also repair ended_at.
-                row.ended_at = _terminal_ended_at(row.created_at, latency_ms)
-            session.add(row)
-            finished = row.ended_at is not None
-            if finished:
-                from .turn_terminal_effects import record_terminal_effects
-                record_terminal_effects(session, row)
-            failed = (prior_status not in ("error", "timeout")
-                      and row.status in ("error", "timeout"))
-            failure = (row.bot_id, row.model, row.status, row.end_reason, row.error_text)
-            session.commit()
-        if failed:
-            # Every failed turn names its reason in the service log (TASK-3471).
-            bot, model, status, reason, text = failure
-            logger.warning(
-                "Turn %s (bot=%s model=%s) ended %s/%s: %s", turn_id, bot, model,
-                status, reason or "-", (text or "no output and no upstream error")[:500],
-            )
-        if finished:
-            reconcile_finished_tool_safely(self.engine, turn_id=turn_id)
-
-    def save_full_reply(
-        self, *, turn_id: str, message_id: str, response_text: str, latency_ms: float
-    ) -> bool:
-        """Commit a reply's whole text before its history row is cut (TASK-3893).
-
-        True only once the copy is durable. ``latency_ms`` is set by final
-        writes alone, so it also stops late partial text replacing the copy
-        while the turn is still open.
-        """
-        if self.engine is None:
-            return False
-        try:
-            with self.engine.begin() as conn:
-                return conn.execute(
-                    sa_text(
-                        "UPDATE turn_logs SET response_text = :t, assistant_message_id = :m, latency_ms = :l"
-                        " WHERE id = :id AND terminal_protocol_state IS NULL"
-                    ),
-                    {"t": response_text, "m": message_id, "l": latency_ms, "id": turn_id},
-                ).rowcount == 1
-        except Exception as e:
-            logger.warning("Saving the full reply failed for %s: %s", turn_id, e)
-            return False
-
-    def update_partial_response(
-        self, *, turn_id: str, response_text: str, reasoning: str | None = None
-    ) -> None:
-        """Write in-flight partial assistant text (and, TASK-360/P4, partial
-        reasoning) without clobbering a finalized turn (TASK-286).
-
-        Conditional on ``status='streaming'`` so once ``_finalize_turn`` flips
-        the row to ``ok`` (with the cleaned, authoritative text) this becomes a
-        no-op — a late drain write can never overwrite the final response. This
-        is the text analogue of the incremental ``tool_call_records`` writes:
-        it gives a COLD reload (resumeScan → /v1/turn-logs) the partial text
-        that was streamed before a refresh, and survives client disconnect
-        because the drain consumer runs server-side, not in the request thread.
-
-        ``reasoning`` is flushed the same way so a mid-turn cold reload can
-        recover already-produced thinking; when ``None`` the reasoning column is
-        left untouched.
-        """
-        if self.engine is None or not turn_id:
-            return
-        try:
-            with self.engine.begin() as conn:
-                if reasoning is not None:
-                    conn.execute(
-                        sa_text(
-                            "UPDATE turn_logs SET response_text = :t, reasoning = :r"
-                            " WHERE id = :id AND status = 'streaming'"
-                            " AND terminal_protocol_state IS NULL AND latency_ms IS NULL"
-                        ),
-                        {"t": response_text, "r": reasoning, "id": turn_id},
-                    )
-                else:
-                    conn.execute(
-                        sa_text(
-                            "UPDATE turn_logs SET response_text = :t"
-                            " WHERE id = :id AND status = 'streaming'"
-                            " AND terminal_protocol_state IS NULL AND latency_ms IS NULL"
-                        ),
-                        {"t": response_text, "id": turn_id},
-                    )
-        except Exception as e:
-            logger.debug("update_partial_response failed for %s: %s", turn_id, e)
-
-    def abandon_open_legacy_turn(self, turn_id: str) -> bool:
-        """Close a non-protocol turn whose caller left before launch (TASK-2541).
-
-        Only a still-open legacy row changes: an ended row (a Stop or another
-        owner already settled it) is left alone, and a pending Stop
-        (``cancelling``) settles as ``aborted`` like the protocol does.
-        """
-        if self.engine is None or not turn_id:
-            return False
-        with Session(self.engine) as session:
-            row = session.exec(
-                select(TurnLog).where(TurnLog.id == turn_id).with_for_update()
-            ).first()
-            if (row is None or row.terminal_protocol_state is not None
-                    or row.ended_at is not None):
-                return False
-            if row.status == "cancelling":
-                row.status, row.end_reason = "aborted", "aborted"
-            elif row.status in ("streaming", "pending"):
-                row.status, row.end_reason = "cancelled", "aborted"
-            else:
-                return False
-            row.ended_at = datetime.now(timezone.utc)
-            session.add(row)
-            session.commit()
-            return True
-
-    def reap_other_open_turns(
-        self, *, bot_id: str, current_turn_id: str
-    ) -> list[dict]:
-        """Close older still-open turns for ``bot_id`` as a timeout.
-
-        The single source of truth for "a turn began" is the SDK/bridge
-        CONFIRMING its first real output (see chat_streaming's confirmed-start
-        hook) — not the optimistic ``save_turn`` insert or ``turn_start``
-        publish, both of which fire before the backend produces anything. When
-        that confirmed signal lands for a new turn, this reaps prior turn rows
-        for the same bot that are still ``ended_at IS NULL`` (zombies that never
-        terminated — dropped bridge, aborted-without-finalize, server restart
-        mid-turn). They are stamped ``status='timeout'``,
-        ``end_reason='timeout'`` and ``ended_at=now`` atomically.
-
-        Registered live/queued workers, fresh cancellation intent and ordinary
-        admitted agent starts are excluded: another turn's first output cannot
-        prove their bridge work stopped. Ordinary orphan recovery requires a
-        separate, fenced publication authority; until then the open row blocks
-        admission rather than being closed by a guessed timeout. Unresolved
-        tools of genuinely reaped legacy turns settle in the same transaction.
-
-        Returns ``[{"id", "user_id", "balance_update"}]`` so the caller can
-        emit a ``turn_complete`` per row on the correct ``{bot_id}:{user_id}``
-        stream, clearing its indicator and pushing its balance. Excludes ``current_turn_id``
-        so the turn that triggered the reap is never closed by it. Newer open
-        rows are also preserved: agent session queues can let an older turn
-        reach confirmed-start after a newer user message has already been
-        inserted, and that newer queued turn must not be reaped as stale.
-        """
-        if self.engine is None or not bot_id or not current_turn_id:
-            return []
-        try:
-            from .turn_termination import reap_unowned_turns
-            return reap_unowned_turns(self, bot_id, current_turn_id)
-        except Exception as e:
-            logger.debug("reap_other_open_turns failed for %s: %s", bot_id, e)
-            return []
 
     def get_turn(self, turn_id: str) -> TurnLog | None:
         """Get one turn by id."""

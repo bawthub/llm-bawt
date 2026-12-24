@@ -223,11 +223,10 @@ def proof_for(rig):
 
 @pytest.mark.parametrize("kind", ["agent", "agent-stream", "native-nonstream", "native-stream",
                                   "native-nonstream-task", "native-stream-task"])
-def test_coordinator_initial_final_full_store_sql(http_runtime, real_storage, rig, monkeypatch, kind):
+def test_coordinator_user_write_full_store_sql(http_runtime, real_storage, rig, monkeypatch, kind):
     from llm_bawt.service import chat_streaming
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
     from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
-    from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
 
     runtime = http_runtime
@@ -258,10 +257,6 @@ def test_coordinator_initial_final_full_store_sql(http_runtime, real_storage, ri
         return [Message(role="user", content=prompt)]
 
     llm.prepare_messages_for_query.side_effect = prepare
-    service._finalize_turn.side_effect = lambda **kw: persist("assistant", kw["response_text"],
-                                                              kw.get("assistant_message_id"))
-    service._turn_log_store.get_turn = Mock(return_value=None)
-    service._turn_log_store.reap_other_open_turns = Mock(return_value=[])
     llm.bot.uses_tools, llm.adapter = False, None
     llm._get_generation_kwargs = Mock(return_value={})
     llm.client.stream_raw = Mock(return_value=iter(("answer",)))
@@ -269,8 +264,6 @@ def test_coordinator_initial_final_full_store_sql(http_runtime, real_storage, ri
                         AsyncMock(return_value=(command, [], [], None)))
     monkeypatch.setattr(chat_streaming, "ToolEventCoordinator", Mock())
     monkeypatch.setattr(TurnStreamWorker, "_publish_unified", AsyncMock())
-    monkeypatch.setattr(TurnStreamFinalizer, "_finalize",
-        lambda finalizer, **kw: persist("assistant", finalizer.ctx.full_response_holder[0]))
     monkeypatch.setattr("llm_bawt.entity_presentation.EntityPresentationResolver",
         lambda *_a: SimpleNamespace(resolve_many_safe=lambda refs: {
             (r.entity_type, r.entity_id): r.to_dict() for r in refs}))
@@ -289,15 +282,16 @@ def test_coordinator_initial_final_full_store_sql(http_runtime, real_storage, ri
         return await service.chat_completion(request)
 
     asyncio.run(run())
-    assert [(role, content) for role, content, _ in written] == [
-        ("user", command), ("assistant", "answer" if agent or kind.endswith("-task") else RESET_CONFIRMATION)]
+    # The reply is written by the turn's ending, never by this client.
+    assert [(role, content) for role, content, _ in written] == [("user", command)]
+    assert [ended["response_text"] for ended in service._turn_log_store.ended] == [
+        "answer" if agent or kind.endswith("-task") else RESET_CONFIRMATION]
     expected_session = rig.session_id if agent else SessionResetLineage.delivery_successor_id("delivery-test")
     assert all(sid == expected_session for _, _, sid in written)
-    assert len(measured) == 2
-    for statements in measured:
-        one_upsert(statements)
-        assert "ON CONFLICT (bot_id, id)" in statements[0]
-    assert runtime.stages == ["preflight", "execution"] * 2
+    assert len(measured) == 1
+    one_upsert(measured[0])
+    assert "ON CONFLICT (bot_id, id)" in measured[0][0]
+    assert runtime.stages == ["preflight", "execution"]
     # No capability survives the coordinator/executor scope. Ordinary fallback
     # ownership checks remain (two guards); no auto-title read for assistant.
     with capture_sql(rig.engine) as sql:
@@ -308,7 +302,7 @@ def test_coordinator_initial_final_full_store_sql(http_runtime, real_storage, ri
     assert len(sql.all_statements) == 12
     with rig.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM messages WHERE bot_id=:bot AND session_id=:sid"),
-                            {"bot": rig.bot, "sid": expected_session}).scalar_one() == (4 if agent else 3)
+                            {"bot": rig.bot, "sid": expected_session}).scalar_one() == (3 if agent else 2)
 
 
 @pytest.mark.parametrize("negative", ["cross-bot", "wrong-session", "wrong-user"])
@@ -404,8 +398,8 @@ def test_agent_error_cancel_scope_cleanup_with_real_initial_write(http_runtime, 
         assert response.choices[0].finish_reason == "cancelled"
     assert len(measured) == 1
     one_upsert(measured[0])
-    finalized = [call.kwargs["status"] for call in service._finalize_turn.call_args_list]
-    assert finalized == ([] if end == "error" else ["aborted"])
+    assert [ended["status"] for ended in service._turn_log_store.ended] == [
+        "error" if end == "error" else "aborted"]
     with capture_sql(rig.engine) as sql:
         runtime.client.add_message("assistant", "after failure", session_id=rig.session_id)
     assert len(sql) == 9 and sum(s.startswith("SET ") for s in sql) == 6, sql

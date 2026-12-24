@@ -31,19 +31,17 @@ class _Tts:
         return ""
 
 
-def _make(*, agent=True, reaped=(), changed=None, usage=None, tts=None, redis=None):
+def _make(*, agent=True, changed=None, usage=None, tts=None):
     published: list[dict] = []
     ctx = SimpleNamespace(
         turn_log_id="turn-1", trigger_message_id="trig-1", bot_id="bot-a", user_id="u1",
         is_agent_backend=agent, cancel_event=threading.Event(), tts_scrubber=tts,
         stream_text_offset=None, _upstream_model=[None], token_usage_holder=[None],
         agent_attachments_holder=[], reasoning_holder=[""], tool_call_details_holder=[],
-        model_alias="m@path", _redis_sub=redis, loop=Mock(),
+        model_alias="m@path", _redis_sub=None, loop=Mock(),
+        terminal_follower=Mock(), cancelled_holder=[False], abort_cause=None,
     )
-    svc = SimpleNamespace(
-        _turn_log_store=SimpleNamespace(reap_other_open_turns=Mock(return_value=list(reaped))),
-        _update_turn_log=Mock(), config=None,
-    )
+    svc = SimpleNamespace(_turn_log_store=SimpleNamespace(), config=None)
     changed_files = SimpleNamespace(persist=Mock(side_effect=changed or (lambda e: None)))
     turn_usage = SimpleNamespace(
         capture=Mock(side_effect=usage or (lambda **kw: None)),
@@ -59,7 +57,6 @@ def _make(*, agent=True, reaped=(), changed=None, usage=None, tts=None, redis=No
         persist_publish_approval=approval, persist_publish_await=await_,
         changed_files=changed_files, turn_usage=turn_usage, pin_confirmer=pin,
         scheduled_notices=notices, tool_calls=tool_calls, exec_stamps=stamps,
-        confirmed_start_reaped=[False],
     )
     return SimpleNamespace(
         it=interceptor, ctx=ctx, svc=svc, published=published, pin=pin,
@@ -155,9 +152,6 @@ def test_protocol_checkpoints_complete_text_and_reasoning_before_events():
     ]
     assert [seen for _, seen in checkpoints] == [0, 1, 4]
     assert h.published[-1]["delta"] == "\n\nAnswer"
-    # The app's event drain must not write the same text a second time.
-    assert all(e["_text_persisted"] for e in h.published if e["_type"] in ("text_delta", "reasoning_delta"))
-    h.svc._update_turn_log.assert_not_called()
 
 
 class _FakeClock:
@@ -234,13 +228,10 @@ def test_protocol_fence_loss_stops_before_any_partial_event():
     guard.protocol.claim.assert_not_called()
 
 
-def test_protocol_bridge_cancel_is_classified_without_generic_terminal_write():
+def test_a_bridge_cancel_is_kept_for_the_turns_ending():
     h = _make()
-    h.ctx.terminal_follower = Mock()
-    h.ctx.cancelled_holder = [False]
     assert list(h.it.run([{"event": "turn_cancelled", "abort_cause": "bridge_stop"}])) == []
-    assert h.ctx.cancelled_holder[0]
-    h.svc._update_turn_log.assert_not_called()
+    assert h.ctx.cancelled_holder[0] and h.ctx.abort_cause == "bridge_stop"
 
 
 def test_text_buffer_flushes_at_threshold_and_feeds_tts():
@@ -260,30 +251,18 @@ def test_reasoning_is_published_and_kept_out_of_text_offsets():
         {"event": "reasoning", "text": ""}, "answer",
     ]))
     assert out == [
-        {"_type": "reasoning_delta", "delta": "think🙂"},
-        {"_type": "reasoning_delta", "delta": "more"}, "answer",
+        {"_type": "reasoning_delta", "delta": "think🙂more"}, "answer",
     ]
     r = [e for e in h.published if e["_type"] == "reasoning_delta"]
-    assert [e["reasoning_offset"] for e in r] == [0, js_len("think🙂")]
+    assert [e["reasoning_offset"] for e in r] == [0]
     assert h.ctx.reasoning_holder[0] == "think🙂more"
     assert h.published[-1]["text_offset"] == 0
 
 
-def test_confirmed_start_reaps_once_and_steer_frames_do_not_confirm():
-    redis = SimpleNamespace(publish_tool_event=Mock(return_value="coro"))
-    h = _make(reaped=[{"id": "old", "user_id": "u2"}], redis=redis)
-    import llm_bawt.service.tool_event_interceptor as mod
-    orig = mod.asyncio.run_coroutine_threadsafe
-    mod.asyncio.run_coroutine_threadsafe = Mock()
-    try:
-        list(h.it.run([{"event": "steer_lifecycle", "phase": "x"}, "a", "b"]))
-    finally:
-        mod.asyncio.run_coroutine_threadsafe = orig
+def test_steer_frames_do_not_confirm_a_prompt_pin():
+    h = _make()
+    list(h.it.run([{"event": "steer_lifecycle", "phase": "x"}, "a", "b"]))
     assert h.published[0]["_type"] == "steer_lifecycle" and "event" not in h.published[0]
-    h.svc._turn_log_store.reap_other_open_turns.assert_called_once_with(
-        bot_id="bot-a", current_turn_id="turn-1")
-    bot, uid, evt = redis.publish_tool_event.call_args.args
-    assert (bot, uid, evt["turn_id"], evt["status"]) == ("bot-a", "u2", "old", "timeout")
     assert h.pin.observe.call_count == 2 and h.notices.observe.call_count == 2
 
 
@@ -310,7 +289,6 @@ def test_native_cancel_stops_before_publishing():
     h.ctx.cancel_event.set()
     assert list(h.it.run(["a"])) == []
     assert h.published == []
-    h.svc._turn_log_store.reap_other_open_turns.assert_not_called()
 
 
 def test_control_events_are_consumed_not_yielded():
@@ -328,8 +306,7 @@ def test_control_events_are_consumed_not_yielded():
         {"event": "upstream_status", "status": "retrying"},
     ]))
     assert out == [{"_type": "turn_usage", "token_usage": {"in": 1}}]
-    h.svc._update_turn_log.assert_called_once_with(
-        turn_id="turn-1", status="aborted", end_reason="aborted", abort_cause="user")
+    assert h.ctx.cancelled_holder[0] and h.ctx.abort_cause == "user"
     assert h.ctx._upstream_model[0] == "up"
     assert h.ctx.token_usage_holder[0] == {"in": 2}
     assert h.ctx.agent_attachments_holder == [{"a": 1}]

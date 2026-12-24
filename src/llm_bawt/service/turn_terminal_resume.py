@@ -190,10 +190,9 @@ def _follow_run(service, loop, evidence, follower) -> None:
         persist_publish_approval=publisher._persist_publish_approval,
         persist_publish_await=publisher._persist_publish_await,
         changed_files=_ResumedChangedFiles(ToolChangedFilesCoordinator(engine), resume.ended),
-        turn_usage=TurnUsageCoordinator(service._turn_log_store, follower),
+        turn_usage=TurnUsageCoordinator(follower),
         # The first process confirmed this run's start and its notices.
         pin_confirmer=_noop_observer(), scheduled_notices=_noop_observer(),
-        confirmed_start_reaped=[True],
         tool_calls=tool_calls,
         exec_stamps=ToolExecutionStamps(tool_calls, publisher._publish_event_direct, {
             "turn_id": row.id, "trigger_message_id": row.trigger_message_id,
@@ -301,7 +300,7 @@ class TurnRunResumer:
             scope.close_if_unlaunched()
             if worker_running:
                 pass
-            elif scope.follower is not None:
+            elif scope.follower is not None:  # None: admission itself failed
                 await asyncio.to_thread(scope.follower.release)
             else:
                 await asyncio.to_thread(self._release, lease)

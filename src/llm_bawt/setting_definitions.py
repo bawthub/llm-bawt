@@ -504,30 +504,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "After you press Stop, how long the bot holds its queued messages before going on. 0 means no hold."
         ),
     ),
-    "turn_terminal_protocol_enabled": SettingDefinition(
-        key="turn_terminal_protocol_enabled",
-        type="bool",
-        default=True,
-        applies_to=BOT_TYPES_ALL,
-        storage=STORAGE_RUNTIME_SETTING,
-        group=GROUP_SYSTEM,
-        label="Durable terminal commit for new turns",
-        help=(
-            "Let new turns use the safer way of recording how they ended."
-        ),
-    ),
-    "terminal_recovery_mode": SettingDefinition(
-        key="terminal_recovery_mode",
-        type="str",
-        default="recover",
-        applies_to=(),
-        storage=STORAGE_RUNTIME_SETTING,
-        group=GROUP_SYSTEM,
-        label="Durable turn terminal recovery",
-        help=(
-            "How the app finds and repairs turns that stopped without recording an ending."
-        ),
-    ),
     "delivery_cancel_notice_mode": SettingDefinition(
         key="delivery_cancel_notice_mode",
         type="str",

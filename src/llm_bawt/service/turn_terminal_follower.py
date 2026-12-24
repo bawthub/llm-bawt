@@ -6,7 +6,7 @@ from threading import Event, Lock, Thread, current_thread
 
 from sqlalchemy.exc import OperationalError
 
-from .turn_execution import TURN_WORKERS, TurnExecution, TurnExecutionDetached, turn_executions
+from .turn_execution import TurnExecution, TurnExecutionDetached, turn_executions
 from .turn_terminal_protocol import FollowerFenceLost, FollowerLease, RENEW_SECONDS, TurnTerminalProtocol
 
 log = logging.getLogger(__name__)
@@ -156,7 +156,6 @@ class TerminalFollowerScope:
     Setup can fail or an SSE client can leave before worker launch. After
     launch, only the real worker's finally closes the heartbeat; cancellation
     of the HTTP task must not pretend a blocked worker has exited.
-    Legacy admissions return None and leave their execution lifecycle alone.
     """
 
     def __init__(self, store):
@@ -165,12 +164,8 @@ class TerminalFollowerScope:
         self._launched = False
         self._closed = False
         self._on_close = None
-        self._turn_id: str | None = None
 
     def admitted(self, lease, *, turn_id: str, cancel_event: Event, is_agent: bool, on_close=None):
-        self._turn_id = turn_id
-        if lease is None:
-            return
         if not isinstance(lease, FollowerLease):
             raise TypeError("terminal admission returned an invalid follower lease")
         execution = TurnExecution(turn_id, cancel_event, is_agent=is_agent, store=self.store)
@@ -191,7 +186,7 @@ class TerminalFollowerScope:
     def record_in_process_start(self):
         """Write-ahead for a turn no bridge runs; a failed write stops the turn. Blocking."""
         follower = self.follower
-        if follower is not None and not follower.execution.is_agent:
+        if not follower.execution.is_agent:
             self.store.record_in_process_start(
                 turn_id=follower.execution.turn_id, follower_lease=follower.lease,
             )
@@ -216,17 +211,10 @@ class TerminalFollowerScope:
     def abandon_unlaunched(self):
         """Settle an admitted turn whose caller left before launch (TASK-2541).
 
-        Leased turns commit ``cancelled``/``aborted`` under the lease; legacy
-        turns close only while still open. Either way a prior Stop or another
-        owner's outcome wins, and nothing launched is touched.
+        Commits ``cancelled``/``aborted`` under the lease, so a prior Stop or
+        another owner's outcome wins, and nothing launched is touched.
         """
-        if self._launched or self._turn_id is None:
-            return
-        if self.follower is None:
-            try:
-                self.store.abandon_open_legacy_turn(self._turn_id)
-            except Exception:
-                log.warning("Could not close abandoned pre-launch turn", exc_info=True)
+        if self._launched or self.follower is None:
             return
         if self.follower.execution.detach_requested():
             # TASK-3736: the app is shutting down; nobody gave up on this turn.
@@ -258,13 +246,7 @@ class TerminalFollowerScope:
         if self._on_close is not None:
             self._on_close()
 
-    def launch_worker(self, loop, worker, *, execution=None):
-        if self.follower is None:
-            self._launched = True  # legacy: the worker owns the row from here
-            return (
-                execution.launch_worker(loop, worker) if execution is not None
-                else loop.run_in_executor(TURN_WORKERS, worker)
-            )
+    def launch_worker(self, loop, worker):
         self.follower.check()
 
         def run():

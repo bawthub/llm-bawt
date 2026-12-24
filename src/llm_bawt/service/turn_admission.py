@@ -27,7 +27,7 @@ import json
 import logging
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Mapping
 
@@ -55,7 +55,7 @@ from .turn_gates import (
     insert_gate,
     insert_member,
 )
-from .turn_termination import rearm_request_payload, settle_open_turn
+from .turn_termination import request_payload_with_audit
 
 log = logging.getLogger(__name__)
 
@@ -353,20 +353,17 @@ def write_reservation(
     user_prompt: str,
     request_json: dict[str, Any],
     trigger_message_id: str | None,
-    only_unstarted: bool = False,
-    terminal_protocol: bool = False,
-    assistant_message_id: str | None = None,
+    assistant_message_id: str | None,
 ) -> bool:
     """Insert or re-arm a reserved row (caller holds the lock and decided idle).
 
-    ``only_unstarted`` re-arms an existing row of the same id only while it is
-    still an open reservation; a started or finished row is never rewritten
-    and ``False`` is returned. Without it (durable delivery retries) an ended
-    row is deliberately re-armed for the next attempt.
+    An existing row of the same id is re-armed only while it is still an open
+    reservation; a started or finished row is never rewritten and ``False`` is
+    returned.
     """
-    # Only a genuinely unconsumed protocol reservation may keep this ID.
-    # The conflict UPDATE deliberately never changes its protocol marker/UUID.
-    rearmable = """(turn_logs.terminal_protocol_state IS NULL OR (
+    # Only a genuinely unconsumed reservation may keep this ID.
+    # The conflict UPDATE deliberately never changes its marker/UUID.
+    guard = """ WHERE (
         turn_logs.terminal_protocol_state='reserved' AND turn_logs.status='reserved'
         AND turn_logs.bot_id=EXCLUDED.bot_id AND turn_logs.user_id=EXCLUDED.user_id
         AND turn_logs.ended_at IS NULL AND turn_logs.history_session_id IS NULL
@@ -375,22 +372,15 @@ def write_reservation(
         AND turn_logs.follower_owner IS NULL AND turn_logs.follower_lease_until IS NULL
         AND turn_logs.assistant_message_id IS NOT NULL
         AND COALESCE(turn_logs.response_text, '')='' AND COALESCE(turn_logs.reasoning, '')=''
-    ))"""
-    guard = " WHERE " + rearmable
-    if only_unstarted:
-        guard += " AND turn_logs.status='reserved' AND turn_logs.ended_at IS NULL"
-    protocol_fields = {}
-    if terminal_protocol:
-        from .turn_terminal_protocol import protocol_reservation_fields
-        protocol_fields = protocol_reservation_fields(assistant_message_id=assistant_message_id)
+    )"""
+    from .turn_terminal_protocol import protocol_reservation_fields
+    protocol_fields = protocol_reservation_fields(assistant_message_id=assistant_message_id)
     # A re-arm starts a new attempt on the same row: carry the prior attempt's
-    # audits and history forward (TASK-1232 r2-M1, TASK-1234 Fix 2).
+    # audits forward (TASK-1232 r2-M1).
     lock = " FOR NO KEY UPDATE" if conn.dialect.name == "postgresql" else ""
-    prior = conn.execute(sa_text(
-        "SELECT request_json, status, end_reason, error_text, created_at, ended_at"
-        " FROM turn_logs WHERE id=:id" + lock
-    ), {"id": turn_id}).mappings().first()
-    merged_request_json = rearm_request_payload(prior, request_json)
+    prior = conn.execute(
+        sa_text("SELECT request_json FROM turn_logs WHERE id=:id" + lock), {"id": turn_id}).scalar()
+    merged_request_json = request_payload_with_audit(prior, request_json, rearm=True)
     result = conn.execute(sa_text("""
         INSERT INTO turn_logs (
             id, created_at, path, stream, bot_id, user_id, status,
@@ -413,8 +403,8 @@ def write_reservation(
         "message": user_prompt,
         "request_json": merged_request_json,
         "message_id": trigger_message_id,
-        "protocol_state": protocol_fields.get("terminal_protocol_state"),
-        "assistant_id": protocol_fields.get("assistant_message_id"),
+        "protocol_state": protocol_fields["terminal_protocol_state"],
+        "assistant_id": protocol_fields["assistant_message_id"],
     })
     return bool(result.rowcount)
 
@@ -429,9 +419,8 @@ def reserve_turn(
     request_json: dict[str, Any],
     trigger_message_id: str | None,
     owner: str,
+    assistant_message_id: str | None,
     fence: Callable[[Any], bool] | None = None,
-    terminal_protocol: bool = False,
-    assistant_message_id: str | None = None,
 ) -> None:
     """Atomically claim an idle target with a fenced reservation, else TargetBusy.
 
@@ -468,8 +457,7 @@ def reserve_turn(
             conn, turn_id=turn_id, bot_id=bot_id, user_id=user_id,
             user_prompt=user_prompt,
             request_json={**request_json, RESERVATION_OWNER_KEY: owner},
-            trigger_message_id=trigger_message_id, only_unstarted=True,
-            terminal_protocol=terminal_protocol, assistant_message_id=assistant_message_id,
+            trigger_message_id=trigger_message_id, assistant_message_id=assistant_message_id,
         ):
             raise TargetBusy(f"turn '{turn_id}' already started")
 
@@ -662,13 +650,9 @@ def _revoke_reservation_once(conn, session: Session, turn_id: str, *, dispositio
     if disposition == "hold":
         return _hold_producer(conn, turn_id, locked, reason=str(audit.get("reason") or "system gate hold"))
     producer = _revoke_producer(conn, turn_id, delivery_id=locked.delivery_id, owner=locked.owner)
-    if locked.row.terminal_protocol_state == "reserved":
-        from .turn_terminal_reservations import interrupt_protocol_reservation
-        interrupt_protocol_reservation(conn, turn_id, audit_key="user_stop",
-                                       audit={**audit, "reservation_producer": producer})
-    else:
-        settle_open_turn(session, locked.row, audit_key="user_stop", now=datetime.now(timezone.utc),
-                         audit={**audit, "reservation_producer": producer})
+    from .turn_terminal_reservations import interrupt_protocol_reservation
+    interrupt_protocol_reservation(conn, turn_id, audit_key="user_stop",
+                                   audit={**audit, "reservation_producer": producer})
     return producer
 
 

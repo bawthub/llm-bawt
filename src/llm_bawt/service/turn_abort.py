@@ -1,7 +1,7 @@
 """Request-scoped abort orchestration; the turn audit owns terminal truth.
 
 TASK-1232 P4, the user: "stop should stop. no questions." A user Stop always ends
-the turn through the shared settle (``turn_termination.settle_open_turn``).
+the turn through the shared settle (``TurnAbortCoordinator.settle``).
 The bridge's answer decides only what the ``user_stop`` audit records
 (``bridge_state``, ``confirmed``), never whether the row closes. This replaces,
 for user Stop only, the TASK-1015 rule that refused to finalize without an ack;
@@ -13,10 +13,7 @@ import asyncio
 import time
 import uuid
 
-from sqlalchemy import text
 
-from ..default_user import request_user_id
-from ..utils.bot_partition import sanitize_table_name
 from .logging import get_service_logger
 from .turn_admission import MAIN_LANE, SIDE_LANE
 from .turn_termination import TurnAbortCoordinator
@@ -25,7 +22,7 @@ log = get_service_logger(__name__)
 
 # A signalled in-process worker normally finalizes within moments, committing
 # its own partial reply (TASK-286). Past this bound Stop settles without it;
-# a later finalize cannot reopen the row (update_turn is terminal-monotonic).
+# a later finalize cannot reopen the row (a committed terminal is immutable).
 WORKER_FINALIZE_GRACE_SECONDS = 5.0
 _WORKER_POLL_SECONDS = 0.02
 
@@ -326,60 +323,13 @@ async def publish_abort_snapshot(service, turn_id: str) -> None:
         log.exception("Abort snapshot publish failed for turn %s", turn_id)
 
 
-def _abort_snapshot_reads(store, row) -> tuple:
-    """The snapshot's DB reads, run off the shared loop (TASK-3313)."""
-    session_id = None
-    if row.trigger_message_id:
-        with store.engine.connect() as conn:
-            session_id = conn.execute(text(
-                "SELECT session_id FROM messages WHERE bot_id=:bot AND id=:id"
-            ), {"bot": sanitize_table_name(row.bot_id or ""), "id": row.trigger_message_id}).scalar()
-    try:
-        changed_files = store.changed_files_summary(row.id)
-    except Exception:
-        changed_files = None
-    from .usage.balance import balance_update_for_turn
-    balance_update = balance_update_for_turn(store.engine, row.token_usage_json)
-    # TASK-3198: carry the list row like the protocol terminal does.
-    from sqlmodel import Session as _Session
-    from .turn_terminal_protocol import _turn_log_summary
-    with _Session(store.engine) as summary_session:
-        turn_log = _turn_log_summary(summary_session, row)
-    return session_id, changed_files, balance_update, turn_log
-
-
 async def _publish_abort_snapshot(service, turn_id: str) -> None:
-    store = service._turn_log_store
-    row = await asyncio.to_thread(store.get_turn, turn_id)
-    subscriber = getattr(service, "_redis_subscriber", None)
-    if row is None or not row.bot_id:
-        return
-    if row.terminal_protocol_state is not None:
-        # Stop can beat the worker's finalizer, including during unbound setup.
-        # Never emit a mutable direct completion ahead of immutable history,
-        # which is saved even when there is no Redis to publish to.
-        from .turn_terminal_finalize import project_execution_terminal
-        from .turn_terminal_protocol import TurnTerminalProtocol
+    # Stop can beat the worker's finalizer, including during unbound setup.
+    # Never emit a mutable direct completion ahead of immutable history,
+    # which is saved even when there is no Redis to publish to.
+    from .turn_terminal_finalize import project_execution_terminal
+    from .turn_terminal_protocol import TurnTerminalProtocol
 
-        await project_execution_terminal(TurnTerminalProtocol(store), turn_id, subscriber)
-        return
-    if subscriber is None:
-        return
-    session_id, changed_files, balance_update, turn_log = await asyncio.to_thread(
-        _abort_snapshot_reads, store, row)
-    await subscriber.publish_tool_event(row.bot_id, await request_user_id(None, row.user_id), {
-        "_type": "turn_complete", "turn_id": row.id, "lane": row.lane,
-        "trigger_message_id": row.trigger_message_id,
-        "assistant_message_id": row.assistant_message_id,
-        "session_id": str(session_id) if session_id else None,
-        "bot_id": row.bot_id, "user_id": row.user_id,
-        # The row's own terminal (abort-class rows are aborted/aborted, A1).
-        "status": {"aborted": "cancelled", "ok": "completed"}.get(row.status, row.status),
-        "end_reason": row.end_reason or "aborted",
-        "response_text": row.response_text, "changed_files": changed_files,
-        "balance_update": balance_update, "turn_log": turn_log, "ts": time.time(),
-    })
-    # TASK-3207: an aborted turn may still have edited or committed files.
-    from .changed_files_events import after_turn
-    after_turn({"bot_id": row.bot_id, "user_id": row.user_id,
-                "session_id": str(session_id) if session_id else None})
+    await project_execution_terminal(
+        TurnTerminalProtocol(service._turn_log_store), turn_id,
+        getattr(service, "_redis_subscriber", None))

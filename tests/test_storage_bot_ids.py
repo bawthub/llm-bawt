@@ -107,18 +107,6 @@ def test_trigger_author_is_found_under_the_turns_own_bot_id():
     }
 
 
-def test_stopped_turn_snapshot_names_its_conversation(rows, monkeypatch):
-    from llm_bawt.service import turn_abort, turn_terminal_protocol
-    from llm_bawt.service.usage import balance
-
-    monkeypatch.setattr(balance, "balance_update_for_turn", lambda *_: None)
-    monkeypatch.setattr(turn_terminal_protocol, "_turn_log_summary", lambda *_: None)
-    turn = SimpleNamespace(id="t", bot_id=SLUG, trigger_message_id="m1", token_usage_json=None)
-    snapshot = turn_abort._abort_snapshot_reads(
-        SimpleNamespace(engine=rows, changed_files_summary=lambda _id: None), turn)
-    assert snapshot[0] == "s"
-
-
 def test_stop_swept_message_is_recovered_from_history(rows):
     from llm_bawt.service.stop_swept_steer import _readmit_fields
 

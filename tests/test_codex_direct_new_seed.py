@@ -26,7 +26,7 @@ def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
     )
     service = SimpleNamespace(
         _turn_log_store=SimpleNamespace(engine=None, get_turn=lambda *_args: None),
-        _update_turn_log=Mock(), _resolve_turn_token_usage=Mock(return_value=None),
+        _resolve_turn_token_usage=Mock(return_value=None),
         config=SimpleNamespace(),
     )
     monkeypatch.setattr("llm_bawt.service.tool_changed_files.ToolChangedFilesCoordinator", Mock())
@@ -53,7 +53,8 @@ def test_direct_reset_forwards_empty_seed_to_agent_client(monkeypatch):
         user_author=None, user_id="operator", user_prompt="/new",
         thread_binding={"thread_session_id": "new-thread"},
         bridge_reset_action="reset_only", bridge_prompt=None, chat_reset=None,
-        task_turn_capability=None, execution=None,
+        task_turn_capability=None, execution=None, terminal_follower=Mock(),
+        terminal_history_session_id="new-thread",
     )
     TurnStreamWorker(ctx)._stream_to_queue()
     assert captured["inject_messages"] == []
