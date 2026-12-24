@@ -240,6 +240,7 @@ OPEN_WRITES = {
     "PUT /v1/bot-grants/{tag}/bots/{slug}",
     # bawthub_relay
     "DELETE PATCH POST PUT /v1/bawthub/api/{path:path}",
+    "POST /v1/bawthub/task-associations/resolve",
     # houses
     "POST /v1/houses/self/move-in",
     "POST /v1/houses/self/move-out",
