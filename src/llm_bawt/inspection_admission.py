@@ -8,7 +8,7 @@ import re
 import time
 from typing import NamedTuple
 
-from .api_auth.middleware import Principal
+from .api_auth.middleware import WEB_SERVER
 
 INSPECTION_ADMISSION_HEADER = "X-LLM-Bawt-Inspection-Admission"
 INSPECTION_QUEUE_FIELD = "_inspection_web_admission"
@@ -59,7 +59,7 @@ def read_web_admission(
     The bridge, generic service bearer, MCP OAuth and log-mode anonymous callers
     cannot set this server-side proof. This never changes ordinary chat admission.
     """
-    if principal != Principal("bawthub-web", "key") or not header or len(header) > 512:
+    if principal != WEB_SERVER or not header or len(header) > 512:
         return None
     if not bot_id or not user_id:
         return None

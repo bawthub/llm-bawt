@@ -5,7 +5,7 @@ import logging
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -33,7 +33,7 @@ from ..schemas import (
     TurnLogListResponse,
 )
 from ...sessions.persistence import persistence_for_turn, private_turn_fields
-from ...task_turn_context import TASK_TURN_CONTEXT_HEADER
+from .service_auth import web_user
 from ..request_body import capped_route
 from ..http_errors import store_errors
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
@@ -867,11 +867,12 @@ router.add_api_route(
 @router.get("/v1/turn-logs/{turn_id}", response_model=TurnLogDetail, tags=["Debug"])
 def get_turn_log(
     turn_id: str,
-    user_id: Annotated[str | None, Query(
-        description="The turn's own user: also returns a running private reply so far, which no row holds")] = None,
-    bot_turn: Annotated[str | None, Header(alias=TASK_TURN_CONTEXT_HEADER, include_in_schema=False)] = None,
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """Get one persisted turn log by ID."""
+    """Get one persisted turn log by ID.
+
+    BawtHub's window also gets a running private reply so far, which no row
+    holds, when the turn belongs to its signed-in user."""
     service = get_service()
     store = get_turn_log_store()
     if store.engine is None:
@@ -885,7 +886,7 @@ def get_turn_log(
     # TASK-364: tool cards render from the canonical tool_call_records rows.
     parsed_tools = _live_tool_calls(store, row.id)
     said = {"response_text": row.response_text, "reasoning": getattr(row, "reasoning", None)}
-    if user_id and user_id == row.user_id and not bot_turn and getattr(row, "ended_at", None) is None:
+    if signed_in and signed_in == row.user_id and getattr(row, "ended_at", None) is None:
         said = persistence_for_turn(row.id).load_partial(row.id, said)  # TASK-4084
 
     return TurnLogDetail(

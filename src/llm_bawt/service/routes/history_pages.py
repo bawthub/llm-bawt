@@ -4,18 +4,17 @@ import asyncio
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ...sessions import persistence
 from ...sessions.session_events import publish_messages_removed, publish_reply_heard
-from ...task_turn_context import TASK_TURN_CONTEXT_HEADER
 from ..heard_reply import keep_full_reply, segments_for_page
 from ..dependencies import get_media_asset_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
-from .service_auth import read_body, require_mutation_service_token
+from .service_auth import read_body, require_mutation_service_token, web_user
 from .history_scheduler import hydrate_scheduler_for_page
 from .history_approval_notice import hydrate_approver_notices_for_page
 from .history_resumption import hydrate_resumptions_for_page
@@ -623,7 +622,7 @@ def get_history(
             "the primary mode, unchanged."
         ),
     ),
-    bot_turn: Annotated[str | None, Header(alias=TASK_TURN_CONTEXT_HEADER, include_in_schema=False)] = None,
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
     """Get conversation history for a bot.
 
@@ -642,7 +641,7 @@ def get_history(
 
     ``session_id`` (TASK-251) scopes the page to one thread; cursors work
     identically within the scoped transcript. An open private conversation is
-    returned only to its own ``user_id``, and never to a bot's turn.
+    returned only to BawtHub's window, for its signed-in user.
     """
     if before and after:
         raise HTTPException(
@@ -657,7 +656,7 @@ def get_history(
     try:
         from .history_page_query import load_history_page
 
-        private = None if bot_turn else _open_private_messages(effective_bot_id, session_id, user_id)
+        private = _open_private_messages(effective_bot_id, session_id, signed_in)
         page = None if private is not None else load_history_page(
             service, effective_bot_id, limit, before, after, session_id, user_id,
         )

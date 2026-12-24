@@ -59,6 +59,10 @@ class Principal:
     kind: str  # "key", "service", "bridge", "bot", "user" (MCP OAuth)
 
 
+# BawtHub's web server, the one caller that signs people in.
+WEB_SERVER = Principal("bawthub-web", "key")
+
+
 Checker = Callable[[dict[bytes, list[bytes]]], "Principal | None"]
 
 

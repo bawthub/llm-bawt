@@ -206,12 +206,12 @@ def test_a_private_turn_says_so_on_its_events_and_rows(redis, monkeypatch):
 
     # TASK-4084: a reload gets the reply so far, for the turn's own user only.
     sp.persistence_for_turn("t1").store_partial("t1", {"response_text": MARKER, "reasoning": "why"})
-    mine = route.get_turn_log("t1", user_id="user")
+    mine = route.get_turn_log("t1", signed_in="user")
     assert (mine.response, mine.reasoning) == (MARKER, "why")
-    for asked in ({}, {"user_id": "someone-else"}, {"user_id": "user", "bot_turn": "signed"}):
+    for asked in ({}, {"signed_in": "someone-else"}):
         assert route.get_turn_log("t1", **asked).response is None
     sp.PRIVATE_HISTORY.end("priv-1")
-    assert route.get_turn_log("t1", user_id="user").response is None
+    assert route.get_turn_log("t1", signed_in="user").response is None
 
 
 def test_a_reload_gets_the_open_conversation_back(redis, monkeypatch):
@@ -225,8 +225,8 @@ def test_a_reload_gets_the_open_conversation_back(redis, monkeypatch):
     monkeypatch.setattr(history_pages, "_build_history_response", lambda *args, **flags: (
         [(row["id"], row["content"]) for row in args[3]], flags["has_older"]))
 
-    def read(session="priv-1", user="user", limit=50, before=None, **extra):
-        return history_pages.get_history("bot", limit, user, before, None, session, **extra)
+    def read(session="priv-1", signed_in="user", limit=50, before=None):
+        return history_pages.get_history("bot", limit, "user", before, None, session, signed_in)
 
     start(redis)
     sink = sp.persistence_for_turn("t1")
@@ -236,10 +236,63 @@ def test_a_reload_gets_the_open_conversation_back(redis, monkeypatch):
     assert read() == (said, False)
     assert read(limit=2) == (said[1:], True)
     assert read(limit=2, before="m2") == (said[:1], False)
-    for other in ({"user": "someone-else"}, {"user": None}, {"session": None}, {"bot_turn": "signed"}):
+    for other in ({"signed_in": "someone-else"}, {"signed_in": None}, {"session": None}):
         assert read(**other) == ([], False)
     sp.PRIVATE_HISTORY.end("priv-1")
     assert read() == ([], False)
+
+
+def test_only_the_web_server_can_say_who_is_signed_in(monkeypatch):
+    """TASK-4084: naming the owner is not enough, over real HTTP and API keys."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from llm_bawt.api_auth import keys
+    from llm_bawt.api_auth.middleware import ApiAuthMiddleware, Principal
+    from llm_bawt.service.routes import history_pages, turn_logs
+
+    monkeypatch.setattr(history_pages, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *_: None)
+    seen = []
+    monkeypatch.setattr(history_pages, "_open_private_messages", lambda _bot, _session, user: seen.append(user) or [])
+    row = SimpleNamespace(id="t1", user_id="user", request_json=None, response_text=None)
+    monkeypatch.setattr(turn_logs, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(turn_logs, "get_turn_log_store", lambda: SimpleNamespace(engine=object(), get_turn=lambda _id: row))
+    monkeypatch.setattr(turn_logs, "_live_tool_calls", lambda *_: [])
+    asked = []
+
+    class Reached(Exception):
+        pass
+
+    def partial(_turn):
+        asked.append(True)
+        raise Reached
+
+    monkeypatch.setattr(turn_logs, "persistence_for_turn", partial)
+    root = lambda: b"r" * 32  # noqa: E731
+    bot = lambda headers: Principal("bot:al", "bot") if b"x-bot" in headers else None  # noqa: E731
+
+    def reads(mode, headers):
+        app = FastAPI()
+        app.include_router(history_pages.read_router)
+        app.include_router(turn_logs.router)
+        app.add_middleware(ApiAuthMiddleware, checkers=[bot], root=root, resolver=SimpleNamespace(
+            mode=lambda: mode, denylist=lambda: ()))
+        client = TestClient(app, raise_server_exceptions=False)
+        seen.clear(), asked.clear()
+        client.get("/v1/history", params={"bot_id": "bot", "session_id": "priv-1", "user_id": "user"}, headers=headers)
+        client.get("/v1/turn-logs/t1", params={"user_id": "user"}, headers=headers)
+        return seen == ["user"], bool(asked)
+
+    web = {"X-LLM-Bawt-Key": keys.header_value("bawthub-web", root=root)}
+    voice = {"X-LLM-Bawt-Key": keys.header_value("bawthub-voice", root=root)}
+    named = {"X-BawtHub-User": "user"}
+    assert reads("enforce", {**web, **named}) == (True, True)
+    assert reads("log", {**web, **named}) == (True, True)
+    for mode, headers in (("off", named), ("off", {**web, **named}), ("log", named), ("enforce", web),
+                          ("enforce", {**voice, **named}), ("enforce", {**web, **named, "x-bot": "1"}),
+                          ("enforce", {**web, "X-BawtHub-User": "someone-else"})):
+        assert reads(mode, headers) == (False, False), (mode, sorted(headers))
 
 
 def test_an_unlisted_private_turn_writes_nothing(redis, monkeypatch):

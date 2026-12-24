@@ -15,6 +15,7 @@ from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bawthub_auth import TokenCheck, service_token_source
 from llm_bawt.service import bot_admin_access
 from llm_bawt.task_turn_context import (
@@ -24,8 +25,21 @@ from llm_bawt.task_turn_context import (
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
+WEB_USER_HEADER = "X-BawtHub-User"
 
 Body = TypeVar("Body", bound=BaseModel)
+
+
+def web_user(request: Request) -> str | None:
+    """The user BawtHub's web server checked this request belongs to, or None.
+
+    Believed only with the web server's own API key, so a ``user_id`` any other
+    caller names, a bot's turn, or an install with API auth off gives None.
+    """
+    if getattr(request.state, "api_principal", None) != WEB_SERVER:
+        return None
+    named = request.headers.getlist(WEB_USER_HEADER)
+    return (named[0].strip() or None) if len(named) == 1 else None
 
 
 def check_service_bearer(authorization: str | None) -> None:
