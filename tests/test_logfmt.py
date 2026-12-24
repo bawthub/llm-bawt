@@ -325,8 +325,9 @@ def test_multi_megabyte_message_is_bounded_before_scrubbing(monkeypatch, json_mo
     saved, buf = (root.handlers[:], root.level), io.StringIO()
     try:
         logfmt.configure_logging("app", stream=buf)
-        text = "big_payload session=s-1 " + "x" * 5_000_000 + " task=T-9"
-        logging.getLogger("llm_bawt.x").info("%s", text)
+        text = "big_payload session=s-1 " + "x" * 5_000_000
+        with logfmt.log_context(task="T-9"):
+            logging.getLogger("llm_bawt.x").info("%s", text)
         try:
             raise ValueError("y" * 5_000_000)
         except ValueError:
@@ -339,7 +340,7 @@ def test_multi_megabyte_message_is_bounded_before_scrubbing(monkeypatch, json_mo
     assert max(read) <= logfmt.TRACEBACK_WINDOW
     assert len(out) < 2 * logfmt.TRACEBACK_WINDOW
     assert "big_payload" in out and f"raw_len={len(text)}" in out
-    assert "session=s-1" in out and "task=T-9" in out
+    assert "s-1" in out and "T-9" in out
     assert "ValueError: yyy" in out
 
 
@@ -347,8 +348,7 @@ def test_multi_megabyte_message_is_bounded_before_scrubbing(monkeypatch, json_mo
 @pytest.mark.parametrize("window", [logfmt.SCRUB_WINDOW, logfmt.TRACEBACK_WINDOW])
 def test_secret_across_a_cut_is_never_shown(secret, window):
     size = window * 2
-    cuts = (window, window - logfmt.SCRUB_MARGIN, size - logfmt.SCRUB_TAIL)
-    for cut in cuts:
+    for cut in (window, window - logfmt.SCRUB_MARGIN):
         for offset in (0, 1, 5, 12, 40, len(secret) - 1, len(secret), len(secret) + 1):
             start = cut - offset
             pad = ("ab " * size)[:start - 1] + " "
@@ -364,6 +364,13 @@ def test_text_within_the_window_is_untouched():
 
 
 def test_bounded_text_is_not_bounded_again():
-    raw = "session=abc " + "x" * 100_000 + " task=T-1"
+    raw = "session=abc " + "x" * 100_000
     once = logfmt.bound_text(raw)
-    assert logfmt.bound_text(once) is once and once.endswith("raw_len=100021 task=T-1")
+    assert logfmt.bound_text(once) is once and once.endswith(f"raw_len={len(raw)}")
+
+
+def test_inside_of_a_quoted_secret_after_the_cut_is_not_taken_for_an_id():
+    secret = 'password="prefix req=Zq9Zq9 ' + "word " * 1000 + 'suffix"'
+    for lead in range(logfmt.SCRUB_WINDOW, logfmt.SCRUB_WINDOW + 6000, 500):
+        raw = "ab " * (lead // 3) + secret
+        assert "Zq9" not in logfmt.scrub_log(logfmt.bound_text(raw))

@@ -46,7 +46,6 @@ TRACEBACK_WINDOW = 65_536
 # Dropped from the end of a cut text: a secret the cut went through no longer
 # matches its pattern there. Longer than any key or token in ordinary use.
 SCRUB_MARGIN = 8_192
-SCRUB_TAIL = 4_096
 RAW_LEN = "raw_len"
 
 _LEVEL_NAMES = {
@@ -183,17 +182,14 @@ def cap_message(msg: str) -> str:
 
 def bound_text(raw: str, window: int = SCRUB_WINDOW) -> str:
     """``raw`` itself when it fits ``window``; otherwise its already scrubbed
-    start, its true length, and any correlation ids from its last characters."""
+    start and its true length. Nothing after the cut is read, not even ids:
+    without the text before it, the inside of a quoted secret looks like one.
+    Ids from the log context are still added to the line."""
     if len(raw) <= window:
         return raw
     # Scrubbing never lengthens the unmasked end, so an unmasked half of a cut
     # secret sits inside the margin dropped here.
-    head = scrub_log(raw[:window])[:-SCRUB_MARGIN]
-    # The tail may start inside a token: read it from its first whitespace on.
-    tail = scrub_log(re.sub(r"^\S*", "", raw[-SCRUB_TAIL:], count=1))
-    kept = [m.group(0) for m in _KV.finditer(tail)
-            if _is_correlation(m.group(1)) and len(m.group(2)) <= VALUE_CAP and m.group(0) not in head]
-    return " ".join([f"{head}… {RAW_LEN}={len(raw)}", *kept])
+    return f"{scrub_log(raw[:window])[:-SCRUB_MARGIN]}… {RAW_LEN}={len(raw)}"
 
 
 class RedactFilter(logging.Filter):
