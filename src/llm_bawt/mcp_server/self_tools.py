@@ -5,6 +5,7 @@ Imported by server.py to trigger tool registration on startup.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from datetime import datetime, timezone
@@ -15,7 +16,7 @@ from .server import mcp
 logger = logging.getLogger(__name__)
 
 # The raw tail includes only real conversation bubbles, not summaries.
-_BUBBLE_ROLES = {"user", "assistant"}
+_BUBBLE_ROLES = ("user", "assistant")
 # Preserve the bounded transcript used by self_tail, without a model dependency.
 _MAX_TAIL_CHARS = 600_000
 
@@ -64,8 +65,7 @@ async def _tail_bubbles(bot_id: str, count: int) -> tuple[list[dict], int]:
     Retrieval behind ``self_tail``. ``raw=True``
     reads the messages table directly so already-summarized bubbles are still
     visible (the summary-aware manager would hide them) and role='summary' husks
-    are excluded. Filters to real user/assistant bubbles BEFORE slicing the last
-    ``count``, so ``count`` always means N real bubbles.
+    are excluded. The role filter runs in the query, before its limit, so ``count`` always means N real bubbles.
     """
     count = max(1, int(count))
     from .server import _get_storage
@@ -73,9 +73,11 @@ async def _tail_bubbles(bot_id: str, count: int) -> tuple[list[dict], int]:
     # Bot visibility does not grant access to another user's conversation.
     user_id = history_caller_user(bot_id, None)
     storage = _get_storage()
-    messages = await storage.get_messages(bot_id=bot_id, raw=True, user_id=user_id)
-    bubbles = [m for m in messages if (m.get("role") or "").lower() in _BUBBLE_ROLES]
-    return bubbles[-count:], len(bubbles)
+    bubbles, total = await asyncio.gather(
+        storage.get_messages(bot_id=bot_id, raw=True, user_id=user_id, limit=count, roles=_BUBBLE_ROLES),
+        storage.count_messages(bot_id, user_id=user_id, roles=_BUBBLE_ROLES),
+    )
+    return bubbles, total
 
 
 @mcp.tool(name="self_tail")

@@ -43,7 +43,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import ClassVar
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,12 @@ logger = logging.getLogger(__name__)
 #: Longest-edge cap. Stays under Anthropic's ~1.15 MP recommendation for
 #: any aspect ratio you'll see in practice.
 MAX_LONG_EDGE = 1568
+
+#: Largest picture decoded, in pixels: about 200 MB of memory at 4 bytes each.
+MAX_DECODED_PIXELS = 50_000_000
+
+#: Pillow decoders an uploaded or linked picture may reach.
+READABLE_FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "BMP", "ICO")
 
 #: Quality settings for the WebP encoder. Q85 is the screenshot/photo sweet
 #: spot; Q80/Q82 for derived variants where we want a smaller payload.
@@ -149,6 +155,45 @@ def shard_key(subdir: str, sha256_hex: str, suffix: str = "") -> str:
     return f"{subdir}/{sha256_hex[:2]}/{sha256_hex[2:4]}/{sha256_hex}{suffix}"
 
 
+class PictureTooLarge(ValueError):
+    """Decoding this picture would take too much memory."""
+
+
+def _decode_picture(raw_bytes: bytes) -> Image.Image:
+    """Decode, turn upright, shrink to ``MAX_LONG_EDGE`` and drop all metadata.
+
+    The pixel limit is checked before any pixel is decoded, and every copy is
+    made after the shrink where that gives the same picture.
+    """
+    try:
+        src = Image.open(io.BytesIO(raw_bytes), formats=READABLE_FORMATS)
+    except Image.DecompressionBombError as error:
+        raise PictureTooLarge("picture has too many pixels") from error
+    # A JPEG can be decoded at a fraction of its size, so a phone's largest
+    # photos stay under the limit. No effect on other formats.
+    src.draft(None, (MAX_LONG_EDGE, MAX_LONG_EDGE))
+    if src.width * src.height > MAX_DECODED_PIXELS:
+        raise PictureTooLarge(
+            f"picture is too large: {src.width}x{src.height}, over {MAX_DECODED_PIXELS // 1_000_000} megapixels")
+    src.load()
+
+    # Apply EXIF orientation to the pixels before the metadata is dropped,
+    # so phone photos keep displaying upright.
+    ImageOps.exif_transpose(src, in_place=True)
+
+    # Collapse exotic color modes. Preserve alpha, including palette (P) and
+    # colour-key ("transparency" info) transparency.
+    alpha = src.mode in ("RGBA", "LA", "PA") or "transparency" in src.info
+    mode = "RGBA" if alpha else "RGB"
+    if src.mode != mode:
+        src = src.convert(mode)
+    if max(src.size) > MAX_LONG_EDGE:
+        src.thumbnail((MAX_LONG_EDGE, MAX_LONG_EDGE), Image.LANCZOS)
+
+    # Rebuilding from just the pixel buffer IS the EXIF / ICC / XMP strip.
+    return Image.frombytes(mode, src.size, src.tobytes())
+
+
 def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, int]:
     """Run the full image normalization pipeline on raw bytes.
 
@@ -157,42 +202,17 @@ def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, i
     caller can derive the thumb / preview variants without decoding the
     WebP we just produced.
     """
-    src = Image.open(io.BytesIO(raw_bytes))
+    try:
+        normalized = _decode_picture(raw_bytes)
+    except PictureTooLarge:
+        raise
+    except Exception as error:  # Pillow raises many types on a damaged file
+        raise ValueError(f"unreadable picture: {type(error).__name__}") from error
 
-    # Step 1: strip ALL metadata — EXIF, ICC profile, XMP, comments. The
-    # canonical way to do this in Pillow is to reconstruct the image from
-    # just its pixel buffer.
-    src.load()  # force-decode before we touch .mode / .size
-
-    # Apply EXIF orientation to the pixels before the metadata is dropped,
-    # so phone photos keep displaying upright.
-    from PIL import ImageOps
-
-    src = ImageOps.exif_transpose(src) or src
-
-    # Step 2: collapse exotic color modes. Preserve alpha, including palette
-    # (P) and colour-key ("transparency" info) transparency.
-    if src.mode == "RGBA":
-        target_mode = "RGBA"
-    elif src.mode in ("LA", "PA") or "transparency" in src.info:
-        src = src.convert("RGBA")
-        target_mode = "RGBA"
-    else:
-        src = src.convert("RGB")
-        target_mode = "RGB"
-
-    # Rebuild a clean image from just the pixel buffer — this IS the
-    # EXIF / ICC strip.
-    stripped = Image.frombytes(target_mode, src.size, src.tobytes())
-
-    # Step 3: downscale if needed (aspect-preserving, in place).
-    if max(stripped.size) > MAX_LONG_EDGE:
-        stripped.thumbnail((MAX_LONG_EDGE, MAX_LONG_EDGE), Image.LANCZOS)
-
-    # Step 4: encode WebP. Single frame — animated GIFs collapse to their
+    # Encode WebP. Single frame — animated GIFs collapse to their
     # first frame (intentional).
     buf = io.BytesIO()
-    stripped.save(
+    normalized.save(
         buf,
         format="WEBP",
         quality=ORIGINAL_WEBP_QUALITY,
@@ -201,18 +221,14 @@ def _normalize_to_original(raw_bytes: bytes) -> tuple[bytes, Image.Image, int, i
         icc_profile=None,
     )
     original_bytes = buf.getvalue()
-    return original_bytes, stripped, stripped.size[0], stripped.size[1]
+    return original_bytes, normalized, normalized.size[0], normalized.size[1]
 
 
 def model_image(raw_bytes: bytes) -> bytes:
     """Any stored picture as a WebP a vision model takes: upright, at most
     ``MAX_LONG_EDGE`` on its long side, first frame only. ValueError when it
     isn't one of the formats read here."""
-    try:
-        Image.open(io.BytesIO(raw_bytes), formats=("JPEG", "PNG", "GIF", "WEBP")).close()
-        return _normalize_to_original(raw_bytes)[0]
-    except Exception as error:  # Pillow raises many types on a damaged file
-        raise ValueError(f"unreadable picture: {type(error).__name__}") from error
+    return _normalize_to_original(raw_bytes)[0]
 
 
 def _encode_variant(normalized: Image.Image, max_size: tuple[int, int], quality: int) -> bytes:

@@ -410,3 +410,38 @@ def test_multiline_input_survives_eof(monkeypatch):
     handler.console = SimpleNamespace(print=lambda *a, **k: None)
     assert handler._get_multiline_input() == "first\nsecond"
 
+
+
+def test_huge_picture_is_refused_before_its_pixels_are_decoded(monkeypatch):
+    from PIL import Image, PngImagePlugin
+
+    from llm_bawt.media import asset_kinds
+
+    buf = io.BytesIO()
+    Image.new("1", (8000, 8000)).save(buf, "PNG")
+    decoded = []
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", lambda self: decoded.append(True))
+    with pytest.raises(asset_kinds.PictureTooLarge, match="8000x8000"):
+        asset_kinds._normalize_to_original(buf.getvalue())
+    assert decoded == []
+
+
+def test_large_photo_is_decoded_reduced_and_still_accepted():
+    from PIL import Image
+
+    normalized, width, height = _normalize(Image.new("RGB", (9000, 6000), "red"), "JPEG")
+    assert (width, height) == (1568, 1045)
+    red, green, blue = normalized.getpixel((700, 500))
+    assert red > 245 and green < 10 and blue < 10
+
+
+@pytest.mark.parametrize("damage", [b"not a picture", None])
+def test_unreadable_picture_is_a_value_error(damage):
+    from PIL import Image
+
+    from llm_bawt.media.asset_kinds import _normalize_to_original
+
+    buf = io.BytesIO()
+    Image.effect_noise((64, 64), 50).save(buf, "PNG")
+    with pytest.raises(ValueError, match="unreadable picture"):
+        _normalize_to_original(damage or buf.getvalue()[:900])

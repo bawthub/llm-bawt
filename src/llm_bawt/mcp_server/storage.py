@@ -63,6 +63,28 @@ class Message:
         }
 
 
+def _bubble_clauses(
+    bot_id: str, user_id: str | None, roles: tuple[str, ...] | None = None,
+) -> tuple[list[str], dict[str, Any]]:
+    """WHERE parts for one bot's real bubbles, for one user when given (TASK-1774)."""
+    params: dict[str, Any] = {}
+    clauses = ["role <> 'summary'"]
+    if roles is not None:
+        clauses.append("role = ANY(:roles)")
+        params["roles"] = list(roles)
+    clauses.append(history_owner_clause(params, bot_id=bot_id, user_id=user_id)
+                   if user_id is not None else not_private_sql())
+    return clauses, params
+
+
+def _newest_sql(params: dict[str, Any], limit: int | None) -> str:
+    """Newest first, so the database stops at ``limit``; callers reverse the rows."""
+    if limit is None or limit < 0:
+        return "ORDER BY timestamp DESC"
+    params["limit"] = limit
+    return "ORDER BY timestamp DESC LIMIT :limit"
+
+
 class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin):
     """Async-friendly wrapper around PostgreSQLMemoryBackend.
     
@@ -351,6 +373,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         user_id: str | None = None,
         context_budget_tokens: int | None = None,
         context_summary_limit: int | None = None,
+        roles: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         """Get messages for building a context window.
 
@@ -366,7 +389,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         When ``raw=True`` the summary-aware path is bypassed and the messages
         table is queried directly: every real bubble is returned regardless of
         its ``summarized`` flag, and ``role='summary'`` husks are excluded.
-        Callers like self_tail want the actual transcript the user
+        ``roles`` keeps only those roles. Callers like self_tail want the actual transcript the user
         sees in the app, not a summary of a summary.
 
         TASK-284: when ``session_id`` is given, the read is scoped to that one
@@ -410,6 +433,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 since_seconds=since_seconds,
                 limit=limit,
                 user_id=user_id,
+                roles=roles,
             )
 
         manager = self.get_short_term_manager(bot_id)
@@ -461,6 +485,18 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             logger.error("Failed to get messages: %s", e)
             return []
 
+    @off_loop
+    def count_messages(self, bot_id: str, *, user_id: str, roles: tuple[str, ...]) -> int:
+        """How many real bubbles a ``raw`` read of ``roles`` could return."""
+        from sqlalchemy import text
+
+        backend = self._get_backend(bot_id)
+        clauses, params = _bubble_clauses(bot_id, user_id, roles)
+        with backend.engine.connect() as conn:
+            return conn.execute(text(
+                f"SELECT count(*) FROM {backend._messages_table_name} WHERE {' AND '.join(clauses)}"
+            ), params).scalar_one()
+
     def _get_messages_raw(
         self,
         bot_id: str = "default",
@@ -469,6 +505,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         session_id: str | None = None,
         exclude_summarized: bool = False,
         user_id: str | None = None,
+        roles: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         """Direct-table read of real message bubbles.
 
@@ -489,8 +526,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         from sqlalchemy import text
 
         backend = self._get_backend(bot_id)
-        clauses = ["role <> 'summary'"]
-        params: dict[str, Any] = {}
+        clauses, params = _bubble_clauses(bot_id, user_id, roles)
         if session_id is not None:
             clauses.append("session_id = :session_id")
             params["session_id"] = session_id
@@ -499,21 +535,17 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         if since_seconds is not None and since_seconds >= 0:
             params["cutoff"] = time.time() - since_seconds
             clauses.append("timestamp >= :cutoff")
-        if user_id is not None:  # TASK-1774: only this user's sessions
-            clauses.append(history_owner_clause(params, bot_id=bot_id, user_id=user_id))
-        else:
-            clauses.append(not_private_sql())
         where = " AND ".join(clauses)
         sql = f"""
             SELECT id, role, content, timestamp, session_id,
                    author_entity_type, author_entity_id
             FROM {backend._messages_table_name}
             WHERE {where}
-            ORDER BY timestamp ASC
+            {_newest_sql(params, limit)}
         """
         try:
             with backend.engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()
+                rows = conn.execute(text(sql), params).fetchall()[::-1]
             out = [
                 {
                     "id": r.id,
@@ -526,8 +558,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 }
                 for r in rows
             ]
-            if limit is not None and limit >= 0:
-                out = out[-limit:] if limit else []
             return self.hydrate_message_authors(out, bot_id=bot_id)
         except Exception as e:
             logger.error("Failed to get raw messages: %s", e)
@@ -561,11 +591,11 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                    author_entity_type, author_entity_id
             FROM {backend._messages_table_name}
             WHERE {" AND ".join(clauses)}
-            ORDER BY timestamp ASC
+            {_newest_sql(params, limit)}
         """
         try:
             with backend.engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()
+                rows = conn.execute(text(sql), params).fetchall()[::-1]
             out = [
                 {
                     "summary_start": getattr(r, "summary_start", None),
@@ -579,8 +609,6 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 }
                 for r in rows
             ]
-            if limit is not None and limit >= 0:
-                out = out[-limit:] if limit else []
             return self.hydrate_message_authors(out, bot_id=bot_id)
         except Exception as e:
             logger.error("Failed to get summary husks: %s", e)

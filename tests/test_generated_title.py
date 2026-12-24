@@ -101,7 +101,7 @@ def test_schedule_resolves_session_from_message_when_unknown(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def execute(self, stmt, params):
-            assert params == {"id": "m1"}
+            assert params == {"bot": "b", "id": "m1"}
             return type("R", (), {"scalar": lambda self: "sess-9"})()
     engine = type("E", (), {"connect": lambda self: Conn()})()
 

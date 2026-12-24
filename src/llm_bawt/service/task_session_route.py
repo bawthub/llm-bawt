@@ -31,6 +31,8 @@ from typing import Any, Mapping
 from sqlalchemy import text
 from ..prompt_text import prompt_text
 
+from ..utils.bot_partition import sanitize_table_name
+
 log = logging.getLogger(__name__)
 
 MAX_AGE_HOURS = 12
@@ -67,7 +69,8 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
         WITH last AS (
           SELECT s.id, s.status, s.session_metadata->>'model' AS model,
                  t.created_at AS worked_at
-          FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
+          FROM turn_logs t LEFT JOIN messages m
+            ON m.bot_id = :storage_bot AND m.id = t.trigger_message_id
           JOIN sessions s ON s.id = COALESCE(t.history_session_id, m.session_id)
           WHERE t.bot_id = :bot AND s.user_id = :user AND s.status <> 'deleted'
             AND NOT COALESCE(s.is_private, FALSE)
@@ -78,7 +81,8 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
           ORDER BY t.created_at DESC LIMIT 1
         ), turns AS (
           SELECT t.created_at, t.token_usage_json
-          FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id, last
+          FROM turn_logs t LEFT JOIN messages m
+            ON m.bot_id = :storage_bot AND m.id = t.trigger_message_id, last
           WHERE t.bot_id = :bot
             AND COALESCE(t.history_session_id, m.session_id) = last.id
             AND t.created_at > now() - make_interval(hours => :hours)
@@ -97,7 +101,8 @@ def _last_worked(conn, *, bot_id: str, user_id: str,
                        a.session_metadata::jsonb->'reset_predecessor_ids',
                        '[]'::jsonb)) > 0) AS after_new
         FROM last
-    """), {"bot": bot_id, "user": user_id, "names": names, "hours": MAX_AGE_HOURS,
+    """), {"bot": bot_id, "storage_bot": sanitize_table_name(bot_id), "user": user_id,
+           "names": names, "hours": MAX_AGE_HOURS,
            "warm": CACHE_WARM_SECONDS}).mappings().first()
 
 
@@ -309,7 +314,8 @@ _SIDE_WORK_SQL = """
 WITH t AS (
   SELECT t.created_at, t.task_ref, t.status, t.response_text,
          COALESCE(t.history_session_id, m.session_id) AS session_id
-  FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
+  FROM turn_logs t LEFT JOIN messages m
+            ON m.bot_id = :storage_bot AND m.id = t.trigger_message_id
   WHERE t.bot_id = :bot AND t.created_at > now() - make_interval(hours => :hours)
 ), mine AS (
   -- Finished turns only: the turn now being built is already logged as open.
@@ -342,8 +348,8 @@ def side_work_lines(engine, *, bot_id: str, session_id: str, limit: int = 5) -> 
             if origin == TASK_ORIGIN:
                 return ""
             raw = conn.execute(text(_SIDE_WORK_SQL), {
-                "bot": bot_id, "sid": session_id, "origin": TASK_ORIGIN,
-                "hours": MAX_AGE_HOURS,
+                "bot": bot_id, "storage_bot": sanitize_table_name(bot_id),
+                "sid": session_id, "origin": TASK_ORIGIN, "hours": MAX_AGE_HOURS,
             }).mappings().all()
             # One line per card, under its TASK-N name, whichever name a turn used.
             newest: dict[str, dict] = {}

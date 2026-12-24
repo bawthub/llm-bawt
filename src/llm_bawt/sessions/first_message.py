@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 
 from ..message_authorship import not_setup_orientation_sql
+from ..utils.bot_partition import storage_id_sql
 
 # Every character Python's str.strip() removes. PostgreSQL btrim's default
 # trims only ASCII space; eligibility follows the Python rule.
@@ -61,15 +62,6 @@ def eligible_sql(alias: str) -> str:
     )"""
 
 
-def storage_bot_sql(slug_expr: str) -> str:
-    """SQL twin of ``utils.bot_partition.sanitize_table_name``.
-
-    ``messages.bot_id`` holds the partition key (``task-1946`` -> ``task1946``),
-    not the session's slug; this keeps the lateral on one partition.
-    """
-    return f"COALESCE(NULLIF(regexp_replace(lower({slug_expr}), '[^a-z0-9_]', '', 'g'), ''), 'default')"
-
-
 def given_title_sql(session_alias: str = "s") -> str:
     """SQL text: a name someone gave the session, else ''. Auto copies excluded."""
     meta = f"{session_alias}.session_metadata"
@@ -103,7 +95,7 @@ def first_message_lateral(messages_table: str, session_alias: str = "s", alias: 
                                AND d.author_entity_id = p.creator_bot_id))
                     LIMIT 1) AS {alias}_schedule_id
             FROM {messages_table} m1
-            WHERE m1.session_id = {s}.id AND m1.bot_id = {storage_bot_sql(s + '.bot_id')}
+            WHERE m1.session_id = {s}.id AND m1.bot_id = {storage_id_sql(s + '.bot_id')}
               AND {eligible_sql('m1')}
             ORDER BY m1.timestamp ASC, m1.id ASC
             LIMIT 1

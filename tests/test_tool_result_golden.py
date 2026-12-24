@@ -680,17 +680,21 @@ def _seed_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def get_messages(*, bot_id, raw, user_id):
+    async def get_messages(*, bot_id, raw, user_id, limit, roles):
         assert (bot_id, raw, user_id) == ("sample-reviewer", True, "sample-user")
+        assert roles == ("user", "assistant")
         return [
             {"role": "user", "content": "Start review.", "timestamp": 1767261540},
             {"role": "user", "content": "Any findings?", "timestamp": 1767261600},
-            {"role": "summary", "content": "Excluded summary.", "timestamp": 1767261610},
             {"role": "assistant", "content": "No findings.", "timestamp": 1767261660},
-        ]
+        ][-limit:]
+
+    async def count_messages(bot_id, *, user_id, roles):
+        return 3
 
     monkeypatch.setattr(self_tools, "history_caller_user", lambda bot, user: "sample-user")
-    monkeypatch.setattr(_server, "_get_storage", lambda: SimpleNamespace(get_messages=get_messages))
+    monkeypatch.setattr(_server, "_get_storage", lambda: SimpleNamespace(
+        get_messages=get_messages, count_messages=count_messages))
 
 
 def _seed_reset(monkeypatch: pytest.MonkeyPatch) -> None:

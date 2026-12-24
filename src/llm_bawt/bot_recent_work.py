@@ -16,16 +16,19 @@ from typing import Any
 
 from sqlalchemy import text
 
+from .utils.bot_partition import storage_id_sql
+
 WINDOW_HOURS = 72
 MAX_CARDS = 10
 
-_SQL = """
+_SQL = f"""
 WITH t AS (
   SELECT t.bot_id, t.created_at, NULLIF(t.task_ref, '') AS task_ref, m.session_id,
          CASE WHEN t.token_usage_json IS NOT NULL
                    AND t.token_usage_json::jsonb->>'resident_source' = 'claude_sdk_context'
               THEN (t.token_usage_json::jsonb->>'resident_tokens')::bigint END AS resident
-  FROM turn_logs t LEFT JOIN messages m ON m.id = t.trigger_message_id
+  FROM turn_logs t LEFT JOIN messages m
+    ON m.bot_id = {storage_id_sql('t.bot_id')} AND m.id = t.trigger_message_id
   WHERE t.bot_id = ANY(CAST(:slugs AS text[]))
     AND t.created_at > now() - make_interval(hours => :hours)
 ), s AS (

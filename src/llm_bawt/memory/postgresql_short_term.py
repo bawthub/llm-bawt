@@ -298,7 +298,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 params["since"] = since
             clauses.append("started_at >= :since")
         from ..message_authorship import not_setup_orientation_sql
-        from ..sessions.first_message import storage_bot_sql
+        from ..utils.bot_partition import storage_id_sql
 
         messages_table = self._backend._messages_table_name if target_bot else "messages"
         needle = (query or "").strip().lower()
@@ -311,7 +311,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 strpos(LOWER({given_title_sql('s')}), :query) > 0
                 OR EXISTS (
                     SELECT 1 FROM {messages_table} mq
-                    WHERE mq.session_id = s.id AND mq.bot_id = {storage_bot_sql('s.bot_id')}
+                    WHERE mq.session_id = s.id AND mq.bot_id = {storage_id_sql('s.bot_id')}
                       AND mq.role IN ('user', 'assistant', 'summary')
                       AND {not_setup_orientation_sql('mq')}
                       AND mq.content ILIKE :query_like ESCAPE '\\'
@@ -350,7 +350,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 FROM {messages_table} m
                 WHERE session_id IS NOT NULL
                   AND (bot_id, session_id) IN (
-                      SELECT {storage_bot_sql('s.bot_id')}, s.id FROM filtered_sessions AS s
+                      SELECT {storage_id_sql('s.bot_id')}, s.id FROM filtered_sessions AS s
                   )
                 GROUP BY bot_id, session_id
             )
@@ -368,7 +368,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 ms.summary
             FROM filtered_sessions AS s
             LEFT JOIN message_stats AS ms
-              ON ms.session_id = s.id AND ms.bot_id = {storage_bot_sql('s.bot_id')}
+              ON ms.session_id = s.id AND ms.bot_id = {storage_id_sql('s.bot_id')}
             ORDER BY
                 CASE WHEN s.status = 'active' THEN 0 ELSE 1 END,
                 COALESCE(ms.last_message_at, EXTRACT(EPOCH FROM s.started_at)) DESC

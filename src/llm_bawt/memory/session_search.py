@@ -18,8 +18,9 @@ from sqlalchemy.engine import Engine
 
 from ..sessions.first_message import (
     eligible_sql, first_message_fields, first_message_lateral, first_message_params,
-    given_title_sql, INITIATOR_KINDS, initiator_kind_sql, storage_bot_sql,
+    given_title_sql, INITIATOR_KINDS, initiator_kind_sql,
 )
+from ..utils.bot_partition import storage_id_sql
 
 
 def _like_literal(query: str) -> str:
@@ -108,7 +109,7 @@ class SessionSearch:
                 FROM owned o
                 CROSS JOIN LATERAL (
                     SELECT m.content FROM messages m
-                    WHERE m.session_id = o.id AND m.bot_id = {storage_bot_sql('o.bot_id')}
+                    WHERE m.session_id = o.id AND m.bot_id = {storage_id_sql('o.bot_id')}
                       AND {eligible_sql('m')}
                     ORDER BY m.timestamp, m.id LIMIT 1
                 ) f

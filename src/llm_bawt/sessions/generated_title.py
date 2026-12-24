@@ -69,15 +69,16 @@ def _first_message(conn, session_id: str, bot_id: str, user_id: str | None):
     from sqlalchemy import text
 
     from .first_message import (
-        eligible_sql, first_message_params, given_title_sql, storage_bot_sql,
+        eligible_sql, first_message_params, given_title_sql,
     )
+    from ..utils.bot_partition import storage_id_sql
 
     row = conn.execute(text(f"""
         SELECT {given_title_sql('s')} AS given,
                fm.id AS fm_id, fm.content AS fm_text
         FROM sessions s
         LEFT JOIN LATERAL (SELECT m1.id, m1.content FROM messages m1
-                WHERE m1.session_id = s.id AND m1.bot_id = {storage_bot_sql('s.bot_id')}
+                WHERE m1.session_id = s.id AND m1.bot_id = {storage_id_sql('s.bot_id')}
                   AND {eligible_sql('m1')}
                 ORDER BY m1.timestamp ASC, m1.id ASC LIMIT 1) fm ON TRUE
         WHERE s.id = :id AND s.bot_id = :bot
@@ -264,10 +265,13 @@ def _resolve_and_claim(engine, session_id: str | None, bot_id: str,
     try:
         if not session_id:
             from sqlalchemy import text
+
+            from ..utils.bot_partition import sanitize_table_name
+
             with engine.connect() as conn:
                 session_id = conn.execute(
-                    text("SELECT session_id FROM messages WHERE id = :id"),
-                    {"id": message_id}).scalar()
+                    text("SELECT session_id FROM messages WHERE bot_id = :bot AND id = :id"),
+                    {"bot": sanitize_table_name(bot_id), "id": message_id}).scalar()
         if session_id:
             _claim(engine, str(session_id), bot_id, user_id, message_id)
     except Exception as error:

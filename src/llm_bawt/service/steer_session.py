@@ -11,10 +11,10 @@ _OWNED = text("""
     SELECT t.id, t.bot_id, t.user_id, t.trigger_message_id, s.id AS session_id,
            m.bot_id AS storage_bot
     FROM turn_logs t
-    JOIN messages m ON m.id=t.trigger_message_id
+    JOIN messages m ON m.bot_id IN :storage_bots AND m.id=t.trigger_message_id
     JOIN sessions s ON s.id=m.session_id AND s.bot_id=t.bot_id AND s.user_id=t.user_id
     WHERE t.id IN :ids AND s.status <> 'deleted'
-""").bindparams(bindparam("ids", expanding=True))
+""").bindparams(bindparam("ids", expanding=True), bindparam("storage_bots", expanding=True))
 
 
 def owned_turn_sessions(engine, turns) -> dict[str, str]:
@@ -27,18 +27,19 @@ def owned_turn_sessions(engine, turns) -> dict[str, str]:
                 for turn in turns}
     if engine is None or not expected:
         return {}
+    storage_bots = sorted({sanitize_table_name(bot_id) for bot_id, _, _ in expected.values()})
     with engine.connect() as conn:
         return {row["id"]: str(row["session_id"])
-                for row in conn.execute(_OWNED, {"ids": list(expected)}).mappings()
+                for row in conn.execute(_OWNED, {"ids": list(expected), "storage_bots": storage_bots}).mappings()
                 if expected[row["id"]] == (row["bot_id"], row["user_id"], row["trigger_message_id"])
                 and row["storage_bot"] == sanitize_table_name(row["bot_id"])}
 
 
 def owned_turn_destination(conn, *, turn_id: str, bot_id: str, user_id: str) -> tuple[str, str] | None:
     """The owned trigger/session pair, read inside the caller's admission transaction."""
-    for row in conn.execute(_OWNED, {"ids": [turn_id]}).mappings():
-        if (row["bot_id"] == bot_id and row["user_id"] == user_id
-                and row["storage_bot"] == sanitize_table_name(bot_id)):
+    params = {"ids": [turn_id], "storage_bots": [sanitize_table_name(bot_id)]}
+    for row in conn.execute(_OWNED, params).mappings():
+        if row["bot_id"] == bot_id and row["user_id"] == user_id:
             return str(row["trigger_message_id"]), str(row["session_id"])
     return None
 
@@ -61,7 +62,8 @@ def voice_steer_target_ready(conn, active, *, bot_id: str, user_id: str, session
     return any(owned["bot_id"] == bot_id and owned["user_id"] == user_id
                and owned["storage_bot"] == sanitize_table_name(bot_id)
                and (session_id is None or session_id.strip() == str(owned["session_id"]))
-               for owned in conn.execute(_OWNED, {"ids": [active["id"]]}).mappings())
+               for owned in conn.execute(_OWNED, {
+                   "ids": [active["id"]], "storage_bots": [sanitize_table_name(bot_id)]}).mappings())
 
 
 def _waits_out_reset(request, turn) -> bool:

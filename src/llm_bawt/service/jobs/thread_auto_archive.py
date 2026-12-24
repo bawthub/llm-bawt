@@ -19,16 +19,18 @@ from typing import Any
 
 from sqlalchemy import text
 
+from ...utils.bot_partition import storage_id_sql
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_DAYS = 30
 
-_ELIGIBLE = """
+_ELIGIBLE = f"""
     s.status = 'active'
     AND s.started_at < (NOW() AT TIME ZONE 'UTC') - make_interval(days => :days)
     AND NOT EXISTS (
         SELECT 1 FROM messages m
-        WHERE m.session_id = s.id
+        WHERE m.bot_id = {storage_id_sql('s.bot_id')} AND m.session_id = s.id
           AND m.role IN ('user', 'assistant')
           AND m.timestamp >= EXTRACT(EPOCH FROM NOW() - make_interval(days => :days))
     )
