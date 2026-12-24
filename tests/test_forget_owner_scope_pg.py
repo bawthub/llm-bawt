@@ -89,6 +89,17 @@ def test_ignore_and_preview_are_owner_scoped(backend, two_users):
     assert _canonical(backend) == set(d["alice_t2"])
 
 
+def test_ignored_preview_shows_only_the_callers_newest(backend, two_users):
+    d = two_users
+    for user in ("alice", "bob"):
+        backend.ignore_messages_since_minutes(5, user_id=user)
+    assert [m["id"] for m in backend.preview_ignored_messages(user_id="alice")] == d["alice_t1"] + d["alice_t2"]
+    assert [m["id"] for m in backend.preview_ignored_messages(user_id="bob", limit=2)] == d["bob"][-2:]
+    for missing in (None, " "):
+        with pytest.raises(ValueError):
+            backend.preview_ignored_messages(user_id=missing)
+
+
 def test_session_of_another_user_selects_nothing(backend, two_users):
     d = two_users
     result = backend.forget_owned_messages(user_id="alice", session_id=d["b1"], count=10)

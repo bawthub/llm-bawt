@@ -287,8 +287,9 @@ async def preview_messages_since_minutes(
 
 @mcp.tool(name="messages_preview_ignored")
 async def preview_ignored_messages(bot_id: str = "default") -> list[dict]:
+    owner = _forget_owner(bot_id)
     storage = _get_storage()
-    return await storage.preview_ignored_messages(bot_id=bot_id)
+    return await storage.preview_ignored_messages(bot_id=bot_id, user_id=owner)
 
 
 @mcp.tool(name="messages_ignore_recent")

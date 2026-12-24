@@ -69,11 +69,10 @@ class MemoryClientAdminMixin:
 
     def preview_ignored_messages(self) -> list[dict[str, Any]]:
         self._ensure_initialized()
+        scope = self._forget_scope(None)
         if self.server_url:
-            return self._call_server("messages_preview_ignored", {"bot_id": self.bot_id})
-        storage = self._get_storage()
-        backend = storage.get_backend(self.bot_id)
-        return backend.preview_ignored_messages()
+            return self._call_server("messages_preview_ignored", {"bot_id": self.bot_id, **_wire(scope)})
+        return self._owned_backend().preview_ignored_messages(**scope)
 
     def _forget(self, session_id: str | None, **selection: int) -> dict[str, Any]:
         """Ignore the caller's selection in one storage transaction."""

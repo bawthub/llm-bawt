@@ -12,6 +12,7 @@ pytestmark = pytest.mark.usefixtures("signer")
 @pytest.mark.parametrize("name,handler,extra", [
     ("messages_ignore_by_id", tools.ignore_message_by_id, {"message_id": "other-users-message"}),
     ("messages_restore_ignored", tools.restore_ignored_messages, {}),
+    ("messages_preview_ignored", tools.preview_ignored_messages, {}),
 ])
 @pytest.mark.parametrize("bot", ["public_fixture", "private_fixture"])
 async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_store):
@@ -19,7 +20,8 @@ async def test_owner_omission(monkeypatch, name, handler, extra, bot, content_st
     async def record(**kwargs):
         calls.append(kwargs)
         return 1
-    storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record)
+    storage = SimpleNamespace(ignore_message_by_id=record, restore_ignored_messages=record,
+                              preview_ignored_messages=record)
     monkeypatch.setattr(tools, "_get_storage", lambda: storage)
     catalog = CatalogFastMCP("owner-omission-probe", bot_policy_resolver=Resolver(),
                             content_store_provider=lambda: content_store)

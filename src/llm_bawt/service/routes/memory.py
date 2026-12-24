@@ -28,7 +28,7 @@ def _owner_client(bot_id: str, user_id: str | None):
     "the last M minutes" without an owner would reach other users' messages.
     """
     if not user_id or not user_id.strip():
-        raise HTTPException(status_code=400, detail="user_id is required to select messages by count or minutes")
+        raise HTTPException(status_code=400, detail="user_id is required to select messages")
     return _require_memory_client_for_bot(bot_id, user_id.strip())
 
 
@@ -191,12 +191,14 @@ def preview_messages_since_minutes(
 
 @router.get("/v1/memory/preview/ignored", response_model=MessagesPreviewResponse, tags=["Memory"])
 def preview_ignored_messages(
+    user_id: str | None = Query(None, description="Owner whose ignored messages to preview (required)"),
     bot_id: str = Depends(get_effective_bot_id),
-    client=Depends(require_memory_client),
 ):
-    """Preview ignored messages before restoring."""
+    """Preview a user's newest ignored messages before restoring."""
     try:
-        messages = client.preview_ignored_messages()
+        messages = _owner_client(bot_id, user_id).preview_ignored_messages()
         return _build_preview_response(bot_id, messages)
+    except HTTPException:
+        raise
     except Exception as e:
         raise internal_error(e, f"Failed to preview ignored messages for bot '{bot_id}'") from e

@@ -35,9 +35,9 @@ class StorageAdminMixin:
         return backend.preview_messages_since_minutes(minutes, user_id=user_id, session_id=session_id)
 
     @off_loop
-    def preview_ignored_messages(self, bot_id: str = "default") -> list[dict[str, Any]]:
+    def preview_ignored_messages(self, bot_id: str = "default", *, user_id: str) -> list[dict[str, Any]]:
         backend = self._get_backend(bot_id)
-        return backend.preview_ignored_messages()
+        return backend.preview_ignored_messages(user_id=user_id)
 
     @off_loop
     def ignore_recent_messages(

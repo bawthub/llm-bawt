@@ -652,28 +652,23 @@ class PostgreSQLMessageMixin:
         return self._preview_owned(
             user_id=user_id, session_id=session_id, count=None, minutes=minutes)
 
-    def preview_ignored_messages(self) -> list[dict]:
-        """Preview all currently forgotten messages (for confirmation before restore).
-        
-        Returns list of message dicts with id, role, content, timestamp.
-        """
+    def preview_ignored_messages(self, *, user_id: str, limit: int = 200) -> list[dict]:
+        """Preview the caller's newest forgotten messages, chronological."""
+        if user_id is None:
+            raise ValueError("user_id is required")
+        owner, params = self._owner_predicate(user_id)
         with self.engine.connect() as conn:
-            sql = text(f"""
+            rows = conn.execute(text(f"""
                 SELECT id, role, content, timestamp
                 FROM {self._forgotten_table_name}
-                ORDER BY timestamp ASC
-            """)
-            rows = conn.execute(sql).fetchall()
-            
-            return [
-                {
-                    "id": row.id,
-                    "role": row.role,
-                    "content": row.content,
-                    "timestamp": row.timestamp,
-                }
-                for row in rows
-            ]
+                WHERE TRUE{owner}
+                ORDER BY timestamp DESC, id DESC
+                LIMIT :preview_limit
+            """), {**params, "preview_limit": limit}).fetchall()
+        return [
+            {"id": row.id, "role": row.role, "content": row.content, "timestamp": row.timestamp}
+            for row in reversed(rows)
+        ]
 
 
     def stats(self, *, authority=None) -> dict:

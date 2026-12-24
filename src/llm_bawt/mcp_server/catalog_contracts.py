@@ -35,7 +35,7 @@ TOOL_SUMMARIES: dict[str, str] = {
     "messages_clear": "Delete ALL your user's messages for bot_id. Destructive; trusted caller and explicit scope authorization required.",
     "messages_preview_recent": "Preview bot_id's recent messages without changing history.",
     "messages_preview_since_minutes": "Preview bot_id's messages within the last minutes without changing history.",
-    "messages_preview_ignored": "Read bot_id's ignored messages without restoring them.",
+    "messages_preview_ignored": "Read your user's newest ignored messages without restoring them.",
     "messages_ignore_recent": "Move the latest count messages out of active history into ignored storage; preview first.",
     "messages_ignore_since_minutes": "Ignore messages from the last minutes; preview the affected window first.",
     "messages_forget": "Ignore your latest count (or minutes of) messages.",
