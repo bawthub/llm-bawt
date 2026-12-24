@@ -4,6 +4,8 @@ import inspect
 import subprocess
 import sys
 
+import pytest
+
 from llm_bawt.service import api
 
 PROBE = """
@@ -19,6 +21,7 @@ print(sorted(m for m in set(sys.modules) - before if m.startswith(("openai", "ll
 """
 
 
+@pytest.mark.real_process(reason="checks imports in a fresh Python interpreter")
 def test_first_chat_finds_its_modules_loaded():
     out = subprocess.run(
         [sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=120, check=True
