@@ -39,7 +39,6 @@ async def project_committed_terminal(
         return None
     projection = await asyncio.to_thread(protocol.load_projection, lease)
     snapshot = projection.snapshot
-    completion = snapshot["completion"]
     if not projection.history_projected:
         from ..sessions.persistence import persistence_for_session
 
@@ -54,7 +53,7 @@ async def project_committed_terminal(
             rows = await asyncio.to_thread(
                 rows_for_bot if rows_for_bot is not None else
                 lambda bot: terminal_message_rows(protocol.engine, bot),
-                completion["bot_id"],
+                snapshot["completion"]["bot_id"],
             )
             if rows.engine is not protocol.engine:
                 raise ValueError("terminal history and protocol must share the canonical engine")
@@ -65,6 +64,11 @@ async def project_committed_terminal(
                 # The whole reply is saved; a lost cut must not block its delivery.
                 log.warning("Heard cut failed for turn %s", turn_id, exc_info=True)
         await asyncio.to_thread(protocol.mark_history_projected, lease)
+        if sink.private:
+            # The conversation may have ended since the reply was read. Read it
+            # again, so open chats are then told it is gone.
+            snapshot = (await asyncio.to_thread(protocol.load_projection, lease)).snapshot
+    completion = snapshot["completion"]
     if redis is None:
         # Redis was down when the app started. The reply is saved, so the next
         # turn remembers it; recovery publishes the completion.

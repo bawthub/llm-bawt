@@ -128,6 +128,7 @@ def test_a_reply_delivered_late_does_not_bring_the_conversation_back(private_tur
 
     def load_then_end(lease):
         projection = load(lease)
+        monkeypatch.setattr(protocol, "load_projection", load)
         assert projection.snapshot["response_text"] == "hush answer"
         persistence.PRIVATE_HISTORY.end(session_id)
         if reopened:
@@ -135,8 +136,10 @@ def test_a_reply_delivered_late_does_not_bring_the_conversation_back(private_tur
         return projection
 
     monkeypatch.setattr(protocol, "load_projection", load_then_end)
-    publish()
+    [event] = publish()
 
+    assert (event["_type"], event["status"]) == ("turn_complete", "error")
+    assert event["error_text"] == persistence.PRIVATE_REPLY_LOST and "hush" not in str(event)
     assert persistence.PRIVATE_HISTORY.messages(session_id) == []
     assert (session_id in persistence.PRIVATE_HISTORY) is reopened
     assert "hush" not in saved_text(protocol, turn, rows)
