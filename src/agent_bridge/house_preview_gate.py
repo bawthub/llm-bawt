@@ -8,8 +8,9 @@ Vite listens on loopback only (:data:`~agent_bridge.house_preview.INNER_PORT`)
 and the fallback page is served by the gate itself.
 
 Entry: the signed-in BawtHub frontend asks the gate for a one-use link
-(``POST /__gate/mint`` with the preview token as a bearer, a secret that opens
-previews and nothing else, and the signed-in user in the body). The link,
+(``POST /__gate/mint`` with this house's gate token as a bearer and the
+signed-in user in the body; the house holds only the token's SHA-256, so its
+bot can't make a link). The link,
 ``/__gate/enter?n=<nonce>``, is good once, for :data:`NONCE_TTL_S`. Opening it
 sets this house's cookie and redirects to ``/`` so the nonce leaves the
 address bar. The cookie is an HMAC under a key drawn when the gate starts, over
@@ -57,7 +58,7 @@ FIRST_HEAD_TIMEOUT_S = 10.0
 IDLE_TIMEOUT_S = 120.0
 UPGRADE_DRAIN_S = 5.0
 CHUNK = 64 * 1024
-TOKEN_FILE_ENV = "BAWTHUB_PREVIEW_TOKEN_FILE"
+GATE_FILE_ENV = "BAWTHUB_PREVIEW_GATE_FILE"
 MAX_MINT_BODY = 4096
 #: A profile id, as BawtHub's userDirectory accepts it: safe in a header.
 USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -74,9 +75,9 @@ IDENTITY_HEADERS = frozenset({
 SIGN_IN_COOKIE_RE = re.compile(r"(?:__Secure-|__Host-)?better-auth\b", re.IGNORECASE)
 
 
-def read_preview_token() -> str:
-    """The preview token, re-read on every use so a rotation applies."""
-    path = os.environ.get(TOKEN_FILE_ENV, "").strip()
+def read_token_hash() -> str:
+    """SHA-256 hex of this house's gate token, re-read on every use so a rotation applies."""
+    path = os.environ.get(GATE_FILE_ENV, "").strip()
     try:
         return Path(path).read_text().strip() if path else ""
     except OSError:
@@ -195,7 +196,7 @@ class PreviewGate:
 
     def __init__(self, house: str, *, port: int = PREVIEW_PORT,
                  upstream_port: int = INNER_PORT, host: str = "0.0.0.0",
-                 token: Callable[[], str] = read_preview_token,
+                 token_hash: Callable[[], str] = read_token_hash,
                  clock: Callable[[], float] = time.time) -> None:
         self.house = house
         self.port = port
@@ -204,7 +205,7 @@ class PreviewGate:
         self.page = ""
         #: Where the 401 page points people (BawtHub's Campus), if known.
         self.campus_url: str | None = None
-        self._token = token
+        self._token_hash = token_hash
         self._clock = clock
         self._key = secrets.token_bytes(32)
         self._nonces: dict[str, tuple[float, str]] = {}
@@ -261,11 +262,11 @@ class PreviewGate:
         return user if ok and user else None
 
     def _bearer_ok(self, req: Request) -> bool:
-        token = self._token()
+        expected = self._token_hash()
         auth = req.get("authorization") or ""
         scheme, _, given = auth.partition(" ")
-        return bool(token) and scheme.lower() == "bearer" and hmac.compare_digest(
-            given.strip().encode(), token.encode())
+        return bool(expected) and scheme.lower() == "bearer" and hmac.compare_digest(
+            hashlib.sha256(given.strip().encode()).hexdigest(), expected)
 
     # -- connection handling -----------------------------------------------
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -541,4 +542,4 @@ class PreviewGate:
 
 
 __all__ = ["COOKIE_TTL_S", "NONCE_TTL_S", "PreviewGate", "body_framing", "cookie_name",
-           "parse_head", "read_preview_token", "split_cookie"]
+           "parse_head", "read_token_hash", "split_cookie"]

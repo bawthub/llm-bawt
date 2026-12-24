@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import asyncio
 import json
 import os
@@ -15,6 +16,7 @@ from agent_bridge import house_preview_gate as hg
 from agent_bridge import house_preview_supervisor as sup
 
 TOKEN = "fixture-preview-token"
+TOKEN_HASH = hashlib.sha256(TOKEN.encode()).hexdigest()
 
 
 def _mint_request(auth: str, body: str) -> bytes:
@@ -112,10 +114,10 @@ class Upstream:
             writer.close()
 
 
-async def _gate(house="h1", upstream_port=None, clock=None, token=TOKEN):
+async def _gate(house="h1", upstream_port=None, clock=None, token_hash=TOKEN_HASH):
     gate = hg.PreviewGate(house, port=_free_port(), host="127.0.0.1",
                           upstream_port=upstream_port or _free_port(),
-                          token=lambda: token, clock=clock or Clock())
+                          token_hash=lambda: token_hash, clock=clock or Clock())
     gate.page = "<p>fallback page</p>"
     await gate.start()
     return gate
@@ -208,7 +210,7 @@ def test_cookie_split_keeps_other_cookies():
 
 def test_nonce_is_one_use_and_expires():
     clock = Clock()
-    gate = hg.PreviewGate("h1", clock=clock, token=lambda: TOKEN)
+    gate = hg.PreviewGate("h1", clock=clock, token_hash=lambda: TOKEN_HASH)
     n = gate.mint("ada")
     assert gate.consume(n) == "ada" and gate.consume(n) is None
     n = gate.mint("ada")
@@ -218,7 +220,7 @@ def test_nonce_is_one_use_and_expires():
 
 def test_cookie_binds_house_boot_and_expiry():
     clock = Clock()
-    gate = hg.PreviewGate("h1", clock=clock, token=lambda: TOKEN)
+    gate = hg.PreviewGate("h1", clock=clock, token_hash=lambda: TOKEN_HASH)
     value = gate.make_cookie("ada.l")
     assert gate.cookie_user(value) == "ada.l"
     assert not hg.PreviewGate("h2", clock=clock).cookie_user(value)  # sibling house
@@ -256,7 +258,8 @@ async def test_anonymous_requests_and_upgrades_get_401():
 async def test_mint_needs_the_preview_token_and_a_user():
     gate = await _gate()
     try:
-        for auth in ("", "Authorization: Bearer wrong\r\n", f"Authorization: Basic {TOKEN}\r\n"):
+        # What the house itself can read (the hash) is no key either.
+        for auth in ("", "Authorization: Bearer wrong\r\n", f"Authorization: Bearer {TOKEN_HASH}\r\n", f"Authorization: Basic {TOKEN}\r\n"):
             out = await _request(gate.port, _mint_request(auth, '{"user": "ada"}'))
             assert out.startswith("HTTP/1.1 401"), auth
         for body in ("", "{}", "[]", "nope", '{"user": 7}', '{"user": ""}',
@@ -267,7 +270,7 @@ async def test_mint_needs_the_preview_token_and_a_user():
         assert out.startswith("HTTP/1.1 404")  # GET doesn't mint
     finally:
         await gate.stop()
-    nobody = await _gate(token="")
+    nobody = await _gate(token_hash="")
     try:
         out = await _request(nobody.port, (
             "POST /__gate/mint HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \r\n\r\n").encode())
@@ -522,18 +525,18 @@ async def test_the_preview_learns_the_user_only_from_the_gate():
         await up.stop()
 
 
-def test_preview_token_comes_only_from_its_file_and_is_reread(tmp_path, monkeypatch):
+def test_token_hash_comes_only_from_its_file_and_is_reread(tmp_path, monkeypatch):
     path = tmp_path / "token"
     path.write_text("one\n")
     monkeypatch.setenv("BAWTHUB_SERVICE_TOKEN", "admin")
-    monkeypatch.setenv(hg.TOKEN_FILE_ENV, str(path))
-    assert hg.read_preview_token() == "one"
+    monkeypatch.setenv(hg.GATE_FILE_ENV, str(path))
+    assert hg.read_token_hash() == "one"
     path.write_text("two")
-    assert hg.read_preview_token() == "two"
+    assert hg.read_token_hash() == "two"
     path.unlink()
-    assert hg.read_preview_token() == ""
-    monkeypatch.delenv(hg.TOKEN_FILE_ENV)
-    assert hg.read_preview_token() == ""
+    assert hg.read_token_hash() == ""
+    monkeypatch.delenv(hg.GATE_FILE_ENV)
+    assert hg.read_token_hash() == ""
 
 
 # --- house wiring -------------------------------------------------------------
@@ -579,7 +582,7 @@ async def test_gated_supervisor_keeps_the_gate_on_the_port_while_the_preview_run
     (front / "package.json").write_text("{}")
     inner = _free_port()
     gate = hg.PreviewGate("h1", port=_free_port(), host="127.0.0.1", upstream_port=inner,
-                          token=lambda: TOKEN)
+                          token_hash=lambda: TOKEN_HASH)
 
     async def fetch():
         return {"houses": [{"id": "h1", "tenants": ["nova"]}]}
