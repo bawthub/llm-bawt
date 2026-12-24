@@ -13,6 +13,7 @@ from llm_bawt.prompt_synced_defaults import BODY_SUFFIX, SYNCED_DIR, load_manife
 from llm_bawt.prompt_template_text import extract_placeholders
 from llm_bawt.prompt_text import prompt_text
 from tests.prompt_fixtures import FixturePrompt
+from tests.test_no_bot_slug_literals import SHARDS, partition
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 KEY = "fixture.prompt"
@@ -32,7 +33,8 @@ def _sentences(text: str) -> set[str]:
     return {line.strip() for line in text.split("\n") if len(line.strip()) >= 80}
 
 
-def test_no_prompt_text_is_repeated_in_the_code():
+@pytest.mark.parametrize("shard", range(SHARDS))
+def test_no_prompt_text_is_repeated_in_the_code(shard):
     shipped = {line: key for key in DEFAULT_PROMPT_DEFINITIONS for line in _sentences(shipped_body(key))}
     allowed = {
         # The ops_quiesce_ack tool description quotes the request's own definition;
@@ -42,7 +44,7 @@ def test_no_prompt_text_is_repeated_in_the_code():
         "llm_bawt/mcp_result_envelope.py",
     }
     copies = []
-    for path in SRC.rglob("*.py"):
+    for path in partition(SRC, SHARDS)[shard]:
         name = str(path.relative_to(SRC))
         if name in allowed:
             continue
