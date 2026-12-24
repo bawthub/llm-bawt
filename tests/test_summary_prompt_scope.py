@@ -184,3 +184,5 @@ def test_quality_check_does_not_require_optional_filler_sections():
         "now accepts per-bot prompt scope, while clients without overrides retain the global default body."
     )
     assert not is_summary_low_quality(text)
+    assert not is_summary_low_quality(text.replace("reviewed", "reviewed after testing the misc playful bits"))
+    assert is_summary_low_quality("Summary: Various things were discussed.")

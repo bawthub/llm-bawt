@@ -215,64 +215,24 @@ def _render_structured_summary_text(
 
 
 def is_summary_low_quality(text: str, source_session: "Session | None" = None) -> bool:
-    """Heuristic gate for vague/underspecified summaries.
+    """Whether a summary is too short for the conversation it covers.
 
-    Reject summaries that are too short or dominated by generic wording.
-    When *source_session* is provided, thresholds are scaled to the actual
-    conversation weight so trivial sessions (e.g. "hi" / "testing") don't
-    trigger expensive per-session retry cascades for content that genuinely
-    has nothing more to say.
+    Judged by length only: a summary's words say nothing about its quality
+    ("testing" is what half of all development sessions are about).
     """
     sections = extract_summary_sections(text)
-    summary = (sections.get("summary") or "").strip()
-    key_details = (sections.get("key_details") or "").strip()
-    intent = (sections.get("intent") or "").strip()
-    open_loops = (sections.get("open_loops") or "").strip()
-
+    summary, key_details, intent, open_loops = (
+        (sections.get(key) or "").strip() for key in ("summary", "key_details", "intent", "open_loops"))
     total_len = len(summary) + len(key_details) + len(intent) + len(open_loops)
 
-    # For sessions with very little real content, accept shorter summaries.
     source_chars = 0
     if source_session is not None:
         source_chars = sum(len(m.get("content", "")) for m in source_session.messages)
-
-    # Trivial sessions (< 200 chars of source content) → accept anything non-empty.
-    if source_chars > 0 and source_chars < 200:
+    if 0 < source_chars < 200:
         return total_len < 20
-
-    # Light sessions (< 600 chars) → lenient thresholds.
-    if source_chars > 0 and source_chars < 600:
+    if 0 < source_chars < 600:
         return total_len < 80
-
-    if total_len < 260:
-        return True
-
-    if len(key_details) < 120:
-        return True
-
-    generic_patterns = [
-        r"\bgame discussion\b",
-        r"\btesting\b",
-        r"\bplayful\b",
-        r"\bvent\/motivation\b",
-        r"\bmisc\b",
-        r"\bvarious topics\b",
-    ]
-    merged = f"{summary}\n{key_details}\n{intent}\n{open_loops}".lower()
-    if any(re.search(pat, merged) for pat in generic_patterns):
-        return True
-
-    detail_signals = 0
-    if re.search(r"\b(error|exception|command|config|file|path|api|model|session|timestamp|search)\b", merged):
-        detail_signals += 1
-    if re.search(r"\b\d{2,}\b", merged):
-        detail_signals += 1
-    if re.search(r"[`'\"]", merged):
-        detail_signals += 1
-    if detail_signals == 0:
-        return True
-
-    return False
+    return total_len < 260 or len(key_details) < 120
 
 
 @dataclass
@@ -994,7 +954,7 @@ class HistorySummarizer:
                 existing_end = float(meta.get("session_end"))
                 if not (existing_end < session.start_timestamp or existing_start > session.end_timestamp):
                     replace_ids.append(row.id)
-                    continue
+                continue  # Known times decide; another conversation's summary stays.
             except (TypeError, ValueError):
                 pass
 

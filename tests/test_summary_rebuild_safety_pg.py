@@ -119,6 +119,15 @@ def test_legacy_summary_without_sources_still_uses_time_fallback(db):
     assert ids == ["legacy"]
 
 
+def test_legacy_summary_of_another_time_is_kept(db):
+    _summary(db, "other", 150, session_start=10, session_end=50)
+
+    with db.connect() as conn:
+        ids = _summarizer(db)._find_replaceable_summary_ids(conn, _session(["x"], 100, 200))
+
+    assert ids == []
+
+
 @pytest.fixture
 def rebuild_rig(db, monkeypatch):
     _source(db, "m1", 100)
