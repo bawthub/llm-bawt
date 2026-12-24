@@ -187,11 +187,11 @@ class TestJobActivityGates:
             conn.execute(text("INSERT INTO sessions VALUES ('s', 'sam')"))
             conn.execute(text(
                 "CREATE TABLE messages (bot_id TEXT, id TEXT, role TEXT, content TEXT, timestamp REAL, "
-                "recalled_history BOOLEAN, author_entity_type TEXT, session_id TEXT)"))
+                "author_entity_type TEXT, session_id TEXT)"))
             conn.execute(text("CREATE VIEW messages_p_fixturebot AS SELECT * FROM messages"))
             rows = [("u", "user", days_ago)] + [(f"s{i}", "summary", 30 + i) for i in range(summaries)]
             for mid, role, ago in rows:
-                conn.execute(text("INSERT INTO messages VALUES ('fixturebot', :i, :r, 'x', :t, 0, 'user', 's')"),
+                conn.execute(text("INSERT INTO messages VALUES ('fixturebot', :i, :r, 'x', :t, 'user', 's')"),
                              {"i": mid, "r": role, "t": now - ago * 86400})
         monkeypatch.setattr(
             "llm_bawt.service.scheduler.RuntimeSettingsResolver",

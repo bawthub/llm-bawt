@@ -209,7 +209,7 @@ def compact_thread(
                 SELECT id, role, content FROM {summarizer._backend._messages_table_name}
                 WHERE session_id = :sid AND role IN ('user', 'assistant')
                   AND COALESCE(summarized, FALSE) = FALSE
-                  AND COALESCE(recalled_history, FALSE) = FALSE AND {owner}
+                  AND {owner}
                 ORDER BY timestamp ASC, id ASC
             """),
             params,

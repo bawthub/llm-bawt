@@ -27,7 +27,6 @@ from typing import Any
 
 from sqlalchemy import Column, DateTime, JSON, MetaData, String, Table, text
 
-from .base import MemoryBackend
 from .postgresql_messages import PostgreSQLMessageMixin
 from .message_store import (
     FORGOTTEN_PARENT,
@@ -36,6 +35,7 @@ from .message_store import (
     get_forgotten_message_table,
     get_message_table,
 )
+from ..utils.bot_identity import require_bot_id
 from ..utils.schema import SchemaBootstrapGuard
 # Compatibility export; policy and storage must use exactly the same mapping.
 from ..utils.bot_partition import sanitize_table_name as _sanitize_table_name
@@ -186,9 +186,7 @@ def get_forgotten_table_pg(bot_id: str) -> Table:
     )
 
 
-class PostgreSQLMemoryBackend(
-    PostgreSQLMessageMixin, MemoryBackend
-):
+class PostgreSQLMemoryBackend(PostgreSQLMessageMixin):
     """PostgreSQL message-history backend (permanent, partitioned per bot).
     
     Configuration (via environment variables or .env):
@@ -208,7 +206,8 @@ class PostgreSQLMemoryBackend(
         *,
         provision_schema: bool = True,
     ):
-        super().__init__(config, bot_id=bot_id)
+        self.config = config
+        self.bot_id = require_bot_id(bot_id, type(self).__name__)
         
         # Get embedding settings from config
         self.embedding_model = getattr(config, 'MEMORY_EMBEDDING_MODEL', 'all-MiniLM-L6-v2')

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from llm_bawt.memory.fork_history import compose_fork_chain, compose_fork_history
+from llm_bawt.memory.fork_history import compose_fork_chain
 from llm_bawt.models.message import Message
 from llm_bawt.service.routes import history_seed
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
@@ -24,9 +24,17 @@ PARENT = [
 ]
 
 
+def _fork_of_parent(own, summaries, at):
+    return compose_fork_chain(
+        own, summaries, session_id="fork",
+        fork_from={"session_id": "parent", "at_message_id": at},
+        read_rows=lambda _sid: PARENT, fork_of=lambda _sid: None,
+    )
+
+
 def test_fork_pool_stops_at_the_cut_and_adds_the_forks_own_turns():
     own = [msg("f1", "user", 20, sid="fork"), msg("f2", "assistant", 21, sid="fork")]
-    pool = compose_fork_history(PARENT, own, [], at_message_id="p4")
+    pool = _fork_of_parent(own, [], "p4")
     assert [m.db_id for m in pool] == ["p1", "p2", "p3", "p4", "f1", "f2"]
 
 
@@ -35,13 +43,13 @@ def test_parent_summarized_after_the_cut_leaks_nothing():
     # cut covers p1..p6; including it would leak the discarded branch.
     later = msg("s2", "summary", 15, content="summary mentioning discarded branch")
     earlier = msg("s1", "summary", 5, sid="older", content="older shared history")
-    pool = compose_fork_history(PARENT, [], [earlier, later], at_message_id="p4")
+    pool = _fork_of_parent([], [earlier, later], "p4")
     assert [m.db_id for m in pool] == ["s1", "p1", "p2", "p3", "p4"]
     assert not any("discarded" in m.content for m in pool)
 
 
 def test_unknown_fork_message_refuses_rather_than_cutting_wrong():
-    assert compose_fork_history(PARENT, [], [], at_message_id="elsewhere") is None
+    assert _fork_of_parent([], [], "elsewhere") is None
 
 
 # TASK-2453: grand -> mid (forked at g2) -> child (forked at m1).

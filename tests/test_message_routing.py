@@ -538,10 +538,9 @@ def test_recalled_and_injected_messages_do_not_affect_activity(rig):
                    "stamp": datetime(2026, 1, 1 if slug == older else 2, tzinfo=timezone.utc).timestamp()})
             if slug == older:
                 conn.execute(text("""
-                    INSERT INTO messages(bot_id,id,role,content,timestamp,session_id,author_entity_type,recalled_history)
-                    VALUES (:bot,:id,'user','recalled',extract(epoch from now()),:sid,'user',true),
-                           (:bot,:id2,'user','injected',extract(epoch from now()),:sid,'system',false)
-                """), {"bot": slug, "id": str(uuid.uuid4()), "id2": str(uuid.uuid4()), "sid": sid})
+                    INSERT INTO messages(bot_id,id,role,content,timestamp,session_id,author_entity_type)
+                    VALUES (:bot,:id,'user','injected',extract(epoch from now()),:sid,'system')
+                """), {"bot": slug, "id": str(uuid.uuid4()), "sid": sid})
     assert rig.router.preview(RouteRequest(user_id=rig.owner))["selected_bot_id"] == older
 
 

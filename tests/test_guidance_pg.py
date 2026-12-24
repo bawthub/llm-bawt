@@ -10,7 +10,6 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory import guidance as g
-from llm_bawt.memory import history_read_cursor as hrc
 from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateVersion
 from llm_bawt.runtime_settings import BotProfile
@@ -235,58 +234,3 @@ def test_failure_after_staging_rolls_back(rig, monkeypatch):
     assert rig.status(pid) == "pending"
     with rig.engine.connect() as c:
         assert real(c, rig.user) is None
-
-
-def _resolve_run(rig, receipt_id):
-    """The receipt row plus the exact guidance body its pinned version row holds."""
-    with rig.engine.connect() as c:
-        r = c.execute(text(f"SELECT * FROM {g.RECEIPTS} WHERE id = :id"), {"id": receipt_id}).mappings().one()
-        body = None
-        if r["guidance_version_row_id"] is not None:
-            body = c.execute(text("SELECT body FROM prompt_template_versions WHERE id = :id"),
-                             {"id": r["guidance_version_row_id"]}).scalar_one()
-    return {**dict(r), "body": body}
-
-
-def test_run_receipts_pin_exact_versions_across_runs(rig):
-    ev = rig.msg(ts=1.0)
-    rig.approve(rig.propose(rig.doc(rig.pref("p1", [ev], "v1"))))
-    run_a = g.begin_run(rig.engine, bot_id=rig.bot, user_id=rig.user,
-                        excluded_bot_ids=rig.excluded)
-    a = hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.user, excluded_bot_ids=rig.excluded,
-                    until=100.0, dry_run=False, run=run_a)
-    rig.approve(rig.propose(rig.doc(rig.pref("p1", [ev], "v2"))))
-    rig.msg("more", ts=3.0)
-    run_b = g.begin_run(rig.engine, bot_id=rig.bot, user_id=rig.user,
-                        excluded_bot_ids=rig.excluded)
-    hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.user, excluded_bot_ids=rig.excluded,
-                until=100.0, dry_run=False, run=run_b)
-    rig.approve(rig.propose(rig.doc(rig.pref("p1", [ev], "v3"))))
-    ra, rb = _resolve_run(rig, run_a["receipt_id"]), _resolve_run(rig, run_b["receipt_id"])
-    assert (ra["status"], ra["guidance_version"], rb["guidance_version"]) == ("committed", 1, 2)
-    assert json.loads(ra["body"])["preferences"][0]["statement"] == "v1"
-    assert json.loads(rb["body"])["preferences"][0]["statement"] == "v2"
-    assert ra["cursor_after_id"] == a["cursor_after"][1] and rb["consumed_count"] == 1
-    with rig.engine.begin() as c:  # terminal receipts are immutable
-        with pytest.raises(ValueError):
-            g.finish_run(c, handle=run_a, status="failed", before=None, after=None, consumed=0)
-
-
-def test_cursor_conflict_marks_receipt_failed(rig):
-    rig.msg(ts=1.0)
-    run = g.begin_run(rig.engine, bot_id=rig.bot, user_id=rig.user, excluded_bot_ids=rig.excluded)
-    hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.user, excluded_bot_ids=rig.excluded,
-                until=100.0, dry_run=False)  # create the cursor
-    rig.msg(ts=2.0)
-    real_cas = hrc._CAS
-    try:
-        hrc._CAS = text("SELECT NULL WHERE false")  # simulate a lost CAS race
-        out = hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.user,
-                          excluded_bot_ids=rig.excluded, until=100.0, dry_run=False, run=run)
-    finally:
-        hrc._CAS = real_cas
-    assert out["status"] == "conflict"
-    assert _resolve_run(rig, run["receipt_id"])["status"] == "failed"
-    with pytest.raises(ValueError):  # handle for another pair
-        hrc.consume(rig.engine, bot_id=rig.bot, user_id=rig.other,
-                    excluded_bot_ids=rig.excluded, run=run)

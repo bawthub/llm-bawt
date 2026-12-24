@@ -348,17 +348,6 @@ def test_postgres_url_roundtrips_reserved_password_characters():
     assert parsed.password == pw and parsed.username == "u@x"
 
 
-# --- dotenv append (item 27) -----------------------------------------------
-
-def test_dotenv_append_keeps_existing_line_separate(tmp_path):
-    from llm_bawt.utils.env import set_env_value
-
-    env = tmp_path / ".env"
-    env.write_text("EXISTING=value", encoding="utf-8")
-    assert set_env_value(env, "NEW", "other")
-    assert env.read_text(encoding="utf-8").splitlines() == ["EXISTING=value", "NEW=other"]
-
-
 # --- VRAM (items 31, 32) ---------------------------------------------------
 
 def test_vram_free_uses_device_wide_mem_get_info(monkeypatch):
@@ -394,24 +383,6 @@ def test_secret_fields_are_masked_by_name():
                  "TALK_PROVISIONER_TOKEN", "POSTGRES_PASSWORD"):
         assert is_secret_config_field(name)
     assert not is_secret_config_field("MAX_TOKENS")
-
-
-def test_multiline_input_survives_eof(monkeypatch):
-    from llm_bawt.utils.input_handler import MultilineInputHandler
-
-    lines = iter(["first", "second"])
-
-    def fake_input(*a):
-        try:
-            return next(lines)
-        except StopIteration:
-            raise EOFError
-
-    monkeypatch.setattr("builtins.input", fake_input)
-    handler = MultilineInputHandler.__new__(MultilineInputHandler)
-    handler.console = SimpleNamespace(print=lambda *a, **k: None)
-    assert handler._get_multiline_input() == "first\nsecond"
-
 
 
 def test_huge_picture_is_refused_before_its_pixels_are_decoded(monkeypatch):

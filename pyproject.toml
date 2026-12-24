@@ -127,9 +127,6 @@ claude-code-bridge = "claude_code_bridge.__main__:main"
 codex-bridge = "codex_bridge.__main__:main"
 bawt-secret = "agent_bridge.bawt_secret:main"
 
-[project.entry-points."llm_bawt.memory"]
-postgresql = "llm_bawt.memory.postgresql:PostgreSQLMemoryBackend"
-
 [project.entry-points."llm_bawt.agent_backends"]
 claude-code = "llm_bawt.agent_backends.claude_code:ClaudeCodeBackend"
 codex = "llm_bawt.agent_backends.codex:CodexBackend"

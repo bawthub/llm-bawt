@@ -160,13 +160,6 @@ class PostgreSQLMessageMixin:
                 result[str(row["id"])] = (str(source_id), offset if isinstance(offset, int) and offset >= 0 else None)
         return result
 
-    def add(self, message_id: str, role: str, content: str, timestamp: float) -> None:
-        """Add a message to storage (implements MemoryBackend interface).
-        
-        For backwards compatibility, this adds to the messages table.
-        """
-        self.add_message(message_id, role, content, timestamp)
-
     def _owned_selection(
         self,
         *,

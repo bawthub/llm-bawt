@@ -326,26 +326,6 @@ def decide(engine, *, proposal_id: int, decided_by: str, approve: bool) -> dict[
 
 # -- run receipts ---------------------------------------------------------------
 
-def begin_run(engine, *, bot_id: str, user_id: str,
-              excluded_bot_ids: Sequence[str]) -> dict[str, Any]:
-    """Pin the exact current guidance version for one run; returns its handle."""
-    (_part, slug), = _partitions([bot_id], excluded_bot_ids).items()
-    user_id = _user(user_id)
-    with engine.begin() as conn:
-        cur = current_version(conn, user_id)
-        rid = conn.execute(text(f"""
-            INSERT INTO {RECEIPTS} (bot_id, user_id, guidance_key, guidance_version,
-                                    guidance_version_row_id, body_sha256)
-            VALUES (:b, :u, :k, :v, :row, :sha) RETURNING id
-        """), {"b": slug, "u": user_id, "k": guidance_key(user_id),
-               "v": cur and cur["version"], "row": cur and cur["row_id"],
-               "sha": cur and cur["sha256"]}).scalar_one()
-    return {"receipt_id": rid, "bot_id": slug, "user_id": user_id,
-            "guidance_version": cur and cur["version"],
-            "guidance_version_row_id": cur and cur["row_id"],
-            "body": cur and cur["body"], "sha256": cur and cur["sha256"]}
-
-
 def lock_key(conn, user_id: str) -> None:
     """Serialize with :func:`decide` on this user's guidance (same advisory key)."""
     conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": guidance_key(user_id)})
@@ -365,24 +345,3 @@ def record_run_in(conn, *, bot_id: str, user_id: str, version: Mapping[str, Any]
            "sha": version and version["sha256"], "bts": before and before[0],
            "bid": before and before[1], "ats": after[0], "aid": after[1],
            "n": consumed}).scalar_one()
-
-
-_FINISH = text(f"""
-    UPDATE {RECEIPTS}
-    SET status = :status, finished_at = now(), cursor_before_ts = :bts,
-        cursor_before_id = :bid, cursor_after_ts = :ats, cursor_after_id = :aid,
-        consumed_count = :n
-    WHERE id = :id AND bot_id = :b AND user_id = :u AND status = 'started'
-    RETURNING id
-""")
-
-
-def finish_run(conn, *, handle: Mapping[str, Any], status: str,
-               before: Sequence | None, after: Sequence | None, consumed: int | None) -> None:
-    """Terminal, once: a finished receipt is immutable. Raises if not 'started'."""
-    done = conn.execute(_FINISH, {
-        "id": handle["receipt_id"], "b": handle["bot_id"], "u": handle["user_id"],
-        "status": status, "bts": before and before[0], "bid": before and before[1],
-        "ats": after and after[0], "aid": after and after[1], "n": consumed}).first()
-    if done is None:
-        raise ValueError("run receipt is missing or already finished")

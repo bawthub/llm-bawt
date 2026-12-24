@@ -226,7 +226,7 @@ class _Conflict(Exception):
 
 def consume(engine: Any, *, bot_id: str, user_id: str, excluded_bot_ids: Sequence[str],
             until: float | None = None, limit: int = 1000,
-            dry_run: bool = True, run: Mapping[str, Any] | None = None) -> dict[str, Any]:
+            dry_run: bool = True) -> dict[str, Any]:
     """Classify the next page for one pair and, unless ``dry_run``, advance its cursor.
 
     Read, classification and advance share one transaction. The advance is a
@@ -237,15 +237,9 @@ def consume(engine: Any, *, bot_id: str, user_id: str, excluded_bot_ids: Sequenc
 
     ``processed_rows_total`` counts rows processed by committed runs, rescans
     included; it is a processing count, not a count of unique history rows.
-
-    ``run`` is a :func:`guidance.begin_run` handle for this pair. Its receipt
-    is finished in the same transaction as the cursor advance (committed), or
-    marked failed on a conflict; ``last_coverage`` only mirrors the latest pin.
     """
     part, slug = _pair(bot_id, excluded_bot_ids)  # refuse before any SQL
     user_id = _user(user_id)
-    if run is not None and (run["bot_id"], run["user_id"]) != (slug, user_id):
-        raise ValueError("run handle belongs to another bot/user pair")
     until = time.time() if until is None else until
     with engine.connect() as conn:
         try:
@@ -268,10 +262,6 @@ def consume(engine: Any, *, bot_id: str, user_id: str, excluded_bot_ids: Sequenc
                 "unattributed_partition_rows": page["unattributed_partition_rows"],
                 "excluded_bots": sorted({b.lower() for b in excluded_bot_ids}),
             }
-            if run is not None:
-                coverage["guidance"] = {"receipt_id": run["receipt_id"],
-                                        "version": run["guidance_version"],
-                                        "version_row_id": run["guidance_version_row_id"]}
             new = page["last"] or prev
             result = {"status": "dry_run" if dry_run else "advanced", "bot_id": slug,
                       "user_id": user_id, "cursor_before": list(prev) if prev[0] is not None else None,
@@ -293,20 +283,10 @@ def consume(engine: Any, *, bot_id: str, user_id: str, excluded_bot_ids: Sequenc
                 done = conn.execute(_CAS, {**vals, "prev_ts": prev[0], "prev_mid": prev[1]}).first()
             if done is None:
                 raise _Conflict
-            if run is not None:
-                from .guidance import finish_run
-                finish_run(conn, handle=run, status="committed",
-                           before=after, after=new if new[0] is not None else None,
-                           consumed=summary["rows_read"])
             conn.commit()
             return result
         except _Conflict:
             conn.rollback()
-            if run is not None:
-                from .guidance import finish_run
-                finish_run(conn, handle=run, status="failed", before=after, after=None,
-                           consumed=None)
-                conn.commit()
             return {"status": "conflict", "bot_id": slug, "user_id": user_id,
                     "cursor_before": list(prev) if prev[0] is not None else None}
         except BaseException:

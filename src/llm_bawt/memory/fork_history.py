@@ -99,19 +99,6 @@ def compose_fork_chain(
     return merged
 
 
-def compose_fork_history(
-    parent_rows: Iterable, fork_rows: Iterable, summaries: Iterable,
-    *, at_message_id: str,
-) -> list | None:
-    """A single-level fork: ``parent_rows`` through ``at_message_id``."""
-    parent_rows = list(parent_rows)
-    return compose_fork_chain(
-        fork_rows, summaries, session_id="",
-        fork_from={"session_id": "parent", "at_message_id": at_message_id},
-        read_rows=lambda _sid: parent_rows, fork_of=lambda _sid: None,
-    )
-
-
 def forked_from_of(session: dict | None) -> dict | None:
     """A session row's ``forked_from`` link, or None."""
     meta = (session or {}).get("session_metadata") or {}
