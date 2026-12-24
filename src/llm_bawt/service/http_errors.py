@@ -12,6 +12,9 @@ Deliberate client-facing errors (validation ``ValueError``s, domain errors
 whose message is written for the caller) keep their own text; this helper is
 for catch-all handlers only. ``tests/test_http_error_bodies.py`` ratchets the
 number of catch-all handlers that still echo exception text.
+
+An error is answered as ``{"detail": ...}``. When a client must act on which
+error it was, ``detail`` is ``{"code": ..., "message": ...}``, never text to match.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ __all__ = [
     "StoreUnavailable",
     "UNAVAILABLE_ERRORS",
     "client_error_text",
-    "install_unavailable_handlers",
+    "install_error_handlers",
     "internal_error",
     "internal_error_detail",
     "names_infrastructure",
@@ -64,10 +67,17 @@ async def store_unavailable_response(request: Request, exc: Exception) -> JSONRe
     return JSONResponse(status_code=503, content={"detail": _unavailable_detail(exc)})
 
 
-def install_unavailable_handlers(app: FastAPI) -> None:
-    """Answer 503 for every :data:`UNAVAILABLE_ERRORS` a route lets through."""
+async def unexpected_error_response(request: Request, exc: Exception) -> JSONResponse:
+    """App-wide handler for anything no route caught: a 500 with a log reference."""
+    error = internal_error(exc, f"{request.method} {request.url.path}")
+    return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    """Answer every error a route lets through: 503 for :data:`UNAVAILABLE_ERRORS`, else 500."""
     for error in UNAVAILABLE_ERRORS:
         app.add_exception_handler(error, store_unavailable_response)
+    app.add_exception_handler(Exception, unexpected_error_response)
 
 
 def internal_error(

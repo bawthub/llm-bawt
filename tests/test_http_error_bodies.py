@@ -19,7 +19,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from llm_bawt.service.http_errors import internal_error
+from llm_bawt.service.http_errors import install_error_handlers, internal_error
 from llm_bawt.service.routes import history_search
 from llm_bawt.service.routes.memory import get_memory_stats
 
@@ -185,3 +185,19 @@ def test_memory_stats_db_failure_keeps_500_without_db_details(monkeypatch):
     assert caught.value.status_code == 500
     assert re.fullmatch(r"Internal error \(RuntimeError, ref [0-9a-f]{8}\); see the app log", caught.value.detail)
     assert "192.0.2.7" not in str(caught.value.detail)
+
+
+def test_an_error_no_route_caught_carries_a_log_reference(caplog):
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.get("/boom")
+    def boom():
+        raise RuntimeError("secret host 10.0.0.1")
+
+    with caplog.at_level(logging.ERROR):
+        response = TestClient(app, raise_server_exceptions=False).get("/boom")
+
+    assert response.status_code == 500 and "10.0.0.1" not in response.text
+    ref = re.search(r"RuntimeError, ref (\w+)", response.json()["detail"]).group(1)
+    assert any(ref in r.getMessage() and "GET /boom" in r.getMessage() for r in caplog.records)
