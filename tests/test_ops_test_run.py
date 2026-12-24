@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import urllib.parse
 
 import pytest
@@ -72,6 +73,32 @@ def test_export_is_an_isolated_git_checkout_of_exactly_the_commit():
     # Only the Git object store, read-only: the live working tree never enters a test container.
     assert binds == [{"Type": "bind", "Source": "/srv/sample/.git", "Target": "/repo", "ReadOnly": True}]
     assert "/work" in suite["HostConfig"]["Tmpfs"]  # the checkout lives in memory
+
+
+@pytest.mark.parametrize("branch", ["main", "master", None])
+def test_checkout_gets_history_and_whatever_branch_is_published(tmp_path, branch):
+    def git(*args, cwd):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    repo, dest = tmp_path / "repo", tmp_path / "out"
+    repo.mkdir()
+    git("init", "-q", cwd=repo)
+    for name in ("one", "two"):
+        git("commit", "-q", "--allow-empty", "-m", name, cwd=repo)
+    head, base = git("rev-parse", "HEAD", cwd=repo), git("rev-parse", "HEAD~1", cwd=repo)
+    if branch:
+        git("update-ref", f"refs/remotes/origin/{branch}", base, cwd=repo)
+        git("symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}", cwd=repo)
+    script = "set -eu; " + test_run.checkout_script(str(dest)).replace("file:///repo", f"file://{repo}")
+    ran = subprocess.run(["/bin/sh", "-c", script, "t", head], capture_output=True, text=True,
+                         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert ran.returncode == 0, ran.stderr
+    assert git("rev-parse", "HEAD~1", cwd=dest) == base
+    if branch:
+        assert git("merge-base", f"origin/{branch}", "HEAD", cwd=dest) == base and "warning" not in ran.stderr
+    else:
+        assert "warning: no published branch" in ran.stderr
 
 
 def _frames(data):

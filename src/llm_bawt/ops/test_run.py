@@ -250,11 +250,17 @@ def checkout_script(dest: str) -> str:
             "git -c protocol.version=2 fetch -q --depth 1 --no-tags file:///repo \"$1\"; "
             "git -c advice.detachedHead=false checkout -q FETCH_HEAD; "
             "test \"$(git rev-parse HEAD)\" = \"$1\"; "
-            # TASK-3389: recent history plus the published origin/main, so a
-            # focused run can diff the change against its merge base. Best
-            # effort: without it the diff falls back to the commit itself.
+            # TASK-3389: recent history plus the published branch, so a focused
+            # run can diff the change against its merge base. Without them the
+            # diff falls back to the commit itself, so say when either failed.
+            # The branch is whatever the checkout's origin/HEAD names.
             "git -c protocol.version=2 fetch -q --depth 200 --no-tags file:///repo \"$1\" "
-            "'+refs/remotes/origin/main:refs/remotes/origin/main' 2>/dev/null || true; ")
+            "|| echo 'warning: no recent history; diffs cover only the commit itself' >&2; "
+            "published=$(git -c protocol.version=2 ls-remote --symref file:///repo refs/remotes/origin/HEAD "
+            "| sed -n 's|^ref: \\([^[:space:]]*\\).*|\\1|p'); "
+            "{ [ -n \"$published\" ] && git -c protocol.version=2 fetch -q --depth 200 --no-tags file:///repo "
+            "\"+$published:$published\"; } "
+            "|| echo 'warning: no published branch; diffs cover only the commit itself' >&2; ")
 
 
 def _repo_mount(spec: dict) -> dict:
