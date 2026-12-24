@@ -8,8 +8,13 @@ import httpx
 import pytest
 
 from llm_bawt.media.clients.base import GenerationResult, MediaClient
+from llm_bawt.media.clients.grok_media import GrokMediaClient
 from llm_bawt.media.clients.openai_images import OpenAIImageClient
-from llm_bawt.media.clients.registry import MediaProviderCapabilities, MediaProviderRegistry
+from llm_bawt.media.clients.registry import (
+    MediaProviderCapabilities,
+    MediaProviderRegistry,
+    media_provider_registry,
+)
 from llm_bawt.media.generation_service import MediaGenerationService
 from llm_bawt.service.routes.media import _row_to_response
 
@@ -134,7 +139,7 @@ def test_openai_text_to_image_request_and_base64_response() -> None:
             result = await client.generate(
                 "draw a dog",
                 "image",
-                "gpt-image-1",
+                "gpt-image-2",
                 aspect_ratio="3:2",
                 resolution="1k",
             )
@@ -146,7 +151,7 @@ def test_openai_text_to_image_request_and_base64_response() -> None:
     payload = json.loads(requests[0].content)
     assert requests[0].url.path == "/v1/images/generations"
     assert payload == {
-        "model": "gpt-image-1",
+        "model": "gpt-image-2",
         "prompt": "draw a dog",
         "n": 1,
         "size": "1536x1024",
@@ -176,7 +181,7 @@ def test_openai_reference_image_uses_edits_multipart() -> None:
             await client.generate(
                 "make it warmer",
                 "image",
-                "gpt-image-1",
+                "gpt-image-2",
                 source_image=source,
                 aspect_ratio="1:1",
                 resolution="1k",
@@ -190,3 +195,58 @@ def test_openai_reference_image_uses_edits_multipart() -> None:
     assert "multipart/form-data" in request.headers["content-type"]
     assert b"source-png" in request.content
     assert b"make it warmer" in request.content
+
+
+@pytest.mark.parametrize("source, path", [
+    (None, "/v1/images/generations"),
+    ("data:image/png;base64,c291cmNl", "/v1/images/edits"),
+])
+def test_grok_sends_a_reference_image_to_the_endpoint_that_reads_it(source, path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"url": "https://images.test/1.jpg"}]})
+
+    async def exercise() -> GenerationResult:
+        client = GrokMediaClient(api_key="test", base_url="https://xai.test/v1")
+        client._client._transport = httpx.MockTransport(handler)
+        try:
+            return await client.generate("draw a dog", "image", "grok-imagine-image-2.0",
+                                         source_image=source, aspect_ratio="2:3", resolution="1k")
+        finally:
+            await client.close()
+
+    assert asyncio.run(exercise()).media_url == "https://images.test/1.jpg"
+    assert requests[0].url.path == path
+    payload = json.loads(requests[0].content)
+    assert payload.pop("image", None) == (source and {"type": "image_url", "url": source})
+    assert payload == {
+        "prompt": "draw a dog", "model": "grok-imagine-image-2.0", "n": 1,
+        "aspect_ratio": "2:3", "resolution": "1k", "response_format": "url",
+    }
+
+
+def test_image_models_on_offer() -> None:
+    grok = media_provider_registry.capabilities("grok")
+    assert grok.default_models["image"] == "grok-imagine-image-2.0"
+    assert "grok-imagine-image" in grok.models["image"]
+    openai = media_provider_registry.capabilities("openai")
+    assert openai.default_models["image"] == "gpt-image-2"
+    assert {"gpt-image-2.6-sunburst", "gpt-image-2.6-flare"} < set(openai.models["image"])
+
+
+@pytest.mark.parametrize("media_type", ["image", "video"])
+def test_a_provider_that_cannot_use_a_reference_says_so(media_type) -> None:
+    registry = MediaProviderRegistry()
+    registry.register(
+        MediaProviderCapabilities(
+            provider="words-only", label="Words only", media_types=("image", "video"),
+            default_models={"image": "m", "video": "m"}, models={}, image_input=False,
+        ),
+        FakeImageClient,
+    )
+    with pytest.raises(ValueError, match="can't use a reference image"):
+        MediaGenerationService(registry).resolve_request(
+            provider="words-only", media_type=media_type, model=None,
+            aspect_ratio=None, resolution=None, has_source_image=True)

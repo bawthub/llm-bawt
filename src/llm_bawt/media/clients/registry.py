@@ -118,11 +118,11 @@ def build_default_registry() -> MediaProviderRegistry:
             label="Grok",
             media_types=("image", "video"),
             default_models={
-                "image": "grok-imagine-image",
+                "image": "grok-imagine-image-2.0",
                 "video": "grok-imagine-video",
             },
             models={
-                "image": ("grok-imagine-image",),
+                "image": ("grok-imagine-image-2.0", "grok-imagine-image"),
                 "video": ("grok-imagine-video",),
             },
             image_input=True,
@@ -169,7 +169,7 @@ def build_default_registry() -> MediaProviderRegistry:
             label="OpenAI",
             media_types=("image",),
             default_models={"image": "gpt-image-2"},
-            models={"image": ("gpt-image-2", "gpt-image-1.5", "gpt-image-1")},
+            models={"image": ("gpt-image-2", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare")},
             image_input=True,
             aspect_ratios={"image": ("1:1", "2:3", "3:2")},
             resolutions={"image": ("1k",)},

@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 XAI_BASE_URL = "https://api.x.ai/v1"
 DEFAULT_TIMEOUT = 60.0
+# Images come back in the response itself: about 20-30 s on grok-imagine-image-2.0.
+IMAGE_TIMEOUT = 180.0
 
 
 NO_XAI_KEY = f"An xAI API key is required for the grok media provider (connect xAI in {MODELS_SETTINGS})"
@@ -236,7 +238,7 @@ class GrokMediaClient(MediaClient):
         resolution: str,
         num_outputs: int,
     ) -> GenerationResult:
-        """POST to /images/generations.
+        """POST to /images/generations, or /images/edits with a reference image.
 
         Unlike video, xAI image generation is synchronous: the response
         returns the finished image URL(s) inline (no polling). We surface the
@@ -251,16 +253,20 @@ class GrokMediaClient(MediaClient):
             "response_format": "url",
         }
 
+        path = "/images/generations"
         if source_image:
-            # text+image -> image (Grok Imagine supports a reference image).
-            payload["image"] = {"url": source_image}
+            # Only /images/edits reads a reference: /images/generations accepts
+            # one, ignores it and still answers 200 (TASK-4125).
+            path = "/images/edits"
+            payload["image"] = {"type": "image_url", "url": source_image}
 
         logger.info(
             "xAI image generation request: model=%s, aspect_ratio=%s, resolution=%s, n=%s, has_image=%s",
             model, aspect_ratio, payload["resolution"], payload["n"], bool(source_image),
         )
 
-        resp = await self._client.post("/images/generations", json=payload)
+        resp = await self._client.post(
+            path, json=payload, timeout=httpx.Timeout(IMAGE_TIMEOUT, connect=10.0))
         if resp.status_code >= 400:
             logger.error(
                 "xAI image generation failed: status=%s body=%s",

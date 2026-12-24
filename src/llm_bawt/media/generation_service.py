@@ -54,8 +54,8 @@ class MediaGenerationService:
                 f"Provider {canonical!r} does not support resolution {resolved_resolution!r} "
                 f"for {media_type}; choose one of: {', '.join(allowed_resolutions)}"
             )
-        if has_source_image and media_type == "image" and not capabilities.image_input:
-            raise ValueError(f"Provider {canonical!r} does not support reference-image generation")
+        if has_source_image and not capabilities.image_input:
+            raise ValueError(f"Provider {canonical!r} can't use a reference image")
         return canonical, resolved_model, resolved_aspect, resolved_resolution
 
     async def generate_image(
