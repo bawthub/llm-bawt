@@ -13,6 +13,9 @@ class _Rows:
     def fetchall(self):
         return self._rows
 
+    def mappings(self):
+        return []  # the dreams read: none here
+
 
 class _SearchConnection:
     def __init__(self, engine):
