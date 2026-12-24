@@ -22,7 +22,9 @@ from .sensitive_paths import is_sensitive_path, path_stat_signature
 
 logger = logging.getLogger(__name__)
 
-MAX_BYTES_PER_SIDE = 1_048_576
+# Limits on one turn's changed files, for the bridge and the app alike.
+MAX_FILES_PER_TURN = 300
+MAX_BYTES_PER_SIDE = 1_048_576  # larger content is cut and marked truncated
 FILE_MODIFYING_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "file_change"})
 
 
@@ -97,6 +99,8 @@ class ToolChangedFileCapture:
         self._pending: dict[tuple[str, str], _PendingCapture] = {}
         self._pending_without_id: dict[tuple[str, str], list[_PendingCapture]] = {}
         self._baselines: dict[tuple[str, Path, bool], _FileSnapshot] = {}
+        # Baseline keys already reported as changed: undoing that is news too.
+        self._reported: set[tuple[str, Path, bool]] = set()
 
     @staticmethod
     def _key(request_id: str, tool_use_id: str | None) -> tuple[str, str] | None:
@@ -186,18 +190,21 @@ class ToolChangedFileCapture:
                 # A newly sensitive target must not expose an earlier baseline.
                 before = _FileSnapshot(before.exists, None, False, True, None, redacted=True)
                 after = _FileSnapshot(after.exists, None, False, True, None, redacted=True)
+            reported_key = (request_id, pending.absolute_path, pending.metadata_only)
             if (
                 before.exists == after.exists
                 and before.binary == after.binary
                 and before.digest == after.digest
                 and not before.truncated
                 and not after.truncated
+                and reported_key not in self._reported
             ):
                 return None
+            self._reported.add(reported_key)
             additions, deletions = self._line_counts(before, after)
             if not before.exists and after.exists:
                 change_kind = "added"
-            elif before.exists and not after.exists:
+            elif not after.exists:  # including a file this turn created and removed
                 change_kind = "deleted"
             else:
                 change_kind = "modified"
@@ -250,6 +257,7 @@ class ToolChangedFileCapture:
         baseline_keys = [key for key in self._baselines if key[0] == request_id]
         for key in baseline_keys:
             self._baselines.pop(key, None)
+            self._reported.discard(key)
 
     def _resolve_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path).expanduser()

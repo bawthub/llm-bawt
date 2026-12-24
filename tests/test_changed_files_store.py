@@ -208,6 +208,13 @@ def test_file_count_cap(store):
     )
     assert n == MAX_FILES_PER_TURN
 
+    def save(name, after):  # the live caller saves one file per call
+        return store.save_turn_files(turn_id="turn-7", bot_id="b", user_id="u",
+                                     trigger_message_id="m", files=[_mod(name, "a", after)])
+    assert save("one-more.py", "b") == 0
+    assert save("f0.py", "c") == 1  # a file the turn already has still updates
+    assert store.summary_for_turn("turn-7")["total_files"] == MAX_FILES_PER_TURN
+
 
 def test_repeated_file_upsert_keeps_first_before_latest_after(store):
     store.save_turn_files(

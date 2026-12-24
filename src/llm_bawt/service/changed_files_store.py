@@ -41,20 +41,13 @@ from sqlalchemy import (
     tuple_,
 )
 from sqlmodel import Field, SQLModel, Session, select
+from agent_bridge.changed_files import MAX_BYTES_PER_SIDE, MAX_FILES_PER_TURN
 from ..utils.bot_partition import sanitize_table_name
 
 if TYPE_CHECKING:
     from ..media.object_store import BlobBackend
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Bounds — keep payloads and storage sane. The bridge is expected to enforce
-# the same caps at capture time; these are the app-side backstop so a
-# misbehaving/older bridge can't blow up Postgres or the object store.
-# ---------------------------------------------------------------------------
-MAX_FILES_PER_TURN = 200
-MAX_BYTES_PER_SIDE = 1_048_576  # 1 MiB per side; larger is truncated + flagged
 
 _WORKTREE_SEGMENT = re.compile(r"/\.worktrees/([^/]+)/")
 _VALID_KINDS = {"added", "modified", "deleted", "renamed"}
@@ -415,6 +408,8 @@ def _net_zero_chain(files: list[dict[str, Any]]) -> bool:
         # Missing capture bytes are NOT proof of an absent file. Only explicit
         # create/delete semantics let two absent endpoints compare equal.
         absent_kind = "added" if name == "before" else "deleted"
+        if name == "before" and file["change_kind"] == "deleted" and file.get("deletions") == 0:
+            return ""  # created and removed in one turn: nothing was there to delete
         return "" if file["change_kind"] == absent_kind else None
 
     workspace = files[0].get("workspace_id") or files[0]["repo_key"]
@@ -467,20 +462,25 @@ class ChangedFilesStore:
 
         Idempotent per (turn_id, repo_key, path): re-persisting a turn (e.g. a
         retry) overwrites the prior rows rather than duplicating. Never raises —
-        a storage failure returns the count persisted so far and logs.
+        a storage failure returns the count persisted so far and logs. New files
+        past MAX_FILES_PER_TURN are dropped, however many calls they came in.
         """
         if self.engine is None or not turn_id:
             return 0
-        capped = files[:MAX_FILES_PER_TURN]
-        if len(files) > MAX_FILES_PER_TURN:
-            logger.warning(
-                "turn %s reported %d changed files; capping at %d",
-                turn_id, len(files), MAX_FILES_PER_TURN,
-            )
         saved = 0
         try:
             with Session(self.engine) as session:
-                for f in capped:
+                stored = session.exec(
+                    select(func.count()).select_from(TurnChangedFile)
+                    .where(TurnChangedFile.turn_id == turn_id)
+                ).one()
+                for f in files:
+                    row = self._converged_row(session, turn_id, f)
+                    is_new = row is None
+                    if is_new and stored >= MAX_FILES_PER_TURN:
+                        logger.warning("turn %s already has %d changed files; dropping %s",
+                                       turn_id, stored, f.path)
+                        continue
                     kind = f.change_kind if f.change_kind in _VALID_KINDS else "modified"
                     before_key, before_sha, before_n, trunc_b = self._offload_side(
                         session, f.before, f.binary
@@ -488,11 +488,10 @@ class ChangedFilesStore:
                     after_key, after_sha, after_n, trunc_a = self._offload_side(
                         session, f.after, f.binary
                     )
-                    row = self._converged_row(session, turn_id, f)
-                    is_new = row is None
                     if row is None:
                         row = TurnChangedFile(turn_id=turn_id, repo_key=f.repo_key, path=f.path)
                         session.add(row)
+                        stored += 1
                     row.updated_at = datetime.now(timezone.utc)
                     row.bot_id = bot_id
                     row.user_id = user_id

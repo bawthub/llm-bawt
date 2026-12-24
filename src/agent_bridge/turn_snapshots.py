@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .changed_files import count_changed_lines
+from .changed_files import MAX_BYTES_PER_SIDE, MAX_FILES_PER_TURN, count_changed_lines
 from .readonly_commands import is_read_only_tool_call
 from .sensitive_paths import is_sensitive_path, path_stat_signature
 
@@ -57,11 +57,9 @@ logger = logging.getLogger(__name__)
 
 PROVENANCE = "command_observation"
 REF_PREFIX = "refs/bawt/turns"
-MAX_BYTES_PER_SIDE = 1_048_576
 # Untracked files larger than this are not copied into the object store.
 MAX_UNTRACKED_BYTES = 16 * 1_048_576
 MAX_FILES_PER_TREE = 500
-MAX_FILES_PER_TURN = 300
 # Diff bytes (before + after) shipped per turn; later rows are metadata-only.
 MAX_CONTENT_BYTES_PER_TURN = 8 * 1_048_576
 # A tree with more changed paths than this is not snapshotted at all.

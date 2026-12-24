@@ -9,6 +9,7 @@ from agent_bridge.changed_files import ToolChangedFileCapture
 from llm_bawt.service.changed_files_store import (
     TurnChangedFile,
     TurnDiffPayloadRecord,
+    _net_zero_chain,
     reset_diff_blob_backend,
 )
 from llm_bawt.service.changed_file_identity import WorkspaceIdentityResolver
@@ -76,6 +77,24 @@ def test_tool_capture_to_durable_summary_and_diff(tmp_path: Path, coordinator):
     )
     assert before.text == "print('one')\n"
     assert after.text == "print('one')\nprint('two')\n"
+
+
+@pytest.mark.parametrize("original", ["one\n", None])
+def test_undoing_an_edit_in_the_same_turn_leaves_no_change(tmp_path: Path, coordinator, original):
+    path = tmp_path / "app.py"
+    if original is not None:
+        path.write_text(original)
+    capture = ToolChangedFileCapture(cwd=tmp_path)
+    for index, content in enumerate(["two\n", original]):
+        tool_id = f"tool-{index}"
+        capture.start(request_id="t", tool_use_id=tool_id, tool_name="file_change",
+                      arguments={"file_path": str(path)})
+        path.unlink() if content is None else path.write_text(content)
+        name, arguments, file = capture.finish(request_id="t", tool_use_id=tool_id)
+        saved = coordinator.persist({"turn_id": "t", "bot_id": "b", "user_id": "u", "tool_use_id": tool_id,
+                                     "tool_name": name, "arguments": arguments, "file": file})
+    assert (saved["file"]["additions"], saved["file"]["deletions"]) == (0, 0)
+    assert _net_zero_chain([saved["file"]])
 
 
 def test_overlapping_turns_keep_only_their_declared_files(tmp_path: Path, coordinator):
