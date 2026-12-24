@@ -21,7 +21,10 @@ print(sorted(m for m in set(sys.modules) - before if m.startswith(("openai", "ll
 """
 
 
-@pytest.mark.real_process(reason="checks imports in a fresh Python interpreter")
+# Importing the whole service takes about 1.5 s, so the unit budget would only
+# measure how busy the machine is. The local integration phase has no budget.
+@pytest.mark.integration
+@pytest.mark.offline_integration
 def test_first_chat_finds_its_modules_loaded():
     out = subprocess.run(
         [sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=120, check=True
