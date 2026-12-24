@@ -29,7 +29,7 @@ from .bridge import LocalModelBridge, ModelInUse
 from .gpu_telemetry import GpuTelemetry
 from .video_models import VideoModelManager
 from .video_residency import ResidentVideoWorker, WorkerBusy
-from .video_worker import DIMENSIONS
+from .video_worker import DIMENSIONS, dimensions, load_source_image
 
 logger = logging.getLogger(__name__)
 MAX_PENDING_VIDEO_JOBS = 8
@@ -88,8 +88,15 @@ class VideoJobs:
     async def submit(self, request: VideoRequest) -> dict:
         if request.aspect_ratio not in DIMENSIONS.get(request.resolution, {}):
             raise HTTPException(status_code=400, detail="Unsupported video size or aspect ratio")
-        if request.source_image and (not request.source_image.startswith("data:image/") or len(request.source_image) > 30_000_000):
-            raise HTTPException(status_code=400, detail="Source image must be an embedded image under 22MB")
+        if request.source_image:
+            # Decode it exactly as the worker will: an unreadable image there
+            # ends the worker and blocks the queue until an operator resets it.
+            size = dimensions(request.resolution, request.aspect_ratio)
+            try:
+                await asyncio.to_thread(load_source_image, request.source_image, *size)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="The source image can't be read. Use an embedded "
+                                    "PNG, JPEG or WebP under 22MB") from exc
         async with self.lock:
             if not models.status()["worker_ready"]:
                 raise HTTPException(status_code=503, detail="GPU video worker is not installed yet")

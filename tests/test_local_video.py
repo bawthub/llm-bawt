@@ -91,6 +91,15 @@ def test_video_jobs_reject_invalid_size_without_starting_process(tmp_path) -> No
     assert not list(tmp_path.iterdir())
 
 
+def test_an_unreadable_image_is_refused_at_submit(tmp_path) -> None:
+    broken = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nnot really").decode()
+    jobs = VideoJobs(tmp_path)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs.submit(VideoRequest(prompt="bird", source_image=broken)))
+    assert exc.value.status_code == 400 and "can't be read" in exc.value.detail
+    assert jobs.jobs == {}
+
+
 def test_direct_video_request_requires_durable_owner(monkeypatch, tmp_path) -> None:
     class DeniedLedger:
         def __init__(self, engine):

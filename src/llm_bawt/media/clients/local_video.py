@@ -31,14 +31,18 @@ class LocalVideoClient(MediaClient):
             **({"negative_prompt": negative_prompt} if negative_prompt else {}),
             **({"calibration_generation": calibration_generation} if calibration_generation is not None else {}),
         })
-        if response.status_code == 409:
-            raise HandoffConflict(response.json().get("detail") or "Local video generation was rejected")
+        if response.status_code in (400, 409):
+            detail = response.json().get("detail") or "Local video generation was rejected"
+            raise HandoffConflict(detail) if response.status_code == 409 else ValueError(detail)
         response.raise_for_status()
         data = response.json()
         return GenerationResult(provider_job_id=data["id"], status=data["status"], progress=data["progress"])
 
     async def poll_status(self, provider_job_id: str) -> GenerationResult:
         response = await self._client.get(f"/videos/{provider_job_id}")
+        if response.status_code == 404:  # jobs live in the service's memory
+            return GenerationResult(provider_job_id=provider_job_id, status="failed",
+                                    error="The local video service restarted before this finished")
         response.raise_for_status()
         data = response.json()
         return GenerationResult(
