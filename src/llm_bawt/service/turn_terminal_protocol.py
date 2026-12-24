@@ -473,6 +473,7 @@ class TurnTerminalProtocol:
                 "assistant_message_id": row.assistant_message_id,
                 "bot_id": row.bot_id, "user_id": row.user_id,
                 "session_id": row.history_session_id,
+                **({"private": True} if sink.private else {}),
                 "status": {"ok": "completed", "aborted": "cancelled"}.get(status, status),
                 "end_reason": end_reason, "error_text": content["error_text"],
                 "response_text": content["response_text"] or "",

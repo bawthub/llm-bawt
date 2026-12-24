@@ -87,6 +87,7 @@ def test_the_reply_reaches_open_chats_and_the_session_but_not_the_database(priva
     protocol, turn, rows, publish = private_turn
     result = finish(protocol, turn)
     assert result.won and result.snapshot["response_text"] == "hush answer"
+    assert result.snapshot["completion"]["private"] is True  # TASK-4075: shown only in its own pane
 
     events = str(publish())
 

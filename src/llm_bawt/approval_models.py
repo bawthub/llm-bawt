@@ -61,6 +61,19 @@ class ApprovalPersistError(RuntimeError):
     never sees the approval and the agent proceeds on a false premise.
     """
 
+    @classmethod
+    def for_insert(cls, what: str, request_id: str, exc: BaseException) -> ApprovalPersistError:
+        """Log a failed insert and return the error to raise ``from None``.
+
+        A driver error quotes the row it could not write, so neither the log nor
+        the message may carry its text or traceback: only the error types.
+        """
+        kind = type(exc).__name__
+        if (driver := getattr(exc, "orig", None)) is not None:
+            kind = f"{kind}: {type(driver).__name__}"
+        logger.error("Failed to record %s id=%s (%s)", what, request_id, kind)
+        return cls(f"insert failed for {what} {request_id} ({kind})")
+
 
 class ApprovalDuplicatePending(ApprovalPersistError):
     """An identical MCP call already has an approval awaiting a decision.

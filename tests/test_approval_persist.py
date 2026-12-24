@@ -120,6 +120,69 @@ def test_insert_failure_raises():
     assert raised, "expected ApprovalPersistError when the insert fails"
 
 
+def _record_mcp(store, words):
+    from tests.test_approval_mcp_state import _mcp_req
+
+    store.record_mcp_request(**_mcp_req(
+        tool_arguments={"note": words}, subject=words, prompt=words))
+
+
+def _record_orchestration(store, words):
+    store.record_orchestration_request(
+        request_id="orch-1", bot_id="snark", user_id="operator", turn_id="turn-1",
+        backend="server", tool_name="ops_run", tool_arguments={"note": words}, subject=words,
+        grant_key="", severity="high", prompt=words)
+
+
+def _record_harness(store, words):
+    store.record_request(**_req(tool_arguments={"note": words}, subject=words, prompt=words))
+
+
+def test_a_failed_save_never_quotes_the_request(caplog):
+    """TASK-4075: the driver error lists the values it couldn't write."""
+    import traceback
+
+    words = "plum-lantern"
+    # The lookup still works; only the write fails, as a conflict or an outage.
+    refusals = ("SELECT RAISE(FAIL, 'refused')", "INSERT INTO missing VALUES (1)")
+    for record in (_record_harness, _record_mcp, _record_orchestration):
+        for refusal in refusals:
+            store = _store()
+            with store.engine.begin() as conn:
+                conn.exec_driver_sql("CREATE TRIGGER refuse BEFORE INSERT ON tool_approval_requests "
+                                     f"BEGIN {refusal}; END")
+            caplog.clear()
+            told = ""
+            try:
+                record(store, words)
+            except ApprovalPersistError as exc:
+                told = "".join(traceback.format_exception(exc))
+            assert "Error" in told and words not in told + caplog.text, (record.__name__, refusal)
+
+
+def test_a_failed_save_reaches_the_user_without_the_request(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from llm_bawt.service import turn_stream_publish
+
+    monkeypatch.setattr(turn_stream_publish.time, "sleep", lambda _s: None)
+    words, events = "plum-lantern", []
+    publisher = turn_stream_publish.TurnStreamPublishMixin()
+    publisher.ctx = SimpleNamespace(
+        svc=SimpleNamespace(_tool_approval_policy_store=_store(with_tables=False)), _approval_handled=set(),
+        approval_id_holder=[None], approval_persist_failed_holder=[None], bot_id="bot", user_id="user",
+        trigger_message_id="m1", turn_log_id="turn-1", request=SimpleNamespace(session_id=None))
+    publisher._publish_event_direct = events.append
+    publisher._persist_publish_approval({
+        "tool_use_id": "t1", "tool_name": "Bash", "arguments": {"command": words},
+        "subject": words, "prompt": words})
+
+    assert [event["_type"] for event in events] == ["tool_approval_persist_failed"]
+    assert events[0]["tool_name"] == "Bash" and "OperationalError" in events[0]["detail"]
+    failure = publisher.ctx.approval_persist_failed_holder[0]
+    assert words not in f"{events}{failure}{caplog.text}"
+
+
 if __name__ == "__main__":
     import sys
     import traceback

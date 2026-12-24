@@ -166,6 +166,45 @@ def turn_worker(publish, turn="t1"):
     return worker
 
 
+def test_a_private_turn_says_so_on_its_events_and_rows(redis, monkeypatch):
+    """TASK-4075: a window shows them only in that conversation."""
+    from datetime import datetime, timezone
+
+    from llm_bawt.service.routes import turn_logs as route
+
+    sent = []
+
+    async def publish(bot, user, event):
+        sent.append(event)
+
+    async def scenario():
+        for turn in ("t1", "ordinary-turn"):
+            await turn_worker(publish, turn)._publish_unified({"_type": "text_delta", "turn_id": turn})
+
+    start(redis)
+    asyncio.run(scenario())
+    marked = {"private": True, "session_id": "priv-1"}
+    assert sent == [{"_type": "text_delta", "turn_id": "t1", **marked},
+                    {"_type": "text_delta", "turn_id": "ordinary-turn"}]
+
+    rows = {turn: SimpleNamespace(
+        id=turn, created_at=datetime.now(timezone.utc), request_id=None, path="/", stream=True, model=None,
+        bot_id="bot", user_id="user", status="streaming", latency_ms=None, user_prompt=None, response_text=None,
+        error_text=None, request_json=None, ended_at=None) for turn in ("t1", "ordinary-turn")}
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(route, "get_turn_log_store", lambda: SimpleNamespace(
+        engine=object(), get_turn=rows.get, list_turns=lambda **_: (list(rows.values()), 2),
+        changed_files_summaries_for_turns=lambda _ids: {}))
+    for name, empty in (("_live_tool_call_counts", {}), ("_in_flight_steer_caps", {}), ("_live_tool_calls", []),
+                        ("_turn_responses", {}), ("_turn_workers", {}), ("_turn_egress", [])):
+        monkeypatch.setattr(route, name, lambda *_args, _empty=empty: _empty)
+    listed = route.list_turn_logs(
+        bot_id=None, user_id=None, model=None, request_id=None, status=None,
+        active_only=True, stream=None, has_tools=None, since_hours=168, limit=100, offset=0).turns
+    for found in (listed, [route.get_turn_log(turn) for turn in rows]):
+        assert [(row.private, row.session_id) for row in found] == [(True, "priv-1"), (False, None)]
+
+
 def test_an_unlisted_private_turn_writes_nothing(redis, monkeypatch):
     """Its text would outlive the only record that it must be deleted."""
     connect = campus_events._redis

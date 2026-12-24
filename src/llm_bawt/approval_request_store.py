@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from hashlib import sha256
 from typing import Any
 
@@ -36,9 +35,6 @@ from .approval_models import (
     _utcnow,
     is_approved_ops_run,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 def _continuation_id(request_id):
@@ -119,10 +115,7 @@ class ApprovalRequestStoreMixin(OrchestrationApprovalStoreMixin, McpApprovalStor
         except ApprovalPersistError:
             raise
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Failed to record approval request id=%s", request_id)
-            raise ApprovalPersistError(
-                f"insert failed for approval request {request_id}: {exc}"
-            ) from exc
+            raise ApprovalPersistError.for_insert("approval request", request_id, exc) from None
 
     def get_request(self, request_id: str) -> ToolApprovalRequest | None:
         if self.engine is None:

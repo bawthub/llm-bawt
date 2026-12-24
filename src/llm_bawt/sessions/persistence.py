@@ -35,7 +35,7 @@ CONTENT_FIELDS = ("user_prompt", "response_text", "reasoning", "error_text")
 #: What a private reply's saved completion keeps: enough to end the turn in
 #: open chats, never what was said.
 PRIVATE_COMPLETION_FIELDS = (
-    "_type", "turn_id", "lane", "assistant_message_id", "bot_id", "user_id", "session_id",
+    "_type", "turn_id", "lane", "assistant_message_id", "bot_id", "user_id", "session_id", "private",
     "status", "end_reason", "token_usage", "balance_update", "model", "ts",
 )
 PRIVATE_REPLY_LOST = (
@@ -527,3 +527,10 @@ def persistence_for_turn(turn_id: str | None) -> SessionPersistence:
         return DURABLE
     with _turn_sinks_lock:
         return _turn_sinks.get(turn_id, DURABLE)
+
+
+def private_turn_fields(turn_id: str | None) -> dict[str, Any]:
+    """What marks a private turn's events and rows (nothing for any other), so a
+    window shows them only in that conversation (TASK-4075)."""
+    sink = persistence_for_turn(turn_id)
+    return {"private": True, "session_id": sink.session_id} if sink.private else {}

@@ -315,6 +315,7 @@ class TurnLogListItem(BaseModel):
     trigger_author: dict[str, str | None] | None = None  # the trigger's author envelope, as in history; None when unknown
     trigger_hidden: bool = False  # trigger user message was hidden (ignored); chat must not resurrect it
     session_id: str | None = None  # owned durable trigger session for active-target comparison
+    private: bool = False  # the turn belongs to the private conversation session_id
     assistant_message_id: str | None = None
     # Per-turn token accounting from the upstream SDK (claude_code, etc.).
     # Shape: {input_tokens, cache_read_tokens, cache_creation_tokens,
@@ -390,6 +391,9 @@ class TurnLogDetail(BaseModel):
     # TASK-2921: lets a bell entry open the chat at this turn's messages.
     trigger_message_id: str | None = None
     assistant_message_id: str | None = None
+    # Set for a private conversation's turn only.
+    session_id: str | None = None
+    private: bool = False
 
 
 class RecentBotTurn(BaseModel):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 from datetime import timedelta
 from hashlib import sha256
@@ -43,9 +42,6 @@ from .approval_models import (
     _new_id,
     _utcnow,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 def _unfinished_execution(request_id: str, *, state: str, claim_token: str | None):
@@ -414,7 +410,7 @@ class McpApprovalStoreMixin:
                 return _mcp_record_result(row, True, with_created)
         except ApprovalPersistError:
             raise
-        except IntegrityError as exc:
+        except IntegrityError:
             # A concurrent transport retry can race the optimistic lookup.
             # The primary key is the final arbiter; return the winner only
             # when it represents the exact same trusted invocation.
@@ -432,12 +428,9 @@ class McpApprovalStoreMixin:
                     return _mcp_record_result(existing, False, with_created)
             raise ApprovalPersistError(
                 f"conflicting insert for MCP approval request {request_id}"
-            ) from exc
+            ) from None
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Failed to record MCP approval request id=%s", request_id)
-            raise ApprovalPersistError(
-                f"insert failed for MCP approval request {request_id}: {exc}"
-            ) from exc
+            raise ApprovalPersistError.for_insert("MCP approval request", request_id, exc) from None
 
     def claim_mcp_execution(
         self,

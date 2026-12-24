@@ -13,7 +13,6 @@ coordinator observes the decision and acts on it.
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -26,8 +25,6 @@ from .approval_models import (
     REQ_PENDING,
     ToolApprovalRequest,
 )
-
-logger = logging.getLogger(__name__)
 
 ORCHESTRATION_GRANT_STATE = "not_applicable"
 
@@ -111,15 +108,12 @@ class OrchestrationApprovalStoreMixin:
             if existing is None:
                 raise ApprovalPersistError(
                     f"orchestration request {request_id} conflicted but is missing"
-                )
+                ) from None
             return existing, False
         except ApprovalPersistError:
             raise
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Failed to record orchestration request id=%s", request_id)
-            raise ApprovalPersistError(
-                f"insert failed for orchestration request {request_id}: {exc}"
-            ) from exc
+            raise ApprovalPersistError.for_insert("orchestration request", request_id, exc) from None
 
 
 __all__ = ["ORCHESTRATION_GRANT_STATE", "OrchestrationApprovalStoreMixin"]

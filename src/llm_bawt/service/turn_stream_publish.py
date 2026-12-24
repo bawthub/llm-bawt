@@ -58,7 +58,7 @@ class TurnStreamPublishMixin:
         _redis_sub = ctx._redis_sub
         if not _redis_sub:
             return None
-        from ..sessions.persistence import persistence_for_turn
+        from ..sessions.persistence import persistence_for_turn, private_turn_fields
         from ..sessions.private_streams import NotListed, writing_turn
 
         turn_id = ctx.turn_log_id
@@ -67,7 +67,8 @@ class TurnStreamPublishMixin:
             async with ctx.publish_lock, writing_turn(persistence_for_turn(turn_id), turn_id) as allowed:
                 if not allowed:
                     return None
-                return await _redis_sub.publish_tool_event(ctx.bot_id, ctx.user_id, event_dict)
+                return await _redis_sub.publish_tool_event(
+                    ctx.bot_id, ctx.user_id, {**event_dict, **private_turn_fields(turn_id)})
         except NotListed:
             return None  # logged where Redis refused it
 

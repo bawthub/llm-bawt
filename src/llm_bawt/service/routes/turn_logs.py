@@ -31,6 +31,7 @@ from ..schemas import (
     TurnLogListItem,
     TurnLogListResponse,
 )
+from ...sessions.persistence import private_turn_fields
 from ..request_body import capped_route
 from ..http_errors import store_errors
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
@@ -546,7 +547,7 @@ def list_turn_logs(
                 trigger_message_id=getattr(row, "trigger_message_id", None),
                 trigger_author=authors.get(row.id),
                 trigger_hidden=(row.bot_id, getattr(row, "trigger_message_id", None)) in hidden_triggers,
-                session_id=active_sessions.get(row.id),
+                **{"session_id": active_sessions.get(row.id), **private_turn_fields(row.id)},
                 assistant_message_id=getattr(row, "assistant_message_id", None),
                 token_usage=_parse_token_usage(getattr(row, "token_usage_json", None)),
                 quota_snapshot=_parse_token_usage(getattr(row, "quota_snapshot_json", None)),
@@ -908,6 +909,7 @@ def get_turn_log(turn_id: str):
         question=_question_for_turn(service, row),
         trigger_message_id=getattr(row, "trigger_message_id", None),
         assistant_message_id=getattr(row, "assistant_message_id", None),
+        **private_turn_fields(row.id),
     )
 
 
