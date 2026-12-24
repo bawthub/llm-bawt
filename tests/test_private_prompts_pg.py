@@ -405,7 +405,7 @@ def test_a_captured_proxy_request_is_kept_only_for_an_ordinary_turn(  # noqa: F8
 
 
 @pytest.mark.parametrize("private", [True, False])
-def test_a_direct_turn_is_still_known_as_private_after_a_restart(delivery_store, private):  # noqa: F811
+def test_a_direct_turn_is_still_known_as_private_after_a_restart(delivery_store, monkeypatch, private):  # noqa: F811
     """TASK-4010: a turn started without a queue row, asked for again later."""
     from llm_bawt.service.delivery_reply import PRIVATE_REPLY_GONE, resolve_direct_turn_reply
     from llm_bawt.sessions import persistence
@@ -413,7 +413,10 @@ def test_a_direct_turn_is_still_known_as_private_after_a_restart(delivery_store,
     store, _, target = delivery_store
     sid, turn_id, message_id = _session(store, target, private), f"turn-{uuid.uuid4().hex}", str(uuid.uuid4())
     logs = TurnLogStore(store.config)
+    # conftest answers "ordinary" for every session; the real lookup reads this row.
+    monkeypatch.setattr(persistence, "_lookup_private", lambda _sid: private)
     sink = persistence.bind_turn_for_session(turn_id, sid, target, "operator")
+    assert sink.private is private
     logs.save_turn(**sink.turn_log_fields(dict(
         turn_id=turn_id, request_id=None, path="/v1/chat/completions", stream=True, model="m",
         bot_id=target, user_id="operator", status="streaming", latency_ms=None, user_prompt=SECRET,
@@ -422,6 +425,7 @@ def test_a_direct_turn_is_still_known_as_private_after_a_restart(delivery_store,
     logs.update_turn(**sink.turn_log_fields(dict(
         turn_id=turn_id, status="ok", response_text=SECRET if private else "")))
     persistence.release_turn(turn_id)  # the app restarted
+    persistence._private_cache.clear()
     assert (SECRET in _stored(store, target)) is not private
     reply = resolve_direct_turn_reply(logs, turn_id, bot_id=target, user_id="operator", user_message_id=message_id)
     if private:
