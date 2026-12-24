@@ -14,12 +14,16 @@ from agent_bridge.abort_contract import (
 )
 from claude_code_bridge import run_teardown
 from claude_code_bridge.run_teardown import (
-    VERIFIED_SDK_VERSIONS,
     ProcTable,
     RunTeardown,
     TeardownOutcome,
+)
+from claude_code_bridge.sdk_internals import (
+    VERIFIED_SDK_VERSIONS,
     cli_process,
     loaded_sdk_version,
+    log_sdk_layout,
+    missing_sdk_parts,
 )
 from tests import virtual_clock
 
@@ -145,11 +149,20 @@ def test_sdk_layout_the_teardown_relies_on_exists_in_the_installed_sdk():
     assert loaded_sdk_version() in VERIFIED_SDK_VERSIONS
     client = ClaudeSDKClient()
     assert cli_process(client) is None  # not connected: nothing to tear down
-    assert "self._transport" in inspect.getsource(ClaudeSDKClient.__init__)
-    assert "self._process" in inspect.getsource(SubprocessCLITransport.__init__)
+    assert missing_sdk_parts() == []
     assert "anyio.open_process" in inspect.getsource(SubprocessCLITransport)
     for name in ("pid", "returncode", "wait"):
         assert hasattr(anyio.abc.Process, name)
+
+
+def test_a_moved_sdk_part_is_named_in_a_startup_error(monkeypatch, caplog):
+    from claude_agent_sdk._internal.query import Query
+
+    monkeypatch.delattr(Query, "_send_control_request")
+    log_sdk_layout()
+    record, = caplog.records
+    assert record.levelname == "ERROR"
+    assert "Query._send_control_request" in record.getMessage()
 
 
 def test_graceful_exit_sends_no_signal_and_leaves_descendants_alone():

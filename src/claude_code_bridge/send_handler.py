@@ -45,7 +45,8 @@ from .send_errors import (
     result_message_error,
     retry_exhausted_text,
 )
-from .run_teardown import RunTeardown, cli_process
+from .run_teardown import RunTeardown
+from .sdk_internals import cli_process
 from .secondary_fallback import (
     egress_domain, is_usage_exhausted, mark_transcript, plan_flip, prompt_text,
 )

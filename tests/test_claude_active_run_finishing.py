@@ -163,38 +163,9 @@ async def test_replay_of_an_accepted_command_keeps_its_answer_after_the_result()
 
 
 @pytest.mark.anyio
-async def test_lifecycle_less_sdk_closes_steering_at_its_result_too():
-    """Without raw frames ``next`` is already refused; ``now`` must not interrupt a finished run."""
-
-    class _Plain:
-        def __init__(self) -> None:
-            self.interrupted = False
-
-        async def receive_messages(self):
-            yield ResultMessage(
-                subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
-                num_turns=1, session_id="s", result="done",
-            )
-
-        async def interrupt(self):
-            self.interrupted = True
-
-    client = _Plain()
-    run = ClaudeActiveRun(client=client, request_id="req-1")
-    await _consume_until_result(run)
-
-    with pytest.raises(RuntimeError, match=f"^{STEER_RUN_FINISHING}$"):
-        await run.steer("stop", priority="now", origin="user", framed_message="NOW[stop]")
-    assert client.interrupted is False
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("raw_reader", [False, True], ids=["sdk-reader", "raw-reader"])
 @pytest.mark.parametrize("stale_kind", ["task-notification", "hook-response"])
 @pytest.mark.parametrize("own_origin", [None, {"kind": "human"}], ids=["unmarked-prompt", "human-prompt"])
-async def test_nonhuman_result_does_not_finish_the_current_prompt(
-    raw_reader, stale_kind, own_origin,
-):
+async def test_nonhuman_result_does_not_finish_the_current_prompt(stale_kind, own_origin):
     """A background completion may arrive before the SDK's own prompt starts."""
     stale = {**_result(""), "origin": {"kind": stale_kind}}
     own_user = {
@@ -220,17 +191,9 @@ async def test_nonhuman_result_does_not_finish_the_current_prompt(
         {**_result("the actual answer"), "origin": own_origin},
     ]
 
-    if raw_reader:
-        client = _FakeClient()
-        for frame in frames:
-            client._query.frames.put_nowait(frame)
-    else:
-        class _Plain:
-            async def receive_messages(self):
-                for frame in frames:
-                    yield parse_message(frame)
-
-        client = _Plain()
+    client = _FakeClient()
+    for frame in frames:
+        client._query.frames.put_nowait(frame)
     run = ClaudeActiveRun(client=client, request_id="current-prompt")
     yielded = await _consume_until_result(run)
 
@@ -426,20 +389,18 @@ async def test_unknown_injected_interrupt_origin_fails_visibly():
 
 
 @pytest.mark.anyio
-async def test_fallback_reader_drains_injected_interrupt_boundary():
-    class _Plain:
-        async def receive_messages(self):
-            for frame in (
-                {"type": "system", "subtype": "task_notification", "task_id": "t1",
-                 "status": "completed", "summary": "notification finished",
-                 "output_file": "", "uuid": "notification-1", "session_id": "s"},
-                {**_result(""), "subtype": "error_during_execution",
-                 "origin": {"kind": "task-notification"}},
-                _result("human replacement"),
-            ):
-                yield parse_message(frame)
-
-    run = ClaudeActiveRun(client=_Plain(), request_id="fallback-reader")
+async def test_injected_interrupt_boundary_is_drained_before_the_replacement():
+    client = _FakeClient()
+    for frame in (
+        {"type": "system", "subtype": "task_notification", "task_id": "t1",
+         "status": "completed", "summary": "notification finished",
+         "output_file": "", "uuid": "notification-1", "session_id": "s"},
+        {**_result(""), "subtype": "error_during_execution",
+         "origin": {"kind": "task-notification"}},
+        _result("human replacement"),
+    ):
+        client._query.frames.put_nowait(frame)
+    run = _run(client)
     run._expected_interrupt_results = run._pending_now_interrupts = 1
     yielded = await _consume_until_result(run)
     assert _results(yielded) == ["", "human replacement"]

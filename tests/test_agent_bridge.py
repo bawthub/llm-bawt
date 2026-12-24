@@ -14,6 +14,7 @@ import pytest
 from agent_bridge.session_queue import SessionQueue
 from claude_code_bridge.active_run import ClaudeActiveRun
 from tests import virtual_clock
+from tests.claude_sdk_fakes import MessageQuery
 
 # Virtual-clock hang guard for the steer tests: only a broken run reaches it.
 HANG_GUARD_S = 30.0
@@ -78,6 +79,7 @@ class TestClaudeActiveRun:
 
             client = AsyncMock()
             client.receive_messages = silent_reader
+            client._query = MessageQuery(client)
             # Production steer timeout, on the virtual clock.
             run = ClaudeActiveRun(client=client, request_id="req-1")
             reader = asyncio.create_task(anext(run.messages()))

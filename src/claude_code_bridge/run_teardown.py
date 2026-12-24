@@ -16,7 +16,7 @@ Why the bridge owns this instead of trusting ``ClaudeSDKClient.disconnect()``:
 
 One :class:`RunTeardown` per SDK client:
 
-1. Capture ``client._transport._process`` and its pid *before* ``disconnect()``
+1. Capture the CLI process (``sdk_internals.cli_process``) and its pid *before* ``disconnect()``
    (which drops both references), and snapshot the CLI's descendants from
    ``/proc/<pid>/task/*/children`` before any signal is sent.
 2. ``disconnect()``, capped at :data:`TEARDOWN_DISCONNECT_BACKSTOP_S` (above
@@ -49,7 +49,6 @@ import signal
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -58,33 +57,9 @@ from agent_bridge.abort_contract import (
     TEARDOWN_KILL_WAIT_S,
 )
 
-logger = logging.getLogger(__name__)
+from .sdk_internals import cli_process
 
-# claude-agent-sdk versions whose private layout this module was verified
-# against (``client._transport._process``, ``close()`` escalation). The
-# claude-code-bridge image floor and uv.lock must agree; the dependency-lock
-# test enforces this (TASK-1269). 0.2.189, 0.2.190 (argv --flag=value only) 0.2.193 (sandbox settings merge, --await-initialize on resume), 0.2.194 (opt-in wait_for_background_agents; close() only adds a warning before SIGTERM), 0.2.195 (set_permission_mode returns the mode; transport untouched), 0.2.198 (close() also stops the CLI when a raw asyncio cancel hits it; _transport._process unchanged, our SIGKILL backstop still wins) 0.2.199, 0.2.200 and 0.2.202 (bundled CLI bumps only; Python identical to 0.2.198), 0.2.204 (sandbox-option settings merge only; transport close and _process untouched) leave teardown unchanged.
-VERIFIED_SDK_VERSIONS = frozenset(
-    {
-        "0.2.160",
-        "0.2.176",
-        "0.2.177",
-        "0.2.180",
-        "0.2.183",
-        "0.2.186",
-        "0.2.187",
-        "0.2.189",
-        "0.2.190",
-        "0.2.193",
-        "0.2.194",
-        "0.2.195",
-        "0.2.198",
-        "0.2.199",
-        "0.2.200",
-        "0.2.202",
-        "0.2.204",
-    }
-)
+logger = logging.getLogger(__name__)
 
 DISCONNECT_OK = "ok"
 DISCONNECT_TIMEOUT = "timeout"
@@ -93,29 +68,6 @@ SIGNAL_NONE = "none"
 SIGNAL_SIGKILL = "sigkill"
 
 _POLL_S = 0.05
-
-
-def loaded_sdk_version() -> str | None:
-    """Return the installed claude-agent-sdk version, or ``None``."""
-    try:
-        return metadata.version("claude-agent-sdk")
-    except metadata.PackageNotFoundError:
-        return None
-
-
-def _log_sdk_version() -> None:
-    version = loaded_sdk_version()
-    if version in VERIFIED_SDK_VERSIONS:
-        logger.info("claude-agent-sdk %s loaded; run teardown verified for it", version)
-    else:
-        logger.warning(
-            "claude-agent-sdk %s loaded; run teardown was verified only on %s. "
-            "Check client._transport._process still exists before trusting kills.",
-            version, ", ".join(sorted(VERIFIED_SDK_VERSIONS)),
-        )
-
-
-_log_sdk_version()
 
 
 @dataclass(frozen=True)
@@ -154,12 +106,6 @@ class TeardownOutcome:
         if self.survivors:
             text += ";survivors=" + "+".join(str(pid) for pid in self.survivors)
         return text
-
-
-def cli_process(client: Any) -> Any | None:
-    """Return the SDK client's CLI ``Process``; read it before ``disconnect()``."""
-    transport = getattr(client, "_transport", None)
-    return getattr(transport, "_process", None) if transport is not None else None
 
 
 class ProcTable:
@@ -409,7 +355,4 @@ __all__ = [
     "RunTeardown",
     "ProcTable",
     "TeardownOutcome",
-    "VERIFIED_SDK_VERSIONS",
-    "cli_process",
-    "loaded_sdk_version",
 ]

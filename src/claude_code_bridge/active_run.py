@@ -75,6 +75,13 @@ from agent_bridge.steer_contract import (
 
 from .mcp_reconnect import McpReconnectMonitor
 from .run_teardown import RunTeardown
+from .sdk_internals import (
+    buffered_frames,
+    clone_receive,
+    parse_frame,
+    query_handle,
+    send_control_request,
+)
 from .turn_watchdog import MAX_OVERRUN_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -155,16 +162,6 @@ def _query_prompt(content: str | list[dict]) -> Any:
     return _frames()
 
 
-def _sdk_query_handle(client: Any) -> Any | None:
-    """Return the SDK's raw frame ``Query`` for a real ``ClaudeSDKClient``."""
-    try:
-        from claude_agent_sdk._internal.query import Query
-    except Exception:  # pragma: no cover - SDK layout changed
-        return None
-    handle = getattr(client, "_query", None)
-    return handle if isinstance(handle, Query) else None
-
-
 def _nonhuman_result_origin(message: Any) -> str | None:
     """Return the SDK origin kind when a result belongs to an injected message.
 
@@ -175,33 +172,6 @@ def _nonhuman_result_origin(message: Any) -> str | None:
     origin = getattr(message, "origin", None)
     kind = origin.get("kind") if isinstance(origin, dict) else None
     return kind if kind not in (None, "human") else None
-
-
-def _buffered_frames(handle: Any) -> int | None:
-    """Frames the SDK reader has queued but ``messages()`` has not taken yet.
-
-    The SDK has one stdout reader. It awaits every non-control frame into this
-    memory stream before it reads the next line, and a ``control_response``
-    only wakes its waiter. So when a control receipt resolves, every frame the
-    CLI wrote before it has either been taken or is counted here.
-    """
-    try:
-        return int(handle._message_receive.statistics().current_buffer_used)
-    except Exception:
-        return None
-
-
-def _clone_receive(handle: Any) -> Any | None:
-    """A second reader on the SDK's frame buffer, or ``None``.
-
-    ``disconnect()`` closes the SDK's receive side. anyio keeps a shared
-    buffer readable while any clone is open, so frames the reader buffered
-    before it was cancelled survive the teardown.
-    """
-    try:
-        return handle._message_receive.clone()
-    except Exception:
-        return None
 
 
 @dataclass(frozen=True)
@@ -501,13 +471,13 @@ class ClaudeActiveRun:
                 raise RuntimeError("steer_already_escalated")
             if self._commands.get(message_id) not in _UNSTARTED:
                 raise RuntimeError("steer_already_started")
-            handle = _sdk_query_handle(self.client)
+            handle = query_handle(self.client)
             if handle is None:
                 raise RuntimeError("cancel_unsupported_sdk")
             self._cancellations[message_id] = "cancellation_uncertain"
             receipt = await asyncio.wait_for(
-                handle._send_control_request(
-                    {"subtype": "cancel_async_message", "message_uuid": message_id},
+                send_control_request(
+                    handle, {"subtype": "cancel_async_message", "message_uuid": message_id},
                     timeout=self._steer_timeout_s,
                 ),
                 timeout=self._steer_timeout_s,
@@ -555,8 +525,8 @@ class ClaudeActiveRun:
                 raise RuntimeError(STEER_UNFRAMED)
             if "interrupt_cancel_queued_v1" not in self._cli_capabilities:
                 raise RuntimeError("escalation_unsupported_cli")
-            handle = _sdk_query_handle(self.client)
-            if handle is None or _buffered_frames(handle) is None:
+            handle = query_handle(self.client)
+            if handle is None or buffered_frames(handle) is None:
                 raise RuntimeError("escalation_unsupported_sdk")
 
             eligible = self._sweep_eligible()
@@ -676,8 +646,8 @@ class ClaudeActiveRun:
         records how far it got, so the caller can settle a failure.
         """
         receipt = await asyncio.wait_for(
-            handle._send_control_request(
-                {"subtype": "interrupt", "cancel_queued": True},
+            send_control_request(
+                handle, {"subtype": "interrupt", "cancel_queued": True},
                 timeout=self._steer_timeout_s,
             ),
             timeout=self._steer_timeout_s,
@@ -701,7 +671,7 @@ class ClaudeActiveRun:
                 "sweep removed commands the bridge does not hold: request=%s uuids=%s",
                 self.request_id, foreign,
             )
-        await self._await_frames(self._frames_taken + (_buffered_frames(handle) or 0))
+        await self._await_frames(self._frames_taken + (buffered_frames(handle) or 0))
         progress.barrier_done = True
 
     async def sweep_for_stop(self) -> list[str]:
@@ -724,8 +694,8 @@ class ClaudeActiveRun:
                 return []
             if "interrupt_cancel_queued_v1" not in self._cli_capabilities:
                 return []
-            handle = _sdk_query_handle(self.client)
-            if handle is None or _buffered_frames(handle) is None:
+            handle = query_handle(self.client)
+            if handle is None or buffered_frames(handle) is None:
                 return []
             window = _SweepWindow(eligible=frozenset(eligible))
             self._sweep = window
@@ -1148,15 +1118,6 @@ class ClaudeActiveRun:
         waited = asyncio.get_running_loop().time() - self._background_since
         return self.background_wait_max_s - waited
 
-    def _note_task_message(self, msg: Any) -> None:
-        subtype = getattr(msg, "subtype", None)
-        if subtype in ("task_started", "task_updated", "task_notification"):
-            status = getattr(msg, "status", None)
-            if status is None and isinstance(getattr(msg, "patch", None), dict):
-                status = msg.patch.get("status")
-            self.note_task_frame(subtype, getattr(msg, "task_id", None), status,
-                                 getattr(msg, "description", None))
-
     def _idle_background_wait(self) -> bool:
         """A parent result is held for background tasks and no notification
         turn is live: that query already ended, so an interrupt emits no
@@ -1210,52 +1171,16 @@ class ClaudeActiveRun:
         ends the run, so steering closes as it is yielded (TASK-1344).
         """
         from claude_agent_sdk import ResultMessage, UserMessage
-        from claude_agent_sdk.types import TaskNotificationMessage
 
         if self._mcp_monitor is None:
             self._mcp_monitor = McpReconnectMonitor(self.client)
             self._mcp_monitor.start()
-        handle = _sdk_query_handle(self.client)
+        handle = query_handle(self.client)
         if handle is None:
-            self.lifecycle_supported = False
-            async for msg in self.client.receive_messages():
-                self._check_background_deadline()
-                if isinstance(msg, TaskNotificationMessage):
-                    self._injected_notification_active = True
-                self._note_task_message(msg)
-                if isinstance(msg, ResultMessage):
-                    stale_kind = _nonhuman_result_origin(msg)
-                    fate = self._background_hold(msg, stale_kind)
-                    if fate == "hold":
-                        self._background_result = msg
-                        if stale_kind == "task-notification":
-                            self._injected_notification_active = False
-                        continue
-                    if fate == "own":
-                        self._background_result = None
-                        if stale_kind == "task-notification":
-                            self._injected_notification_active = False
-                        stale_kind = None
-                    if stale_kind is not None:
-                        boundary = self._injected_interrupt_boundary(msg, stale_kind)
-                        if stale_kind == "task-notification":
-                            self._injected_notification_active = False
-                        if boundary:
-                            yield msg  # the response consumer drains this boundary
-                        else:
-                            logger.info(
-                                "Ignoring injected SDK result: request=%s origin=%s",
-                                self.request_id, stale_kind,
-                            )
-                        continue
-                    if self._expected_interrupt_results <= 0:
-                        msg = self._finish(msg)
-                yield msg
-            if self._background_result is not None:
-                yield self._finish(self._take_background_result())
-            return
-
-        from claude_agent_sdk._internal.message_parser import parse_message
+            raise RuntimeError(
+                "This bridge cannot read the installed claude-agent-sdk's messages; "
+                "its startup log names what changed."
+            )
 
         self.lifecycle_supported = True
         async for data in handle.receive_messages():
@@ -1297,7 +1222,7 @@ class ClaudeActiveRun:
                     elif self._terminal_ready():
                         yield self._finish(self._take_held_result())
                 continue
-            msg = parse_message(data)
+            msg = parse_frame(data)
             if msg is None:
                 continue
             if isinstance(msg, ResultMessage):
@@ -1446,9 +1371,9 @@ class ClaudeActiveRun:
         if self._mcp_monitor is not None:
             self._mcp_monitor.stop()
         if self._teardown_frames is None:
-            handle = _sdk_query_handle(self.client)
+            handle = query_handle(self.client)
             if handle is not None:
-                self._teardown_frames = _clone_receive(handle)
+                self._teardown_frames = clone_receive(handle)
 
     def consume_replaced_result(self, result_message: Any) -> bool:
         """Consume one terminal boundary superseded by a steering message.

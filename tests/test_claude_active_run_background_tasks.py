@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from claude_agent_sdk._internal.message_parser import parse_message
 
 from tests.test_claude_active_run_finishing import _consume_until_result
 from tests.test_claude_active_run_next_steer import _FakeClient, _result, _results, _run
@@ -34,36 +33,22 @@ def _killed(task_id: str) -> dict:
             "patch": {"status": "killed"}, "session_id": "s"}
 
 
-async def _drive(frames: list, *, raw: bool = True, enabled: bool = True, **run_args) -> list[str]:
-    if raw:
-        client = _FakeClient()
-        for frame in frames:
-            client._query.frames.put_nowait(frame)
-        client._query.frames.put_nowait(None)
-    else:
-        class _Plain:
-            async def receive_messages(self):
-                for frame in frames:
-                    msg = parse_message(frame)
-                    if msg is not None:
-                        yield msg
-
-            async def interrupt(self):  # pragma: no cover - unused
-                pass
-
-        client = _Plain()
+async def _drive(frames: list, *, enabled: bool = True, **run_args) -> list[str]:
+    client = _FakeClient()
+    for frame in frames:
+        client._query.frames.put_nowait(frame)
+    client._query.frames.put_nowait(None)
     run = _run(client, background_tasks=enabled, **run_args)
     return _results(await asyncio.wait_for(_consume_until_result(run), 2))
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("raw", [True, False])
-async def test_first_result_is_held_until_the_notification_turn(raw):
+async def test_first_result_is_held_until_the_notification_turn():
     frames = [
         _started("a"), _result("launched, standing by"),
         _notified("a"), {**_result("final with agent answer"), **NOTE},
     ]
-    assert await _drive(frames, raw=raw) == ["final with agent answer"]
+    assert await _drive(frames) == ["final with agent answer"]
 
 
 @pytest.mark.anyio

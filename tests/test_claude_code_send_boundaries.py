@@ -20,6 +20,7 @@ from claude_code_bridge.send_usage import (
     ClaudeUsageMixin,
 )
 from claude_code_bridge.session_ops import ClaudeSessionMixin
+from tests.claude_sdk_fakes import MessageQuery
 from tests.virtual_clock import run as run_virtual
 from tests.virtual_clock import run_timing
 from claude_code_bridge.send_boundaries import separator_before_new_block
@@ -284,6 +285,7 @@ class _SDKStream:
         if not delay_disconnect:
             self.release_disconnect.set()
         self.disconnect_calls = 0
+        self._query = MessageQuery(self)
 
     async def connect(self, prompt):
         pass

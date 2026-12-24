@@ -18,6 +18,7 @@ from .bootstrap import bootstrap_claude_home
 from .bridge import ClaudeCodeBridge
 from .codex_sidecar import CodexSidecar, enabled as codex_sidecar_enabled
 from .proxy import ProxyServer
+from .sdk_internals import log_sdk_layout
 
 
 async def _health_server(bridge: ClaudeCodeBridge, publisher: RedisPublisher, port: int) -> None:
@@ -45,6 +46,7 @@ def main() -> None:
     # Suppress noisy httpx request logging
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logger = logging.getLogger("claude_code_bridge")
+    log_sdk_layout()
 
     bootstrap_claude_home()
     from agent_bridge.ssh_identity import ensure_ssh_identity  # TASK-2520

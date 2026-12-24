@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 from claude_code_bridge.active_run import ClaudeActiveRun
+from tests.claude_sdk_fakes import MessageQuery
 from tests.virtual_clock import run as virtual_run
 
 
@@ -23,6 +24,7 @@ class _Client:
         self.reconnected = asyncio.Event()
         self.checked = asyncio.Event()
         self.release = asyncio.Event()
+        self._query = MessageQuery(self)
 
     async def get_mcp_status(self):
         index = min(self.status_calls, len(self.statuses) - 1)
@@ -40,7 +42,7 @@ class _Client:
         self.reconnected.set()
 
     async def receive_messages(self):
-        yield object()
+        yield {"type": "system", "subtype": "init"}
         await self.release.wait()
 
 
