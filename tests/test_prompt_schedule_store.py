@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import event
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlmodel import Session, create_engine, select
 
 from llm_bawt.service.prompt_schedule_models import PromptOccurrence, PromptSchedule
@@ -187,8 +187,7 @@ def test_reservation_failure_rolls_back_occurrence_and_due_pointer(engine):
             raise RuntimeError("injected before outbox commit")
     event.listen(engine, "before_cursor_execute", fail_occurrence_insert)
     try:
-        with pytest.raises(RuntimeError, match="injected"):
-            store.reserve_due(NOW + timedelta(minutes=1))
+        assert store.reserve_due(NOW + timedelta(minutes=1)) == []
     finally:
         event.remove(engine, "before_cursor_execute", fail_occurrence_insert)
     with Session(engine) as session:
@@ -196,6 +195,57 @@ def test_reservation_failure_rolls_back_occurrence_and_due_pointer(engine):
         assert session.exec(select(PromptOccurrence)).all() == []
         assert db_utc(session.get(ScheduledJob, job).next_run_at) == NOW + timedelta(minutes=1)
     assert len(store.reserve_due(NOW + timedelta(minutes=1))) == 1
+
+
+def _edit(engine, job_id, **values):
+    with Session(engine) as session:
+        schedule = session.get(PromptSchedule, job_id)
+        for key, value in values.items():
+            setattr(schedule, key, value)
+        session.add(schedule)
+        session.commit()
+
+
+def test_a_schedule_with_unusable_timing_is_paused_and_the_rest_still_run(engine):
+    store = PromptScheduleStore(engine)
+    broken, good = create(store), create(store)
+    _edit(engine, broken, timing_json={"kind": "interval", "timezone": "No/Such_Zone"})
+    assert len(store.reserve_due(NOW + timedelta(minutes=1))) == 1
+    assert store.pending()[0].job_id == good
+    with Session(engine) as session:
+        assert session.get(PromptSchedule, broken).lifecycle == "paused"
+        job = session.get(ScheduledJob, broken)
+        assert job.enabled is False and job.next_run_at is None
+        failed = session.exec(select(PromptOccurrence).where(PromptOccurrence.job_id == broken)).one()
+        assert failed.state == "failed" and "timing can't be used" in failed.last_error
+
+
+def test_a_due_time_outside_the_timing_is_worked_out_again(engine):
+    store = PromptScheduleStore(engine)
+    moved, good = create(store), create(store)
+    later = PromptTiming(kind="interval", interval_seconds=60, anchor_at=NOW + timedelta(hours=1))
+    _edit(engine, moved, timing_json=later.model_dump(mode="json"))
+    assert len(store.reserve_due(NOW + timedelta(minutes=1))) == 1
+    assert store.pending()[0].job_id == good
+    with Session(engine) as session:
+        assert db_utc(session.get(ScheduledJob, moved).next_run_at) == NOW + timedelta(hours=1)
+        assert session.get(PromptSchedule, moved).lifecycle == "active"
+
+
+def test_a_database_failure_stops_the_pass_without_pausing_anything(engine):
+    store = PromptScheduleStore(engine)
+    job = create(store)
+    def outage(_conn, _cursor, statement, _parameters, _context, _many):
+        if statement.startswith("INSERT INTO job_runs"):
+            raise OperationalError(statement, {}, Exception("server closed the connection"))
+    event.listen(engine, "before_cursor_execute", outage)
+    try:
+        with pytest.raises(OperationalError):
+            store.reserve_due(NOW + timedelta(minutes=1))
+    finally:
+        event.remove(engine, "before_cursor_execute", outage)
+    with Session(engine) as session:
+        assert session.get(PromptSchedule, job).lifecycle == "active"
 
 
 def test_postgresql_schema_contains_partial_unique_and_foreign_keys():

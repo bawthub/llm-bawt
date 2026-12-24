@@ -6,15 +6,19 @@ never pick up an edited prompt/model from the schedule definition.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import exists
 from sqlmodel import Session, select
 
+from ..utils.error_text import is_bad_input
 from .commit_wake import notify_in_transaction
 from .prompt_schedule_models import NONTERMINAL, PromptOccurrence, PromptSchedule
 from .prompt_timing import PromptTiming, utc
 from .scheduler import JobRun, JobStatus, JobType, ScheduledJob
+
+logger = logging.getLogger(__name__)
 
 
 def db_utc(value: datetime) -> datetime:
@@ -86,60 +90,108 @@ class PromptScheduleStore:
             if jobs:
                 notify_in_transaction(session.connection())  # new occurrences: tell open pages
             for job in jobs:
-                schedule = session.get(PromptSchedule, job.id)
-                timing = schedule.timing()
-                due = db_utc(job.next_run_at)
-                latest = timing.latest_at(now)
-                if latest is None or latest < due:
-                    raise ValueError(f"Schedule {job.id} due pointer does not match its timing")
-                # `skip` drops backlog, not routine scheduler tick latency. The
-                # configured start deadline defines how late an occurrence may be.
-                slot = due if schedule.missed_policy == "skip" else latest
-                expired = (now - slot).total_seconds() > schedule.misfire_grace_seconds
-                missed = schedule.missed_policy == "skip" and latest > due
-                ended = timing.ends_at is not None and now >= utc(timing.ends_at)
-                reason = ("Schedule end reached" if ended else
-                          "Missed occurrences skipped" if missed else
-                          "Start deadline exceeded" if expired else None)
-                run = JobRun(job_id=job.id, bot_id=job.bot_id,
-                             status=JobStatus.SKIPPED if reason else JobStatus.PENDING,
-                             started_at=now, finished_at=now if reason else None,
-                             error_message=reason)
-                session.add(run)
-                session.flush()
-                snapshot = {
-                    "owner_user_id": schedule.owner_user_id, "creator_bot_id": schedule.creator_bot_id,
-                    "task_id": schedule.task_id, "task_owner_bot_id": schedule.task_owner_bot_id,
-                    "bot_id": job.bot_id,
-                    "target_mode": schedule.target_mode, "candidate_bot_ids": schedule.candidate_bot_ids,
-                    "name": schedule.name, "prompt": schedule.prompt,
-                    "model": schedule.requested_model, "clear_context": schedule.clear_context,
-                    "augment_memory": schedule.augment_memory,
-                    "timing": schedule.timing_json, "revision": schedule.revision,
-                    "scheduled_for": slot.isoformat(),
-                    "start_deadline": min(slot + timedelta(seconds=schedule.misfire_grace_seconds),
-                                          utc(timing.ends_at) if timing.ends_at else datetime.max.replace(tzinfo=timezone.utc)).isoformat(),
-                    "coalesced_from": due.isoformat() if latest > due else None,
-                }
-                occurrence = PromptOccurrence(
-                    run_id=run.id, job_id=job.id, occurrence_key=slot.isoformat(),
-                    scheduled_for=slot, schedule_revision=schedule.revision,
-                    snapshot_json=snapshot, state="skipped" if reason else "pending",
-                    last_error=reason, created_at=now, updated_at=now,
-                )
-                session.add(occurrence)
-                job.next_run_at = timing.next_after(now)
-                # Exhausted schedules with accepted work remain active until
-                # terminal reconciliation. No null-due busy-loop in this producer.
-                if reason and job.next_run_at is None:
-                    job.enabled = False
-                    schedule.lifecycle = "completed"
-                schedule.updated_at = now
-                session.add(job)
-                session.add(schedule)
-                if not reason:
-                    reserved.append(run.id)
+                job_id = job.id
+                try:
+                    # One schedule that can't be reserved must not stop the others.
+                    with session.begin_nested():
+                        run_id = self._reserve(session, job, now)
+                except Exception as exc:
+                    if not is_bad_input(exc):
+                        raise
+                    logger.exception("Couldn't reserve schedule %s", job_id)
+                    if isinstance(exc, ValueError):
+                        self._pause_unusable(session, session.get(ScheduledJob, job_id), exc, now)
+                    continue
+                if run_id:
+                    reserved.append(run_id)
         return reserved
+
+    @staticmethod
+    def _record(session, job, schedule, *, now, slot, state, reason=None, key=None,
+                deadline=None, coalesced_from=None) -> str:
+        """Add the run and its immutable occurrence; return the run id."""
+        status = {"skipped": JobStatus.SKIPPED, "failed": JobStatus.FAILED, "pending": JobStatus.PENDING}[state]
+        run = JobRun(job_id=job.id, bot_id=job.bot_id, status=status,
+                     started_at=now, finished_at=now if reason else None, error_message=reason)
+        session.add(run)
+        session.flush()
+        snapshot = {
+            "owner_user_id": schedule.owner_user_id, "creator_bot_id": schedule.creator_bot_id,
+            "task_id": schedule.task_id, "task_owner_bot_id": schedule.task_owner_bot_id,
+            "bot_id": job.bot_id,
+            "target_mode": schedule.target_mode, "candidate_bot_ids": schedule.candidate_bot_ids,
+            "name": schedule.name, "prompt": schedule.prompt,
+            "model": schedule.requested_model, "clear_context": schedule.clear_context,
+            "augment_memory": schedule.augment_memory,
+            "timing": schedule.timing_json, "revision": schedule.revision,
+            "scheduled_for": slot.isoformat(),
+            "start_deadline": (deadline or slot).isoformat(),
+            "coalesced_from": coalesced_from.isoformat() if coalesced_from else None,
+        }
+        session.add(PromptOccurrence(
+            run_id=run.id, job_id=job.id, occurrence_key=key or slot.isoformat(),
+            scheduled_for=slot, schedule_revision=schedule.revision,
+            snapshot_json=snapshot, state=state,
+            last_error=reason, created_at=now, updated_at=now,
+        ))
+        return run.id
+
+    def _pause_unusable(self, session, job, exc, now) -> None:
+        """Pause a schedule whose saved timing can't be used, with the reason in its history."""
+        schedule = session.get(PromptSchedule, job.id)
+        self._record(session, job, schedule, now=now, slot=db_utc(job.next_run_at), state="failed",
+                     reason=f"Paused: this schedule's timing can't be used ({exc})"[:4000],
+                     key=f"paused:{now.isoformat()}")
+        job.enabled = False
+        job.next_run_at = None
+        schedule.lifecycle = "paused"
+        schedule.revision += 1
+        schedule.updated_at = now
+        session.add(job)
+        session.add(schedule)
+
+    def _reserve(self, session, job, now) -> str | None:
+        """Reserve one due job; None when nothing is to run."""
+        schedule = session.get(PromptSchedule, job.id)
+        timing = schedule.timing()
+        due = db_utc(job.next_run_at)
+        latest = timing.latest_at(now)
+        if latest is None or latest < due:
+            # The stored due time isn't one of this timing's: work it out again.
+            job.next_run_at = timing.next_after(now)
+            logger.warning("Schedule %s was due at %s, which its timing doesn't include; next run is %s",
+                           job.id, due, job.next_run_at)
+            if job.next_run_at is None:
+                job.enabled = False
+                schedule.lifecycle = "completed"
+            schedule.updated_at = now
+            session.add(job)
+            session.add(schedule)
+            return None
+        # `skip` drops backlog, not routine scheduler tick latency. The
+        # configured start deadline defines how late an occurrence may be.
+        slot = due if schedule.missed_policy == "skip" else latest
+        expired = (now - slot).total_seconds() > schedule.misfire_grace_seconds
+        missed = schedule.missed_policy == "skip" and latest > due
+        ended = timing.ends_at is not None and now >= utc(timing.ends_at)
+        reason = ("Schedule end reached" if ended else
+                  "Missed occurrences skipped" if missed else
+                  "Start deadline exceeded" if expired else None)
+        deadline = slot + timedelta(seconds=schedule.misfire_grace_seconds)
+        run_id = self._record(
+            session, job, schedule, now=now, slot=slot, state="skipped" if reason else "pending", reason=reason,
+            deadline=min(deadline, utc(timing.ends_at)) if timing.ends_at else deadline,
+            coalesced_from=due if latest > due else None)
+        job.next_run_at = timing.next_after(now)
+        # Exhausted schedules with accepted work remain active until
+        # terminal reconciliation. No null-due busy-loop in this producer.
+        if reason and job.next_run_at is None:
+            job.enabled = False
+            schedule.lifecycle = "completed"
+        schedule.updated_at = now
+        session.add(job)
+        session.add(schedule)
+        return None if reason else run_id
 
     def pending(self, limit: int = 100) -> list[PromptOccurrence]:
         """Recoverable outbox inventory, safe to re-enqueue by occurrence key."""
