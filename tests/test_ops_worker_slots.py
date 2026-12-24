@@ -10,8 +10,8 @@ import uuid
 import pytest
 
 from llm_bawt.ops import JOB_ACCEPTED, JOB_QUEUED, JOB_SUCCEEDED
-from llm_bawt.ops.worker_slots import (DEFAULT_WORKER_CONCURRENCY, WORKER_CONCURRENCY_ENV, needs_worker_slot,
-                                       worker_concurrency)
+from llm_bawt.ops.worker_slots import (DEFAULT_WORKER_CONCURRENCY, WAITING_WORKER_SLOT, WORKER_CONCURRENCY_ENV,
+                                       needs_worker_slot, worker_concurrency)
 from tests.test_ops_service import _make, _op_data, _store
 
 
@@ -26,7 +26,7 @@ def _dispatch(service, slug):
     return service.dispatch_job(operation_slug=slug, args={"target": "a"}, idempotency_key=uuid.uuid4().hex)["id"]
 
 
-def test_process_jobs_past_the_bound_stay_queued_without_an_error_until_a_slot_frees(bound):
+def test_process_jobs_past_the_bound_stay_queued_saying_why_until_a_slot_frees(bound):
     bound(2)
     store = _store()
     store.create_operation(_op_data(slug="test.proc", execution_mode="process"))
@@ -35,8 +35,8 @@ def test_process_jobs_past_the_bound_stay_queued_without_an_error_until_a_slot_f
     rows = [store.get_job(job_id) for job_id in jobs]
     assert [row.state for row in rows] == [JOB_ACCEPTED, JOB_ACCEPTED, JOB_QUEUED]
     assert rows[0].worker_slot_at is not None and rows[1].worker_slot_at is not None
-    # Waiting on a slot is not a preflight failure: the S1e deadline never starts.
-    assert rows[2].worker_slot_at is None and rows[2].error_text is None
+    # Waiting on a slot is shown, but is no preflight failure: the S1e deadline never starts.
+    assert rows[2].worker_slot_at is None and rows[2].error_text == WAITING_WORKER_SLOT
     assert len(executor.dispatch_calls) == 2
 
     service.get_job_status(jobs[2])
