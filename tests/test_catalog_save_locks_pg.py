@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import event, text
 
 from llm_bawt.memory import model_catalog_migration as catalog
-from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
+from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service import dependencies
 from llm_bawt.service.routes import model_catalog as routes
 from llm_bawt.service.routes import models
@@ -18,7 +18,6 @@ MODEL = "fixture-save-model"
 
 @pytest.fixture
 def engine(private_app_pg, monkeypatch):
-    RuntimeSettingsStore(private_app_pg)
     engine = BotProfileStore(private_app_pg).engine
     catalog.migrate_model_catalog(engine)
     with engine.begin() as conn:

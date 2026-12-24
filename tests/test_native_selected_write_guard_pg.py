@@ -76,16 +76,12 @@ def session_fk(request, rig):
 
 @pytest.fixture
 def supported_purge(native_runtime, rig, monkeypatch, record_property):
-    from llm_bawt.profiles import ProfileManager
     from llm_bawt.prompt_registry import PromptTemplateStore
-    from llm_bawt.runtime_settings import RuntimeSettingsStore
     from llm_bawt.service.routes import settings
     from llm_bawt.service.tool_call_store import ToolCallStore
 
     # Real app-owned schema bootstrap, outside request/write SQL scopes.
-    ProfileManager(rig.config)
     PromptTemplateStore(rig.config)
-    RuntimeSettingsStore(rig.config)
     ToolCallStore(rig.engine)
     native_runtime.http.app.include_router(settings.router)
     # Preserve native fixture's isolated configuration; supply real private DB

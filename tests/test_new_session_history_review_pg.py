@@ -27,8 +27,6 @@ def test_scheduled_command_and_receipt_survive_fresh_http_history_reads(pending_
 
     # Use the production SQL reader and author resolver, with a test-owned
     # backend handle; no embedding/model/network client is constructed.
-    from llm_bawt.profiles import ProfileManager
-    ProfileManager(rig.config)  # Normal startup creates typed System display identity.
     storage = MemoryStorage(rig.config)
     storage._backends[rig.bot] = SimpleNamespace(
         engine=rig.engine, _messages_table_name=partition_name(MESSAGES_PARENT, rig.bot),

@@ -29,9 +29,8 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.ops.release_store import ReleaseStore
     from llm_bawt.ops.store import OpsStore
-    from llm_bawt.profiles import ProfileManager
     from llm_bawt.prompt_registry import PromptTemplateStore
-    from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
+    from llm_bawt.runtime_settings import BotProfileStore
     from llm_bawt.service.chat_pending_questions import PendingQuestionStore
     from llm_bawt.service.scheduler import create_scheduler_tables
     from llm_bawt.service.talk_reply_outbox import TalkReplyOutbox
@@ -45,8 +44,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("memory.postgresql:PostgreSQLMemoryBackend", lambda: PostgreSQLMemoryBackend(config, bot_id=SCRATCH_BOT_ID)),
         ("runtime_settings:BotProfileStore", lambda: BotProfileStore(config)),
         ("memory.model_catalog_migration:migrate_model_catalog", lambda: migrate_model_catalog(engine)),
-        ("runtime_settings:RuntimeSettingsStore", lambda: RuntimeSettingsStore(config)),
-        ("profiles:ProfileManager", lambda: ProfileManager(config)),
         ("prompt_registry:PromptTemplateStore", lambda: PromptTemplateStore(config)),
         ("approval_policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
         ("content_provenance:ContentProvenanceStore", lambda: ContentProvenanceStore(engine)),

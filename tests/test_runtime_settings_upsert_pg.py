@@ -14,7 +14,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, event, text
 
-from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
@@ -41,7 +41,7 @@ def db(private_pg, monkeypatch):
     other = create_engine(private_url(private_pg, name))
     store = RuntimeSettingsStore.__new__(RuntimeSettingsStore)
     store.config, store.engine = None, engine
-    store._ensure_tables_exist()
+    RuntimeSetting.__table__.create(engine, checkfirst=True)
     try:
         yield store, other
     finally:

@@ -17,7 +17,6 @@ from typing import Any
 from pydantic import ConfigDict
 from sqlalchemy import Column, Index, JSON, String, Text, or_, text, update
 from sqlmodel import Field, Session, SQLModel, select
-from .utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -155,8 +154,6 @@ class ProfileManager:
     ``llm_bawt.service.dependencies.get_profile_manager``).
     """
 
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, config: Any):
         self.config = config
         from .utils.db import get_shared_engine
@@ -171,77 +168,7 @@ class ProfileManager:
         if engine is None:
             raise RuntimeError("ProfileManager requires Postgres credentials")
         self.engine = engine
-        self._ensure_tables_exist()
         logger.debug(f"ProfileManager connected to {host}:{port}/{database}")
-    
-    def _ensure_tables_exist(self) -> None:
-        """Create tables if they don't exist, and run incremental column migrations."""
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn,
-                tables=[EntityProfile.__table__, ProfileAttribute.__table__],
-            )
-            # ---- column migrations (idempotent) ----
-            conn.execute(text("""
-                ALTER TABLE entity_profiles
-                ADD COLUMN IF NOT EXISTS email VARCHAR(255)
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profiles
-                ADD COLUMN IF NOT EXISTS summary_updated_at TIMESTAMP
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profiles
-                ADD COLUMN IF NOT EXISTS color VARCHAR(64)
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profiles
-                ADD COLUMN IF NOT EXISTS avatar VARCHAR(512)
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profiles
-                ADD COLUMN IF NOT EXISTS avatar_render TEXT
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profiles
-                ADD COLUMN IF NOT EXISTS is_service BOOLEAN NOT NULL DEFAULT false
-            """))
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_entity_profiles_email
-                ON entity_profiles (email)
-                WHERE email IS NOT NULL
-            """))
-
-            conn.execute(text("""
-                ALTER TABLE entity_profile_attributes
-                ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'live'
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profile_attributes
-                ADD COLUMN IF NOT EXISTS retire_reason TEXT
-            """))
-            conn.execute(text("""
-                ALTER TABLE entity_profile_attributes
-                ADD COLUMN IF NOT EXISTS owner_bot_id VARCHAR(100)
-            """))
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS ix_entity_profile_attributes_owner_bot_id
-                ON entity_profile_attributes (owner_bot_id)
-            """))
-            # ---- structural indexes ----
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS idx_entity_profile_attr_entity 
-                ON entity_profile_attributes (entity_type, entity_id, category)
-            """))
-            conn.execute(text("""
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_profile_unique 
-                ON entity_profiles (entity_type, entity_id)
-            """))
-
-            from .bot_identities import seed_system_author
-            seed_system_author(conn)
-
-        self._schema_guard.run(self.engine, "profile-manager", bootstrap)
     
     # =========================================================================
     # Profile CRUD

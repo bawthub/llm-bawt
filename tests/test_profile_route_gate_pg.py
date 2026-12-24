@@ -24,9 +24,8 @@ from fastapi import HTTPException
 from sqlalchemy import event, text
 
 from llm_bawt.memory.model_catalog_migration import migrate_model_catalog
-from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
+from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.prompt_registry import PromptTemplateStore
-from llm_bawt.profiles import ProfileManager
 from llm_bawt.service.schemas_bots import BotCreateRequest, BotProfileUpsertRequest
 from llm_bawt.service import profile_route_gate
 from llm_bawt.service.routes import bot_profile_validation, settings
@@ -57,7 +56,6 @@ def _connection(state: str, detail: str | None = None) -> dict:
 @pytest.fixture
 def rig(private_app_pg, monkeypatch):
     store = BotProfileStore(private_app_pg)
-    assert RuntimeSettingsStore(private_app_pg).engine is not None
     assert store.engine is not None
     ensure_gate_schema(store.engine)
     migrate_model_catalog(store.engine)
@@ -597,7 +595,6 @@ def test_create_refuses_reusing_profileless_tag_or_settings_identity(rig):
 @pytest.mark.parametrize("use_alias", [False, True])
 def test_create_refuses_retained_prompt_and_entity_identity(rig, table, insert, use_alias):
     assert PromptTemplateStore(rig.config).engine is not None
-    assert ProfileManager(rig.config).engine is not None
     slug = rig.new_slug()
     # Check both exact orphan reuse and a distinct slug sharing its partition identity.
     alias = slug.replace("-", "") if use_alias else slug

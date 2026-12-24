@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from llm_bawt.memory import model_catalog_migration as catalog
-from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
+from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service import dependencies, maintenance_default, ollama_routes
 from llm_bawt.service.providers import ollama
 from llm_bawt.service.routes import model_catalog as routes
@@ -18,7 +18,6 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def engine(private_app_pg, monkeypatch):
-    RuntimeSettingsStore(private_app_pg)
     engine = BotProfileStore(private_app_pg).engine
     catalog.migrate_model_catalog(engine)
     with engine.begin() as conn:

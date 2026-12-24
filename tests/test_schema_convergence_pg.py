@@ -21,7 +21,6 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def schema_db(private_pg, monkeypatch):
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
-    from llm_bawt.profiles import ProfileManager
     from llm_bawt.runtime_settings import BotProfileStore
     from llm_bawt.service.chat_pending_questions import PendingQuestionStore
     from llm_bawt.service.turn_logs import TurnLogStore
@@ -46,7 +45,6 @@ def schema_db(private_pg, monkeypatch):
         PostgreSQLMemoryBackend(config, bot_id="schema_proof")
         TurnLogStore(config)
         assert BotProfileStore(config).engine is not None
-        ProfileManager(config)
         assert PendingQuestionStore(config).engine is not None
         yield config, engine
     finally:

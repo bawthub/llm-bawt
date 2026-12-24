@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from llm_bawt.bot_tags import BehaviorTag, grants
-from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.routes import bot_grants as grant_routes
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError
 from tests.bot_tag_fixtures import tag
@@ -35,10 +35,10 @@ PERSON = "fixture-person"
 
 
 def _settings_store(engine) -> RuntimeSettingsStore:
-    """The real runtime settings store on the fixture DB (its bootstrap makes the table)."""
+    """The real runtime settings store on the fixture DB with its table."""
     store = RuntimeSettingsStore.__new__(RuntimeSettingsStore)
     store.config, store.engine = None, engine
-    store._ensure_tables_exist()
+    RuntimeSetting.__table__.create(engine, checkfirst=True)
     return store
 
 

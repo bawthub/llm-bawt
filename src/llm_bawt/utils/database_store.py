@@ -65,7 +65,7 @@ class DatabaseStore:
         self._ensure_tables_exist()
 
     def _ensure_tables_exist(self) -> None:
-        raise NotImplementedError
+        """Nothing to do for a store whose tables a migration owns."""
 
     @property
     def engine(self) -> Engine | None:

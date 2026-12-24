@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any, Protocol
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Integer, String, Text, text
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Index, Integer, String, Text, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Session, SQLModel, select
@@ -47,6 +47,7 @@ class RuntimeSetting(SQLModel, table=True):
     """DB-backed runtime setting."""
 
     __tablename__ = "runtime_settings"
+    __table_args__ = (Index("idx_runtime_settings_scope_key", "scope_type", "scope_id", "key", unique=True),)
 
     id: int | None = Field(default=None, primary_key=True)
     scope_type: str = Field(
@@ -819,28 +820,10 @@ class RuntimeSettingsStore(DatabaseStore):
     """Low-level DB access for runtime settings."""
 
     store_label = "Runtime settings"
-    _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config):
         self.config = config
         self._open(config)
-
-    def _ensure_tables_exist(self) -> None:
-        def bootstrap(conn) -> None:
-            SQLModel.metadata.create_all(
-                bind=conn,
-                tables=[RuntimeSetting.__table__, BotProfile.__table__],
-            )
-            conn.execute(
-                text(
-                    """
-                    CREATE UNIQUE INDEX IF NOT EXISTS idx_runtime_settings_scope_key
-                    ON runtime_settings (scope_type, scope_id, key)
-                    """
-                )
-            )
-
-        self._schema_guard.run(self.engine, "runtime-settings-store", bootstrap)
 
     def get_scope_settings(self, scope_type: str, scope_id: str) -> dict[str, Any]:
         """Return all settings for a scope."""
