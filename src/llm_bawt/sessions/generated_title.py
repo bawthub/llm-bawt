@@ -28,6 +28,8 @@ MAX_INPUT_CHARS = 2000
 MAX_TITLE_CHARS = 80
 MAX_TITLE_WORDS = 10
 TIMEOUT_SECONDS = 30.0
+# Room for a model that always thinks first; the title itself is cut to size.
+MAX_OUTPUT_TOKENS = 1024
 
 _REFUSAL = re.compile(
     r"^(i\s*(can'?t|cannot|am unable|'m unable|won'?t)|sorry|as an ai|i'm sorry)\b", re.I)
@@ -160,7 +162,7 @@ def generate_session_title(engine, session_id: str, bot_id: str, user_id: str | 
         def complete(request):
             return complete_utility(request, timeout_seconds=TIMEOUT_SECONDS, caller="title")
 
-    result = complete(RawCompletionRequest(prompt=prompt, max_tokens=64, temperature=0.2))
+    result = complete(RawCompletionRequest(prompt=prompt, max_tokens=MAX_OUTPUT_TOKENS, temperature=0.2))
     title = clean_title(result.content)
     if title is None:
         logger.info("session title: no usable title for %s", session_id)

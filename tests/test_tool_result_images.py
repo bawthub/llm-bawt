@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 from rich.console import Console
 
-from llm_bawt import openrouter_modalities as modalities
+from llm_bawt import openrouter_models
 from llm_bawt.clients.anthropic_chat_client import AnthropicChatClient
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
@@ -205,10 +205,12 @@ def test_react_stream_shows_the_picture_and_events_carry_only_text(monkeypatch):
 
 
 def test_openrouter_list_answers_per_model(monkeypatch):
-    monkeypatch.setattr(modalities, "_reads_images", {})
-    monkeypatch.setattr(modalities, "_refresh_at", float("-inf"))
-    fetch = Mock(return_value={"a/sees": True, "openai/words": False})
-    monkeypatch.setattr(modalities, "_fetch", fetch)
+    monkeypatch.setattr(openrouter_models, "_models", {})
+    monkeypatch.setattr(openrouter_models, "_refresh_at", float("-inf"))
+    fetch = Mock(return_value={
+        "a/sees": openrouter_models.PublishedModel(True),
+        "openai/words": openrouter_models.PublishedModel(False)})
+    monkeypatch.setattr(openrouter_models, "_fetch", fetch)
 
     def definition(model):
         return {"access_vendor": "openrouter", "upstream_model_id": model}
@@ -225,7 +227,7 @@ def test_openrouter_list_answers_per_model(monkeypatch):
 
 
 def test_unreachable_openrouter_list_is_unknown(monkeypatch):
-    monkeypatch.setattr(modalities, "_reads_images", {})
-    monkeypatch.setattr(modalities, "_refresh_at", float("-inf"))
-    monkeypatch.setattr(modalities, "_fetch", Mock(side_effect=OSError()))
-    assert modalities.openrouter_accepts_images("a/sees") is None
+    monkeypatch.setattr(openrouter_models, "_models", {})
+    monkeypatch.setattr(openrouter_models, "_refresh_at", float("-inf"))
+    monkeypatch.setattr(openrouter_models, "_fetch", Mock(side_effect=OSError()))
+    assert openrouter_models.openrouter_accepts_images("a/sees") is None
