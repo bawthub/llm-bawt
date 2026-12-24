@@ -98,6 +98,6 @@ def test_public_calibration_admission_survives_repeated_voice_offers(review_setu
         with pytest.raises(AdmissionReached):
             await media.create_generation(MediaGenerationRequest(
                 prompt="review", provider="local-video", media_type="video",
-                calibration_generation=reservation))
+                calibration_generation=reservation), http_request=None)
 
     asyncio.run(run())

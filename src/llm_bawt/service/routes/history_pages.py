@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from ...sessions import persistence
 from ...sessions.session_events import publish_messages_removed, publish_reply_heard
 from ..heard_reply import keep_full_reply, segments_for_page
-from ..dependencies import get_media_asset_store, get_service, require_known_bot
+from ..dependencies import get_media_asset_store, get_media_generation_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
@@ -796,6 +796,7 @@ def clear_history(
             # be a successful fallback for this explicit operator clear-all.
             raise HTTPException(status_code=500, detail="Could not clear all bot history")
 
+        get_media_generation_store(service.config).forget_private_bot(effective_bot_id)
         # Evict any cached LLMBawt instances for this bot
         service.invalidate_bot_instances(effective_bot_id)
 
@@ -822,6 +823,7 @@ def _clear_user_history(service, bot_id: str, user_id: str) -> HistoryClearRespo
         if client is None:
             raise RuntimeError("Memory service unavailable")
         deleted = client.clear_messages(user_id=owner)
+        get_media_generation_store(service.config).forget_private_bot(bot_id, owner)
         service.invalidate_bot_instances(bot_id)
         return HistoryClearResponse(
             success=True,

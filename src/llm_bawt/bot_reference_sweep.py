@@ -61,6 +61,8 @@ NOT_BOT_REFERENCES = frozenset({
     "prompt_schedules.candidate_bot_ids",
     # The media GC deletes the picture, file included, once the bot's messages are gone.
     "media_assets.private_bot_id",
+    # What the user made in Studio from a private bot's picture is the user's and stays private.
+    "media_generations.private_bot_id",
 })
 LOOKALIKE = re.compile(r"(^|_)(bot|bots|slug)(_|$)")
 

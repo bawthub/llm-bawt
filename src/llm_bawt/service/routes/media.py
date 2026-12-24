@@ -4,7 +4,7 @@ Endpoints:
   POST   /v1/media/generations          — Submit a generation job
   GET    /v1/media/generations           — List generations (paginated)
   GET    /v1/media/generations/{id}      — Get status/result
-  DELETE /v1/media/generations/{id}      — Delete generation + files
+  DELETE /v1/media/generations/{id}      — Delete generation + files (a chat picture stays in its chat)
   GET    /v1/media/generations/{id}/content   — Stream raw media file
   GET    /v1/media/generations/{id}/thumbnail — Serve poster frame
 """
@@ -16,7 +16,6 @@ import base64
 import logging
 import mimetypes
 import time
-import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -24,7 +23,7 @@ from fastapi.responses import Response
 
 from ...media.clients import MediaClient, media_provider_registry
 from ...media import availability as media_availability
-from ...media.db import MediaGenerationStore
+from ...media.db import MediaGenerationStore, Viewer, new_generation_id
 from ...media.generation_service import MediaGenerationService
 from ...media.gpu_handoff_store import (
     TTS_RESTART_KEY_PREFIX,
@@ -48,6 +47,8 @@ from ...utils.db import get_shared_engine
 from ..dependencies import get_media_generation_store, get_ops_service, get_service
 from ..http_errors import safe_error_text
 from .media_handoff import router as handoff_router
+from .service_auth import web_user
+from .settings import signed_bot
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,29 @@ def _get_storage() -> MediaStorage:
     return _storage
 
 
+def _viewer(request: Request) -> Viewer:
+    """Whose window or which bot this is: a private bot's pictures stay its own."""
+    return Viewer(bot=signed_bot(request), user=web_user(request))
+
+
+def _visible_row(gen_id: str, request: Request) -> dict:
+    row = _get_store().get_by_id(gen_id)
+    if not row or not _viewer(request).may_see(row):
+        raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
+    return row
+
+
+def _read_picture(asset_id: str, variant: str) -> tuple[bytes, str]:
+    """A picture a bot made, read from where the chat shows it."""
+    from ...media import get_media_store
+    from ...media.store import MediaAssetNotFound
+
+    try:
+        return get_media_store().read_variant(asset_id, variant)
+    except (MediaAssetNotFound, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="Media file not found") from exc
+
+
 def _get_video_client(provider: str) -> MediaClient:
     canonical = media_provider_registry.canonical_provider(provider)
     client = _video_clients.get(canonical)
@@ -96,6 +120,9 @@ def _sniff_image_storage(raw: bytes) -> tuple[str, str]:
 
 
 async def _stored_image_as_data_url(row: dict, storage: MediaStorage) -> str:
+    if row.get("asset_id"):
+        raw, mime = await asyncio.to_thread(_read_picture, row["asset_id"], "original")
+        return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     file_path = row.get("file_path")
     if not file_path or row.get("status") != "completed":
         raise ValueError(f"Generation {row.get('id')} has no completed image output")
@@ -106,11 +133,6 @@ async def _stored_image_as_data_url(row: dict, storage: MediaStorage) -> str:
     return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
 
-def _gen_id() -> str:
-    """Generate a prefixed unique ID for a media generation."""
-    return f"gen_{uuid.uuid4().hex[:20]}"
-
-
 # ------------------------------------------------------------------
 # Helpers: row -> response
 # ------------------------------------------------------------------
@@ -118,7 +140,10 @@ def _gen_id() -> str:
 def _row_to_response(row: dict) -> MediaGenerationResponse:
     """Convert a database row dict to a MediaGenerationResponse."""
     outputs: list[MediaOutput] = []
-    if row.get("status") == "completed" and row.get("file_path"):
+    linked = bool(row.get("asset_id"))
+    # A linked picture exists, whatever a release from before linking wrote here after a rollback.
+    status, error = ("completed", None) if linked else (row["status"], row.get("error"))
+    if status == "completed" and (linked or row.get("file_path")):
         gen_id = row["id"]
         output = MediaOutput(
             file_path=row.get("file_path"),
@@ -126,7 +151,8 @@ def _row_to_response(row: dict) -> MediaGenerationResponse:
             file_size_bytes=row.get("file_size_bytes"),
             mime_type=row.get("mime_type"),
             content_url=f"/v1/media/generations/{gen_id}/content",
-            thumbnail_url=f"/v1/media/generations/{gen_id}/thumbnail" if row.get("thumbnail_path") else None,
+            thumbnail_url=(f"/v1/media/generations/{gen_id}/thumbnail"
+                           if linked or row.get("thumbnail_path") else None),
             width=row.get("width"),
             height=row.get("height"),
             actual_duration=row.get("actual_duration"),
@@ -135,7 +161,7 @@ def _row_to_response(row: dict) -> MediaGenerationResponse:
 
     return MediaGenerationResponse(
         id=row["id"],
-        status=row["status"],
+        status=status,
         media_type=row["media_type"],
         prompt=row["prompt"],
         original_prompt=row.get("original_prompt"),
@@ -148,7 +174,7 @@ def _row_to_response(row: dict) -> MediaGenerationResponse:
         aspect_ratio=row.get("aspect_ratio"),
         duration=row.get("duration"),
         resolution=row.get("resolution"),
-        error=row.get("error"),
+        error=error,
         created_at=row["created_at"].isoformat() if isinstance(row.get("created_at"), datetime) else str(row.get("created_at", "")),
         completed_at=row["completed_at"].isoformat() if isinstance(row.get("completed_at"), datetime) else (str(row["completed_at"]) if row.get("completed_at") else None),
     )
@@ -409,24 +435,20 @@ async def expand_media_prompt(request: PromptExpansionRequest):
 
 
 @router.post("/v1/media/generations", response_model=MediaGenerationResponse)
-async def create_generation(request: MediaGenerationRequest):
+async def create_generation(request: MediaGenerationRequest, http_request: Request):
     """Submit a provider-routed media generation job."""
     store = _get_store()
     storage = _get_storage()
 
     source_image = request.source_image
+    reference: dict = {}
     if request.reference_generation_id:
         if source_image:
             raise HTTPException(
                 status_code=400,
                 detail="Provide source_image or reference_generation_id, not both",
             )
-        reference = await asyncio.to_thread(store.get_by_id, request.reference_generation_id)
-        if not reference:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Reference generation {request.reference_generation_id} not found",
-            )
+        reference = await asyncio.to_thread(_visible_row, request.reference_generation_id, http_request)
         try:
             source_image = await _stored_image_as_data_url(reference, storage)
         except ValueError as exc:
@@ -470,7 +492,7 @@ async def create_generation(request: MediaGenerationRequest):
     if negative_prompt and not media_provider_registry.capabilities(provider).negative_prompt:
         raise HTTPException(status_code=400, detail=f"{provider} does not support a negative prompt")
 
-    gen_id = _gen_id()
+    gen_id = new_generation_id()
     await asyncio.to_thread(store.insert, {
         "id": gen_id,
         "status": "pending",
@@ -485,6 +507,9 @@ async def create_generation(request: MediaGenerationRequest):
         "resolution": resolution,
         "progress": 0,
         "created_at": datetime.now(timezone.utc),
+        # Made from a private bot's picture: as private as that one.
+        "private_bot_id": reference.get("private_bot_id"),
+        "owner_user_id": reference.get("owner_user_id"),
     })
 
     try:
@@ -542,37 +567,36 @@ async def create_generation(request: MediaGenerationRequest):
 
 
 @router.get("/v1/media/generations/{gen_id}", response_model=MediaGenerationResponse)
-def get_generation(gen_id: str):
+def get_generation(gen_id: str, request: Request):
     """Get the status and result of a media generation."""
-    store = _get_store()
-    row = store.get_by_id(gen_id)
-    if not row:
-        raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
-    return _row_to_response(row)
+    return _row_to_response(_visible_row(gen_id, request))
 
 
 @router.get("/v1/media/generations", response_model=MediaGenerationListResponse)
 def list_generations(
+    request: Request,
     media_type: str | None = Query(default=None, description="Filter by media type"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
     """List media generations with optional filtering and pagination."""
     store = _get_store()
-    rows, total = store.list_generations(media_type=media_type, limit=limit, offset=offset)
+    rows, total = store.list_generations(media_type=media_type, limit=limit, offset=offset,
+                                         viewer=_viewer(request))
     items = [_row_to_response(r) for r in rows]
     return MediaGenerationListResponse(items=items, total=total)
 
 
 @router.delete("/v1/media/generations/{gen_id}")
-async def delete_generation(gen_id: str):
-    """Delete a media generation and its associated files."""
+async def delete_generation(gen_id: str, request: Request):
+    """Delete a media generation and its associated files.
+
+    A picture a bot made in chat only leaves Studio: the chat still shows it.
+    """
     store = _get_store()
     storage = _get_storage()
 
-    row = await asyncio.to_thread(store.get_by_id, gen_id)
-    if not row:
-        raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
+    row = await asyncio.to_thread(_visible_row, gen_id, request)
 
     # Cancel any active polling task
     poll_task = _poll_tasks.pop(gen_id, None)
@@ -605,12 +629,12 @@ async def stream_content(gen_id: str, request: Request):
     Backend-down → 503 JSON; missing blob → 404; bad/unsatisfiable
     range → 416.
     """
-    store = _get_store()
     storage = _get_storage()
 
-    row = await asyncio.to_thread(store.get_by_id, gen_id)
-    if not row:
-        raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
+    row = await asyncio.to_thread(_visible_row, gen_id, request)
+    if row.get("asset_id"):
+        data, mime_type = await asyncio.to_thread(_read_picture, row["asset_id"], "original")
+        return Response(content=data, media_type=mime_type)
 
     file_path = row.get("file_path")
     if not file_path:
@@ -655,19 +679,20 @@ async def stream_content(gen_id: str, request: Request):
 
 
 @router.get("/v1/media/generations/{gen_id}/thumbnail")
-async def serve_thumbnail(gen_id: str):
+async def serve_thumbnail(gen_id: str, request: Request):
     """Serve the poster frame / thumbnail image.
 
     Backend-aware: same error mapping as ``stream_content``
     (backend down → 503, missing blob → 404). Thumbnails are small
     enough to serve as a single Response body — no Range needed.
     """
-    store = _get_store()
     storage = _get_storage()
 
-    row = await asyncio.to_thread(store.get_by_id, gen_id)
-    if not row:
-        raise HTTPException(status_code=404, detail=f"Generation {gen_id} not found")
+    row = await asyncio.to_thread(_visible_row, gen_id, request)
+    if row.get("asset_id"):
+        # Studio's tiles are up to a third of a wide screen; the small thumb would blur.
+        data, mime_type = await asyncio.to_thread(_read_picture, row["asset_id"], "preview")
+        return Response(content=data, media_type=mime_type)
 
     thumb_path = row.get("thumbnail_path")
     if not thumb_path:

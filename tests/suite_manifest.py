@@ -233,6 +233,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_ollama_routes_pg.py::",
     "test_tool_waste_pg.py::",
     "test_turn_wipe_pg.py::",
+    "test_studio_links_pg.py::",
     "test_heard_reply_undo.py::test_cut_twice_then_undo_gives_the_exact_original",
     "test_heard_reply_undo.py::test_no_cut_when_the_log_has_no_full_copy",
     "test_heard_reply_undo.py::test_no_cut_until_the_log_is_final",

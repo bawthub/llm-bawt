@@ -21,6 +21,6 @@ def test_local_video_without_stable_owner_creates_no_job(monkeypatch, owner, pha
         status=lambda: SimpleNamespace(owner=owner, phase=phase, target="video" if phase == "offered" else None)))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(media.create_generation(MediaGenerationRequest(
-            prompt="running dog", provider="local-video", media_type="video")))
+            prompt="running dog", provider="local-video", media_type="video"), http_request=None))
     assert exc.value.status_code == 409
     assert inserts == []
