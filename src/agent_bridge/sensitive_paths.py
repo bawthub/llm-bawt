@@ -5,6 +5,12 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 _SOURCE_SUFFIXES = {".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".sh"}
+_SECRET_SUFFIXES = (".key", ".pem", ".p12", ".pfx", ".jks")
+_SECRET_NAMES = {
+    ".env", ".envrc", ".netrc", ".pgpass", ".pypirc", ".git-credentials",
+    "credentials", "credentials.json", ".credentials.json",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+}
 
 
 def is_sensitive_path(path: str, *, tracked: bool = False) -> bool:
@@ -18,10 +24,12 @@ def is_sensitive_path(path: str, *, tracked: bool = False) -> bool:
     if tracked and normalized.name.lower() == ".env.docker":
         parts = parts[:-1]
     tracked_source = tracked and normalized.suffix.lower() in _SOURCE_SUFFIXES
+    if parts and parts[-1].lower() in _SECRET_NAMES:
+        return True
     return any(
         part.lower() == ".env"
         or part.lower().startswith(".env.")
-        or part.lower().endswith(".key")
+        or part.lower().endswith(_SECRET_SUFFIXES)
         or ("secret" in part.lower() and not tracked_source)
         for part in parts
     )

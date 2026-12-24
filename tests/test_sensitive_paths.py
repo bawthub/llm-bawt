@@ -9,12 +9,15 @@ from agent_bridge.sensitive_paths import is_sensitive_path
 
 
 @pytest.mark.parametrize("tracked", [False, True])
-@pytest.mark.parametrize("path", [".env", ".env.bak", "nested/.env.local", "private.key", "nested/PRIVATE.KEY"])
+@pytest.mark.parametrize("path", [".env", ".env.bak", "nested/.env.local", "private.key", "nested/PRIVATE.KEY",
+                                  "server.pem", "certs/a.P12", "a.pfx", ".ssh/id_ed25519", ".netrc", ".envrc",
+                                  "credentials.json", ".aws/credentials", ".git-credentials"])
 def test_environment_and_key_data_stay_sensitive(path, tracked):
     assert is_sensitive_path(path, tracked=tracked)
 
 
-@pytest.mark.parametrize("path", [".env.example", ".env.template", "secret-data.example", "private.key.template"])
+@pytest.mark.parametrize("path", [".env.example", ".env.template", "secret-data.example", "private.key.template", "id_ed25519.pub",
+                                  "credentials/form.tsx", "monkey.py"])
 def test_templates_are_allowed(path):
     assert not is_sensitive_path(path)
     assert not is_sensitive_path(path, tracked=True)
