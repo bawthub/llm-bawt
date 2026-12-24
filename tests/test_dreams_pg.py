@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import background_clients
 from llm_bawt.service.jobs import dreams as job
+from llm_bawt.user_time_zone import spoken_time
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
 pytestmark = pytest.mark.integration
@@ -297,11 +299,12 @@ def test_a_bot_with_dreams_off_never_dreams(quiet_chat):
     assert job.run_dreams(service, chat.bot)["skipped"] and calls == []
 
 
-def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat):
+def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat, monkeypatch):
     from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
     from llm_bawt.models.message import Message
     from llm_bawt.utils.history import HistoryManager
 
+    monkeypatch.setattr("llm_bawt.utils.history.user_time_zone", lambda _config, user: {"sam": "Asia/Tokyo"}[user])
     here, there = chat.session(), chat.session()
     chat.say(there, 40 * 3600)
     elsewhere = chat.dream(chat.now - 30 * 3600)
@@ -312,9 +315,11 @@ def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat):
     def held(session_id, messages=()):
         manager = HistoryManager.__new__(HistoryManager)
         manager._db_backend = PostgreSQLShortTermManager(chat.config, chat.bot)
-        manager.user_id, manager.bot_id = "sam", chat.bot
+        manager.config, manager.user_id, manager.bot_id = chat.config, "sam", chat.bot
         manager._loaded_thread, manager.messages = (session_id, None), list(messages)
-        return [(d.id, d.summary_id) for d in manager._dreams()]
+        dreams = manager._dreams()
+        assert all(d.when == spoken_time(datetime.fromtimestamp(d.at, UTC), "Asia/Tokyo") for d in dreams)
+        return [(d.id, d.summary_id) for d in dreams]
 
     summary = Message("summary", "we talked about the shed", chat.now - 20 * 3600, db_id=line, session_id=there)
     everything = [(elsewhere.id, line), (mine.id, None)]

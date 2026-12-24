@@ -1,6 +1,7 @@
 """TASK-4061: what a dream is made of, and how the bot reads it back."""
 
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -116,3 +117,11 @@ def test_once_summarized_only_its_line_is_left_and_marked():
     [summary] = [m for m in got if "They talked." in m.content]
     assert summary.content.endswith("Dream, didn't happen: I carried a gate.")
     assert not any("I carry a gate." in m.content for m in got)
+
+
+def test_the_bot_is_told_when_it_dreamed():
+    when = "Thursday, December 24, 2026 at 2:54 PM EST"
+    whole = selected([row("user", "bye", 10), row("user", "morning", 50)], replace(a_dream(30), when=when))
+    assert whole[-2].content == f"{CONTEXT_MARK}\nDreamed {when}.\nI carry a gate."
+    line = selected([row("summary", "They talked.", 60, "sum")], replace(a_dream(30, "sum"), when=when))
+    assert line[-1].content.endswith(f"I carried a gate. (dreamed {when})")

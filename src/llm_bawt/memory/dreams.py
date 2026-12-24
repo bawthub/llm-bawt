@@ -83,14 +83,18 @@ class Dream:
     gist: str
     #: The summary that now stands for its stretch; None while the stretch is raw.
     summary_id: str | None = None
+    #: When it happened, as the user's clock says it; set for the bot's context.
+    when: str = ""
 
 
 def context_text(dream: Dream) -> str:
-    return f"{CONTEXT_MARK}\n{dream.content}"
+    dreamed = f"Dreamed {dream.when}.\n" if dream.when else ""
+    return f"{CONTEXT_MARK}\n{dreamed}{dream.content}"
 
 
 def gist_line(dream: Dream) -> str:
-    return f"{GIST_MARK} {dream.gist}"
+    dreamed = f" (dreamed {dream.when})" if dream.when else ""
+    return f"{GIST_MARK} {dream.gist}{dreamed}"
 
 
 def _scope(bot_id: str, user_id: str) -> dict[str, Any]:

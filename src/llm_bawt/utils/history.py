@@ -6,6 +6,7 @@ import time
 import logging
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Callable, Any
 
 from ..clients.base import LLMClient
@@ -15,6 +16,7 @@ from .config import Config
 from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context
 from .error_text import StoreUnavailable, note_fallback
 from ..setting_definitions import HISTORY_SCOPES, setting_default
+from ..user_time_zone import spoken_time, user_time_zone
 
 if TYPE_CHECKING:
     from agent_bridge.maintenance import SeedSize
@@ -374,6 +376,11 @@ class HistoryManager:
         except Exception as e:  # noqa: BLE001 - the conversation matters more
             logger.warning("Dreams could not be read for bot=%s: %s", self.bot_id, e)
             return []
+        if not dreams:
+            return []
+        # A fixed time, not "an hour ago": that would change the cached prompt every turn.
+        zone = user_time_zone(self.config, self.user_id) or "UTC"
+        dreams = [replace(d, when=spoken_time(datetime.fromtimestamp(d.at, UTC), zone)) for d in dreams]
         if session_id is None:
             return dreams
         loaded = {m.db_id for m in self.messages if m.role == "summary"}
