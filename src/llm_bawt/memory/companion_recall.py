@@ -174,8 +174,8 @@ def load_active(conn, bot_id: str, user_id: str) -> list[dict[str, Any]]:
         {"b": bot_id, "u": person_key(user_id)}).mappings()]
 
 
-def mark_offered(conn, bot_id: str, ids: list[str], now: datetime) -> None:
-    if ids:
+def mark_offered(engine: Any, bot_id: str, ids: list[str], now: datetime) -> None:
+    with engine.begin() as conn:
         conn.execute(text(
             f"UPDATE {TABLE} SET last_mentioned_at=:now, mention_count=mention_count+1, "
             "updated_at=:now WHERE bot_id=:b AND id = ANY(:ids)"),
@@ -183,9 +183,7 @@ def mark_offered(conn, bot_id: str, ids: list[str], now: datetime) -> None:
 
 
 def recall(engine: Any, bot_id: str, user_id: str, message: str, now: datetime) -> list[Offer]:
-    """Select this turn's moments, from what this person told the bot, and record that they were offered."""
+    """This turn's moments, from what this person told the bot. Reads only: the
+    turn that sends them calls :func:`mark_offered`."""
     with engine.connect() as conn:
-        offers = select(load_active(conn, bot_id, user_id), message, now)
-        mark_offered(conn, bot_id, [o.moment["id"] for o in offers], now)
-        conn.commit()
-    return offers
+        return select(load_active(conn, bot_id, user_id), message, now)

@@ -99,3 +99,15 @@ def test_section_uses_the_user_message_and_only_for_companions(monkeypatch):
     off = _Bot(False)
     off._sec_companion_moments(PromptBuilder(), "Biscuit")
     assert seen == [("sam", "Biscuit update")] and off._companion_offers == []
+
+
+def test_only_a_sent_turn_marks_its_moments_as_offered(monkeypatch):
+    marked = []
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _c: "engine")
+    monkeypatch.setattr(cr, "recall", lambda *_args: [cr.Offer(DOG, 1.0, ["follow_up"])])
+    monkeypatch.setattr(cr, "mark_offered", lambda _engine, bot, ids, _now: marked.append((bot, ids)))
+    bot = _Bot(True)
+    bot._sec_companion_moments(PromptBuilder(), "Biscuit")  # all the config inspector runs
+    assert marked == []
+    bot._mark_companion_offers()
+    assert marked == [("dash", ["dog"])]

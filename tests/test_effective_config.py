@@ -50,9 +50,11 @@ def test_effective_config_reports_provider_prompt_provenance_and_order():
         _include_summaries=True,
         _tts_mode=False,
         _assemble_system_builder=lambda prompt: _Builder(),
+        _turn_context_block=lambda: "GAP",
     )
 
     result = describe_effective_config(owner)
+    assert result["downstream_augmentation"][0]["content"] == "GAP"
     provider = next(
         item
         for item in result["downstream_augmentation"]

@@ -88,8 +88,19 @@ def describe_effective_config(owner: Any, prompt: str = "") -> dict[str, Any]:
     )
 
     downstream = []
+    turn_context = owner._turn_context_block()
+    if turn_context:
+        downstream.append(
+            {
+                "name": "turn_context",
+                "appended_by": "core/base.py",
+                "char_len": len(turn_context),
+                "content": turn_context,
+                "note": "Gap note, recalled moments and companion modules, before the user message.",
+            }
+        )
     if is_agent:
-        downstream = [
+        downstream += [
             {
                 "name": "runtime_context_model_block",
                 "appended_by": "agent_backends/claude_code.py",

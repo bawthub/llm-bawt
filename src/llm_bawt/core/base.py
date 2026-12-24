@@ -702,6 +702,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 role="user",
                 content=f"[Context for this turn, not from the user]\n{gap_note}",
             ))
+            self._mark_companion_offers()
         # TASK-3609: earlier quiet stretches keep a marker at their place, so
         # on later turns an old exchange and the new one don't read as
         # back to back. The current turn's gap is the note above.

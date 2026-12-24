@@ -95,6 +95,13 @@ def test_old_memories_get_their_person_and_recall_stays_apart(existing, revision
     assert [o.moment["id"] for o in cr.recall(existing, BOT, "kim", "garden", now)] == ["kims"]
     assert cr.recall(existing, BOT, "guest", "garden", now) == []
 
+    def mentions():
+        with existing.connect() as conn:
+            return dict(conn.execute(text(f"SELECT id, mention_count FROM {cr.TABLE}")).all())
+    before = mentions()
+    cr.mark_offered(existing, BOT, ["sams"], now)
+    assert mentions() == {**before, "sams": before["sams"] + 1}
+
 
 def test_current_tables_keep_their_rows(existing, revision, expected):
     """An install an unreleased version ran on: per-person digests under the old name."""

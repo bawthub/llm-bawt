@@ -216,6 +216,22 @@ class PromptSectionsMixin:
             self._turn_companion_moments = body
             logger.info("companion_moments: bot=%s reasons=%s", self.bot_id, [o.reasons for o in offers])
 
+    def _mark_companion_offers(self) -> None:
+        """Record that this turn's moments were sent, so a follow-up is asked once."""
+        if not getattr(self, "_turn_companion_moments", None):
+            return
+        try:
+            from datetime import UTC, datetime
+
+            from ..memory import companion_recall
+            from ..utils.db import get_shared_engine
+            companion_recall.mark_offered(
+                get_shared_engine(self.config), self.bot_id,
+                [offer.moment["id"] for offer in self._companion_offers],
+                datetime.now(UTC).replace(tzinfo=None))
+        except Exception:
+            logger.warning("companion moments could not be marked as offered", exc_info=True)
+
     def _sec_companion_modules(self, builder: PromptBuilder, prompt: str) -> None:
         """TASK-2725 step 6: companion modules whose condition holds this turn.
         Rides the per-turn context block, not the system prompt."""
