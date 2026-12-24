@@ -683,7 +683,7 @@ async def delete_session(
         private = is_private_session(session_id)
     except Exception:  # noqa: BLE001 - still drop app memory below
         private = True
-    end_private_session(session_id, effective_bot if private else None)
+    await asyncio.to_thread(end_private_session, session_id, effective_bot if private else None)
     if row.get("status") != "deleted":
         ok = await get_storage().set_session_status(
             session_id, "deleted", bot_id=effective_bot

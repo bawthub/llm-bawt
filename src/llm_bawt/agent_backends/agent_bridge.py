@@ -459,6 +459,12 @@ class AgentBridgeBackend(AgentBackend):
         from agent_bridge.subscriber import RedisSubscriber
 
         execution = run.execution
+        private_session = _private_session(run.config.get("thread_session_id"))
+        if private_session:
+            from ..sessions.private_streams import note_run
+
+            await asyncio.to_thread(note_run, run.request_id, private_session,
+                                    getattr(execution, "turn_id", None))
         sub = RedisSubscriber(redis_url)
         await sub.connect()
         try:
@@ -469,6 +475,7 @@ class AgentBridgeBackend(AgentBackend):
             async for event in sub.subscribe_run(
                 run.request_id, timeout_s=run.timeout,
                 should_stop=execution.detach_requested if execution is not None else None,
+                **({"forget_read": True} if private_session else {}),
             ):
                 if run.resume is not None and run.resume.handled(event):
                     continue

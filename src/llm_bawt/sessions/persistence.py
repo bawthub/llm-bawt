@@ -84,6 +84,10 @@ class SessionPersistence(ABC):
         scheduled-run notice). A sink that keeps nothing returns ``None``.
         """
 
+    def accepts(self, turn_id: str | None) -> bool:
+        """Whether the turn may still be shown: not once its private session ended."""
+        return True
+
     @abstractmethod
     def store_partial(self, turn_id: str, fields: dict[str, Any]) -> None:
         """Keep an open private turn's reply so far; an ordinary one's row holds it."""
@@ -214,17 +218,19 @@ class PrivateHistoryStore:
             entry = self._sessions.get(session_id)
             return dict(entry.turns.get(turn_id, {})) if entry else {}
 
-    def enter(self, session_id: str | None, bot_id: str | None, user_id: str | None) -> None:
+    def enter(self, session_id: str | None, bot_id: str | None, user_id: str | None) -> bool:
         """A turn for (bot, user) runs in ``session_id``: end that owner's
-        other private sessions (the user has left them)."""
+        other private sessions (the user has left them). True if any ended."""
         if not bot_id:
-            return
+            return False
         owner = (bot_id, user_id or "")
         with self._lock:
             now = self._clock()
             self._sweep(now)
-            for sid in [sid for sid, entry in self._sessions.items() if entry.owner == owner and sid != session_id]:
+            left = [sid for sid, entry in self._sessions.items() if entry.owner == owner and sid != session_id]
+            for sid in left:
                 del self._sessions[sid]
+            return bool(left)
 
     def claim(self, session_id: str, bot_id: str | None, user_id: str | None,
               turn_id: str | None = None) -> None:
@@ -243,6 +249,14 @@ class PrivateHistoryStore:
             with self._lock:
                 self._sessions.pop(session_id, None)
 
+    def holds(self, session_id: str, turn_id: str | None = None) -> bool:
+        """Whether the session, and this turn of it, is still open. Asking
+        does not keep it alive."""
+        with self._lock:
+            self._sweep(self._clock())
+            entry = self._sessions.get(session_id)
+            return entry is not None and (turn_id is None or turn_id in entry.turns)
+
     def __contains__(self, session_id: str) -> bool:
         with self._lock:
             return session_id in self._sessions
@@ -253,9 +267,11 @@ PRIVATE_HISTORY = PrivateHistoryStore()
 
 def end_private_session(session_id: str | None, bot_id: str | None = None,
                         publish: Callable[..., None] | None = None) -> None:
-    """Drop a private session's messages for good, and tell the agent bridges
-    to delete its harness home now (no content in the command)."""
+    """Drop a private session's messages for good, delete what its turns left
+    in Redis, and tell the agent bridges to delete its harness home now (no
+    content in the command). Blocking; keep it off the event loop."""
     from .private_prompts import PRIVATE_PROMPTS
+    from .private_streams import sweep_quietly
 
     PRIVATE_HISTORY.end(session_id)
     PRIVATE_PROMPTS.end(session_id)
@@ -272,6 +288,7 @@ def end_private_session(session_id: str | None, bot_id: str | None = None,
                                                "private_session": session_id}, stream)
         except Exception:  # noqa: BLE001 - the bridge's idle sweep still ends it
             logger.warning("private.end for %s not published", session_id, exc_info=True)
+        sweep_quietly()
 
 
 def _publish_command(fields: dict, stream: str) -> None:
@@ -365,6 +382,9 @@ class EphemeralSink(SessionPersistence):
 
     def store_partial(self, turn_id, fields):
         self._store.keep_turn(self.session_id, turn_id, **fields)
+
+    def accepts(self, turn_id):
+        return self._store.holds(self.session_id, turn_id)
 
     def load_partial(self, turn_id, stored):
         kept = self._store.turn(self.session_id, turn_id)
@@ -464,10 +484,14 @@ def bind_turn_for_session(turn_id: str | None, session_id: str | None,
 
     A turn in any session ends the same bot/user's other private sessions:
     the user has left them."""
-    PRIVATE_HISTORY.enter(session_id, bot_id, user_id)
+    from .private_streams import note_turn, sweep_quietly
+
+    if PRIVATE_HISTORY.enter(session_id, bot_id, user_id):
+        sweep_quietly()
     sink = persistence_for_session(session_id)
     if sink.private and session_id:
         PRIVATE_HISTORY.claim(session_id, bot_id, user_id, turn_id)
+        note_turn(turn_id, session_id, bot_id, user_id)
     bind_turn(turn_id, sink)
     return sink
 

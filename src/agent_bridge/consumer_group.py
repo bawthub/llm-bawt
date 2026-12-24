@@ -85,6 +85,10 @@ class GroupReader:
     group already delivered nor skips ones published while it was missing, even
     for an idle reader. Only if no boundary was ever readable (startup creation
     failed) does recreation fall back to ``"$"``.
+
+    ``recreate_streams=False`` drops a stream that was deleted instead of
+    bringing it back empty (a deleted bot's); ``follow`` picks it up again if
+    something writes to it.
     """
 
     def __init__(
@@ -95,8 +99,10 @@ class GroupReader:
         streams: list[str],
         *,
         initial_id: str,
+        recreate_streams: bool = True,
     ) -> None:
         self._redis = redis
+        self._recreate_streams = recreate_streams
         self.group = group
         self.consumer = consumer
         self.streams = list(streams)
@@ -166,6 +172,9 @@ class GroupReader:
 
     async def _recreate(self, exc: ResponseError) -> None:
         self.recreations += 1
+        if not self._recreate_streams:
+            present = [s for s in self.streams if await self._redis.exists(s)]
+            await self.follow(present)
         for stream in self.streams:
             start_id = self._last_ids.get(stream, "$")
             logger.warning(

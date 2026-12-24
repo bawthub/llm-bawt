@@ -1301,6 +1301,9 @@ async def delete_bot_profile(
     await _end_voice_calls(service, normalized_slug)
     # TASK-3536: the data stays, but its open cards can't stay owned by a missing bot.
     cleanup = await _remove_bawthub_rows(normalized_slug, started, keep_data=True)
+    # Its event streams are live traffic, not kept data.
+    from ...bot_reference_sweep import clear_redis_streams
+    await asyncio.to_thread(clear_redis_streams, normalized_slug, service.config)
     return {"success": True, "slug": normalized_slug, "bawthub_cleanup": cleanup}
 
 

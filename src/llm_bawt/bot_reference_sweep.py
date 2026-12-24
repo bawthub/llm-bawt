@@ -156,10 +156,19 @@ def sweep_bot_references(conn, slug: str) -> dict[str, int]:
     return deleted
 
 
-def clear_redis_streams(slug: str, config=None) -> int:
-    """Delete the bot's per-user event streams (``events:<slug>:<user>``). Best effort."""
+def recent_run_ids(conn, slug: str) -> list[str]:
+    """The bot's bridge runs whose streams (``agent:run:<id>``) may still exist:
+    they are kept seven days at most."""
+    return list(conn.execute(text(
+        "SELECT agent_request_id FROM turn_logs WHERE bot_id=:s AND agent_request_id IS NOT NULL "
+        "AND created_at >= now() - interval '8 days'"), {"s": slug}).scalars())
+
+
+def clear_redis_streams(slug: str, config=None, run_ids=()) -> int:
+    """Delete the bot's per-user event streams (``events:<slug>:<user>``) and
+    these run streams. Best effort."""
     try:
-        from agent_bridge.publisher import UNIFIED_EVENTS_PREFIX
+        from agent_bridge.publisher import RUN_STREAM_PREFIX, UNIFIED_EVENTS_PREFIX
         from .campus_events import _redis
     except ImportError:  # pragma: no cover - no Redis in this runtime
         return 0
@@ -169,6 +178,7 @@ def clear_redis_streams(slug: str, config=None) -> int:
             return 0
         literal = re.sub(r"([*?\[\]\\])", r"\\\1", slug)
         keys = list(client.scan_iter(match=f"{UNIFIED_EVENTS_PREFIX}{literal}:*", count=500))
-        return int(client.delete(*keys)) if keys else 0
+        keys += [f"{RUN_STREAM_PREFIX}{rid}" for rid in run_ids]
+        return sum(int(client.delete(*keys[i:i + 500])) for i in range(0, len(keys), 500))
     except Exception:  # noqa: BLE001 - the database delete is already committed
         return 0

@@ -132,6 +132,11 @@ class FakeRedis:
             return [x for kv in h.items() for x in kv]
         raise AssertionError("unexpected script")
 
+    async def xinfo_stream(self, key: str):
+        if key not in self.streams:
+            raise ResponseError("no such key")
+        return {"max-deleted-entry-id": "0-0"}
+
     async def xinfo_groups(self, key: str):
         if key not in self.streams and key not in self.groups:
             raise ResponseError("no such key")

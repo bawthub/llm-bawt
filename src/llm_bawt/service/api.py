@@ -389,6 +389,11 @@ async def lifespan(app):
                                     hub=service._commit_wake_hub),
         )
 
+    # TASK-4038: a private session's stream entries go when it ends, which a
+    # restart also does.
+    from ..sessions.private_streams import run_private_stream_sweep
+    start_loop("private-stream-sweep", run_private_stream_sweep())
+
     # Durable callbacks target agent harnesses and require the shared Redis
     # transport. Start recovery only after subscriber initialization; when Redis
     # is unavailable rows remain QUEUED and no retry attempt is consumed.

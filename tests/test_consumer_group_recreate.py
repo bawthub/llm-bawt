@@ -47,6 +47,9 @@ class FakeStreams:
         for key in [k for k in self.groups if k[0] == stream]:
             del self.groups[key]
 
+    async def exists(self, stream):
+        return int(stream in self.streams)
+
     async def expire(self, stream, seconds):
         self.ttls[stream] = seconds
 

@@ -27,6 +27,8 @@ import logging
 import secrets
 from typing import Any, AsyncIterator, Iterable
 
+from redis.exceptions import ResponseError
+
 from .publisher import GLOBAL_CONFIG_STREAM, SYSTEM_EVENTS_PREFIX, UNIFIED_EVENTS_PREFIX, USER_ROWS_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -230,7 +232,7 @@ class UiStreamReader:
             # so it can sit past an event a frozen page never processed (the
             # client seeds every stream's position from hello's ``positions``).
             for sk, cursor in self._cursors.items():
-                if sk in seeds or sk not in resume:
+                if sk in seeds or sk not in resume or await self._deleted_after(sk, cursor):
                     self._since_covered = False
                 elif stream_id_key(cursor) < self._catchup_until[sk]:
                     self._since_open.add(sk)
@@ -333,10 +335,20 @@ class UiStreamReader:
         for sk in list(self._since_open):
             start = max(read_from[sk], floor, key=stream_id_key)
             first = await self._redis.xrange(sk, count=1)
-            if first and stream_id_key(first[0][0]) > stream_id_key(start):
+            if (first and stream_id_key(first[0][0]) > stream_id_key(start)) or await self._deleted_after(sk, start):
                 self._since_covered = False
             if sk not in returned:
                 self._since_open.discard(sk)
+
+    async def _deleted_after(self, stream_key: str, start: str) -> bool:
+        """Whether an entry after ``start`` was deleted by id (TASK-4038: an
+        ended private session's). MAXLEN trimming doesn't count here."""
+        try:
+            info = await self._redis.xinfo_stream(stream_key)
+        except ResponseError:
+            return False  # no such stream
+        deleted = info.get("max-deleted-entry-id") or _EMPTY_STREAM_ID
+        return stream_id_key(deleted) > stream_id_key(start)
 
     async def _tail(self, stream_key: str) -> str:
         last = await self._redis.xrevrange(stream_key, count=1)

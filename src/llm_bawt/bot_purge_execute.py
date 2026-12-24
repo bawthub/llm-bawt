@@ -401,6 +401,8 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
                 # Refuse early; rechecked under the purge locks.
                 raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h, so it is not a "
                                    "throwaway; use the previewed purge")
+            from .bot_reference_sweep import clear_redis_streams, recent_run_ids
+            run_ids = recent_run_ids(probe, slug) if "turn_logs" in tables else []
         with engine.connect() as raw:
             _acquire_admission_fence(raw, slug)
             try:
@@ -423,11 +425,9 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     deleted["tool_result_files"] = delete_unreferenced_blobs(engine, blobs)
     evict_partition_caches(slug)
     dropped = drop_empty_partitions(engine, slug)
-    if throwaway:
-        from .bot_reference_sweep import clear_redis_streams
-        cleared = clear_redis_streams(slug)
-        if cleared:
-            deleted["redis:event_streams"] = cleared
+    cleared = clear_redis_streams(slug, run_ids=run_ids)
+    if cleared:
+        deleted["redis:streams"] = cleared
     return {
         "slug": slug,
         "action": current["scope"],

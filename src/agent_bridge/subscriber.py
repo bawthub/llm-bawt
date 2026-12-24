@@ -89,6 +89,18 @@ def _run_terminal_event(request_id: str, fields: dict) -> AgentEvent:
 STREAM_DISCOVERY_SECONDS = 5.0
 
 
+def run_entry_has_content(fields: dict) -> bool:
+    """Whether a run stream entry can say what a turn said or did: all but the
+    done sentinel and the bridge's acceptance."""
+    payload = fields.get("payload")
+    if not payload:
+        return False
+    try:
+        return json.loads(payload).get("kind") != AgentEventKind.RUN_ACCEPTED.value
+    except (ValueError, AttributeError):
+        return True
+
+
 class RedisSubscriber(CommandPublisherMixin):
     #: One Redis serves every subscriber in the process, so they share its outage log.
     _publishing = FailureLog("Publishing chat events", logger)
@@ -452,6 +464,7 @@ class RedisSubscriber(CommandPublisherMixin):
         *,
         timeout_s: float = 600,
         should_stop: Callable[[], bool] | None = None,
+        forget_read: bool = False,
     ) -> AsyncIterator[AgentEvent]:
         """Subscribe to the per-run response stream published by the bridge.
 
@@ -463,6 +476,10 @@ class RedisSubscriber(CommandPublisherMixin):
         including after empty ones (block <= 2s), and before every event.
         When it returns true the iterator ends normally: no terminal event and
         no TimeoutError, so the caller never cancels a run it is letting go of.
+
+        ``forget_read`` (TASK-4038, private runs) deletes each entry that
+        carries content as soon as it is read, so none stays in Redis. Such a
+        run can't be read a second time.
         """
         stream_key = f"{RUN_STREAM_PREFIX}{request_id}"
         last_id = "0"  # read from beginning (stream is created fresh per run)
@@ -498,6 +515,16 @@ class RedisSubscriber(CommandPublisherMixin):
 
             if not results:
                 continue
+
+            if forget_read:
+                read = [msg_id for _, messages in results for msg_id, fields in messages
+                        if run_entry_has_content(fields)]
+                try:
+                    if read:
+                        await self._redis.xdel(stream_key, *read)
+                except Exception:
+                    # The private stream sweep deletes them when the session ends.
+                    logger.warning("private run entries not deleted from %s", stream_key, exc_info=True)
 
             for _stream_name, messages in results:
                 for msg_id, fields in messages:
@@ -815,7 +842,8 @@ class RedisSubscriber(CommandPublisherMixin):
         ``health`` is told of each pass, so a long outage logs once.
         """
         health = health or FailureLog("Saving chat events", logger)
-        reader = GroupReader(self._redis, consumer_group, consumer_name, [], initial_id="0")
+        reader = GroupReader(self._redis, consumer_group, consumer_name, [], initial_id="0",
+                             recreate_streams=False)
         discover_at = 0.0
         active: set[str] = set()
         unsaved = False  # the last event could not be saved

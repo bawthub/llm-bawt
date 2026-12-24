@@ -58,6 +58,10 @@ class TurnStreamPublishMixin:
         _redis_sub = ctx._redis_sub
         if not _redis_sub:
             return None
+        from ..sessions.persistence import persistence_for_turn
+
+        if not persistence_for_turn(ctx.turn_log_id).accepts(ctx.turn_log_id):
+            return None  # TASK-4038: its private session ended while it was running
         async with ctx.publish_lock:
             return await _redis_sub.publish_tool_event(ctx.bot_id, ctx.user_id, event_dict)
 

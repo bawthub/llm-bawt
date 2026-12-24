@@ -1,0 +1,253 @@
+"""TASK-4038: a private session's text leaves Redis however the session ends."""
+
+import asyncio
+import json
+from contextlib import aclosing
+from types import SimpleNamespace
+
+import fakeredis
+import pytest
+from redis.exceptions import ConnectionError as RedisDown
+
+from agent_bridge.consumer_group import GroupReader
+from agent_bridge.events import AgentEvent, AgentEventKind
+from agent_bridge.subscriber import RedisSubscriber
+from agent_bridge.ui_stream import UiStreamReader
+from llm_bawt import campus_events
+from llm_bawt.sessions import persistence as sp
+from llm_bawt.sessions import private_streams as ps
+
+MARKER = "hush-marker"
+EVENTS = "events:bot:user"
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    server = fakeredis.FakeServer()
+
+    def connect(config=None):
+        return fakeredis.FakeRedis(server=server, decode_responses=True)
+
+    now = [0.0]
+    monkeypatch.setattr(campus_events, "_redis", connect)
+    monkeypatch.setattr(sp, "_lookup_private", lambda sid: sid.startswith("priv"))
+    monkeypatch.setattr(sp, "PRIVATE_HISTORY", sp.PrivateHistoryStore(clock=lambda: now[0]))
+    monkeypatch.setattr(sp, "_publish_command", lambda *a: None)
+    sp._private_cache.clear()
+    sp._turn_sinks.clear()
+    ps._unsaved.clear()
+    client = connect()
+    client.server, client.now = server, now
+    yield client
+    sp._private_cache.clear()
+    sp._turn_sinks.clear()
+    ps._unsaved.clear()
+
+
+def say(redis, turn, text=MARKER, **event):
+    event = {"_type": "text_delta", "turn_id": turn, "text": text, **event}
+    return redis.xadd(EVENTS, {"payload": json.dumps(event)})
+
+
+def run_entry(redis, request_id, kind=AgentEventKind.ASSISTANT_DELTA, text=MARKER):
+    event = AgentEvent(event_id="e", session_key="k", run_id=request_id, kind=kind, origin="system", text=text)
+    return redis.xadd(f"agent:run:{request_id}", {"payload": json.dumps(event.to_dict())})
+
+
+def start(redis, turn="t1", session="priv-1"):
+    sp.bind_turn_for_session(turn, session, "bot", "user")
+    ps.note_run(f"run-{turn}", session, turn)
+    say(redis, turn, _type="turn_start")
+    say(redis, turn)
+    run_entry(redis, f"run-{turn}")
+    redis.xadd(f"agent:run:run-{turn}", {"done": "1"})
+
+
+def dump(redis):
+    out = []
+    for key in redis.keys("*"):
+        kind = redis.type(key)
+        out.append(key + repr(redis.xrange(key) if kind == "stream" else redis.hgetall(key)))
+    return "\n".join(out)
+
+
+def _explicit(redis):
+    sp.end_private_session("priv-1", "bot")
+
+
+def _left(redis):
+    sp.bind_turn_for_session("t2", "ordinary", "bot", "user")
+
+
+def _idle(redis):
+    redis.now[0] += sp.PRIVATE_IDLE_SECONDS + 1
+    ps.sweep_quietly()
+
+
+def _restart(redis):
+    sp.PRIVATE_HISTORY = sp.PrivateHistoryStore()
+    ps.sweep_quietly()
+
+
+@pytest.mark.parametrize("end", [_explicit, _left, _idle, _restart])
+def test_every_ending_removes_the_text_and_leaves_other_sessions(redis, end):
+    other = say(redis, "ordinary-turn", "kept")
+    start(redis)
+    last = say(redis, "ordinary-turn", "kept too")
+    ps.sweep_quietly()
+    assert dump(redis).count(MARKER) == 3  # still open: everything is there
+
+    end(redis)
+
+    assert MARKER not in dump(redis)
+    assert [entry for entry, _ in redis.xrange(EVENTS)] == [other, last]
+    assert [fields for _, fields in redis.xrange("agent:run:run-t1")] == [{"done": "1"}]
+
+
+def test_text_written_after_the_end_goes_at_the_next_sweep(redis):
+    start(redis)
+    _explicit(redis)
+    say(redis, "t1")
+    run_entry(redis, "run-t1")
+    bare = {name: None for name in sp.PRIVATE_COMPLETION_FIELDS}
+    kept = say(redis, "t1", **{**bare, "_type": "turn_complete", "turn_id": "t1", "response_text": "",
+                               "error_text": sp.PRIVATE_REPLY_LOST, "text": None})
+    # ``say`` always adds a text field, which a bare completion never has.
+    assert ps.sweep() == 3 and kept
+    bare.update(_type="turn_complete", turn_id="t1", response_text="", error_text=sp.PRIVATE_REPLY_LOST)
+    redis.xadd(EVENTS, {"payload": json.dumps(bare)})
+    assert ps.sweep() == 0
+    assert redis.xlen(EVENTS) == 1  # it ends the turn in open windows
+    assert MARKER not in dump(redis)
+
+
+def test_a_reopened_session_keeps_its_new_turn(redis):
+    start(redis)
+    _left(redis)
+    start(redis, "t3")
+    ps.sweep()
+    assert dump(redis).count(MARKER) == 3
+    _explicit(redis)
+    assert MARKER not in dump(redis)
+
+
+def test_an_ended_turn_is_forgotten_after_a_day(redis):
+    start(redis)
+    _explicit(redis)
+    assert redis.hlen(ps.REGISTRY) == 2
+    import time
+
+    ps.sweep(clock=lambda: time.time() + ps.KEEP_S + 60)
+    assert redis.hlen(ps.REGISTRY) == 0
+
+
+def test_a_redis_outage_is_made_up_for(redis, monkeypatch):
+    connect = campus_events._redis
+
+    def down(config=None):
+        raise RedisDown("down")
+
+    monkeypatch.setattr(campus_events, "_redis", down)
+    sp.bind_turn_for_session("t1", "priv-1", "bot", "user")
+    say(redis, "t1")
+    _explicit(redis)  # nothing can be deleted yet, and ending still works
+    assert MARKER in dump(redis)
+    monkeypatch.setattr(campus_events, "_redis", connect)
+    ps.sweep_quietly()
+    assert MARKER not in dump(redis)
+
+
+def test_a_running_turn_publishes_nothing_once_its_session_ended(redis):
+    from llm_bawt.service.turn_stream_publish import TurnStreamPublishMixin
+
+    sent = []
+
+    class Subscriber:
+        async def publish_tool_event(self, bot, user, event):
+            sent.append(event["n"])
+
+    async def scenario():
+        worker = TurnStreamPublishMixin()
+        worker.ctx = SimpleNamespace(_redis_sub=Subscriber(), bot_id="bot", user_id="user",
+                                     turn_log_id="t1", publish_lock=asyncio.Lock())
+        sp.bind_turn_for_session("t1", "priv-1", "bot", "user")
+        await worker._publish_unified({"n": 1})
+        sp.PRIVATE_HISTORY.end("priv-1")
+        await worker._publish_unified({"n": 2})
+        worker.ctx.turn_log_id = "ordinary-turn"
+        await worker._publish_unified({"n": 3})
+
+    asyncio.run(scenario())
+    assert sent == [1, 3]
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_a_private_runs_entries_are_deleted_as_they_are_read(redis, private):
+    run_entry(redis, "r", AgentEventKind.RUN_ACCEPTED, None)
+    for _ in range(3):
+        run_entry(redis, "r")
+    redis.xadd("agent:run:r", {"done": "1", "request_id": "r"})
+
+    async def read():
+        sub = object.__new__(RedisSubscriber)
+        sub._redis = fakeredis.FakeAsyncRedis(server=redis.server, decode_responses=True)
+        extra = {"forget_read": True} if private else {}
+        return [event.text async for event in sub.subscribe_run("r", timeout_s=5, **extra)]
+
+    assert asyncio.run(read()).count(MARKER) == 3  # the reader still gets all of it
+    assert redis.xlen("agent:run:r") == (2 if private else 5)
+    assert (MARKER in dump(redis)) is not private
+
+
+def test_a_window_that_was_away_is_told_it_missed_something(redis):
+    """Deleted entries can't be replayed, so the window has to refresh."""
+
+    async def verdict(resume):
+        client = fakeredis.FakeAsyncRedis(server=redis.server, decode_responses=True)
+        reader = UiStreamReader(client, "window", [EVENTS])
+        await reader.claim({EVENTS: resume}, replay_verdict=True)
+        covered = None
+        async with aclosing(reader.events(timeout_s=5)) as events:
+            async for event in events:
+                if event is None:  # read to the end, so the window's position moved on
+                    return covered
+                if event.get("_type") == "_since_replay":
+                    covered = event["covered"]
+
+    seen = say(redis, "ordinary-turn", "kept")
+    asyncio.run(verdict(seen))  # stores this window's cursor
+    assert asyncio.run(verdict(seen)) is True
+    start(redis)
+    _explicit(redis)
+    assert asyncio.run(verdict(seen)) is False
+    last = say(redis, "ordinary-turn", "after")
+    asyncio.run(verdict(last))
+    assert asyncio.run(verdict(last)) is True
+
+
+def test_a_deleted_bots_streams_are_not_brought_back(redis, monkeypatch):
+    from llm_bawt.bot_reference_sweep import clear_redis_streams
+
+    # What Redis 7 answers when XREADGROUP names a deleted stream; fakeredis words it differently.
+    monkeypatch.setattr(fakeredis._msgs, "XGROUP_KEY_NOT_FOUND_MSG",
+                        "NOGROUP No such key 'events:gone:user' or consumer group 'persist:tools' "
+                        "in XREADGROUP with GROUP option")
+
+    redis.xadd("events:gone:user", {"payload": "{}"})
+    redis.xadd("events:gone-not:user", {"payload": "{}"})
+    run_entry(redis, "gone-run")
+
+    async def scenario():
+        client = fakeredis.FakeAsyncRedis(server=redis.server, decode_responses=True)
+        reader = GroupReader(client, "persist:tools", "w", [], initial_id="0", recreate_streams=False)
+        await reader.follow(["events:gone:user", "events:gone-not:user"])
+        await reader.read(count=10, block=1)
+        assert clear_redis_streams("gone", run_ids=["gone-run"]) == 2
+        await reader.read(count=10, block=1)
+        assert reader.streams == ["events:gone-not:user"]
+        entry = redis.xadd("events:gone-not:user", {"payload": "{}"})
+        return entry, await reader.read(count=10, block=1)
+
+    entry, results = asyncio.run(scenario())
+    assert results[0][1][0][0] == entry
+    assert redis.keys("events:gone:*") == [] and not redis.exists("agent:run:gone-run")
