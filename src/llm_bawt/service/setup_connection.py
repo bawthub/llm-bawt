@@ -194,8 +194,9 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
         "billing": connection.billing, "small_jobs": _small_jobs(config),
     }
     with _choice_lock:
-        if mine == _newest_check and check_id not in _given_up:
-            get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
+        if mine != _newest_check or check_id in _given_up:
+            return _failure("no_answer", connection)  # never "ready" for a choice that wasn't saved
+        get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
     return result
 
 

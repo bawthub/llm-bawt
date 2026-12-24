@@ -163,7 +163,7 @@ def test_a_slow_check_never_replaces_what_a_newer_one_decided(env, newer_error, 
         check("openrouter", model_id="anthropic/claude-sonnet-5.6")
 
     env.reply.side_effect = slow
-    check("openrouter")
+    assert check("openrouter")["status"] == "no_answer"
     assert env.reply.call_count == 2
     assert sc.chosen_endpoint_id(None) == kept
 
@@ -172,7 +172,7 @@ def test_a_check_the_person_gave_up_saves_nothing(env, monkeypatch):
     monkeypatch.setattr(sc, "_agent_route", lambda *_a: None)
     env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
     env.reply.side_effect = lambda *_a, **_k: sc.give_up(None, "running")
-    check("openrouter", check_id="running")
+    assert check("openrouter", check_id="running")["status"] == "no_answer"
     assert sc.chosen_endpoint_id(None) == 4
     assert sc.give_up(None, "another")["endpoint_id"] == 4
 
