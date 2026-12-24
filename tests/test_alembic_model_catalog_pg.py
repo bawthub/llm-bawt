@@ -102,6 +102,18 @@ def test_the_previous_release_already_has_all_of_it(existing, expected):
     _assert_state(existing, expected)
 
 
+@pytest.mark.parametrize("damage", [
+    "ALTER TABLE bot_profiles DISABLE TRIGGER bot_profiles_model_endpoint_check",
+    "CREATE OR REPLACE TRIGGER bot_profiles_model_endpoint_check BEFORE INSERT ON bot_profiles"
+    " FOR EACH ROW EXECUTE FUNCTION bot_profiles_check_model_endpoint()",
+])
+def test_an_endpoint_trigger_that_is_off_or_altered_is_put_right(existing, expected, damage):
+    with existing.begin() as conn:
+        conn.exec_driver_sql(damage)
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    _assert_state(existing, expected)
+
+
 def test_an_install_from_the_first_releases_is_brought_up_and_its_bots_repaired(existing, expected):
     _as_first_release(
         existing,

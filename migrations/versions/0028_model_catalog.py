@@ -21,7 +21,6 @@ from llm_bawt.utils.schema import (
     ensure_check_constraint,
     ensure_columns,
     ensure_relations,
-    trigger_exists,
 )
 
 revision = "0028_model_catalog"
@@ -202,6 +201,16 @@ def refuse_removed_harness(conn) -> None:
         )
 
 
+def guard_works(conn) -> bool:
+    """Whether the endpoint trigger is enabled and fires as created below, not just present."""
+    return conn.execute(text("""
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'bot_profiles'::regclass AND tgname = 'bot_profiles_model_endpoint_check'
+          AND tgfoid = to_regprocedure('bot_profiles_check_model_endpoint()') AND tgenabled IN ('O', 'A')
+          AND tgtype = 23 AND tgattr = '' AND tgqual IS NULL  -- 23: before insert or update, each row
+    """)).first() is not None
+
+
 def link_bots(conn) -> None:
     """Hold every bot to a known harness and a real endpoint.
 
@@ -234,7 +243,8 @@ def link_bots(conn) -> None:
         """))
     ensure_check_constraint(conn, "bot_profiles", "bot_profiles_harness_check", HARNESS_RULE)
     conn.execute(text(ENDPOINT_GUARD))
-    if not trigger_exists(conn, "bot_profiles", "bot_profiles_model_endpoint_check"):
+    if not guard_works(conn):
+        conn.execute(text("DROP TRIGGER IF EXISTS bot_profiles_model_endpoint_check ON bot_profiles"))
         conn.execute(text("""
             CREATE TRIGGER bot_profiles_model_endpoint_check BEFORE INSERT OR UPDATE ON bot_profiles
             FOR EACH ROW EXECUTE FUNCTION bot_profiles_check_model_endpoint()
