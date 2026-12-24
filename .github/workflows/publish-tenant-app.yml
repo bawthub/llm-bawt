@@ -96,9 +96,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # GitHub evicts layers once a repository's Actions cache passes 10 GB, and
+      # a build whose cache index still lists an evicted layer fails. The cache
+      # is only a speed-up, so a failed build runs once more without it.
       - name: Build ${{ matrix.image }} natively
+        id: cached
+        continue-on-error: true
         uses: docker/build-push-action@v7
-        with:
+        with: &build
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: linux/${{ matrix.arch }}
@@ -109,8 +114,18 @@ jobs:
           build-args: |
             SOURCE_SHA=${{ inputs.sha || github.event.pull_request.head.sha }}
             ${{ matrix.build-args }}
-          cache-from: type=gha,scope=tenant-${{ matrix.image }}-${{ matrix.arch }}
-          cache-to: type=gha,scope=tenant-${{ matrix.image }}-${{ matrix.arch }},mode=max
+          cache-from: ${{ !env.UNCACHED && format('type=gha,scope=tenant-{0}-{1}', matrix.image, matrix.arch) || '' }}
+          cache-to: type=gha,scope=tenant-${{ matrix.image }}-${{ matrix.arch }},mode=max,ignore-error=true
+      - name: Forget the cached layers
+        if: steps.cached.outcome == 'failure'
+        run: |
+          echo "::warning::The build failed; building once more without the Actions cache"
+          docker buildx prune --all --force
+          echo "UNCACHED=1" >> "$GITHUB_ENV"
+      - name: Build again without the cache
+        if: steps.cached.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with: *build
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'

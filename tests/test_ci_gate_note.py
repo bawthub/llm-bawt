@@ -102,3 +102,17 @@ def test_public_images_go_to_public_packages_and_are_signed():
         "subject-digest": "${{ steps.combine.outputs.digest }}",
         "push-to-registry": True,
     }
+
+
+def test_a_lost_cache_layer_never_fails_an_image_build():
+    """TASK-4031: GitHub evicts layers past 10 GB while the cache index still
+    lists them, which fails the build; it runs once more without the cache."""
+    steps = _load("publish-tenant-app.yml")["jobs"]["build"]["steps"]
+    cached, forget, retry = steps[-3:]
+    assert cached["id"] == "cached" and cached["continue-on-error"] is True
+    assert cached["with"]["cache-from"].startswith("${{ !env.UNCACHED && ")
+    assert cached["with"]["cache-to"].endswith(",ignore-error=true")
+    assert retry["uses"] == cached["uses"] and retry["with"] == cached["with"]
+    assert "continue-on-error" not in retry
+    assert forget["if"] == retry["if"] == "steps.cached.outcome == 'failure'"
+    assert 'UNCACHED=1" >> "$GITHUB_ENV"' in forget["run"]
