@@ -34,6 +34,10 @@ def seed_old_memory(engine) -> None:
         conn.execute(text("ALTER TABLE prompt_schedules ADD COLUMN extract_memory boolean NOT NULL"))
         conn.execute(text("CREATE TABLE runtime_settings (key text, value text, scope_type text, scope_id text)"))
         PromptTemplate.__table__.create(conn)
+        # Every database at 0009 has these; later revisions only add columns to them.
+        revision = alembic_state._script().get_revision
+        conn.execute(text(revision("0005_playground").module.TABLES["playground_artifacts"]))
+        conn.execute(text(revision("0006_utility_usage").module.RELATIONS["utility_usage"]))
         conn.execute(text(
             "INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, config_json) VALUES "
             "('j1', 'MEMORY_EXTRACTION', '*', true, 60, NULL), "
