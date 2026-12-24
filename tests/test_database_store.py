@@ -16,7 +16,8 @@ from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service.chat_pending_questions import PendingQuestionStore
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.utils import database_store, db
-from llm_bawt.utils.database_store import RETRY_SECONDS, DatabaseStore, DatabaseUnavailable
+from llm_bawt.utils.database_store import RETRY_SECONDS, DatabaseStore
+from llm_bawt.utils.error_text import StoreUnavailable
 
 STORES = (
     BotProfileStore, RuntimeSettingsStore, TurnLogStore, OpsStore,
@@ -55,7 +56,7 @@ def test_every_store_recovers_after_a_failed_start(world, monkeypatch, store_typ
 
     assert store.engine is None
     assert "lock timeout" in store.init_error
-    with pytest.raises(DatabaseUnavailable, match="lock timeout"):
+    with pytest.raises(StoreUnavailable, match="database is unavailable"):
         store.require_ready()
     assert world.attempts == 1  # one attempt per interval, however many callers
 

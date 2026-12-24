@@ -12,6 +12,7 @@ from ..models.message import Message
 from ..prompt_text import system_message
 from .config import Config
 from .context_selection import ContextLimits, ContextPayload, SeedWindow, select_context
+from .error_text import StoreUnavailable, note_fallback
 from ..setting_definitions import HISTORY_SCOPES, setting_default
 
 if TYPE_CHECKING:
@@ -138,56 +139,23 @@ class HistoryManager:
         if self._settings_getter is None:
             return fallback
         try:
-            return self._settings_getter(key, fallback)
-        except Exception:
+            value = self._settings_getter(key, fallback)
+        except Exception as exc:
+            note_fallback(f"setting {key}", exc)
             return fallback
+        note_fallback(f"setting {key}", None)
+        return value
 
     def _summary_count(self) -> int:
         """How many of the newest summaries a prompt may carry."""
         return max(0, int(self._setting("summary_count", setting_default("summary_count", 5))))
 
-    def load_history(
-        self, since_minutes: int | None = None, session_id: str | None = None,
-        *, fork_from: dict | None = None,
-        window: tuple[int, int] | None = None,
-    ):
-        """Load the history pool.
-
-        ``window`` (TASK-2395) is ``(token_budget, summary_limit)`` for a caller
-        that only assembles a seed-style context of that budget: the continuous
-        DB read then returns just the newest slice the assembler can use. It
-        never applies to thread/fork scoped reads, ``since_minutes`` reads, or
-        backends without ``get_context_window``.
-        """
-        self.messages = []
-
-        # TASK-1774: without a user there is no safe slice of the bot's shared
-        # partition. Refuse visibly rather than serve every user's history.
-        if self._db_backend and not self.user_id:
-            self._warn_userless_history_load()
-            return
-
-        # TASK-259: a forked thread's pool is the parent through the fork point
-        # plus the fork's own turns. If that can't be built, fall through to
-        # the fork's own thread below rather than the continuous history.
-        if fork_from and session_id and self._db_backend:
-            fork_loader = getattr(self._db_backend, "load_fork_scoped", None)
-            if callable(fork_loader):
-                try:
-                    forked = fork_loader(
-                        session_id=session_id,
-                        parent_session_id=str(fork_from.get("session_id") or ""),
-                        at_message_id=str(fork_from.get("at_message_id") or ""),
-                        user_id=self.user_id,
-                    )
-                    if forked is not None:
-                        self.messages = forked
-                        return
-                except Exception as e:
-                    logger.warning(
-                        "Fork history load failed for thread %s: %s", session_id, e,
-                    )
-
+    def _read_messages(
+        self, *, since_minutes: int | None, session_id: str | None,
+        window: tuple[int, int] | None, fork_from: dict | None,
+    ) -> list:
+        """The rows :meth:`load_history` asks the database for; raises on failure."""
+        backend = self._db_backend
         # TASK-284 (reverted design): session threads are PROVENANCE METADATA
         # ONLY — a queryable session_id for restoring a conversation, never a
         # context boundary. Context is built from the CONTINUOUS message
@@ -200,74 +168,74 @@ class HistoryManager:
         # summaries; the downstream assembler (build_context_payload) budgets
         # it identically. Never set implicitly — a request without session_id
         # must never take this branch.
-        if session_id and self._db_backend:
-            scoped_loader = getattr(self._db_backend, "load_session_scoped", None)
-            if callable(scoped_loader):
-                try:
-                    scoped = scoped_loader(
-                        since_minutes=since_minutes, session_id=session_id,
-                        user_id=self.user_id, summary_limit=self._summary_count(),
-                    )
-                    if scoped is not None:
-                        self.messages = scoped
-                        logger.debug(
-                            "Loaded %d messages scoped to thread %s (TASK-251)",
-                            len(self.messages), session_id,
-                        )
-                        return
-                except Exception as e:
-                    logger.warning(
-                        "Scoped history load failed for thread %s, "
-                        "falling back to continuous: %s", session_id, e,
-                    )
-            else:
-                logger.warning(
-                    "Backend lacks load_session_scoped; ignoring session_id=%s "
-                    "and loading continuous history", session_id,
+        if session_id:
+            # TASK-259: a forked thread's pool is the parent through the fork
+            # point plus the fork's own turns, or the fork's own thread when
+            # its parent can't be composed.
+            if fork_from:
+                forked = backend.load_fork_scoped(
+                    session_id=session_id,
+                    parent_session_id=str(fork_from.get("session_id") or ""),
+                    at_message_id=str(fork_from.get("at_message_id") or ""),
+                    user_id=self.user_id,
                 )
-
-        # Use PostgreSQL backend if available
-        if self._db_backend:
+                if forked is not None:
+                    return forked
+            return backend.load_session_scoped(
+                since_minutes=since_minutes, session_id=session_id,
+                user_id=self.user_id, summary_limit=self._summary_count(),
+            )
+        if window and window[0] > 0 and since_minutes is None:
             try:
-                window_loader = getattr(self._db_backend, "get_context_window", None)
-                bounded = None
-                if (
-                    window and window[0] > 0 and since_minutes is None
-                    and callable(window_loader)
-                ):
-                    try:
-                        bounded = window_loader(
-                            token_budget=int(window[0]),
-                            summary_limit=max(0, int(window[1])),
-                            user_id=self.user_id,
-                        )
-                    except Exception as e:  # noqa: BLE001 - optimization only
-                        logger.warning(
-                            "Bounded history read failed for bot=%s user=%s; "
-                            "using the full read: %s", self.bot_id, self.user_id, e,
-                        )
-                # An empty bounded result can hide a failure the store logged and
-                # swallowed, so confirm it with the full read; for a truly empty
-                # history that read is cheap. The window itself keeps cold-start
-                # parity: it returns at least COLD_START_ROWS full-read rows when
-                # they exist.
-                if bounded:
-                    self.messages = bounded
-                else:
-                    self.messages = self._db_backend.get_messages(
-                        since_minutes=since_minutes, user_id=self.user_id,
-                    )
-                logger.debug(f"Loaded {len(self.messages)} messages from PostgreSQL short-term memory")
-                return
-            except Exception as e:
-                # TASK-1774: no file fallback. A DB-backed bot's history lives
-                # only in its user-scoped partition reads; a file is not.
-                logger.warning(
-                    "History load failed for bot=%s user=%s; context has no "
-                    "history: %s", self.bot_id, self.user_id, e,
+                return backend.get_context_window(
+                    token_budget=int(window[0]),
+                    summary_limit=max(0, int(window[1])),
+                    user_id=self.user_id,
                 )
-                self.messages = []
-                return
+            except Exception as e:  # noqa: BLE001 - optimization only
+                logger.warning(
+                    "Bounded history read failed for bot=%s user=%s; "
+                    "using the full read: %s", self.bot_id, self.user_id, e,
+                )
+        return backend.get_messages(since_minutes=since_minutes, user_id=self.user_id)
+
+    def load_history(
+        self, since_minutes: int | None = None, session_id: str | None = None,
+        *, fork_from: dict | None = None,
+        window: tuple[int, int] | None = None,
+    ):
+        """Load the history pool.
+
+        ``window`` (TASK-2395) is ``(token_budget, summary_limit)`` for a caller
+        that only assembles a seed-style context of that budget: the continuous
+        DB read then returns just the newest slice the assembler can use. It
+        never applies to thread/fork scoped reads or ``since_minutes`` reads.
+
+        Raises :class:`StoreUnavailable` when the database read fails.
+        """
+        self.messages = []
+        self._summary_source_cache.clear()
+
+        # TASK-1774: without a user there is no safe slice of the bot's shared
+        # partition. Refuse visibly rather than serve every user's history.
+        if self._db_backend and not self.user_id:
+            self._warn_userless_history_load()
+            return
+
+        if self._db_backend:
+            # A failed read ends the turn, like a failed write does: a bot
+            # answering without its conversation looks like it forgot it.
+            try:
+                self.messages = self._read_messages(
+                    since_minutes=since_minutes, session_id=session_id,
+                    window=window, fork_from=fork_from,
+                )
+            except Exception as e:
+                raise StoreUnavailable(
+                    "Couldn't load the conversation history. Try again in a moment."
+                ) from e
+            logger.debug("Loaded %d messages (thread=%s)", len(self.messages), session_id)
+            return
 
         # File-based fallback
         if not self.history_file or not os.path.exists(self.history_file):
@@ -366,7 +334,7 @@ class HistoryManager:
         """A summary's source messages, oldest first; empty when unreadable (TASK-2999).
 
         Read through the backend's ownership-checked ``get_messages_for_summary``
-        and cached per summary. System rows are left out (seeds drop them and
+        and cached per summary until the next load. System rows are left out (seeds drop them and
         inline tool evidence isn't part of the conversation text).
         """
         cache = self._summary_source_cache
@@ -374,8 +342,8 @@ class HistoryManager:
             try:
                 rows = self._db_backend.get_messages_for_summary(summary_id) or []
             except Exception as e:  # noqa: BLE001 - keep the summary instead
-                logger.debug("Summary %s source read failed: %s", summary_id, e)
-                rows = []
+                logger.warning("Summary %s source read failed: %s", summary_id, e)
+                return []
             cache[summary_id] = sorted(
                 (m for m in rows if m.role in ("user", "assistant") and (m.content or "").strip()),
                 key=lambda m: (m.timestamp or 0),

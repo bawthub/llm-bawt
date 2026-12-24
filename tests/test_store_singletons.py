@@ -230,7 +230,7 @@ def test_memory_storage_caches_are_instance_owned_and_single_flight(
             provision_schema=provision_schema,
         )
 
-    def manager_factory(*, config, bot_id, provision_schema=False):
+    def manager_factory(*, config, bot_id, user_id=None, provision_schema=False):
         cache_lock.hold_until_contended()
         manager_builds.append(bot_id)
         return SimpleNamespace(

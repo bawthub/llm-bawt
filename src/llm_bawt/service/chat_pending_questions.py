@@ -22,6 +22,7 @@ from sqlmodel import Field, SQLModel, Session, select
 
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
+from ..utils.error_text import store_errors
 from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
@@ -424,6 +425,7 @@ class PendingQuestionStore(DatabaseStore):
             logger.exception("Failed to fetch pending question tool_use_id=%s", tool_use_id)
             return None
 
+    @store_errors("read the pending questions")
     def list_awaiting(
         self,
         *,
@@ -438,24 +440,18 @@ class PendingQuestionStore(DatabaseStore):
         """
         if self.engine is None:
             return []
-        try:
-            with Session(self.engine) as session:
-                stmt = select(PendingQuestion).where(
-                    PendingQuestion.status.in_(("awaiting", "awaiting_live"))
-                )
-                if bot_id:
-                    stmt = stmt.where(PendingQuestion.bot_id == bot_id.strip())
-                if user_id:
-                    stmt = stmt.where(PendingQuestion.user_id == user_id.strip())
-                stmt = stmt.order_by(PendingQuestion.created_at.desc()).limit(limit)
-                return list(session.exec(stmt).all())
-        except Exception:
-            logger.exception(
-                "Failed to list awaiting questions bot=%s user=%s",
-                bot_id, user_id,
+        with Session(self.engine) as session:
+            stmt = select(PendingQuestion).where(
+                PendingQuestion.status.in_(("awaiting", "awaiting_live"))
             )
-            return []
+            if bot_id:
+                stmt = stmt.where(PendingQuestion.bot_id == bot_id.strip())
+            if user_id:
+                stmt = stmt.where(PendingQuestion.user_id == user_id.strip())
+            stmt = stmt.order_by(PendingQuestion.created_at.desc()).limit(limit)
+            return list(session.exec(stmt).all())
 
+    @store_errors("read the pending questions")
     def list_recent(
         self,
         *,
@@ -472,21 +468,14 @@ class PendingQuestionStore(DatabaseStore):
         """
         if self.engine is None:
             return []
-        try:
-            with Session(self.engine) as session:
-                stmt = select(PendingQuestion)
-                if bot_id:
-                    stmt = stmt.where(PendingQuestion.bot_id == bot_id.strip())
-                if user_id:
-                    stmt = stmt.where(PendingQuestion.user_id == user_id.strip())
-                stmt = stmt.order_by(PendingQuestion.created_at.desc()).limit(limit)
-                return list(session.exec(stmt).all())
-        except Exception:
-            logger.exception(
-                "Failed to list recent questions bot=%s user=%s",
-                bot_id, user_id,
-            )
-            return []
+        with Session(self.engine) as session:
+            stmt = select(PendingQuestion)
+            if bot_id:
+                stmt = stmt.where(PendingQuestion.bot_id == bot_id.strip())
+            if user_id:
+                stmt = stmt.where(PendingQuestion.user_id == user_id.strip())
+            stmt = stmt.order_by(PendingQuestion.created_at.desc()).limit(limit)
+            return list(session.exec(stmt).all())
 
     @staticmethod
     def tool_answers(row: PendingQuestion) -> dict[str, str]:

@@ -24,6 +24,7 @@ from llm_bawt.memory.short_term_message_reads import newest_summaries_sql
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
+from llm_bawt.utils.error_text import store_errors
 from llm_bawt.utils.off_loop import off_loop
 
 from .storage_admin import StorageAdminMixin
@@ -194,6 +195,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
     # =========================================================================
 
     @off_loop
+    @store_errors("read the conversation history")
     def get_recent_messages(
         self,
         bot_id: str = "default",
@@ -208,34 +210,30 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         # Get recent messages
         cutoff = time.time() - max_age_seconds
         
-        try:
-            from sqlalchemy import text
-            with backend.engine.connect() as conn:
-                sql = text(f"""
-                    SELECT id, role, content, timestamp, session_id
-                    FROM {backend._messages_table_name}
-                    WHERE timestamp >= :cutoff
-                    AND {ownership.message_read_predicate if ownership else not_private_sql()}
-                    ORDER BY timestamp DESC
-                    LIMIT :limit
-                """)
-                rows = conn.execute(sql, {"cutoff": cutoff, "limit": max_messages,
-                                          **(ownership.params if ownership else {})}).fetchall()
-                
-                # Reverse to chronological order
-                return [
-                    Message(
-                        id=row.id,
-                        role=row.role,
-                        content=row.content,
-                        timestamp=row.timestamp,
-                        session_id=row.session_id,
-                    )
-                    for row in reversed(rows)
-                ]
-        except Exception as e:
-            logger.error(f"Failed to get recent messages: {e}")
-            return []
+        from sqlalchemy import text
+        with backend.engine.connect() as conn:
+            sql = text(f"""
+                SELECT id, role, content, timestamp, session_id
+                FROM {backend._messages_table_name}
+                WHERE timestamp >= :cutoff
+                AND {ownership.message_read_predicate if ownership else not_private_sql()}
+                ORDER BY timestamp DESC
+                LIMIT :limit
+            """)
+            rows = conn.execute(sql, {"cutoff": cutoff, "limit": max_messages,
+                                      **(ownership.params if ownership else {})}).fetchall()
+            
+            # Reverse to chronological order
+            return [
+                Message(
+                    id=row.id,
+                    role=row.role,
+                    content=row.content,
+                    timestamp=row.timestamp,
+                    session_id=row.session_id,
+                )
+                for row in reversed(rows)
+            ]
 
     # =========================================================================
     # History / Short-term Message Operations (DB-backed, exposed via MCP tools)
@@ -313,33 +311,30 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
 
         manager = self.get_short_term_manager(bot_id)
 
-        try:
-            def load_and_hydrate() -> list[dict[str, Any]]:
-                messages = manager.get_messages(since_minutes=since_seconds, user_id=user_id)
-                if limit is not None and limit >= 0:
-                    # [-0:] is the whole list; zero means none.
-                    messages = messages[-limit:] if limit else []
+        @store_errors("read the conversation history")
+        def load_and_hydrate() -> list[dict[str, Any]]:
+            messages = manager.get_messages(since_minutes=since_seconds, user_id=user_id)
+            if limit is not None and limit >= 0:
+                # [-0:] is the whole list; zero means none.
+                messages = messages[-limit:] if limit else []
 
-                rows = [
-                    {
-                        "id": msg.db_id,
-                        "role": msg.role,
-                        "content": msg.content,
-                        "timestamp": msg.timestamp,
-                        **({"summary_start": getattr(msg, "summary_start", None)} if msg.role == "summary" else {}),
-                        # Preserve durable thread and canonical author columns.
-                        "session_id": getattr(msg, "session_id", None),
-                        "author_entity_type": getattr(msg, "author_entity_type", None),
-                        "author_entity_id": getattr(msg, "author_entity_id", None),
-                    }
-                    for msg in messages
-                ]
-                return self.hydrate_message_authors(rows, bot_id=bot_id)
+            rows = [
+                {
+                    "id": msg.db_id,
+                    "role": msg.role,
+                    "content": msg.content,
+                    "timestamp": msg.timestamp,
+                    **({"summary_start": getattr(msg, "summary_start", None)} if msg.role == "summary" else {}),
+                    # Preserve durable thread and canonical author columns.
+                    "session_id": getattr(msg, "session_id", None),
+                    "author_entity_type": getattr(msg, "author_entity_type", None),
+                    "author_entity_id": getattr(msg, "author_entity_id", None),
+                }
+                for msg in messages
+            ]
+            return self.hydrate_message_authors(rows, bot_id=bot_id)
 
-            return await asyncio.to_thread(load_and_hydrate)
-        except Exception as e:
-            logger.error("Failed to get messages: %s", e)
-            return []
+        return await asyncio.to_thread(load_and_hydrate)
 
     @off_loop
     def count_messages(self, bot_id: str, *, user_id: str, roles: tuple[str, ...]) -> int:
@@ -353,6 +348,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 f"SELECT count(*) FROM {backend._messages_table_name} WHERE {' AND '.join(clauses)}"
             ), params).scalar_one()
 
+    @store_errors("read the conversation history")
     def _get_messages_raw(
         self,
         bot_id: str = "default",
@@ -399,26 +395,23 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             WHERE {where}
             {_newest_sql(params, limit)}
         """
-        try:
-            with backend.engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()[::-1]
-            out = [
-                {
-                    "id": r.id,
-                    "role": r.role,
-                    "content": r.content,
-                    "timestamp": r.timestamp,
-                    "session_id": r.session_id,
-                    "author_entity_type": r.author_entity_type,
-                    "author_entity_id": r.author_entity_id,
-                }
-                for r in rows
-            ]
-            return self.hydrate_message_authors(out, bot_id=bot_id)
-        except Exception as e:
-            logger.error("Failed to get raw messages: %s", e)
-            return []
+        with backend.engine.connect() as conn:
+            rows = conn.execute(text(sql), params).fetchall()[::-1]
+        out = [
+            {
+                "id": r.id,
+                "role": r.role,
+                "content": r.content,
+                "timestamp": r.timestamp,
+                "session_id": r.session_id,
+                "author_entity_type": r.author_entity_type,
+                "author_entity_id": r.author_entity_id,
+            }
+            for r in rows
+        ]
+        return self.hydrate_message_authors(out, bot_id=bot_id)
 
+    @store_errors("read the conversation history")
     def _get_summary_husks(
         self,
         bot_id: str = "default",
@@ -455,26 +448,22 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             WHERE {where}
             ORDER BY timestamp ASC
         """
-        try:
-            with backend.engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()
-            out = [
-                {
-                    "summary_start": getattr(r, "summary_start", None),
-                    "id": r.id,
-                    "role": r.role,
-                    "content": r.content,
-                    "timestamp": r.timestamp,
-                    "session_id": r.session_id,
-                    "author_entity_type": r.author_entity_type,
-                    "author_entity_id": r.author_entity_id,
-                }
-                for r in rows
-            ]
-            return self.hydrate_message_authors(out, bot_id=bot_id)
-        except Exception as e:
-            logger.error("Failed to get summary husks: %s", e)
-            return []
+        with backend.engine.connect() as conn:
+            rows = conn.execute(text(sql), params).fetchall()
+        out = [
+            {
+                "summary_start": getattr(r, "summary_start", None),
+                "id": r.id,
+                "role": r.role,
+                "content": r.content,
+                "timestamp": r.timestamp,
+                "session_id": r.session_id,
+                "author_entity_type": r.author_entity_type,
+                "author_entity_id": r.author_entity_id,
+            }
+            for r in rows
+        ]
+        return self.hydrate_message_authors(out, bot_id=bot_id)
 
     @off_loop
     def clear_messages(self, bot_id: str = "default", user_id: str | None = None) -> int:

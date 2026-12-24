@@ -168,37 +168,43 @@ class BridgeSessionResetMixin:
         - ``explicit_thread``: True — the user chose this thread in the UI.
 
         Returns None for unscoped turns and non-agent bots. Shared by
-        BOTH dispatch paths so they cannot drift. Never raises.
+        BOTH dispatch paths so they cannot drift. Blocks (worker threads only)
+        while it retries a failed lookup, then raises: answering from the
+        active conversation instead would mix two conversations.
         """
+        backend_name = (getattr(llm_bawt.bot, "agent_backend", "") or "").strip()
+        if backend_name not in ("claude-code", "codex"):
+            return None
         try:
-            backend_name = (getattr(llm_bawt.bot, "agent_backend", "") or "").strip()
-            if backend_name not in ("claude-code", "codex"):
-                return None
             routed = self._route_task_session(llm_bawt, request)
             if routed:
                 request.session_id = routed
-            sid = getattr(request, "session_id", None)
-            sid = sid.strip() if isinstance(sid, str) and sid.strip() else None
-            if not sid:
-                return None
-            if routed or self._is_card_wakeup(request):
-                self._activate_routed(llm_bawt, sid)
-            # A claimed reset-policy delivery carries its server-owned successor
-            # in request.session_id. It is not a user-selected archived thread:
-            # treating it as explicit would suppress the provider reset and
-            # reject the structured reset action at bridge preflight.
-            policy_binding = bool(
-                getattr(request, "inter_bot_delivery_id", None)
-                and getattr(request, "inter_bot_session_policy", None)
-                in {"reset_retain_history", "reset_without_history"}
-            )
+        except Exception as e:
+            log.warning("Task session route failed: %s", e)
+            routed = None
+        sid = getattr(request, "session_id", None)
+        sid = sid.strip() if isinstance(sid, str) and sid.strip() else None
+        if not sid:
+            return None
+        if routed or self._is_card_wakeup(request):
+            self._activate_routed(llm_bawt, sid)
+        # A claimed reset-policy delivery carries its server-owned successor
+        # in request.session_id. It is not a user-selected archived thread:
+        # treating it as explicit would suppress the provider reset and
+        # reject the structured reset action at bridge preflight.
+        policy_binding = bool(
+            getattr(request, "inter_bot_delivery_id", None)
+            and getattr(request, "inter_bot_session_policy", None)
+            in {"reset_retain_history", "reset_without_history"}
+        )
+
+        def resolve() -> dict:
             binding: dict = {"thread_session_id": sid}
             if not policy_binding:
                 binding["explicit_thread"] = True
             return self._resolve_thread_sdk_key(llm_bawt, binding, backend_name)
-        except Exception as e:
-            log.warning("Agent thread binding failed: %s", e)
-            return None
+
+        return self._retry_binding(resolve, self.BINDING_RETRY_DELAYS)
 
     def _is_card_wakeup(self, request) -> bool:
         from ..task_session_route import is_card_wakeup
@@ -255,24 +261,32 @@ class BridgeSessionResetMixin:
 
     # TASK-3484: a turn dispatched while the session store restarts (app/MCP
     # restart) must not lose its user message to a one-shot lookup failure.
-    ACTIVE_BINDING_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
+    BINDING_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
+
+    @staticmethod
+    def _retry_binding(resolve, delays):
+        for delay in (*delays, None):
+            try:
+                return resolve()
+            except Exception as e:
+                if delay is None:
+                    raise
+                log.warning("Thread binding failed (%s); retrying in %.1fs", e, delay)
+                time.sleep(delay)
 
     def _resolve_active_thread_binding(
         self, llm_bawt, *, retry_transient: bool = False,
     ) -> dict | None:
         """Resolve the active binding; ``retry_transient`` (worker threads
         only: it sleeps) retries a failed lookup before giving up."""
-        delays = self.ACTIVE_BINDING_RETRY_DELAYS if retry_transient else ()
-        for delay in (*delays, None):
-            try:
-                return self._resolve_active_thread_binding_once(llm_bawt)
-            except Exception as e:
-                if delay is None:
-                    log.warning("Active-thread binding failed: %s", e)
-                    return None
-                log.warning("Active-thread binding failed (%s); retrying in %.1fs", e, delay)
-                time.sleep(delay)
-        return None
+        try:
+            return self._retry_binding(
+                lambda: self._resolve_active_thread_binding_once(llm_bawt),
+                self.BINDING_RETRY_DELAYS if retry_transient else (),
+            )
+        except Exception as e:
+            log.warning("Active-thread binding failed: %s", e)
+            return None
 
     def _resolve_active_thread_binding_once(self, llm_bawt) -> dict | None:
         """Resolve the ACTIVE thread's SDK binding for an unscoped turn.
@@ -449,10 +463,7 @@ class BridgeSessionResetMixin:
                 return False
             session_id = str((thread_binding or {}).get("thread_session_id") or "")
             if not session_id:
-                try:
-                    active = backend.get_active_session()
-                except Exception:
-                    active = None
+                active = backend.get_active_session()
                 session_id = str((active or {}).get("id") or "")
             if not session_id:
                 log.info("/new summarize skipped: no session id (bot=%s)", bot_id)

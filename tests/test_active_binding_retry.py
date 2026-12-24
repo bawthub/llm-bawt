@@ -6,7 +6,7 @@ from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMi
 
 
 class _Service(BridgeSessionResetMixin):
-    ACTIVE_BINDING_RETRY_DELAYS = (0.0, 0.0)
+    BINDING_RETRY_DELAYS = (0.0, 0.0)
 
 
 def _llm(get_active):

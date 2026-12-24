@@ -578,12 +578,13 @@ class TestScopedSeedDecision:
     def test_unbound_turn_ignores_scoped_branch(self):
         from llm_bawt.service.routes.history import maybe_build_session_seed
 
-        # No binding, continuity resolution blows up on the None resolver →
-        # helper swallows and returns None (never raises).
+        # No binding and continuity off: nothing to seed.
         lb = SimpleNamespace(
             bot=SimpleNamespace(agent_backend="claude-code", agent_backend_config={}),
             client=SimpleNamespace(_bot_config={}),
-            config_resolver=None,
+            config_resolver=SimpleNamespace(
+                resolve_config_setting=lambda key: SimpleNamespace(value="none"),
+            ),
         )
         assert maybe_build_session_seed(lb, "byte", "m", "hello", None) is None
 

@@ -15,15 +15,27 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 logger = logging.getLogger("llm_bawt.service.http_errors")
 
 SEE_LOG = "see the app log"
 
+_failing: dict[str, str] = {}
+
 # Driver packages whose exception text names the DB/Redis host, IP or user.
 # Matched on the top-level module of every exception in the chain, so a
 # domain error raised ``from`` a driver error is caught too.
 _INFRASTRUCTURE_MODULES = frozenset({"psycopg", "psycopg2", "psycopg_pool", "sqlalchemy", "asyncpg", "redis"})
+
+
+class StoreUnavailable(RuntimeError):
+    """A read or write couldn't reach its store; an outage, never "no data".
+
+    The message is written for the caller and shown as is, even when raised
+    ``from`` a driver error. The service answers 503 with it.
+    """
 
 
 def new_error_ref() -> str:
@@ -38,7 +50,12 @@ def internal_error_detail(exc: BaseException, public: str = "Internal error", re
 
 
 def names_infrastructure(exc: BaseException) -> bool:
-    """True if ``exc`` or anything in its cause/context chain is a DB/Redis driver error."""
+    """True if ``exc`` or anything in its cause/context chain is a DB/Redis driver error.
+
+    A :class:`StoreUnavailable` is exempt: its text is already caller-safe.
+    """
+    if isinstance(exc, StoreUnavailable):
+        return False
     seen: set[int] = set()
     pending: list[BaseException | None] = [exc]
     while pending:
@@ -50,6 +67,37 @@ def names_infrastructure(exc: BaseException) -> bool:
             return True
         pending.extend((current.__cause__, current.__context__))
     return False
+
+
+@contextmanager
+def store_errors(action: str) -> Iterator[None]:
+    """Raise :class:`StoreUnavailable` ("Couldn't {action}") for a driver error.
+
+    A ``with`` block or a decorator for a store call, so an outage reaches the
+    caller as an outage. Any other exception passes through unchanged.
+    """
+    try:
+        yield
+    except Exception as exc:
+        if not names_infrastructure(exc):
+            raise
+        raise StoreUnavailable(f"Couldn't {action}. Try again in a moment.") from exc
+
+
+def note_fallback(what: str, exc: BaseException | None) -> None:
+    """Warn when reading ``what`` starts failing and its fallback takes over.
+
+    For reads that carry on without their stored value. Call it with None after
+    a good read, so a long outage logs one line instead of one per read.
+    """
+    if exc is None:
+        if _failing.pop(what, None):
+            logger.info("%s can be read again", what)
+        return
+    kind = type(exc).__name__
+    if _failing.get(what) != kind:
+        _failing[what] = kind
+        logger.warning("Couldn't read %s (%s: %s); using the fallback", what, kind, exc)
 
 
 def safe_error_text(exc: BaseException, public: str = "Internal error") -> str:

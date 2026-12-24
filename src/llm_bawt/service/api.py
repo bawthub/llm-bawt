@@ -641,6 +641,7 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
 try:
     from fastapi import FastAPI
 
+    from .http_errors import StoreUnavailable, store_unavailable_response
     from .metrics import install as install_metrics
     from .routes import all_routers
 
@@ -653,6 +654,7 @@ try:
 
     for router in all_routers:
         app.include_router(router)
+    app.add_exception_handler(StoreUnavailable, store_unavailable_response)
     prometheus_metrics = install_metrics(app)
 
     from .request_guard import RequestGuardMiddleware

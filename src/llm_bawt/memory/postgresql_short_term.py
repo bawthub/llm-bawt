@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from ..message_authorship import AuthorReference, require_system_author
+from ..utils.error_text import store_errors
 from ..utils.temporal import iso_utc
 from .message_store import SessionOwnerConstraint
 from .short_term_message_reads import ShortTermMessageReadsMixin
@@ -146,6 +147,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         return {"owner_bot": self.bot_id if bot_id is None else bot_id,
                 "owner_user": self.user_id if user_id is None else user_id}
 
+    @store_errors("close the conversation")
     def close_session(self, session_id: str, *, bot_id: str | None = None, user_id: str | None = None) -> bool:
         """Close a session: set `ended_at=now()` and `status='archived'`.
 
@@ -154,45 +156,39 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         """
         if not session_id:
             return False
-        try:
-            with self._backend.engine.connect() as conn:
-                stmt = text("""
-                    UPDATE sessions
-                    SET ended_at = CURRENT_TIMESTAMP,
-                        archived_at = CURRENT_TIMESTAMP,
-                        status = 'archived'
-                    WHERE id = :id AND ended_at IS NULL
-                      AND bot_id = :owner_bot
-                      AND (:owner_user IS NULL OR user_id = :owner_user)
-                    RETURNING id
-                """)
-                result = conn.execute(stmt, {"id": session_id, **self._owner_params(bot_id, user_id)}).fetchone()
-                conn.commit()
-                return result is not None
-        except Exception as e:
-            logger.warning(f"close_session({session_id}) failed: {e}")
-            return False
+        with self._backend.engine.connect() as conn:
+            stmt = text("""
+                UPDATE sessions
+                SET ended_at = CURRENT_TIMESTAMP,
+                    archived_at = CURRENT_TIMESTAMP,
+                    status = 'archived'
+                WHERE id = :id AND ended_at IS NULL
+                  AND bot_id = :owner_bot
+                  AND (:owner_user IS NULL OR user_id = :owner_user)
+                RETURNING id
+            """)
+            result = conn.execute(stmt, {"id": session_id, **self._owner_params(bot_id, user_id)}).fetchone()
+            conn.commit()
+            return result is not None
 
+    @store_errors("read the conversation")
     def get_session(self, session_id: str, *, bot_id: str | None = None, user_id: str | None = None) -> dict | None:
         """Return a session row as a dict, or None if absent or another owner's."""
         if not session_id:
             return None
-        try:
-            with self._backend.engine.connect() as conn:
-                stmt = text("""
-                    SELECT id, bot_id, user_id, started_at, ended_at, archived_at,
-                           status, session_metadata
-                    FROM sessions
-                    WHERE id = :id
-                      AND bot_id = :owner_bot
-                      AND (:owner_user IS NULL OR user_id = :owner_user)
-                """)
-                row = conn.execute(stmt, {"id": session_id, **self._owner_params(bot_id, user_id)}).fetchone()
-                return self._row_to_session_dict(row) if row else None
-        except Exception as e:
-            logger.warning(f"get_session({session_id}) failed: {e}")
-            return None
+        with self._backend.engine.connect() as conn:
+            stmt = text("""
+                SELECT id, bot_id, user_id, started_at, ended_at, archived_at,
+                       status, session_metadata
+                FROM sessions
+                WHERE id = :id
+                  AND bot_id = :owner_bot
+                  AND (:owner_user IS NULL OR user_id = :owner_user)
+            """)
+            row = conn.execute(stmt, {"id": session_id, **self._owner_params(bot_id, user_id)}).fetchone()
+            return self._row_to_session_dict(row) if row else None
 
+    @store_errors("read the conversation list")
     def list_sessions(
         self,
         bot_id: str | None = None,
@@ -335,14 +331,11 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
                 COALESCE(ms.last_message_at, EXTRACT(EPOCH FROM s.started_at)) DESC
             LIMIT :limit
         """
-        try:
-            with self._backend.engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()
-                return [self._row_to_session_dict(r) for r in rows]
-        except Exception as e:
-            logger.warning(f"list_sessions failed: {e}")
-            return []
+        with self._backend.engine.connect() as conn:
+            rows = conn.execute(text(sql), params).fetchall()
+            return [self._row_to_session_dict(r) for r in rows]
 
+    @store_errors("read the current conversation")
     def get_active_session(
         self, bot_id: str | None = None, user_id: str | None = None
     ) -> dict | None:
@@ -373,13 +366,9 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             ORDER BY started_at DESC
             LIMIT 1
         """
-        try:
-            with self._backend.engine.connect() as conn:
-                row = conn.execute(text(sql), params).fetchone()
-                return self._row_to_session_dict(row) if row else None
-        except Exception as e:
-            logger.warning(f"get_active_session({target_bot}) failed: {e}")
-            return None
+        with self._backend.engine.connect() as conn:
+            row = conn.execute(text(sql), params).fetchone()
+            return self._row_to_session_dict(row) if row else None
 
     def get_or_create_active_session(
         self, bot_id: str | None = None, user_id: str | None = None
@@ -561,6 +550,7 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             )
         return True
 
+    @store_errors("update the conversation")
     def set_session_status(self, session_id: str, status: str) -> bool:
         """Set a session's lifecycle status to 'archived' or 'deleted' (TASK-250).
 
@@ -572,54 +562,45 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         Reactivation is NOT handled here — that is :meth:`activate_session`,
         which owns the one-active-per-(bot,user) invariant.
 
-        Returns ``False`` for an unknown status, a missing row, or a DB error;
-        never raises.
+        Returns ``False`` for an unknown status or a missing row.
         """
         if status not in ("archived", "deleted"):
             logger.warning(f"set_session_status: invalid status {status!r}")
             return False
-        try:
-            with self._backend.engine.begin() as conn:
-                res = conn.execute(
-                    text("""
-                        UPDATE sessions
-                        SET status = :status,
-                            ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP),
-                            archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP)
-                        WHERE id = :id
-                    """),
-                    {"id": session_id, "status": status},
-                )
-                return (res.rowcount or 0) > 0
-        except Exception as e:
-            logger.warning(f"set_session_status({session_id}, {status}) failed: {e}")
-            return False
+        with self._backend.engine.begin() as conn:
+            res = conn.execute(
+                text("""
+                    UPDATE sessions
+                    SET status = :status,
+                        ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP),
+                        archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP)
+                    WHERE id = :id
+                """),
+                {"id": session_id, "status": status},
+            )
+            return (res.rowcount or 0) > 0
 
+    @store_errors("update the conversation")
     def update_session_metadata(self, session_id: str, patch: dict) -> bool:
         """Merge ``patch`` into a session row's ``session_metadata`` (jsonb).
 
         Backs canonical per-thread SDK identity/model maps. Shallow jsonb
         merge (``||``): existing top-level keys not in ``patch`` are preserved.
-        Returns ``False`` when the row doesn't
-        exist or the update fails; never raises.
+        Returns ``False`` when the row doesn't exist.
         """
         if not session_id or not patch:
             return False
-        try:
-            with self._backend.engine.begin() as conn:
-                res = conn.execute(
-                    text("""
-                        UPDATE sessions
-                        SET session_metadata =
-                            COALESCE(session_metadata, '{}'::jsonb) || CAST(:patch AS jsonb)
-                        WHERE id = :id
-                    """),
-                    {"id": session_id, "patch": json.dumps(patch)},
-                )
-                return (res.rowcount or 0) > 0
-        except Exception as e:
-            logger.warning(f"update_session_metadata({session_id}) failed: {e}")
-            return False
+        with self._backend.engine.begin() as conn:
+            res = conn.execute(
+                text("""
+                    UPDATE sessions
+                    SET session_metadata =
+                        COALESCE(session_metadata, '{}'::jsonb) || CAST(:patch AS jsonb)
+                    WHERE id = :id
+                """),
+                {"id": session_id, "patch": json.dumps(patch)},
+            )
+            return (res.rowcount or 0) > 0
 
     def add_message(
         self,
@@ -640,8 +621,8 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         write itself checks that the thread is this manager's bot's, and its
         user's when it has one, and that a reused ``message_id`` is already on
         that thread; it raises ``SessionOwnerDenied`` otherwise.
-        A failed lookup of the active thread stores a new row without a thread
-        rather than losing it; it never updates a stored one.
+        A failed lookup of the active thread raises: no read of that user's
+        history would ever show a row without a thread.
 
         A ``system`` author must be one of the app's own (TASK-1807).
         """
@@ -657,21 +638,11 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
         # ONLY when the row actually committed. Previously this returned `mid`
         # unconditionally, handing the caller a valid-looking id for a row that
         # never persisted (the silent-swallow / orphan-turn_logs bug).
-        owner = None
-        target_session = session_id or None
-        if target_session is None:
-            try:
-                target_session = self.get_or_create_active_session()
-            except Exception as e:
-                logger.warning(
-                    "active session lookup failed for bot=%s user=%s: %s",
-                    self.bot_id, self.user_id, e,
-                )
-        if target_session is not None:
-            owner = SessionOwnerConstraint(
-                session_id=target_session, bot_id=self.bot_id, user_id=self.user_id,
-                require_user=self.user_id is not None,
-            )
+        target_session = session_id or self.get_or_create_active_session()
+        owner = SessionOwnerConstraint(
+            session_id=target_session, bot_id=self.bot_id, user_id=self.user_id,
+            require_user=self.user_id is not None,
+        )
         self._backend.add_message(
             message_id=mid,
             role=role,

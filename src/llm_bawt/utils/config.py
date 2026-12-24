@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434)
 from ..shared.rich_safe import escape
+from .error_text import note_fallback
 
 from agent_bridge.chatgpt_models import CHATGPT_MODELS_CLIENT_VERSION
 
@@ -365,9 +366,10 @@ class Config(RuntimeTunables, BaseSettings):
             catalog = ModelCatalogStore(engine).load()
             if len(catalog):
                 self.install_model_catalog(catalog)
+            note_fallback("the model catalog", None)
             return self.model_catalog
         except Exception as exc:
-            logger.debug("Normalized model catalog unavailable: %s", exc)
+            note_fallback("the model catalog", exc)
             return None
 
     def resolve_model(

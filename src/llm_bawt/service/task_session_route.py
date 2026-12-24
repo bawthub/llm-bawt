@@ -33,6 +33,7 @@ from ..memory.read_scope import not_private_session
 from ..prompt_text import prompt_text
 
 from ..utils.bot_partition import sanitize_table_name
+from ..utils.error_text import note_fallback
 
 log = logging.getLogger(__name__)
 
@@ -291,9 +292,10 @@ def is_card_wakeup(engine, delivery_id: str | None) -> bool:
         if isinstance(snap, str):
             import json
             snap = json.loads(snap)
+        note_fallback("card wake-ups", None)
         return bool((snap or {}).get("card_session"))
-    except Exception:
-        log.debug("card wake-up lookup failed for %s", delivery_id, exc_info=True)
+    except Exception as exc:
+        note_fallback("card wake-ups", exc)
         return False
 
 

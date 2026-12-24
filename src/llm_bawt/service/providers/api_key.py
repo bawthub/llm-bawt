@@ -20,6 +20,7 @@ import os
 from collections.abc import Sequence
 
 from ...utils.config import Config
+from ...utils.error_text import note_fallback
 from llm_bawt.settings_locations import PROVIDER_SETTINGS
 from .base import (
     AUTH_API_KEY,
@@ -181,23 +182,28 @@ def resolve_api_key(
     if provider_id in STORE_ONLY_PROVIDERS:
         from ..connection_secrets import ConnectionUnavailable  # noqa: PLC0415
 
+        what = f"the stored {provider_id} key"
         try:
-            return resolve_stored_api_key(config, provider_id)
+            key = resolve_stored_api_key(config, provider_id)
         except ConnectionUnavailable as error:
             # No env recovery. Optional-key local endpoints can still use
             # their dummy key; cloud clients report an unavailable connection.
-            logger.debug("Stored credential unavailable for %s: %s", provider_id, error.code)
+            # A key someone disconnected is not a failure.
+            note_fallback(what, None if error.code == "not_connected" else error)
             return None
+        note_fallback(what, None)
+        return key
 
     try:
         from .registry import get_adapter
 
         adapter = get_adapter(config, provider_id)
         key = adapter.api_key() if isinstance(adapter, ApiKeyAdapter) else None
+        note_fallback(f"the stored {provider_id} key", None)
         if key:
             return key
     except Exception as e:  # noqa: BLE001 — DB down must not kill the client path
-        logger.debug("CredentialStore lookup failed for %s: %s", provider_id, e)
+        note_fallback(f"the stored {provider_id} key", e)
 
     for var in env_vars:
         val = os.getenv(var)

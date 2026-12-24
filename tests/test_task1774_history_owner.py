@@ -13,6 +13,7 @@ import pytest
 
 from llm_bawt.models.message import Message
 from llm_bawt.service.routes import history_seed
+from llm_bawt.utils.error_text import StoreUnavailable
 from llm_bawt.utils.history import HistoryManager
 
 
@@ -43,7 +44,8 @@ def test_db_read_failure_does_not_fall_back_to_shared_file(tmp_path) -> None:
     bot_wide.write_text(json.dumps([m.to_dict() for m in alice.messages]))
 
     bob = _manager(tmp_path, "bob", db_backend=_FailingDb())
-    bob.load_history()
+    with pytest.raises(StoreUnavailable, match="conversation history"):
+        bob.load_history()
 
     assert bob.messages == []
 

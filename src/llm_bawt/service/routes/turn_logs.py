@@ -30,6 +30,7 @@ from ..schemas import (
     TurnLogListResponse,
 )
 from ..request_body import capped_route
+from ..http_errors import store_errors
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
 from ..llm_response_store import LlmResponseStore, serialize_responses
 from ..worker_lifecycle_store import WorkerLifecycleStore
@@ -145,6 +146,7 @@ def _turn_responses(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
     try:
         rows = LlmResponseStore(store.engine).for_turns(turn_ids)
     except Exception:
+        log.warning("Turn response lookup unavailable", exc_info=True)
         return {}
     ended = {t.id: getattr(t, "ended_at", None) is not None for t in turns}
     return {
@@ -203,6 +205,7 @@ def _turn_workers(store: TurnLogStore, turns: list) -> dict[str, list[dict]]:
     try:
         return WorkerLifecycleStore(store.engine).for_turns(turn_ids)
     except Exception:
+        log.warning("Turn worker lookup unavailable", exc_info=True)
         return {}
 
 
@@ -259,17 +262,14 @@ def _live_tool_calls(store: TurnLogStore, turn_id: str) -> list[dict]:
     """
     if store.engine is None or not turn_id:
         return []
-    try:
-        with Session(store.engine) as session:
-            rows = list(
-                session.exec(
-                    select(ToolCallRecord)
-                    .where(ToolCallRecord.turn_id == turn_id)
-                    .order_by(ToolCallRecord.created_at)
-                ).all()
-            )
-    except Exception:
-        return []
+    with store_errors("read the tool calls"), Session(store.engine) as session:
+        rows = list(
+            session.exec(
+                select(ToolCallRecord)
+                .where(ToolCallRecord.turn_id == turn_id)
+                .order_by(ToolCallRecord.created_at)
+            ).all()
+        )
     parent = store.get_turn(turn_id)
     calls = _records_to_calls(rows, turn_ended_at=parent.ended_at if parent else None)
     _enrich_call_attachments(calls)
@@ -959,19 +959,10 @@ def get_tool_call_events(
     # instead of all sharing the turn-level created_at.
     records_by_turn: dict[str, list[ToolCallRecord]] = {}
     turn_ids = [r.id for r in rows if r.id]
-    if store.engine is not None and turn_ids:
-        try:
-            with Session(store.engine) as session:
-                rec_rows = list(
-                    session.exec(
-                        select(ToolCallRecord).where(ToolCallRecord.turn_id.in_(turn_ids))
-                    ).all()
-                )
-            for rec in rec_rows:
-                if rec.turn_id:
-                    records_by_turn.setdefault(rec.turn_id, []).append(rec)
-        except Exception:
-            pass
+    if turn_ids:
+        with store_errors("read the tool calls"), Session(store.engine) as session:
+            for rec in session.exec(select(ToolCallRecord).where(ToolCallRecord.turn_id.in_(turn_ids))).all():
+                records_by_turn.setdefault(rec.turn_id, []).append(rec)
 
     responses_by_turn = _turn_responses(store, rows)
     workers_by_turn = _turn_workers(store, rows)

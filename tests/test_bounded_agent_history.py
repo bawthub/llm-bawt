@@ -171,17 +171,12 @@ def test_fresh_cache_within_ttl_does_not_read():
     assert len(backend.calls) == 1
 
 
-@pytest.mark.parametrize("failure", ["raise", "empty"])
-def test_failed_bounded_read_falls_back_to_the_full_read(failure):
-    # Codex finding 1: a raised error, or the MCP path's swallowed-error [],
-    # must not leave the turn with no history.
+def test_failed_bounded_read_falls_back_to_the_full_read():
     bawt, backend = _bawt()
 
     def broken(**kw):
         backend.calls.append(("window", kw["token_budget"], kw["summary_limit"], kw["user_id"]))
-        if failure == "raise":
-            raise RuntimeError("bounded query failed")
-        return []
+        raise RuntimeError("bounded query failed")
 
     backend.get_context_window = broken
     bawt._refresh_history_if_stale()

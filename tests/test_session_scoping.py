@@ -314,7 +314,14 @@ class TestDispatchSetsOverrideFresh:
 
     def test_default_load_history_takes_continuous_branch(self):
         """load_history() without session_id must never call the scoped loader."""
-        text = (SRC / "llm_bawt/utils/history.py").read_text(encoding="utf-8")
-        assert "if session_id and self._db_backend:" in text, (
-            "scoped branch must be gated on an explicit session_id"
+        from types import SimpleNamespace
+
+        from llm_bawt.utils.history import HistoryManager
+
+        history = HistoryManager(
+            SimpleNamespace(console=None), SimpleNamespace(HISTORY_FILE=""),
+            db_backend=SimpleNamespace(get_messages=lambda **_kw: ["continuous"]),
+            bot_id="bot-a", user_id="user-a",
         )
+        history.load_history()
+        assert history.messages == ["continuous"]

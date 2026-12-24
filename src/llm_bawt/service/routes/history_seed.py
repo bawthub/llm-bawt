@@ -342,7 +342,8 @@ def maybe_build_session_seed(
     Returns a list of ``{role, content, timestamp}`` seed messages to push to
     the bridge via ``inject_messages``, or None when no seed should attach:
     unseeded agent backend, continuity off, or a warm session that isn't a
-    ``/new``. Never raises — any failure yields None. This is the SOLE seed
+    ``/new``. Raises when the history can't be read, so the turn ends with an
+    error instead of a session that forgot the conversation. The SOLE seed
     payload authority (TASK-615/501 Phase 2): the app decides what continuity
     context is injected; the bridge only hydrates the fresh SDK transcript.
 
@@ -351,92 +352,85 @@ def maybe_build_session_seed(
     summarize gate. It applies to the active-thread carry below, never to
     explicit-thread hydration or policy resets.
     """
-    try:
-        if (getattr(llm_bawt.bot, "agent_backend", "") or "") not in SEEDED_AGENT_BACKENDS:
-            return None
-        _binding = thread_binding or {}
-        _thread_id = str(_binding.get("thread_session_id") or "").strip()
-        _resume_id = str(_binding.get("thread_resume_id") or "").strip()
-        _explicit = bool(_binding.get("explicit_thread"))
-        from agent_bridge.maintenance import is_new_command, parse_new_command
+    if (getattr(llm_bawt.bot, "agent_backend", "") or "") not in SEEDED_AGENT_BACKENDS:
+        return None
+    _binding = thread_binding or {}
+    _thread_id = str(_binding.get("thread_session_id") or "").strip()
+    _resume_id = str(_binding.get("thread_resume_id") or "").strip()
+    _explicit = bool(_binding.get("explicit_thread"))
+    from agent_bridge.maintenance import is_new_command, parse_new_command
 
-        _is_new = is_new_command(user_prompt)
-        _command = parse_new_command(user_prompt)
-        _seed_size = _command.seed if _command else None
-        _reset_policy = str(_binding.get("session_policy") or "")
-        _seed_session_id = str(_binding.get("seed_session_id") or "").strip()
+    _is_new = is_new_command(user_prompt)
+    _command = parse_new_command(user_prompt)
+    _seed_size = _command.seed if _command else None
+    _reset_policy = str(_binding.get("session_policy") or "")
+    _seed_session_id = str(_binding.get("seed_session_id") or "").strip()
 
-        # A manual context reset is recorded on the fresh durable thread. Until
-        # its provider key exists, honor the receipt exactly once: retained mode
-        # seeds from the archived predecessor; clean mode explicitly seeds [].
-        if not _resume_id and _reset_policy == "reset_without_history":
-            return []
-        if not _resume_id and _reset_policy == "reset_retain_history":
-            seed = build_context_seed(
-                bot_id, model, service, session_id=_seed_session_id or None, llm_bawt=llm_bawt,
-            )
-            return seed.get("messages", [])
-
-        # TASK-259: a forked thread without a provider key seeds from the
-        # parent's history through the fork point plus the fork's own turns,
-        # whatever the continuity setting and whether or not it was reopened
-        # explicitly. Ahead of the explicit branch, which would drop the
-        # parent prefix.
-        _fork = _binding.get("fork_from")
-        if not _resume_id and _thread_id and isinstance(_fork, dict):
-            seed = build_context_seed(
-                bot_id, model, service, session_id=_thread_id,
-                llm_bawt=llm_bawt, fork_from=_fork,
-            )
-            return seed.get("messages") or None
-
-        # A user-opened historical thread is hydration, not cross-session
-        # carry. Resume its SDK transcript when present; otherwise seed from
-        # that thread regardless of the active conversation's continuity
-        # setting.
-        if _explicit:
-            if _resume_id:
-                return None
-            if not _thread_id:
-                return None
-            seed = build_context_seed(bot_id, model, service, session_id=_thread_id, llm_bawt=llm_bawt)
-            return seed.get("messages") or None
-
-        # Derive continuity from history_scope directly — NOT from the
-        # separate session_memory_continuity mirror. The UI writes
-        # history_scope FIRST; reading the mirror (written second) created
-        # a race where /new arrived between the two writes and saw the old
-        # "false" value. scope != "none" is the canonical truth; the mirror
-        # is kept for legacy readers but no longer gates the seed.
-        try:
-            from ...utils.history import effective_history_scope, scope_flags
-            _scope = effective_history_scope(llm_bawt.config_resolver, history_scope)
-            _inc_hist, _inc_summ = scope_flags(_scope)
-            continuity_on = _inc_hist or _inc_summ
-        except Exception:
-            continuity_on = False
-        if not continuity_on:
-            return [] if _thread_id and (_is_new or not _resume_id) else None
-
-        # Warm active thread: the bridge resumes its canonical per-thread SDK
-        # transcript, so injecting history again would duplicate context.
-        if _resume_id and not _is_new:
-            return None
-
-        # Cold active thread (first turn/model switch) or /new: seed from the
-        # bot's configured eligible history pool — the same unscoped assembly
-        # exposed by the /new context preview. Restricting this to _thread_id
-        # collapses back-to-back /new continuity to only the previous reset
-        # exchange and makes live delivery disagree with the preview. Explicit
-        # historical-thread hydration and reset_retain_history remain scoped in
-        # their dedicated branches above.
+    # A manual context reset is recorded on the fresh durable thread. Until
+    # its provider key exists, honor the receipt exactly once: retained mode
+    # seeds from the archived predecessor; clean mode explicitly seeds [].
+    if not _resume_id and _reset_policy == "reset_without_history":
+        return []
+    if not _resume_id and _reset_policy == "reset_retain_history":
         seed = build_context_seed(
-            bot_id, model, service, llm_bawt=llm_bawt, history_scope=history_scope,
-            seed_size=_seed_size,
+            bot_id, model, service, session_id=_seed_session_id or None, llm_bawt=llm_bawt,
         )
         return seed.get("messages", [])
-    except Exception:
+
+    # TASK-259: a forked thread without a provider key seeds from the
+    # parent's history through the fork point plus the fork's own turns,
+    # whatever the continuity setting and whether or not it was reopened
+    # explicitly. Ahead of the explicit branch, which would drop the
+    # parent prefix.
+    _fork = _binding.get("fork_from")
+    if not _resume_id and _thread_id and isinstance(_fork, dict):
+        seed = build_context_seed(
+            bot_id, model, service, session_id=_thread_id,
+            llm_bawt=llm_bawt, fork_from=_fork,
+        )
+        return seed.get("messages") or None
+
+    # A user-opened historical thread is hydration, not cross-session
+    # carry. Resume its SDK transcript when present; otherwise seed from
+    # that thread regardless of the active conversation's continuity
+    # setting.
+    if _explicit:
+        if _resume_id:
+            return None
+        if not _thread_id:
+            return None
+        seed = build_context_seed(bot_id, model, service, session_id=_thread_id, llm_bawt=llm_bawt)
+        return seed.get("messages") or None
+
+    # Derive continuity from history_scope directly — NOT from the
+    # separate session_memory_continuity mirror. The UI writes
+    # history_scope FIRST; reading the mirror (written second) created
+    # a race where /new arrived between the two writes and saw the old
+    # "false" value. scope != "none" is the canonical truth; the mirror
+    # is kept for legacy readers but no longer gates the seed.
+    from ...utils.history import effective_history_scope, scope_flags
+
+    continuity_on = any(scope_flags(effective_history_scope(llm_bawt.config_resolver, history_scope)))
+    if not continuity_on:
+        return [] if _thread_id and (_is_new or not _resume_id) else None
+
+    # Warm active thread: the bridge resumes its canonical per-thread SDK
+    # transcript, so injecting history again would duplicate context.
+    if _resume_id and not _is_new:
         return None
+
+    # Cold active thread (first turn/model switch) or /new: seed from the
+    # bot's configured eligible history pool — the same unscoped assembly
+    # exposed by the /new context preview. Restricting this to _thread_id
+    # collapses back-to-back /new continuity to only the previous reset
+    # exchange and makes live delivery disagree with the preview. Explicit
+    # historical-thread hydration and reset_retain_history remain scoped in
+    # their dedicated branches above.
+    seed = build_context_seed(
+        bot_id, model, service, llm_bawt=llm_bawt, history_scope=history_scope,
+        seed_size=_seed_size,
+    )
+    return seed.get("messages", [])
 
 
 @router.get("/v1/history/context-seed", tags=["History"])

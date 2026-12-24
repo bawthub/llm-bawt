@@ -153,35 +153,19 @@ def test_a_bound_manager_sees_only_its_own_sessions(owners):
     assert manager.get_session(foreign)["status"] == "active"
 
 
-def test_a_thread_lookup_failure_keeps_the_message(owners, monkeypatch):
+def test_a_thread_lookup_failure_is_reported_and_stores_nothing(owners, monkeypatch):
+    """Owned reads never show a row without a thread, so keeping one would hide the loss."""
     bot, manager, _ = owners
     alice = PostgreSQLShortTermManager(require_test_db_config(), bot_id=bot, user_id="user_a")
-
-    def down(*_a, **_kw):
-        raise RuntimeError("sessions unavailable")
-
-    monkeypatch.setattr(alice, "get_or_create_active_session", down)
-    alice.add_message("user", "kept without a thread")
-    assert alice.last_write_session_id is None
-    assert "kept without a thread" in contents(manager)
-
-
-@pytest.mark.parametrize("stored_user", ["user_a", "user_b", None], ids=["same-user", "other-user", "unthreaded"])
-def test_a_write_without_a_thread_never_updates_a_stored_row(owners, monkeypatch, stored_user):
-    """The fallback for a failed thread lookup may only add a row."""
-    bot, _, _ = owners
-    alice = PostgreSQLShortTermManager(require_test_db_config(), bot_id=bot, user_id="user_a")
-
-    def down(*_a, **_kw):
-        raise RuntimeError("sessions unavailable")
-
     message_id = str(uuid.uuid4())
-    if stored_user is not None:
-        PostgreSQLShortTermManager(require_test_db_config(), bot_id=bot, user_id=stored_user).add_message(
-            "user", "already stored", message_id=message_id)
+    alice.add_message("user", "already stored", message_id=message_id)
+
+    def down(*_a, **_kw):
+        raise RuntimeError("sessions unavailable")
+
     monkeypatch.setattr(alice, "get_or_create_active_session", down)
-    if stored_user is None:
-        alice.add_message("user", "already stored", message_id=message_id)
-    with pytest.raises(SessionOwnerDenied):
+    with pytest.raises(RuntimeError, match="sessions unavailable"):
+        alice.add_message("user", "new")
+    with pytest.raises(RuntimeError, match="sessions unavailable"):
         alice.add_message("user", "overwritten", message_id=message_id)
-    assert {"already stored", "overwritten"} & contents(alice) == {"already stored"}
+    assert {"already stored", "new", "overwritten"} & contents(manager) == {"already stored"}

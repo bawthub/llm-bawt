@@ -9,15 +9,13 @@ from typing import Any
 
 from sqlalchemy.engine import Engine
 
+from .error_text import StoreUnavailable
+
 logger = logging.getLogger(__name__)
 
 # Preparing can block for a whole lock timeout, so callers during an outage
 # share one attempt per interval instead of each waiting for their own.
 RETRY_SECONDS = 5.0
-
-
-class DatabaseUnavailable(RuntimeError):
-    """A configured database could not be prepared for a store."""
 
 
 class DatabaseStore:
@@ -110,4 +108,4 @@ class DatabaseStore:
     def require_ready(self) -> None:
         """Raise when a configured database is not ready for this store."""
         if self.engine is None and self.init_error is not None:
-            raise DatabaseUnavailable(self.init_error)
+            raise StoreUnavailable(f"{self.store_label} database is unavailable")

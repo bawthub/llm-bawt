@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import abc
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Optional
 
-logger = logging.getLogger(__name__)
+from ...utils.error_text import note_fallback
 
 
 def resolve_media_api_key(
@@ -30,14 +29,16 @@ def resolve_media_api_key(
         from ...service.providers.api_key import resolve_api_key  # noqa: PLC0415 — keep media imports light
         from ...utils.config import Config  # noqa: PLC0415
 
-        return resolve_api_key(
+        key = resolve_api_key(
             config if config is not None else Config(),
             provider_id,
             env_vars=env_vars,
             config_attr=config_attr,
         ) or ""
+        note_fallback(f"the {provider_id} media key", None)
+        return key
     except Exception as error:  # noqa: BLE001 — media remains unconfigured if lookup fails
-        logger.debug("Media key lookup for %s failed: %s", provider_id, type(error).__name__)
+        note_fallback(f"the {provider_id} media key", error)
         return ""
 
 
