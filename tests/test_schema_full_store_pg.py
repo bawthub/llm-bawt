@@ -10,11 +10,12 @@ import hashlib
 import json
 import os
 import runpy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import create_engine, inspect, text
 from sqlmodel import SQLModel
 
 from tests.full_store_fixture import full_store_db, load_previous_release  # noqa: F401  (pytest fixture)
@@ -209,6 +210,44 @@ def test_the_first_upgrade_of_an_existing_install_succeeds_while_a_dump_runs(ful
         )).scalars().all()
         dump.exec_driver_sql(f"LOCK TABLE {', '.join(tables)} IN ACCESS SHARE MODE")
         assert alembic_state.upgrade_on_startup(engine)
+
+
+@pytest.mark.parametrize("start", ["upgrade", "guard"])
+def test_a_start_waits_for_another_process_setting_up_the_database(full_store_db, monkeypatch, start):
+    """TASK-4058: on a slow disk that takes longer than the session's timeouts."""
+    from llm_bawt.utils import alembic_state, db
+    from llm_bawt.utils.schema import SchemaBootstrapGuard, wait_for_schema_lock
+
+    _config, plain_engine = full_store_db
+    alembic_state.upgrade_on_startup(plain_engine)
+    monkeypatch.setattr(db, "DEFAULT_LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(db, "DEFAULT_STATEMENT_TIMEOUT", "400ms")
+    engine = create_engine(plain_engine.url)
+    db.set_utc_on_connect(engine)
+    seen: list[tuple[str, str]] = []
+
+    def record(conn) -> None:
+        seen.append(tuple(conn.execute(text(
+            "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')")).one()))
+
+    def run() -> object:
+        if start == "upgrade":
+            # The engine's own timeouts stay on for the migrations themselves.
+            return alembic_state.upgrade_on_startup(engine)
+        return SchemaBootstrapGuard().run(engine, "slow-disk", record)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with plain_engine.connect() as holder, holder.begin():
+                wait_for_schema_lock(holder)
+                waiting = pool.submit(run)
+                with pytest.raises(TimeoutError):  # neither failed nor finished
+                    waiting.result(timeout=1.5)
+            assert waiting.result(timeout=30)
+        if start == "guard":
+            assert seen == [("200ms", "400ms")]
+    finally:
+        engine.dispose()
 
 
 def test_guarded_drop_constraint_still_drops_a_present_one(full_store_db):

@@ -109,6 +109,30 @@ def noop_ddl_skipped(conn: Connection) -> Iterator[None]:
         event.remove(conn, "before_cursor_execute", _skip_noop_ddl)
 
 
+def wait_for_schema_lock(conn: Connection) -> None:
+    """Take the lock that lets one process at a time set up the database.
+
+    The app, the MCP server, the ops service and the installer can all reach a new
+    database together. On a slow disk the first one's migrations outlast the
+    session's lock and statement timeouts, which failed the others' start and with
+    it the install (TASK-4058), so this one wait has no limit. It still ends: the
+    holder's own statement and idle-transaction timeouts bound it, and a dead
+    holder releases the lock. The timeouts are back before anything else runs.
+    """
+    lock = {"n": _ADVISORY_LOCK_NAME}
+    if conn.execute(text("SELECT pg_try_advisory_xact_lock(hashtext(:n))"), lock).scalar_one():
+        return
+    logger.info("schema: another process is setting up the database; waiting for it")
+    names = ("lock_timeout", "statement_timeout")
+    previous = {name: conn.execute(text("SELECT current_setting(:s)"), {"s": name}).scalar_one() for name in names}
+    set_local = text("SELECT set_config(:s, :v, true)")
+    for name in names:
+        conn.execute(set_local, {"s": name, "v": "0"})
+    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:n))"), lock)
+    for name in names:
+        conn.execute(set_local, {"s": name, "v": previous[name]})
+
+
 class SchemaBootstrapGuard:
     """Run a transactional schema callback once per engine and logical scope."""
 
@@ -139,13 +163,7 @@ class SchemaBootstrapGuard:
             try:
                 with engine.begin() as conn:
                     if conn.dialect.name == "postgresql":
-                        conn.execute(
-                            text(
-                                "SELECT pg_advisory_xact_lock("
-                                "hashtext(:schema_lock_name))"
-                            ),
-                            {"schema_lock_name": _ADVISORY_LOCK_NAME},
-                        )
+                        wait_for_schema_lock(conn)
                     with noop_ddl_skipped(conn):
                         bootstrap(conn)
             except Exception:

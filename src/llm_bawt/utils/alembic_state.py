@@ -28,7 +28,7 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
-from .schema import _ADVISORY_LOCK_NAME, noop_ddl_skipped
+from .schema import noop_ddl_skipped, wait_for_schema_lock
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ def upgrade_on_startup(engine: Engine | None) -> str | None:
     from alembic import command
 
     with engine.connect() as conn, conn.begin():
-        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:n))"), {"n": _ADVISORY_LOCK_NAME})
+        wait_for_schema_lock(conn)
         tables = inspect(conn)
         if tables.has_table(_OLD_VERSION_TABLE) and not tables.has_table(VERSION_TABLE):
             conn.execute(text(f"ALTER TABLE {_OLD_VERSION_TABLE} RENAME TO {VERSION_TABLE}"))

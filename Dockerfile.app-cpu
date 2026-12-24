@@ -75,8 +75,9 @@ RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 # Expose MCP (8001) + service (8642)
 EXPOSE 8001 8642
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+# Health check. A first start sets up the whole database, slow on a slow disk; the
+# first passing check ends the start period, so a normal start isn't held up.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
     CMD curl -f http://localhost:8642/health || exit 1
 
 # Default command starts both MCP server and LLM service
