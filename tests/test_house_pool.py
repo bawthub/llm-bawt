@@ -145,7 +145,6 @@ def test_one_definition_supports_either_command(config):
         }
         assert service["environment"]["BAWT_HOUSE"] == name.removeprefix("house-")
         assert service["environment"]["CODEX_MODEL"] == ""
-        assert service["environment"]["CODEX_BIN"].endswith("/codex}")
         assert service["environment"]["CODEX_BRIDGE_HEALTH_PORT"] == "8681"
         # TASK-3216: a house runs the mansion bridge's own image.
         assert "image" not in service

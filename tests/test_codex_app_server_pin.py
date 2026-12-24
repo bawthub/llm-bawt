@@ -9,10 +9,13 @@ generated schema fixtures for the new version.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from agent_bridge.chatgpt_models import CHATGPT_MODELS_CLIENT_VERSION
 from codex_bridge.app_server import APP_SERVER_VERSION
+from codex_bridge.transport import codex_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 CONSTRAINTS = ROOT / "docker" / "agent-bridge-constraints.txt"
@@ -33,6 +36,15 @@ def test_app_server_pin_matches_the_installed_codex():
             f"{CONSTRAINTS.name} installs {package} {_pinned(package)} but "
             f"codex_bridge.app_server.APP_SERVER_VERSION is {APP_SERVER_VERSION}"
         )
+
+
+def test_an_install_that_still_sets_codex_bin_runs_the_packaged_codex(monkeypatch):
+    """TASK-3990: a custom binary worked on ``codex exec``; carried through the
+    update, it must not fail every turn on the version check."""
+    monkeypatch.setenv("CODEX_BIN", "/opt/custom/codex")
+    monkeypatch.setitem(sys.modules, "codex_cli_bin",
+                        SimpleNamespace(bundled_codex_path=lambda: Path("/packaged/codex")))
+    assert codex_executable() == "/packaged/codex"
 
 
 def test_model_discovery_fallback_matches_the_installed_codex():

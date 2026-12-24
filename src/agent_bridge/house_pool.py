@@ -188,7 +188,6 @@ def render_compose(config: object, base_compose: Path) -> dict:
                 "CODEX_MODEL": "",
                 "CODEX_BRIDGE_CWD": "/home/bridge/dev",
                 "CODEX_BRIDGE_HEALTH_PORT": "8681",
-                "CODEX_BIN": "${CODEX_BIN:-/app/.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex}",
                 "CODEX_BAWTHUB_MCP_URL": "http://app:8001/mcp",
                 "CODEX_CRAWL4AI_MCP_URL": "http://crawl4ai:11235/mcp/sse",
                 "CODEX_LOCAL_PLUGINS_SRC": "/home/bridge/dev/agent-skills/codex",

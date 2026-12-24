@@ -14,7 +14,6 @@ Environment:
     CODEX_BRIDGE_LOG_LEVEL          — log level (default INFO)
     CODEX_BRIDGE_REQUEST_TIMEOUT    — per-turn timeout, seconds (default 900)
     CODEX_BRIDGE_CWD                — codex thread cwd (default /home/bridge/dev)
-    CODEX_BIN                       — explicit codex binary path (default bundled)
     CODEX_LOCAL_PLUGINS_ENABLED     — stage repo-managed local plugins into ~/.agents + ~/plugins
     CODEX_LOCAL_PLUGINS_SRC         — source mapping root (default /home/bridge/dev/agent-skills/codex)
     CODEX_DEV_ROOT                  — dev root used to resolve repo-managed skills (default /home/bridge/dev)
@@ -69,7 +68,7 @@ async def _codex_client_version() -> str:
         return override.strip()
     try:
         proc = await asyncio.create_subprocess_exec(
-            codex_executable(os.getenv("CODEX_BIN")), "--version",
+            codex_executable(), "--version",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -217,7 +216,6 @@ def main() -> None:
         app_api_url=os.getenv("LLM_BAWT_API_URL", ""),
         default_model=os.getenv("CODEX_MODEL", "gpt-5.4"),
         cwd=os.getenv("CODEX_BRIDGE_CWD", "/home/bridge/dev"),
-        codex_bin=os.getenv("CODEX_BIN") or None,
         request_timeout=float(os.getenv("CODEX_BRIDGE_REQUEST_TIMEOUT", "900")),
     )
 

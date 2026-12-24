@@ -54,14 +54,14 @@ class Bridge(CodexCommandMixin, CodexEventMixin):
 @pytest.fixture(autouse=True)
 def _signed_in(monkeypatch):
     monkeypatch.setattr("codex_bridge.command_ops.validate_auth_json", lambda: None)
+    monkeypatch.setattr(app_server_send, "codex_executable", lambda: "codex")
 
 
-def _bridge(tmp_path, codex_bin="codex"):
+def _bridge(tmp_path):
     bridge = make_bridge("codex")
     bridge.__class__ = Bridge
     bridge._cwd = str(tmp_path)
     bridge._request_timeout = HANG_GUARD_S
-    bridge._codex_bin = str(codex_bin)
     bridge._build_prompt_input = lambda message, attachments, system_prompt=None: (
         [{"type": "text", "text": message, "text_elements": []}], [])
     bridge._rollout_usage = SimpleNamespace(resolve=AsyncMock(return_value=None))
@@ -70,12 +70,14 @@ def _bridge(tmp_path, codex_bin="codex"):
 
 @pytest.fixture
 def fake_codex(tmp_path, monkeypatch):
-    """Write the fake codex and point the bridge's codex environment at it."""
-    def write(**behaviour):
+    """A bridge whose codex is the fake one, behaving as asked."""
+    def build(**behaviour):
         env = fake.fake_env(tmp_path, **behaviour)
+        executable = str(fake.write_fake(tmp_path))
         monkeypatch.setattr(app_server_send, "codex_process_env", lambda environment: dict(env))
-        return fake.write_fake(tmp_path)
-    return write
+        monkeypatch.setattr(app_server_send, "codex_executable", lambda: executable)
+        return _bridge(tmp_path)
+    return build
 
 
 def _send(bridge, redis, request_id="active", **extra):
@@ -118,7 +120,7 @@ def _steer_fields(**fields):
 
 @REAL
 def test_a_turn_streams_and_completes(tmp_path, fake_codex):
-    bridge = _bridge(tmp_path, fake_codex(mode="complete"))
+    bridge = fake_codex(mode="complete")
     redis = SimpleNamespace(xack=AsyncMock())
     asyncio.run(_send(bridge, redis))
 
@@ -146,7 +148,7 @@ def test_app_server_send_receives_the_per_run_compaction_setting(
     monkeypatch.setattr(skill_codex, "codex_config_overrides",
                         lambda *a, **kw: ["skills.bundled.enabled=false"])
     argv = tmp_path / "argv.json"
-    bridge = _bridge(tmp_path, fake_codex(mode="complete", argv=str(argv)))
+    bridge = fake_codex(mode="complete", argv=str(argv))
     asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), compact_threshold=threshold))
     arguments = json.loads(argv.read_text())
     # TASK-2683: harness telemetry-off pairs come first (4 argv entries).
@@ -163,7 +165,7 @@ def test_app_server_send_receives_the_per_run_compaction_setting(
 
 @REAL
 def test_a_resumed_thread_uses_thread_resume(tmp_path, fake_codex):
-    bridge = _bridge(tmp_path, fake_codex(mode="complete"))
+    bridge = fake_codex(mode="complete")
     asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), thread_resume_id="thr-1"))
     resume = next(m for m in fake.read_log(tmp_path / "received.jsonl") if m.get("method") == "thread/resume")
     assert resume["params"]["threadId"] == "thr-1" and resume["params"]["excludeTurns"] is True
@@ -173,7 +175,7 @@ def test_a_resumed_thread_uses_thread_resume(tmp_path, fake_codex):
 
 @REAL
 def test_a_failed_turn_publishes_its_error_once(tmp_path, fake_codex):
-    bridge = _bridge(tmp_path, fake_codex(mode="fail", error="model overloaded"))
+    bridge = fake_codex(mode="fail", error="model overloaded")
     asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock())))
     assert [e["text"] for e in _published(bridge, AgentEventKind.ERROR)] == ["model overloaded"]
     assert not _published(bridge, AgentEventKind.ASSISTANT_DONE)
@@ -181,7 +183,7 @@ def test_a_failed_turn_publishes_its_error_once(tmp_path, fake_codex):
 
 @REAL
 def test_another_app_server_version_fails_the_send_and_is_remembered(tmp_path, fake_codex):
-    bridge = _bridge(tmp_path, fake_codex(version="0.158.0"))
+    bridge = fake_codex(version="0.158.0")
     redis = SimpleNamespace(xack=AsyncMock())
     steers = []
 
@@ -198,7 +200,6 @@ def test_another_app_server_version_fails_the_send_and_is_remembered(tmp_path, f
     assert len(errors) == 2
     for text in errors:
         assert "codex app-server 0.158.0 is not the supported 0.180.0" in text
-        assert "unset CODEX_BIN" in text
     assert steers == [{"ok": False, "error": "no_active_run"}]
     # Spawned once: the second send failed from the remembered verdict.
     assert [m.get("method") for m in fake.read_log(tmp_path / "received.jsonl")] == ["initialize"]
@@ -210,7 +211,7 @@ def test_another_app_server_version_fails_the_send_and_is_remembered(tmp_path, f
 @REAL
 def test_steer_reaches_the_live_turn_and_abort_interrupts_without_a_kill(tmp_path, fake_codex):
     """B2(a): the interrupt ends the turn, so nothing is cancelled or killed."""
-    bridge = _bridge(tmp_path, fake_codex(mode="hold"))
+    bridge = fake_codex(mode="hold")
     redis = SimpleNamespace(xack=AsyncMock())
 
     async def run():
@@ -243,7 +244,7 @@ def test_steer_reaches_the_live_turn_and_abort_interrupts_without_a_kill(tmp_pat
 
 @REAL
 def test_a_steer_accepted_but_never_shown_is_uncertain(tmp_path, fake_codex):
-    bridge = _bridge(tmp_path, fake_codex(mode="hold", steer="lose"))
+    bridge = fake_codex(mode="hold", steer="lose")
     redis = SimpleNamespace(xack=AsyncMock())
 
     async def run():
@@ -435,7 +436,7 @@ def test_double_cancel_during_teardown_holds_send_until_child_is_reaped(
     tmp_path, fake_codex, monkeypatch, cancel_during,
 ):
     mode = "hold" if cancel_during == "turn" else "complete"
-    bridge = _bridge(tmp_path, fake_codex(mode=mode))
+    bridge = fake_codex(mode=mode)
     redis = SimpleNamespace(xack=AsyncMock())
     teardown = JsonRpcStdioClient._teardown
     returncodes_at_exit = []

@@ -208,4 +208,3 @@ class ClaudeEventMixin(ToolImageMixin, BridgeEventMixin):
             text=str(status.get("message") or "Upstream status changed."),
             extra_raw={"upstream_status": dict(status)},
         )
-

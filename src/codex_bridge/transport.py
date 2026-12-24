@@ -81,10 +81,12 @@ def validate_auth_json(path: Path | None = None) -> dict:
     return data
 
 
-def codex_executable(codex_bin: str | None = None) -> str:
-    """The codex binary to run: ``codex_bin``, the packaged one, or ``codex`` on PATH."""
-    if codex_bin:
-        return codex_bin
+def codex_executable() -> str:
+    """The codex binary to run: the packaged one, or ``codex`` on PATH without it.
+
+    There is no path setting: only the packaged version is supported, so an
+    install that still sets the old ``CODEX_BIN`` moves to it on update.
+    """
     try:
         from codex_cli_bin import bundled_codex_path
 
@@ -93,7 +95,7 @@ def codex_executable(codex_bin: str | None = None) -> str:
         pass
     found = shutil.which("codex")
     if found is None:
-        raise RuntimeError("codex is not installed: install openai-codex-cli-bin or set CODEX_BIN")
+        raise RuntimeError("codex is not installed: install openai-codex-cli-bin")
     return found
 
 

@@ -50,8 +50,9 @@ and the bridge logic is
 - Serializes turns per session. A message sent mid-turn is steered into the
   running turn, and Stop interrupts it before anything is killed.
 - Runs only the codex version its client was written against
-  (`APP_SERVER_VERSION`, the one the image installs). Any other binary fails the
-  turn with a message naming both versions.
+  (`APP_SERVER_VERSION`, the one the image installs). There is no setting for
+  another binary: `CODEX_BIN` is ignored, so an install that still sets it uses
+  the packaged one.
 - Gives each turn its own environment; the bridge's own is never mutated.
 - Emits provider-aware native Codex tool events instead of pretending they are
   Claude tool names.
@@ -91,7 +92,6 @@ shortcut. The app owns the refresh chain; do not introduce a second refresher.
 | `CODEX_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging |
 | `CODEX_BRIDGE_REQUEST_TIMEOUT` | `900` | Per-turn timeout |
 | `CODEX_BRIDGE_CWD` | `/home/bridge/dev` | Codex working directory |
-| `CODEX_BIN` | bundled | Override Codex binary path; it must be the supported version |
 | `CODEX_LOCAL_PLUGINS_ENABLED` | `1` | Install repo-managed local plugins |
 | `CODEX_LOCAL_PLUGINS_SRC` | `/home/bridge/dev/agent-skills/codex` | Local plugin source root |
 | `CODEX_DEV_ROOT` | `/home/bridge/dev` | Repo root used for local plugin resolution |

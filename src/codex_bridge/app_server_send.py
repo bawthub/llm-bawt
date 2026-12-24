@@ -70,7 +70,7 @@ class CodexAppServerMixin:
             raise AppServerVersionMismatch(self._app_server_unsupported)
         try:
             return await spawn_app_server(
-                codex_executable(self._codex_bin),
+                codex_executable(),
                 overrides=overrides,
                 env=codex_process_env(environment),
                 cwd=None,
@@ -78,8 +78,7 @@ class CodexAppServerMixin:
             )
         except AppServerVersionMismatch as exc:
             self._app_server_unsupported = (
-                f"{exc}; Codex turns fail until the supported codex is installed "
-                "(unset CODEX_BIN to use the bundled one)"
+                f"{exc}; Codex turns fail until the supported openai-codex-cli-bin is installed"
             )
             logger.error("%s", self._app_server_unsupported)
             raise AppServerVersionMismatch(self._app_server_unsupported) from exc

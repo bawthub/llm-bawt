@@ -34,7 +34,6 @@ CODEX_DEFAULTS = {
     "CODEX_DEV_ROOT": "/home/bridge/dev",
     "CODEX_BAWTHUB_MCP_URL": "http://app:8001/mcp",
     "CODEX_CRAWL4AI_MCP_URL": "http://crawl4ai:11235/mcp/sse",
-    "CODEX_BIN": "/app/.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex",
 }
 
 MIN_BACKOFF = 5.0

@@ -164,8 +164,9 @@ PRODUCT_ENV = {
     "HOME": _home,  # TASK-1476: the agent bridge image sets it
     PYCACHE_PREFIX: _outside,
     "HF_HOME": _outside,  # transformers adds $HF_HOME/modules to sys.path
-    # TASK-1476: the codex bridge EXECUTES this binary, so it is a runtime
-    # variable (never opaque data): the image's own file, outside every mount.
+    # TASK-1476: older codex bridges EXECUTE this binary (TASK-3990 dropped the
+    # setting), and installs may still set it, so it stays a runtime variable
+    # (never opaque data): the image's own file, outside every mount.
     "CODEX_BIN": _outside,
     # TASK-2097: the agent bridge image marks itself and preloads its fixed
     # node-check script. Exactly these values: any other NODE_OPTIONS (or

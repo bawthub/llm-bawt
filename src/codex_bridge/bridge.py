@@ -62,7 +62,6 @@ class CodexBridge(
         app_api_url: str = "",
         default_model: str = "gpt-5.4",
         cwd: str = "/home/bridge/dev",
-        codex_bin: str | None = None,
         request_timeout: float | None = None,
     ) -> None:
         self._publisher = publisher
@@ -75,7 +74,6 @@ class CodexBridge(
         self._cleanup_task: asyncio.Task | None = None
         self._redis = None
         self._session_queue = SessionQueue()
-        self._codex_bin = codex_bin
         self._model_info = _ModelInfoCache(app_api_url)
         self._rollout_usage = RolloutUsageReader()
         # request_id → frontend user-message UUID, populated in _handle_send
