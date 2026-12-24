@@ -324,7 +324,7 @@ def test_get_original_returns_webp_bytes_with_headers(client: TestClient) -> Non
     resp = client.get(f"/v1/uploads/{asset_id}")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("image/webp")
-    assert resp.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert resp.headers["cache-control"] == "private, max-age=31536000, immutable"
     assert resp.headers["etag"] == f'"{sha}"'
 
     # Body actually decodes as WebP.
@@ -399,7 +399,7 @@ def test_get_etag_round_trip_returns_304(client: TestClient) -> None:
     )
     assert second.status_code == 304
     assert second.headers["etag"] == etag
-    assert second.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert second.headers["cache-control"] == "private, max-age=31536000, immutable"
     # 304 responses MUST NOT include a body.
     assert second.content == b""
 

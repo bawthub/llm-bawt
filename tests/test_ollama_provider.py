@@ -185,6 +185,14 @@ def test_normalize_rejects_unusable_urls(raw):
         ollama.normalize_server_url(raw)
 
 
+def test_a_login_in_a_new_address_is_refused_but_a_saved_one_still_works():
+    for raw in ("http://me:pw@box:11434", "me@box:11434"):
+        with pytest.raises(ollama.OllamaUrlError, match="user name or password"):
+            ollama.submitted_server_url(raw)
+    assert ollama.submitted_server_url("http://box:11434") == "http://box:11434"
+    assert ollama.normalize_server_url("http://me:pw@box:11434") == "http://me:pw@box:11434"
+
+
 def test_server_url_prefers_the_access_path_then_config(path_url):
     config = SimpleNamespace(OLLAMA_URL="http://fallback:11434")
     assert ollama.server_url(config) == "http://fallback:11434"

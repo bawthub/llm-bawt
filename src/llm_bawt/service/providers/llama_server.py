@@ -213,7 +213,7 @@ class LlamaServerAdapter(ProviderAdapter):
 
     def connect_endpoint(self, url: str, api_key: str | None = None) -> ValidateResult:
         try:
-            root = _local.normalize_server_url(url)
+            root = _local.submitted_server_url(url)
         except _local.OllamaUrlError as exc:
             return ValidateResult(ok=False, detail=str(exc).replace("11434", "8080"))
         problem, unreachable = _probe(root, timeout=_CONNECT_TIMEOUT)

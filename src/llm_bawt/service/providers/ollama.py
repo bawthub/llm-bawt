@@ -174,6 +174,18 @@ def normalize_server_url(raw: str) -> str:
     return url
 
 
+def submitted_server_url(raw: str) -> str:
+    """:func:`normalize_server_url` for an address someone is connecting now.
+
+    A login inside it would be stored, logged and shown in the clear, so it is
+    refused. Addresses saved before this check keep working.
+    """
+    root = normalize_server_url(raw)
+    if "@" in urlsplit(root).netloc:
+        raise OllamaUrlError("Server URL must not contain a user name or password")
+    return root
+
+
 def _catalog_engine(config: Any):
     from ..dependencies import get_model_catalog_engine  # noqa: PLC0415 — import cycle
 
@@ -390,7 +402,7 @@ class OllamaAdapter(ProviderAdapter):
 
     def connect_endpoint(self, url: str, api_key: str | None = None) -> ValidateResult:
         try:
-            root = normalize_server_url(url)
+            root = submitted_server_url(url)
         except OllamaUrlError as exc:
             return ValidateResult(ok=False, detail=str(exc))
         key = (api_key or "").strip() or None

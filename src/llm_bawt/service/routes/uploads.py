@@ -151,7 +151,7 @@ MAX_FILENAME_CHARS = 200
 
 #: One year, immutable — the URL is content-addressed so the bytes can
 #: never change. Browsers can cache aggressively.
-CACHE_CONTROL = "public, max-age=31536000, immutable"
+CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 #: Data URL regex: ``data:<mime>;base64,<payload>``. We require base64
 #: encoding (the common case) and surface anything else as 400.
