@@ -7,13 +7,13 @@ preset like the Presets panel does and tells open viewers.
 """
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated
 
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.integrations import notify_bell
+from .bot_access_identity import signed_caller
 from .registry import mcp
 
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
@@ -22,20 +22,6 @@ AVATAR_PRESET_PATH = "/internal/avatar-preset"
 
 def _http():
     return notify_bell.bell_http()
-
-
-def _caller(bot_id: str) -> tuple[str | None, str | None]:
-    """``(user_id, refusal)`` for a signed caller acting as ``bot_id``."""
-    from . import bot_access_identity
-    try:
-        caller = bot_access_identity.trusted_caller()
-    except BotAccessError:
-        return None, "refused:caller_unverified"
-    if caller is None or not getattr(caller, "user_id", None):
-        return None, "refused:caller_unverified"
-    if caller.bot_id != bot_id:
-        return None, "refused:caller_mismatch"
-    return caller.user_id, None
 
 
 def _error(response) -> dict:
@@ -54,9 +40,10 @@ async def avatar_preset(
     """Your avatar's saved presets (outfits). Omit preset to list them and see the active one; preset=<name> puts it on, live."""
     bot_id = bot_id.strip().lower()
     name = preset.strip() if preset else None
-    user_id, refusal = await asyncio.to_thread(_caller, bot_id)
-    if refusal:
-        return {"error": refusal}
+    try:
+        user_id = signed_caller(bot_id).user_id
+    except BotAccessError as error:
+        return {"error": f"refused:{error.code}"}
     params = {"user": user_id, "bot": bot_id}
     async with _http() as http:
         if name is None:

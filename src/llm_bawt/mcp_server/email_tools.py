@@ -10,6 +10,9 @@ import asyncio
 
 from mcp.types import ToolAnnotations
 
+from llm_bawt.bot_access import BotAccessError
+
+from .bot_access_identity import matching_caller
 from .registry import mcp
 
 
@@ -18,6 +21,8 @@ def _error(exc: Exception) -> dict:
 
     if isinstance(exc, EmailError):
         return {"ok": False, "error": str(exc), "code": exc.code}
+    if isinstance(exc, BotAccessError):
+        return {"ok": False, "error": exc.code, "code": exc.code}
     return {"ok": False, "error": "email_failed", "code": "email_failed"}
 
 
@@ -82,6 +87,8 @@ async def _compose_and(action: str, *, bot_id: str, to, subject: str, body: str,
     from llm_bawt.utils.config import config
 
     def run() -> dict:
+        # The signature names the sender, so a bot can only sign as itself.
+        matching_caller(bot_id=bot_id.strip().lower() or None)
         account = email_account.require_account(config)
         if action == "send" and reply_to_uid and not (reply_message_id or "").strip():
             raise email_account.EmailError("not_approved", "replies go through the Approve card")

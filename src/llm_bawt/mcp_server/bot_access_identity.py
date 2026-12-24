@@ -58,6 +58,31 @@ def trusted_caller() -> TrustedCaller | None:
         raise BotAccessError("caller_unavailable") from None
 
 
+def matching_caller(bot_id: str | None = None, user_id: str | None = None) -> TrustedCaller | None:
+    """The verified caller, or None for a client that sent no credential.
+
+    An identity a tool takes as an argument is only a claim. A verified caller
+    claiming another bot or user is refused with ``caller_mismatch``, and a
+    credential that doesn't open with ``caller_unverified``.
+    """
+    try:
+        caller = trusted_caller()
+    except BotAccessError:
+        raise BotAccessError("caller_unverified") from None
+    if caller is not None and ((bot_id is not None and bot_id != caller.bot_id)
+                               or (user_id is not None and user_id != caller.user_id)):
+        raise BotAccessError("caller_mismatch")
+    return caller
+
+
+def signed_caller(bot_id: str | None = None, user_id: str | None = None) -> TrustedCaller:
+    """:func:`matching_caller` for tools only a verified caller with a user may use."""
+    caller = matching_caller(bot_id, user_id)
+    if caller is None or not caller.user_id:
+        raise BotAccessError("caller_unverified")
+    return caller
+
+
 def identity_only_turn() -> bool:
     """Whether this request's turn capability is a regular chat bot's identity-only one.
 

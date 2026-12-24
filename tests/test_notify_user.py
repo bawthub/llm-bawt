@@ -484,10 +484,10 @@ async def test_bell_failure_keeps_the_push_result_and_logs_no_text(tool, rig, st
 
 
 @pytest.mark.anyio
-async def test_caller_without_user_skips_the_bell(tool, rig, store):
+async def test_caller_without_user_is_refused(tool, rig, store):
     tool.caller = SimpleNamespace(bot_id="fixture-bot", user_id=None)
     receipt = await notify_tools.notify_user(bot_id="fixture-bot", message="hi")
-    assert receipt["result"] == "sent" and tool.bell_requests == []
+    assert receipt["result"] == "refused:caller_unverified" and tool.bell_requests == []
 
 
 def test_bell_link_keeps_only_the_app_path():

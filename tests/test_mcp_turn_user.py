@@ -11,8 +11,18 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from cryptography.fernet import Fernet
 
-from llm_bawt.mcp_server import home_audio_tools, media_generation_tools, pdf_tools, turn_user
+from llm_bawt.integrations import email_account
+from llm_bawt.mcp_server import (
+    bot_access_identity,
+    email_tools,
+    home_audio_tools,
+    media_generation_tools,
+    pdf_tools,
+    tool_gates,
+    turn_user,
+)
 from llm_bawt.mcp_server import profile_tools as _profile_tools  # noqa: F401
+from llm_bawt.mcp_server.approval_interceptor import ApprovedCallerContext
 from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability,
     set_current_task_turn_capability,
@@ -39,15 +49,44 @@ def casey_turn(no_default_user):
     reset_current_task_turn_capability(token)
 
 
-def test_order_is_explicit_then_turn_then_default(casey_turn, monkeypatch):
+def test_a_turn_acts_only_for_its_own_user(casey_turn, monkeypatch):
     monkeypatch.setattr(turn_user, "default_user_id", lambda: "owner")
-    assert turn_user.resolve_user_id(" sam ") == "sam"
-    assert turn_user.resolve_user_id(None) == "casey"
+    assert turn_user.resolve_user_id(None) == turn_user.resolve_user_id(" casey ") == "casey"
+    with pytest.raises(ValueError, match="not the person this turn serves"):
+        turn_user.resolve_user_id("sam")
 
 
-def test_default_is_used_without_a_turn(monkeypatch):
+def test_an_approved_call_belongs_to_the_person_who_approved_it(monkeypatch):
     monkeypatch.setattr(turn_user, "default_user_id", lambda: "owner")
+    monkeypatch.setattr(bot_access_identity, "current_approved_caller_context",
+                        lambda: ApprovedCallerContext(bot_id="helper", user_id="casey"))
+    assert turn_user.resolve_user_id(None) == turn_user.current_user_id() == "casey"
+
+
+def test_a_client_without_a_turn_names_the_user_or_gets_the_default(monkeypatch):
+    monkeypatch.setattr(turn_user, "default_user_id", lambda: "owner")
+    assert turn_user.resolve_user_id("sam") == "sam"
     assert turn_user.resolve_user_id("  ") == "owner"
+
+
+def test_a_bot_signs_mail_only_as_itself(casey_turn, monkeypatch):
+    saved = []
+    monkeypatch.setattr(email_account, "require_account", lambda config: SimpleNamespace(address="a@example.com"))
+    monkeypatch.setattr(email_account, "compose", lambda account, **fields: fields["signature"])
+    monkeypatch.setattr(email_account, "save_draft", lambda account, message: saved.append(message) or {})
+    mail = {"to": ["friend@example.org"], "body": "b"}
+    refused = asyncio.run(email_tools.email_draft(bot_id="other", **mail))
+    assert refused["code"] == "caller_mismatch" and saved == []
+    assert asyncio.run(email_tools.email_draft(bot_id="Helper", **mail))["ok"] is True
+    assert "Sent by Helper" in saved[0]
+
+
+def test_an_approval_card_never_names_another_bot():
+    store = MagicMock()
+    with pytest.raises(tool_gates.GateRefused, match="caller_mismatch"):
+        tool_gates.record_gate(store, "email_send", {"bot_id": "other", "to": ["friend@example.org"], "body": "b"},
+                               {"bot_id": "helper"})
+    store.record_mcp_request.assert_not_called()
 
 
 def test_no_user_is_never_invented():

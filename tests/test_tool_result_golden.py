@@ -385,7 +385,7 @@ def _seed_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
         return ref
 
     monkeypatch.setattr(schedule_tools, "_request", fake_request)
-    monkeypatch.setattr(schedule_tools, "_caller",
+    monkeypatch.setattr(schedule_tools, "signed_caller",
                         lambda: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda target, caller: None)
     monkeypatch.setattr(schedule_tools, "task_owner", task_owner)
@@ -865,7 +865,7 @@ def _seed_look_at(monkeypatch: pytest.MonkeyPatch) -> None:
             assert path == _look_at_tools.LOOK_AT_PATH
             return SimpleNamespace(is_success=True, json=lambda: body)
 
-    monkeypatch.setattr(_look_at_tools, "_caller", lambda bot_id: ("operator", None))
+    monkeypatch.setattr(_look_at_tools, "_caller", lambda bot_id: SimpleNamespace(user_id="operator"))
     monkeypatch.setattr(_look_at_tools, "_http", lambda: _Http())
 
 

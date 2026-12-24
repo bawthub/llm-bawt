@@ -203,7 +203,7 @@ def test_unverified_caller_reads_nothing(pg, monkeypatch):
     def refuse():
         raise BotAccessError("caller_unavailable")
     monkeypatch.setattr(bot_access_identity, "trusted_caller", refuse)
-    assert _read() == {"error": "caller_unavailable"}
+    assert _read() == {"error": "caller_unverified"}
 
 
 def test_html_text_keeps_words_and_drops_code():

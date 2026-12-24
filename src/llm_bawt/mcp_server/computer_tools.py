@@ -5,7 +5,6 @@ switch on in the companion app. See :mod:`llm_bawt.computer_control`.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Annotated, Any, Literal
 
@@ -15,6 +14,7 @@ from pydantic import Field
 from llm_bawt import computer_control as control
 from llm_bawt.bot_access import BotAccessError
 
+from .bot_access_identity import signed_caller
 from .registry import mcp
 
 log = logging.getLogger(__name__)
@@ -26,19 +26,6 @@ _MESSAGES = {
     control.UNCONFIRMED: "The computer took the action but never reported back. It may have happened: "
                          "take a screenshot before repeating it.",
 }
-
-
-def _caller(bot_id: str, arguments: dict):
-    from .bot_access_identity import trusted_caller
-    try:
-        caller = trusted_caller("computer_use", arguments)
-    except BotAccessError:
-        return "caller_unverified", None
-    if caller is None or not getattr(caller, "user_id", None):
-        return "caller_unverified", None
-    if caller.bot_id != bot_id:
-        return "caller_mismatch", None
-    return None, caller
 
 
 def build_action(action: str, x, y, text, button: str, count: int, amount) -> dict | str:
@@ -91,15 +78,14 @@ async def computer_use(
     computer: Annotated[str | None, Field(max_length=control.MAX_COMPUTER)] = None,
 ) -> list[Any]:
     """See and use the user's computer through the companion app."""
-    arguments = {"bot_id": bot_id, "action": action, "x": x, "y": y, "text": text,
-                 "button": button, "count": count, "amount": amount, "computer": computer}
     bot_id = (bot_id or "").strip().lower()
     request = build_action(action, x, y, text, button, count, amount)
     if isinstance(request, str):
         return [{"error": request}]
-    refusal, caller = await asyncio.to_thread(_caller, bot_id, arguments)
-    if refusal:
-        return [{"error": refusal}]
+    try:
+        caller = signed_caller(bot_id)
+    except BotAccessError as error:
+        return [{"error": error.code}]
     try:
         reply = await _ask(bot_id=bot_id, user_id=caller.user_id, action=request,
                            computer=(computer or "").strip() or None)

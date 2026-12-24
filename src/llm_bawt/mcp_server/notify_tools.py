@@ -24,6 +24,7 @@ from llm_bawt.integrations import notify_bell
 from llm_bawt.integrations.notify import Notifier
 from llm_bawt.integrations.notify_store import NotifyStore
 from llm_bawt.utils.config import Config
+from .bot_access_identity import signed_caller
 from .registry import mcp
 
 Identifier = Annotated[str, Field(min_length=1, max_length=64)]
@@ -44,17 +45,10 @@ def _bell_http() -> httpx.AsyncClient:
 
 def _check(bot_id: str):
     """``(refusal, caller)``: why this caller may not notify as ``bot_id``, or None."""
-    from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller()
-    except BotAccessError:
-        return "refused:caller_unverified", None
-    if caller is None:
-        # A push reaches a person's phone: an unsigned client never gets to
-        # speak as a bot by naming it.
-        return "refused:caller_unverified", None
-    if caller.bot_id != bot_id:
-        return "refused:caller_mismatch", None
+        caller = signed_caller(bot_id)
+    except BotAccessError as error:
+        return f"refused:{error.code}", None
     tags = BotTags().snapshot()
     if not tags.available:
         return "refused:policy_unavailable", None
@@ -77,19 +71,16 @@ def _resolve_link(link: str | None, bot_id: str, caller) -> tuple[str | None, st
         return link, None  # the notifier validates and normalizes it
     from urllib.parse import quote
     from .bot_access_identity import current_turn_trigger_message_id
-    message_id = current_turn_trigger_message_id(bot_id, getattr(caller, "user_id", None))
+    message_id = current_turn_trigger_message_id(bot_id, caller.user_id)
     if not message_id:
         return None, "refused:no_link"
     return f"/chat/{quote(bot_id, safe='')}?message={quote(message_id, safe='')}", None
 
 
-async def _record_bell(receipt: dict, *, bot_id: str, user_id: str | None, message: str,
+async def _record_bell(receipt: dict, *, bot_id: str, user_id: str, message: str,
                        title: str | None, urgency: str, link: str | None) -> None:
     """Best-effort bell entry for a delivered push; never changes the receipt."""
     if not notify_bell.delivered(str(receipt.get("result", ""))) or not receipt.get("id"):
-        return
-    if not user_id:
-        notify_bell.logger.warning("notify bell %s not recorded: no caller user", receipt["id"])
         return
     try:
         sender = await asyncio.to_thread(notify_module.sender_name, bot_id)
@@ -128,23 +119,13 @@ async def notify_user(
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, title=title, urgency=urgency, link=link, dedupe_key=dedupe_key,
-            user_id=getattr(caller, "user_id", None))
-    await _record_bell(receipt, bot_id=bot_id, user_id=getattr(caller, "user_id", None),
+            user_id=caller.user_id)
+    await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id,
                        message=message, title=title, urgency=urgency, link=link)
     return receipt
 
 
 NotificationKind = Literal["bot_reply", "push", "approval", "agent_task", "alert", "other"]
-
-
-def _caller_user() -> str | None:
-    """The signed caller's user: whose bell this reads. None when unverified."""
-    from .bot_access_identity import trusted_caller
-    try:
-        caller = trusted_caller()
-    except BotAccessError:
-        return None
-    return getattr(caller, "user_id", None) if caller is not None else None
 
 
 @mcp.tool()
@@ -155,9 +136,10 @@ async def notifications_list(
     limit: Annotated[int, Field(ge=1, le=100)] = 20,
 ) -> dict:
     """Read what the user's notification bell recorded (TASK-2066). Read-only."""
-    user_id = await asyncio.to_thread(_caller_user)
-    if not user_id:
-        return {"error": "caller_unverified"}
+    try:
+        user_id = signed_caller().user_id
+    except BotAccessError as error:
+        return {"error": error.code}
     params = {"user": user_id, "limit": str(limit)}
     for key, value in (("kind", kind), ("since", since)):
         if value:

@@ -109,6 +109,9 @@ def record_gate(store, name: str, received: dict[str, Any], caller_context: dict
     arguments, so the approved replay is the exact call the person saw.
     """
     label, severity, prompt_for, bind = GATED_TOOLS[name]
+    # The card and the signature name the sender: never take another bot's word for it.
+    if "bot_id" in received and str(received["bot_id"] or "").strip().lower() != caller_context["bot_id"]:
+        raise GateRefused("caller_mismatch: bot_id must be your own bot slug")
     arguments = bind(dict(received))
     invocation_hash = canonical_invocation_hash(name, arguments)
     row, created = store.record_mcp_request(

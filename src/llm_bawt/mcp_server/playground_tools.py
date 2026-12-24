@@ -43,6 +43,7 @@ from llm_bawt.playground.service import (
 from llm_bawt.playground.store import ReviseRefused, public_view, status_of
 from llm_bawt.task_refs import task_ref
 
+from .bot_access_identity import signed_caller
 from .registry import mcp
 
 MAX_TITLE = 200
@@ -54,19 +55,6 @@ _REVISE_REFUSALS = {
     "trashed": "replaces: the user moved that artifact to Trash; send a new artifact without replaces",
     "expired": "replaces: the user deleted that artifact; send a new artifact without replaces",
 }
-
-
-def _caller(bot_id: str):
-    from .bot_access_identity import trusted_caller
-    try:
-        caller = trusted_caller()
-    except BotAccessError:
-        return "caller_unverified", None
-    if caller is None or not getattr(caller, "user_id", None):
-        return "caller_unverified", None
-    if caller.bot_id != bot_id:
-        return "caller_mismatch", None
-    return None, caller
 
 
 def _max_bytes() -> int:
@@ -171,9 +159,10 @@ async def playground_send(
         return {"error": "format is required with content"}
     if replaces and len(replaces) > MAX_ID:
         return {"error": _REVISE_REFUSALS["not_found"]}
-    refusal, caller = await asyncio.to_thread(_caller, bot_id)
-    if refusal:
-        return {"error": refusal}
+    try:
+        caller = signed_caller(bot_id)
+    except BotAccessError as error:
+        return {"error": error.code}
     task, task_error = await _task(task_id, revising=bool(replaces))
     if task_error:
         return {"error": task_error}
@@ -302,12 +291,8 @@ async def playground_read(
     ``next_offset`` continues a long text. Read-only: nothing is marked read
     or changed.
     """
-    from .bot_access_identity import trusted_caller
     try:
-        caller = trusted_caller()
-        if caller is None or not caller.user_id:
-            return {"error": "caller_unverified"}
-        return await asyncio.to_thread(_read, caller, (id or "").strip() or None,
+        return await asyncio.to_thread(_read, signed_caller(), (id or "").strip() or None,
                                        query or "", offset)
     except BotAccessError as error:
         return {"error": error.code}

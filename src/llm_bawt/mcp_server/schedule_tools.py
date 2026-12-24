@@ -30,6 +30,7 @@ from pydantic import Field
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_tags import BehaviorTag, BotTags
 from llm_bawt.task_refs import short_task_ref
+from .bot_access_identity import signed_caller
 from .registry import mcp
 from .task_api import path_id
 
@@ -51,17 +52,6 @@ def _error(error: str, message: str, **extra: Any) -> str:
 
 def _now() -> datetime:
     return datetime.now(dt_timezone.utc)
-
-
-def _caller():
-    from .bot_access_identity import trusted_caller
-    try:
-        caller = trusted_caller()
-    except BotAccessError:
-        return None
-    if caller is None or not caller.bot_id or not caller.user_id:
-        return None
-    return caller
 
 
 def current_turn_task() -> str | None:
@@ -212,8 +202,9 @@ async def schedule_wakeup(
     once on recovery. Reusing idempotency_key returns the original.
     list / cancel(schedule_id): wake-ups you created or that target you.
     """
-    caller = _caller()
-    if caller is None:
+    try:
+        caller = signed_caller()
+    except BotAccessError:
         return _error("unauthorized", "a signed bot turn is required")
     bot, user = caller.bot_id.strip().lower(), caller.user_id.strip().lower()
     from llm_bawt.service.prompt_schedule_management import (

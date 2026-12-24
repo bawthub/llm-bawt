@@ -6,13 +6,13 @@ the event and acknowledgement contract.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from llm_bawt import ui_navigation as nav
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.task_refs import task_ref
 
+from .bot_access_identity import signed_caller
 from .registry import mcp
 
 log = logging.getLogger(__name__)
@@ -25,19 +25,6 @@ _RESULTS = {
     nav.UNCONFIRMED: "An app window accepted the request but did not confirm the move; "
                      "don't assume the user now sees {path}. The link stays in your chat.",
 }
-
-
-def _caller(bot_id: str):
-    from .bot_access_identity import trusted_caller
-    try:
-        caller = trusted_caller()
-    except BotAccessError:
-        return "caller_unverified", None
-    if caller is None or not getattr(caller, "user_id", None):
-        return "caller_unverified", None
-    if caller.bot_id != bot_id:
-        return "caller_mismatch", None
-    return None, caller
 
 
 async def _publish(event: dict) -> str:
@@ -77,9 +64,10 @@ async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None =
             return {"error": "give task=TASK-N for a card, or path as an in-app path such as /tasks?view=board"}
     if reason and len(reason) > nav.MAX_REASON:
         return {"error": f"reason must be at most {nav.MAX_REASON} characters"}
-    refusal, caller = await asyncio.to_thread(_caller, bot_id)
-    if refusal:
-        return {"error": refusal}
+    try:
+        caller = signed_caller(bot_id)
+    except BotAccessError as error:
+        return {"error": error.code}
     event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref)
     try:
         outcome = await _publish(event)

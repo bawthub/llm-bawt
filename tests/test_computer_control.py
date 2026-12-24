@@ -145,7 +145,7 @@ def _tool(monkeypatch, reply, caller=SimpleNamespace(bot_id="vex", user_id=USER)
         return reply
 
     monkeypatch.setattr(computer_tools, "_ask", ask)
-    monkeypatch.setattr(bot_access_identity, "trusted_caller", lambda name, args: caller)
+    monkeypatch.setattr(bot_access_identity, "trusted_caller", lambda: caller)
     return asked
 
 
