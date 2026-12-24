@@ -5,6 +5,8 @@ registration. The cap exists because inter-bot task-report deliveries
 (12-16k chars each) were seeded verbatim, tripling fresh-session base cost.
 """
 
+import pytest
+
 from llm_bawt.service.routes.history_seed import cap_seed_contents
 from llm_bawt.setting_definitions import setting_default
 
@@ -24,21 +26,17 @@ def test_exactly_at_cap_untouched() -> None:
     assert trimmed == 0
 
 
-def test_oversized_user_message_trimmed_with_marker() -> None:
-    body = "A" * 5000
-    contents, trimmed = cap_seed_contents([("user", body)], cap=3000)
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_oversized_message_keeps_its_start_and_more_of_its_end(role: str) -> None:
+    body = "A" * 1000 + "x" * 2000 + "Z" * 2000
+    contents, trimmed = cap_seed_contents([(role, body)], cap=3000)
     assert trimmed == 1
-    assert contents[0].startswith("A" * 3000)
-    assert "trimmed 2000 chars for session seed" in contents[0]
-    assert "messages_get" in contents[0]
+    start, marker, end = contents[0].split("\n")
+    assert (start, end) == ("A" * 1000, "Z" * 2000)
+    assert "trimmed 2000 chars for session seed" in marker
+    assert "messages_get" in marker
     # Trimmed result must actually be smaller than the original.
     assert len(contents[0]) < len(body)
-
-
-def test_oversized_assistant_message_trimmed() -> None:
-    contents, trimmed = cap_seed_contents([("assistant", "B" * 4000)], cap=1000)
-    assert trimmed == 1
-    assert len(contents[0]) < 4000
 
 
 def test_summary_rows_exempt_from_cap() -> None:

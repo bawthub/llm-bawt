@@ -194,7 +194,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_CONVERSATION,
         label="Seed per-message char cap",
         help=(
-            "Longest a single earlier message can be when a new session starts; longer ones are cut. 0 means no limit."
+            "Longest a single earlier message can be when a new session starts; longer ones keep "
+            "their start and end and lose the middle. 0 means no limit."
         ),
     ),
     "compact_context": SettingDefinition(

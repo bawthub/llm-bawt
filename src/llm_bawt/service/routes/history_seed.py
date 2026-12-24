@@ -20,8 +20,10 @@ def cap_seed_contents(
 ) -> tuple[list[str], int]:
     """Apply the per-message seed char cap (TASK-785). Pure, unit-tested.
 
-    Truncates oversized ``user``/``assistant`` contents at ``cap`` chars with a
-    marker pointing at durable chat history. Other roles (``summary`` — already
+    Cuts the middle out of oversized ``user``/``assistant`` contents, keeping
+    ``cap`` chars around a marker pointing at durable chat history: a third from
+    the start, the rest from the end, where bots put their results (TASK-4050).
+    Other roles (``summary`` — already
     the dense representation, bounded by summary_count) pass through untouched.
     ``cap <= 0`` disables (pre-785 behavior). Returns (contents, trimmed_count).
     """
@@ -32,10 +34,12 @@ def cap_seed_contents(
             contents.append(content)
             continue
         dropped = len(content) - cap
+        head = cap // 3
         contents.append(
-            content[:cap].rstrip()
+            content[:head].rstrip()
             + f"\n[... trimmed {dropped} chars for session seed — "
-            "full text is in durable chat history (messages_get)]"
+            "full text is in durable chat history (messages_get)]\n"
+            + content[head + dropped:].lstrip()
         )
         trimmed += 1
     return contents, trimmed
