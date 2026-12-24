@@ -127,34 +127,38 @@ def test_no_service_loads_dotenv_unless_exempt():
     assert not stale, f"These no longer load .env; delete their EXEMPT entries: {stale}"
 
 
-_OAUTH_NAMES = (
+_OPTIONAL_NAMES = (
     "LLM_BAWT_MCP_OAUTH_RESOURCE",
     "LLM_BAWT_MCP_OAUTH_ISSUER",
     "LLM_BAWT_MCP_OAUTH_PRINCIPALS",
     "LLM_BAWT_MCP_OAUTH_INTROSPECT_URL",
+    "LLM_BAWT_API_AUTH_MODE",
+    "LLM_BAWT_API_AUTH_MODE_FORCE",
+    "LLM_BAWT_MCP_AUTH_MODE",
+    "LLM_BAWT_MCP_AUTH_MODE_FORCE",
 )
 _FALLBACK = "PYTHONDONTWRITEBYTECODE=1"
 
 
-def _oauth_entries(service):
-    return [str(entry) for entry in service.get("environment", []) if "LLM_BAWT_MCP_OAUTH_" in str(entry)]
+def _optional_entries(service):
+    return [str(entry) for entry in service.get("environment", []) if str(entry).startswith("${") and _FALLBACK in str(entry)]
 
 
-def test_optional_oauth_compose_entries_are_app_only_and_repeat_a_fixed_assignment():
+def test_optional_compose_entries_are_app_only_and_repeat_a_fixed_assignment():
     refs = {
-        (path.name, name): _oauth_entries(service)
+        (path.name, name): _optional_entries(service)
         for path in _compose_files()
         for name, service in _services(path).items()
-        if _oauth_entries(service)
+        if _optional_entries(service)
     }
     assert refs == {("docker-compose.yml", "app"): [
-        f"${{{name}+{name}=}}${{{name}-{_FALLBACK}}}" for name in _OAUTH_NAMES
+        f"${{{name}+{name}=}}${{{name}-{_FALLBACK}}}" for name in _OPTIONAL_NAMES
     ]}
     assert _FALLBACK in _services(ROOT / "docker-compose.yml")["app"]["environment"]
 
 
 @host_only
-def test_compose_resolves_optional_oauth_names_without_nulls(tmp_path):
+def test_compose_resolves_optional_names_without_nulls(tmp_path):
     """Exercise the native Compose output consumed by the named app renderer."""
     env = {"PATH": os.defpath + os.pathsep + os.environ.get("PATH", ""),
            "HOME": str(tmp_path), "DOCKER_CONFIG": str(tmp_path),
@@ -183,12 +187,13 @@ def test_compose_resolves_optional_oauth_names_without_nulls(tmp_path):
         return result.stdout
 
     before = render(app, {}, "--format", "json")
-    wired = {**app, "environment": [_FALLBACK, *_oauth_entries(_services(ROOT / "docker-compose.yml")["app"])]}
+    wired = {**app, "environment": [_FALLBACK, *_optional_entries(_services(ROOT / "docker-compose.yml")["app"])]}
     assert render(wired, {"UNRELATED": "fixture"}, "--format", "json") == before
     assert render(wired, {}, "--hash") == render(app, {}, "--hash")
-    all_set = dict(zip(_OAUTH_NAMES, ("http://localhost:8001/mcp", "https://hub.example.test/api/auth",
-                                     "owner, ops", "http://frontend:3002"), strict=True))
-    for inputs in (all_set, {_OAUTH_NAMES[0]: ""}, {_OAUTH_NAMES[1]: all_set[_OAUTH_NAMES[1]]}):
+    all_set = dict(zip(_OPTIONAL_NAMES, ("http://localhost:8001/mcp", "https://hub.example.test/api/auth",
+                                     "owner, ops", "http://frontend:3002",
+                                     "enforce", "log", "enforce", "log"), strict=True))
+    for inputs in (all_set, {_OPTIONAL_NAMES[0]: ""}, {_OPTIONAL_NAMES[1]: all_set[_OPTIONAL_NAMES[1]]}):
         actual = json.loads(render(wired, inputs | {"UNRELATED": "fixture"}, "--format", "json"))
         assert actual["services"]["app"]["environment"] == {"PYTHONDONTWRITEBYTECODE": "1", **inputs}
         actual["services"]["app"]["environment"] = {"PYTHONDONTWRITEBYTECODE": "1"}

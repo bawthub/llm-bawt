@@ -37,7 +37,7 @@ services:
     # playwright-core version) when it answers, else from a local SwiftShader
     # browser. Unset = always local. Its args replace the config's launchOptions.
     entrypoint: ["node", "/etc/playwright-mcp-start.mjs"]
-    command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0", "--allowed-hosts", "*", "--snapshot-mode", "none", "--viewport-size", "1280x720", "--config", "/etc/playwright-gpu.json"]
+    command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0", "--allowed-hosts", "playwright-mcp:8931", "--snapshot-mode", "none", "--viewport-size", "1280x720", "--config", "/etc/playwright-gpu.json"]
     environment:
       - DEBUG=pw:browser
       - PLAYWRIGHT_MCP_TIMEOUT_ACTION=15000

@@ -65,6 +65,11 @@ services:
       - ${LLM_BAWT_MCP_OAUTH_ISSUER+LLM_BAWT_MCP_OAUTH_ISSUER=}${LLM_BAWT_MCP_OAUTH_ISSUER-PYTHONDONTWRITEBYTECODE=1}
       - ${LLM_BAWT_MCP_OAUTH_PRINCIPALS+LLM_BAWT_MCP_OAUTH_PRINCIPALS=}${LLM_BAWT_MCP_OAUTH_PRINCIPALS-PYTHONDONTWRITEBYTECODE=1}
       - ${LLM_BAWT_MCP_OAUTH_INTROSPECT_URL+LLM_BAWT_MCP_OAUTH_INTROSPECT_URL=}${LLM_BAWT_MCP_OAUTH_INTROSPECT_URL-PYTHONDONTWRITEBYTECODE=1}
+      # Login checks on :8642 and :8001 (docs/API_AUTH.md, docs/MCP_SERVER.md).
+      - ${LLM_BAWT_API_AUTH_MODE+LLM_BAWT_API_AUTH_MODE=}${LLM_BAWT_API_AUTH_MODE-PYTHONDONTWRITEBYTECODE=1}
+      - ${LLM_BAWT_API_AUTH_MODE_FORCE+LLM_BAWT_API_AUTH_MODE_FORCE=}${LLM_BAWT_API_AUTH_MODE_FORCE-PYTHONDONTWRITEBYTECODE=1}
+      - ${LLM_BAWT_MCP_AUTH_MODE+LLM_BAWT_MCP_AUTH_MODE=}${LLM_BAWT_MCP_AUTH_MODE-PYTHONDONTWRITEBYTECODE=1}
+      - ${LLM_BAWT_MCP_AUTH_MODE_FORCE+LLM_BAWT_MCP_AUTH_MODE_FORCE=}${LLM_BAWT_MCP_AUTH_MODE_FORCE-PYTHONDONTWRITEBYTECODE=1}
       # TASK-1474: never READ bytecode from the checkout either. A __pycache__
       # .pyc beside the source would run instead of it; with a prefix Python
       # looks only here (container-local, outside every mount). The config
@@ -362,8 +367,10 @@ services:
       - REDISCLI_AUTH=${LLM_BAWT_REDIS_PASSWORD:-}
     # No host port: redis carries the agent bridge transport, so only
     # compose-network clients (redis://redis:6379) may reach it.
-    volumes:
-      - redis-data:/data
+    # The image declares a /data volume; keep it in memory so no snapshot an
+    # earlier version saved is ever loaded back.
+    tmpfs:
+      - /data
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "[ -n \"$$REDISCLI_AUTH\" ] || unset REDISCLI_AUTH; redis-cli ping | grep -q PONG"]
@@ -492,14 +499,12 @@ services:
       - ${HOME}/.config/claude-code-bridge/.claude.json:/home/bridge/.claude.json
       # TASK-636: credential bind mount REMOVED — the bridge fetches tokens
       # from the app's broker endpoint (DB-backed, encrypted at rest).
-      # Bridge SSH identity. Default = the host operator's ~/.ssh (echo today,
-      # for non-GitHub SSH targets). NOTE: tenant GitHub auth no longer relies on
-      # a hand-made deploy key — it uses the provider-connect git credential
-      # helper (device-flow GitHub App → auto-refreshing installation tokens over
-      # HTTPS), enabled with GIT_CONFIG_* env as in bawthub's tenant compose
-      # (deploy/compose/docker-compose.base.yml). BRIDGE_SSH_DIR remains
-      # available for any non-GitHub SSH remotes a bridge still needs.
-      - ${BRIDGE_SSH_DIR:-${HOME}/.ssh}:/home/bridge/.ssh:ro
+      # Bridge SSH identity. By default the bridge generates its own key in this
+      # volume (agent_bridge/ssh_identity.py), so agents never see a person's
+      # keys; authorize its public key where bots need SSH. GitHub needs none
+      # (provider-connect credential helper). BRIDGE_SSH_DIR mounts an existing
+      # directory instead, read-only: every bot can read the keys in it.
+      - ${BRIDGE_SSH_DIR:-bridge-ssh}:/home/bridge/.ssh${BRIDGE_SSH_DIR:+:ro}
       - ${HOME}/.config/claude-code-bridge/ssh_config:/etc/ssh/ssh_config:ro
       # TASK-636: codex auth.json bind mount REMOVED — the proxy adapter
       # resolves tokens via the broker endpoint (DB-backed, encrypted at rest).
@@ -555,8 +560,6 @@ services:
     devices:
       - nvidia.com/gpu=all
     ipc: host  # Required for vLLM multiprocess engine shared memory
-    security_opt:
-      - apparmor:unconfined  # AppArmor not available on this kernel; nvidia-ctk owns daemon.json
     # TASK-1476: no env_file (see the app).
     environment:
       # This root-running service also bind-mounts ./src in development. Never
@@ -730,8 +733,8 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    ports:
-      - "${PLAYWRIGHT_MCP_PORT:-8931}:8931"
+    # No host port: the browser has no login, and it reaches everything on this
+    # network. Bots call it by service name, the only Host it answers to.
     # Token-cost guard:
     #   --snapshot-mode=none — stops the MCP server from bundling the full
     #     accessibility tree onto EVERY action result. The auto-snapshot was
@@ -743,7 +746,7 @@ services:
     #     tokens vs ~10K for retina-default). One bot's playwright work was
     #     vaporizing budget in 2hr windows before these were set; see 2026-05-13
     #     chat + TASK-218 (lifecycle resilience).
-    command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0", "--allowed-hosts", "*", "--snapshot-mode", "none", "--viewport-size", "1280x720"]
+    command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0", "--allowed-hosts", "playwright-mcp:8931", "--snapshot-mode", "none", "--viewport-size", "1280x720"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
       # The LAN host's names and address are deployment data (.env); see .env.docker.
@@ -813,7 +816,7 @@ services:
 
 volumes:
   skill-sources:
-  redis-data:
+  bridge-ssh:
   # TASK-1472: fixed name so BawtHub's separate compose project can mount it
   # as an external volume (bring `app` up first; it creates the volume).
   bawthub-service-token:

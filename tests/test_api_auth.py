@@ -57,6 +57,15 @@ def test_first_read_adopts_stored_mode_and_env_default_only_when_absent():
     assert ModeResolver(Store({"api_auth_mode": "bogus"}), environ={}, clock=clock).mode() == "enforce"
 
 
+def test_an_open_api_is_logged_when_the_mode_turns_off_not_on_every_read(caplog):
+    clock, store = Clock(), Store({})
+    resolver = ModeResolver(store, environ={}, clock=clock)
+    for _ in range(3):
+        resolver.mode()
+        clock.t += 60
+    assert [r.levelname for r in caplog.records if "login checks are disabled" in r.message] == ["WARNING"]
+
+
 def test_warm_failure_keeps_enforce_then_recovery_and_rollback():
     clock, store = Clock(), Store({"api_auth_mode": "enforce"})
     r = ModeResolver(store, environ={"LLM_BAWT_API_AUTH_MODE": "off"}, clock=clock)

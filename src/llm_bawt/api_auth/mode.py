@@ -91,6 +91,9 @@ class ModeResolver:
                 self._denylist = frozenset(str(p) for p in deny)
             else:  # a garbled denylist keeps the last good one, never empties it
                 logger.error("%s is not a list; keeping the previous denylist", DENYLIST_KEY)
+            if mode == "off" and self._mode != "off":
+                logger.warning("%s is off: login checks are disabled, so anyone who can reach this "
+                               "port can read chats and drive agents (docs/API_AUTH.md)", self._key)
             if self._failing:
                 logger.info("API auth settings readable again; mode %s", mode)
             self._mode, self._read_at, self._failing = mode, self._clock(), False
