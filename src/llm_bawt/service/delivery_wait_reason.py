@@ -1,16 +1,17 @@
-"""Why a QUEUED ordinary chat delivery is still waiting (TASK-1676).
+"""Why a QUEUED delivery is still waiting (TASK-1676).
 
-A queued chat send waits for one of two things: the target's running turn,
+A queued message waits for one of two things: the target's running turn,
 or a live system gate (an ops quiesce hold, or an operator freeze). The chat
 UI labels the wait, so every QUEUED surface (the composer receipt, the
 hydrate rows, the lifecycle event) carries the same readout::
 
-    {"kind": "turn_running" | "system_hold", "gate": "quiesce" | "freeze" | None}
+    {"kind": "turn_running" | "system_hold", "gate": "quiesce" | "freeze" | "user_stop" | None}
 
-It asks the gate exactly as the delivery claim does for a user's own chat:
-the ``delivery_claim`` actor, with the target's user-Stop hold exempt, since
-that hold lets the user's chat run ahead (TASK-1327). A readout only: it
-takes no lock and decides nothing.
+It asks the gate exactly as the delivery claim does: the ``delivery_claim``
+actor, with the target's user-Stop hold exempt for the user's own chat, since
+that hold lets it run ahead (TASK-1327). A message from a bot or the system
+(:mod:`.held_messages`) does wait behind that hold. A readout only: it takes
+no lock and decides nothing.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import logging
 from typing import Any, Iterable
 
 from .turn_gates import DENY, GateActor, GateBlock, gate_blocks
+from .held_messages import is_held_message
 from .user_stop_hold import hold_owner
 
 logger = logging.getLogger(__name__)
@@ -27,56 +29,65 @@ TURN_RUNNING = "turn_running"
 SYSTEM_HOLD = "system_hold"
 GATE_QUIESCE = "quiesce"
 GATE_FREEZE = "freeze"
+GATE_USER_STOP = "user_stop"
 
 
 def reason_for(block: GateBlock | None) -> dict[str, Any]:
     """The wire reason for a delivery the gate ``block`` holds (None = no gate)."""
     if block is None:
         return {"kind": TURN_RUNNING, "gate": None}
+    if block.owner_id.startswith(hold_owner("")):
+        return {"kind": SYSTEM_HOLD, "gate": GATE_USER_STOP}
     return {"kind": SYSTEM_HOLD, "gate": GATE_FREEZE if block.mode == DENY else GATE_QUIESCE}
 
 
-def wait_reason(conn, target_bot_id: str) -> dict[str, Any]:
-    """The reason one ordinary chat row queued for ``target_bot_id`` waits."""
+def wait_reason(conn, target_bot_id: str, *, own_chat: bool = True) -> dict[str, Any]:
+    """The reason one row queued for ``target_bot_id`` waits: the user's own chat, or not."""
     block = gate_blocks(conn, target_bot_id, GateActor("delivery_claim"),
-                        exclude_owner_id=hold_owner(target_bot_id))
+                        exclude_owner_id=hold_owner(target_bot_id) if own_chat else None)
     return reason_for(block)
 
 
-def wait_reasons(conn, target_bot_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """:func:`wait_reason` for each distinct target, one gate read per target."""
-    return {bot: wait_reason(conn, bot) for bot in sorted(set(target_bot_ids))}
+def wait_reasons(conn, targets: Iterable[tuple[str, bool]]) -> dict[tuple[str, bool], dict[str, Any]]:
+    """:func:`wait_reason` for each distinct (target, own_chat), one gate read each."""
+    return {(bot, own): wait_reason(conn, bot, own_chat=own) for bot, own in sorted(set(targets))}
 
 
-def is_waiting_chat(record: Any) -> bool:
-    """Does ``record`` get a wait reason: a QUEUED ordinary chat row?"""
-    return record.status == "QUEUED" and bool((record.metadata or {}).get("ordinary_chat"))
+def _own_chat(record: Any) -> bool:
+    return bool((record.metadata or {}).get("ordinary_chat"))
 
 
-def annotate_rows(engine, records: list[Any], views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def is_waiting(record: Any) -> bool:
+    """Does ``record`` get a wait reason: a QUEUED chat send or held message?"""
+    return record.status == "QUEUED" and (_own_chat(record) or is_held_message(record))
+
+
+def annotate_rows(engine, records: list[Any], views: list[dict[str, Any]], *,
+                  held: bool = False) -> list[dict[str, Any]]:
     """Add ``wait_reason`` to each view whose record is a waiting chat row.
 
-    ``views`` are the records' projections, in the same order. A gate read
-    failure leaves the views unannotated: the UI then keeps its turn wording.
+    With ``held``, also to those of bot and system messages. ``views`` are the
+    records' projections, in the same order. A gate read failure leaves the
+    views unannotated: the UI then keeps its turn wording.
     """
-    targets = [record.target_bot_id for record in records if is_waiting_chat(record)]
-    if not targets or engine is None:
+    waiting = [(record, view) for record, view in zip(records, views)
+               if is_waiting(record) and (held or _own_chat(record))]
+    if not waiting or engine is None:
         return views
     try:
         with engine.connect() as conn:
-            reasons = wait_reasons(conn, targets)
+            reasons = wait_reasons(conn, [(r.target_bot_id, _own_chat(r)) for r, _ in waiting])
     except Exception:  # noqa: BLE001 - the listing never fails on its label (review r1 S1)
         logger.warning("could not read delivery wait reasons", exc_info=True)
         return views
-    for record, view in zip(records, views):
-        if is_waiting_chat(record):
-            view["wait_reason"] = reasons[record.target_bot_id]
+    for record, view in waiting:
+        view["wait_reason"] = reasons[(record.target_bot_id, _own_chat(record))]
     return views
 
 
 def record_wait_reason(engine, record: Any) -> dict[str, Any] | None:
-    """The reason for one record, or None when it isn't a waiting chat row."""
-    if engine is None or not is_waiting_chat(record):
+    """The reason for one record, or None when it isn't waiting in a chat."""
+    if engine is None or not is_waiting(record):
         return None
     with engine.connect() as conn:
-        return wait_reason(conn, record.target_bot_id)
+        return wait_reason(conn, record.target_bot_id, own_chat=_own_chat(record))

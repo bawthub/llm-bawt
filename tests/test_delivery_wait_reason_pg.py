@@ -89,6 +89,29 @@ def test_hydrate_rows_and_lifecycle_event_carry_the_reason(gated):
     assert event["wait_reason"] == HOLD
 
 
+def test_a_bot_message_waits_behind_a_user_stop_and_relabels(gated):
+    """TASK-4004: the hold the user's own chat runs past does hold a bot's message."""
+    from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
+
+    bot, sender = gated.bot(), gated.bot()
+    deliveries = InterBotDeliveryStore(gated.store.config)
+    gated.senders.append(sender)
+    record, _ = deliveries.enqueue(
+        sender_bot_id=sender, target_bot_id=bot, message="hi", user_message_id=str(uuid.uuid4()),
+        payload={"messages": [{"role": "user", "content": "hi"}], "bot_id": bot, "user": "u"},
+    )
+    spec = hold_spec(bot, 600)
+    gated.owners.append(spec.owner_id)
+    _activate(gated.store, spec)
+    event = asyncio.run(lifecycle_event(deliveries.engine, record, default_user="u"))
+    assert event["wait_reason"] == {"kind": "system_hold", "gate": "user_stop"}
+    assert event["held_message"]["message_id"] == record.user_message_id
+    assert event["held_message"]["text"] == "hi"
+    announced = []
+    republish_waiting(SimpleNamespace(store=deliveries, announce_lifecycle=announced.append, wake=lambda *a: None))
+    assert record.id in [row.id for row in announced]
+
+
 def _await_notifies(listener, payload: str, count: int) -> list[str]:
     """Read notifies until ``count`` carry ``payload``. A single poll() races the
     second NOTIFY still in flight on the socket (CI run 40895186485)."""

@@ -37,7 +37,7 @@ def test_listing_survives_a_gate_read_failure():
         def connect(self):
             raise RuntimeError("db down")
 
-    record = SimpleNamespace(status="QUEUED", metadata={"ordinary_chat": {}}, target_bot_id="b")
+    record = SimpleNamespace(status="QUEUED", metadata={"ordinary_chat": {"session_id": None}}, target_bot_id="b")
     assert annotate_rows(Broken(), [record], [{"delivery_id": "d"}]) == [{"delivery_id": "d"}]
 
 

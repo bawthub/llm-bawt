@@ -1,12 +1,12 @@
-"""Re-announce waiting chat deliveries when a system gate changes (TASK-1676).
+"""Re-announce waiting deliveries when a system gate changes (TASK-1676).
 
-A queued chat send's label says why it waits (:mod:`.delivery_wait_reason`).
+A queued message's label says why it waits (:mod:`.delivery_wait_reason`).
 That reason changes without the row changing: a quiesce or freeze opens or
 is released (often in the ops process, not this one), or its lease lapses.
 This loop hears every open and release on ``LISTEN system_gate_changed``
 (:func:`.turn_gates.notify_gate_change`) and arms a one-shot timer for the
 earliest live gate's expiry. On either, it republishes the lifecycle event of
-every QUEUED ordinary chat row, so each tab relabels through the normal live
+every QUEUED row a chat shows, so each tab relabels through the normal live
 event path, and wakes the dispatcher so a released head is claimed at once
 rather than at the next recovery pass.
 
@@ -30,6 +30,7 @@ from typing import Any
 from sqlalchemy import text as sa_text
 
 from ..ops.reconciler import JobCreatedWaiter
+from .delivery_wait_reason import is_waiting
 from .turn_gates import GATE_CHANGED_CHANNEL
 
 log = logging.getLogger(__name__)
@@ -39,9 +40,9 @@ RECONNECT_SECONDS = 5.0
 EXPIRY_SLACK_SECONDS = 0.5
 REPUBLISH_BATCH = 500
 
-_WAITING_CHAT = (
+_WAITING = (
     "SELECT id, ordinal FROM inter_bot_deliveries"
-    " WHERE status='QUEUED' AND COALESCE(metadata_json, '{}'::jsonb) ? 'ordinary_chat'"
+    " WHERE status='QUEUED'"
     " AND ordinal > :after ORDER BY ordinal LIMIT :limit"
 )
 _NEXT_EXPIRY = "SELECT min(expires_at) FROM system_gates WHERE released_at IS NULL AND expires_at > now()"
@@ -58,16 +59,16 @@ def next_expiry_wait(engine, *, now: datetime | None = None) -> float | None:
 
 
 def republish_waiting(dispatcher: Any) -> int:
-    """Announce every QUEUED chat row's lifecycle again and wake the dispatcher."""
+    """Announce the lifecycle of every QUEUED row a chat shows again and wake the dispatcher."""
     store = dispatcher.store
     announced, after = 0, -1
     while True:  # keyset pages, so every waiting row relabels (review r1 B2)
         with store.engine.connect() as conn:
-            page = conn.execute(sa_text(_WAITING_CHAT), {"after": after, "limit": REPUBLISH_BATCH}).all()
+            page = conn.execute(sa_text(_WAITING), {"after": after, "limit": REPUBLISH_BATCH}).all()
         for delivery_id, ordinal in page:
             after = ordinal
             record = store.get(delivery_id)
-            if record is not None and record.status == "QUEUED":
+            if record is not None and is_waiting(record):
                 dispatcher.announce_lifecycle(record)
                 announced += 1
         if len(page) < REPUBLISH_BATCH:

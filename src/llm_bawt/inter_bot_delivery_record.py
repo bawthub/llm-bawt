@@ -22,6 +22,16 @@ def _last_user_attachment_ids(payload: Any) -> tuple[str, ...]:
     return ()
 
 
+def _prompt_text(payload: Any) -> str | None:
+    """The last message's plain text; None when private, or a reset with no message."""
+    from .inter_bot_batch import last_text
+    from .sessions.private_prompts import PROMPT_KEY
+
+    if not isinstance(payload, dict) or PROMPT_KEY in payload or payload.get("inter_bot_reset_only"):
+        return None
+    return last_text(payload)
+
+
 def _steer_uncertain(record: "DeliveryRecord") -> dict[str, Any] | None:
     # Deferred: the steer fence imports DeliveryRecord from this module.
     from .inter_bot_delivery_steer_fence import steer_uncertain
@@ -81,6 +91,10 @@ class DeliveryRecord:
     delivery_user_id: str | None = None
     # TASK-3968: a private message's held words, for its sender's queue view only.
     private_text: str | None = field(default=None, repr=False)
+    # TASK-4004: the words the target will read, None for a private conversation.
+    prompt_text: str | None = field(default=None, repr=False)
+    # TASK-4004: the conversation the sender named; None = chosen at claim.
+    pinned_session_id: str | None = None
 
     @classmethod
     def from_mapping(cls, row: Any) -> "DeliveryRecord":
@@ -144,6 +158,8 @@ class DeliveryRecord:
             user_attachment_ids=_last_user_attachment_ids(payload),
             delivery_user_id=(payload.get("user") or None) if isinstance(payload, dict) else None,
             private_text=PRIVATE_PROMPTS.text(payload),
+            prompt_text=_prompt_text(payload),
+            pinned_session_id=(payload.get("session_id") or None) if isinstance(payload, dict) else None,
         )
 
     @property

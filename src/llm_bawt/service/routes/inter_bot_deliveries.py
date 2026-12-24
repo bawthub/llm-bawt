@@ -26,6 +26,7 @@ from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidI
 from ..dependencies import get_service
 from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply
 from ..delivery_wait_reason import annotate_rows
+from ..held_messages import held_messages
 from ..inter_bot_reply_view import ReplyViewMismatch, inter_bot_reply_view
 
 router = APIRouter()
@@ -166,6 +167,8 @@ def list_deliveries(
     task_id: str | None = Query(None, max_length=128),
     since: datetime | None = Query(None, description="Only rows created at/after this ISO time"),
     include_chat: bool = Query(True, description="Include users' chat queue rows and self-addressed rows"),
+    include_held: bool = Query(
+        False, description="Add held_message (and wait_reason) to waiting bot and system messages, scheduled ones included"),
     view: Literal["full", "compact"] = "full",
     limit: int = Query(50, ge=1, le=200),
 ):
@@ -184,11 +187,17 @@ def list_deliveries(
         task_id=task_id,
         since=since,
         limit=limit,
-        exclude_prompt_origin=True,
+        exclude_prompt_origin=not include_held,
         exclude_user_chat=not include_chat,
     )
     project = (lambda row: row.to_compact()) if view == "compact" else (lambda row: row.to_api())
-    views = annotate_rows(_dispatcher().store.engine, rows, [project(row) for row in rows])
+    engine = _dispatcher().store.engine
+    views = annotate_rows(engine, rows, [project(row) for row in rows], held=include_held)
+    if include_held:
+        held = held_messages(engine, rows, default_user=get_service().config.DEFAULT_USER)
+        for view_row in views:
+            if view_row["delivery_id"] in held:
+                view_row["held_message"] = held[view_row["delivery_id"]]
     _resolve_user_attachments(views)
     return {"deliveries": views, "total": len(rows)}
 
