@@ -28,7 +28,7 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
-from .schema import _ADVISORY_LOCK_NAME
+from .schema import _ADVISORY_LOCK_NAME, noop_ddl_skipped
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +160,8 @@ def upgrade_on_startup(engine: Engine | None) -> str | None:
                            current, heads[0])
         elif current != heads[0]:
             logger.info("schema: upgrading %s -> %s", current or "an unmarked database", heads[0])
-            command.upgrade(alembic_config(conn), "head")
+            with noop_ddl_skipped(conn):  # a running pg_dump must not block a start
+                command.upgrade(alembic_config(conn), "head")
         result = read_revision(conn)
     with _cache_lock:
         _upgraded[engine] = result

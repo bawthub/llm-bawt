@@ -215,6 +215,24 @@ def test_restart_bootstraps_succeed_while_a_dump_holds_every_table(full_store_db
     assert blocked == {}
 
 
+def test_the_first_upgrade_of_an_existing_install_succeeds_while_a_dump_runs(full_store_db):
+    """TASK-3977: every revision replays there, and none may wait for the dump."""
+    from llm_bawt.schema_bootstrap import bootstrap_full_store
+    from llm_bawt.utils import alembic_state
+    from llm_bawt.utils.db import get_shared_engine
+
+    config, plain_engine = full_store_db
+    engine = get_shared_engine(config)  # the service engine, with its lock_timeout
+    bootstrap_full_store(config, engine)
+    alembic_state._reset_cache_for_tests()
+    with plain_engine.connect() as dump, dump.begin():
+        tables = dump.execute(text(
+            "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname = 'public'"
+        )).scalars().all()
+        dump.exec_driver_sql(f"LOCK TABLE {', '.join(tables)} IN ACCESS SHARE MODE")
+        assert alembic_state.upgrade_on_startup(engine)
+
+
 def test_guarded_drop_constraint_still_drops_a_present_one(full_store_db):
     """TASK-3738: only a DROP that would change nothing is skipped."""
     from sqlalchemy.exc import ProgrammingError

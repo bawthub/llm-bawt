@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from weakref import WeakKeyDictionary, WeakSet
 
 from sqlalchemy import event, text
@@ -32,9 +33,10 @@ _guards: WeakSet[SchemaBootstrapGuard] = WeakSet()
 # partition), before the existence check. Lazy bootstraps run on first use after
 # a restart, with turns already running, so these deadlocked live traffic
 # (TASK-3320). A no-op ``DROP CONSTRAINT IF EXISTS`` takes ACCESS EXCLUSIVE too,
-# so even a running pg_dump blocked it and failed the bootstrap (TASK-3738).
-# Inside a guarded bootstrap, a single-clause statement of any of these kinds
-# that would change nothing runs as ``SELECT 1`` instead.
+# so even a running pg_dump blocked it and failed the bootstrap (TASK-3738);
+# so does a no-op ``DROP COLUMN IF EXISTS``.
+# Inside a guarded bootstrap or the startup migration, a single-clause statement
+# of any of these kinds that would change nothing runs as ``SELECT 1`` instead.
 _ADD_COLUMN = re.compile(
     r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)[^,;]*;?\s*$",
     re.I | re.S,
@@ -44,6 +46,11 @@ _CREATE_INDEX = re.compile(
 )
 _DROP_CONSTRAINT = re.compile(
     r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+(\"?\w+\"?)"
+    r"(?:\s+(?:CASCADE|RESTRICT))?\s*;?\s*$",
+    re.I,
+)
+_DROP_COLUMN = re.compile(
+    r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+DROP\s+(?:COLUMN\s+)?IF\s+EXISTS\s+(\"?\w+\"?)"
     r"(?:\s+(?:CASCADE|RESTRICT))?\s*;?\s*$",
     re.I,
 )
@@ -76,7 +83,30 @@ def _skip_noop_ddl(conn, cursor, statement, parameters, context, executemany):
         )
         if cursor.fetchone():
             return "SELECT 1", empty
+    dropped = _DROP_COLUMN.match(statement)
+    if dropped:
+        cursor.execute(
+            "SELECT 1 WHERE to_regclass(%(t)s) IS NOT NULL AND NOT EXISTS ("
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%(t)s)"
+            " AND attname = %(c)s AND attnum > 0 AND NOT attisdropped)",
+            {"t": dropped.group(1), "c": dropped.group(2).strip('"')},
+        )
+        if cursor.fetchone():
+            return "SELECT 1", empty
     return statement, parameters
+
+
+@contextmanager
+def noop_ddl_skipped(conn: Connection) -> Iterator[None]:
+    """Run ``conn``'s DDL without locking a table for a change it already has."""
+    if conn.dialect.name != "postgresql":
+        yield
+        return
+    event.listen(conn, "before_cursor_execute", _skip_noop_ddl, retval=True)
+    try:
+        yield
+    finally:
+        event.remove(conn, "before_cursor_execute", _skip_noop_ddl)
 
 
 class SchemaBootstrapGuard:
@@ -108,7 +138,6 @@ class SchemaBootstrapGuard:
 
             try:
                 with engine.begin() as conn:
-                    skip_listener = False
                     if conn.dialect.name == "postgresql":
                         conn.execute(
                             text(
@@ -117,13 +146,8 @@ class SchemaBootstrapGuard:
                             ),
                             {"schema_lock_name": _ADVISORY_LOCK_NAME},
                         )
-                        event.listen(conn, "before_cursor_execute", _skip_noop_ddl, retval=True)
-                        skip_listener = True
-                    try:
+                    with noop_ddl_skipped(conn):
                         bootstrap(conn)
-                    finally:
-                        if skip_listener:
-                            event.remove(conn, "before_cursor_execute", _skip_noop_ddl)
             except Exception:
                 logger.exception(
                     "Runtime schema bootstrap failed for scope %r", logical_scope
