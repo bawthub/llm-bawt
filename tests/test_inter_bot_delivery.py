@@ -1583,16 +1583,21 @@ def test_orphan_recovery_waits_for_the_turn_to_end_and_for_a_user_stop(delivery_
     assert recovered[0].metadata.get("restart_retry_pending") is True
 
 
-def test_orphan_recovery_leaves_an_accepted_reset_to_lease_recovery(delivery_store):
-    """Accepted resets still wait for lease expiry; a recorded Stop then wins
-    without discarding the ambiguous reset's no-replay evidence."""
+def test_orphan_recovery_settles_an_accepted_reset_once_its_turn_ends(delivery_store):
+    """An accepted reset waits while its turn is open. Once the turn has ended
+    it settles without waiting for the lease; a recorded Stop then wins without
+    discarding the ambiguous reset's no-replay evidence."""
+    from llm_bawt.service.turn_termination import TurnAbortCoordinator
+
     store, sender, target = delivery_store
-    reset, _ = _orphaned_claim(store, sender, target, policy=SessionPolicy.RESET_WITHOUT_HISTORY)
+    reset, _ = _orphaned_claim(store, sender, target, ended=False, policy=SessionPolicy.RESET_WITHOUT_HISTORY)
     assert store.mark_transport_accepted(reset.id, store.get(reset.id).claim_token or "")
     assert not [row for row in store.recover_expired(live_owner="dispatcher-new") if row.id == reset.id]
     assert store.get(reset.id).status == "DISPATCHING"
 
-    _expire_lease(store, reset.id)
+    assert TurnAbortCoordinator(TurnLogStore(store.config)).settle(
+        reset.turn_id, {"bridge_state": "cancelled", "confirmed": True, "source": "chat_stop"},
+    )
     recovered = [row for row in store.recover_expired(live_owner="dispatcher-new") if row.id == reset.id]
     assert recovered and recovered[0].status == "CANCELLED"
     assert recovered[0].metadata["new_session_ambiguous"] is True
