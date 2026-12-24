@@ -797,3 +797,68 @@ def test_stopped_call_reports_a_tool_error(client, monkeypatch):
     monkeypatch.setattr(mcp_client, "run_bounded", stopped)
     out = _executor(client).execute(ToolCall(name="memory_search", arguments={"query": "x"}, raw_text=""))
     assert tool_result_is_error(out) and "stopped" in out.lower()
+
+
+def _calling(client, monkeypatch, error):
+    def failed(coro, _timeout, stop=None):
+        coro.close()
+        raise error
+    monkeypatch.setattr(mcp_client, "run_bounded", failed)
+
+
+def test_a_timed_out_call_says_which_tool_how_long_and_what_to_do(client, monkeypatch):
+    from llm_bawt.integrations.ha_mcp.client import CallTimedOut
+    client.catalog("turn-token")
+    client._allowlist = None
+    client._catalog[0].read_only = True
+    _calling(client, monkeypatch, CallTimedOut(20))
+    with pytest.raises(mcp_client.BawtHubMcpToolError) as picture:
+        client.call_tool("turn-token", "generate_image", {"prompt": "x"}, tool_use_id="t")
+    assert "generate_image took longer than 240 seconds" in str(picture.value)
+    assert "before running it again" in str(picture.value)
+    with pytest.raises(mcp_client.BawtHubMcpToolError) as read:
+        client.call_tool("turn-token", client._catalog[0].name, {}, tool_use_id="t")
+    assert "longer than 20 seconds" in str(read.value) and "safe to try again" in str(read.value)
+
+
+def test_an_error_without_a_message_is_never_blank(client, monkeypatch):
+    _calling(client, monkeypatch, ConnectionResetError())
+    with pytest.raises(mcp_client.BawtHubMcpToolError, match="Error calling memory_search: ConnectionResetError"):
+        client.call_tool("turn-token", "memory_search", {}, tool_use_id="t")
+
+
+@pytest.mark.parametrize("with_stop", [False, True])
+def test_run_bounded_timeout_has_a_message(with_stop):
+    import threading
+    from llm_bawt.integrations.ha_mcp.client import run_bounded
+    with pytest.raises(TimeoutError, match="no answer within 0.05 seconds"):
+        run_bounded(asyncio.sleep(30), 0.05, stop=threading.Event() if with_stop else None)
+
+
+def test_slow_tools_get_longer_than_their_own_limit():
+    from llm_bawt import computer_control
+    from llm_bawt.integrations import email_account, youtube
+    from llm_bawt.media.clients import grok_media, openai_images
+    from llm_bawt.recall.contracts import MAX_SECONDS
+
+    def limit(name, **arguments):
+        return mcp_client.call_timeout(name, arguments, 20.0)
+
+    assert limit("generate_image") > max(openai_images.DEFAULT_TIMEOUT, grok_media.DEFAULT_TIMEOUT)
+    assert limit("computer_use") > computer_control.CLAIM_SECONDS + computer_control.RESULT_SECONDS
+    assert limit("context_recall") > MAX_SECONDS
+    assert limit("youtube_upload") > youtube.UPLOAD_TIMEOUT_S
+    assert limit("email_send") > email_account.TIMEOUT_S
+    assert limit("tasks_board") == 20.0
+
+
+def test_a_send_that_waits_for_its_reply_gets_the_time_it_asked_for():
+    def limit(**arguments):
+        return mcp_client.call_timeout("bots_send_message", arguments, 20.0)
+
+    assert limit() == 20.0
+    assert limit(timeout_seconds=600) == 20.0
+    assert limit(wait_for_reply=True) == 330.0
+    assert limit(wait_for_reply=True, timeout_seconds=600) == 630.0
+    assert limit(wait_for_reply=True, timeout_seconds="soon") == 330.0
+    assert limit(wait_for_reply=True, timeout_seconds=1) == 31.0

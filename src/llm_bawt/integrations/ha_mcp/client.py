@@ -31,6 +31,18 @@ class CallStopped(RuntimeError):
     """The user stopped the turn while this call was running (TASK-3483)."""
 
 
+class CallTimedOut(TimeoutError):
+    """The call didn't finish in time; it may still take effect on the other side."""
+
+    def __init__(self, timeout: float):
+        super().__init__(f"no answer within {timeout:g} seconds; it may still take effect")
+
+
+def error_text(error: BaseException) -> str:
+    """An error's message, or its type when it has none (a bare TimeoutError)."""
+    return str(error).strip() or type(error).__name__
+
+
 #: How often a running call checks whether the user pressed Stop.
 _STOP_POLL_SECONDS = 0.1
 
@@ -38,25 +50,23 @@ _STOP_POLL_SECONDS = 0.1
 def run_bounded(coro, timeout: float, stop: threading.Event | None = None):
     """Run a coroutine from sync code with a hard timeout.
 
-    Raises TimeoutError when the call doesn't finish in time; the outcome on
-    the Home Assistant side is then unknown (the request may still apply).
+    Raises CallTimedOut when the call doesn't finish in time; the outcome on
+    the other side is then unknown (the request may still apply).
     With ``stop``, setting it cancels the call and raises CallStopped.
     """
 
     async def _bounded():
-        if stop is None:
-            return await asyncio.wait_for(coro, timeout=timeout)
         task = asyncio.ensure_future(coro)
         deadline = asyncio.get_running_loop().time() + timeout
         while not task.done():
-            if stop.is_set():
+            if stop is not None and stop.is_set():
                 task.cancel()
                 raise CallStopped("stopped by the user")
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 task.cancel()
-                raise asyncio.TimeoutError()
-            await asyncio.wait({task}, timeout=min(_STOP_POLL_SECONDS, remaining))
+                raise CallTimedOut(timeout)
+            await asyncio.wait({task}, timeout=remaining if stop is None else min(_STOP_POLL_SECONDS, remaining))
         return task.result()
 
     try:
@@ -76,12 +86,10 @@ def run_bounded(coro, timeout: float, stop: threading.Event | None = None):
 
     thread = threading.Thread(target=_runner, daemon=True)
     thread.start()
-    # wait_for cancels local work at the deadline; allow a short grace for cleanup.
+    # _bounded cancels local work at the deadline; allow a short grace for cleanup.
     thread.join(timeout=timeout + 5)
     if thread.is_alive():
-        raise TimeoutError(
-            f"Home Assistant call did not finish within {timeout:.0f}s; outcome unknown"
-        )
+        raise CallTimedOut(timeout)
     if error is not None:
         raise error
     return result
@@ -215,8 +223,8 @@ class HomeAssistantNativeClient:
         try:
             result = self._run_async(self._call_tool_async(credentials, name, arguments))
         except Exception as e:
-            logger.error(f"HA tool call failed: {name}({arguments}): {e}")
-            raise HAToolError(f"Error calling HA tool {name}: {e}") from e
+            logger.error(f"HA tool call failed: {name}({arguments}): {error_text(e)}")
+            raise HAToolError(f"Error calling HA tool {name}: {error_text(e)}") from e
         text = self._extract_text(result)
         if getattr(result, "is_error", False) is True:
             raise HAToolError(text or f"HA tool {name} reported an error")

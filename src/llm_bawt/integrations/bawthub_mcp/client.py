@@ -30,7 +30,7 @@ from agent_bridge.mcp_call_context import (
 )
 
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER
-from ..ha_mcp.client import CallStopped, run_bounded
+from ..ha_mcp.client import CallStopped, CallTimedOut, error_text, run_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +39,36 @@ CALL_CONTEXT_BACKEND = "llm-bawt-chat"
 
 DEFAULT_MCP_BASE_URL = "http://127.0.0.1:8001"
 CATALOG_TTL_SECONDS = 300.0
-# Tools that work for longer than the default call timeout (TASK-3837).
-TOOL_TIMEOUT_SECONDS = {"pdf_convert": 300.0}
+# Tools that wait on something slow for longer than the default call timeout
+# (TASK-3837). Each limit is a little over the tool's own, so the tool's answer,
+# or its own error, arrives before the call is given up (TASK-4124).
+TOOL_TIMEOUT_SECONDS = {
+    "pdf_convert": 300.0,
+    "generate_image": 240.0,  # OpenAI's picture client waits up to 180 s
+    "speech_generate": 210.0,  # voice server: 190 s
+    "youtube_upload": 660.0,  # 600 s for the video itself
+    "computer_use": 60.0,  # 4 s for a computer to take it, 45 s to finish
+    "context_recall": 40.0,  # 30 s
+    "monitors_test": 45.0,  # 35 s
+    # One slow answer from the outside service takes these to 20-30 s.
+    **dict.fromkeys(("email_search", "email_read", "email_draft", "email_send"), 60.0),
+    **dict.fromkeys(("x_search", "x_counts"), 40.0),
+}
+# A send that waits for the other bot's reply takes as long as it asked to.
+SEND_WAIT_DEFAULT_SECONDS = 300.0
+SEND_WAIT_MARGIN_SECONDS = 30.0
 
+
+def call_timeout(name: str, arguments: dict[str, Any], default: float) -> float:
+    """How long this call may take before the client gives up on it."""
+    if name == "bots_send_message" and (
+            arguments.get("wait_for_reply") or arguments.get("fire_and_forget") is False):
+        try:
+            wait = float(arguments.get("timeout_seconds") or SEND_WAIT_DEFAULT_SECONDS)
+        except (TypeError, ValueError):
+            wait = SEND_WAIT_DEFAULT_SECONDS
+        return max(default, wait + SEND_WAIT_MARGIN_SECONDS)
+    return TOOL_TIMEOUT_SECONDS.get(name, default)
 
 
 class BawtHubMcpToolError(RuntimeError):
@@ -226,14 +253,22 @@ class BawtHubMcpClient:
         # approval_required; the decision comes back as a continuation turn.
         headers = self._headers(capability)
         stamped = {**arguments, MCP_CALL_CONTEXT_KEY: self._call_context(capability, name, arguments, tool_use_id)}
+        limit = call_timeout(name, arguments, self._timeout)
         try:
-            result = run_bounded(self._call_async(headers, name, stamped),
-                                 TOOL_TIMEOUT_SECONDS.get(name, self._timeout), stop=stop)
+            result = run_bounded(self._call_async(headers, name, stamped), limit, stop=stop)
         except CallStopped as error:
             raise BawtHubMcpToolError(f"Stopped: the user stopped the turn while {name} was running") from error
+        except CallTimedOut as error:
+            logger.warning("BawtHub MCP call gave up: %s: no answer within %g s", name, limit)
+            read_only = any(t.name == name and t.read_only for t in self._catalog)
+            raise BawtHubMcpToolError(
+                f"{name} took longer than {limit:g} seconds, so this call stopped waiting. " + (
+                    "It only reads, so it is safe to try again." if read_only else
+                    "It may still finish: tell the user, and check for its result before running it again.")
+            ) from error
         except Exception as error:
-            logger.warning("BawtHub MCP call failed: %s: %s", name, error)
-            raise BawtHubMcpToolError(f"Error calling {name}: {error}") from error
+            logger.warning("BawtHub MCP call failed: %s: %s", name, error_text(error))
+            raise BawtHubMcpToolError(f"Error calling {name}: {error_text(error)}") from error
         text, structured = self._result_parts(result)
         body = text or self._serialize_structured(structured)
         # Policy refusals arrive as is_error inside the structured content.
@@ -331,8 +366,8 @@ class BawtHubMcpClient:
         try:
             raw = run_bounded(self._list_async(headers), self._timeout)
         except Exception as error:
-            logger.warning("BawtHub MCP discovery failed: %s", error)
-            raise BawtHubMcpToolError(f"BawtHub tools are unavailable: {error}") from error
+            logger.warning("BawtHub MCP discovery failed: %s", error_text(error))
+            raise BawtHubMcpToolError(f"BawtHub tools are unavailable: {error_text(error)}") from error
         self._catalog = [
             McpToolDefinition(
                 name=t.name,
@@ -349,21 +384,30 @@ class BawtHubMcpClient:
         return self._catalog
 
     @asynccontextmanager
-    async def _session(self, headers: dict[str, str]):
+    async def _session(self, headers: dict[str, str], limit: float):
+        import httpx2
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
-        from mcp.shared._httpx_utils import create_mcp_http_client
+        from mcp.shared._httpx_utils import (
+            MCP_DEFAULT_SSE_READ_TIMEOUT,
+            MCP_DEFAULT_TIMEOUT,
+            create_mcp_http_client,
+        )
 
-        async with create_mcp_http_client(headers=headers) as http_client:
+        async with create_mcp_http_client(
+            headers=headers,
+            # The SDK stops reading after 300 s, less than some tools take.
+            timeout=httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=max(limit, MCP_DEFAULT_SSE_READ_TIMEOUT)),
+        ) as http_client:
             async with streamable_http_client(self._url, http_client=http_client) as (read, write, *_):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     yield session
 
     async def _list_async(self, headers: dict[str, str]):
-        async with self._session(headers) as session:
+        async with self._session(headers, self._timeout) as session:
             return (await session.list_tools()).tools
 
     async def _call_async(self, headers: dict[str, str], name: str, arguments: dict[str, Any]):
-        async with self._session(headers) as session:
+        async with self._session(headers, call_timeout(name, arguments, self._timeout)) as session:
             return await session.call_tool(name, arguments)
