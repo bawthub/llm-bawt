@@ -86,3 +86,18 @@ def test_ollama_url_alone_triggers_the_repair(engine):
     finally:
         with engine.begin() as conn:
             conn.execute(text("UPDATE access_paths SET base_url=NULL WHERE key IN ('ollama', 'ollama-anthropic')"))
+
+
+def test_deleting_a_model_clears_it_as_a_quota_fallback(engine, private_app_pg):
+    fallback = routes.put_endpoint(MODEL, "openai-api", routes.EndpointWrite(upstream_model_id="served"))["id"]
+    BotProfileStore(private_app_pg).upsert({
+        "slug": "fallback-probe", "name": "Probe", "description": "", "system_prompt": "x",
+        "secondary_endpoint_id": fallback})
+    try:
+        assert routes.delete_catalog_model(MODEL)["ok"]
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT secondary_endpoint_id FROM bot_profiles"
+                                     " WHERE slug='fallback-probe'")).scalar_one() is None
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM bot_profiles WHERE slug='fallback-probe'"))

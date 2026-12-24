@@ -267,8 +267,24 @@ def _refuse_if_setting_uses(conn, model_key: str, access_path_key: str | None = 
         )
 
 
+def _clear_quota_fallback(conn, endpoint_ids) -> None:
+    """Unset the quota fallback of bots using a deleted route.
+
+    The column has no foreign key, and a fallback that no longer exists blocks
+    the bot's next profile save (TASK-2836).
+    """
+    conn.execute(
+        text("UPDATE bot_profiles SET secondary_endpoint_id = NULL"
+             " WHERE secondary_endpoint_id = ANY(:ids)"),
+        {"ids": list(endpoint_ids)},
+    )
+
+
 def _delete_catalog_model(conn, model_key: str):
     """Delete one normalized model and cascade its unassigned endpoints."""
+    _clear_quota_fallback(conn, conn.execute(text(
+        "SELECT e.id FROM model_endpoints e JOIN models m ON m.id = e.model_id WHERE m.key = :key"),
+        {"key": model_key}).scalars())
     return conn.execute(
         text("DELETE FROM models WHERE key = :key RETURNING id"),
         {"key": model_key},
@@ -684,13 +700,7 @@ def delete_endpoint(endpoint_id: int):
         elif endpoint is not None:
             for access_key in [endpoint.access_key, *([twin[1]] if twin else [])]:
                 _refuse_if_setting_uses(conn, endpoint.model_key, access_key)
-        # TASK-2836: the column has no FK; a deleted quota-fallback route is
-        # cleared, so it never blocks the bot's next profile save.
-        conn.execute(
-            text("UPDATE bot_profiles SET secondary_endpoint_id = NULL"
-                 " WHERE secondary_endpoint_id = ANY(:ids)"),
-            {"ids": ids},
-        )
+        _clear_quota_fallback(conn, ids)
         row = conn.execute(
             text("DELETE FROM model_endpoints WHERE id = ANY(:ids) RETURNING id"),
             {"ids": ids},
