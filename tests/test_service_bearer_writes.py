@@ -249,6 +249,8 @@ OPEN_WRITES = {
     # setup
     "POST /v1/setup/seed",
     "POST /v1/setup/first-bot",
+    # setup_connection
+    "POST /v1/setup/connection",
     # setup_presets
     "POST PUT /v1/setup/bot-presets",
     # sessions

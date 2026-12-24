@@ -136,6 +136,13 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
         # fallback, not a live catalog answer.
         if item.get(CURATED_KEY) is True:
             row[CURATED_KEY] = True
+        # What a local server says about a model, for setup's pick (TASK-4077).
+        size = item.get("size_bytes")
+        if isinstance(size, int) and not isinstance(size, bool) and size > 0:
+            row["size_bytes"] = size
+        for fact in ("tools", "remote"):
+            if item.get(fact) is True:
+                row[fact] = True
         normalized.append(row)
     return normalized
 
@@ -691,6 +698,9 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
                 "context_estimated": estimated,
                 # The most this model can be set to (TASK-3744). A cloud model runs elsewhere.
                 "context_max": None if item.get("remote_host") else limit,
+                "size_bytes": item.get("size"),
+                "tools": isinstance(capabilities, list) and "tools" in capabilities,
+                "remote": bool(item.get("remote_host")),
             })
         return _normalize(rows)
 
@@ -722,6 +732,22 @@ class LlamaServerDiscoveryProvider(ModelDiscoveryProvider):
             ) from exc
         except ValueError as exc:
             raise ModelDiscoveryError(f"llama.cpp at {root} returned an invalid model list") from exc
+
+
+def _listing_fetcher(label: str, url: str) -> Callable[[str], tuple[bool, list[dict[str, Any]]]]:
+    """Fetcher for a provider whose model list is a plain OpenAI-style ``GET``."""
+
+    def fetch(api_key: str) -> tuple[bool, list[dict[str, Any]]]:
+        try:
+            response = httpx.get(url, headers={"Authorization": f"Bearer {api_key}"}, timeout=20.0)
+            response.raise_for_status()
+            data = response.json()["data"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("%s model list failed: %s", label, type(exc).__name__)
+            return False, []
+        return isinstance(data, list), data if isinstance(data, list) else []
+
+    return fetch
 
 
 def fetch_openai_api_models(api_key: str) -> tuple[bool, list[dict[str, Any]]]:
@@ -862,6 +888,24 @@ def _providers(config: Config | None = None, access: str | None = None) -> tuple
             ),
         ),
         KimiCodingDiscoveryProvider(config),
+        ExistingFetcherProvider(
+            aliases=("moonshot",),
+            label="Moonshot",
+            fetcher=_listing_fetcher("Moonshot", "https://api.moonshot.ai/v1/models"),
+            key_envs=("MOONSHOT_API_KEY", "LLM_BAWT_MOONSHOT_API_KEY"),
+            provider_id="moonshot",
+            config=config,
+            missing_key_message="Moonshot discovery requires a connected Moonshot key",
+        ),
+        ExistingFetcherProvider(
+            aliases=("zai",),
+            label="Z.AI",
+            fetcher=_listing_fetcher("Z.AI", "https://api.z.ai/api/paas/v4/models"),
+            key_envs=("ZAI_API_KEY", "Z_AI_API_KEY"),
+            provider_id="zai",
+            config=config,
+            missing_key_message="Z.AI discovery requires a connected Z.AI key",
+        ),
         OpenRouterDiscoveryProvider(),
         OllamaDiscoveryProvider(config, access),
         LlamaServerDiscoveryProvider(config),

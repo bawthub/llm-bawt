@@ -1,0 +1,160 @@
+"""Setup picks one model per connection and proves it answers (TASK-4077)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from llm_bawt.agent_backends.bridge_command import route_config
+from llm_bawt.agent_backends.bridge_run_events import AgentTurnError
+from llm_bawt.memory.model_catalog_migration import STANDARD_ACCESS_PATHS
+from llm_bawt.model_catalog import AccessPath
+from llm_bawt.service import setup_connection as sc
+from llm_bawt.service.routes.model_catalog import harness_for_agent_backend
+from llm_bawt.service.setup_models import CONNECTIONS, GB, display_name, recommend
+
+
+def rows(*ids, **facts):
+    return {i: {"id": i, **facts.get(i, {})} for i in ids}
+
+
+def picked(provider, listed, facts=None):
+    return [p.model_id for p in recommend(CONNECTIONS[provider], listed, facts)]
+
+
+@pytest.mark.parametrize("provider", sorted(CONNECTIONS))
+def test_every_connection_uses_a_route_a_bot_can_run_on(provider):
+    connection = CONNECTIONS[provider]
+    seed = next(s for s in STANDARD_ACCESS_PATHS if s.key == connection.access_key)
+    path = AccessPath(id=1, key=seed.key, vendor=seed.vendor, protocol=seed.protocol,
+                      base_url=seed.base_url, auth_mechanism=seed.auth_mechanism)
+    assert harness_for_agent_backend("claude-code", path)
+    assert connection.vendor == seed.vendor
+
+
+@pytest.mark.parametrize("provider, listed, expected", [
+    ("claude", ["claude-opus-5", "claude-opus-5-6", "claude-opus-5-6[1m]", "claude-fable-5-2", "claude-sonnet-5-6"],
+     ["claude-opus-5-6", "claude-sonnet-5-6"]),
+    ("anthropic-api", ["claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5"],
+     ["claude-sonnet-5-6", "claude-opus-5-6"]),
+    ("codex", ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"],
+     ["gpt-6.3-astra", "gpt-6.2-sol"]),
+    ("openai-api", ["gpt-live-1.2", "gpt-6.3-astra-healthcare", "gpt-6.3-astra", "gpt-image-2.6-flare", "gpt-6.2-sol"],
+     ["gpt-6.3-astra", "gpt-6.2-sol"]),
+    ("openrouter", ["deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash:free",
+                    "deepseek/deepseek-v4-flash", "anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.6:batch"],
+     ["deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.6"]),
+    ("moonshot", ["kimi-k3", "kimi-k3.1-pro", "moonshot-v1-8k-vision-preview"], ["kimi-k3.1-pro"]),
+    ("zai", ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.3-flashx-legal"], ["glm-5.4", "glm-5.3-flash"]),
+    # A renamed family still gets the newest chat model, never an image or voice one.
+    ("codex", ["gpt-9-nova", "gpt-image-9.5"], ["gpt-9-nova"]),
+    ("openai-api", ["gpt-image-9", "gpt-realtime-2"], []),
+])
+def test_the_newest_of_the_right_family_is_picked(provider, listed, expected):
+    assert picked(provider, rows(*listed)) == expected
+
+
+def test_a_list_with_prices_offers_its_cheapest_as_the_alternative():
+    listed = rows("grok-4.7", "grok-4.6", "grok-4.20-0309-non-reasoning", "grok-4.3", **{
+        "grok-4.7": {"text_price": 80000}, "grok-4.6": {"text_price": 80000},
+        "grok-4.20-0309-non-reasoning": {"text_price": 37500}, "grok-4.3": {"text_price": 37500}})
+    assert picked("xai", listed) == ["grok-4.7", "grok-4.20-0309-non-reasoning"]
+
+
+def test_a_local_pick_fits_the_graphics_card_and_can_use_tools():
+    listed = {name: {"id": name, "size_bytes": size * GB, "tools": tools} for name, size, tools in (
+        ("small", 4, True), ("middle", 9, True), ("large", 40, True), ("no-tools", 12, False))}
+    listed["cloud"] = {"id": "cloud", "tools": True, "remote": True}
+    card = {"graphics_usable": True, "graphics_memory_gb": 16, "memory_gb": 128}
+    assert picked("ollama", listed, card) == ["middle", "small"]
+    # A card the containers can't use doesn't count; half the memory does.
+    assert picked("ollama", listed, {**card, "graphics_usable": False}) == ["large", "middle"]
+    assert picked("ollama", listed, {}) == ["small", "middle"]
+    assert picked("ollama", {}, card) == []
+
+
+@pytest.mark.parametrize("model_id, description, expected", [
+    ("claude-opus-5-6", "Claude Opus 5.6 · 1M context", "Claude Opus 5.6"),
+    ("claude-opus-5-6", "", "Claude Opus 5.6"),
+    ("gpt-6.3-astra", "Our most capable and intuitive model.", "GPT-6.3 Astra"),
+    ("deepseek/deepseek-v4.1-flash", "DeepSeek: DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash"),
+    ("grok-4.20-0309-non-reasoning", "", "Grok 4.20 Non Reasoning"),
+    ("glm-5.4", "", "GLM-5.4"),
+])
+def test_names_read_the_way_the_company_writes_them(model_id, description, expected):
+    assert display_name(model_id, {"description": description}) == expected
+
+
+def test_route_config_carries_only_what_the_catalog_set():
+    assert route_config({"endpoint_id": 3, "access_path_provider": "openrouter"}) == {"endpoint_id": 3}
+    assert route_config({
+        "endpoint_id": 3, "harness": "claude-proxy", "access_path": "ollama-anthropic",
+        "access_path_provider": "local", "base_url": "http://host:11434", "responses_transport": " HTTP ",
+        "responses_strict_tools": "yes", "responses_apply_patch": True,
+    }) == {"endpoint_id": 3, "harness": "claude-proxy", "access_path": "ollama-anthropic",
+           "access_path_provider": "local", "base_url": "http://host:11434", "responses_transport": "http",
+           "responses_apply_patch": "freeform"}
+
+
+@pytest.fixture
+def env(monkeypatch):
+    listed = rows("deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.6", "x/other")
+    stored: dict = {}
+    reply = MagicMock()
+    store = SimpleNamespace(set_value=lambda *a: stored.__setitem__(a[2], a[3]), get_value=lambda *a: stored.get(a[2]))
+    monkeypatch.setattr(sc, "_listed", lambda *_a: listed)
+    monkeypatch.setattr(sc, "_register", lambda _c, _conn, row: list(listed).index(row["id"]) + 10)
+    monkeypatch.setattr(sc, "test_reply", reply)
+    monkeypatch.setattr(sc, "_small_jobs", lambda _c: True)
+    monkeypatch.setattr(sc.first_run, "install_facts", lambda _c: {})
+    monkeypatch.setattr(sc, "get_runtime_settings_store", lambda _c: store)
+    return SimpleNamespace(listed=listed, stored=stored, reply=reply)
+
+
+def test_a_connection_is_ready_only_after_a_reply_and_the_choice_is_kept(env):
+    result = sc.check(None, "openrouter")
+    assert (result["status"], result["endpoint_id"], result["model_count"]) == ("ready", 10, 3)
+    assert [o["name"] for o in result["options"]] == ["DeepSeek V4.1 Flash", "Claude Sonnet 5.6"]
+    env.reply.assert_called_once_with(None, 10, local=False)
+    assert sc.chosen_endpoint_id(None) == 10
+    assert sc.check(None, "openrouter", model_id="anthropic/claude-sonnet-5.6")["endpoint_id"] == 11
+    assert sc.chosen_endpoint_id(None) == 11
+
+
+@pytest.mark.parametrize("error, status", [
+    (AgentTurnError("HTTP 402: Insufficient credits", error_code="usage_exhausted"), "no_credit"),
+    (AgentTurnError("HTTP 400: Your credit balance is too low to access the Anthropic API."), "no_credit"),
+    (AgentTurnError("login expired", error_code="credential_expired"), "refused"),
+    (AgentTurnError("claude-code error: HTTP 401: Invalid API key"), "refused"),
+    (AgentTurnError("Timed out"), "no_answer"),
+    (RuntimeError("subscriber not initialized"), "no_answer"),
+])
+def test_a_failed_reply_says_why_and_keeps_the_earlier_choice(env, error, status):
+    env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
+    env.reply.side_effect = error
+    result = sc.check(None, "openrouter")
+    assert result["status"] == status and result["detail"]
+    assert env.stored[sc.SETTING_KEY] == {"endpoint_id": 4}
+
+
+def test_a_model_from_the_full_list_joins_the_options_and_must_be_on_this_connection(env, monkeypatch):
+    def route(_config, endpoint_id):
+        return SimpleNamespace(id=endpoint_id, upstream_model_id="x/other", model=SimpleNamespace(key="other"),
+                               access_path=SimpleNamespace(key="openrouter-chat")), "claude-proxy"
+    monkeypatch.setattr(sc, "_agent_route", route)
+    result = sc.check(None, "openrouter", endpoint_id=77)
+    assert result["endpoint_id"] == 77 and [o["model_id"] for o in result["options"]][-1] == "x/other"
+    with pytest.raises(sc.UnknownChoice):
+        sc.check(None, "openai-api", endpoint_id=77)
+
+
+def test_an_empty_connection_and_unknown_choices(env):
+    with pytest.raises(sc.UnknownChoice):
+        sc.check(None, "github")
+    with pytest.raises(sc.UnknownChoice):
+        sc.check(None, "openrouter", model_id="not/listed")
+    env.listed.clear()
+    result = sc.check(None, "ollama")
+    assert result["status"] == "no_models" and "No models are installed" in result["detail"]
+    env.reply.assert_not_called()

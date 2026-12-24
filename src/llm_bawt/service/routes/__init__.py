@@ -42,6 +42,7 @@ from .ready_tools import router as ready_tools_router
 from .turn_tasks import router as turn_tasks_router
 from .task_retros import router as task_retros_router
 from .setup import router as setup_router
+from .setup_connection import router as setup_connection_router
 from .setup_presets import router as setup_presets_router
 from .sessions import router as sessions_router
 from .skills import router as skills_router
@@ -125,6 +126,7 @@ all_routers = [
     houses_router,
     skills_router,
     setup_router,
+    setup_connection_router,
     setup_presets_router,
     sessions_router,
     session_continuity_router,

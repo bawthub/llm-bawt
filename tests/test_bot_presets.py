@@ -146,6 +146,13 @@ def test_plan_never_defaults_to_jobs_only_model_and_prefers_subscription():
     assert chosen[0]["action"] == "create" and chosen[0]["endpoint_id"] == 2
 
 
+def test_the_model_picked_in_setup_wins_even_when_background_jobs_use_it():
+    preset = bp.presets_by_ref([bp.parse_pack(_pack())])["extra/alpha"]
+    sub = bp.EndpointChoice(1, "gpt@openai-oauth", "openai", subscription=True)
+    pick = bp.EndpointChoice(2, "flash@openrouter-chat", "openrouter", jobs_only=True, chosen=True)
+    assert bp.choose_endpoint(preset, [sub, pick]) is pick
+
+
 def test_setup_preset_routes_registered():
     from llm_bawt.service.routes import setup_presets_router
 
