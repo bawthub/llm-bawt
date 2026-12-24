@@ -65,6 +65,16 @@ def _user_name(service: Any, user_id: str) -> str:
     return " ".join((getattr(profile, "display_name", None) or "").split()) or "The person you talk with"
 
 
+def _show(engine, held: dreams.Claim) -> None:
+    """Put the finished dream in every open chat window."""
+    from ...sessions.session_events import publish_dream
+
+    with engine.connect() as conn:
+        dream = dreams.by_id(conn, held.bot_id, held.user_id, held.id)
+    if dream is not None:
+        publish_dream(held.bot_id, held.user_id, dreams.for_chat(dream))
+
+
 def run_dreams(service: Any, bot_id: str, *, quiet_hours: float) -> dict[str, Any]:
     """Give ``bot_id`` the dreams it is owed. The result never quotes one."""
     from ...bots import BotManager
@@ -97,6 +107,8 @@ def run_dreams(service: Any, bot_id: str, *, quiet_hours: float) -> dict[str, An
             with engine.begin() as conn:
                 saved = dreams.publish(conn, held, content=content, gist=gist, recipe=recipe, now=time.time())
             result["dreamed" if saved else "superseded"] += 1
+            if saved:
+                _show(engine, held)
         except Exception as error:  # noqa: BLE001 - retried later; the next person still gets theirs
             # A database error can carry the dream in its parameters.
             detail = str(error) if isinstance(error, DreamFailed) else f"{type(error).__name__}: {safe_detail(error)}"

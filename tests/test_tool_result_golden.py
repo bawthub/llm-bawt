@@ -318,6 +318,10 @@ def _seed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_session_tools, "_get_storage", lambda: storage)
 
 
+async def _no_dreams(rows, *_, **__):
+    return rows
+
+
 def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.entity_presentation import EntityPresentationResolver
     from llm_bawt.mcp_server import server
@@ -326,6 +330,7 @@ def _seed_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     storage = MemoryStorage.__new__(MemoryStorage)
     monkeypatch.setattr(storage, "_get_backend", lambda bot_id, **_: _MessageBackend(), raising=False)
     monkeypatch.setattr(storage, "_require_engine", lambda: object(), raising=False)
+    monkeypatch.setattr(storage, "with_dreams", _no_dreams, raising=False)
     monkeypatch.setattr(EntityPresentationResolver, "_profiles", lambda self, ids: {
         ("user", "sample-user"): {"display_name": "Sample User", "color": "#336699", "avatar": None, "avatar_render": None}})
     monkeypatch.setattr(EntityPresentationResolver, "_bots", lambda self, ids: {
@@ -695,7 +700,8 @@ def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(self_tools, "history_caller_user", lambda bot, user: "sample-user")
     monkeypatch.setattr(_server, "_get_storage", lambda: SimpleNamespace(
-        get_messages=get_messages, count_messages=count_messages))
+        get_messages=get_messages, count_messages=count_messages,
+        with_dreams=_no_dreams))
 
 
 def _seed_reset(monkeypatch: pytest.MonkeyPatch) -> None:

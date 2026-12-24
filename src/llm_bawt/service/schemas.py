@@ -932,6 +932,7 @@ from .schemas_models import (  # noqa: E402,F401
 )
 from .schemas_history_memory import (  # noqa: E402,F401
     HistoryMessage,
+    HistoryDream,
     HistoryResponse,
     HistorySearchAllMessage,
     HistorySearchAllResponse,

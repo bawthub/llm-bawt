@@ -197,7 +197,7 @@ def test_scoped_fts_query_uses_the_stored_tsv_index(partitioned):
         event.remove(partitioned, "before_cursor_execute", capture)
     assert [row["id"] for row in rows] == ["hit"]
 
-    statement, parameters = captured[-1]
+    [(statement, parameters)] = [c for c in captured if "bot_dreams" not in c[0]]
     with partitioned.connect() as conn:
         leaf_indexes = conn.execute(text(
             "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "

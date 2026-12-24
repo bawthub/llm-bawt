@@ -46,13 +46,16 @@ SAID_BY_USER = "m.role = 'user' AND COALESCE(NULLIF(m.author_entity_type, ''), '
 _CLAIMABLE = """((d.status = 'claimed' AND d.lease_expires_at <= :now AND d.attempts < :tries)
                  OR (d.status = 'waiting' AND d.retry_at <= :now))"""
 
-# Dreams a history read may show. ``a`` is the message each one followed.
-_VISIBLE = f"""
+# Dreams a history read of the ``:bots`` may show; ``:user`` NULL means every
+# user's, for searches that span them. ``a`` is the message each one followed.
+VISIBLE = f"""
     FROM {TABLE} d
+    JOIN unnest(CAST(:bots AS text[]), CAST(:partitions AS text[])) AS p(bot_id, partition)
+         ON p.bot_id = d.bot_id
     JOIN sessions s ON s.id = d.session_id AND s.bot_id = d.bot_id AND s.user_id = d.user_id
          AND {not_private_session()}
-    JOIN messages a ON a.bot_id = :partition AND a.id = d.anchor_message_id
-    WHERE d.bot_id = :bot AND d.user_id = :user AND d.status = 'done'
+    JOIN messages a ON a.bot_id = p.partition AND a.id = d.anchor_message_id
+    WHERE d.status = 'done' AND (CAST(:user AS text) IS NULL OR d.user_id = :user)
 """
 
 
@@ -91,7 +94,9 @@ def gist_line(dream: Dream) -> str:
 
 
 def _scope(bot_id: str, user_id: str) -> dict[str, Any]:
-    return {"bot": bot_id, "user": user_id, "partition": sanitize_table_name(bot_id)}
+    partition = sanitize_table_name(bot_id)
+    return {"bot": bot_id, "user": user_id, "partition": partition,
+            "bots": [bot_id], "partitions": [partition]}
 
 
 # ----------------------------------------------------------------------- claim
@@ -198,26 +203,25 @@ def for_context(conn, bot_id: str, user_id: str, *, session_ids: list[str] | Non
     A summary is dated by its last message, so the earliest one dated after a
     dream covers the conversation that followed it. Working that out here means
     a rewritten summary keeps its dream, and no summary text ever holds one.
-    ``session_ids`` limits both to those threads.
+    Dreams of ``session_ids``, when given, come before any other thread's.
     """
     rows = conn.execute(text(f"""
         SELECT d.*, (
             SELECT m.id FROM messages m
             WHERE m.bot_id = :partition AND m.role = 'summary' AND m.timestamp >= d.dreamed_at
               AND {owner_sql("m.session_id", bot="bot", user="user")}
-              AND (CAST(:sessions AS text[]) IS NULL OR m.session_id = ANY(CAST(:sessions AS text[])))
             ORDER BY m.timestamp, m.id LIMIT 1) AS summary_id
-        {_VISIBLE} AND (CAST(:sessions AS text[]) IS NULL OR d.session_id = ANY(CAST(:sessions AS text[])))
-        ORDER BY d.dreamed_at DESC LIMIT :limit
-    """), {**_scope(bot_id, user_id), "sessions": session_ids, "limit": limit}).all()
-    return [_dream(r) for r in reversed(rows)]
+        {VISIBLE}
+        ORDER BY d.session_id = ANY(CAST(:sessions AS text[])) DESC, d.dreamed_at DESC LIMIT :limit
+    """), {**_scope(bot_id, user_id), "sessions": session_ids or [], "limit": limit}).all()
+    return sorted(map(_dream, rows), key=lambda d: d.at)
 
 
 def between(conn, bot_id: str, user_id: str, *, since: float | None = None, before: float | None = None,
             session_id: str | None = None) -> list[Dream]:
-    """Dreams in ``[since, before)``, oldest first, for the chat page."""
+    """Dreams in ``[since, before)``, oldest first."""
     rows = conn.execute(text(f"""
-        SELECT d.* {_VISIBLE}
+        SELECT d.* {VISIBLE}
           AND (CAST(:session AS text) IS NULL OR d.session_id = :session)
           AND (CAST(:since AS double precision) IS NULL OR d.dreamed_at >= :since)
           AND (CAST(:before AS double precision) IS NULL OR d.dreamed_at < :before)
@@ -226,8 +230,46 @@ def between(conn, bot_id: str, user_id: str, *, since: float | None = None, befo
     return [_dream(r) for r in rows]
 
 
+def following(conn, bot_id: str, user_id: str, message_ids: list[str]) -> list[Dream]:
+    """The dreams that followed any of these messages, oldest first: a chat page's own."""
+    rows = conn.execute(text(f"SELECT d.* {VISIBLE} AND d.anchor_message_id = ANY(:ids) ORDER BY d.dreamed_at"),
+                        {**_scope(bot_id, user_id), "ids": message_ids}).all()
+    return [_dream(r) for r in rows]
+
+
+def by_id(conn, bot_id: str, user_id: str, dream_id: str) -> Dream | None:
+    """One dream by its id, or by a prefix of at least 8 characters."""
+    if len(dream_id) < 8:
+        return None
+    row = conn.execute(text(f"SELECT d.* {VISIBLE} AND starts_with(d.id, :id) ORDER BY d.dreamed_at DESC LIMIT 1"),
+                       {**_scope(bot_id, user_id), "id": dream_id}).first()
+    return _dream(row) if row else None
+
+
+def for_chat(dream: Dream) -> dict[str, Any]:
+    """A dream as the chat page gets it, from history or the live event."""
+    return {"id": dream.id, "at": dream.at, "session_id": dream.session_id,
+            "anchor_message_id": dream.anchor_message_id, "content": dream.content}
+
+
+def as_row(dream: Dream) -> dict[str, Any]:
+    """A dream as a labelled history row, for tools that list messages."""
+    return {"id": dream.id, "role": "dream", "content": context_text(dream), "timestamp": dream.at,
+            "session_id": dream.session_id}
+
+
+def among(conn, rows: list[dict[str, Any]], bot_id: str, user_id: str, *,
+          session_id: str | None = None, before: float | None = None) -> list[dict[str, Any]]:
+    """``rows`` (oldest first) with the dreams dated from the first one on, each in its place."""
+    if not rows:
+        return rows
+    dreams = between(conn, bot_id, user_id, since=float(rows[0]["timestamp"]), before=before,
+                     session_id=session_id)
+    return sorted([*rows, *map(as_row, dreams)], key=lambda r: float(r["timestamp"]))
+
+
 def any_dream(conn, bot_id: str, user_id: str) -> bool:
-    return conn.execute(text(f"SELECT 1 {_VISIBLE} LIMIT 1"), _scope(bot_id, user_id)).first() is not None
+    return conn.execute(text(f"SELECT 1 {VISIBLE} LIMIT 1"), _scope(bot_id, user_id)).first() is not None
 
 
 def recent_recipes(conn, bot_id: str, user_id: str, limit: int) -> list[dict[str, Any]]:

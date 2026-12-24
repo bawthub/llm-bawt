@@ -183,7 +183,8 @@ async def get_recent_context(
         max_age_seconds=3600,
         authority=authority,
     )
-    return {"messages": [m.to_dict() for m in messages]}
+    return {"messages": await storage.with_dreams(
+        [m.to_dict() for m in messages], bot_id, authority.user_id)}
 
 
 @mcp.tool(name="system_stats", annotations=ToolAnnotations(readOnlyHint=True))
@@ -270,9 +271,21 @@ async def get_message_by_id(
     """
     user_id = history_caller_user(bot_id, None)
     storage = _get_storage()
-    return for_agent(await storage.get_message_by_id(
+    found = await storage.get_message_by_id(
         bot_id=bot_id, message_id=message_id, before=before, after=after, user_id=user_id,
-    ))
+    )
+    if found is None:
+        return await storage.get_dream(bot_id, user_id, message_id)
+    if "message" in found:
+        target = found["message"]
+        rows = [*found["before"], target, *found["after"]]
+        # A full side ends at its last row; a short one runs to the thread's end.
+        rows = await storage.with_dreams(
+            rows, bot_id, user_id,
+            before=float(rows[-1]["timestamp"]) if len(found["after"]) >= after else None)
+        at = next(i for i, row in enumerate(rows) if row["id"] == target["id"])
+        found = {"before": rows[:at], "message": target, "after": rows[at + 1:]}
+    return for_agent(found)
 
 
 @mcp.tool(name="messages_ignore_by_id")
@@ -317,11 +330,14 @@ async def get_messages(
         bot_id, session_id, summaries_only, exclude_summarized,
     )
     storage = _get_storage()
-    return for_agent(await storage.get_messages(
+    rows = await storage.get_messages(
         bot_id=bot_id, since_seconds=since_seconds, limit=limit,
         session_id=session_id, summaries_only=summaries_only,
         exclude_summarized=exclude_summarized, user_id=user_id,
-    ))
+    )
+    if not summaries_only:
+        rows = await storage.with_dreams(rows, bot_id, user_id, session_id=session_id)
+    return for_agent(rows)
 
 
 # ---------------------------------------------------------------------------

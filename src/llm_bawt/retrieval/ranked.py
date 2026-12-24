@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
+from llm_bawt.memory.dreams import CONTEXT_MARK, VISIBLE
 from llm_bawt.memory.read_scope import OPERATOR_FROM, OPERATOR_WHERE, not_private_sql
 from llm_bawt.message_authorship import AuthorReference, not_setup_orientation_sql
 
@@ -49,6 +50,42 @@ def match_any(query: str) -> tuple[str, str, dict[str, Any]] | None:
     if not conditions:
         return None
     return "(" + " OR ".join(conditions) + ")", "(" + " + ".join(ranks) + ")", params
+
+
+def match_substring(query: str) -> tuple[str, str, dict[str, Any]]:
+    """The whole query as one substring."""
+    return ("m.content ILIKE :substring", "similarity(m.content, :query)",
+            {"substring": like_pattern(query), "query": query})
+
+
+def dream_search(
+    partitions: tuple[tuple[str, str], ...], matched: tuple[str, str, dict[str, Any]] | None, *,
+    limit: int, user_id: str | None = None, since: float | None = None, until: float | None = None,
+    newest: bool = False,
+) -> tuple[str, dict[str, Any]] | None:
+    """``(statement, params)`` for the dreams a message search also found (TASK-4061).
+
+    ``partitions`` are the searcher's own ``(bot_id, partition)`` pairs, so a
+    dream is reachable exactly where that bot's messages are. The mark is part
+    of the text, so the word "dream" finds them and no result lacks it.
+    """
+    if matched is None or not partitions:
+        return None
+    condition, rank, params = matched
+    return f"""
+        SELECT m.id, m.source, m.session_id, m.anchor_message_id, m.timestamp, m.content, {rank} AS rank, COUNT(*) OVER () AS total FROM (
+            SELECT d.id, p.bot_id AS source, d.session_id, d.anchor_message_id,
+                   d.dreamed_at AS timestamp, :mark || E'\\n' || d.content AS content,
+                   to_tsvector('english', 'dream ' || d.content) AS content_tsv
+            {VISIBLE}
+        ) m
+        WHERE {condition}
+          AND (CAST(:since AS double precision) IS NULL OR m.timestamp >= :since)
+          AND (CAST(:until AS double precision) IS NULL OR m.timestamp <= :until)
+        ORDER BY {"m.timestamp DESC" if newest else "rank DESC, m.timestamp DESC"}
+        LIMIT :dream_limit
+    """, {**params, "bots": [bot for bot, _ in partitions], "partitions": [part for _, part in partitions],
+          "user": user_id, "mark": CONTEXT_MARK, "since": since, "until": until, "dream_limit": limit}
 
 
 @dataclass(frozen=True)
@@ -181,13 +218,18 @@ class CrossBotMessageSearcher:
                 return []
             condition, rank, sort_by = "TRUE", "0.0", "recent"
         elif mode == "trgm":
-            condition, rank = "m.content ILIKE :substring", "similarity(m.content, :query)"
-            params = {"substring": like_pattern(query), "query": query}
+            condition, rank, params = match_substring(query)
         else:
             matched = match_any(query)
             if matched is None:
                 return []
             condition, rank, params = matched
+        dreams = None
+        # An author or role filter asks for things people said.
+        if query and not role_filter and getattr(scope, "author", None) is None:
+            dreams = dream_search(
+                tuple((p.bot_id, p.partition) for p in scope.partitions), (condition, rank, params),
+                limit=n_results, since=since, until=until, newest=sort_by == "recent")
         clauses = [condition, "m.role != 'system'"]
         for clause, name, value in (("m.role = :role_filter", "role_filter", role_filter or None),
                                     ("m.timestamp >= :since", "since", since),
@@ -208,8 +250,20 @@ class CrossBotMessageSearcher:
             ORDER BY {order}
             LIMIT :limit
         """)
-        return self._execute_then_hydrate(
+        rows = self._execute_then_hydrate(
             statement, {**scope.params, **params, "limit": n_results}, extra=scope.extra)
+        if dreams is None:
+            return rows
+        with self._engine.connect() as conn:
+            found = [dict(row) for row in conn.execute(text(dreams[0]), dreams[1]).mappings()]
+        if not found:
+            return rows
+        total = (rows[0]["total"] if rows else 0) + found[0]["total"]
+        for dream in found:
+            dream["role"] = "dream"
+        by_time = (lambda r: r["timestamp"]) if sort_by == "recent" else (lambda r: (r["rank"], r["timestamp"]))
+        merged = sorted([*rows, *found], key=by_time, reverse=True)[:n_results]
+        return [{**row, "total": total} for row in merged]
 
     def _execute_then_hydrate(
         self, statement, params: dict[str, Any], *, extra: tuple[str, ...] = (),

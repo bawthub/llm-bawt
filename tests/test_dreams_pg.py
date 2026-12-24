@@ -230,3 +230,29 @@ def test_a_bot_with_dreams_off_never_dreams(chat):
     service, calls = _service(chat, lambda _: "x")
     assert job.run_dreams(service, chat.bot, quiet_hours=6)["skipped"] and calls == []
     assert chat.bot not in job.dreaming_bots(chat.config)
+
+
+def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat):
+    from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
+    from llm_bawt.models.message import Message
+    from llm_bawt.utils.history import HistoryManager
+
+    here, there = chat.session(), chat.session()
+    chat.say(there, 40 * 3600)
+    elsewhere = chat.dream(chat.now - 30 * 3600)
+    line = chat.say(there, 20 * 3600, "we talked about the shed", role="summary", author="bot")
+    chat.say(here, 18 * 3600)
+    mine = chat.dream(chat.now - 9 * 3600)
+
+    def held(session_id, messages=()):
+        manager = HistoryManager.__new__(HistoryManager)
+        manager._db_backend = PostgreSQLShortTermManager(chat.config, chat.bot)
+        manager.user_id, manager.bot_id = "sam", chat.bot
+        manager._loaded_thread, manager.messages = (session_id, None), list(messages)
+        return [(d.id, d.summary_id) for d in manager._dreams()]
+
+    summary = Message("summary", "we talked about the shed", chat.now - 20 * 3600, db_id=line, session_id=there)
+    everything = [(elsewhere.id, line), (mine.id, None)]
+    assert held(None) == everything
+    assert held(here) == [(mine.id, None)]
+    assert held(here, [summary]) == everything

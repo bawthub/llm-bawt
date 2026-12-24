@@ -12,7 +12,7 @@ from ..heard_reply import keep_full_reply, segments_for_page
 from ..dependencies import get_media_asset_store, get_service, require_known_bot
 from ..logging import get_service_logger
 from ..http_errors import internal_error
-from ..schemas import HistoryClearResponse, HistoryMessage, HistoryResponse
+from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
 from .service_auth import read_body, require_mutation_service_token
 from .history_scheduler import hydrate_scheduler_for_page
 from .history_approval_notice import hydrate_approver_notices_for_page
@@ -458,6 +458,22 @@ def _hydrate_response_audio_for_page(page_messages: list[dict], owner_user_id: s
         return {}
 
 
+def _dreams_for_page(service, bot_id: str, page_messages: list[dict], user_id: str | None) -> list[HistoryDream]:
+    """The dreams that followed this page's messages. Nonfatal."""
+    ids = [str(m["id"]) for m in page_messages if m.get("id") and m.get("role") == "user"]
+    engine = getattr(getattr(service, "_turn_log_store", None), "engine", None)
+    if not user_id or not ids or engine is None:
+        return []
+    from ...memory import dreams
+
+    try:
+        with engine.connect() as conn:
+            return [HistoryDream(**dreams.for_chat(d)) for d in dreams.following(conn, bot_id, user_id, ids)]
+    except Exception as exc:  # noqa: BLE001 - the page matters more; and never log a dream's text
+        log.warning("Failed to load dreams for history page: %s", type(exc).__name__)
+        return []
+
+
 def _build_history_response(
     service,
     effective_bot_id: str,
@@ -561,6 +577,7 @@ def _build_history_response(
         oldest_timestamp=oldest_timestamp,
         newest_timestamp=newest_timestamp,
         anchor_id=anchor_id,
+        dreams=_dreams_for_page(service, effective_bot_id, page_messages, origin_user_id),
     )
 
 

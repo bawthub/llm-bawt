@@ -162,7 +162,9 @@ async def search_all_history(
             HistorySearchAllMessage(
                 id=str(row.get("id", "")),
                 role=str(row.get("role", "")),
-                content=str(row.get("content", "")),
+                # Dreams open only when clicked, so a hit doesn't show its text.
+                content="Had a dream" if row.get("role") == "dream" else str(row.get("content", "")),
+                dream_after=row.get("anchor_message_id"),
                 timestamp=float(row.get("timestamp", 0.0) or 0.0),
                 bot_id=str(row.get("source", "")),
                 rank=float(row.get("rank", 0.0) or 0.0),

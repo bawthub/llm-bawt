@@ -214,6 +214,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_ops_freeze_executor_pg.py::",
     "test_thread_auto_archive_pg.py::",
     "test_dreams_pg.py::",
+    "test_dreams_shown_pg.py::",
     "test_task_chain_pg.py::",
     "test_quota_fallback_reconcile_pg.py::",
     "test_read_indexes_pg.py::",

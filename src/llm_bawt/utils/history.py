@@ -5,6 +5,7 @@ import json
 import time
 import logging
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, Any
 
 from ..clients.base import LLMClient
@@ -356,6 +357,9 @@ class HistoryManager:
     def _dreams(self) -> list:
         """This bot's dreams with this user that belong to the loaded pool (TASK-4061).
 
+        An opened thread carries its own dreams, and for other threads what it
+        carries of their talk: the line on a summary it loaded.
+
         Read at each assembly, so a dream finished between turns is there on
         the next one. A failed read leaves them out of this turn.
         """
@@ -370,8 +374,11 @@ class HistoryManager:
         except Exception as e:  # noqa: BLE001 - the conversation matters more
             logger.warning("Dreams could not be read for bot=%s: %s", self.bot_id, e)
             return []
-        if parent is None:
+        if session_id is None:
             return dreams
+        loaded = {m.db_id for m in self.messages if m.role == "summary"}
+        dreams = [d if d.summary_id in loaded else replace(d, summary_id=None) for d in dreams
+                  if d.summary_id in loaded or d.session_id in (session_id, parent)]
         # A fork carries its parent only through the fork point.
         forked_at = max((m.timestamp or 0 for m in self.messages if m.session_id == parent), default=0)
         return [d for d in dreams if d.session_id != parent or d.at < forked_at]

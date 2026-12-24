@@ -76,6 +76,24 @@ class StorageAdminMixin:
         return self.hydrate_message_authors([result], bot_id=bot_id)[0]
 
     @off_loop
+    def with_dreams(self, rows: list[dict], bot_id: str, user_id: str, *,
+                    session_id: str | None = None, before: float | None = None) -> list[dict]:
+        """``rows`` (oldest first) with the user's dreams of that time in place, role ``dream``."""
+        from ..memory import dreams
+
+        with self._get_backend(bot_id).engine.connect() as conn:
+            return dreams.among(conn, rows, bot_id, user_id, session_id=session_id, before=before)
+
+    @off_loop
+    def get_dream(self, bot_id: str, user_id: str, dream_id: str) -> dict | None:
+        """One dream as a history row, by id or prefix."""
+        from ..memory import dreams
+
+        with self._get_backend(bot_id).engine.connect() as conn:
+            dream = dreams.by_id(conn, bot_id, user_id, dream_id)
+        return dreams.as_row(dream) if dream else None
+
+    @off_loop
     def ignore_message_by_id(
         self, bot_id: str = "default", message_id: str = "", user_id: str | None = None,
     ) -> bool:

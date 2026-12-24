@@ -78,7 +78,7 @@ async def _tail_bubbles(bot_id: str, count: int) -> tuple[list[dict], int]:
         storage.get_messages(bot_id=bot_id, raw=True, user_id=user_id, limit=count, roles=_BUBBLE_ROLES),
         storage.count_messages(bot_id, user_id=user_id, roles=_BUBBLE_ROLES),
     )
-    return bubbles, total
+    return await storage.with_dreams(bubbles, bot_id, user_id), total
 
 
 @mcp.tool(name="self_tail")

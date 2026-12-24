@@ -11,6 +11,8 @@ from llm_bawt.retrieval.query import (
     MAX_QUERY_CHARS, any_of, literal_param, literal_regex, literal_sql, parse, topic_terms,
 )
 
+from llm_bawt.retrieval.ranked import dream_search, match_any
+
 from sqlalchemy import text
 
 from llm_bawt.bot_tags import SNAPSHOT_SQL, TagPolicyUnavailable, TagSnapshot
@@ -42,6 +44,9 @@ _WINDOW_LEXICAL_ORDER = """cardinality(ARRAY(
                 SELECT unnest(tsvector_to_array(to_tsvector('english',
                        array_to_string(CAST(:terms AS text[]), ' '))))
                 INTERSECT SELECT unnest(tsvector_to_array(m.content_tsv)))) DESC,"""
+
+ABOUT_DREAMS = re.compile(r"\b(?:day)?dream|\bnightmare", re.IGNORECASE)
+DREAM_HITS = 2
 
 # Direct-hit slots a full match and a partial literal match are each sure of.
 TIER_HITS = MAX_SOURCE_RECORDS // 2
@@ -218,15 +223,44 @@ class MessageSource(PostgresSource):
         """
         window = time_window(query, self.clock())
         if window is None:
-            return await self._search(query, scope, {})
+            return await self._with_dreams(await self._search(query, scope, {}), query, scope)
         if topic_terms(window.residual):
             rows = await self._search(window.residual, scope, {
                 "since": window.since, "until": window.until, "rank_at": window.until},
                 self.statement_for(window.residual, windowed=True))
+            rows = await self._with_dreams(rows, window.residual, scope, window.since, window.until)
             if rows:
                 return WindowedEvidence(rows, {**window.label(), "applied": True})
-        rows = await self._search(query, scope, {})
+        rows = await self._with_dreams(await self._search(query, scope, {}), query, scope)
         return WindowedEvidence(rows, {**window.label(), "applied": False})
+
+    async def _with_dreams(self, rows: list[Evidence], query: str, scope: RecallScope,
+                           since: float | None = None, until: float | None = None) -> list[Evidence]:
+        """A question about dreams also gets the best matching ones, last.
+
+        Any other question is about what happened, so it never sees one
+        (TASK-4061). A dream's speaker is ``dream`` and its text starts by
+        saying it did not happen. It takes the weakest hits' places.
+        """
+        if not ABOUT_DREAMS.search(query):
+            return rows
+        bound = self.extra_params(scope, query)
+        found = dream_search(tuple(zip(bound["bots"], bound["parts"])), match_any(query),
+                             user_id=scope.user_id, since=since, until=until, limit=DREAM_HITS)
+        if found is None:
+            return rows
+        try:
+            dreams = await DATABASE_WORKER.run(self.database.read, *found, self.timeout_ms)
+        except RecallError:
+            raise
+        except Exception as error:
+            raise RecallError("source_unavailable") from error
+        hits = [row.id for row in rows if row.follows is None][:MAX_SOURCE_RECORDS - len(dreams)]
+        return [*(row for row in rows if (row.follows or row.id) in hits), *(Evidence(
+            self.source, str(row["id"]), scope.bot_id, scope.user_id, row["content"][:MAX_RECORD_CHARS],
+            truncated=len(row["content"]) > MAX_RECORD_CHARS, at=utc_iso(row["timestamp"]), speaker="dream",
+            source_bot=row["source"], session_id=row["session_id"]) for row in dreams)]
+
     # Every candidate tier is capped before coverage/rank or full content is
     # projected. Literal exact tiers use the existing trigram-backed semantics of
     # messages_find; lexical tiers use the stored indexed content_tsv. The broad

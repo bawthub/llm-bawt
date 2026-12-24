@@ -32,15 +32,18 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
 from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
+from llm_bawt.memory.dreams import CONTEXT_MARK
 from llm_bawt.memory.read_scope import FIND_FROM
 
 from .query import InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
 from .handles import HandleExpired, HandleStore, Owner
+from .ranked import dream_search, match_any
 
 logger = logging.getLogger(__name__)
 
 BEST_N, LATEST_N, ALSO_N = 6, 4, 3
 PAGE_CARDS = BEST_N + LATEST_N
+DREAM_N = 2  # dreams beside the first page's cards
 MAX_PAGES = 4
 BUDGET = 3500
 WIDTHS = (240, 200, 160, 120, 80, 60)
@@ -344,12 +347,35 @@ class MessageFinder:
             key = self.handles.new_key()
             resp, served, primary = self._page(conn, scope, filters, as_of, plan, None, terms,
                                                 frozenset(), 0, key, fill)
+            # Dreams never enter the totals or facets, which count what was said.
+            if query and request.speaker is None:
+                self._add_dreams(conn, scope, filters, query, terms, resp)
         if resp["status"] != "ok":
             return serialize(resp)  # no_match carries no handle and stores none
         self.handles.put(key, owner, FindContinuation(
             query, filters, as_of, plan, primary, terms, served, 1,
         ), capability_expires_at=access.caller.expires_at)
         return serialize(resp)
+
+    @staticmethod
+    def _add_dreams(conn: Connection, scope: FindScope, filters: FindFilters, query: str,
+                    terms: tuple[str, ...], resp: dict) -> None:
+        """Dreams that match, as a labelled list of their own, in the bytes left over."""
+        found = dream_search(tuple((p.bot_id, p.partition) for p in scope.partitions), match_any(query),
+                             user_id=scope.user_id, since=filters.since, until=filters.until, limit=DREAM_N)
+        if found is None:
+            return
+        rows = conn.execute(text(found[0]), found[1]).mappings().all()
+        width = WIDTHS[0]
+        resp["dreams"] = [{
+            "id": str(row["id"]), "bot": row["source"], "session": row["session_id"],
+            "ts": datetime.fromtimestamp(row["timestamp"], timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+            "speaker": "dream", "snippet": f"{CONTEXT_MARK} {snippet(row['content'][len(CONTEXT_MARK):], terms, width)[0]}",
+        } for row in rows]
+        while resp["dreams"] and len(serialize(resp)) > BUDGET:
+            resp["dreams"].pop()
+        if not resp["dreams"]:
+            del resp["dreams"]
 
     def _next_page(self, access: BotAccess, owner: Owner, key: str,
                    trigger_id: str | None, fill: bool) -> str:

@@ -102,6 +102,13 @@ def publish_reply_heard(bot_id: str, user_id: str | None, message_id: str | None
     })
 
 
+def publish_dream(bot_id: str, user_id: str, dream: dict[str, Any]) -> None:
+    """A dream was saved (TASK-4061). Carries the dream; it is not a message or activity."""
+    _publish_from_thread(bot_id, user_id, {
+        "_type": "dream", "bot_id": bot_id, "user_id": user_id, "dream": dream, "ts": time.time(),
+    })
+
+
 def _publish_from_thread(bot_id: str, user_id: str, event: dict[str, Any]) -> None:
     """Best-effort publish from a worker thread, with its own short-lived client."""
     try:

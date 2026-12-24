@@ -104,6 +104,15 @@ class HistoryMessage(BaseModel):
     # TASK-1115: saved spoken-reply audio for assistant rows (status, duration).
     response_audio: dict | None = None
 
+class HistoryDream(BaseModel):
+    """A dream the bot had after one of the page's messages (TASK-4061). Never a message."""
+    id: str
+    at: float
+    session_id: str
+    anchor_message_id: str
+    content: str
+
+
 class HistoryResponse(BaseModel):
     """Response for conversation history.
 
@@ -130,6 +139,8 @@ class HistoryResponse(BaseModel):
     oldest_timestamp: float | None = None
     newest_timestamp: float | None = None
     anchor_id: str | None = None
+    #: Dreams that followed this page's messages, oldest first. Outside every count and cursor.
+    dreams: list[HistoryDream] = []
 
 class HistorySearchAllMessage(BaseModel):
     """A single hit from a cross-bot full-text message search.
@@ -148,6 +159,8 @@ class HistorySearchAllMessage(BaseModel):
     bot_id: str
     rank: float
     author: MessageAuthor
+    #: For a dream (role ``dream``): the message it followed, which a link opens.
+    dream_after: str | None = None
     # EffectiveAuthorRule class (TASK-1301): who the row authoritatively is,
     # independent of display hydration. None = unknown (legacy/partial/foreign).
     author_class: Literal["bot", "user", "delivery"] | None = None

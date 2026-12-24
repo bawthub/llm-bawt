@@ -29,6 +29,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
 from llm_bawt.bot_access import BotAccess, BotAccessError
+from llm_bawt.memory import dreams
 from llm_bawt.memory.read_scope import FIND_FROM
 
 from .find import (
@@ -93,6 +94,11 @@ class NotFound(LookupError):
 
 def _stamp(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _dream_row(dream: dreams.Dream) -> dict:
+    return {"id": dream.id, "timestamp": dream.at, "speaker": "dream",
+            "content": dreams.context_text(dream)}
 
 
 def _count(value: Any, low: int, high: int) -> int:
@@ -252,9 +258,13 @@ class MessageContext:
             WHERE {" AND ".join(clauses)}
             ORDER BY m.timestamp, m.id LIMIT 1
         """), p).mappings().first()
-        if row is None:
-            raise NotFound()
-        return dict(row)
+        if row is not None:
+            return dict(row)
+        for part in scope.partitions:
+            dream = dreams.by_id(conn, part.bot_id, scope.user_id, mid)
+            if dream is not None and dream.id == mid:
+                return {**_dream_row(dream), "bot": part.bot_id, "session_id": dream.session_id}
+        raise NotFound()
 
     @staticmethod
     def _side(conn: Connection, scope: FindScope, session: str, ts: float, position: str,
@@ -277,7 +287,16 @@ class MessageContext:
             WHERE {" AND ".join(clauses)}
             ORDER BY m.timestamp {order}, m.id {order} LIMIT :limit
         """), p).mappings().all()
-        return [dict(row) for row in rows]
+        found = [dict(row) for row in rows]
+        # Dreams between the anchor and the furthest row, or the thread's end.
+        edge = found[-1]["timestamp"] if len(found) > n else None
+        since, until = (edge, ts) if direction == "before" else (ts, edge)
+        for part in scope.partitions:
+            found += [_dream_row(dream) for dream in dreams.between(
+                conn, part.bot_id, scope.user_id, since=since, before=until, session_id=session)
+                if dream.id != position]
+        found.sort(key=lambda row: (row["timestamp"], str(row["id"])), reverse=direction == "before")
+        return found[:n + 1]
 
     # -- responses -----------------------------------------------------------
 
