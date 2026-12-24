@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from llm_bawt.media.assets import MediaAssetStore
 from llm_bawt.service.jobs import media_gc
 from llm_bawt.service.jobs.media_gc import collect_local_references, run_media_gc
 from tests.private_postgres import private_url
@@ -25,6 +26,7 @@ INLINE_A = _id("inlinea")
 INLINE_B = _id("inlineb")
 ARRAY_REF = _id("arrayref")
 YOUNG = _id("young")
+REUSED = _id("reused")
 EXPIRED_REF = _id("expiredref")
 NAMED = _id("named")
 
@@ -36,7 +38,7 @@ def engine(private_pg, private_module_db):
         conn.execute(text("""
             CREATE TABLE media_assets (
                 id text PRIMARY KEY, sha256 text NOT NULL, size_bytes bigint,
-                storage_key text, expires_at timestamptz,
+                storage_key text, expires_at timestamptz, last_used_at timestamptz,
                 created_at timestamptz NOT NULL DEFAULT now())
         """))
         conn.execute(text("CREATE TABLE messages (id serial, content text, attachments jsonb)"))
@@ -48,6 +50,7 @@ def engine(private_pg, private_module_db):
         for asset in (ORPHAN, ATTACHED, TOOL_CARD, INLINE_A, INLINE_B, ARRAY_REF):
             conn.execute(text(f"INSERT INTO media_assets (id, sha256, size_bytes, created_at) VALUES (:i, :i, 1, {old})"), {"i": asset})
         conn.execute(text("INSERT INTO media_assets (id, sha256, size_bytes) VALUES (:i, :i, 1)"), {"i": YOUNG})
+        conn.execute(text(f"INSERT INTO media_assets (id, sha256, size_bytes, created_at) VALUES (:i, :i, 1, {old})"), {"i": REUSED})
         conn.execute(text("INSERT INTO media_assets (id, sha256, size_bytes, expires_at) VALUES (:i, :i, 1, now() - interval '1 day')"), {"i": EXPIRED_REF})
         conn.execute(text(f"INSERT INTO media_assets (id, sha256, size_bytes, storage_key, created_at) VALUES (:i, :i, 1, 'named/x', {old})"), {"i": NAMED})
 
@@ -60,6 +63,10 @@ def engine(private_pg, private_module_db):
                      {"c": f"![a](/api/chat/uploads/{INLINE_A}) and ![b](/api/chat/uploads/{INLINE_B})"})
         conn.execute(text('INSERT INTO "AgentNote" ("imageUrls", "Body") VALUES (:u, :b)'),
                      {"u": [f"/api/chat/uploads/{ARRAY_REF}"], "b": f"see {EXPIRED_REF}"})
+    # Uploading the same bytes again restarts the grace period.
+    registry = MediaAssetStore.__new__(MediaAssetStore)
+    registry.engine = engine
+    assert registry.reuse(REUSED)["id"] == REUSED
     yield engine
     engine.dispose()
 

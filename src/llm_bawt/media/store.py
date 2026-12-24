@@ -53,7 +53,7 @@ Metadata lives in the ``media_assets`` table managed by
 :class:`llm_bawt.media.assets.MediaAssetStore` (TASK-222). MediaStore wraps
 that Store for inserts / lookups / deletes — it doesn't talk to Postgres
 directly. The ``sha256`` UNIQUE constraint there is the source of truth
-for dedup; we do an explicit ``get_by_sha256`` first to avoid the bytes
+for dedup; we do an explicit ``reuse`` first to avoid the bytes
 write entirely when we already have the asset. The row's ``kind`` column
 selects the strategy on read / delete.
 """
@@ -298,7 +298,7 @@ class MediaStore:
         # row, so the caller's asset_id stays stable across the heal.
         _heal_existing_row: dict | None = None
         if self.db is not None:
-            existing = self.db.get_by_sha256(sha256_hex)
+            existing = self.db.reuse(sha256_hex)
             if existing is not None:
                 # Treat "backend can't confirm" as "not intact" so we take
                 # the heal path and rewrite — safer than returning a row

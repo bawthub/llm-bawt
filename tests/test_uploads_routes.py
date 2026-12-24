@@ -39,7 +39,7 @@ class FakeMediaAssetStore:
         self.rows: dict[str, dict[str, Any]] = {}
         self.by_sha: dict[str, str] = {}
 
-    def get_by_sha256(self, sha256: str) -> Optional[dict[str, Any]]:
+    def reuse(self, sha256: str) -> Optional[dict[str, Any]]:
         rid = self.by_sha.get(sha256)
         return dict(self.rows[rid]) if rid else None
 
@@ -48,7 +48,7 @@ class FakeMediaAssetStore:
         return dict(row) if row else None
 
     def insert(self, **kwargs: Any) -> dict[str, Any]:
-        existing = self.get_by_sha256(kwargs["sha256"])
+        existing = self.reuse(kwargs["sha256"])
         if existing is not None:
             return existing
         from llm_bawt.media.assets import new_asset_id

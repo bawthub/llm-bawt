@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
     source              TEXT NOT NULL,
     owner_user_id       TEXT,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at        TIMESTAMPTZ,
     expires_at          TIMESTAMPTZ,
     CONSTRAINT media_assets_source_check
         CHECK (source IN ('chat_upload', 'tool_generated', 'agent_attachment', 'tts_response'))
@@ -100,6 +101,7 @@ ALTER_TABLE_SQL = [
         END IF;
     END $$
     """,
+    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ",
     # TASK-3611: one-line image captions written by media.captioner.
     # caption_status: pending -> running -> done | failed; NULL = not queued
     # (files, spoken replies, images from before captions existed).
@@ -235,7 +237,7 @@ class MediaAssetStore:
         if kind not in ALLOWED_KINDS:
             raise ValueError(f"kind must be one of {ALLOWED_KINDS!r}, got {kind!r}")
 
-        existing = self.get_by_sha256(sha256)
+        existing = self.reuse(sha256)
         if existing is not None:
             logger.debug(
                 "media_assets dedup hit: sha256=%s -> id=%s",
@@ -279,7 +281,7 @@ class MediaAssetStore:
         if row:
             return dict(row)
         # A concurrent upload of the same bytes inserted first; return its row.
-        existing = self.get_by_sha256(sha256)
+        existing = self.reuse(sha256)
         return existing if existing is not None else {}
 
     def replace_named(self, *, storage_key: str, write_blob, **metadata) -> dict[str, Any]:
@@ -348,9 +350,14 @@ class MediaAssetStore:
             row = conn.execute(sql, {"key": storage_key}).mappings().first()
             return dict(row) if row else None
 
-    def get_by_sha256(self, sha256: str) -> dict[str, Any] | None:
-        sql = text(f"SELECT * FROM {TABLE_NAME} WHERE sha256 = :sha AND storage_key IS NULL")
-        with self.engine.connect() as conn:
+    def reuse(self, sha256: str) -> dict[str, Any] | None:
+        """The asset already holding these bytes, marked as used now.
+
+        The nightly cleanup counts its grace period from the last upload, so a
+        re-uploaded old file is not deleted before the message is sent."""
+        sql = text(f"UPDATE {TABLE_NAME} SET last_used_at = NOW() "
+                   "WHERE sha256 = :sha AND storage_key IS NULL RETURNING *")
+        with self.engine.begin() as conn:
             row = conn.execute(sql, {"sha": sha256}).mappings().first()
             return dict(row) if row else None
 
@@ -471,6 +478,10 @@ class MediaAsset(SQLModel, table=True):
     owner_user_id: Optional[str] = Field(default=None, index=True)
     created_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()")),
+    )
+    last_used_at: Optional[datetime] = Field(
+        default=None, description="last upload of the same bytes",
+        sa_column=Column(DateTime(timezone=True), nullable=True),
     )
     expires_at: Optional[datetime] = Field(
         default=None,

@@ -269,7 +269,11 @@ class BackgroundTasksMixin:
 
         grace_days = int(task.payload.get("grace_days", 7))
         dry_run = bool(task.payload.get("dry_run", False))
-        return run_media_gc(self.config, grace_days=grace_days, dry_run=dry_run)
+        result = run_media_gc(self.config, grace_days=grace_days, dry_run=dry_run)
+        # A sweep that refused to delete is a failed run, not a green one.
+        if not dry_run and result.get("aborted_reason"):
+            result["error"] = result["aborted_reason"]
+        return result
 
     def _process_tool_result_gc(self, task: Task) -> dict:
         """Prune transient overflow tool-result blobs + legacy rows (TASK-594).

@@ -38,9 +38,9 @@ The sweep deletes nothing, and returns ``aborted_reason``, when:
   caller passes an explicit ``max_candidates`` for an intended purge.
 
 Known limit (pre-existing, not closed here): references are read before
-deletion, so an id that becomes referenced after its source was swept, for
-example a re-upload that deduplicates to an old unreferenced row, can still be
-deleted in the same run.
+deletion, so an old id that becomes referenced after the candidates were listed
+can still be deleted in the same run. A re-upload before that restarts the
+grace period (``last_used_at``).
 
 Deletion path
 -------------
@@ -226,7 +226,7 @@ def _find_orphan_assets(conn, referenced: frozenset[str], grace_days: int) -> li
           AND NOT (a.id = ANY(:referenced))
           AND (
             (a.expires_at IS NOT NULL AND a.expires_at < NOW())
-            OR a.created_at < NOW() - make_interval(days => :grace_days)
+            OR COALESCE(a.last_used_at, a.created_at) < NOW() - make_interval(days => :grace_days)
           )
         ORDER BY a.created_at ASC
         """

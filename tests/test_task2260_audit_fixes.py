@@ -121,7 +121,7 @@ def test_conflicting_insert_returns_the_winning_row():
     store = assets.MediaAssetStore.__new__(assets.MediaAssetStore)
     store.engine = SimpleNamespace(connect=lambda: Conn())
     lookups = iter([None, winner])  # pre-check misses, post-conflict lookup hits
-    store.get_by_sha256 = lambda sha: next(lookups)
+    store.reuse = lambda sha: next(lookups)
     row = store.insert(sha256="a" * 64, mime_type="image/webp", original_mime_type="image/png",
                        size_bytes=1, width=1, height=1, source="chat_upload", owner_user_id="operator")
     assert row == winner

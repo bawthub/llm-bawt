@@ -67,7 +67,7 @@ class FakeMediaAssetStore:
         row = self.rows.get(asset_id)
         return dict(row) if row else None
 
-    def get_by_sha256(self, sha256: str) -> Optional[dict[str, Any]]:
+    def reuse(self, sha256: str) -> Optional[dict[str, Any]]:
         rid = self.by_sha.get(sha256)
         return dict(self.rows[rid]) if rid else None
 
@@ -642,3 +642,15 @@ def test_gc_removes_file_kind_blob_and_image_variants(
     assert all(not p.exists() for p in img_paths)
     assert not file_path.exists()
     assert asset_store.rows == {}
+
+
+@pytest.mark.parametrize(("dry_run", "failed"), [(False, True), (True, False)])
+def test_a_sweep_that_refused_is_a_failed_run(monkeypatch, dry_run, failed):
+    from types import SimpleNamespace
+
+    from llm_bawt.service.background_tasks import BackgroundTasksMixin
+
+    monkeypatch.setattr(media_gc, "run_media_gc", lambda *_a, **_k: {"aborted_reason": "BawtHub unreachable"})
+    result = BackgroundTasksMixin._process_media_assets_gc(
+        SimpleNamespace(config=None), SimpleNamespace(payload={"dry_run": dry_run}))
+    assert (result.get("error") == "BawtHub unreachable") is failed
