@@ -1,6 +1,7 @@
 """TASK-1030: one-command release exercise; no GitHub, Docker or production I/O."""
 from datetime import datetime, timedelta, timezone
 import json
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.pool import StaticPool
@@ -111,8 +112,7 @@ class FakeDocker(Executor):
         return ReconcileResult("succeeded", 0, json.dumps(record))
 
 
-@pytest.mark.parametrize("caller_backend", ["claude-code", "http-operator"])
-def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_io(caller_backend):
+def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_io():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
@@ -135,22 +135,20 @@ def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_i
     assert source["expected_current_image_id"] == OLD
     assert source["deploy_authorization"] == "after_verified_build"
     assert github.dispatches == []
-    approval_id = "approved-release" if caller_backend == "claude-code" else None
-    if approval_id:
-        with Session(engine) as session:
-            session.add(ToolApprovalRequest(
-                id=approval_id, bot_id="test-bot", user_id="test-user", turn_id="turn-1",
-                backend=caller_backend, tool_name="ops_run", request_kind="mcp", status=REQ_APPROVED,
-                subject="operation=bawthub.release-prod", grant_key="approval",
-                tool_arguments_json=json.dumps({"operation": "bawthub.release-prod", "args": {"release_task": "TASK-1030"}}),
-                operations_snapshot_json=json.dumps(snapshot),
-            ))
-            session.commit()
+    approval_id = "approved-release"
+    with Session(engine) as session:
+        session.add(ToolApprovalRequest(
+            id=approval_id, bot_id="test-bot", user_id="test-user", turn_id="turn-1",
+            backend="claude-code", tool_name="ops_run", request_kind="mcp", status=REQ_APPROVED,
+            subject="operation=bawthub.release-prod", grant_key="approval",
+            tool_arguments_json=json.dumps({"operation": "bawthub.release-prod", "args": {"release_task": "TASK-1030"}}),
+            operations_snapshot_json=json.dumps(snapshot),
+        ))
+        session.commit()
     parent = ops.dispatch_job(operation_slug="bawthub.release-prod", args={"release_task": "TASK-1030"},
                               approved_snapshot=snapshot, idempotency_key="TASK-1030:dry-run",
-                              caller_actor="test-operator" if caller_backend == "http-operator" else None,
                               caller_bot_id="test-bot", caller_user_id="test-user",
-                              caller_turn_id="turn-1", caller_backend=caller_backend,
+                              caller_turn_id="turn-1", caller_backend="claude-code",
                               approval_request_id=approval_id)
     assert parent["release_id"] and parent["state"] == "accepted"
     assert ops.dispatch_job(operation_slug="bawthub.release-prod", args={"release_task": "TASK-1030"},
@@ -158,29 +156,12 @@ def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_i
     for _ in range(10):
         time[0] += timedelta(seconds=30)
         result = ops.get_job_status(parent["id"])
-        if result["terminal"] or releases.get(parent["release_id"]).deploy_approval_request_id:
+        if result["terminal"]:
             break
     row = releases.get(parent["release_id"])
     assert len(github.dispatches) == 1
-    if caller_backend == "http-operator":
-        assert row.state == "awaiting_deploy_approval" and docker.dispatches == []
-        assert len([card for card in cards if card["_type"] == "tool_approval_required"]) == 1
-        request = approvals.get_request(row.deploy_approval_request_id)
-        approved = json.loads(request.operations_snapshot_json)
-        approvals.resolve_request(request.id, status=REQ_APPROVED, resolved_by="operator",
-                                  continuation_owner="none")
-        for _ in range(5):
-            time[0] += timedelta(seconds=30)
-            result = ops.get_job_status(parent["id"])
-            if result["terminal"]:
-                break
-        child_approval_id = request.id
-    else:
-        assert not [card for card in cards if card["_type"] == "tool_approval_required"]
-        assert row.deploy_approval_request_id is None
-        approved = json.loads(row.release_plan_json)["deploy_snapshot"]
-        child_approval_id = approval_id
-    row = releases.get(parent["release_id"])
+    assert not [card for card in cards if card["_type"] == "tool_approval_required"]
+    approved = json.loads(row.release_plan_json)["deploy_snapshot"]
     assert row.state == "deployed"
     assert any(card["_type"] == "ops_release_transition" for card in cards)
     assert len(docker.dispatches) == 1
@@ -193,7 +174,7 @@ def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_i
     assert docker.config_checks[0] is None and f"{IMAGE_REPO}@{DIGEST}" in docker.config_checks
     child = store.get_job(releases.get(row.id).deploy_job_id)
     assert json.loads(child.args_json) == {"release_run_id": row.id}
-    assert child.approval_request_id == child_approval_id
+    assert child.approval_request_id == approval_id
     without_health = json.loads(child.output_tail)
     without_health.pop("health")
     assert "worker did not attest healthy production" in coordinator._deployment_problem(
@@ -209,14 +190,15 @@ def test_one_approval_reconciles_build_and_exactly_one_deploy_without_external_i
         routes._service = original
 
 
-@pytest.mark.parametrize("change, expected", [
-    ("baseline", "production_baseline_moved"),
-    ("operation", "deploy_operation_changed"),
-    ("missing_approval", "release_authority_invalid"),
-    ("tampered_approval", "release_authority_invalid"),
-    ("config_drift", "deploy_unverifiable"),
-])
-def test_conditional_deploy_refuses_changed_or_unapproved_release(change, expected):
+def _tamper(engine, approval_id):
+    with Session(engine) as session:
+        request = session.get(ToolApprovalRequest, approval_id)
+        request.tool_arguments_json = json.dumps({"operation": "bawthub.deploy-prod-image", "args": {}})
+        session.add(request)
+        session.commit()
+
+
+def _started_release(approval_id, *, caller_backend="claude-code"):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     store = OpsStore(None, engine=engine)
     releases = ReleaseStore(None, engine=engine)
@@ -230,7 +212,6 @@ def test_conditional_deploy_refuses_changed_or_unapproved_release(change, expect
                                      approvals=lambda: approvals, clock=lambda: time[0])
     ops.register_executor(ReleaseExecutor(coordinator))
     snapshot = ops.prepare_invocation("bawthub.release-prod", {"release_task": "TASK-1030"})
-    approval_id = None if change == "missing_approval" else f"approved-{change}"
     if approval_id:
         with Session(engine) as session:
             session.add(ToolApprovalRequest(
@@ -242,40 +223,64 @@ def test_conditional_deploy_refuses_changed_or_unapproved_release(change, expect
             ))
             session.commit()
     parent = ops.dispatch_job(operation_slug="bawthub.release-prod", args={"release_task": "TASK-1030"},
-                              approved_snapshot=snapshot, idempotency_key=f"test-{change}",
-                              caller_backend="claude-code", caller_bot_id="test-bot",
+                              approved_snapshot=snapshot, idempotency_key="test-release",
+                              caller_backend=caller_backend, caller_bot_id="test-bot",
                               caller_user_id="test-user", caller_turn_id="turn-1",
                               approval_request_id=approval_id)
+
+    def poll(times=5):
+        for _ in range(times):
+            time[0] += timedelta(seconds=30)
+            if ops.get_job_status(parent["id"])["terminal"]:
+                break
+        return releases.get(parent["release_id"])
+
+    return SimpleNamespace(engine=engine, store=store, docker=docker, github=github, time=time, poll=poll)
+
+
+@pytest.mark.parametrize("caller_backend, change", [
+    ("claude-code", "missing_approval"), ("claude-code", "tampered_approval"),
+    ("http-operator", "missing_approval"), ("http-operator", "borrowed_approval"),
+])
+def test_a_release_without_recorded_authority_builds_nothing(caller_backend, change):
+    rig = _started_release(None if change == "missing_approval" else "approved", caller_backend=caller_backend)
+    if change == "tampered_approval":
+        _tamper(rig.engine, "approved")
+    row = rig.poll()
+    assert row.state == "build_failed_safe" and row.error_code == "release_authority_invalid"
+    assert rig.github.dispatches == [] and rig.docker.dispatches == []
+
+
+@pytest.mark.parametrize("change, expected", [
+    ("baseline", "production_baseline_moved"),
+    ("operation", "deploy_operation_changed"),
+    ("tampered_approval", "release_authority_invalid"),
+    ("config_drift", "deploy_unverifiable"),
+])
+def test_conditional_deploy_refuses_a_release_that_changed_during_the_build(change, expected):
+    rig = _started_release("approved")
+    rig.poll(1)
+    assert len(rig.github.dispatches) == 1
     if change == "baseline":
-        docker.current = "sha256:" + "c" * 64
+        rig.docker.current = "sha256:" + "c" * 64
     elif change == "operation":
-        store.update_operation("bawthub.deploy-prod-image", {"title": "Changed deploy revision"})
+        rig.store.update_operation("bawthub.deploy-prod-image", {"title": "Changed deploy revision"})
     elif change == "config_drift":
         # TASK-1518: drift that appears after the release approval refuses the deploy.
-        docker.config_error = ConfigCheckError("config_drift", "config_drift: (env:+BAWTHUB_AUTH_SESSIONS)")
-    elif change == "tampered_approval":
-        with Session(engine) as session:
-            request = session.get(ToolApprovalRequest, approval_id)
-            request.tool_arguments_json = json.dumps({"operation": "bawthub.deploy-prod-image", "args": {}})
-            session.add(request)
-            session.commit()
-    for _ in range(5):
-        time[0] += timedelta(seconds=30)
-        result = ops.get_job_status(parent["id"])
-        if result["terminal"]:
-            break
+        rig.docker.config_error = ConfigCheckError("config_drift", "config_drift: (env:+BAWTHUB_AUTH_SESSIONS)")
+    else:
+        _tamper(rig.engine, "approved")
+    row = rig.poll()
     if change == "config_drift":
         # Stays build_complete and retries within the prep window (an operator may
         # reconcile), then declines.
-        row = releases.get(parent["release_id"])
         assert row.state == "build_complete" and row.error_code == "deploy_unverifiable"
         assert "env:+BAWTHUB_AUTH_SESSIONS" in row.error_text
-        time[0] += timedelta(minutes=31)
-        ops.get_job_status(parent["id"])
-    row = releases.get(parent["release_id"])
+        rig.time[0] += timedelta(minutes=31)
+        row = rig.poll(1)
     assert row.state == "deploy_declined" and row.error_code == expected
-    assert len(github.dispatches) == 1 and docker.dispatches == []
-    assert row.deploy_job_id is None and row.deploy_approval_request_id is None
+    assert len(rig.github.dispatches) == 1 and rig.docker.dispatches == []
+    assert row.deploy_job_id is None
 
 
 def test_release_approval_refuses_when_the_deploy_would_refuse_config_drift():

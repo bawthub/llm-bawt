@@ -303,8 +303,8 @@ def test_admin_resolve_defaults_durable_server_owner_and_retries_no_duplicate(cl
 @pytest.mark.parametrize("first, expected", [("approve", REQ_APPROVED), ("deny", REQ_DENIED)])
 def test_orchestration_approval_first_decision_wins_without_grant_or_continuation(client, store, first, expected):
     row, created = store.record_orchestration_request(
-        request_id="release-deploy-test", bot_id="test-bot", user_id="test-user",
-        turn_id="turn-1", backend="ops-release", tool_name="ops_release_deploy",
+        request_id="operator-run-test", bot_id="test-bot", user_id="test-user",
+        turn_id="turn-1", backend="bawthub-operator", tool_name="ops_operator_run",
         tool_arguments={"operation": "bawthub.deploy-prod-image"}, subject="release 1.2.3",
         grant_key="g" * 64, severity="high", prompt="Deploy?",
         operations_snapshot={"release": {"version": "1.2.3"}},

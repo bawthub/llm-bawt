@@ -615,8 +615,8 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
     message = (body.message or "").strip()
 
     if row.request_kind == KIND_ORCHESTRATION:
-        # A durable server-side release coordinator owns the follow-up. Never
-        # grant an agent tool, send a continuation, or run the deploy here.
+        # The server owns the follow-up: never grant an agent tool, send a
+        # continuation or run the operation here.
         already_resolved = row.status != "pending"
         new_status = {"approve": REQ_APPROVED, "deny": REQ_DENIED,
                       "cancel": REQ_CANCELLED, "respond": REQ_RESPONDED}[outcome]

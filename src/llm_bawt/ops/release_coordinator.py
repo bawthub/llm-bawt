@@ -13,19 +13,17 @@ Invariants (each has a regression test in tests/test_release_coordinator.py):
 * Preflight resolves *remote* branch heads only. A bot's or echo's local clone
   is never consulted (the v0.1.62 incident).
 * Intent is recorded before every external side effect (dispatch, re-run,
-  approval request, child deploy). A crash replays reads, never mutations: a
+  child deploy). A crash replays reads, never mutations: a
   workflow is dispatched at most once per release, a partial run is recovered
   with "Re-run all jobs" on the SAME run (no second version bump), and the
   child deploy is keyed by a deterministic idempotency key.
-* A build-and-deploy approval or authenticated operator Run delegates only a
-  verified, baseline-matching child deploy. Older build-only and unauthenticated
-  legacy HTTP runs still need a second card; their authority is never promoted.
+* The approval that starts a release covers its deploy too, and only a verified
+  build against the approved production baseline is deployed under it.
 * Anything ambiguous ends in ``lost_requires_inspection``; nothing is retried
   blindly past its phase deadline.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -33,7 +31,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from ..approval_models import KIND_MCP, REQ_APPROVED, REQ_EXPIRED, REQ_PENDING
+from ..approval_models import KIND_MCP, REQ_APPROVED
 from .executor import ExecutorError, ReconcileResult
 from . import tenant_pins
 from .github_workflow import GitHubWorkflowError, GitHubWorkflowGateway
@@ -41,7 +39,7 @@ from .image_deploy import parse_deployment
 from .models import (JOB_CANCELLED, JOB_FAILED, JOB_LOST, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED,
                      JOB_TERMINAL_STATES)
 from .release import DEPLOYABLE_RECEIPT_STATUSES, RECEIPT_SCHEMA
-from .release_models import (RELEASE_AWAITING_DEPLOY_APPROVAL, RELEASE_BUILD_CANCELLED, RELEASE_BUILD_COMPLETE,
+from .release_models import (RELEASE_BUILD_CANCELLED, RELEASE_BUILD_COMPLETE,
                              RELEASE_BUILD_FAILED_SAFE, RELEASE_BUILD_PARTIAL, RELEASE_BUILDING,
                              RELEASE_DEPLOY_DECLINED, RELEASE_DEPLOY_FAILED_RESTORED, RELEASE_DEPLOYED,
                              RELEASE_DEPLOYING, RELEASE_DISPATCHING_BUILD, RELEASE_LOST,
@@ -54,7 +52,6 @@ from .validation import canonical_json
 logger = logging.getLogger(__name__)
 
 RELEASE_OUTPUT_SCHEMA = "llm-bawt.ops.release/v1"
-DEPLOY_TOOL_NAME = "ops_release_deploy"
 
 PREFLIGHT_WINDOW = timedelta(minutes=15)
 CORRELATION_WINDOW = timedelta(minutes=5)
@@ -63,14 +60,12 @@ BUILD_WINDOW = timedelta(hours=8)
 RECEIPT_GRACE = timedelta(minutes=2)
 RERUN_REGISTRATION_WINDOW = timedelta(minutes=10)
 DEPLOY_PREP_WINDOW = timedelta(minutes=30)
-DEPLOY_APPROVAL_WINDOW = timedelta(hours=24)
 MAX_RERUNS = 2
 CLAIM_LEASE_SECONDS = 120
 MAX_STEPS_PER_PUMP = 6
 
 POLL_CORRELATE = 5
 POLL_BUILD = 20
-POLL_APPROVAL = 5
 POLL_DEPLOY = 5
 BACKOFF_TRANSIENT = 30
 BACKOFF_DEPLOY_PREP = 60
@@ -89,7 +84,6 @@ _STATE_MESSAGES = {
     RELEASE_BUILDING: "GitHub release workflow running",
     RELEASE_BUILD_PARTIAL: "release run partial; re-running all jobs on the same run",
     RELEASE_BUILD_COMPLETE: "build verified; preparing the authorized deploy",
-    RELEASE_AWAITING_DEPLOY_APPROVAL: "build verified; waiting for the deploy approval in BawtHub Approvals",
     RELEASE_DEPLOYING: "deploy approved; production image deploy running",
     RELEASE_DEPLOYED: "deployed and verified",
     RELEASE_BUILD_FAILED_SAFE: "release failed before anything was pushed; a new release is safe",
@@ -222,7 +216,6 @@ class ReleaseCoordinator:
             RELEASE_BUILDING: self._building,
             RELEASE_BUILD_PARTIAL: self._partial,
             RELEASE_BUILD_COMPLETE: self._request_deploy,
-            RELEASE_AWAITING_DEPLOY_APPROVAL: self._await_approval,
             RELEASE_DEPLOYING: self._deploying,
         }
 
@@ -297,6 +290,11 @@ class ReleaseCoordinator:
         now = self._clock()
         within = now < _aware(row.created_at) + PREFLIGHT_WINDOW
         try:
+            # Nothing is built for a release that could never be deployed.
+            self._release_authority(row, snapshot)
+        except ValueError as exc:
+            return self._end(row, token, RELEASE_BUILD_FAILED_SAFE, "release_authority_invalid", str(exc))
+        try:
             expected_sha = self.gateway.resolve_branch_head(row.github_repository, row.canonical_branch)
         except GitHubWorkflowError as exc:
             if exc.retryable and within:
@@ -318,11 +316,9 @@ class ReleaseCoordinator:
             "release_request_id": row.release_request_id,
         }
         spec = snapshot["spec"]
-        parent = self.ops.store.get_job(row.parent_job_id) if self.ops is not None else None
         plan = {
             "expected_sha": expected_sha,
-            "deploy_authorization": (approved.get("deploy_authorization")
-                                     if parent is not None and parent.caller_backend != "http-operator" else None),
+            "deploy_authorization": approved.get("deploy_authorization"),
             "expected_current_image_id": approved.get("expected_current_image_id"),
             "inputs": inputs,
             "image_repository": spec["image_repository"],
@@ -619,7 +615,7 @@ class ReleaseCoordinator:
             return "image_ref does not match repository@digest"
         return None
 
-    # ── deploy approval ──────────────────────────────────────────────────
+    # ── deploy authority ─────────────────────────────────────────────────
     def _deploy_args(self, row: ReleaseRun) -> dict:
         return {"release_run_id": row.id}
 
@@ -658,7 +654,7 @@ class ReleaseCoordinator:
             raise ValueError("release approval arguments differ from the parent job")
         return parent
 
-    def _request_authorized_deploy(self, row: ReleaseRun, token: str, snapshot: dict) -> float:
+    def _request_deploy(self, row: ReleaseRun, token: str, snapshot: dict) -> float:
         try:
             parent = self._release_authority(row, snapshot)
         except ValueError as exc:
@@ -699,173 +695,36 @@ class ReleaseCoordinator:
                    error_code=None, error_text=None)
         return 0
 
-    def _request_deploy(self, row: ReleaseRun, token: str, snapshot: dict) -> float:
-        parent = self.ops.store.get_job(row.parent_job_id)
-        if ((snapshot.get("release_source") or {}).get("deploy_authorization") == "after_verified_build"
-                and parent is not None and parent.caller_backend != "http-operator"):
-            return self._request_authorized_deploy(row, token, snapshot)
-        # Older build-only approvals and legacy HTTP runs keep the second card.
-        plan = _loads(row.release_plan_json)
-        slug = plan.get("deploy_operation") or snapshot["spec"]["deploy_operation"]
-        try:
-            binding = self.releases.verified_binding(row.id)
-        except ValueError as exc:
-            return self._end(row, token, RELEASE_LOST, "binding_invalid", str(exc))
-        approvals = self._approvals()
-        request_id = f"release-deploy-{row.id}"
-        stored = approvals.get_request(request_id)
-        if stored is not None:
-            deploy_snapshot, created = _loads(stored.operations_snapshot_json), False
-        else:
-            args = self._deploy_args(row)
-            try:
-                deploy_snapshot = self.ops.prepare_invocation(slug, args)
-            except OpsDispatchError as exc:
-                if exc.code in ("operation_disabled", "operation_not_found"):
-                    return self._end(row, token, RELEASE_DEPLOY_DECLINED, "deploy_interlocked", str(exc))
-                if self._clock() >= _aware(row.phase_deadline_at):
-                    return self._end(row, token, RELEASE_DEPLOY_DECLINED, "deploy_unverifiable", str(exc))
-                self._record_error(row, token, exc.code, str(exc))
-                return BACKOFF_DEPLOY_PREP
-            problem = self._binding_problem(deploy_snapshot, binding)
-            if problem:
-                return self._end(row, token, RELEASE_LOST, "deploy_binding_mismatch", problem)
-            parent = self.ops.store.get_job(row.parent_job_id)
-            stored, created = approvals.record_orchestration_request(
-                request_id=request_id,
-                bot_id=(parent and parent.caller_bot_id) or "ops",
-                user_id=(parent and parent.caller_user_id) or "operator",
-                turn_id=(parent and parent.caller_turn_id) or f"release:{row.id}",
-                backend=(parent and parent.caller_backend) or "ops-release",
-                tool_name=DEPLOY_TOOL_NAME,
-                tool_arguments={"operation": slug, "args": args, "release_run_id": row.id},
-                subject=f"operation={slug} version={row.version} digest={row.digest}",
-                grant_key=hashlib.sha256(f"release-deploy:{row.id}".encode()).hexdigest(),
-                severity="high",
-                prompt=self._approval_prompt(row, slug, deploy_snapshot),
-                operations_snapshot=deploy_snapshot,
-                caller_context={"release_run_id": row.id, "parent_job_id": row.parent_job_id,
-                                "release_task": row.release_task},
-                session_key=parent.caller_session_key if parent else None,
-            )
-            deploy_snapshot = _loads(stored.operations_snapshot_json)
-        # The stored request is authoritative: it is exactly what a human approves.
-        problem = self._binding_problem(deploy_snapshot, binding)
-        if problem or deploy_snapshot.get("operation", {}).get("slug") != slug:
-            return self._end(row, token, RELEASE_LOST, "deploy_binding_mismatch",
-                             problem or "stored deploy request targets another operation")
-        now = self._clock()
-        self._move(row, token, RELEASE_AWAITING_DEPLOY_APPROVAL, "release.deploy_approval_requested",
-                   detail={"approval_request_id": request_id, "created": created},
-                   deploy_approval_request_id=request_id, phase_deadline_at=now + DEPLOY_APPROVAL_WINDOW,
-                   error_code=None, error_text=None)
-        parent = self.ops.store.get_job(row.parent_job_id)
-        if created and parent is not None and parent.caller_bot_id and parent.caller_user_id:
-            self._publish_approval(stored)
-        return POLL_APPROVAL
-
-    @staticmethod
-    def _approval_prompt(row: ReleaseRun, slug: str, snapshot: dict) -> str:
-        release = snapshot.get("release") or {}
-        lines = [
-            f"Deploy BawtHub {row.version} to production ({slug}) for {row.release_task}.",
-            f"Image: {row.image_repository}@{row.digest}",
-            f"Source: {row.source_sha} (tag {row.tag})",
-            f"Build: {row.github_run_url or row.github_run_id} (attempt {row.github_run_attempt})",
-            f"Replaces running image: {release.get('expected_current_image_id', 'unknown')}",
-        ]
-        lines.append("The previous container is restored automatically if health or release checks fail.")
-        return "\n".join(lines)
-
-    def _publish_approval(self, request) -> None:
-        payload = {
-            "_type": "tool_approval_required",
-            "request_id": request.id,
-            "tool_use_id": None,
-            "turn_id": request.turn_id,
-            "trigger_message_id": None,
-            "bot_id": request.bot_id,
-            "user_id": request.user_id,
-            "tool_name": request.tool_name,
-            "arguments": _loads(request.tool_arguments_json),
-            "subject": request.subject,
-            "label": "Deploy BawtHub release",
-            "prompt": request.prompt,
-            "severity": request.severity,
-            "policy_id": None,
-            "session_key": request.session_key or "",
-            "provider": request.backend,
-            "request_kind": request.request_kind,
-            "continuation_capable": False,
-        }
-        try:
-            if self._publisher is not None:
-                self._publisher(payload)
-        except Exception:  # noqa: BLE001 - the DB row is authoritative; fanout is best-effort
-            logger.warning("release deploy approval committed but live publish failed id=%s",
-                           request.id, exc_info=True)
-
-    def _await_approval(self, row: ReleaseRun, token: str, snapshot: dict) -> float:
-        approvals = self._approvals()
-        request = approvals.get_request(row.deploy_approval_request_id)
-        if request is None:
-            return self._end(row, token, RELEASE_LOST, "approval_missing",
-                             f"deploy approval {row.deploy_approval_request_id} no longer exists")
-        if request.status == REQ_PENDING and self._clock() >= _aware(row.phase_deadline_at):
-            request = approvals.resolve_request(
-                request.id, status=REQ_EXPIRED, resolved_by="system:release-timeout",
-                message="deploy approval window elapsed", continuation_owner="none") or request
-        if request.status == REQ_PENDING:
-            return POLL_APPROVAL
-        if request.status == REQ_APPROVED:
-            now = self._clock()
-            self._move(row, token, RELEASE_DEPLOYING, "release.deploy_approved",
-                       detail={"resolved_by": request.resolved_by},
-                       phase_deadline_at=now + DEPLOY_PREP_WINDOW)
-            return 0
-        return self._end(row, token, RELEASE_DEPLOY_DECLINED, f"deploy_{request.status}"[:64],
-                         request.resolution_message or f"deploy approval {request.status}",
-                         detail={"resolved_by": request.resolved_by})
-
     # ── deploy ───────────────────────────────────────────────────────────
     def _deploying(self, row: ReleaseRun, token: str, snapshot: dict) -> float:
         plan = _loads(row.release_plan_json)
-        if row.deploy_approval_request_id is None and (snapshot.get("release_source") or {}).get("deploy_authorization") == "after_verified_build":
-            try:
-                parent = self._release_authority(row, snapshot)
-            except ValueError as exc:
-                return self._end(row, token, RELEASE_LOST, "release_authority_invalid", str(exc))
-            approved = plan.get("deploy_snapshot") or {}
-            approval_id = parent.approval_request_id
-            if (not approved or approved.get("input_args") != self._deploy_args(row)
-                    or approved.get("operation", {}).get("slug") != plan.get("deploy_operation")):
-                return self._end(row, token, RELEASE_LOST, "deploy_snapshot_missing",
-                                 "authorized deploy snapshot missing or targets another operation")
-        else:
-            request = self._approvals().get_request(row.deploy_approval_request_id)
-            if request is None or request.status != REQ_APPROVED:
-                return self._end(row, token, RELEASE_LOST, "approval_missing", "approved deploy request vanished")
-            approved = _loads(request.operations_snapshot_json)
-            approval_id = request.id
+        try:
+            parent = self._release_authority(row, snapshot)
+        except ValueError as exc:
+            return self._end(row, token, RELEASE_LOST, "release_authority_invalid", str(exc))
+        approved = plan.get("deploy_snapshot") or {}
+        if (not approved or approved.get("input_args") != self._deploy_args(row)
+                or approved.get("operation", {}).get("slug") != plan.get("deploy_operation")):
+            return self._end(row, token, RELEASE_LOST, "deploy_snapshot_missing",
+                             "authorized deploy snapshot missing or targets another operation")
         key = f"release-deploy:{row.id}"
         store = self.ops.store
         job = store.get_job(row.deploy_job_id) if row.deploy_job_id else store.get_job_by_key(key)
         if job is not None and (job.operation_slug != approved.get("operation", {}).get("slug")
-                               or job.approval_request_id != approval_id
+                               or job.approval_request_id != parent.approval_request_id
                                or canonical_json(_loads(job.invocation_snapshot_json)) != canonical_json(approved)):
             return self._end(row, token, RELEASE_LOST, "deploy_job_mismatch",
                              "existing child job differs from the authorized deployment")
         if job is None:
-            parent = store.get_job(row.parent_job_id)
             try:
                 self.ops.dispatch_job(
                     operation_slug=approved["operation"]["slug"], args=approved["input_args"],
                     idempotency_key=key, approved_snapshot=approved, caller_actor=f"release:{row.id}",
-                    caller_bot_id=parent.caller_bot_id if parent else None,
-                    caller_user_id=parent.caller_user_id if parent else None,
-                    caller_turn_id=parent.caller_turn_id if parent else None,
-                    caller_session_key=parent.caller_session_key if parent else None,
-                    caller_backend="ops-release", approval_request_id=approval_id)
+                    caller_bot_id=parent.caller_bot_id,
+                    caller_user_id=parent.caller_user_id,
+                    caller_turn_id=parent.caller_turn_id,
+                    caller_session_key=parent.caller_session_key,
+                    caller_backend="ops-release", approval_request_id=parent.approval_request_id)
             except OpsDispatchError as exc:
                 if store.get_job_by_key(key) is None:
                     if exc.code in _DEPLOY_REFUSALS:
@@ -1017,7 +876,6 @@ class ReleaseCoordinator:
             "github_run_attempt": row.github_run_attempt,
             "github_run_url": row.github_run_url,
             "rerun_count": int(row.rerun_count or 0),
-            "deploy_approval_request_id": row.deploy_approval_request_id,
             "deploy_job_id": row.deploy_job_id,
             "error_code": row.error_code,
             "error_text": row.error_text,
@@ -1037,4 +895,4 @@ class ReleaseCoordinator:
         return ReconcileResult(JOB_RUNNING, None, output, None, started, None)
 
 
-__all__ = ["ReleaseCoordinator", "RELEASE_OUTPUT_SCHEMA", "DEPLOY_TOOL_NAME"]
+__all__ = ["ReleaseCoordinator", "RELEASE_OUTPUT_SCHEMA"]

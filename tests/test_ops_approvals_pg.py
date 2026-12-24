@@ -393,6 +393,17 @@ def test_a_card_that_is_not_an_ops_run_is_refused(ops):
         assert ops.store.get_request(request_id).status == REQ_PENDING
 
 
+def test_an_operator_run_record_is_never_a_grant_holders_to_read_or_decide(ops):
+    row, _ = ops.store.record_orchestration_request(
+        request_id="operator-run-fixture", bot_id=REQUESTER, user_id=USER, turn_id="turn-1",
+        backend="bawthub-operator", tool_name="ops_operator_run", subject="fixture",
+        tool_arguments={"operation": "fixture.restart"}, grant_key="g" * 64, severity="high",
+        prompt="Run?", operations_snapshot=SNAPSHOT)
+    assert _code(_get(ops, HOLDER, row.id)) == "not_found"
+    assert _code(ops.resolve(HOLDER, row.id)) == "not_ops_card"
+    assert ops.store.get_request(row.id).status == REQ_PENDING
+
+
 def test_cards_the_caller_cannot_see_are_not_found(ops):
     other_user = ops.card(user="fixture-other-user")
     hidden = ops.card(bot=BYSTANDER)

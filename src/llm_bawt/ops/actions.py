@@ -685,24 +685,20 @@ class ReleaseAction(Action):
 
     def check_binding(self, ops, snapshot):
         source = snapshot.get("release_source") or {}
-        legacy = set(source) == {"expected_sha"}
-        end_to_end = set(source) == {"expected_sha", "deploy_authorization", "expected_current_image_id",
-                                     "deploy_operation_id", "deploy_operation_version", "deploy_operation_script_hash"}
-        if not (legacy or end_to_end) or not _matches(r"[0-9a-f]{40}", source["expected_sha"]):
+        if (set(source) != {"expected_sha", "deploy_authorization", "expected_current_image_id",
+                            "deploy_operation_id", "deploy_operation_version", "deploy_operation_script_hash"}
+                or not _matches(r"[0-9a-f]{40}", source["expected_sha"])):
             raise ValueError("snapshot approved release source is invalid")
-        if end_to_end and (source["deploy_authorization"] != "after_verified_build"
-                           or not _matches(r"sha256:[0-9a-f]{64}", source["expected_current_image_id"])
-                           or not _matches(r"(?s).+", source["deploy_operation_id"])
-                           or not isinstance(source["deploy_operation_version"], int)
-                           or source["deploy_operation_version"] < 1
-                           or not _matches(r"[0-9a-f]{64}", source["deploy_operation_script_hash"])):
+        if (source["deploy_authorization"] != "after_verified_build"
+                or not _matches(r"sha256:[0-9a-f]{64}", source["expected_current_image_id"])
+                or not _matches(r"(?s).+", source["deploy_operation_id"])
+                or not isinstance(source["deploy_operation_version"], int)
+                or source["deploy_operation_version"] < 1
+                or not _matches(r"[0-9a-f]{64}", source["deploy_operation_script_hash"])):
             raise ValueError("snapshot production baseline is invalid")
 
     def approval_text(self, snapshot, prefix):
         source, spec = snapshot["release_source"], snapshot["spec"]
-        if source.get("deploy_authorization") != "after_verified_build":
-            return (f"{prefix}\nBawtHub {spec['github_repository']}@{source['expected_sha']}\n"
-                    "Production deployment requires a separate approval.")
         return (f"{prefix}\n"
                 f"Source: {spec['github_repository']}@{source['expected_sha']}\n"
                 f"Target: {spec['deploy_operation']} (currently {source.get('expected_current_image_id', 'unknown')})\n"

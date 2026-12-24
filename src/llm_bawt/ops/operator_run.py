@@ -3,7 +3,7 @@
 Only the service-authenticated operator route calls this module. BawtHub binds
 its existing verified-person manager before sending the user assertion; no
 browser actor, bot, backend label or client snapshot establishes authority.
-The ordinary LAN dispatch route remains a distinct, legacy build-only path.
+The ordinary LAN dispatch route records no authority, so it can't release.
 """
 from __future__ import annotations
 

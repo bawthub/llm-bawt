@@ -22,7 +22,7 @@ import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from llm_bawt.ops.release_models import RELEASE_AWAITING_DEPLOY_APPROVAL, ReleaseRun
+from llm_bawt.ops.release_models import RELEASE_BUILD_COMPLETE, ReleaseRun
 
 from llm_bawt.ops import OpsDispatchError, OpsService, OpsStore
 from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, RENDER_LABEL, RENDER_PATH
@@ -805,7 +805,7 @@ def _service(verifier=None, *, enable=True):
                                github_repository=SPEC["github_repository"],
                                workflow_path=SPEC["workflow_path"],
                                canonical_branch=SPEC["canonical_branch"],
-                               state=RELEASE_AWAITING_DEPLOY_APPROVAL, deployable=True,
+                               state=RELEASE_BUILD_COMPLETE, deployable=True,
                                receipt_json=json.dumps(receipt),
                                receipt_verified_at=datetime.now(timezone.utc),
                                github_run_id="123456", github_run_attempt=1,

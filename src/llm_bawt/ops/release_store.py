@@ -14,7 +14,7 @@ from sqlmodel import Session, SQLModel, select
 from ..service.commit_wake import notify_in_transaction
 from ..utils.config import Config, has_database_credentials
 from ..utils.schema import SchemaBootstrapGuard
-from .release_models import (ReleaseEvent, ReleaseRun, RELEASE_AWAITING_DEPLOY_APPROVAL,
+from .release_models import (ReleaseEvent, ReleaseRun,
                              RELEASE_BUILD_COMPLETE, RELEASE_DEPLOYING, RELEASE_DEPLOYED,
                              RELEASE_TERMINAL_STATES)
 from .validation import canonical_json
@@ -69,7 +69,6 @@ class ReleaseStore:
         "tag",
         "digest",
         "image_repository",
-        "deploy_approval_request_id",
         "deploy_job_id",
         "error_code",
         "error_text",
@@ -387,8 +386,7 @@ class ReleaseStore:
         row = self.get(release_run_id)
         if row is None:
             raise ValueError("release run does not exist")
-        if (row.state not in {RELEASE_BUILD_COMPLETE, RELEASE_AWAITING_DEPLOY_APPROVAL,
-                              RELEASE_DEPLOYING, RELEASE_DEPLOYED}
+        if (row.state not in {RELEASE_BUILD_COMPLETE, RELEASE_DEPLOYING, RELEASE_DEPLOYED}
                 or not row.deployable or not row.receipt_json or not row.receipt_verified_at):
             raise ValueError("release run has no active verified deployable receipt")
         receipt = json.loads(row.receipt_json)

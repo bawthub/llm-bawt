@@ -1086,22 +1086,21 @@ active while the server-owned coordinator advances this lifecycle:
 ```text
 PREFLIGHT -> DISPATCHING_BUILD -> BUILDING
           -> BUILD_FAILED_SAFE | BUILD_PARTIAL | BUILD_COMPLETE
-BUILD_COMPLETE -> AWAITING_DEPLOY_APPROVAL -> DEPLOYING
-               -> DEPLOYED | DEPLOY_FAILED_RESTORED
+BUILD_COMPLETE -> DEPLOYING | DEPLOY_DECLINED
+DEPLOYING -> DEPLOYED | DEPLOY_FAILED_RESTORED | DEPLOY_DECLINED
 any uncertain external side effect -> LOST_REQUIRES_INSPECTION
 ```
 
 The release run is the orchestration source of truth and has append-only events,
 a lease/claim for multi-process reconciliation, the parent ops job id, a unique
 `release_request_id`, exact remote source SHA, GitHub workflow run/attempt,
-verified receipt, deployability, deployment approval id, and child deploy
-job id. Transitions are compare-and-swap updates. State is persisted before each
+verified receipt, deployability, and child deploy job id. Transitions are compare-and-swap updates. State is persisted before each
 external side effect. App or reconciler restarts resume from the row; agent polling
 is never the scheduler.
 
 ### Build authorization, source authority, and dispatch correlation
 
-The ordinary fail-closed `ops_run` approval is the **build/release authorization**.
+The ordinary fail-closed `ops_run` approval is the **build and deploy authorization**.
 Before that approval is shown, read-only preflight resolves the canonical remote
 BawtHub branch head through a dedicated `github-release-dispatch` credential.
 Echo working trees are not consulted: dirty, ahead, behind, divergent, or absent
@@ -1125,25 +1124,21 @@ workflow and never increments semver again. Only a `complete` receipt is
 deployable. Recovery never runs `make rebuild-prod`, `make snapshot-rebuild`, or
 `make -o version-release snapshot-rebuild`.
 
-### Separate server-owned deployment approval
+### The release approval covers the deploy
 
-A verified deployable build creates a second, deterministic approval request of
-kind `orchestration`. It is bound to the release run and the canonical invocation:
+There is no second approval. A release may build and deploy only when its parent
+job carries recorded authority: an approved `ops_run` request from the same bot,
+user and turn, or an authenticated operator Run, whose stored snapshot and
+arguments equal the job's. Preflight checks this before anything is built, and it
+is checked again before the deploy is prepared and before it is dispatched. A
+`bawthub.release-prod` job sent to `POST /v1/ops/jobs` records no authority, so it
+ends `BUILD_FAILED_SAFE` with `release_authority_invalid`.
 
-```json
-{
-  "operation": "bawthub.deploy-prod-image",
-  "args": {"release_run_id": "<durable-release-id>"}
-}
-```
+The approval snapshot freezes the source SHA, the running production image and the
+deploy operation's revision. If either of the last two changed during the build,
+the verified release stays undeployed and the parent ends `DEPLOY_DECLINED`.
 
-This is the separate **production deployment authorization**. It is always
-required by the coordinator and rendered in the existing approval UI; agent
-`ops_run` calls still go through the compiled approval-policy bundle. It has no MCP execution claim, bridge grant, synthetic agent turn, or
-continuation outbox. The first terminal human decision wins. Denial/cancellation
-leaves the verified release undeployed and terminates the parent safely.
-
-Approval lets the coordinator create exactly one child
+The coordinator then creates exactly one child
 `bawthub.deploy-prod-image` job with a deterministic idempotency key. The existing
 credential-free, network-disabled Docker worker remains the only production
 mutator. Its release verifier loads the stored release by `release_run_id` and
@@ -1158,9 +1153,8 @@ The Actions credential is separate from `github-release` (read-only verification
 and `ghcr-pull` (registry pull). It is least-privilege Actions read/write plus
 Contents read on the release repositories. The release executor runs in the
 reconciler (the app is admission-only since TASK-1169 S3); no GitHub credential enters the Docker
-worker. The operation ships disabled. Implementation, catalog activation, each
-build approval, and each deployment approval are distinct decisions; implementing
-this contract authorizes no live release.
+worker. The operation ships disabled: implementing or enabling it
+authorizes no live release.
 
 ## Approval integration
 

@@ -22,6 +22,7 @@ from .gpu_reconcile import is_gpu_reconcile, nested_gpu_reconcile
 from .house_guard import (HouseOccupancyUnverifiable, hold_id, house_targets, occupancy_reader, override_requested,
                           recreate_houses, release_houses, reservations, reserve_houses)
 from .self_target import SelfTargetError
+from .release_spec import RELEASE_EXECUTOR_KIND
 from .release_store import ReleaseStore
 from .release import GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier
 from .models import (JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_LOST, JOB_QUEUED,
@@ -351,7 +352,8 @@ class OpsService:
                 raise OpsDispatchError("idempotency_conflict", str(exc)) from exc
             # Including queued: a replay is a read, not another submission.
             result = existing.to_api()
-            if existing.operation_slug == "bawthub.release-prod":
+            saved = json.loads(existing.invocation_snapshot_json or "{}")
+            if actions.for_snapshot(saved).executor_kind == RELEASE_EXECUTOR_KIND:
                 release = self.releases.get_by_parent_job(existing.id)
                 result["release_id"] = release.id if release else None
             return result
@@ -413,7 +415,7 @@ class OpsService:
         if not self.admission_only:
             self._dispatch_queued(job)
         result = self.store.get_job(job.id).to_api()
-        if op.executor_kind == "release":
+        if op.executor_kind == RELEASE_EXECUTOR_KIND:
             release = self.releases.get_by_parent_job(job.id)
             result["release_id"] = release.id if release else None
         return result

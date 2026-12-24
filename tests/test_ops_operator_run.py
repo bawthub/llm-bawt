@@ -74,7 +74,7 @@ def test_manual_run_has_one_audited_authority_and_one_verified_deploy(rig):
     assert approval.operations_snapshot_json and json.loads(approval.operations_snapshot_json) == snapshot
     assert rig.finish(parent)["state"] == "succeeded"
     release = rig.releases.get(parent["release_id"])
-    assert release.state == "deployed" and release.deploy_approval_request_id is None
+    assert release.state == "deployed"
     child = rig.jobs.get_job(release.deploy_job_id)
     assert child.approval_request_id == approval.id
     assert json.loads(child.args_json) == {"release_run_id": release.id}
@@ -152,7 +152,7 @@ def test_manual_run_cannot_broaden_saved_authority(rig, monkeypatch, change, exp
     release = rig.releases.get(parent["release_id"])
     assert release.error_code == expected
     assert rig.docker.dispatches == []
-    assert len(rig.github.dispatches) == (0 if change == "source" else 1)
+    assert len(rig.github.dispatches) == (0 if change in ("source", "authority") else 1)
 
 
 def test_existing_denied_intent_is_not_reinterpreted(rig, monkeypatch):
@@ -246,21 +246,21 @@ def test_legacy_http_cannot_assert_new_operator_authority(client, rig):
     assert response.status_code == 422 and rig.github.dispatches == []
 
 
-def test_live_ledger_projects_actual_waiting_release_not_parent_running(client, rig):
+def test_live_ledger_projects_actual_release_state_not_parent_running(client, rig):
     parent = rig.run()
     release = rig.releases.get(parent["release_id"])
     from llm_bawt.ops.release_models import ReleaseRun
     with Session(rig.jobs.engine) as session:
         row = session.get(ReleaseRun, release.id)
-        row.state = "awaiting_deploy_approval"
+        row.state = "build_complete"
         row.error_code = "fixture_wait"
-        row.error_text = "pending exact approval"
+        row.error_text = "deploy not verifiable yet"
         session.add(row)
         session.commit()
     # Pure read projection; do not reconcile or execute.
     from llm_bawt.ops.release_status import attach_release_status
     view = attach_release_status(rig.jobs.engine, [rig.jobs.get_job(parent["id"]).to_api()])[0]
-    assert view["release"] == {"id": release.id, "state": "awaiting_deploy_approval", "terminal": False,
-                               "error_code": "fixture_wait", "error_text": "pending exact approval"}
+    assert view["release"] == {"id": release.id, "state": "build_complete", "terminal": False,
+                               "error_code": "fixture_wait", "error_text": "deploy not verifiable yet"}
     ordinary = {"id": "ordinary", "state": "running", "host_unit_name": "worker"}
     assert attach_release_status(None, [ordinary]) == [ordinary]
