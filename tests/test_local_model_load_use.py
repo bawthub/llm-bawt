@@ -175,7 +175,6 @@ def test_an_empty_message_is_an_error_not_a_blank_reply():
 
 def test_a_sealed_send_is_opened_before_it_runs(tmp_path, monkeypatch):
     from agent_bridge import private_seal
-    from local_model_bridge import bridge as module
 
     key = tmp_path / "key"
     key.write_text("k")
@@ -186,32 +185,15 @@ def test_a_sealed_send_is_opened_before_it_runs(tmp_path, monkeypatch):
 
     async def run():
         bridge = _bridge(_Loader())
-        bridge._publisher.redis_url = "redis://test"
-        redis = Mock(ping=AsyncMock(), xdel=AsyncMock(), xack=AsyncMock(), aclose=AsyncMock())
-        monkeypatch.setattr("redis.asyncio.from_url", lambda *a, **k: redis)
+        redis = Mock(xdel=AsyncMock(), xack=AsyncMock())
         seen = asyncio.get_running_loop().create_future()
-
-        class Reader:
-            def __init__(self, *a, **k):
-                self.batches = [[("agent:commands", [("m1", sealed)])]]
-
-            async def ensure(self):
-                pass
-
-            async def read(self, **_):
-                if self.batches:
-                    return self.batches.pop()
-                await asyncio.Event().wait()
 
         async def handle(fields, *_):
             seen.set_result(dict(fields))
 
-        monkeypatch.setattr(module, "GroupReader", Reader)
         bridge._handle_send = handle
-        listener = asyncio.create_task(bridge._command_listener())
+        await bridge._dispatch_command(sealed, "m1", redis)
         fields = await asyncio.wait_for(seen, 5)
-        listener.cancel()
-        await asyncio.gather(listener, return_exceptions=True)
         bridge._executor.shutdown()
         return fields, redis
 
