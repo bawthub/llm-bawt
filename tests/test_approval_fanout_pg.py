@@ -103,6 +103,19 @@ def test_a_card_from_a_private_session_reaches_no_other_bot(fan, monkeypatch):
     assert [n["metadata_json"][fanout.REQUEST_ID_KEY] for n in _notices(fan)] == [ordinary]
 
 
+def test_cards_no_bot_may_decide_do_not_crowd_out_a_newer_one(fan, monkeypatch):
+    from llm_bawt.service import approver_eligibility
+
+    monkeypatch.setattr(approver_eligibility, "is_private_session", lambda sid: sid == "private-1")
+    old, new = fan.card(), fan.card()
+    with fan.deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE tool_approval_requests SET caller_context_json=:ctx WHERE id=:id"),
+                     {"ctx": '{"session_id": "private-1"}', "id": old})
+    pump = fanout.ApprovalFanoutPump(fan.deliveries, batch_size=1)
+    [notice] = pump.run_pass().notified
+    assert notice.metadata[fanout.REQUEST_ID_KEY] == new
+
+
 def test_a_pair_that_keeps_failing_backs_off_and_never_starves_a_newer_one(fan, monkeypatch):
     old, new = fan.card(), fan.card()
     now, real = [1000.0], fanout.notice_text

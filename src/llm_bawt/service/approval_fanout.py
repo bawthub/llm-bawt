@@ -160,21 +160,39 @@ class ApprovalFanoutPump(NoticePump):
             self.attempt(result, f"{request_id}:{approver}", self._settle, request_id, approver)
 
     def _new_pairs(self) -> list[tuple[str, str]]:
-        """Pending ops cards x current holders with no fan-out row yet, oldest first."""
+        """Pending ops cards x eligible holders with no fan-out row yet, oldest first.
+
+        Eligibility comes before the batch limit: a pair that isn't allowed gets
+        no row, so it would otherwise take a place in every batch.
+        """
+        from ..bot_tags.facade import BotTags
+
+        pairs: list[tuple[str, str]] = []
         with self.engine.connect() as conn:
             holders = _holders(conn)
             if not holders:
-                return []
-            return [(r["id"], r["bot"]) for r in conn.execute(sa_text(f"""
+                return pairs
+            tags = BotTags().snapshot(conn)
+            candidates = conn.execute(sa_text(f"""
                 SELECT r.id, h.bot FROM tool_approval_requests r
                 CROSS JOIN unnest(CAST(:holders AS text[])) AS h(bot)
                 WHERE {_PENDING_OPS} AND r.bot_id <> h.bot
                   AND r.id || ':' || h.bot <> ALL(:waiting)
                   AND NOT EXISTS (SELECT 1 FROM {TABLE} f
                                   WHERE f.request_id = r.id AND f.approver_bot_id = h.bot)
-                ORDER BY r.created_at, r.id, h.bot LIMIT :limit
-            """), {"holders": sorted(holders), "waiting": self.backing_off(),
-                   "limit": self.batch_size}).mappings()]
+                ORDER BY r.created_at, r.id, h.bot
+            """), {"holders": sorted(holders), "waiting": self.backing_off()}).all()
+            cards: dict[str, ToolApprovalRequest | None] = {}
+            for request_id, bot in candidates:
+                if request_id not in cards:
+                    cards[request_id] = _request(conn, request_id)
+                row = cards[request_id]
+                if row is not None and approver_eligible(
+                        holds=True, tags=tags, row=row, approver=bot, user_id=row.user_id):
+                    pairs.append((request_id, bot))
+                    if len(pairs) == self.batch_size:
+                        break
+        return pairs
 
     def _open_rows(self) -> list[tuple[str, str]]:
         with self.engine.connect() as conn:
