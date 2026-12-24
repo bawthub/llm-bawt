@@ -3,7 +3,8 @@
 ``remote_installs`` holds this install's own id (``is_self``) and every other
 install heard from. A peer's label, the ``install`` part of its bots'
 addresses here, is the slug of the connection this install holds to it, else
-the name the peer gives itself. ``remote_outbox`` keeps mail for a peer that
+the name the peer gives itself. ``account`` is the account here a peer signed in
+with the first time it called; nobody else may speak for it. ``remote_outbox`` keeps mail for a peer that
 has no connection from here; the peer collects it over its own connection.
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
+from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relations
 
 _RELATIONS = {
     "remote_installs": """
@@ -24,6 +25,7 @@ _RELATIONS = {
             name TEXT NOT NULL,
             is_self BOOLEAN NOT NULL DEFAULT false,
             connection_slug TEXT,
+            account TEXT,
             last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )""",
@@ -44,6 +46,16 @@ _RELATIONS = {
 _schema_guard = SchemaBootstrapGuard()
 FETCH_LIMIT = 20
 MAX_ACKS = 100
+DELIVERED_KEEP_DAYS = 7
+
+
+class PeerAccountError(ValueError):
+    """The install id belongs to another account."""
+
+
+def _bootstrap(conn) -> None:
+    ensure_relations(conn, _RELATIONS)
+    ensure_columns(conn, "remote_installs", {"account": ("TEXT", None)})
 
 
 @dataclass(frozen=True)
@@ -62,7 +74,7 @@ class RemoteMailStore:
         self.engine = engine
 
     def _conn(self):
-        _schema_guard.run(self.engine, "remote-mail", lambda conn: ensure_relations(conn, _RELATIONS))
+        _schema_guard.run(self.engine, "remote-mail", _bootstrap)
         return self.engine.begin()
 
     # --- identity -----------------------------------------------------------
@@ -76,18 +88,29 @@ class RemoteMailStore:
 
     # --- peers --------------------------------------------------------------
 
-    def seen(self, install_id: str, name: str, connection_slug: str | None = None) -> Peer:
-        """Record a peer heard from; a connection slug is kept once learned."""
+    def seen(self, install_id: str, name: str, connection_slug: str | None = None,
+             account: str | None = None) -> Peer:
+        """Record a peer heard from; a connection slug is kept once learned.
+
+        ``account`` is who the peer signed in as when it called us. The first
+        one owns the install id; another raises :class:`PeerAccountError`.
+        """
         with self._conn() as conn:
             row = conn.execute(text("""
-                INSERT INTO remote_installs (install_id, name, connection_slug) VALUES (:id, :name, :slug)
+                INSERT INTO remote_installs (install_id, name, connection_slug, account)
+                VALUES (:id, :name, :slug, :account)
                 ON CONFLICT (install_id) DO UPDATE SET name = EXCLUDED.name, last_seen = now(),
-                    connection_slug = COALESCE(EXCLUDED.connection_slug, remote_installs.connection_slug)
-                WHERE NOT remote_installs.is_self
+                    connection_slug = COALESCE(EXCLUDED.connection_slug, remote_installs.connection_slug),
+                    account = COALESCE(remote_installs.account, EXCLUDED.account)
+                WHERE NOT remote_installs.is_self AND (remote_installs.account IS NULL
+                    OR EXCLUDED.account IS NULL OR remote_installs.account = EXCLUDED.account)
                 RETURNING install_id, name, connection_slug"""),
-                {"id": install_id, "name": name, "slug": connection_slug}).first()
-        if row is None:
-            raise ValueError("own install id")
+                {"id": install_id, "name": name, "slug": connection_slug, "account": account}).first()
+            if row is None:
+                if conn.execute(text("SELECT is_self FROM remote_installs WHERE install_id = :id"),
+                                {"id": install_id}).scalar():
+                    raise ValueError("own install id")
+                raise PeerAccountError("this install is registered here to another account")
         return Peer(row.install_id, row.name, row.connection_slug)
 
     def peer_by_label(self, label: str) -> Peer | None:
@@ -124,3 +147,19 @@ class RemoteMailStore:
                 SELECT envelope FROM remote_outbox WHERE to_install_id = :to AND delivered_at IS NULL
                 ORDER BY created_at LIMIT :n"""), {"to": install_id, "n": FETCH_LIMIT}).all()
         return [r.envelope if isinstance(r.envelope, dict) else json.loads(r.envelope) for r in rows]
+
+    def queued(self, install_id: str, mail_id: str) -> dict[str, Any] | None:
+        """One uncollected envelope for ``install_id``, or None."""
+        with self._conn() as conn:
+            row = conn.execute(text("""
+                SELECT envelope FROM remote_outbox
+                WHERE to_install_id = :to AND id = :id AND delivered_at IS NULL"""),
+                {"to": install_id, "id": mail_id}).first()
+        return row.envelope if row else None
+
+    def prune(self) -> int:
+        """Delete mail collected more than ``DELIVERED_KEEP_DAYS`` ago."""
+        with self._conn() as conn:
+            return conn.execute(text("""
+                DELETE FROM remote_outbox WHERE delivered_at < now() - make_interval(days => :days)"""),
+                {"days": DELIVERED_KEEP_DAYS}).rowcount

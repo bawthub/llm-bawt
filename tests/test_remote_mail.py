@@ -11,9 +11,9 @@ from llm_bawt.api_auth.middleware import Principal
 from llm_bawt.entity_presentation import EntityPresentationResolver
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
 from llm_bawt.message_authorship import AuthorReference
-from llm_bawt.remote_mail import endpoints, mail
+from llm_bawt.remote_mail import endpoints, mail, poller
 from llm_bawt.remote_mail.address import AddressError, parse_address
-from llm_bawt.remote_mail.store import Peer
+from llm_bawt.remote_mail.store import Peer, PeerAccountError
 
 SELF = {"install_id": "self-id", "name": "home"}
 
@@ -66,6 +66,7 @@ class FakeStore:
         self.peers = list(peers)
         self.outbox: list[tuple[str, dict]] = []
         self.seen_calls: list[tuple] = []
+        self.accounts: dict[str, str] = {}
 
     def self_id(self):
         return SELF["install_id"]
@@ -73,8 +74,13 @@ class FakeStore:
     def peer_by_label(self, label):
         return next((p for p in self.peers if p.label == label), None)
 
-    def seen(self, install_id, name, connection_slug=None):
-        self.seen_calls.append((install_id, name, connection_slug))
+    def queued(self, install_id, mail_id):
+        return next((e for to, e in self.outbox if to == install_id and e["id"] == mail_id), None)
+
+    def seen(self, install_id, name, connection_slug=None, account=None):
+        self.seen_calls.append((install_id, name, connection_slug, account))
+        if account and self.accounts.setdefault(install_id, account) != account:
+            raise PeerAccountError("another account")
         if install_id == SELF["install_id"]:
             raise ValueError("own install id")
         existing = next((p for p in self.peers if p.install_id == install_id), None)
@@ -306,9 +312,83 @@ def test_fetch_acks_then_returns_pending(monkeypatch):
     status, body = _call(mail.PATH_FETCH, "POST", {"from": {"install_id": "laptop-id", "name": "laptop"},
                                                     "ack": ["m0"], "wait_seconds": 5})
     assert status == 200 and body["mail"] == [{"id": "m1"}]
-    assert store.acked == [("laptop-id", ["m0"])] and store.seen_calls == [("laptop-id", "laptop", None)]
+    assert store.acked == [("laptop-id", ["m0"])] and store.seen_calls == [("laptop-id", "laptop", None, "someone")]
     status, body = _call(mail.PATH_FETCH, "POST", {"from": {"install_id": "self-id", "name": "home"}})
     assert status == 422
+
+
+@pytest.fixture
+def served(wired, monkeypatch):
+    store, _, admitted = wired
+    store.acked = []
+    store.ack = lambda install_id, ids: store.acked.append((install_id, ids))
+    store.pending = lambda _id: [{"id": "m1"}]
+    monkeypatch.setattr(endpoints, "mail_store", lambda config=None: store)
+    monkeypatch.setattr(endpoints, "self_identity", lambda config=None: dict(SELF))
+    monkeypatch.setattr(endpoints, "_config", lambda: None)
+    return store, admitted
+
+
+def test_another_account_cannot_collect_or_send_as_a_known_install(served):
+    store, admitted = served
+    laptop = {"install_id": "laptop-id", "name": "laptop"}
+    assert _call(mail.PATH_FETCH, "POST", {"from": laptop})[0] == 200
+    other = Principal("intruder", "user")
+    assert _call(mail.PATH_FETCH, "POST", {"from": laptop, "ack": ["m1"]}, principal=other)[0] == 422
+    letter = mail.envelope(laptop, "alpha", "beta", "hi", None)
+    assert _call(mail.PATH_MAIL, "POST", letter, principal=other)[0] == 422
+    assert store.acked == [] and admitted == []
+    assert _call(mail.PATH_MAIL, "POST", letter)[0] == 200
+
+
+def test_undeliverable_mail_is_reported_to_the_sending_bot(served):
+    store, admitted = served
+    letter = mail.envelope(SELF, "beta", "ghost", "hello", None)
+    store.outbox = [("laptop-id", letter), ("other-id", {**letter, "id": "foreign"})]
+    status, _ = _call(mail.PATH_FETCH, "POST", {
+        "from": {"install_id": "laptop-id", "name": "laptop"}, "ack": [letter["id"]],
+        "failed": [{"id": letter["id"], "error": "No bot named 'ghost' here"}, {"id": "foreign"}, "junk", {"id": 4}]})
+    assert status == 200 and len(admitted) == 1
+    notice, peer = admitted[0]
+    assert notice["to_bot"] == "beta" and notice["from"]["bot"] == "ghost" and peer.label == "laptop"
+    assert "ghost@laptop was not delivered: No bot named 'ghost' here" in notice["message"]
+    assert store.acked == [("laptop-id", [letter["id"]] * 2)]
+
+
+def test_collector_reports_what_it_could_not_deliver(wired, monkeypatch):
+    from types import SimpleNamespace
+
+    store, _, _ = wired
+    hub = {"install_id": "hub-id", "name": "app"}
+    good, bad, forged = (mail.envelope({"install_id": i, "name": "app"}, "beta", to, "x", None)
+                         for i, to in (("hub-id", "alpha"), ("hub-id", "ghost"), ("laptop-id", "alpha")))
+
+    async def admit(envelope, peer, owner=None):
+        if envelope["to_bot"] == "ghost":
+            raise mail.MailError("No bot named 'ghost' here")
+        return {}
+
+    posts = []
+
+    class Client:
+        async def get(self, url, headers):
+            return _Response(200, hub)
+
+        async def post(self, url, headers, json):
+            posts.append(json)
+            return _Response(200, {"mail": [good, bad, forged] if len(posts) == 1 else []})
+
+    monkeypatch.setattr(mail, "admit", admit)
+    monkeypatch.setattr(poller, "mail_store", lambda config=None: store)
+    monkeypatch.setattr(poller, "self_identity", lambda config=None: dict(SELF))
+    server = SimpleNamespace(enabled=True, url="https://hub.example.com/mcp", updated_by="owner-1")
+    servers = SimpleNamespace(get=lambda slug: server, headers=lambda server: {})
+    report = run(poller._fetch_once(Client(), None, servers, "hub", {"ack": [], "failed": []}))
+    assert report["ack"] == [good["id"], bad["id"], forged["id"]]
+    assert [f["id"] for f in report["failed"]] == [bad["id"], forged["id"]]
+    assert all(call[0] == "hub-id" for call in store.seen_calls)
+    run(poller._fetch_once(Client(), None, servers, "hub", report))
+    assert posts[1]["failed"] == report["failed"] and posts[1]["ack"] == report["ack"]
 
 
 def test_other_paths_pass_through():

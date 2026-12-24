@@ -4,9 +4,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
-from llm_bawt.remote_mail.store import RemoteMailStore
+from llm_bawt.remote_mail.store import PeerAccountError, RemoteMailStore
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
@@ -56,3 +56,38 @@ def test_outbox_pending_and_ack(store):
     assert store.ack("b", ["m0", "other", 7]) == 1  # another install's mail is untouched
     assert [m["id"] for m in store.pending("b")] == ["m1", "m2"]
     assert [m["id"] for m in store.pending("c")] == ["other"]
+    assert store.queued("b", "m1")["id"] == "m1"
+    assert store.queued("c", "m1") is None and store.queued("b", "m0") is None
+
+
+def test_first_account_owns_an_install_id(store):
+    store.seen("a", "app", "hub")  # known only through our own connection: unowned
+    store.seen("a", "app", account="alice")
+    with pytest.raises(PeerAccountError):
+        store.seen("a", "evil", account="bob")
+    assert store.seen("a", "app", account="alice").label == "hub"
+    assert store.seen("a", "app", "hub").name == "app"  # our own connection still reaches it
+
+
+def test_account_column_is_added_to_an_existing_table(store):
+    with store.engine.begin() as conn:
+        conn.execute(text("""CREATE TABLE remote_installs (
+            install_id TEXT PRIMARY KEY, name TEXT NOT NULL, is_self BOOLEAN NOT NULL DEFAULT false,
+            connection_slug TEXT, last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now())"""))
+        conn.execute(text("INSERT INTO remote_installs (install_id, name) VALUES ('a', 'app')"))
+    store.seen("a", "app", account="alice")
+    with pytest.raises(PeerAccountError):
+        store.seen("a", "app", account="bob")
+
+
+def test_prune_deletes_only_old_collected_mail(store):
+    for name in ("old", "new", "waiting"):
+        store.enqueue("b", {"id": name})
+    store.ack("b", ["old", "new"])
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE remote_outbox SET created_at = now() - interval '30 days'"))
+        conn.execute(text("UPDATE remote_outbox SET delivered_at = now() - interval '8 days' WHERE id = 'old'"))
+    assert store.prune() == 1
+    with store.engine.begin() as conn:
+        assert set(conn.execute(text("SELECT id FROM remote_outbox")).scalars()) == {"new", "waiting"}

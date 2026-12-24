@@ -8,7 +8,8 @@ or anonymous caller is refused: these speak for an install, not a bot.
 * ``GET  /.well-known/bawthub/install``     this install's id and name
 * ``POST /.well-known/bawthub/mail``        deliver one envelope here
 * ``POST /.well-known/bawthub/mail/fetch``  collect mail queued for the caller,
-  acknowledging earlier items; waits up to ``wait_seconds`` (max 25) for some
+  acknowledging earlier items (``ack``) and naming those it could not deliver
+  (``failed``: ``[{"id", "error"}]``); waits up to ``wait_seconds`` (max 25) for some
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from typing import Any
 
 import anyio
 
-from .mail import PATH_FETCH, PATH_INSTALL, PATH_MAIL, PROTOCOL, MailError, mail_store, receive, self_identity
+from .mail import PATH_FETCH, PATH_INSTALL, PATH_MAIL, PROTOCOL, MailError, mail_store, receive, register, report_failed, self_identity
 from .address import AddressError, valid_install_name
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ def _config():
     return Config()
 
 
-async def _fetch(config, body: Any, gone: anyio.Event | None = None) -> dict[str, Any]:
+async def _fetch(config, body: Any, account: str, gone: anyio.Event | None = None) -> dict[str, Any]:
     if not isinstance(body, dict) or not isinstance(body.get("from"), dict):
         raise MailError("malformed fetch")
     caller = body["from"]
@@ -109,8 +110,9 @@ async def _fetch(config, body: Any, gone: anyio.Event | None = None) -> dict[str
     store = mail_store(config)
     if install_id == await anyio.to_thread.run_sync(store.self_id):
         raise MailError("fetch from this install to itself")
-    await anyio.to_thread.run_sync(lambda: store.seen(install_id, name))
-    acks = body.get("ack") if isinstance(body.get("ack"), list) else []
+    peer = await register(store, install_id, name, account=account)
+    acks = await report_failed(store, peer, body.get("failed"), account)
+    acks += body["ack"] if isinstance(body.get("ack"), list) else []
     if acks:
         await anyio.to_thread.run_sync(lambda: store.ack(install_id, acks))
     deadline = time.monotonic() + _wait_seconds(body.get("wait_seconds"))
@@ -122,7 +124,7 @@ async def _fetch(config, body: Any, gone: anyio.Event | None = None) -> dict[str
             await (gone.wait() if gone is not None else anyio.sleep_forever())
 
 
-async def _fetch_request(config, receive_) -> dict[str, Any]:
+async def _fetch_request(config, receive_, account: str) -> dict[str, Any]:
     """Fetch, but stop waiting once the collecting install hangs up."""
     body = await _body(receive_)
     gone = anyio.Event()
@@ -130,7 +132,7 @@ async def _fetch_request(config, receive_) -> dict[str, Any]:
 
     async def fetch() -> None:
         try:
-            outcome.append(await _fetch(config, body, gone))
+            outcome.append(await _fetch(config, body, account, gone))
         except Exception as exc:  # noqa: BLE001 - re-raised below, outside the task group
             outcome.append(exc)
         group.cancel_scope.cancel()
@@ -151,17 +153,17 @@ async def handle(scope, receive_, send) -> None:
         await _json(send, 403, {"error": "install_credential_required"})
         return
     config = _config()
+    account = scope["state"]["api_principal"].name
     try:
         if path == PATH_INSTALL and method == "GET":
             identity = await anyio.to_thread.run_sync(self_identity, config)
             await _json(send, 200, {"protocol": PROTOCOL, **identity})
         elif path == PATH_MAIL and method == "POST":
-            principal = (scope.get("state") or {}).get("api_principal")
-            result = await receive(config, await _body(receive_), owner=getattr(principal, "name", None))
+            result = await receive(config, await _body(receive_), owner=account)
             identity = await anyio.to_thread.run_sync(self_identity, config)
             await _json(send, 200, {"protocol": PROTOCOL, "install": identity, **result})
         elif path == PATH_FETCH and method == "POST":
-            await _json(send, 200, await _fetch_request(config, receive_))
+            await _json(send, 200, await _fetch_request(config, receive_, account))
         else:
             await _json(send, 405, {"error": "method_not_allowed"})
     except MailError as exc:

@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .address import AddressError, RemoteAddress, parse_address, valid_bot, valid_install_name
-from .store import Peer, RemoteMailStore
+from .store import MAX_ACKS, Peer, PeerAccountError, RemoteMailStore
 
 logger = logging.getLogger(__name__)
 
@@ -225,11 +225,47 @@ async def send(config, sender_bot: str, target: str, message: str,
 
 
 async def receive(config, raw: Any, connection_slug: str | None = None,
-                  owner: str | None = None) -> dict[str, Any]:
-    """Admit one incoming envelope (pushed to us, or collected over ``connection_slug``)."""
+                  owner: str | None = None, *, peer_id: str | None = None) -> dict[str, Any]:
+    """Admit one incoming envelope: pushed to us by the signed-in ``owner``, or
+    collected over ``connection_slug`` from install ``peer_id``."""
     mail = validate_envelope(raw)
     store = mail_store(config)
     if mail["from"]["install_id"] == await asyncio.to_thread(store.self_id):
         raise MailError("mail from this install to itself")
-    peer = await asyncio.to_thread(store.seen, mail["from"]["install_id"], mail["from"]["name"], connection_slug)
+    if peer_id is not None and mail["from"]["install_id"] != peer_id:
+        raise MailError("mail from an install other than the one it was collected from")
+    peer = await register(store, mail["from"]["install_id"], mail["from"]["name"], connection_slug,
+                          account=owner if connection_slug is None else None)
     return await admit(mail, peer, owner)
+
+
+async def register(store: RemoteMailStore, install_id: str, name: str, connection_slug: str | None = None,
+                   account: str | None = None) -> Peer:
+    """Record the peer, or refuse an ``account`` that does not own its install id."""
+    try:
+        return await asyncio.to_thread(store.seen, install_id, name, connection_slug, account)
+    except PeerAccountError as exc:
+        raise MailError(str(exc)) from None
+
+
+async def report_failed(store: RemoteMailStore, peer: Peer, failed: Any, owner: str | None) -> list[str]:
+    """Tell the sending bots which collected mail their target install could not
+    deliver; returns the ids to take off the queue."""
+    done: list[str] = []
+    for item in (failed if isinstance(failed, list) else [])[:MAX_ACKS]:
+        mail_id = item.get("id") if isinstance(item, dict) else None
+        queued = await asyncio.to_thread(store.queued, peer.install_id, mail_id) if isinstance(mail_id, str) else None
+        if queued is None:
+            continue
+        reason = str(item.get("error") or "refused")[:300]
+        notice = {
+            "id": f"{mail_id}-failed", "to_bot": queued["from"]["bot"],
+            "from": {"install_id": peer.install_id, "name": peer.name, "bot": queued["to_bot"]},
+            "message": f"Your message to {queued['to_bot']}@{peer.label} was not delivered: {reason}",
+        }
+        try:
+            await admit(notice, peer, owner)
+        except MailError as exc:
+            logger.warning("remote mail %s: sender not told it failed: %s", mail_id, exc)
+        done.append(mail_id)
+    return done

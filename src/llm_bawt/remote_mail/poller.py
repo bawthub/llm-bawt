@@ -36,8 +36,8 @@ async def _headers(servers, slug: str):
         raise _Unusable(type(exc).__name__) from None
 
 
-async def _fetch_once(client, config, servers, slug: str, acks: list[str]) -> list[str]:
-    """One long-poll; returns the ids to acknowledge on the next one."""
+async def _fetch_once(client, config, servers, slug: str, report: dict[str, list]) -> dict[str, list]:
+    """One long-poll; returns what the next one reports: ids collected, and those undeliverable here."""
     server, headers = await _headers(servers, slug)
     origin = origin_of(server.url)
     info = await client.get(origin + PATH_INSTALL, headers=headers)
@@ -49,38 +49,42 @@ async def _fetch_once(client, config, servers, slug: str, acks: list[str]) -> li
         raise _Unusable("connection points at this install")
     identity = await asyncio.to_thread(self_identity, config)
     response = await client.post(origin + PATH_FETCH, headers=headers, json={
-        "from": identity, "ack": acks, "wait_seconds": WAIT_SECONDS})
+        "from": identity, **report, "wait_seconds": WAIT_SECONDS})
     if response.status_code != 200:
         raise _Unusable(f"fetch {response.status_code}")
-    delivered: list[str] = []
+    collected: dict[str, list] = {"ack": [], "failed": []}
     for raw in (response.json().get("mail") or [])[:50]:
         mail_id = raw.get("id") if isinstance(raw, dict) else None
         try:
-            await receive(config, raw, connection_slug=slug, owner=server.updated_by)
+            await receive(config, raw, connection_slug=slug, owner=server.updated_by,
+                          peer_id=peer.get("install_id"))
         except MailError as exc:
-            # Undeliverable here (unknown bot, malformed): acknowledge so it is not retried forever.
+            # Undeliverable here (unknown bot, malformed): acknowledge so it is not retried forever,
+            # and say why, so the sending bot is told.
             logger.warning("remote mail %s from %s not delivered: %s", mail_id, slug, exc)
+            if isinstance(mail_id, str):
+                collected["failed"].append({"id": mail_id, "error": str(exc)[:300]})
         if isinstance(mail_id, str):
-            delivered.append(mail_id)
-    return delivered
+            collected["ack"].append(mail_id)
+    return collected
 
 
 async def _poll(config, servers, slug: str) -> None:
     import httpx
 
-    acks: list[str] = []
+    report: dict[str, list] = {"ack": [], "failed": []}
     backoff = 5.0
     async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
         while True:
             try:
-                acks = await _fetch_once(client, config, servers, slug, acks)
+                report = await _fetch_once(client, config, servers, slug, report)
                 backoff = 5.0
             except asyncio.CancelledError:
                 raise
             except _Unusable as exc:
                 logger.info("remote mail: connection %s not collecting (%s)", slug, exc)
                 await asyncio.sleep(NOT_AN_INSTALL_RETRY_SECONDS)
-            except Exception as exc:  # noqa: BLE001 - network or peer outage: back off, keep acks
+            except Exception as exc:  # noqa: BLE001 - network or peer outage: back off, keep the report
                 logger.warning("remote mail: collecting from %s failed (%s)", slug, type(exc).__name__)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
@@ -99,6 +103,10 @@ async def run_remote_mail_poller(config: Any) -> None:
             except Exception as exc:  # noqa: BLE001 - storage outage: keep current collectors
                 logger.warning("remote mail: connection list unavailable (%s)", type(exc).__name__)
                 enabled = set(tasks)
+            try:
+                await asyncio.to_thread(lambda: mail_store(config).prune())
+            except Exception as exc:  # noqa: BLE001 - storage outage: next round
+                logger.warning("remote mail: old mail not pruned (%s)", type(exc).__name__)
             for slug in list(tasks):
                 if slug not in enabled or tasks[slug].done():
                     tasks.pop(slug).cancel()
