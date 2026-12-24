@@ -547,7 +547,7 @@ def test_restart_retried_delivery_notifies_only_if_the_retry_fails(notices, ends
 
 @pytest.mark.parametrize("deferred", [False, True])
 def test_undecided_restart_retry_holds_the_notice_until_it_is_decided_or_errors(notices, deferred):
-    from llm_bawt.delivery.lease_recovery import RESTART_RETRY_PENDING
+    from llm_bawt.delivery.recovery import RESTART_RETRY_PENDING
     from llm_bawt.delivery.retry import _defer_restart_retry
 
     source = _killed_by_restart(notices)

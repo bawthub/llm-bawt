@@ -39,7 +39,7 @@ from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_types import is_native_turn
 from .store import FAILED, InterBotDeliveryStore
 from .record import DeliveryRecord
-from .lease_recovery import RESTART_RETRY_PENDING
+from .recovery import RESTART_RETRY_PENDING
 from ..message_authorship import AuthorReference
 
 logger = logging.getLogger(__name__)

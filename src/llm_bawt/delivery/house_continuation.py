@@ -76,7 +76,7 @@ def enqueue(dispatcher: Any, context: Any, house: str) -> Any:
             return None
         with engine.connect() as conn:
             turn = _moving_turn(conn, context.turn_id)
-            if turn is None or store._explicit_stop_requested(conn, context.turn_id):
+            if turn is None or store.explicit_stop_requested(conn, context.turn_id):
                 return None
             task_id = _task_ref(conn, context.turn_id)
         bot_id = context.bot_id.strip().lower()

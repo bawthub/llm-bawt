@@ -1,4 +1,4 @@
-"""Idempotent DDL for ``inter_bot_deliveries`` (split from delivery/store.py).
+"""Idempotent DDL for ``inter_bot_deliveries``.
 
 ``InterBotDeliveryStore._ensure_schema`` runs this once per process through
 its ``SchemaBootstrapGuard``. Every statement is safe to re-run.

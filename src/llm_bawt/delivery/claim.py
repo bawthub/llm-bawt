@@ -202,7 +202,7 @@ class _Claim:
         conn = self.conn
         if head["status"] != QUEUED or head["available_at"] > datetime.now(timezone.utc):
             return False
-        if self.store._explicit_stop_requested(conn, head["turn_id"]):
+        if self.store.explicit_stop_requested(conn, head["turn_id"]):
             settle_stopped(conn, head["id"], head["turn_id"], expect=QUEUED)
             return False
         if self.cancel_unneeded(head):
@@ -237,7 +237,7 @@ class _Claim:
         if reason is None:
             # TASK-3935: so is a house move's follow-up after a Stop, or
             # once another message already started the next turn.
-            reason = house_move_fence(self.conn, head, stop_requested=self.store._explicit_stop_requested)
+            reason = house_move_fence(self.conn, head, stop_requested=self.store.explicit_stop_requested)
             code = "house_move_not_needed"
         if reason is None:
             return False

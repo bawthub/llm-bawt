@@ -62,7 +62,7 @@ _WAITING = text("""
     ORDER BY created_at, ordinal
 """)
 
-# The open turns ``DeliveryLeaseRecovery.recover_expired`` leaves to run on.
+# The open turns ``delivery.recovery.recover_expired`` leaves to run on.
 _RECOVERY_OWNED_TURN = text("""
     SELECT created_at FROM turn_logs
     WHERE id = :turn AND ended_at IS NULL AND terminal_protocol_state <> 'reserved'

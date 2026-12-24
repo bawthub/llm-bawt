@@ -14,7 +14,7 @@ from sqlalchemy import event, text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.delivery.store import InterBotDeliveryStore
-from llm_bawt.delivery.lease_recovery import RESTART_RETRY_PENDING
+from llm_bawt.delivery.recovery import RESTART_RETRY_PENDING
 from llm_bawt.delivery.retry import (
     RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_retry_delivery, retry_failed_delivery,
 )

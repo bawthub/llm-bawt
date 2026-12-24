@@ -5,8 +5,7 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.delivery.claim import MAX_CLAIM_ERRORS
-from llm_bawt.delivery.lease_recovery import DeliveryLeaseRecovery
-from llm_bawt.delivery import gate_steer_escalation
+from llm_bawt.delivery import gate_steer_escalation, recovery
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -26,14 +25,14 @@ def test_a_row_that_cannot_be_recovered_does_not_stop_the_sweep(delivery_store, 
         claims.append(store.claim_next(bot, claim_owner="dead", steer_capable=False))
         _expire(store, claims[-1].id)
     bad, good = claims
-    recover = DeliveryLeaseRecovery._recover_claim
+    recover = recovery._recover_claim
 
     def one_bad_row(store, conn, row):
         if row["id"] == bad.id:
             raise ValueError("unreadable metadata")
         return recover(store, conn, row)
 
-    monkeypatch.setattr(DeliveryLeaseRecovery, "_recover_claim", staticmethod(one_bad_row))
+    monkeypatch.setattr(recovery, "_recover_claim", one_bad_row)
     assert [record.id for record in store.recover_expired()] == [good.id]
     assert store.get(good.id).status == "QUEUED"
     assert store.get(bad.id).status == "DISPATCHING"

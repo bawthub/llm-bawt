@@ -26,8 +26,6 @@ Design record. When S1–S3 land, fold the contract into `docs/INTER_BOT_COMMUNI
 - The quiesce path has never run live: `ops_run restart-app` with quiesce on is refused by the worker fence
   (TASK-1430). Nothing live depends on the pump or its columns.
 - `/v1/*` has no service auth (TASK-1420 is QUEUED). Any field on the HTTP model is reachable by `curl` from a bot.
-- `delivery/store.py` is 997 lines and `inter_bot_dispatcher.py` 977: monolith gate. New logic goes in new
-  modules; those two files get call-site edits only.
 
 ## 1. Shape
 

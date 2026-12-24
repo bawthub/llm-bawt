@@ -100,7 +100,7 @@ class NewSessionRecovery:
             WHERE id=:turn FOR NO KEY UPDATE
         """), {"turn": row["turn_id"]}).mappings().one_or_none()
         user_stopped = (row["delivery_mode"] == "turn"
-                        and InterBotDeliveryStore._explicit_stop_requested(conn, row["turn_id"]))
+                        and InterBotDeliveryStore.explicit_stop_requested(conn, row["turn_id"]))
         if (not user_stopped and turn is not None
                 and turn["terminal_protocol_state"] in OBSERVATION_STATES):
             pending = conn.execute(text("""

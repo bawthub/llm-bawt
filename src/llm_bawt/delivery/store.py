@@ -477,7 +477,7 @@ class InterBotDeliveryStore:
         return row[0], row[1]
 
     @staticmethod
-    def _explicit_stop_requested(conn, turn_id: str) -> bool:
+    def explicit_stop_requested(conn, turn_id: str) -> bool:
         """Only a human Stop of this delivery's own turn ends its retry chain."""
         raw = conn.execute(sa_text(
             "SELECT request_json FROM turn_logs WHERE id=:turn_id"
@@ -501,7 +501,7 @@ class InterBotDeliveryStore:
                 WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim
                 FOR UPDATE
             """), {"id": delivery_id, "claim": claim_token}).mappings().first()
-            if not row or row["delivery_mode"] != "turn" or not self._explicit_stop_requested(conn, row["turn_id"]):
+            if not row or row["delivery_mode"] != "turn" or not self.explicit_stop_requested(conn, row["turn_id"]):
                 return None
             stopped = settle_stopped(conn, delivery_id, row["turn_id"], expect=DISPATCHING,
                                      claim_token=claim_token)
@@ -721,7 +721,7 @@ class InterBotDeliveryStore:
             SELECT turn_id, delivery_mode FROM inter_bot_deliveries
             WHERE id=:id AND status='DISPATCHING' AND claim_token=:claim_token FOR UPDATE
         """), values).mappings().first()
-        if claim and claim["delivery_mode"] == "turn" and cls._explicit_stop_requested(conn, claim["turn_id"]):
+        if claim and claim["delivery_mode"] == "turn" and cls.explicit_stop_requested(conn, claim["turn_id"]):
             row = settle_stopped(conn, delivery_id, claim["turn_id"], expect=DISPATCHING,
                                  claim_token=claim_token)
             return DeliveryRecord.from_mapping(row) if row else None
@@ -930,16 +930,13 @@ class InterBotDeliveryStore:
             """), {"id": delivery_id, "seed": json.dumps(dict(seed))}).rowcount == 1
 
     def recover_expired(self, *, live_owner: str | None = None) -> list[DeliveryRecord]:
-        """Recover expired claims; singleton fencing excludes live peers.
+        """Recover expired claims; singleton fencing excludes live peers."""
+        from .recovery import recover_expired
 
-        Body lives in ``delivery.lease_recovery`` (TASK-1286 D0).
-        """
-        from .lease_recovery import DeliveryLeaseRecovery
-
-        return DeliveryLeaseRecovery.recover_expired(self, live_owner=live_owner)
+        return recover_expired(self, live_owner=live_owner)
 
     def expire_own_claims(self, *, claim_owner: str, turn_ids: list[str]) -> list[str]:
         """Release confirmed-stopped turn claims at shutdown (TASK-1286)."""
-        from .lease_recovery import DeliveryLeaseRecovery
+        from .recovery import expire_own_claims
 
-        return DeliveryLeaseRecovery.expire_own_claims(self, claim_owner=claim_owner, turn_ids=turn_ids)
+        return expire_own_claims(self, claim_owner=claim_owner, turn_ids=turn_ids)
