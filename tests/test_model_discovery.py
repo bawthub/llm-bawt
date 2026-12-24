@@ -11,6 +11,7 @@ from llm_bawt.service.model_discovery import (
     KimiCodingDiscoveryProvider,
     ModelDiscoveryError,
     discover_models,
+    fetch_anthropic_api_models,
 )
 from llm_bawt.service.routes import models as model_routes
 from tests.stored_provider_keys import stub_stored_keys
@@ -180,7 +181,7 @@ def test_openai_discovery_enriches_live_astra_with_documented_metadata(monkeypat
         lambda *_args, **_kwargs: "stored-key",
     )
     monkeypatch.setattr(
-        "llm_bawt.model_manager.fetch_openai_api_models",
+        "llm_bawt.service.model_discovery.fetch_openai_api_models",
         lambda key: (
             True,
             [
@@ -294,7 +295,7 @@ def _stub_anthropic(monkeypatch, rows):
         lambda *_args, **_kwargs: "stored-key",
     )
     monkeypatch.setattr(
-        "llm_bawt.model_manager.fetch_anthropic_api_models",
+        "llm_bawt.service.model_discovery.fetch_anthropic_api_models",
         lambda key: (True, rows),
     )
 
@@ -400,8 +401,6 @@ def test_models_the_cli_runs_at_200k_keep_both_choices(model_id):
 def test_anthropic_fetcher_keeps_api_max_input_tokens(monkeypatch):
     from types import SimpleNamespace
 
-    from llm_bawt import model_manager
-
     page = SimpleNamespace(data=[
         SimpleNamespace(id="claude-opus-5-5", display_name="Claude Opus 5.5", created_at=None, max_input_tokens=1_000_000),
         SimpleNamespace(id="claude-old", display_name="Claude Old", created_at=None, max_input_tokens=None),
@@ -415,7 +414,7 @@ def test_anthropic_fetcher_keeps_api_max_input_tokens(monkeypatch):
 
     monkeypatch.setattr(anthropic, "Anthropic", FakeAnthropic)
 
-    ok, rows = model_manager.fetch_anthropic_api_models("key")
+    ok, rows = fetch_anthropic_api_models("key")
 
     assert ok
     assert rows[0]["context_length"] == 1_000_000

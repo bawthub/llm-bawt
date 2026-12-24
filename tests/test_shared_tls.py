@@ -7,7 +7,7 @@ from agent_bridge.shared_tls import shared_tls
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 # The command-line client: one short process, no event loop to hold up.
-EXEMPT = {"llm_bawt/service/client.py", "agent_bridge/shared_tls.py"}
+EXEMPT = {"agent_bridge/shared_tls.py"}
 
 
 def test_the_context_is_loaded_once_and_verifies_certificates():

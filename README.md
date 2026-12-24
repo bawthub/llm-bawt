@@ -181,7 +181,7 @@ src/llm_bawt/
   runtime_settings.py
                    bot profile persistence and cleanup helpers
   bots.py          runtime bot resolution from DB-backed profiles
-  model_manager.py model catalog and alias handling
+  model_catalog.py model catalog and alias handling
   search/          web search providers
   integrations/    Home Assistant, nextcloud, web fetch, provider links
 

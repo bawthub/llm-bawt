@@ -1,14 +1,12 @@
 import importlib.util
 import logging
 import os
-import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434)
-from ..shared.rich_safe import escape
 from .error_text import note_fallback
 
 from agent_bridge.chatgpt_models import CHATGPT_MODELS_CLIENT_VERSION
@@ -184,7 +182,6 @@ class Config(RuntimeTunables, BaseSettings):
     # settings 'maintenance_model' / 'profile_maintenance_model' (TASK-522)
 
     # --- Service Settings --- #
-    USE_SERVICE: bool = Field(default=False, description="Route queries through the background service by default (same as --service flag)")
     SERVICE_HOST: str = Field(default="127.0.0.1", description="Host for the background service to bind to")
     SERVICE_PORT: int = Field(default=8642, description="Port for the background service to listen on")
     AGENT_ORIGIN: str = Field(
@@ -326,8 +323,6 @@ class Config(RuntimeTunables, BaseSettings):
 
     defined_models: Dict[str, Any] = Field(default_factory=dict, exclude=True)
     model_catalog: Any = Field(default=None, exclude=True)
-    available_ollama_models: List[str] = Field(default_factory=list, exclude=True)
-    ollama_checked: bool = Field(default=False, exclude=True)
 
     model_config = SettingsConfigDict(
         env_prefix="LLM_BAWT_",
@@ -339,8 +334,7 @@ class Config(RuntimeTunables, BaseSettings):
 
     def __init__(self, **values: Any):
         super().__init__(**values)
-        # Models are loaded exclusively from the database.
-        # merge_db_models() is called by the service / ModelManager on startup.
+        # Models are loaded exclusively from the database (install_model_catalog).
         self.defined_models = {"models": {}}
         self.model_catalog = None
 
@@ -387,40 +381,6 @@ class Config(RuntimeTunables, BaseSettings):
             except ModelNotFoundError:
                 pass
         return self.defined_models.get("models", {}).get(str(ref), default)
-
-    def merge_db_models(self, db_models: dict[str, Any]) -> None:
-        """Load model definitions from the database.
-
-        Despite the name (kept for API compatibility), this is now the
-        primary — and only — source for model definitions.
-        """
-        if not db_models:
-            return
-        models = dict(self.defined_models.get("models", {}))
-        models.update(db_models)
-        self.defined_models = {"models": models}
-
-    def _check_ollama_availability(self, force_check: bool = False) -> None:
-        if not force_check and self.ollama_checked:
-            return
-
-        try:
-            import requests # Import lazily
-            start_time = time.time()
-            response = requests.get(f"{self.OLLAMA_URL}/api/tags", timeout=5)
-            response.raise_for_status()
-            available_models = {model['name'] for model in response.json().get('models', [])}
-            self.available_ollama_models = list(available_models)
-            self.ollama_checked = True
-            logger.debug(f"Ollama API query took {time.time() - start_time:.2f} ms and found {len(available_models)} models")
-        except Exception as e:
-            self.available_ollama_models = []
-            self.ollama_checked = True
-            logger.warning(f"Ollama API check failed: {str(e)}")
-
-    def force_ollama_check(self) -> None:
-        self.ollama_checked = False
-        self._check_ollama_availability(force_check=True)
 
     def get_model_options(self) -> List[str]:
         available_options = []
@@ -598,58 +558,6 @@ class Config(RuntimeTunables, BaseSettings):
         if model_type in (PROVIDER_GGUF, PROVIDER_OLLAMA, PROVIDER_HF):
             return "react"
         return "react"
-
-
-def set_config_value(key: str, value: str, config: Config) -> bool:
-    """Sets a configuration value in the .env file.
-
-    Args:
-        key: The configuration key (e.g., 'DEFAULT_MODEL_ALIAS').
-        value: The value to set.
-        config: The loaded Config object to get the .env path and validate keys.
-
-    Returns:
-        True if successful, False otherwise.
-    """
-    dotenv_path = Path(config.model_config['env_file'])
-    key_upper = key.upper()
-    env_var_name = f"{config.model_config['env_prefix']}{key_upper}"
-    valid_keys = {k.upper() for k in Config.model_fields.keys()}
-    if key_upper not in valid_keys:
-        console.print(f"[bold red]Error:[/bold red] Invalid configuration key '{escape(str(key))}'. Valid keys are: {', '.join(sorted(Config.model_fields.keys()))}")
-        return False
-
-    lines = []
-    found = False
-    try:
-        if dotenv_path.is_file():
-            with open(dotenv_path, 'r', encoding='utf-8') as f:
-                lines = f.readlines()
-    except IOError as e:
-        console.print(f"[bold red]Error reading {escape(str(dotenv_path))}:[/bold red] {escape(str(e))}")
-        return False
-    new_line = f"{env_var_name}={value}\n"
-    updated_lines = []
-    for line in lines:
-        stripped_line = line.strip()
-        if stripped_line.startswith(f"{env_var_name}="):
-            updated_lines.append(new_line)
-            found = True
-        else:
-            updated_lines.append(line) # Keep existing line
-
-    if not found:
-        if updated_lines and not updated_lines[-1].endswith(("\n", "\r")):
-            updated_lines[-1] += "\n"
-        updated_lines.append(new_line)
-    try:
-        dotenv_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(dotenv_path, 'w', encoding='utf-8') as f:
-            f.writelines(updated_lines)
-        return True
-    except IOError as e:
-        console.print(f"[bold red]Error writing to {escape(str(dotenv_path))}:[/bold red] {escape(str(e))}")
-        return False
 
 
 def has_database_credentials(cfg: Config | None = None) -> bool:

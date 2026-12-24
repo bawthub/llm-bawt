@@ -51,7 +51,7 @@ SETTINGS: dict[str, dict[str, tuple[str, ...]]] = {
             "LLM_BAWT_HISTORY_RELOAD_TTL_SECONDS", "LLM_BAWT_LOG_DIR", "LLM_BAWT_LOG_PREFIX",
             "LLM_BAWT_MCP_SERVER_URL", "LLM_BAWT_MODEL_CACHE_DIR", "LLM_BAWT_S3_FALLBACK_FS",
             "LLM_BAWT_SEARCH_PROVIDER", "LLM_BAWT_SERVICE_PORT", "LLM_BAWT_STORAGE_BACKEND",
-            "LLM_BAWT_USE_SERVICE", "SERVICE_PORT",
+            "SERVICE_PORT",
         ),
         "optional integration or access the owner sets up": (
             "LLM_BAWT_ALLOWED_ORIGINS", "LLM_BAWT_HA_MCP_TIMEOUT", "LLM_BAWT_HA_MCP_TOOL_EXCLUDE",

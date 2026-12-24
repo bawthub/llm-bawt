@@ -13,6 +13,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -97,7 +98,7 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
 
 
 class ExistingFetcherProvider(ModelDiscoveryProvider):
-    """Adapter for the established model-manager fetch functions."""
+    """Catalog fetched with an API key by one of the ``fetch_*_api_models`` functions."""
 
     def __init__(
         self,
@@ -110,7 +111,6 @@ class ExistingFetcherProvider(ModelDiscoveryProvider):
         config: Config | None = None,
         config_attr: str | None = None,
         missing_key_message: str | None = None,
-        pass_key: bool = False,
     ):
         self.aliases = aliases
         self.label = label
@@ -120,7 +120,6 @@ class ExistingFetcherProvider(ModelDiscoveryProvider):
         self._config = config
         self._config_attr = config_attr
         self._missing_key_message = missing_key_message
-        self._pass_key = pass_key
 
     def fetch(self) -> list[dict[str, Any]]:
         from .providers.api_key import STORE_ONLY_PROVIDERS
@@ -142,7 +141,7 @@ class ExistingFetcherProvider(ModelDiscoveryProvider):
                 self._missing_key_message or f"{self.label} discovery requires an API key",
                 status_code=503,
             )
-        ok, models = self._fetcher(key) if self._pass_key else self._fetcher()
+        ok, models = self._fetcher(key)
         if not ok:
             raise ModelDiscoveryError(
                 f"Failed to fetch {self.label} model catalog from upstream"
@@ -787,6 +786,98 @@ class LlamaServerDiscoveryProvider(ModelDiscoveryProvider):
             raise ModelDiscoveryError(f"llama.cpp at {root} returned an invalid model list") from exc
 
 
+def fetch_openai_api_models(api_key: str) -> tuple[bool, list[dict[str, Any]]]:
+    """Fetches model list from OpenAI API."""
+    from openai import OpenAI  # Import lazily
+    details = []
+    start = time.time()
+    try:
+        client = OpenAI(api_key=api_key)
+    except Exception as e:  # noqa: BLE001 — reported as a failed fetch
+        logger.warning("OpenAI init error: %s", e)
+        return False, []
+    try:
+        resp = client.models.list()
+        for m in resp.data:
+            if 'gpt' in m.id or m.owned_by in ('openai', 'system'):
+                ts = getattr(m, 'created', None)
+                dt = datetime.fromtimestamp(ts, tz=UTC) if ts else None
+                details.append({'id': m.id, 'created': dt})
+        logger.info("OpenAI model list: %d models in %.0fms", len(details), (time.time() - start) * 1000)
+        return True, details
+    except Exception as e:  # noqa: BLE001 — reported as a failed fetch
+        logger.warning("OpenAI fetch error: %s", e)
+        return False, []
+
+
+def fetch_grok_api_models(api_key: str) -> tuple[bool, list[dict[str, Any]]]:
+    """Fetches model list from xAI API (Grok models)."""
+    from openai import OpenAI
+    details = []
+    start = time.time()
+    try:
+        client = OpenAI(api_key=api_key, base_url="https://api.x.ai/v1")
+        resp = client.models.list()
+        for m in resp.data:
+            # Skip image/video generation models — not usable as chat models
+            if 'imagine' in m.id or 'video' in m.id:
+                continue
+            ts = getattr(m, 'created', None)
+            dt = datetime.fromtimestamp(ts, tz=UTC) if ts else None
+            prices = [getattr(m, f'{side}_text_token_price', None) for side in ('prompt', 'completion')]
+            price = sum(prices) if all(isinstance(p, (int, float)) for p in prices) else None
+            details.append({'id': m.id, 'created': dt, 'text_price': price})
+        logger.info("xAI model list: %d models in %.0fms", len(details), (time.time() - start) * 1000)
+        return True, details
+    except Exception as e:  # noqa: BLE001 — reported as a failed fetch
+        logger.warning("xAI API error: %s", e)
+        return False, []
+
+
+def fetch_anthropic_api_models(api_key: str) -> tuple[bool, list[dict[str, Any]]]:
+    """Fetch Claude model list from the Anthropic API.
+
+    Used to populate the Claude Code bridge's model picker — the bridge
+    has no model fallback, so users need to see a real, live list of SDK
+    IDs to choose from.
+    """
+    try:
+        from anthropic import Anthropic  # lazy import
+    except Exception as e:  # noqa: BLE001 — reported as a failed fetch
+        logger.warning("Anthropic SDK import error: %s", e)
+        return False, []
+
+    details: list[dict[str, Any]] = []
+    start = time.time()
+    try:
+        client = Anthropic(api_key=api_key)
+        # SDK exposes models.list() which paginates. Cap at a couple pages
+        # in case Anthropic ever adds many — 100 is plenty for the picker.
+        page = client.models.list(limit=100)
+        for m in getattr(page, "data", []) or []:
+            mid = getattr(m, "id", None)
+            if not mid:
+                continue
+            display = getattr(m, "display_name", "") or ""
+            created_at = getattr(m, "created_at", None)
+            entry: dict[str, Any] = {
+                "id": mid,
+                "description": display,
+                "created": created_at,
+            }
+            # The API reports the real input window; keep it so the Add Model
+            # dialog never asks the user to type a number we already have.
+            max_input = getattr(m, "max_input_tokens", None)
+            if isinstance(max_input, int) and not isinstance(max_input, bool) and max_input > 0:
+                entry["context_length"] = max_input
+            details.append(entry)
+        logger.info("Anthropic model list: %d models in %.0fms", len(details), (time.time() - start) * 1000)
+        return True, details
+    except Exception as e:  # noqa: BLE001 — reported as a failed fetch
+        logger.warning("Anthropic API error: %s", e)
+        return False, []
+
+
 def empty_hint(provider: str) -> str | None:
     """Provider-specific guidance for an empty catalog, if it has any."""
     provider_key = provider.strip().lower()
@@ -797,14 +888,6 @@ def empty_hint(provider: str) -> str | None:
 
 
 def _providers(config: Config | None = None, access: str | None = None) -> tuple[ModelDiscoveryProvider, ...]:
-    # Imports stay lazy so the model-manager's optional provider SDKs remain off
-    # the service import path until discovery is actually requested.
-    from ..model_manager import (
-        fetch_anthropic_api_models,
-        fetch_grok_api_models,
-        fetch_openai_api_models,
-    )
-
     return (
         ClaudeSubscriptionDiscoveryProvider(),
         ChatGPTSubscriptionDiscoveryProvider(config),
@@ -817,7 +900,6 @@ def _providers(config: Config | None = None, access: str | None = None) -> tuple
             provider_id="openai-api",
             config=config,
             missing_key_message="OpenAI discovery requires a connected OpenAI API key",
-            pass_key=True,
         ),
         ExistingFetcherProvider(
             aliases=("grok", "xai"),
@@ -828,7 +910,6 @@ def _providers(config: Config | None = None, access: str | None = None) -> tuple
             config=config,
             config_attr="XAI_API_KEY",
             missing_key_message="Grok discovery requires a connected xAI API key",
-            pass_key=True,
         ),
         AnthropicDiscoveryProvider(
             aliases=("anthropic", "claude-code"),
@@ -841,7 +922,6 @@ def _providers(config: Config | None = None, access: str | None = None) -> tuple
                 "Anthropic discovery requires a connected Anthropic API key "
                 "(Claude subscription OAuth does not authenticate /v1/models)."
             ),
-            pass_key=True,
         ),
         KimiCodingDiscoveryProvider(config),
         OpenRouterDiscoveryProvider(),

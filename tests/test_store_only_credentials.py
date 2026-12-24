@@ -87,7 +87,7 @@ def test_discovery_does_not_reintroduce_env_after_store_resolution(monkeypatch, 
     provider = ExistingFetcherProvider(
         aliases=("fixture",), label=adapter_cls.label,
         fetcher=lambda *_args: pytest.fail("must not call upstream with an env key"),
-        key_envs=env_names, provider_id=adapter_cls.id, config=config, pass_key=True,
+        key_envs=env_names, provider_id=adapter_cls.id, config=config,
     )
     with pytest.raises(ModelDiscoveryError):
         provider.fetch()

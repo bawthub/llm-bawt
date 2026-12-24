@@ -1,4 +1,4 @@
-"""Shared system status collection used by both CLI and API."""
+"""System status collection for ``/v1/status``."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import importlib.util
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from llm_bawt.utils.config import Config
@@ -14,20 +14,6 @@ if TYPE_CHECKING:
 from llm_bawt.utils.error_text import safe_error_text
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class ServiceInfo:
-    """LLM service status."""
-
-    available: bool = False
-    healthy: bool = False
-    uptime_seconds: float | None = None
-    current_model: str | None = None
-    default_model: str | None = None
-    default_bot: str | None = None
-    tasks_processed: int = 0
-    tasks_pending: int = 0
 
 
 @dataclass
@@ -96,7 +82,7 @@ class ConfigInfo:
     """System configuration summary."""
 
     version: str = "0.1.0"
-    mode: str = "direct"  # "service" | "direct"
+    mode: str = "service"
     service_url: str | None = None
     environment: str = "local"  # "docker" | "local"
     bot_name: str = ""
@@ -118,46 +104,10 @@ class SystemStatus:
     """Full system status."""
 
     config: ConfigInfo
-    service: ServiceInfo
     mcp: McpInfo
     model: ModelStatusInfo | None
     memory: MemoryInfo
     dependencies: DependencyInfo
-
-
-def _collect_service_info(config: Config, local_only: bool = False) -> tuple[ServiceInfo, Any]:
-    """Collect LLM service status. Returns (ServiceInfo, raw_service_status)."""
-    from llm_bawt.model_manager import is_service_mode_enabled
-
-    info = ServiceInfo()
-    raw_status = None
-    use_service = is_service_mode_enabled(config) and not local_only
-
-    if not use_service:
-        return info, raw_status
-
-    try:
-        from llm_bawt.service import ServiceClient
-
-        host = "127.0.0.1" if config.SERVICE_HOST in {"0.0.0.0", "::"} else config.SERVICE_HOST
-        service_url = f"http://{host}:{config.SERVICE_PORT}"
-        client = ServiceClient(http_url=service_url)
-        if client.is_available(force_check=True):
-            info.available = True
-            try:
-                raw_status = client.get_status(silent=True)
-                if raw_status and getattr(raw_status, "available", False):
-                    info.healthy = True
-                    info.uptime_seconds = raw_status.uptime_seconds
-                    info.current_model = raw_status.current_model
-                    info.tasks_processed = raw_status.tasks_processed
-                    info.tasks_pending = raw_status.tasks_pending
-            except Exception:
-                pass
-    except Exception:
-        pass
-
-    return info, raw_status
 
 
 def _mcp_probe_ok(response) -> bool:
@@ -234,7 +184,7 @@ def _collect_memory_info(config: Config, default_bot_slug: str | None) -> Memory
     """Collect database and memory status (service-side only).
 
     Only called from the service process (BackgroundService.get_status() and
-    collect_system_status()). CLI gets memory info via _status_from_service().
+    collect_system_status()).
     """
     from llm_bawt.memory.embeddings import embeddings_ready
     from llm_bawt.utils.config import has_database_credentials
@@ -401,195 +351,20 @@ def _collect_dependencies(config: Config) -> DependencyInfo:
     return info
 
 
-def _status_from_service(config: Config) -> SystemStatus | None:
-    """Try to fetch full system status from the running service.
-
-    Returns a ``SystemStatus`` if the service is reachable, otherwise ``None``.
-    """
-    from llm_bawt.service.client import get_service_client
-
-    client = get_service_client(config)
-    data = client.get_full_status()
-    if data is None:
-        return None
-
-    try:
-        cfg = data.get("config", {})
-        svc = data.get("service", {})
-        mcp = data.get("mcp", {})
-        mdl = data.get("model")
-        mem = data.get("memory", {})
-        dep = data.get("dependencies", {})
-
-        model_source = cfg.get("model_source")
-        if not model_source:
-            try:
-                from llm_bawt.bots import BotManager
-
-                cfg_bot_slug = cfg.get("bot_slug")
-                cfg_model_alias = cfg.get("model_alias")
-                if cfg_bot_slug and cfg_model_alias:
-                    inferred = BotManager(config).select_model(None, bot_slug=cfg_bot_slug)
-                    if inferred.alias == cfg_model_alias:
-                        model_source = inferred.source
-                    else:
-                        model_source = "service_runtime"
-            except Exception:
-                model_source = None
-
-        config_info = ConfigInfo(
-            version=cfg.get("version", "0.1.0"),
-            mode=cfg.get("mode", "service"),
-            service_url=cfg.get("service_url"),
-            environment=cfg.get("environment", "local"),
-            bot_name=cfg.get("bot_name", ""),
-            bot_slug=cfg.get("bot_slug", ""),
-            model_alias=cfg.get("model_alias"),
-            model_source=model_source,
-            user_id=cfg.get("user_id"),
-            all_bots=[
-                BotSummary(slug=b["slug"], name=b["name"], is_default=b.get("is_default", False))
-                for b in cfg.get("all_bots", [])
-            ],
-            models_defined=cfg.get("models_defined", 0),
-            models_service=cfg.get("models_service"),
-            scheduler_enabled=cfg.get("scheduler_enabled", False),
-            scheduler_interval=cfg.get("scheduler_interval", 0),
-            ha_native_mcp_url=cfg.get("ha_native_mcp_url"),
-            bind_host=cfg.get("bind_host", "0.0.0.0"),
-        )
-
-        service_default_model = svc.get("default_model") or cfg.get("model_alias")
-        service_default_bot = svc.get("default_bot") or cfg.get("bot_slug")
-
-        service_info = ServiceInfo(
-            available=svc.get("available", False),
-            healthy=svc.get("healthy", False),
-            uptime_seconds=svc.get("uptime_seconds"),
-            current_model=svc.get("current_model"),
-            default_model=service_default_model,
-            default_bot=service_default_bot,
-            tasks_processed=svc.get("tasks_processed", 0),
-            tasks_pending=svc.get("tasks_pending", 0),
-        )
-
-        mcp_info = McpInfo(
-            mode=mcp.get("mode", "embedded"),
-            status=mcp.get("status", "up"),
-            url=mcp.get("url"),
-            http_status=mcp.get("http_status"),
-        )
-
-        model_info = None
-        if mdl:
-            model_info = ModelStatusInfo(
-                alias=mdl["alias"],
-                type=mdl.get("type", "unknown"),
-                max_tokens=mdl.get("max_tokens", 0),
-                max_tokens_source=mdl.get("max_tokens_source", "global"),
-                context_window=mdl.get("context_window"),
-                context_source=mdl.get("context_source"),
-                gpu_name=mdl.get("gpu_name"),
-                vram_total_gb=mdl.get("vram_total_gb"),
-                vram_free_gb=mdl.get("vram_free_gb"),
-                vram_detection_method=mdl.get("vram_detection_method"),
-                n_gpu_layers=mdl.get("n_gpu_layers"),
-                gpu_layers_source=mdl.get("gpu_layers_source"),
-                native_context_limit=mdl.get("native_context_limit"),
-            )
-
-        memory_info = MemoryInfo(
-            postgres_connected=mem.get("postgres_connected", False),
-            postgres_host=mem.get("postgres_host"),
-            postgres_error=mem.get("postgres_error"),
-            messages_count=mem.get("messages_count", 0),
-            pgvector_available=mem.get("pgvector_available", False),
-            embeddings_available=mem.get("embeddings_available", False),
-        )
-
-        dep_info = DependencyInfo(
-            openai_key_set=dep.get("openai_key_set", False),
-            newsapi_key_set=dep.get("newsapi_key_set", False),
-            search_provider=dep.get("search_provider"),
-        )
-
-        return SystemStatus(
-            config=config_info,
-            service=service_info,
-            mcp=mcp_info,
-            model=model_info,
-            memory=memory_info,
-            dependencies=dep_info,
-        )
-    except Exception as e:
-        logger.warning("Failed to parse service status response: %s", e)
-        return None
-
-
-def collect_system_status(
-    config: Config,
-    bot_slug: str | None = None,
-    model_alias: str | None = None,
-    user_id: str | None = None,
-    *,
-    local_only: bool = False,
-) -> SystemStatus:
-    """Collect full system status.
-
-    This is the shared entry point used by both the CLI ``show_status()`` and
-    the ``/v1/status`` API endpoint.
-
-    When the CLI is running in service mode, the status is fetched from the
-    service's ``/v1/status`` endpoint so the CLI never needs direct DB or
-    dependency access.
-
-    Args:
-        config: Application configuration.
-        bot_slug: Explicit bot slug override (CLI ``-b`` flag).
-        model_alias: Explicit model alias override (CLI ``-m`` flag).
-        user_id: Explicit user override (CLI ``--user`` flag).
-    """
+def collect_system_status(config: Config) -> SystemStatus:
+    """Collect everything ``/v1/status`` reports except the running service's own numbers."""
     from llm_bawt.bots import BotManager
     from llm_bawt.default_user import default_user_id
-    from llm_bawt.model_manager import is_service_mode_enabled
     from llm_bawt.utils.bot_identity import optional_default_bot_id
 
-    use_service = is_service_mode_enabled(config) and not local_only
-
-    # In service mode, delegate entirely to the service.
-    if use_service:
-        remote = _status_from_service(config)
-        if remote is not None:
-            return remote
-        # Service unreachable — fall through to local collection so we can
-        # at least show something (with the service marked as unavailable).
-
-    bot_manager = BotManager(config, local_only=local_only)
+    bot_manager = BotManager(config)
     # Status must still answer before a default bot exists (fresh install,
     # or bots created before the first-bot default was recorded).
     default_slug = optional_default_bot_id(config)
     default_bot = bot_manager.get_bot(default_slug) if default_slug else None
 
-    # Resolve effective bot
-    target_bot = (bot_manager.get_bot(bot_slug) if bot_slug else None) or default_bot
-
-    # Resolve effective model
-    selection = bot_manager.select_model(model_alias, bot_slug=target_bot.slug) if target_bot else None
+    selection = bot_manager.select_model(None, bot_slug=default_bot.slug) if default_bot else None
     model_alias = selection.alias if selection else None
-
-    # Resolve user
-    effective_user = user_id or default_user_id(config)
-
-    # Service
-    effective_host = "127.0.0.1" if config.SERVICE_HOST in {"0.0.0.0", "::"} else config.SERVICE_HOST
-    service_url = f"http://{effective_host}:{config.SERVICE_PORT}" if use_service else None
-
-    service_info, raw_status = _collect_service_info(config, local_only=local_only)
-
-    # Version
-    version = "0.1.0"
-    if raw_status and getattr(raw_status, "version", None):
-        version = raw_status.version
 
     # Environment
     is_docker = os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
@@ -600,25 +375,15 @@ def collect_system_status(
         for b in bot_manager.list_bots()
     ]
 
-    # Model catalog counts
-    defined_models = config.defined_models.get("models", {})
-    models_service = None
-    if raw_status and getattr(raw_status, "available_models", None):
-        models_service = len(raw_status.available_models)
-
     config_info = ConfigInfo(
-        version=version,
-        mode="service" if use_service else "direct",
-        service_url=service_url,
         environment="docker" if is_docker else "local",
-        bot_name=target_bot.name if target_bot else "",
-        bot_slug=target_bot.slug if target_bot else "",
+        bot_name=default_bot.name if default_bot else "",
+        bot_slug=default_bot.slug if default_bot else "",
         model_alias=model_alias,
         model_source=selection.source if selection else None,
-        user_id=effective_user,
+        user_id=default_user_id(config),
         all_bots=all_bots,
-        models_defined=len(defined_models),
-        models_service=models_service,
+        models_defined=len(config.defined_models.get("models", {})),
         scheduler_enabled=config.SCHEDULER_ENABLED,
         scheduler_interval=config.SCHEDULER_CHECK_INTERVAL_SECONDS,
         ha_native_mcp_url=getattr(config, "HA_NATIVE_MCP_URL", None) or None,
@@ -636,7 +401,6 @@ def collect_system_status(
 
     return SystemStatus(
         config=config_info,
-        service=service_info,
         mcp=mcp_info,
         model=model_info,
         memory=memory_info,

@@ -11,7 +11,6 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-
 MISSING_INDEXES = (
     ("ix_bot_profiles_endpoint_id", "bot_profiles", "endpoint_id"),
     ("ix_bot_profiles_prompt_override_id", "bot_profiles", "prompt_override_id"),

@@ -441,12 +441,8 @@ def remove_user_bot_section(slug: str, section: str) -> bool:
 class BotManager:
     """Manages bot loading and retrieval."""
 
-    def __init__(self, config: Any = None, local_only: bool = False):
+    def __init__(self, config: Any = None):
         self.config = config
-        # local_only is deprecated — DB is the sole source.
-        # Kept as a parameter for API compatibility but ignored.
-        if local_only:
-            logger.debug("BotManager local_only=True is deprecated; loading from DB")
         logger.debug("BotManager initialized with %d bots", len(self._bots))
 
     @property

@@ -196,7 +196,6 @@ def test_model_discovery_uses_credential_store_key(monkeypatch) -> None:
         key_envs=("DUMMY_API_KEY",),
         provider_id="dummy-api",
         config=config,
-        pass_key=True,
     )
 
     assert provider.fetch() == [{"id": "model-1", "description": "Model One"}]

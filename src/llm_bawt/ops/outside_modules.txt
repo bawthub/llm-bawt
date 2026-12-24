@@ -48,9 +48,7 @@ llm_bawt.request_identity
 llm_bawt.runtime_settings
 llm_bawt.secret_files
 llm_bawt.service
-llm_bawt.service.client
 llm_bawt.service.commit_wake
-llm_bawt.service.delivery_reply
 llm_bawt.service.logging
 llm_bawt.service.private_attachments
 llm_bawt.service.providers
