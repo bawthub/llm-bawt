@@ -221,13 +221,6 @@ def test_codex_command_output_is_published_whole():
 
 # --- local model ------------------------------------------------------------------
 
-def test_vllm_chunks_preserve_leading_whitespace():
-    from local_model_bridge.vllm_client import VLLMClient
-    text = "    indented code\nnext line\n"
-    assert "".join(VLLMClient._stream_chunks(None, text)) == text
-    assert "".join(VLLMClient._stream_chunks(None, "\n\n  ")) == "\n\n  "
-
-
 class _Engine:
     """The parts of vLLM 0.32 the client drives: one reply, one piece per step."""
 

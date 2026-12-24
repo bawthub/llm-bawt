@@ -11,7 +11,6 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.align import Align
 import logging
-from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from typing import Iterator, List, Any
 from ..models.message import Message
@@ -75,9 +74,8 @@ def provider_call(provider: str, expected: type[Exception] = Exception) -> Itera
         raise ProviderError(f"Unexpected error - {detail}") from error
 
 
-class LLMClient(ABC):
-    """Abstract base class for LLM clients."""
-    SUPPORTS_STREAMING = False
+class LLMClient:
+    """Base class for LLM clients."""
 
     def __init__(self, model: str, config: Config, model_definition: dict | None = None):
         self.model = model
@@ -132,7 +130,6 @@ class LLMClient(ABC):
         service_part = " [dim](service)[/dim]" if is_service else ""
         return f"[bold {style}]{display_name}[/bold {style}]{model_part}{service_part}"
 
-    @abstractmethod
     def query(self, messages: List[Message], plaintext_output: bool = False, **kwargs: Any) -> str:
         """Query the LLM with the given messages.
 
@@ -147,7 +144,7 @@ class LLMClient(ABC):
         Raises:
             ProviderError: The model gave no reply (see :func:`provider_call`).
         """
-        pass
+        raise NotImplementedError("Client only streams")
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,
@@ -221,11 +218,6 @@ class LLMClient(ABC):
             self.console.print(Align(Markdown(second_part.strip()), align="left", pad=False))
             self.console.print()
 
-    @abstractmethod
-    def get_styling(self) -> tuple[str | None, str]:
-        """Return the specific panel title and border style for this client."""
-        pass
-
     def unload(self) -> None:
         """Unload the model and free resources.
         
@@ -270,19 +262,3 @@ class LLMClient(ABC):
             panel_border_style=panel_border_style,
             plaintext_output=plaintext_output,
         )
-
-
-class StubClient(LLMClient):
-    """Stub client for history-only operations that don't need actual LLM."""
-    
-    SUPPORTS_STREAMING = False
-    
-    def __init__(self, config: Config, bot_name: str = "Assistant"):
-        super().__init__(model="stub", config=config)
-        self.bot_name = bot_name
-    
-    def query(self, messages: List[Message], plaintext_output: bool = False, **kwargs: Any) -> str:
-        raise NotImplementedError("StubClient does not support querying")
-    
-    def get_styling(self) -> tuple[str | None, str]:
-        return self.bot_name, "cyan"

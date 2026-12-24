@@ -89,8 +89,6 @@ class AgentBackendClient(LLMClient):
     query completes.
     """
 
-    SUPPORTS_STREAMING = True
-
     def __init__(
         self,
         backend_name: str,
@@ -192,9 +190,6 @@ class AgentBackendClient(LLMClient):
 
         self.last_result = result
         return result.text if hasattr(result, "text") else str(result)
-
-    def get_styling(self) -> tuple[str | None, str]:
-        return self.bot_name, "cyan"
 
     def _system_prompt_config(self, messages: List[Message], system_prompt_pin: Any) -> dict[str, Any]:
         """Bridge config for the turn's system messages, shared by stream and non-stream.

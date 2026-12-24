@@ -71,7 +71,6 @@ class OpenAIClient(LLMClient):
     - OpenAI-compatible endpoints (llama.cpp server, vLLM, Ollama, etc.)
       via base_url parameter
     """
-    SUPPORTS_STREAMING = True
 
     def __init__(self, model: str, config: Config, base_url: str | None = None, api_key: str | None = None, model_definition: dict | None = None):
         """Initialize OpenAI client.
@@ -351,23 +350,7 @@ class OpenAIClient(LLMClient):
 
     def stream_raw(self, messages: List[Message], stop: list[str] | str | None = None, **kwargs) -> Iterator[str]:
         """Stream raw text chunks from OpenAI API without console formatting."""
-        api_messages = self._prepare_api_messages(messages)
-        payload = {
-            "model": self.model,
-            "messages": api_messages,
-            "stream": True,
-        }
-        if stop:
-            payload["stop"] = stop
-
-        max_tokens = self._as_int(kwargs.get("max_tokens"), self.effective_max_tokens)
-        token_key = self._initial_token_param_key()
-        self._set_token_param(payload, token_key, max_tokens)
-
-        if self._model_supports_temperature_top_p():
-            payload["temperature"] = self._as_float(kwargs.get("temperature"), self.config.TEMPERATURE)
-            payload["top_p"] = self._as_float(kwargs.get("top_p"), self.config.TOP_P)
-
+        payload = self._build_query_payload(messages, stream=True, stop=stop, **kwargs)
         try:
             stream = self._chat_create_with_fallback(payload)
             yield from self._iterate_openai_chunks(stream)
@@ -392,27 +375,8 @@ class OpenAIClient(LLMClient):
         If the model responds with text only, yields content chunks.
         If the model calls tools, yields nothing (tool calls returned at end as dict).
         """
-        api_messages = self._prepare_api_messages(messages)
-        payload = {
-            "model": self.model,
-            "messages": api_messages,
-            "stream": True,
-        }
-        if stop:
-            payload["stop"] = stop
-        if tools_schema:
-            payload["tools"] = tools_schema
-            if tool_choice is not None:
-                payload["tool_choice"] = tool_choice
-
-        max_tokens = self._as_int(kwargs.get("max_tokens"), self.effective_max_tokens)
-        token_key = self._initial_token_param_key()
-        self._set_token_param(payload, token_key, max_tokens)
-
-        if self._model_supports_temperature_top_p():
-            payload["temperature"] = self._as_float(kwargs.get("temperature"), self.config.TEMPERATURE)
-            payload["top_p"] = self._as_float(kwargs.get("top_p"), self.config.TOP_P)
-
+        payload = self._build_query_payload(
+            messages, stream=True, stop=stop, tools_schema=tools_schema, tool_choice=tool_choice, **kwargs)
         yielded_any_content = False
         try:
             stream = self._chat_create_with_fallback(payload)
@@ -538,7 +502,9 @@ class OpenAIClient(LLMClient):
 
     def _build_query_payload(
         self, messages: List[Message], *, stream: bool,
-        stop: list[str] | str | None = None, **kwargs,
+        stop: list[str] | str | None = None,
+        tools_schema: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict | None = None, **kwargs,
     ) -> dict:
         payload = {
             "model": self.model,
@@ -550,6 +516,10 @@ class OpenAIClient(LLMClient):
         response_format = kwargs.get("response_format")
         if response_format is not None:
             payload["response_format"] = response_format
+        if tools_schema:
+            payload["tools"] = tools_schema
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
         max_tokens = self._as_int(kwargs.get("max_tokens"), self.effective_max_tokens)
         token_key = self._initial_token_param_key()
         self._set_token_param(payload, token_key, max_tokens)
@@ -633,30 +603,8 @@ class OpenAIClient(LLMClient):
         **kwargs: Any,
     ) -> tuple[dict[str, Any], None]:
         """Query OpenAI with native tool calling schema."""
-        api_messages = self._prepare_api_messages(messages)
-        payload = {
-            "model": self.model,
-            "messages": api_messages,
-            "stream": False,
-        }
-        if stop:
-            payload["stop"] = stop
-        response_format = kwargs.get("response_format")
-        if response_format is not None:
-            payload["response_format"] = response_format
-        if tools_schema:
-            payload["tools"] = tools_schema
-            if tool_choice is not None:
-                payload["tool_choice"] = tool_choice
-
-        max_tokens = self._as_int(kwargs.get("max_tokens"), self.effective_max_tokens)
-        token_key = self._initial_token_param_key()
-        self._set_token_param(payload, token_key, max_tokens)
-
-        if self._model_supports_temperature_top_p():
-            payload["temperature"] = self._as_float(kwargs.get("temperature"), self.config.TEMPERATURE)
-            payload["top_p"] = self._as_float(kwargs.get("top_p"), self.config.TOP_P)
-
+        payload = self._build_query_payload(
+            messages, stream=False, stop=stop, tools_schema=tools_schema, tool_choice=tool_choice, **kwargs)
         completion = self._chat_create_with_fallback(payload)
         report_usage(self, completion)
         message = completion.choices[0].message
@@ -763,7 +711,3 @@ class OpenAIClient(LLMClient):
                 self._print_assistant_message(first_part, second_part=second_part)
 
             return response_text.strip()
-
-    def get_styling(self) -> tuple[str | None, str]:
-        """Return OpenAI specific styling."""
-        return None, "green"

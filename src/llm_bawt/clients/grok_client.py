@@ -22,7 +22,6 @@ class GrokClient(ResponsesClient):
     with the xAI base URL and API key handling.
     """
 
-    SUPPORTS_STREAMING = True
     XAI_BASE_URL = "https://api.x.ai/v1"
 
     def __init__(
@@ -66,6 +65,3 @@ class GrokClient(ResponsesClient):
             "xai",
             explicit=explicit,
         )
-
-    def get_styling(self) -> tuple[str | None, str]:
-        return None, "bright_magenta"

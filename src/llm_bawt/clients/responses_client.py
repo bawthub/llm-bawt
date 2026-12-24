@@ -28,8 +28,6 @@ class ResponsesClient(LLMClient):
     format via base_url (OpenAI, xAI/Grok, etc.).
     """
 
-    SUPPORTS_STREAMING = True
-
     def __init__(
         self,
         model: str,
@@ -470,6 +468,3 @@ class ResponsesClient(LLMClient):
             self._print_assistant_message(parts[0], second_part=parts[1] if len(parts) > 1 else None)
 
         return response_text.strip()
-
-    def get_styling(self) -> tuple[str | None, str]:
-        return None, "green"

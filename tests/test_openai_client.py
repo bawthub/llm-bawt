@@ -34,9 +34,6 @@ class _DummyClient(LLMClient):
     def query(self, messages: list[Message], plaintext_output: bool = False, **kwargs: Any) -> str:
         return ""
 
-    def get_styling(self) -> tuple[str | None, str]:
-        return None, "green"
-
 
 def test_effective_context_window_treats_grok_as_large_context() -> None:
     client = _DummyClient(

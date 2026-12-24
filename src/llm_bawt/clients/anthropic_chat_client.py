@@ -91,8 +91,6 @@ def _tool_input(arguments: Any) -> dict[str, Any]:
 
 
 class AnthropicChatClient(AnthropicMessagesClient):
-    SUPPORTS_STREAMING = True
-
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._replay: OrderedDict[tuple[str, ...], list[dict[str, Any]]] = OrderedDict()

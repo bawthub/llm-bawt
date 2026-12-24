@@ -44,8 +44,6 @@ def api_model_and_headers(model: str) -> tuple[str, dict[str, str]]:
 
 
 class AnthropicMessagesClient(LLMClient):
-    SUPPORTS_STREAMING = False
-
     def __init__(
         self,
         model: str,
@@ -161,9 +159,6 @@ class AnthropicMessagesClient(LLMClient):
         return {}
 
     # -- LLMClient ---------------------------------------------------------
-    def get_styling(self) -> tuple[str | None, str]:
-        return None, "green"
-
     def query(self, messages: List[Message], plaintext_output: bool = False, **kwargs: Any) -> str:
         max_tokens = kwargs.get("max_tokens") or self.effective_max_tokens
         temperature = kwargs.get("temperature")
