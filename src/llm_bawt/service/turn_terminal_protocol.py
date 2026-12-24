@@ -13,7 +13,7 @@ import logging
 from typing import Any
 import uuid
 
-from sqlalchemy import or_, text
+from sqlalchemy import func, or_, text, update
 from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
@@ -287,15 +287,29 @@ class TurnTerminalProtocol:
             session.commit()
 
     def write_partial(self, lease: FollowerLease, *, text_value: str, reasoning: str | None = None) -> None:
+        """Checkpoint a reply in flight: one conditional UPDATE, no row load.
+
+        Runs before every published text batch, so a reload never finds less
+        text than a window was already shown.
+        """
+        values: dict[str, Any] = {"response_text": text_value}
+        if reasoning is not None:
+            values["reasoning"] = reasoning
         with Session(self.engine) as session:
-            row = self._row(session, lease.turn_id)
-            self._fence(row, lease, _db_now(session))
-            if row.terminal_protocol_state != "open" or row.ended_at is not None:
+            postgres = session.get_bind().dialect.name == "postgresql"
+            now = func.clock_timestamp() if postgres else func.current_timestamp()
+            written = session.execute(
+                update(TurnLog).where(
+                    TurnLog.id == lease.turn_id,
+                    TurnLog.follower_owner == lease.token,
+                    TurnLog.follower_lease_until > now,
+                    TurnLog.terminal_protocol_state == "open",
+                    TurnLog.ended_at.is_(None),
+                ).values(**values).execution_options(synchronize_session=False)
+            ).rowcount
+            if written != 1:
+                self._fence(self._row(session, lease.turn_id), lease, _db_now(session))
                 raise FollowerFenceLost("terminal content is immutable")
-            row.response_text = text_value
-            if reasoning is not None:
-                row.reasoning = reasoning
-            session.add(row)
             session.commit()
 
     def record_progress(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock, Thread
 from typing import Any
 
@@ -17,6 +18,11 @@ from agent_bridge.run_contract import RunTerminal
 from .turn_gates import execution_exit_record, stamp_turn_exit
 
 log = logging.getLogger(__name__)
+
+# A turn holds its thread until it ends, so turns never share the event loop's
+# default pool, which every short database call and Stop itself need. Threads
+# start on demand; the limit is only a ceiling on simultaneous turns.
+TURN_WORKERS = ThreadPoolExecutor(max_workers=256, thread_name_prefix="turn")
 
 
 def exit_record_from_terminal(raw: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -69,7 +75,7 @@ class TurnExecution:
     # ── Shutdown detach (TASK-1286) ──────────────────────────────────────
 
     def launch_worker(self, loop, worker: Callable[[], Any]):
-        """Run ``worker`` on the default executor; record when it has returned.
+        """Run ``worker`` on :data:`TURN_WORKERS`; record when it has returned.
 
         ``_worker_exited`` is set only after ``worker`` itself returns or
         raises, so no asyncio-side cancel or timeout can fake an exit.
@@ -80,7 +86,7 @@ class TurnExecution:
             finally:
                 self._worker_exited.set()
 
-        return loop.run_in_executor(None, run)
+        return loop.run_in_executor(TURN_WORKERS, run)
 
     def attach_stream_thread(self, thread: Thread) -> None:
         """The bridge stream thread reading this run's Redis stream."""

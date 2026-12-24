@@ -155,6 +155,8 @@ def test_protocol_checkpoints_complete_text_and_reasoning_before_events():
     ]
     assert [seen for _, seen in checkpoints] == [0, 1, 4]
     assert h.published[-1]["delta"] == "\n\nAnswer"
+    # The app's event drain must not write the same text a second time.
+    assert all(e["_text_persisted"] for e in h.published if e["_type"] in ("text_delta", "reasoning_delta"))
     h.svc._update_turn_log.assert_not_called()
 
 

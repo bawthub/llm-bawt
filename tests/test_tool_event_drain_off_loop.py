@@ -18,6 +18,12 @@ class _FakeRedis:
         self._batches = [[("stream:a", messages)]]
         self.acked = []
 
+    async def xgroup_create(self, *args, **kwargs):
+        return True
+
+    async def xinfo_groups(self, stream):
+        return []
+
     async def xreadgroup(self, *args, **kwargs):
         if self._batches:
             return self._batches.pop(0)
@@ -39,11 +45,7 @@ async def test_async_sink_runs_blocking_writes_off_loop_in_order():
     async def _streams():
         return ["stream:a"]
 
-    async def _group(*args):
-        return None
-
     sub.list_unified_streams = _streams
-    sub.ensure_consumer_group = _group
 
     loop_thread = threading.get_ident()
     written = []

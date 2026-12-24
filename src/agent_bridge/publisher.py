@@ -185,8 +185,9 @@ class RedisPublisher:
         sentinel, which readers treat as "no evidence".
 
         Durable inter-bot callbacks may need to reattach after an app restart,
-        so their deterministic ``req_delivery_*`` run streams are retained for
-        seven days. Ordinary interactive runs keep the existing five-minute TTL.
+        so ``req_delivery_*`` run streams are kept for seven days, or until the
+        app settles the run and shortens them (``run_stream_retention``).
+        Direct agent chats use the same ids. Other runs keep five minutes.
         """
         if not self._connected:
             return

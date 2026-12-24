@@ -33,8 +33,8 @@ from .base import Plan, RecoveryStep, SweepScope
 
 logger = logging.getLogger(__name__)
 
-# Ordinary run streams live 15 minutes after their terminal and delivery runs a
-# week; an hour covers a slow restart without reading every old stream.
+# Ordinary run streams live five minutes after their terminal and delivery runs a
+# week, or 15 minutes once settled (run_stream_retention); an hour covers a slow restart without reading every old stream.
 LOOKBACK = timedelta(hours=1)
 PAGE = 1000
 

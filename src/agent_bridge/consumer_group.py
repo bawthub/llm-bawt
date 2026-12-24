@@ -51,7 +51,7 @@ async def ensure_group(redis: Any, stream: str, group: str, *, start_id: str) ->
 
 
 class GroupReader:
-    """XREADGROUP ``>`` on fixed streams, recreating a vanished group.
+    """XREADGROUP ``>`` on a set of streams, recreating a vanished group.
 
     ``initial_id`` applies only when the group is first created at startup
     (``"0"`` consumes existing entries, ``"$"`` only new ones). The reader keeps
@@ -80,14 +80,24 @@ class GroupReader:
         self._last_ids: dict[str, str] = {}
         self.recreations = 0
 
-    async def ensure(self, *, strict: bool = False) -> None:
+    async def follow(self, streams: list[str]) -> None:
+        """Read exactly ``streams`` from now on; create the group on new ones.
+
+        Raises, changing nothing, if a new stream's group can't be created, so
+        the retry still starts it from ``initial_id``.
+        """
+        await self.ensure([s for s in streams if s not in self.streams], strict=True)
+        self._last_ids = {s: i for s, i in self._last_ids.items() if s in streams}
+        self.streams = list(streams)
+
+    async def ensure(self, streams: list[str] | None = None, *, strict: bool = False) -> None:
         """Startup creation; an existing group keeps its own position.
 
         Best-effort by default. Startup retry owners use ``strict=True`` so
         failed creation retries with initial_id rather than skipping backlog
         via the steady-state missing-group fallback.
         """
-        for stream in self.streams:
+        for stream in self.streams if streams is None else streams:
             try:
                 await ensure_group(self._redis, stream, self.group, start_id=self._initial_id)
             except Exception:

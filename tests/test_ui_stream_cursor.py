@@ -21,6 +21,7 @@ import json
 from redis.exceptions import ResponseError
 
 from agent_bridge import ui_stream
+from agent_bridge.consumer_group import ensure_group
 from agent_bridge.publisher import GLOBAL_CONFIG_STREAM
 from agent_bridge.subscriber import RedisSubscriber
 from agent_bridge.ui_stream import UiStreamReader, unified_stream_keys
@@ -919,7 +920,7 @@ def test_no_source_creates_a_group_on_a_ui_event_stream():
 
     Groups are created directly only on the bridge command streams and the
     history stream. Event streams get groups solely through
-    ``RedisSubscriber.ensure_consumer_group``, which refuses ``ui:*`` names. A
+    ``consumer_group.ensure_group``, which refuses ``ui:*`` names. A
     new ``xgroup_create`` anywhere in ``src`` has to be added here on purpose,
     so nothing quietly brings per-window groups back.
     """
@@ -928,8 +929,7 @@ def test_no_source_creates_a_group_on_a_ui_event_stream():
 
     allowed_streams = {"COMMANDS_STREAM", "HISTORY_STREAM"}
     guarded_helpers = {
-        ("subscriber.py", "ensure_consumer_group"),
-        ("consumer_group.py", "ensure_group"),  # TASK-684 recreation; refuses ui:*
+        ("consumer_group.py", "ensure_group"),  # refuses ui:*
     }
     unexpected = []
     seen = 0
@@ -958,15 +958,13 @@ def test_no_source_creates_a_group_on_a_ui_event_stream():
 def test_event_stream_groups_refuse_retired_ui_names():
     async def scenario():
         redis = FakeRedis()
-        sub = object.__new__(RedisSubscriber)
-        sub._redis = redis
         try:
-            await sub.ensure_consumer_group(STREAM, "ui:window-1")
+            await ensure_group(redis, STREAM, "ui:window-1", start_id="$")
         except ValueError:
             refused = True
         else:
             refused = False
-        await sub.ensure_consumer_group(STREAM, "persist:tools")
+        await ensure_group(redis, STREAM, "persist:tools", start_id="$")
         return refused, redis.created
 
     refused, created = virtual_clock.run(scenario())
@@ -1014,7 +1012,7 @@ def test_tool_event_drain_still_creates_its_persist_group_and_delivers():
         return redis.created, reads, acked, got, event
 
     created, reads, acked, got, event = virtual_clock.run(scenario())
-    assert created == [(STREAM, "persist:tools"), (STREAM, "persist:tools")]
+    assert created == [(STREAM, "persist:tools")]  # once, not before every read
     assert reads[0] == ("persist:tools", "writer", {STREAM: ">"})
     assert got == [event]
     assert acked == [(STREAM, "persist:tools", "1-0")]

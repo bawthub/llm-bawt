@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from llm_bawt.service.turn_execution import TurnExecutionDetached, turn_executions
+from llm_bawt.service.turn_execution import TURN_WORKERS, TurnExecutionDetached, turn_executions
 from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
 from llm_bawt.service.turn_terminal_follower import TerminalFollower, TerminalFollowerScope
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost, FollowerLease
@@ -43,7 +43,7 @@ def admit(scope, *, agent=True):
 
 class DeferredLoop:
     def run_in_executor(self, executor, worker):
-        assert executor is None
+        assert executor is TURN_WORKERS  # never the pool Stop and saves share
         self.worker = worker
         return "worker-future"
 

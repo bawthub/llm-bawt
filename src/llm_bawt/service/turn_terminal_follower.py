@@ -6,7 +6,7 @@ from threading import Event, Lock, Thread, current_thread
 
 from sqlalchemy.exc import OperationalError
 
-from .turn_execution import TurnExecution, TurnExecutionDetached, turn_executions
+from .turn_execution import TURN_WORKERS, TurnExecution, TurnExecutionDetached, turn_executions
 from .turn_terminal_protocol import FollowerFenceLost, FollowerLease, RENEW_SECONDS, TurnTerminalProtocol
 
 log = logging.getLogger(__name__)
@@ -257,7 +257,7 @@ class TerminalFollowerScope:
             self._launched = True  # legacy: the worker owns the row from here
             return (
                 execution.launch_worker(loop, worker) if execution is not None
-                else loop.run_in_executor(None, worker)
+                else loop.run_in_executor(TURN_WORKERS, worker)
             )
         self.follower.check()
 

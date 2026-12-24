@@ -137,10 +137,12 @@ class BackgroundService(
         # relays need — that contention stalled continuation turns by minutes
         # (TASK-283). Local GPU inference no longer runs in-process — it moved to
         # the standalone local_model_bridge (TASK-276/278) — so there is no
-        # single-thread LLM executor here anymore; all chat streams on the
-        # default pool.
+        # single-thread LLM executor here anymore; chat turns run on
+        # ``turn_execution.TURN_WORKERS``.
         from concurrent.futures import ThreadPoolExecutor
         self._bg_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bg")
+        # The queue reader blocks its thread the whole time, so it gets its own.
+        self._queue_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="task-queue")
 
         # Cancellation support: when a new request comes in, cancel the current one
         # This handles the case where UI sends partial transcriptions that build up
@@ -258,7 +260,7 @@ class BackgroundService(
             try:
                 try:
                     prioritized = await asyncio.get_event_loop().run_in_executor(
-                        None,
+                        self._queue_executor,
                         lambda: self._task_queue.get(timeout=1.0)
                     )
                 except Exception:
@@ -301,6 +303,7 @@ class BackgroundService(
             self._worker_task.cancel()
         # Drop in-flight background jobs; don't block shutdown waiting on them.
         self._bg_executor.shutdown(wait=False, cancel_futures=True)
+        self._queue_executor.shutdown(wait=False, cancel_futures=True)
 
     def get_status(self) -> ServiceStatusResponse:
         """Get service status."""

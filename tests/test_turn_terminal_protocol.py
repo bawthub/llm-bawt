@@ -115,6 +115,22 @@ def test_user_stop_commits_checkpoint_and_fences_worker(protocol, monkeypatch):
     assert json.loads(read(protocol.engine, turn).terminal_snapshot_json) == snapshot
 
 
+def test_partial_save_is_one_update_without_loading_the_row(protocol):
+    from sqlalchemy import event
+
+    turn = insert_turn(protocol.engine, expired_owner=False)
+    row = read(protocol.engine, turn)
+    lease = FollowerLease(turn, row.follower_owner, row.follower_lease_until)
+    statements = []
+    event.listen(protocol.engine, "before_cursor_execute",
+                 lambda conn, cursor, sql, *rest: statements.append(sql.split()[0]))
+    protocol.write_partial(lease, text_value="so far", reasoning="thinking")
+    protocol.write_partial(lease, text_value="so far, more")
+    assert statements == ["UPDATE", "UPDATE"]
+    saved = read(protocol.engine, turn)
+    assert (saved.response_text, saved.reasoning) == ("so far, more", "thinking")
+
+
 def test_user_stop_loses_to_worker_snapshot_but_records_audit(protocol):
     from llm_bawt.service.turn_termination import TurnAbortCoordinator
 

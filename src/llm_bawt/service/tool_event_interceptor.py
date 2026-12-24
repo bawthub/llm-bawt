@@ -170,11 +170,17 @@ class ToolEventInterceptor:
             "text_offset": st.text_chars - js_len(s),
             "delta": s,
             "ts": time.time(),
+            **self._saved_mark(follower),
         })
         # Every turn may be spoken. Feed the SAME raw text through the
         # block-boundary scrubber for audio; text_delta above keeps the
         # original markdown for the visual stream.
         self._publish_tts(s)
+
+    @staticmethod
+    def _saved_mark(follower) -> dict:
+        """Tell the event drain this text is already in the turn's row."""
+        return {"_text_persisted": True} if follower is not None else {}
 
     def _publish_tts(self, s: str, *, end_block: bool = False) -> None:
         tts_scrubber = self.ctx.tts_scrubber
@@ -213,6 +219,7 @@ class ToolEventInterceptor:
             "trigger_message_id": self.trigger_message_id,
             "bot_id": self.bot_id, "user_id": self.user_id,
             "delta": delta, "reasoning_offset": offset, "ts": time.time(),
+            **self._saved_mark(follower),
         })
         yield {"_type": "reasoning_delta", "delta": delta}
 

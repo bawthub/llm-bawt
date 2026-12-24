@@ -14,11 +14,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-SETTLED_RUN_STREAM_TTL_S = 86400
+SETTLED_RUN_STREAM_TTL_S = 900
 
 
 async def shorten_settled_runs(service: Any, request_ids: Iterable[str]) -> None:
-    """Cap settled run streams at one day; never raises into the settle path."""
+    """Cap settled run streams at 15 minutes; never raises into the settle path."""
     subscriber = getattr(service, "_redis_subscriber", None)
     ids = list(request_ids)
     if subscriber is None or not ids:

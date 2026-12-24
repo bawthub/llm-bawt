@@ -33,10 +33,19 @@ def _is_tcp_listening(host: str, port: int) -> bool:
         return False
 
 
+DEFAULT_WORKERS = 20
+
+
 @asynccontextmanager
 async def lifespan(app):
     """FastAPI lifespan handler for startup/shutdown."""
+    from concurrent.futures import ThreadPoolExecutor
     from datetime import datetime, timezone
+
+    # Python sizes this pool by CPU count, which leaves a small machine too few
+    # threads for the app's short blocking calls. Turns and listeners have their own.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=DEFAULT_WORKERS, thread_name_prefix="default"))
 
     # Build FastAPI's cached schema before readiness, not on the serving loop
     # during the first request. All routers are registered before lifespan starts.
@@ -307,6 +316,8 @@ async def lifespan(app):
                 """Persist tool_start/tool_end + text_delta + reasoning_delta events to Postgres."""
                 store = service._turn_log_store
                 _type = event_data.get("_type")
+                if event_data.get("_text_persisted"):
+                    return  # the turn's own worker saved it before publishing
                 if _type == "reasoning_delta":
                     turn_id = event_data.get("turn_id")
                     if not turn_id:

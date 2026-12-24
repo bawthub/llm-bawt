@@ -343,7 +343,7 @@ services:
     # under contention). Redis has no enabled config reconcile; one would need
     # a cpu_shares-aware profile first, see app.
     cpu_shares: 4096
-    mem_limit: 4g  # no swap, see app; redis caps itself at 2 GB of data
+    mem_limit: 4g  # no swap, see app; redis caps itself at 3 GB of data
     memswap_limit: 4g
     # TASK-3002: no persistence. Redis is transport only (PG owns delivery
     # state); stream content, private sessions included, never reaches disk.

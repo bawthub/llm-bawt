@@ -24,6 +24,7 @@ import logging
 import select
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -125,6 +126,7 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
         return
     waiter = waiter_factory(engine, channel=GATE_CHANGED_CHANNEL)
     stop = threading.Event()
+    listener = ThreadPoolExecutor(1, thread_name_prefix="gate-change")
     try:
         while True:
             try:
@@ -142,7 +144,8 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
             if fresh:
                 await _republish(dispatcher)
             try:
-                woke = await asyncio.to_thread(waiter.wait, stop, deadline if deadline is not None else IDLE_WAIT_SECONDS)
+                woke = await asyncio.get_running_loop().run_in_executor(
+                    listener, waiter.wait, stop, deadline if deadline is not None else IDLE_WAIT_SECONDS)
             except Exception:  # noqa: BLE001 - reconnect now; the reconnect republishes
                 log.warning("gate change listener dropped; reconnecting", exc_info=True)
                 waiter.close()
@@ -152,6 +155,7 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
                 await _republish(dispatcher)
     finally:
         stop.set()
+        listener.shutdown(wait=False)
         waiter.close()
 
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from sqlalchemy import text as sa_text
@@ -118,6 +119,7 @@ async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=
     waiter = (waiter_factory or GateChangeWaiter)(engine, channel=WAKE_CHANNEL)
     service._commit_wake_waiter = waiter  # exposed so acceptance can drop the connection
     stop = threading.Event()
+    listener = ThreadPoolExecutor(1, thread_name_prefix="commit-wake")
 
     def wake_all() -> None:
         hub.fire()
@@ -130,7 +132,8 @@ async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=
             try:
                 if await asyncio.to_thread(waiter.ensure_listening):
                     wake_all()  # anything committed while nothing listened
-                if await asyncio.to_thread(waiter.wait, stop, IDLE_WAIT_SECONDS):
+                if await asyncio.get_running_loop().run_in_executor(
+                        listener, waiter.wait, stop, IDLE_WAIT_SECONDS):
                     wake_all()
             except asyncio.CancelledError:
                 raise
@@ -140,6 +143,7 @@ async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=
                 await asyncio.sleep(RECONNECT_SECONDS)
     finally:
         stop.set()
+        listener.shutdown(wait=False)
         waiter.close()
 
 

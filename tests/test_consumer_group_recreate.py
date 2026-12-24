@@ -230,3 +230,52 @@ def test_history_drain_survives_group_deleted_mid_loop():
                 await task
 
     asyncio.run(run())
+
+
+def test_event_drain_scans_once_per_interval_and_reads_a_new_bot_from_its_start(monkeypatch):
+    """TASK-3998: no key scan or group creation per batch, and no lost first event."""
+    import json
+
+    from agent_bridge import subscriber as subscriber_module
+
+    monkeypatch.setattr(subscriber_module, "STREAM_DISCOVERY_SECONDS", 0.1)
+
+    async def scenario():
+        redis = FakeStreams()
+        scans, creates, got = [], [], []
+        create = redis.xgroup_create
+
+        async def counted_create(stream, *args, **kwargs):
+            creates.append(stream)
+            return await create(stream, *args, **kwargs)
+
+        async def list_streams():
+            scans.append(True)
+            return sorted(redis.streams)
+
+        def event(n):
+            return {"payload": json.dumps({"_type": "text_delta", "n": n})}
+
+        redis.xgroup_create = counted_create
+        sub = object.__new__(RedisSubscriber)
+        sub._redis, sub.list_unified_streams = redis, list_streams
+        redis.add("events:a:u", event(0))
+
+        async def sink(data):
+            got.append(data["n"])
+            if data["n"] < 30:
+                redis.add("events:a:u", event(data["n"] + 1))
+            elif data["n"] == 30:
+                redis.add("events:new:u", event(100))  # before any group exists on it
+
+        task = asyncio.create_task(sub.drain_tool_events(sink))
+        async with asyncio.timeout(5):
+            while 100 not in got:
+                await asyncio.sleep(0.01)
+        task.cancel()
+        return scans, creates, got
+
+    scans, creates, got = asyncio.run(scenario())
+    assert got == [*range(31), 100]
+    assert creates == ["events:a:u", "events:new:u"]
+    assert len(scans) < 10

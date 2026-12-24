@@ -29,7 +29,7 @@ from .steer_contract import (
     READMIT_FIELD,
     USER_AUTHORED_FIELD,
 )
-from .ui_stream import LEGACY_UI_GROUP_PREFIX, UiStreamReader, unified_stream_keys
+from .ui_stream import UiStreamReader, unified_stream_keys
 from .publisher import (
     HISTORY_STREAM,
     INBOX_WAKE_CHANNEL,
@@ -79,6 +79,10 @@ def _run_terminal_event(request_id: str, fields: dict) -> AgentEvent:
         kind=AgentEventKind.RUN_TERMINAL, origin="system", raw=raw,
         provider=raw.get("backend"),
     )
+
+
+# How often the event drain looks for streams of bots it has not seen yet.
+STREAM_DISCOVERY_SECONDS = 5.0
 
 
 class RedisSubscriber(CommandPublisherMixin):
@@ -810,25 +814,6 @@ class RedisSubscriber(CommandPublisherMixin):
             logger.exception("turn_text_offset read failed for %s", stream_key)
         return None
 
-    async def ensure_consumer_group(
-        self,
-        stream_key: str,
-        group_name: str,
-    ) -> None:
-        """Idempotent XGROUP CREATE — creates the group starting from latest.
-
-        Refuses ``ui:*`` names: the per-window groups are retired, and that set
-        must not grow again (TASK-1582).
-        """
-        if group_name.startswith(LEGACY_UI_GROUP_PREFIX):
-            raise ValueError(f"refusing to create retired UI consumer group {group_name!r}")
-        try:
-            await self._redis.xgroup_create(
-                stream_key, group_name, id="$", mkstream=True,
-            )
-        except Exception:
-            pass  # group already exists
-
     async def drain_tool_events(
         self,
         callback,
@@ -840,31 +825,24 @@ class RedisSubscriber(CommandPublisherMixin):
 
         Uses a dedicated consumer group so persistence is independent
         of UI consumers. Calls ``callback(event_data)`` for each tool event.
+
+        Finding the streams scans every Redis key, so it happens at most once
+        per ``STREAM_DISCOVERY_SECONDS``. A stream first seen then is read from
+        its start, so a new bot's first events are not skipped.
         """
+        reader = GroupReader(self._redis, consumer_group, consumer_name, [], initial_id="0")
+        discover_at = 0.0
         while True:
             try:
-                # Discover active unified streams
-                streams = await self.list_unified_streams()
-                if not streams:
-                    await asyncio.sleep(5)
+                now = asyncio.get_running_loop().time()
+                if now >= discover_at:
+                    await reader.follow(await self.list_unified_streams())
+                    discover_at = now + STREAM_DISCOVERY_SECONDS
+                if not reader.streams:
+                    await asyncio.sleep(STREAM_DISCOVERY_SECONDS)
                     continue
 
-                # Ensure consumer group on each stream
-                for stream_key in streams:
-                    await self.ensure_consumer_group(stream_key, consumer_group)
-
-                # Build read dict
-                read_streams = {sk: ">" for sk in streams}
-
-                results = await self._redis.xreadgroup(
-                    consumer_group,
-                    consumer_name,
-                    read_streams,
-                    count=50,
-                    block=5000,
-                )
-                if not results:
-                    continue
+                results = await reader.read(count=50, block=int(STREAM_DISCOVERY_SECONDS * 1000))
 
                 for stream_key, messages in results:
                     for msg_id, fields in messages:
