@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from llm_bawt.media.clients.local_video import LocalVideoClient
 from llm_bawt.media.clients.registry import media_provider_registry
 from llm_bawt.media.generation_service import MediaGenerationService
+from tests.gpu_tables import gpu_handoff_store
 from local_model_bridge.video_models import VideoModelManager
 from local_model_bridge import video_server
 from local_model_bridge.video_server import VideoJobs, VideoRequest
@@ -124,10 +125,9 @@ def test_direct_video_request_requires_durable_owner(monkeypatch, tmp_path) -> N
 def test_uncertain_spawn_keeps_video_claim_and_requires_recovery(monkeypatch, tmp_path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offered = ledger.offer(user="operator", target="video", actions=("verify",), expected_generation=0)
     transition = ledger.confirm(user="operator", token=token, expected_generation=offered.generation)
     ledger.begin_action(generation=transition.generation, action="verify")
@@ -158,10 +158,9 @@ def test_uncertain_spawn_keeps_video_claim_and_requires_recovery(monkeypatch, tm
 def test_queued_video_jobs_share_worker_and_release_claims(monkeypatch, tmp_path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offered = ledger.offer(user="operator", target="video", actions=("verify",), expected_generation=0)
     transition = ledger.confirm(user="operator", token=token, expected_generation=offered.generation)
     ledger.begin_action(generation=transition.generation, action="verify")
@@ -217,10 +216,9 @@ def test_queued_video_jobs_share_worker_and_release_claims(monkeypatch, tmp_path
 def test_video_queue_limit_rejects_without_claim(monkeypatch, tmp_path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offered = ledger.offer(user="operator", target="video", actions=("verify",), expected_generation=0)
     transition = ledger.confirm(user="operator", token=token, expected_generation=offered.generation)
     ledger.begin_action(generation=transition.generation, action="verify")
@@ -266,10 +264,9 @@ def test_video_queue_limit_rejects_without_claim(monkeypatch, tmp_path) -> None:
 def test_worker_failure_blocks_entire_queue_and_retains_claims(monkeypatch, tmp_path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offered = ledger.offer(user="operator", target="video", actions=("verify",), expected_generation=0)
     transition = ledger.confirm(user="operator", token=token, expected_generation=offered.generation)
     ledger.begin_action(generation=transition.generation, action="verify")
@@ -316,10 +313,9 @@ def test_worker_failure_blocks_entire_queue_and_retains_claims(monkeypatch, tmp_
 def test_model_delete_rejects_durable_video_claim(monkeypatch, tmp_path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offered = ledger.offer(user="operator", target="video", actions=("verify",), expected_generation=0)
     transition = ledger.confirm(user="operator", token=token, expected_generation=offered.generation)
     ledger.begin_action(generation=transition.generation, action="verify")
@@ -460,9 +456,7 @@ def test_worker_reports_denoising_progress_and_offload_mode(tmp_path) -> None:
 
 
 def _video_owned_ledger(engine):
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffStore
-
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offered = ledger.offer(user="operator", target="video", actions=("verify",), expected_generation=0)
     transition = ledger.confirm(user="operator", token=token, expected_generation=offered.generation)
     ledger.begin_action(generation=transition.generation, action="verify")

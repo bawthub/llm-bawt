@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0024_approvals`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0025_media`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -37,7 +37,10 @@ roll-up writes them per person. v0.1.222 creates that table again after a rollba
 `0024_approvals` owns `tool_approval_policies`, `tool_approval_policy_revisions`,
 `tool_approval_requests`, `tool_approval_decisions` and `approval_approver_fanout`. Where the
 check on pending MCP requests is missing, it closes the ones nothing could carry out, then adds it.
-Nothing creates or alters the 0020 to 0024 tables at runtime, except that the app creates
+`0025_media` owns `media_assets`, `media_generations`, `response_audio`, `gpu_handoff_state`,
+`gpu_handoff_plans`, `gpu_handoff_video_jobs`, `gpu_handoff_resolved_video_jobs` and
+`gpu_video_calibrations`; it has no data transitions.
+Nothing creates or alters the 0020 to 0025 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).

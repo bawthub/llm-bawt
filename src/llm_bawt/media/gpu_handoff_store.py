@@ -11,13 +11,12 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from sqlalchemy import Column, Float, Integer, MetaData, String, Table, Text, inspect, select, text
+from sqlalchemy import Column, Float, Integer, MetaData, String, Table, Text, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 
 from llm_bawt.service.commit_wake import notify_in_transaction
-from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 
 def _changed(conn) -> None:
@@ -29,6 +28,7 @@ def _changed(conn) -> None:
     notify_in_transaction(conn)
 
 
+# Query definitions; migration 0025 creates the tables.
 _metadata = MetaData()
 # These actions require a durable ops receipt before the cursor can advance.
 OPS_ACTIONS = frozenset({
@@ -126,29 +126,6 @@ class HandoffState:
     last_error: str | None
     tts_restart_key: str | None = None
     reconcile_key: str | None = None
-
-
-def _bootstrap_schema(conn) -> None:
-    _metadata.create_all(conn)
-    if conn.dialect.name == "postgresql":
-        # v3 created offer_target as varchar(16); "video_calibration" is 17 chars.
-        # create_all never alters existing columns. Widen only a narrower one:
-        # a no-op ALTER still takes ACCESS EXCLUSIVE, which pg_dump blocks.
-        width = conn.execute(text(
-            "SELECT atttypmod - 4 FROM pg_attribute"
-            " WHERE attrelid = 'gpu_handoff_state'::regclass AND attname = 'offer_target'"
-        )).scalar_one()
-        if 0 < width < 32:
-            conn.execute(text("ALTER TABLE gpu_handoff_state ALTER COLUMN offer_target TYPE varchar(32)"))
-        # v6 (TASK-1171): the TTS restart fence. create_all never adds columns.
-        conn.execute(text("ALTER TABLE gpu_handoff_state ADD COLUMN IF NOT EXISTS tts_restart_key varchar(160)"))
-        # v7 (TASK-1844): the GPU-service reconcile reservation.
-        conn.execute(text("ALTER TABLE gpu_handoff_state ADD COLUMN IF NOT EXISTS reconcile_key varchar(160)"))
-        return
-    columns = {c["name"] for c in inspect(conn).get_columns("gpu_handoff_state")}
-    for column in ("tts_restart_key", "reconcile_key"):
-        if column not in columns:
-            conn.execute(text(f"ALTER TABLE gpu_handoff_state ADD COLUMN {column} varchar(160)"))
 
 
 def _lock_state(conn):
@@ -329,11 +306,8 @@ class GpuHandoffFence:
 class GpuHandoffStore:
     """Serialize transitions on one database row; fail closed on ambiguity."""
 
-    _guard = SchemaBootstrapGuard()
-
     def __init__(self, engine: Engine):
         self.engine = engine
-        self._guard.run(engine, "gpu-handoff-v7", _bootstrap_schema)
         with engine.begin() as conn:
             # A deployment cannot infer ownership from running services. Reconcile
             # observations before offering a transition from unknown. Upsert so

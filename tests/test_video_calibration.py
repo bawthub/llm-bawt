@@ -5,11 +5,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from llm_bawt.media.gpu_handoff_store import GpuHandoffStore, HandoffConflict
+from llm_bawt.media.gpu_handoff_store import HandoffConflict
 from llm_bawt.media.gpu_profile import CALIBRATION_PROFILE, video_profile
 from local_model_bridge import video_server
 from local_model_bridge.video_server import VideoJobs, VideoRequest
 from local_model_bridge.video_memory import VideoMemoryMeasurement
+from tests.gpu_tables import gpu_handoff_store
 from tests.sqlite_support import fast_sqlite_engine
 
 MEASUREMENT = {"gpu_uuid": "GPU-test", "total_mib": 15500, "device_total_mib": 16000, "baseline_used_mib": 1000,
@@ -20,7 +21,7 @@ MEASUREMENT = {"gpu_uuid": "GPU-test", "total_mib": 15500, "device_total_mib": 1
 @pytest.fixture
 def reserved(tmp_path):
     engine = fast_sqlite_engine(tmp_path / "calibration.db", check_same_thread=False)
-    ledger = GpuHandoffStore(engine)
+    ledger = gpu_handoff_store(engine)
     token, offer = ledger.offer(user="operator", target="video_calibration", actions=("park_voice",), expected_generation=0,
         plan={"calibration_profile": CALIBRATION_PROFILE, "observed": {"gpu": {"uuid": "GPU-test", "total_mib": 16000}}})
     transition = ledger.confirm(user="operator", token=token, expected_generation=offer.generation)

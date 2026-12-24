@@ -14,6 +14,7 @@ from llm_bawt.media import response_audio as ra
 from llm_bawt.service.routes import response_audio as route
 from llm_bawt.service.routes import service_auth
 from llm_bawt.service.routes.service_auth import TokenCheck
+from llm_bawt.utils import alembic_state
 from llm_bawt.utils.bot_partition import sanitize_table_name, storage_id_sql
 from tests.private_postgres import private_url
 
@@ -30,7 +31,7 @@ def engine(private_pg, private_module_db):
         conn.execute(text("DROP TABLE IF EXISTS response_audio, messages, forgotten_messages"))
         conn.execute(text("CREATE TABLE messages (bot_id text, id text, PRIMARY KEY (bot_id, id))"))
         conn.execute(text("CREATE TABLE forgotten_messages (bot_id text, id text, PRIMARY KEY (bot_id, id))"))
-    ra.ResponseAudioStore._schema_guard = type(ra.ResponseAudioStore._schema_guard)()
+        conn.execute(text(alembic_state._script().get_revision("0025_media").module.TABLES["response_audio"]))
     yield engine
     engine.dispose()
 

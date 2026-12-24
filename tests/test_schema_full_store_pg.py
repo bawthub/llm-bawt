@@ -35,7 +35,7 @@ TABLES = set("""
     model_endpoints models new_session_event_outbox ops_bell_outbox ops_host_access ops_jobs ops_operation_revisions
     ops_operations ops_release_events ops_release_runs ops_resume_notices playground_artifacts
     playground_retired_blobs playground_versions prompt_occurrences prompt_schedules
-    prompt_template_versions prompt_templates quiesce_run_sightings runtime_settings scheduled_jobs
+    prompt_template_versions prompt_templates quiesce_run_sightings response_audio runtime_settings scheduled_jobs
     schema_contracts schema_revision session_resumption_receipts sessions system_events system_gates
     talk_reply_subscriptions tool_approval_decisions tool_approval_policies
     tool_approval_policy_revisions tool_approval_requests tool_call_records
@@ -72,7 +72,7 @@ def test_pristine_full_store_catalog(full_store_db, tmp_path):
     catalog_tool["write_snapshot"](output_dir / "pristine-full-store.jsonl", lines, metadata)
     # utility_usage is nested in the existing TurnLogStore step, not a new step.
     # TASK-1624 removed the agent_bridge.store step (22 -> 21).
-    assert len(json.loads((output_dir / "pristine-full-store.jsonl.meta.json").read_text())["bootstrap_manifest"]) == 20  # TASK-3977: the migrations run first; TASK-2879: the two probe stores are gone
+    assert len(json.loads((output_dir / "pristine-full-store.jsonl.meta.json").read_text())["bootstrap_manifest"]) == 17  # TASK-3977: the migrations run first; TASK-2879: the two probe stores are gone
 
 
 def test_upgrade_synthetic_legacy_converges(full_store_db, tmp_path, monkeypatch):

@@ -7,8 +7,6 @@ from contextlib import asynccontextmanager
 from ..utils.config import Config
 from .background_service import BackgroundService, _ensure_mcp_server
 from .dependencies import (
-    get_media_asset_store,
-    get_media_generation_store,
     get_profile_manager,
     set_service,
 )
@@ -168,23 +166,6 @@ async def lifespan(app):
     normalized_catalog = ModelCatalogStore(model_engine).load()
     config.install_model_catalog(normalized_catalog)
     log.info("Loaded %d normalized model endpoints", len(normalized_catalog))
-
-    # Ensure media_generations table exists
-    try:
-        get_media_generation_store(config)
-        log.info("media_generations table ready")
-    except Exception as e:
-        log.warning("Failed to initialise media_generations table: %s", e)
-
-    # TASK-222: ensure media_assets table exists. Separate from
-    # media_generations (different concern — that one tracks long-running
-    # generation jobs; this one is the canonical registry for normalized
-    # chat-upload / tool-output / agent-attachment blobs).
-    try:
-        get_media_asset_store(config)
-        log.info("media_assets table ready")
-    except Exception as e:
-        log.warning("Failed to initialise media_assets table: %s", e)
 
     # TASK-216: warm the sentence-transformer used by the animation
     # classifier in the background so the first

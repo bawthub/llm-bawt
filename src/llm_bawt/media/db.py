@@ -1,7 +1,6 @@
 """PostgreSQL database operations for the media_generations table.
 
-Uses SQLAlchemy (same pattern as the memory module) for table creation
-and CRUD operations. No binary data is stored -- only metadata.
+No binary data is stored -- only metadata. Migration 0025 owns the table.
 """
 
 from __future__ import annotations
@@ -13,55 +12,10 @@ from sqlalchemy import text
 
 from ..service.commit_wake import notify_in_transaction
 from ..utils.config import Config
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
 TABLE_NAME = "media_generations"
-
-CREATE_TABLE_SQL = f"""
-CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
-    id               TEXT PRIMARY KEY,
-    status           TEXT NOT NULL DEFAULT 'pending',
-    media_type       TEXT NOT NULL DEFAULT 'video',
-    prompt           TEXT NOT NULL,
-    revised_prompt   TEXT,
-    original_prompt  TEXT,
-    negative_prompt  TEXT,
-    provider         TEXT NOT NULL DEFAULT 'xai',
-    model            TEXT NOT NULL DEFAULT 'grok-imagine-video',
-    aspect_ratio     TEXT DEFAULT '16:9',
-    duration         REAL,
-    actual_duration  REAL,
-    resolution       TEXT DEFAULT '720p',
-    width            INTEGER,
-    height           INTEGER,
-    file_path        TEXT,
-    thumbnail_path   TEXT,
-    file_size_bytes  BIGINT,
-    mime_type        TEXT,
-    provider_job_id  TEXT,
-    source_image_hash TEXT,
-    error            TEXT,
-    progress         INTEGER DEFAULT 0,
-    created_at       TIMESTAMPTZ DEFAULT NOW(),
-    completed_at     TIMESTAMPTZ
-)
-"""
-
-# Columns added after the table first shipped; CREATE TABLE IF NOT EXISTS
-# never alters an existing table.
-ADD_COLUMNS_SQL = [
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS original_prompt TEXT",
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS negative_prompt TEXT",
-]
-
-CREATE_INDEXES_SQL = [
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_status ON {TABLE_NAME}(status)",
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_media_type ON {TABLE_NAME}(media_type)",
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_created_at ON {TABLE_NAME}(created_at)",
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_provider_job_id ON {TABLE_NAME}(provider_job_id)",
-]
 
 
 def _build_engine(config: Config):
@@ -78,26 +32,8 @@ def _build_engine(config: Config):
 class MediaGenerationStore:
     """CRUD operations for the media_generations table."""
 
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, config: Config):
         self.engine = _build_engine(config)
-        self._ensure_table()
-
-    # ------------------------------------------------------------------
-    # Table initialisation
-    # ------------------------------------------------------------------
-
-    def _ensure_table(self) -> None:
-        """Create the media_generations table if it doesn't exist."""
-        def bootstrap(conn) -> None:
-            conn.execute(text(CREATE_TABLE_SQL))
-            for column_sql in ADD_COLUMNS_SQL:
-                conn.execute(text(column_sql))
-            for idx_sql in CREATE_INDEXES_SQL:
-                conn.execute(text(idx_sql))
-
-        self._schema_guard.run(self.engine, "media-generations-store", bootstrap)
 
     # ------------------------------------------------------------------
     # Insert

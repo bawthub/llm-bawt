@@ -133,7 +133,7 @@ PG_ACCEPTANCE_SUITES = (
     "test_alembic_gates_pg.py::",
     "test_alembic_playground_pg.py::",
     "test_alembic_utility_usage_pg.py::",
-    "test_alembic_media_assets_pg.py::",
+    "test_alembic_media_pg.py::",
     "test_alembic_turn_logs_pg.py::",
     "test_alembic_sessions_pg.py::",
     "test_alembic_messages_pg.py::",

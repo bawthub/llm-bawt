@@ -8,6 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 from llm_bawt.ops import JOB_ACCEPTED, JOB_FAILED, JOB_LOST, JOB_QUEUED, JOB_RUNNING
 from llm_bawt.ops.executor import ExecutorError, ReconcileResult
+from tests.gpu_tables import gpu_handoff_store
 from tests.test_ops_service import _make, _op_data, _store
 
 
@@ -136,13 +137,13 @@ def _held(rig, monkeypatch, state, **values):
     from sqlmodel import Session
 
     from llm_bawt.house_retirement import ensure_schema
-    from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, GpuHandoffStore, _state
+    from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, _state
     from llm_bawt.ops import store as store_module
     from llm_bawt.ops.house_guard import hold_id, reserve_houses
 
     store, service, _ = rig
     job_id = _dispatch(service)
-    gpu = GpuHandoffStore(store.engine)
+    gpu = gpu_handoff_store(store.engine)
     with store.engine.begin() as conn:
         ensure_schema(conn)
         conn.execute(_state.update().where(_state.c.id == 1).values(owner="voice", phase="idle"))

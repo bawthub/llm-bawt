@@ -18,7 +18,7 @@ from sqlalchemy import select
 from llm_bawt.media.gpu_handoff import GpuHandoff
 from llm_bawt.media.gpu_handoff_adapter import LocalHandoffAdapter
 from llm_bawt.media.gpu_handoff_store import (
-    START_OPERATIONS, STOP_OPERATIONS, TTS_RESTART_OPERATION, GpuHandoffFence, GpuHandoffStore, HandoffConflict, _state,
+    START_OPERATIONS, STOP_OPERATIONS, TTS_RESTART_OPERATION, GpuHandoffFence, HandoffConflict, _state,
 )
 from llm_bawt.ops import JOB_QUEUED, OpsDispatchError, OpsService, OpsStore
 from llm_bawt.ops.executor import (
@@ -35,6 +35,7 @@ from llm_bawt.ops.plan_reconcile import ACTION as PLAN_ACTION
 from llm_bawt.service.routes import media_handoff
 from llm_bawt.service.routes.ops import DISPATCH_ERROR_STATUS
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.gpu_tables import gpu_handoff_store
 from tests.sqlite_support import fast_sqlite_engine
 
 TTS_SPEC = {"action": "restart", "compose_project": "bawthub", "compose_service": "tts"}
@@ -249,7 +250,7 @@ def world(tmp_path):
         ops_store.create_operation({"slug": slug, "enabled": True, "command_script": json.dumps(spec),
                                     "args_schema_json": {"type": "object", "properties": {},
                                                          "additionalProperties": False}}, actor="t")
-    handoff = GpuHandoffStore(engine)
+    handoff = gpu_handoff_store(engine)
     set_state(engine, owner="voice", phase="idle")
     health, policies = Health(), Policies()
     adapter = LocalHandoffAdapter(config=SimpleNamespace(OPS_HEALTH_URL="http://reconciler"), http=health,

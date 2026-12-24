@@ -4,7 +4,8 @@ import asyncio
 import pytest
 
 from llm_bawt.media.gpu_handoff import GpuHandoff, START_OPERATIONS, STOP_OPERATIONS
-from llm_bawt.media.gpu_handoff_store import GpuHandoffStore, HandoffConflict
+from llm_bawt.media.gpu_handoff_store import HandoffConflict
+from tests.gpu_tables import gpu_handoff_store
 from tests.sqlite_support import fast_sqlite_engine
 from tests.test_gpu_handoff_executor import FakeAdapter, confirm, offer
 
@@ -12,7 +13,7 @@ from tests.test_gpu_handoff_executor import FakeAdapter, confirm, offer
 @pytest.fixture
 def setup(tmp_path):
     engine = fast_sqlite_engine(tmp_path / "recovery.db", check_same_thread=False)
-    store, adapter = GpuHandoffStore(engine), FakeAdapter()
+    store, adapter = gpu_handoff_store(engine), FakeAdapter()
     yield store, adapter, GpuHandoff(store, adapter, poll_interval=0, job_timeout=0.1)
     engine.dispose()
 

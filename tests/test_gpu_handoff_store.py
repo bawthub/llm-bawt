@@ -8,12 +8,13 @@ from sqlalchemy.pool import StaticPool
 
 from llm_bawt.media.gpu_handoff_store import GpuHandoffStore, HandoffConflict
 from llm_bawt.ops.seeds import SEEDS
+from tests.gpu_tables import gpu_handoff_store
 
 
 @pytest.fixture
 def store():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    result = GpuHandoffStore(engine)
+    result = gpu_handoff_store(engine)
     yield result
     engine.dispose()
 

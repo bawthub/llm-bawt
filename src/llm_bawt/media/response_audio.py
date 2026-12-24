@@ -31,7 +31,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from ..utils.bot_partition import storage_id_sql
-from ..utils.schema import SchemaBootstrapGuard
 from .assets import new_asset_id
 
 logger = logging.getLogger(__name__)
@@ -64,33 +63,6 @@ _LIVE_MESSAGE = (
 )
 #: Hard cap matching the recorder: 10 minutes of 24 kHz mono PCM16 + header.
 MAX_AUDIO_BYTES = 10 * 60 * 24_000 * 2 + 1024
-
-CREATE_TABLE_SQL = f"""
-CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
-    id                    TEXT PRIMARY KEY,
-    turn_id               TEXT NOT NULL UNIQUE,
-    assistant_message_id  TEXT UNIQUE,
-    bot_id                TEXT NOT NULL,
-    session_id            TEXT,
-    owner_user_id         TEXT NOT NULL,
-    status                TEXT NOT NULL,
-    media_asset_id        TEXT,
-    duration_ms           INTEGER,
-    size_bytes            INTEGER,
-    lease_token           TEXT,
-    lease_expires_at      TIMESTAMPTZ,
-    error                 TEXT,
-    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT response_audio_status_check
-        CHECK (status IN ('recording', 'finalized', 'partial', 'failed'))
-)
-"""
-
-CREATE_INDEXES_SQL = [
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_owner ON {TABLE_NAME}(owner_user_id, created_at DESC)",
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_asset ON {TABLE_NAME}(media_asset_id)",
-]
 
 _PUBLIC_COLUMNS = (
     "id, turn_id, assistant_message_id, bot_id, session_id, owner_user_id, status, "
@@ -130,17 +102,8 @@ def public_view(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class ResponseAudioStore:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine):
         self.engine = engine
-        self._schema_guard.run(engine, "response-audio-v1", self._bootstrap)
-
-    @staticmethod
-    def _bootstrap(conn) -> None:
-        conn.execute(text(CREATE_TABLE_SQL))
-        for sql in CREATE_INDEXES_SQL:
-            conn.execute(text(sql))
 
     # -- reads ---------------------------------------------------------
 

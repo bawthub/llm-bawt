@@ -12,9 +12,7 @@ TASK-222 foundation — read together with:
   every chat-history row carries a tiny array of ``{"asset_id": "ma_...",
   "kind": "image"}`` references that join back to this table on read.
 
-The table is idempotent: it's created on first ``MediaAssetStore`` init
-and reused thereafter — same pattern as ``MediaGenerationStore`` and the
-per-bot memory tables. There is intentionally no Alembic in this project.
+Migration 0025 owns the table.
 """
 
 from __future__ import annotations
@@ -30,13 +28,12 @@ from sqlmodel import Field, SQLModel
 
 from ..utils.config import Config
 from ..utils.error_text import store_errors
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
 TABLE_NAME = "media_assets"
 
-# Allowed values for media_assets.source. Stored as a CHECK constraint so
+# Allowed values for media_assets.source. Also a CHECK constraint (0025) so
 # typos in producer code surface as a DB error instead of silently writing
 # garbage that the GC job can't reason about.
 ALLOWED_SOURCES = ("chat_upload", "tool_generated", "agent_attachment", "tts_response")
@@ -45,83 +42,6 @@ ALLOWED_SOURCES = ("chat_upload", "tool_generated", "agent_attachment", "tts_res
 # the strategy registry; mirrored here so the DB layer validates without
 # importing Pillow-backed code.
 ALLOWED_KINDS = ("image", "file")
-
-# ---------------------------------------------------------------------------
-# Schema
-# ---------------------------------------------------------------------------
-
-CREATE_TABLE_SQL = f"""
-CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
-    id                  TEXT PRIMARY KEY,
-    sha256              TEXT NOT NULL,
-    mime_type           TEXT NOT NULL,
-    original_mime_type  TEXT,
-    size_bytes          INTEGER NOT NULL,
-    width               INTEGER,
-    height              INTEGER,
-    kind                TEXT NOT NULL DEFAULT 'image',
-    filename            TEXT,
-    storage_key         TEXT,
-    source              TEXT NOT NULL,
-    owner_user_id       TEXT,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_used_at        TIMESTAMPTZ,
-    expires_at          TIMESTAMPTZ,
-    CONSTRAINT media_assets_source_check
-        CHECK (source IN ('chat_upload', 'tool_generated', 'agent_attachment', 'tts_response'))
-)
-"""
-
-# TASK-847: older columns added after the table first shipped, re-applied on
-# every bootstrap. A new column goes in ``migrations/`` instead, as 0019 does.
-# ``kind`` defaults to 'image' so every pre-existing row keeps its meaning.
-ALTER_TABLE_SQL = [
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'image'",
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS filename TEXT",
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS storage_key TEXT",
-    # Named mutable slots and immutable assets can contain identical bytes.
-    # Preserve dedup uniqueness for immutable assets only, before dropping the old constraint.
-    f"CREATE UNIQUE INDEX IF NOT EXISTS idx_media_assets_immutable_sha ON {TABLE_NAME}(sha256) WHERE storage_key IS NULL",
-    f"ALTER TABLE {TABLE_NAME} DROP CONSTRAINT IF EXISTS media_assets_sha256_key",
-    f"CREATE UNIQUE INDEX IF NOT EXISTS idx_media_assets_storage_key ON {TABLE_NAME}(storage_key)",
-    # TASK-1115: saved spoken replies. Replace the source CHECK only when an
-    # existing install still has the older list, so boots don't relock it.
-    f"""
-    DO $$
-    BEGIN
-        IF EXISTS (
-            SELECT 1 FROM pg_constraint
-            WHERE conname = 'media_assets_source_check'
-              AND conrelid = '{TABLE_NAME}'::regclass
-              AND pg_get_constraintdef(oid) NOT LIKE '%tts_response%'
-        ) THEN
-            ALTER TABLE {TABLE_NAME} DROP CONSTRAINT media_assets_source_check;
-            ALTER TABLE {TABLE_NAME} ADD CONSTRAINT media_assets_source_check
-                CHECK (source IN ('chat_upload', 'tool_generated', 'agent_attachment', 'tts_response'));
-        END IF;
-    END $$
-    """,
-    # TASK-3611: one-line image captions written by media.captioner.
-    # caption_status: pending -> running -> done | failed; NULL = not queued
-    # (files, spoken replies, images from before captions existed).
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption TEXT",
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption_status TEXT",
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption_attempts INTEGER NOT NULL DEFAULT 0",
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS caption_claimed_at TIMESTAMPTZ",
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_caption_queue ON {TABLE_NAME}(created_at) "
-    "WHERE caption_status IN ('pending', 'running')",
-]
-
-# Listing assets for a given user, newest-first, is the dominant access
-# pattern (history rendering + the nightly GC job both scan by owner).
-CREATE_INDEXES_SQL = [
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_owner_created "
-    f"ON {TABLE_NAME}(owner_user_id, created_at DESC)",
-    # expires_at lookups for soft-deletion / TTL cleanup.
-    f"CREATE INDEX IF NOT EXISTS idx_{TABLE_NAME}_expires_at "
-    f"ON {TABLE_NAME}(expires_at) WHERE expires_at IS NOT NULL",
-]
-
 
 # ---------------------------------------------------------------------------
 # ID generation
@@ -172,31 +92,12 @@ class MediaAssetStore:
     every Store via ``get_shared_engine`` so this is cheap.
     """
 
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, config: Config):
         self.engine = _build_engine(config)
-        if self.engine is not None:
-            self._ensure_table()
-        else:
+        if self.engine is None:
             logger.warning(
                 "MediaAssetStore initialized with no engine — Postgres credentials missing"
             )
-
-    # ------------------------------------------------------------------
-    # Table initialisation
-    # ------------------------------------------------------------------
-
-    def _ensure_table(self) -> None:
-        """Create the ``media_assets`` table + indexes if missing."""
-        def bootstrap(conn) -> None:
-            conn.execute(text(CREATE_TABLE_SQL))
-            for alter_sql in ALTER_TABLE_SQL:
-                conn.execute(text(alter_sql))
-            for idx_sql in CREATE_INDEXES_SQL:
-                conn.execute(text(idx_sql))
-
-        self._schema_guard.run(self.engine, "media-assets-named-slots-v1", bootstrap)
 
     # ------------------------------------------------------------------
     # Insert
@@ -451,11 +352,8 @@ class MediaAsset(SQLModel, table=True):
     """Declarative mirror of the ``media_assets`` table.
 
     Provided so other Python code can ``from llm_bawt.media.assets import
-    MediaAsset`` and use it with SQLModel / FastAPI response models. The
-    actual table is created by :class:`MediaAssetStore._ensure_table`
-    using raw DDL (the project pattern); this class is **not** used to
-    issue ``CREATE TABLE`` -- ``__table_args__ = {"extend_existing": True}``
-    lets it coexist with the raw definition without conflict.
+    MediaAsset`` and use it with SQLModel / FastAPI response models.
+    Migration 0025 creates the actual table; this class never does.
 
     Field names mirror the SQL schema 1:1. ``created_at`` is timezone-aware
     (TIMESTAMPTZ); ``expires_at`` is nullable.

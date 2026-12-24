@@ -8,13 +8,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, GpuHandoffStore, HandoffConflict, _state
+from llm_bawt.media.gpu_handoff_store import GpuHandoffFence, HandoffConflict, _state
 from llm_bawt.ops.app_config_reconcile import app_profile
 from llm_bawt.ops.compose_config import _gpu, _running_gpu, gpu_preflight, gpu_verify, translate
 from llm_bawt.ops.compose_render import ComposeError
 from llm_bawt.ops.gpu_reconcile import is_gpu_reconcile, known_outcome, nested_gpu_reconcile, settle
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.source_state import SourceStateError, source_plan
+from tests.gpu_tables import gpu_handoff_store
 
 DESIRED = {"gpu": {"runtime": "runc", "ipc": "host", "devices": ["nvidia.com/gpu=all"]},
            "security_opt": ["apparmor:unconfined"]}
@@ -104,7 +105,7 @@ def test_implicit_label_ignored_only_for_undeclared_host_ipc():
 @pytest.fixture
 def store():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    result = GpuHandoffStore(engine)
+    result = gpu_handoff_store(engine)
     set_state(engine, owner="voice", phase="idle")
     yield result
     engine.dispose()
