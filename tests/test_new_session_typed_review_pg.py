@@ -14,6 +14,7 @@ from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.reset_proof import ResetUnproven
 from tests.test_new_session_typed_pg import _admit, _dispatcher, _finish_bridge
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -95,10 +96,13 @@ def test_unaccepted_retry_preserves_first_rotation_predecessor(rig):
     assert result.new_session_id == successor
 
 
-@pytest.mark.parametrize("damage", [
-    "wrong_delivery", "missing_predecessors", "extra_predecessor", "wrong_backlink",
+@pytest.mark.parametrize("damage,check", [
+    ("wrong_delivery", "another reset made the new session"),
+    ("missing_predecessors", "the new session names another previous session"),
+    ("extra_predecessor", "the new session names another previous session"),
+    ("wrong_backlink", "the previous session does not lead to the new one"),
 ])
-def test_typed_receipt_rejects_corrupted_rotation_lineage(rig, damage):
+def test_typed_receipt_rejects_corrupted_rotation_lineage(rig, damage, check):
     deliveries, record = _admit(rig)
     claim, _payload, successor, event = _finish_bridge(rig, deliveries, record)
     assert NewSessionReceipt.record_provider_ack(
@@ -122,7 +126,6 @@ def test_typed_receipt_rejects_corrupted_rotation_lineage(rig, damage):
             metadata["reset_successor_id"] = "another-successor"
         conn.execute(text("UPDATE sessions SET session_metadata=:meta WHERE id=:id"),
                      {"id": target, "meta": json.dumps(metadata)})
-    assert NewSessionReceipt.ensure(
-        rig.engine, delivered, NewSessionReceipt.typed_intent(delivered),
-    ) is None
+    with pytest.raises(ResetUnproven, match=check):
+        NewSessionReceipt.ensure(rig.engine, delivered, NewSessionReceipt.typed_intent(delivered))
     assert "new_session_receipt" not in deliveries.get(record.id).metadata

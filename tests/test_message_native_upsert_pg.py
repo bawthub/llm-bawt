@@ -206,7 +206,7 @@ def owned_insert(sql):
 def test_coordinator_user_write_full_store_sql(history_runtime, real_storage, rig, monkeypatch, kind):
     from llm_bawt.service import chat_streaming
     from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
-    from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
+    from agent_bridge.continuity import RESET_CONFIRMATION
     from llm_bawt.service.turn_stream_worker import TurnStreamWorker
 
     runtime = history_runtime

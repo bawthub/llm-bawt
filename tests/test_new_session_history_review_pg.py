@@ -11,7 +11,7 @@ from llm_bawt.mcp_server import storage as storage_module
 from llm_bawt.mcp_server.storage import MemoryStorage
 from llm_bawt.memory.postgresql import MESSAGES_PARENT, partition_name
 from llm_bawt.service.routes import history_pages
-from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
 from tests.test_new_session_receipt_review_pg import acknowledge, finish, pending_receipt
 
 __all__ = ["pending_receipt"]

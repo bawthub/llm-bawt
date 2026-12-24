@@ -11,7 +11,8 @@ from sqlalchemy import text
 
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 POLICIES = ["reset_retain_history", "reset_without_history"]

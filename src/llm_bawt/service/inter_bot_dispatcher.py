@@ -1026,72 +1026,32 @@ class InterBotDeliveryDispatcher:
         While its reply is still on the way into history, the receipt sweep
         owns it and announces the delivery with its receipt.
         """
-        from .session_lifecycle.receipt import NewSessionReceipt, ReceiptPending
+        from .session_lifecycle.policy_receipt import RESET_POLICIES
         from .session_lifecycle.recovery import NewSessionRecovery
+        from .session_lifecycle.reset_proof import ReceiptPending
 
-        if record.session_policy in {"reset_retain_history", "reset_without_history"}:
-            from .session_lifecycle.policy_receipt import BotPolicyReceipt
-
-            try:
-                receipt = await asyncio.to_thread(
-                    BotPolicyReceipt.ensure, self.store.engine, record,
-                )
-            except ReceiptPending:
-                return
-            except Exception:
-                logger.exception("bot-policy reset receipt verification failed: %s", record.id)
-                receipt = None
-            if receipt is not None:
-                await self._emit((await self._db(self.store.get, record.id)) or record)
-                return
-            ambiguous = await asyncio.to_thread(
-                NewSessionRecovery.fail_missing_policy_receipt,
-                self.store.engine, record.id,
-                "reset follow-up finished without exact provider binding and persisted receipt",
-            )
-            if ambiguous is None:
-                current = (await self._db(self.store.get, record.id))
-                if current is None or not current.metadata.get("new_session_receipt"):
-                    raise RuntimeError(f"bot-policy reset receipt could not be settled: {record.id}")
-                ambiguous = current
-            await self._emit(ambiguous)
-            return
-        try:
-            intent = NewSessionReceipt.typed_intent(record)
-        except (TypeError, ValueError) as exc:
-            intent = None
-            reason = f"typed reset provenance is invalid: {exc}"
-        else:
-            reason = "typed reset finished without provider binding and persisted receipt"
-        if intent is not None:
-            try:
-                receipt = await asyncio.to_thread(
-                    NewSessionReceipt.ensure, self.store.engine, record, intent,
-                )
-            except ReceiptPending:
-                return
-            except Exception:
-                logger.exception("typed reset receipt verification failed: %s", record.id)
-                receipt = None
-            if receipt is not None:
-                await self._emit((await self._db(self.store.get, record.id)) or record)
-                return
-        elif (not isinstance(record.metadata.get("new_session_intent"), dict)
-              or record.metadata["new_session_intent"].get("origin") not in {"chat_command", "scheduler"}):
+        raw = record.metadata.get("new_session_intent")
+        typed = isinstance(raw, dict) and raw.get("origin") in {"chat_command", "scheduler"}
+        if not typed and record.session_policy not in RESET_POLICIES:
             await self._emit(record)
             return
-        ambiguous = await asyncio.to_thread(
-            NewSessionRecovery.fail_missing_typed_receipt,
-            self.store.engine, record.id, reason,
-        )
-        if ambiguous is None:
+        try:
+            settled = await asyncio.to_thread(NewSessionRecovery.settle_receipt, self.store.engine, record)
+        except ReceiptPending:
+            return
+        except Exception as exc:
+            logger.exception("reset receipt verification failed: %s", record.id)
+            settled = await asyncio.to_thread(
+                NewSessionRecovery.fail_missing_receipt, self.store.engine, record.id,
+                f"checking it failed ({type(exc).__name__})",
+            )
+        if settled is None:
             # A concurrent receipt may have won the row lock; otherwise a DB
             # outage leaves this state unresolved for the next recovery sweep.
-            current = (await self._db(self.store.get, record.id))
-            if current is None or not current.metadata.get("new_session_receipt"):
-                raise RuntimeError(f"typed reset receipt could not be settled: {record.id}")
-            ambiguous = current
-        await self._emit(ambiguous)
+            settled = await self._db(self.store.get, record.id)
+            if settled is None or not settled.metadata.get("new_session_receipt"):
+                raise RuntimeError(f"reset receipt could not be settled: {record.id}")
+        await self._emit(settled)
 
     LEASE_RENEW_INTERVAL_SECONDS = 60
     LEASE_RENEW_RETRY_SECONDS = 10

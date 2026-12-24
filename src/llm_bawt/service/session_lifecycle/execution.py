@@ -175,7 +175,7 @@ class NewSessionExecution:
     @staticmethod
     def _chat_confirmation(backend: Any, session_id: str) -> str:
         """The receipt text the durable receipt will check, from the same record."""
-        from .receipt import reset_confirmation
+        from .reset_proof import reset_confirmation
 
         getter = getattr(backend, "get_session", None)
         try:

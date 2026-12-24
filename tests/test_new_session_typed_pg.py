@@ -14,7 +14,9 @@ from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 
 pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -143,10 +145,10 @@ def test_crash_after_delivered_reconciles_without_replaying_command(rig, acknowl
         )
     deliveries.mark_delivered(claim.id, claim.claim_token,
                               response_model="fixture", response_chars=12)
-    settled = NewSessionReceipt.reconcile_typed(rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(rig.engine)
     assert len(settled) == 1 and settled[0].id == record.id
     assert settled[0].status == ("DELIVERED" if acknowledged else "FAILED")
-    assert NewSessionReceipt.reconcile_typed(rig.engine) == []
+    assert NewSessionRecovery.reconcile_receipts(rig.engine) == []
     assert deliveries.claim_next(rig.bot, claim_owner="replay", steer_capable=False) is None
 
 

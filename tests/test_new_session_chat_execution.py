@@ -11,7 +11,7 @@ import pytest
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.models.message import Message
 from llm_bawt.service.schemas import ChatMessage
-from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
 from tests.test_nonstream_turn_execution import _claimed, _isolate, _request, _service
 
 __all__ = ["_isolate"]

@@ -16,9 +16,9 @@ from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
 from llm_bawt.memory.heard_cut import INTERRUPTION_MARK
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service import turn_terminal_recovery as recovery
-from llm_bawt.service.session_lifecycle.receipt import (
-    NewSessionReceipt, RESET_CONFIRMATION, ReceiptPending,
-)
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.reset_proof import ReceiptPending
 from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from llm_bawt.service.turn_log_schema import TurnLog
 from llm_bawt.service.turn_terminal_observe import RunObservation
@@ -108,12 +108,12 @@ def test_a_receipt_waits_for_the_committed_reply_to_reach_history(running):
     dispatcher = _dispatcher(state.deliveries)
     asyncio.run(dispatcher._finish_delivered(delivered))
     dispatcher._emit.assert_not_awaited()
-    assert NewSessionReceipt.reconcile_typed(state.rig.engine) == []
+    assert NewSessionRecovery.reconcile_receipts(state.rig.engine) == []
     assert state.deliveries.get(state.claim.id).status == "DELIVERED"
 
     expire(state.rig.engine, state.claim.turn_id)
     state.commit(project=True)
-    settled = NewSessionReceipt.reconcile_typed(state.rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(state.rig.engine)
     assert [(row.id, row.status) for row in settled] == [(state.claim.id, "DELIVERED")]
     receipt = settled[0].metadata["new_session_receipt"]
     assert receipt["message_id"] == state.payload["assistant_message_id"]
@@ -132,7 +132,7 @@ def test_a_lost_dispatch_leaves_an_open_reset_to_its_terminal_owner(running):
     state.commit(project=True)
     recovered = state.deliveries.recover_expired()
     assert [(row.id, row.status) for row in recovered] == [(state.claim.id, "DELIVERED")]
-    settled = NewSessionReceipt.reconcile_typed(state.rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(state.rig.engine)
     assert settled[0].status == "DELIVERED" and settled[0].metadata["new_session_receipt"]
 
 

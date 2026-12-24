@@ -11,7 +11,8 @@ from sqlalchemy import text
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from tests.test_new_session_typed_pg import _dispatcher, _finish_bridge
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -86,14 +87,14 @@ def test_chat_crash_reconciliation_is_idempotent_and_keeps_task_answer(chat_comp
     state = chat_completed
     rig = state.rig
     # The dispatcher died after DELIVERED but before writing the receipt.
-    repaired = NewSessionReceipt.reconcile_typed(rig.engine)
+    repaired = NewSessionRecovery.reconcile_receipts(rig.engine)
     assert any(row.id == state.record.id for row in repaired)
     current = state.store.get(state.record.id)
     assert current.status == "DELIVERED"
     receipt = current.metadata["new_session_receipt"]
     assert receipt["provider_session_id"] is None
     assert "new_session_provider_ack" not in current.metadata
-    assert NewSessionReceipt.reconcile_typed(rig.engine) == []
+    assert NewSessionRecovery.reconcile_receipts(rig.engine) == []
     with rig.engine.connect() as conn:
         assert conn.execute(text("SELECT content FROM messages WHERE bot_id=:bot AND id=:id"),
                             {"bot": rig.bot, "id": state.assistant}).scalar_one() == state.answer

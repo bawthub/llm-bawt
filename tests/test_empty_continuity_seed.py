@@ -12,7 +12,7 @@ from llm_bawt.memory.session_continuity import (
     carries_prior_context,
     seed_empty_reason,
 )
-from llm_bawt.service.session_lifecycle.receipt import reset_confirmation
+from llm_bawt.service.session_lifecycle.reset_proof import reset_confirmation
 
 # Stored order: the app commits the receipt just before its command (receipt.py).
 NEW_EXCHANGE = [

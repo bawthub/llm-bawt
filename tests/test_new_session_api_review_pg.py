@@ -17,7 +17,8 @@ from llm_bawt.service.session_lifecycle.execution import NewSessionExecution
 from llm_bawt.service.session_lifecycle.intent import (
     Admission, Continuity, NewSessionIntent, Origin, Outcome,
 )
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

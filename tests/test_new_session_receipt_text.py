@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION, reset_confirmation
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.reset_proof import reset_confirmation
 
 
 def _ts(text: str) -> float:

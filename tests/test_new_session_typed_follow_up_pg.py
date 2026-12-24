@@ -12,7 +12,8 @@ from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.ordinary_turn_queue import OrdinaryTurnQueue
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
 from tests.test_new_session_typed_pg import _dispatcher
 
 pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]

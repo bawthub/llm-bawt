@@ -11,7 +11,9 @@ from sqlalchemy import text
 
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.session_lifecycle.intent import Outcome
-from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from tests.session_lifecycle_pg_fixtures import scheduled_intent
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -24,7 +26,7 @@ def test_scheduler_missing_receipt_is_settled_without_replaying(rig, real_lifecy
     assert claim is not None
     real_lifecycle.store.mark_transport_accepted(claim.id, claim.claim_token)
     real_lifecycle.store.mark_delivered(claim.id, claim.claim_token, response_model="fixture", response_chars=0)
-    settled = NewSessionReceipt.reconcile_typed(rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(rig.engine)
     assert any(row.id == claim.id and row.status == "FAILED" for row in settled)
     assert real_lifecycle.store.get(claim.id).metadata["new_session_ambiguous"] is True
     assert real_lifecycle.store.claim_next(rig.bot, claim_owner="retry", steer_capable=False) is None
@@ -99,7 +101,7 @@ def test_provider_ack_and_exact_persisted_receipt(rig, real_lifecycle, lifecycle
         dispatcher._emit = AsyncMock()
         asyncio.run(dispatcher._finish_delivered(delivered))
     elif finisher == "reconciler":
-        assert any(row.id == claim.id for row in NewSessionReceipt.reconcile_typed(rig.engine))
+        assert any(row.id == claim.id for row in NewSessionRecovery.reconcile_receipts(rig.engine))
     if finisher != "observer":
         assert real_lifecycle.store.get(claim.id).metadata.get("new_session_receipt")
     done = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
@@ -189,7 +191,7 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
         dispatcher._emit = AsyncMock()
         asyncio.run(dispatcher._finish_delivered(delivered))
     elif finisher == "reconciler":
-        assert any(row.id == claim.id for row in NewSessionReceipt.reconcile_typed(rig.engine))
+        assert any(row.id == claim.id for row in NewSessionRecovery.reconcile_receipts(rig.engine))
     if finisher != "observer":
         assert real_lifecycle.store.get(claim.id).metadata.get("new_session_receipt")
     done = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))

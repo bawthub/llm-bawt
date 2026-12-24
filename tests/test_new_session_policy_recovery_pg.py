@@ -6,8 +6,8 @@ import pytest
 
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.session_lifecycle.intent import Admission, Continuity, NewSessionIntent, Origin
-from llm_bawt.service.session_lifecycle.policy_receipt import BotPolicyReceipt
 from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from tests.test_new_session_policy_review_pg import claim_policy, finish_follow_up, TASK_REPLY
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -42,11 +42,11 @@ def test_crashed_dispatch_reconciles_only_verified_ack(rig, real_lifecycle, poli
         claim.id, claim.claim_token, response_model="fixture", response_chars=len(TASK_REPLY),
     )
     assert delivered.reset_status == "ROTATED"
-    settled = BotPolicyReceipt.reconcile(rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(rig.engine)
     assert len(settled) == 1
     assert settled[0].id == claim.id and settled[0].reset_status == "COMPLETED"
     assert settled[0].metadata["new_session_receipt"]["message_id"] != payload["assistant_message_id"]
-    assert BotPolicyReceipt.reconcile(rig.engine) == []
+    assert NewSessionRecovery.reconcile_receipts(rig.engine) == []
 
 
 @pytest.mark.parametrize("policy", ["reset_retain_history", "reset_without_history"])
@@ -63,8 +63,10 @@ def test_mismatched_task_answer_fails_closed(rig, real_lifecycle, policy):
     real_lifecycle.store.mark_delivered(
         claim.id, claim.claim_token, response_model="fixture", response_chars=len(TASK_REPLY),
     )
-    settled = BotPolicyReceipt.reconcile(rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(rig.engine)
     assert len(settled) == 1 and settled[0].status == "FAILED"
+    assert settled[0].last_error == (
+        "The reset could not be confirmed: the saved answer is not the turn's answer")
     assert settled[0].metadata["new_session_ambiguous"] is True
     assert "new_session_receipt" not in settled[0].metadata
     with rig.engine.connect() as conn:
@@ -89,9 +91,11 @@ def test_wrong_provider_key_fails_closed_without_receipt(rig, real_lifecycle, po
     real_lifecycle.store.mark_delivered(
         claim.id, claim.claim_token, response_model="fixture", response_chars=len(TASK_REPLY),
     )
-    settled = BotPolicyReceipt.reconcile(rig.engine)
+    settled = NewSessionRecovery.reconcile_receipts(rig.engine)
     assert len(settled) == 1
     assert settled[0].status == "FAILED"
+    assert settled[0].last_error == (
+        "The reset could not be confirmed: the new session is bound to another provider session")
     assert settled[0].metadata["new_session_ambiguous"] is True
     assert "new_session_receipt" not in settled[0].metadata
     with rig.engine.connect() as conn:
@@ -115,7 +119,7 @@ def test_public_bot_send_preserves_formatted_task_through_exact_receipt(rig, rea
 
     from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
     from llm_bawt.service.routes import inter_bot_deliveries as route
-    from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION
+    from agent_bridge.continuity import RESET_CONFIRMATION
 
     bot = SimpleNamespace(slug=rig.bot, agent_backend="claude-code", harness="claude-code")
     from llm_bawt.delivery import send

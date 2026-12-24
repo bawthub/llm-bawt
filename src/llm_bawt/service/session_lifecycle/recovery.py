@@ -12,39 +12,75 @@ from ..turn_terminal_protocol import OBSERVATION_STATES
 from ..turn_terminal_reservations import interrupt_protocol_reservation
 
 
-def _fail_without_receipt(conn, delivery_id: str, reason: str, which: str):
-    """Fail one accepted, DELIVERED reset (``which`` kind) that has no receipt."""
-    rows = settle_where(
-        conn, FAILED,
-        "d.id=:id AND d.status='DELIVERED' AND d.transport_accepted_at IS NOT NULL"
-        f" AND {which} AND d.metadata_json->'new_session_receipt' IS NULL"
-        " AND NOT (d.metadata_json @>"
-        """ '{"stopped_after_start": true, "new_session_ambiguous": true}'::jsonb)""",
-        {"id": delivery_id}, error=reason, metadata={"new_session_ambiguous": True},
-        reason_code="reset_receipt_missing")
-    return rows[0] if rows else None
+#: A delivered reset, typed, scheduled or by policy, that still owes its receipt.
+#: A settled Stop is not a successful reset awaiting a receipt.
+_OWES_RECEIPT = """
+    d.status='DELIVERED' AND d.metadata_json->'new_session_receipt' IS NULL
+    AND NOT (d.metadata_json @> '{"stopped_after_start": true, "new_session_ambiguous": true}'::jsonb)
+    AND ((d.session_policy='continue'
+          AND d.metadata_json->'new_session_intent'->>'origin' IN ('chat_command', 'scheduler'))
+         OR (d.delivery_mode='turn'
+             AND d.session_policy IN ('reset_retain_history', 'reset_without_history')))
+"""
 
 
 class NewSessionRecovery:
     @staticmethod
-    def fail_missing_typed_receipt(engine, delivery_id: str, reason: str) -> DeliveryRecord | None:
-        """Never advertise a completed typed reset without an exact receipt."""
-        with engine.begin() as conn:
-            row = _fail_without_receipt(
-                conn, delivery_id, reason,
-                "d.metadata_json->'new_session_intent'->>'origin' IN ('chat_command', 'scheduler')"
-                " AND d.session_policy='continue'")
-        return DeliveryRecord.from_mapping(row) if row else None
+    def settle_receipt(engine, record: DeliveryRecord) -> DeliveryRecord | None:
+        """Complete a delivered reset with its receipt, or fail it naming the failed check.
+
+        None if another worker settled it first. Raises ReceiptPending while
+        its reply is still on the way into history.
+        """
+        from .policy_receipt import RESET_POLICIES, BotPolicyReceipt
+        from .receipt import NewSessionReceipt
+        from .reset_proof import ResetUnproven, require
+
+        try:
+            if record.session_policy in RESET_POLICIES:
+                BotPolicyReceipt.ensure(engine, record)
+            else:
+                try:
+                    intent = NewSessionReceipt.typed_intent(record)
+                except (TypeError, ValueError) as exc:
+                    raise ResetUnproven(f"its command is invalid: {exc}") from exc
+                require(intent is not None, "its command is not a reset")
+                NewSessionReceipt.ensure(engine, record, intent)
+        except ResetUnproven as exc:
+            return NewSessionRecovery.fail_missing_receipt(engine, record.id, str(exc))
+        with engine.connect() as conn:
+            return DeliveryRecord.from_mapping(conn.execute(text(
+                "SELECT * FROM inter_bot_deliveries WHERE id=:id"), {"id": record.id}).mappings().one())
+
+    @classmethod
+    def reconcile_receipts(cls, engine) -> list[DeliveryRecord]:
+        """Settle resets whose app died between DELIVERED and receipt, without replaying /new."""
+        from .reset_proof import ReceiptPending
+
+        with engine.connect() as conn:
+            rows = conn.execute(text(f"""
+                SELECT d.* FROM inter_bot_deliveries d WHERE {_OWES_RECEIPT}
+                ORDER BY d.updated_at LIMIT 50
+            """)).mappings().all()
+        settled = []
+        for row in rows:
+            try:
+                current = cls.settle_receipt(engine, DeliveryRecord.from_mapping(row))
+            except ReceiptPending:
+                continue
+            if current is not None:
+                settled.append(current)
+        return settled
 
     @staticmethod
-    def fail_missing_policy_receipt(engine, delivery_id: str, reason: str) -> DeliveryRecord | None:
-        """Terminalize a delivered follow-up with no verified provider reset."""
+    def fail_missing_receipt(engine, delivery_id: str, check: str) -> DeliveryRecord | None:
+        """Never advertise a completed reset without an exact receipt."""
         with engine.begin() as conn:
-            row = _fail_without_receipt(
-                conn, delivery_id, reason,
-                "d.delivery_mode='turn'"
-                " AND d.session_policy IN ('reset_retain_history', 'reset_without_history')")
-        return DeliveryRecord.from_mapping(row) if row else None
+            rows = settle_where(
+                conn, FAILED, f"d.id=:id AND d.transport_accepted_at IS NOT NULL AND {_OWES_RECEIPT}",
+                {"id": delivery_id}, error=f"The reset could not be confirmed: {check}",
+                metadata={"new_session_ambiguous": True}, reason_code="reset_receipt_missing")
+        return DeliveryRecord.from_mapping(rows[0]) if rows else None
 
     @classmethod
     def refuse_accepted_replay(cls, conn, head) -> bool:

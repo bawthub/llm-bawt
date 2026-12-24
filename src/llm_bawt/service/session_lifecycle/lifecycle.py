@@ -541,20 +541,18 @@ class NewSessionLifecycle:
         if record.status != "DELIVERED":
             return None
         from .policy_receipt import BotPolicyReceipt
-        from .receipt import NewSessionReceipt, ReceiptPending
+        from .receipt import NewSessionReceipt
+        from .reset_proof import ReceiptPending, ResetUnproven
 
         try:
             if intent.origin in {Origin.BOT_DELIVERY, Origin.CONTEXT_API, Origin.SESSION_API}:
-                completed = BotPolicyReceipt.ensure(self.store.engine, record)
-            else:
-                completed = NewSessionReceipt.ensure(self.store.engine, record, intent)
+                return BotPolicyReceipt.ensure(self.store.engine, record)
+            return NewSessionReceipt.ensure(self.store.engine, record, intent)
         except ReceiptPending:
             return None
-        if completed is not None:
-            return completed
-        return NewSessionResult(outcome=Outcome.AMBIGUOUS, stage=Stage.RECEIPT,
-                                detail="delivery finished without provider binding and persisted receipt",
-                                **fields)
+        except ResetUnproven as exc:
+            return NewSessionResult(outcome=Outcome.AMBIGUOUS, stage=Stage.RECEIPT,
+                                    detail=f"The reset could not be confirmed: {exc}", **fields)
 
     async def submit(
         self, intent: NewSessionIntent, *, timeout_seconds: float = 300,

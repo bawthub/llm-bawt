@@ -184,13 +184,10 @@ class LeaderSidePumps:
 
     async def _settle_session_receipts(self, emit: Emit) -> None:
         from .session_lifecycle.outbox import NewSessionOutbox
-        from .session_lifecycle.policy_receipt import BotPolicyReceipt
-        from .session_lifecycle.receipt import NewSessionReceipt
+        from .session_lifecycle.recovery import NewSessionRecovery
 
         engine = self.store.engine
-        for delivery in await asyncio.to_thread(NewSessionReceipt.reconcile_typed, engine):
-            await emit(delivery)
-        for delivery in await asyncio.to_thread(BotPolicyReceipt.reconcile, engine):
+        for delivery in await asyncio.to_thread(NewSessionRecovery.reconcile_receipts, engine):
             await emit(delivery)
         if self._new_session_outbox is None:
             self._new_session_outbox = NewSessionOutbox(engine)

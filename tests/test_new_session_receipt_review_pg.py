@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,7 +13,10 @@ from sqlalchemy import event, text
 
 from llm_bawt.memory.session_reset_lineage import SessionResetLineage
 from llm_bawt.service.session_lifecycle.outbox import NewSessionOutbox
-from llm_bawt.service.session_lifecycle.receipt import RESET_CONFIRMATION, NewSessionReceipt
+from agent_bridge.continuity import RESET_CONFIRMATION
+from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
+from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
+from llm_bawt.service.session_lifecycle.reset_proof import ResetUnproven
 from tests.session_lifecycle_pg_fixtures import scheduled_intent
 from tests.test_turn_terminal_protocol import start_run
 
@@ -89,14 +93,16 @@ def test_wrong_provider_run_or_trigger_cannot_ack(pending_receipt, field, value)
     state = pending_receipt
     setattr(state.event, field, value)
     assert acknowledge(state) is False
-    assert finish(state) is None
+    with pytest.raises(ResetUnproven, match="the bridge never acknowledged the reset"):
+        finish(state)
 
 
 def test_empty_provider_evidence_cannot_ack(pending_receipt):
     state = pending_receipt
     state.event.raw["new_session_ack"]["clean_start"] = False
     assert acknowledge(state) is False
-    assert finish(state) is None
+    with pytest.raises(ResetUnproven, match="the bridge never acknowledged the reset"):
+        finish(state)
 
 
 @pytest.mark.parametrize("lifecycle_backend", ["codex"], indirect=True)
@@ -127,15 +133,25 @@ def test_codex_scheduled_seed_ack_remains_exact(pending_receipt, damage):
         }[damage]
         ack[key] = value
     assert acknowledge(state) is False
-    assert finish(state) is None
+    with pytest.raises(ResetUnproven, match="the bridge never acknowledged the reset"):
+        finish(state)
 
 
-@pytest.mark.parametrize("damage", [
-    "user_author", "user_author_type", "user_session", "assistant_missing",
-    "assistant_session", "assistant_role", "failed_turn", "unfinished_turn",
-    "turn_owner", "turn_trigger", "provider_session", "ack_session",
+@pytest.mark.parametrize("damage,check", [
+    ("user_author", "the command has another author"),
+    ("user_author_type", "the command has another author"),
+    ("user_session", "the command and its reply are in different sessions"),
+    ("assistant_missing", "the reply is not in history"),
+    ("assistant_session", "the command and its reply are in different sessions"),
+    ("assistant_role", "the reply is not in history"),
+    ("failed_turn", "the turn failed"),
+    ("unfinished_turn", "the turn has not ended"),
+    ("turn_owner", "the turn belongs to another user"),
+    ("turn_trigger", "the turn answered another message"),
+    ("provider_session", "the new session is bound to another provider session"),
+    ("ack_session", "the bridge acknowledged another session"),
 ])
-def test_receipt_requires_exact_completed_turn_and_message_identity(pending_receipt, damage):
+def test_receipt_requires_exact_completed_turn_and_message_identity(pending_receipt, damage, check):
     state = pending_receipt
     rig = state.rig
     if damage == "provider_session":
@@ -161,7 +177,8 @@ def test_receipt_requires_exact_completed_turn_and_message_identity(pending_rece
         }
         if damage in statements:
             conn.execute(text(statements[damage]), params)
-    assert finish(state) is None
+    with pytest.raises(ResetUnproven, match=check):
+        finish(state)
     with rig.engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM new_session_event_outbox WHERE delivery_id=:id"),
                             {"id": state.claim.id}).scalar_one() == 0
@@ -214,9 +231,13 @@ def test_bare_receipt_replay_requires_the_committed_content(pending_receipt, dri
     with rig.engine.begin() as conn:
         for statement in statements[drift]:
             conn.execute(text(statement), params)
-    replay = NewSessionReceipt.ensure(rig.engine, state.lifecycle.store.get(state.claim.id),
-                                      state.intent)
-    assert (replay == first) if completes else (replay is None)
+    replay = partial(NewSessionReceipt.ensure, rig.engine,
+                     state.lifecycle.store.get(state.claim.id), state.intent)
+    if completes:
+        assert replay() == first
+    else:
+        with pytest.raises(ResetUnproven, match="the reply is not the app's confirmation"):
+            replay()
 
 
 def test_delayed_old_event_never_rewinds_a_newer_pointer(pending_receipt):
@@ -349,8 +370,6 @@ def test_accepted_reset_dispatch_timeout_never_replays(rig, real_lifecycle, mode
 @pytest.mark.parametrize("recovery", ["direct", "lease"])
 @pytest.mark.parametrize("started", [False, True])
 def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, source, recovery, started):
-    from llm_bawt.service.session_lifecycle.policy_receipt import BotPolicyReceipt
-    from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
     from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.service.turn_termination import TurnAbortCoordinator
 
@@ -382,12 +401,8 @@ def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, s
     assert row.next_retry_at is None
     # The same leader iteration runs both receipt pumps after lease recovery.
     # Stop is already a settled, explicitly ambiguous reset, not a new failure.
-    assert NewSessionReceipt.reconcile_typed(rig.engine) == []
-    assert BotPolicyReceipt.reconcile(rig.engine) == []
-    assert NewSessionRecovery.fail_missing_typed_receipt(
-        rig.engine, claim.id, "stale receipt failure",
-    ) is None
-    assert NewSessionRecovery.fail_missing_policy_receipt(
+    assert NewSessionRecovery.reconcile_receipts(rig.engine) == []
+    assert NewSessionRecovery.fail_missing_receipt(
         rig.engine, claim.id, "stale receipt failure",
     ) is None
     current = real_lifecycle.store.get(claim.id)
@@ -415,8 +430,7 @@ def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, s
             conn, delivery_id=claim.id, claim_token=claim.claim_token, reason="late failure",
         ) is None
     assert real_lifecycle.store.recover_expired() == []
-    assert NewSessionReceipt.reconcile_typed(rig.engine) == []
-    assert BotPolicyReceipt.reconcile(rig.engine) == []
+    assert NewSessionRecovery.reconcile_receipts(rig.engine) == []
     assert real_lifecycle.store.claim_next(rig.bot, claim_owner="retry", steer_capable=False) is None
     with rig.engine.connect() as conn:
         assert conn.execute(text("""
@@ -435,7 +449,6 @@ def test_recorded_stop_wins_accepted_reset_recovery(rig, real_lifecycle, mode, s
 def test_missing_reset_receipts_still_fail_without_exact_stopped_ambiguous_pair(
     rig, real_lifecycle, mode, markers,
 ):
-    from llm_bawt.service.session_lifecycle.policy_receipt import BotPolicyReceipt
 
     claim = accepted_reset(rig, real_lifecycle, mode)
     with rig.engine.begin() as conn:
@@ -443,8 +456,7 @@ def test_missing_reset_receipts_still_fail_without_exact_stopped_ambiguous_pair(
             UPDATE inter_bot_deliveries SET status='DELIVERED',
                 metadata_json=metadata_json || CAST(:markers AS jsonb) WHERE id=:id
         """), {"id": claim.id, "markers": json.dumps(markers)})
-    reconcile = NewSessionReceipt.reconcile_typed if mode == "structured" else BotPolicyReceipt.reconcile
-    assert [row.id for row in reconcile(rig.engine)] == [claim.id]
+    assert [row.id for row in NewSessionRecovery.reconcile_receipts(rig.engine)] == [claim.id]
     current = real_lifecycle.store.get(claim.id)
     assert current.status == "FAILED"
     assert current.metadata["new_session_ambiguous"] is True
@@ -454,7 +466,6 @@ def test_missing_reset_receipts_still_fail_without_exact_stopped_ambiguous_pair(
 @pytest.mark.parametrize("mode", ["structured", "policy"])
 @pytest.mark.parametrize("state", ["ended", "reserved", "open"])
 def test_stopped_reset_recovery_respects_claim_and_terminal_ownership(rig, real_lifecycle, mode, state):
-    from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
     from llm_bawt.service.turn_logs import TurnLog
     from llm_bawt.service.turn_terminal_protocol import protocol_insert_fields, protocol_reservation_fields
 

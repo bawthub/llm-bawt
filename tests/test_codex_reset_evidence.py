@@ -335,7 +335,8 @@ def test_standalone_ack_waits_for_existing_session_work(harness):
 def test_standalone_codex_receipt_requires_empty_successor_binding(harness, rig, stale_key):
     from sqlalchemy import text
 
-    from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+    from agent_bridge.continuity import RESET_CONFIRMATION
+    from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
     from tests.test_new_session_typed_pg import _admit, _dispatcher, _finish_bridge
 
     from tests.test_new_session_api_review_pg import bind_seed
@@ -439,7 +440,8 @@ def test_ordinary_resumed_turn_keeps_existing_behavior(harness):
 def test_native_codex_ack_requires_exact_persisted_policy_binding(harness, rig, real_lifecycle, binding):
     from sqlalchemy import text
 
-    from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt, RESET_CONFIRMATION
+    from agent_bridge.continuity import RESET_CONFIRMATION
+    from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
     from tests.test_new_session_policy_review_pg import (
         TASK_REPLY, TASK_TEXT, claim_policy, finish_follow_up, settle,
     )
