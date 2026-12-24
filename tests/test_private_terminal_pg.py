@@ -154,10 +154,10 @@ def test_a_session_ended_while_its_reply_is_sent_still_ends_the_turn(
     finds Redis already has a receipt for this turn."""
     import redis as sync_redis
 
-    from llm_bawt import campus_events
     from llm_bawt.service import turn_terminal_projection as projection
+    from llm_bawt.sessions import private_streams
 
-    monkeypatch.setattr(campus_events, "app_redis", lambda config=None: sync_redis.Redis(
+    monkeypatch.setattr(private_streams, "app_redis", lambda config=None: sync_redis.Redis(
         unix_socket_path=private_redis, decode_responses=True))
     monkeypatch.setattr(persistence, "_publish_command", lambda *a: None)
     protocol, turn, _rows, publish = private_turn
