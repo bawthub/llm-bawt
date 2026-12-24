@@ -27,9 +27,6 @@ from sqlalchemy import text
 from ..utils.bot_partition import sanitize_table_name
 from .tool_call_store import delete_unreferenced_blobs
 
-# A turn still writing would re-create its reply after the wipe.
-ACTIVE_STATUSES = frozenset({"streaming", "running", "pending"})
-
 #: What a finished queue row shows instead of a wiped message.
 WIPED_TEXT = "[Message deleted]"
 #: Rows that hold a turn's text, keyed by ``turn_id``. Not every install has each.
@@ -49,11 +46,13 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
     """Delete the turn, its messages and its tool-call rows in one transaction."""
     with engine.begin() as conn:
         turn = conn.execute(text(
-            "SELECT id, bot_id, user_id, status, trigger_message_id, assistant_message_id "
+            "SELECT id, bot_id, user_id, ended_at, trigger_message_id, assistant_message_id "
             "FROM turn_logs WHERE id = :id FOR UPDATE"), {"id": turn_id}).first()
         if turn is None:
             raise TurnNotFound(turn_id)
-        if (turn.status or "").lower() in ACTIVE_STATUSES:
+        # A turn that has not ended (Stop leaves it "cancelling" for a moment)
+        # would save its reply again after the wipe.
+        if turn.ended_at is None:
             raise TurnStillRunning(turn_id)
         ids = [i for i in (turn.trigger_message_id, turn.assistant_message_id) if i]
         # Message rows store the partition key (slug sanitized, e.g. "a-b" ->

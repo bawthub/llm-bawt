@@ -11,7 +11,7 @@ from sqlalchemy import text
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service.tool_call_store import ToolCallStore
-from llm_bawt.service.turn_wipe import wipe_turn
+from llm_bawt.service.turn_wipe import TurnStillRunning, wipe_turn
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
 pytestmark = pytest.mark.integration
@@ -36,14 +36,15 @@ class Chat:
             assert self.backend.set_interrupt_anchor(mid, into, 3)
         return mid
 
-    def turn(self, trigger, reply=None):
+    def turn(self, trigger, reply=None, status="ok", ended=True):
         tid = f"turn-{uuid.uuid4().hex[:12]}"
         with self.engine.begin() as conn:
             conn.execute(text(
-                "INSERT INTO turn_logs (id, created_at, path, stream, status, bot_id, "
+                "INSERT INTO turn_logs (id, created_at, ended_at, path, stream, status, bot_id, "
                 "trigger_message_id, assistant_message_id) "
-                "VALUES (:id, NOW(), '/test', TRUE, 'ok', :bot, :trigger, :reply)"),
-                {"id": tid, "bot": self.bot, "trigger": trigger, "reply": reply})
+                "VALUES (:id, NOW(), CASE WHEN :ended THEN NOW() END, '/test', TRUE, :status, :bot, :trigger, :reply)"),
+                {"id": tid, "bot": self.bot, "trigger": trigger, "reply": reply,
+                 "status": status, "ended": ended})
         return tid
 
     def ids(self, table="messages"):
@@ -72,6 +73,14 @@ def test_wipe_takes_mid_turn_input_and_leaves_neighbours(chat):
 
     assert set(result["message_ids"]) == {q2, s2, s3, a2}
     assert chat.ids() == {q1, s1, a1, q3, a3}
+
+
+@pytest.mark.parametrize("status", ["streaming", "cancelling"])
+def test_a_turn_that_has_not_ended_is_not_wiped(chat, status):
+    q = chat.say("q")
+    with pytest.raises(TurnStillRunning):
+        wipe_turn(chat.engine, chat.turn(q, status=status, ended=False))
+    assert q in chat.ids()
 
 
 def test_wipe_takes_archived_mid_turn_input(chat):
