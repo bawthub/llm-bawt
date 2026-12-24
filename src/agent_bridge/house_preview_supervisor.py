@@ -249,8 +249,12 @@ class FallbackServer:
 # ------------------------------------------------------------- supervisor
 
 
-def _child_env() -> dict[str, str]:
+def _child_env(own_url: str | None = None) -> dict[str, str]:
     env = dict(os.environ)
+    if own_url:
+        # TASK-4098: BawtHub refuses an address it isn't configured with.
+        env["BAWTHUB_ALLOWED_ORIGINS"] = ",".join(
+            filter(None, (env.get("BAWTHUB_ALLOWED_ORIGINS", "").strip(), own_url)))
     # The house root is read-only and ~/.config is an empty tmpfs: point pnpm
     # at the shared store explicitly (same filesystem, so packages are linked).
     env["npm_config_store_dir"] = str(PNPM_STORE)
@@ -288,6 +292,8 @@ class PreviewSupervisor:
         self.fallback = fallback
         self.occ: Occupancy | None = None
         self.campus_url: str | None = None
+        #: The address people open this house's preview at.
+        self.own_url: str | None = None
         self.target: Path | None = None
         self._run: asyncio.Task | None = None
         self._proc: asyncio.subprocess.Process | None = None
@@ -334,6 +340,9 @@ class PreviewSupervisor:
                 self.occ = occ
             mansion = (snapshot.get("mansion") or {}).get("preview_host")
             self.campus_url = mansion or self.campus_url
+            own = next((row.get("preview_host") for row in snapshot.get("houses") or []
+                        if row.get("id") == self.house), None)
+            self.own_url = own or self.own_url
         if self.occ is None:
             await self._show("starting up", "<p>Waiting for the app.</p>")
             return
@@ -413,7 +422,7 @@ class PreviewSupervisor:
             return await self._failed(front, "dependency install failed")
         if not self.gated:
             await self.fallback.stop()  # Vite takes the port itself
-        env = _child_env()
+        env = _child_env(self.own_url)
         if self.gated:
             env.update(self.fallback.preview_env())
         try:

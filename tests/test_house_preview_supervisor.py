@@ -409,3 +409,38 @@ def test_child_env_preloads_llm_key_wrapper_once(monkeypatch):
     assert env["NODE_OPTIONS"].split() == ["--max-old-space-size=2048", preload]
     monkeypatch.setenv("NODE_OPTIONS", env["NODE_OPTIONS"])
     assert sup._child_env()["NODE_OPTIONS"].split().count(preload) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("configured", "expected"), [
+    ("", "https://h1.example.test"),
+    ("https://tv.example.test", "https://tv.example.test,https://h1.example.test"),
+])
+async def test_the_preview_is_told_its_own_address(tmp_path, monkeypatch, configured, expected):
+    """TASK-4098: BawtHub refuses every request to an address it isn't configured with."""
+    _worktree(tmp_path, ".wt-bawthub-nova-TASK-7", 100)
+    monkeypatch.setenv("BAWTHUB_ALLOWED_ORIGINS", configured)
+    snapshot = _campus(tenants=["nova"])
+    snapshot["houses"][0]["preview_host"] = "https://h1.example.test"
+    snapshot["houses"].append({"id": "h2", "preview_host": "https://h2.example.test"})
+    s, _ = _supervisor(tmp_path, monkeypatch, {"value": snapshot})
+    seen = tmp_path / "origins"
+
+    async def step(self, cwd, argv):
+        return True
+
+    monkeypatch.setattr(sup.PreviewSupervisor, "_step", step)
+    monkeypatch.setattr(sup, "PAIR", [sys.executable, "-c", (
+        "import os, pathlib, time; "
+        f"pathlib.Path({str(seen)!r}).write_text(os.environ['BAWTHUB_ALLOWED_ORIGINS']); "
+        "time.sleep(60)")])
+    try:
+        await s.tick()
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if seen.exists() and seen.read_text():
+                break
+        assert seen.read_text() == expected
+    finally:
+        await s._stop_run()
+        await s.fallback.stop()
