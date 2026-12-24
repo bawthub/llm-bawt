@@ -1,7 +1,8 @@
 """The wire shape of a delivery lifecycle event.
 
 :func:`delivery_event` is a pure projection; :func:`lifecycle_event` adds the
-one gate read a waiting chat row's ``wait_reason`` needs (TASK-1676).
+reads a waiting message needs: its ``wait_reason`` (TASK-1676) and, for one a
+bot or the system sent, the bubble to show meanwhile (TASK-4004).
 """
 
 from __future__ import annotations
@@ -22,18 +23,30 @@ _MAINTENANCE_STATES = {QUEUED: "queued", DISPATCHING: "started", DELIVERED: "com
 
 
 async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str | None) -> dict[str, Any]:
-    """:func:`delivery_event` plus a waiting chat row's ``wait_reason``.
+    """:func:`delivery_event` plus a waiting row's ``wait_reason`` and ``held_message``.
 
-    A failed gate read publishes the event without it; the UI keeps its turn wording.
+    A failed read publishes the event without it: the UI keeps its turn
+    wording, or shows no waiting bubble.
     """
     from .delivery_wait_reason import record_wait_reason
+    from .held_messages import held_messages
 
     try:
         reason = await asyncio.to_thread(record_wait_reason, engine, record)
     except Exception:  # noqa: BLE001 - the lifecycle event still goes out
         logger.warning("could not read a delivery wait reason", exc_info=True)
         reason = None
-    return delivery_event(record, default_user=default_user, wait_reason=reason)
+    event = delivery_event(record, default_user=default_user, wait_reason=reason)
+    try:
+        held = (await asyncio.to_thread(
+            held_messages, engine, [record], default_user=default_user)).get(record.id)
+    except Exception:  # noqa: BLE001 - the lifecycle event still goes out
+        logger.warning("could not read a held message", exc_info=True)
+        held = None
+    # The words go only to the user whose conversation the message is in.
+    if held and held["user_id"] == event["user_id"]:
+        event["held_message"] = held
+    return event
 
 
 def delivery_event(record: DeliveryRecord, *, default_user: str | None,
