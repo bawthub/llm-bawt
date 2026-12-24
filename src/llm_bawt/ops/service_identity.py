@@ -51,15 +51,6 @@ class ComposeServiceRef:
             raise ValueError("spec has no compose service selector")
         return cls(spec.get("compose_project"), service)
 
-    @classmethod
-    def from_id(cls, service_id: str) -> "ComposeServiceRef":
-        """Inverse of :attr:`service_id`. Unambiguous because a project never
-        contains a dot."""
-        project, dot, service = str(service_id).partition(".")
-        if not dot:
-            raise ValueError("service id must be <project>.<service>")
-        return cls(project, service)
-
     @property
     def service_id(self) -> str:
         return f"{self.project}.{self.service}"

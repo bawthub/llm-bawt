@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from llm_bawt.ops.source_state import _classify_env, _path_list
+from llm_bawt.ops.source_state import _path_list
+from tests.ops_env import classify_env
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_PATH = (
@@ -88,7 +89,7 @@ def test_bridge_overlay_keeps_image_path_and_no_git_env(name):
     assert not any(key.startswith("GIT_") for key in env)
     assert "PATH" not in env
     assert any(v.endswith(":/home/bridge/.config/bawthub-git:ro") for v in service["volumes"])
-    assert _classify_env({"PATH": IMAGE_PATH, **env}, MOUNTS, set()) == []
+    assert classify_env({"PATH": IMAGE_PATH, **env}, MOUNTS, set()) == []
 
 
 def test_single_file_ro_gh_mount_is_not_a_guard_workaround():

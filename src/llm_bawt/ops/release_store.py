@@ -168,16 +168,6 @@ class ReleaseStore:
                 select(ReleaseRun).where(ReleaseRun.parent_job_id == parent_job_id)
             ).first()
 
-    def get_by_request_id(self, release_request_id: str) -> ReleaseRun | None:
-        if self.engine is None:
-            return None
-        with Session(self.engine) as session:
-            return session.exec(
-                select(ReleaseRun).where(
-                    ReleaseRun.release_request_id == release_request_id
-                )
-            ).first()
-
     def list(self, *, state: str | None = None, limit: int = 50, offset: int = 0) -> list[ReleaseRun]:
         if self.engine is None:
             return []

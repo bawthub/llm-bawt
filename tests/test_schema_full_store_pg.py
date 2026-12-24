@@ -121,7 +121,7 @@ def test_upgrade_synthetic_legacy_converges(full_store_db, tmp_path, monkeypatch
     assert len(drift) > 0
     assert {row["kind"] for row in drift} <= {"column", "constraint", "index", "sequence", "owner_acl", "dependency"}
 
-    from scripts.schema_shared_upgrade import upgrade_shared_schema
+    from tests.schema_shared_upgrade import upgrade_shared_schema
 
     from llm_bawt.runtime_settings import BotProfile
 
@@ -151,7 +151,7 @@ def test_upgrade_synthetic_legacy_converges(full_store_db, tmp_path, monkeypatch
     after = capture("synthetic-legacy-after")
     remaining = tool["compare"](reference, after)
     assert remaining == [], remaining[:20]
-    upgrade_source = Path(__file__).resolve().parents[1] / "scripts/schema_shared_upgrade.py"
+    upgrade_source = Path(__file__).resolve().parents[1] / "tests/schema_shared_upgrade.py"
     (evidence_dir / "upgrade-diff.json").write_text(json.dumps({
         "before": len(drift), "after": len(remaining), "database": config.POSTGRES_DATABASE,
         "source": str(upgrade_source.relative_to(Path(__file__).resolve().parents[1])),

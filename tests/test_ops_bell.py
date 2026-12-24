@@ -74,7 +74,7 @@ def test_flag_defaults_off_round_trips_and_is_validated():
 def test_start_and_finish_stage_once_and_losing_writes_stage_nothing():
     store = _store()
     job = _job(store, _op(store))
-    store.mark_dispatching(job.id, host_unit_name="u")
+    assert store.claim_job(job.id)
     assert _rows(store) == []
     store.mark_running(job.id)
     store.mark_running(job.id)  # lost CAS
@@ -88,7 +88,7 @@ def test_terminal_backfills_start_only_from_started_at():
     store = _store()
     op = _op(store)
     ran = _job(store, op, key="ran")
-    store.mark_dispatching(ran.id, host_unit_name="u")
+    assert store.claim_job(ran.id)
     store.mark_terminal(ran.id, state=JOB_SUCCEEDED, exit_code=0,
                         started_at=datetime.now(timezone.utc))
     never = _job(store, op, key="never")
@@ -102,7 +102,7 @@ def test_off_and_legacy_snapshots_stay_silent():
     op = _op(store)
     for key, kwargs in (("off", {"notify": False}), ("legacy", {"legacy": True})):
         job = _job(store, op, key=key, **kwargs)
-        store.mark_dispatching(job.id, host_unit_name="u")
+        assert store.claim_job(job.id)
         store.mark_running(job.id)
         store.mark_terminal(job.id, state=JOB_SUCCEEDED, exit_code=0)
     assert _rows(store) == []
@@ -112,8 +112,8 @@ def test_editing_the_operation_never_changes_an_admitted_job():
     store = _store()
     op = _op(store)
     job = _job(store, op, notify=False)
+    assert store.claim_job(job.id)
     store.update_operation(op.id, {"notify_bell": True})
-    store.mark_dispatching(job.id, host_unit_name="u")
     store.mark_running(job.id)
     assert _rows(store) == []
 
@@ -123,7 +123,7 @@ def test_staging_failure_rolls_back_the_transition_with_it():
     # insert fails the transition (left for its retry path), never loses a row.
     store = _store()
     job = _job(store, _op(store))
-    store.mark_dispatching(job.id, host_unit_name="u")
+    assert store.claim_job(job.id)
     OpsBellOutbox.__table__.drop(store.engine)
     try:
         store.mark_running(job.id)
@@ -141,7 +141,7 @@ def test_outbox_faults_never_touch_opted_out_jobs():
     store = _store()
     job = _job(store, _op(store), notify=False)
     OpsBellOutbox.__table__.drop(store.engine)
-    store.mark_dispatching(job.id, host_unit_name="u")
+    assert store.claim_job(job.id)
     assert store.mark_running(job.id).state == "running"
 
 
@@ -152,7 +152,7 @@ def test_severity_and_payload_never_name_the_calling_bot():
                 JOB_CANCELLED: "warning", JOB_LOST: "critical"}
     for i, (state, severity) in enumerate(expected.items()):
         job = _job(store, op, key=f"s{i}")
-        store.mark_dispatching(job.id, host_unit_name="u")
+        assert store.claim_job(job.id)
         store.mark_running(job.id)
         store.mark_terminal(job.id, state=state, exit_code=0 if state == JOB_SUCCEEDED else None,
                             error_text=None if state == JOB_SUCCEEDED else "boom")
@@ -195,7 +195,7 @@ def _deliver(store, receiver):
 
 
 def _finish(store, job):
-    store.mark_dispatching(job.id, host_unit_name="u")
+    assert store.claim_job(job.id)
     store.mark_running(job.id)
     store.mark_terminal(job.id, state=JOB_SUCCEEDED, exit_code=0)
 
@@ -223,7 +223,7 @@ def test_finish_waits_for_its_start_and_retries_after_an_outage():
 def test_refused_entry_is_given_up_but_missing_route_retries():
     store = _store()
     job = _job(store, _op(store))
-    store.mark_dispatching(job.id, host_unit_name="u")
+    assert store.claim_job(job.id)
     store.mark_running(job.id)
 
     class Status(_Receiver):

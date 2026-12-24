@@ -52,7 +52,6 @@ def test_create_is_idempotent_per_parent_and_rejects_plan_drift(store):
         store.create(parent_job_id="a" * 32, **{**PLAN, "bump": "minor"})
     other = store.create(parent_job_id="b" * 32, **PLAN)
     assert other.release_request_id != first.release_request_id
-    assert store.get_by_request_id(first.release_request_id).id == first.id
 
 
 def test_store_without_engine_is_unavailable_for_writes():

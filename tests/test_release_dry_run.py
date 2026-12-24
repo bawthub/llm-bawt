@@ -49,7 +49,8 @@ class FakeGitHub:
         return {"run_attempt": 1, "status": "completed", "conclusion": "success"}
 
     def download_release_receipt(self, repo, run_id, attempt):
-        row = self.releases.get_by_request_id(self.dispatches[0]["release_request_id"])
+        row = self.releases.list()[0]
+        assert row.release_request_id == self.dispatches[0]["release_request_id"]
         return {"schema": "bawthub.release-receipt/v1", "status": "complete",
                 "repository": repo, "workflow_run_id": str(run_id),
                 "workflow_run_attempt": str(attempt), "release_request_id": row.release_request_id,

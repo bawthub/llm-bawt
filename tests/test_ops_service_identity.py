@@ -10,10 +10,9 @@ from llm_bawt.ops.service_identity import (PROJECT_PATTERN, SERVICE_PATTERN, SPE
 from llm_bawt.ops.worker import target_selector
 
 
-def test_ref_accepts_compose_names_and_round_trips_its_id():
+def test_ref_accepts_compose_names_and_builds_its_id():
     ref = ComposeServiceRef("llm-bawt", "claude-code.bridge_1")
     assert ref.service_id == "llm-bawt.claude-code.bridge_1"
-    assert ComposeServiceRef.from_id(ref.service_id) == ref
     assert ref.labels() == {"com.docker.compose.project": "llm-bawt",
                             "com.docker.compose.service": "claude-code.bridge_1"}
 
@@ -26,12 +25,6 @@ def test_ref_accepts_compose_names_and_round_trips_its_id():
 def test_ref_refuses_values_outside_the_grammar(project, service):
     with pytest.raises(ValueError):
         ComposeServiceRef(project, service)
-
-
-@pytest.mark.parametrize("service_id", ["noservice", ".app", "proj.", "Proj.app"])
-def test_from_id_refuses_malformed_ids(service_id):
-    with pytest.raises(ValueError):
-        ComposeServiceRef.from_id(service_id)
 
 
 def test_from_spec_reads_fixed_and_argument_selectors():

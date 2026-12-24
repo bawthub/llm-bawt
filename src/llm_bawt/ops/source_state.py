@@ -414,15 +414,6 @@ def source_plan(spec: dict, source: dict, container: dict, image: dict, desired:
     return plan
 
 
-def _classify_env(env: dict, mounts: dict, opaque_names: set) -> list:
-    """The opaque names present, sorted; raises for anything unclassified or
-    unsafe, listing every refusal (see :func:`_env_refusals`)."""
-    found = []
-    opaque, _prefix_ok = _env_refusals(env, mounts, opaque_names, found)
-    raise_refusals(found)
-    return opaque
-
-
 def _env_refusals(env: dict, mounts: dict, opaque_names: set, found: list,
                   fresh_tmpfs=frozenset()) -> tuple[list, bool]:
     """``(the opaque names present, sorted; whether the bytecode prefix is

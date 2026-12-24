@@ -1,7 +1,6 @@
 """Typed GitHub Actions gateway for durable BawtHub release orchestration."""
 from __future__ import annotations
 
-import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -12,8 +11,6 @@ import httpx
 from ..service.providers.github_deploy import GitHubReleaseDispatchAdapter
 from ..utils.config import Config
 from .github_client import GitHubClient, GitHubWorkflowError
-
-_SEMVER_TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
 def _created_at(run: dict[str, Any]) -> datetime | None:
@@ -28,9 +25,6 @@ class GitHubWorkflowGateway(ABC):
 
     @abstractmethod
     def resolve_branch_head(self, repository: str, branch: str) -> str: ...
-
-    @abstractmethod
-    def latest_semver_tag(self, repository: str) -> dict[str, str] | None: ...
 
     @abstractmethod
     def compare(self, repository: str, base: str, head: str) -> dict[str, Any]: ...
@@ -110,27 +104,6 @@ class HttpGitHubWorkflowGateway(GitHubClient, GitHubWorkflowGateway):
                 "GitHub release dispatch credential is not connected",
             )
         return token
-
-    def latest_semver_tag(self, repository: str) -> dict[str, str] | None:
-        response = self.expect(
-            self.request("GET", f"/repos/{repository}/tags?per_page=100"),
-            {200},
-            "GitHub tags list",
-        )
-        try:
-            rows = response.json()
-        except ValueError as exc:
-            raise GitHubWorkflowError("github_contract", "GitHub returned invalid tags JSON") from exc
-        candidates: list[tuple[tuple[int, int, int], str]] = []
-        for row in rows if isinstance(rows, list) else []:
-            name = row.get("name") if isinstance(row, dict) else None
-            match = _SEMVER_TAG.fullmatch(name or "")
-            if match:
-                candidates.append((tuple(int(part) for part in match.groups()), name))
-        if not candidates:
-            return None
-        _version, name = max(candidates)
-        return {"tag": name, "sha": self.tag_commit(repository, name)}
 
     def read_file(self, repository: str, path: str, ref: str) -> str | None:
         response = self.request("GET", f"/repos/{repository}/contents/{path}?ref={ref}")

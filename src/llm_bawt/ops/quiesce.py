@@ -262,9 +262,6 @@ def set_phase(receipt: dict[str, Any], name: str, *, at: Any, job_id: str, slug:
     _log_phase(job_id, slug, prior, name, receipt, deadline, detail)
 
 
-CANCEL_OUTCOMES = ("cancelled", "already", "not_cancellable", "missing")
-
-
 def cancel_quiesce_job(engine, job_id: str, *, actor: str, reason: str | None = None) -> tuple[str, str | None]:
     """Cancel a QUIESCING job before dispatch: ``(outcome, state)``.
 

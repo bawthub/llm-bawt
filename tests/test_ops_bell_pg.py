@@ -29,7 +29,7 @@ def test_stage_claim_settle_on_postgresql(private_app_pg):
     with store.engine.begin() as conn:
         conn.execute(text("UPDATE ops_jobs SET invocation_snapshot_json=:s WHERE id=:id"),
                      {"s": json.dumps({"operation": op.to_api()}), "id": job.id})
-    store.mark_dispatching(job.id, host_unit_name="u")
+    assert store.claim_job(job.id)
     store.mark_running(job.id)
     store.mark_running(job.id)
     store.mark_terminal(job.id, state=JOB_SUCCEEDED, exit_code=0)

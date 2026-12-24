@@ -60,7 +60,7 @@ recorded dependency order on **new, randomly named** databases inside the
 networkless pytest-owned pgvector cluster. The reference has exactly 49 shared
 top-level tables; the three empty `schema_full_fixture` partition children are
 removed with RESTRICT before capture. Neither fixture copies live rows or
-connects to operational PostgreSQL. `scripts/schema_shared_upgrade.py` is
+connects to operational PostgreSQL. `tests/schema_shared_upgrade.py` is
 **deliberately test-only**: it refuses a non-`*_test` database at URL and actual
 connection, checks table ownership, expected definitions/index collisions and
 full-table zero-NULL counts, runs separately bounded ALTER transactions and

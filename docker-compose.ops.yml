@@ -56,17 +56,14 @@ services:
       LLM_BAWT_LOG_DIR:
       LLM_BAWT_LOG_PREFIX:
       LLM_BAWT_REDIS_URL_FILE: /run/secrets/LLM_BAWT_REDIS_URL
-      # TASK-1865 batch gates: driven only when the scratch path is set. The
-      # repository is read-only git input; scratch must be the identical path
-      # on the host because the runner's bind mounts resolve on the daemon.
+      # Read-only git input: the entrypoint checks the image against it, and the
+      # executor's migration check reads it.
       LLM_BAWT_OPS_GATE_REPOSITORY: /srv/llm-bawt-repo
-      LLM_BAWT_OPS_GATE_SCRATCH: ${LLM_BAWT_OPS_GATE_SCRATCH:-}
       # TASK-2386: read the app's exports instead of the master key.
       LLM_BAWT_OPS_SECRETS_DIR: /run/llm-bawt-ops-secrets
     volumes:
       # The checkout is Git input only; never shadow the image's runtime files.
       - .:/srv/llm-bawt-repo:ro
-      - ${LLM_BAWT_OPS_GATE_SCRATCH:-/tmp/llm-bawt-ops-gate-disabled}:${LLM_BAWT_OPS_GATE_SCRATCH:-/tmp/llm-bawt-ops-gate-disabled}
       - ops-secrets:/run/llm-bawt-ops-secrets:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - ops-receipts:/var/lib/llm-bawt-ops

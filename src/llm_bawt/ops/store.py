@@ -613,12 +613,6 @@ class OpsStore(DatabaseStore):
             session.commit()
         return self.get_job(job_id)
 
-    def mark_dispatching(self, job_id, *, host_unit_name, status_file_path=None, log_file_path=None):
-        # Compatibility for store consumers. Service always claims BEFORE I/O.
-        return self._transition(job_id, (JOB_QUEUED, JOB_DISPATCHING), dict(state=JOB_DISPATCHING,
-            host_unit_name=host_unit_name, status_file_path=status_file_path, log_file_path=log_file_path,
-            dispatched_at=_utcnow()))
-
     def mark_accepted(self, job_id, *, host_unit_name=None, status_file_path=None, log_file_path=None):
         values = {"state": JOB_ACCEPTED}
         for key, value in (("host_unit_name", host_unit_name), ("status_file_path", status_file_path), ("log_file_path", log_file_path)):

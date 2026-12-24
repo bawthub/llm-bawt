@@ -210,7 +210,7 @@ def test_winning_job_transitions_append_once_without_args_or_output():
     job = store.create_job(operation=operation, args_json='{"token":"secret"}',
                            display_args_json="{}", idempotency_key="event-test",
                            caller_user_id="test-user")
-    store.mark_dispatching(job.id, host_unit_name="test-unit")
+    assert store.claim_job(job.id)
     store.mark_running(job.id)
     store.mark_terminal(job.id, state=JOB_SUCCEEDED, output_tail="sensitive output")
     store.mark_terminal(job.id, state=JOB_FAILED, output_tail="losing update")
@@ -262,12 +262,10 @@ def test_job_state_transitions_forward_only():
     job = store.create_job(
         operation=op, args_json="{}", display_args_json="{}", idempotency_key="j1",
     )
-    dispatching = store.mark_dispatching(
-        job.id, host_unit_name="llm-bawt-ops-j1",
-        status_file_path="/host/.logs/ops/j1/status.json",
-    )
+    assert store.claim_job(job.id)
+    dispatching = store.get_job(job.id)
     assert dispatching.state == JOB_DISPATCHING
-    assert dispatching.host_unit_name == "llm-bawt-ops-j1"
+    assert dispatching.host_unit_name == f"llm-bawt-ops-{job.id}"
     running = store.mark_running(job.id)
     assert running.state == JOB_RUNNING
     assert running.started_at is not None

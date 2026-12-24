@@ -46,7 +46,6 @@ def test_setuptools_metadata_lives_outside_importable_source():
 
 @pytest.mark.parametrize("dockerfile", [
     "Dockerfile", "Dockerfile.app-cpu", "Dockerfile.agent-bridge",
-    "docker/Dockerfile.gate-runner",
 ])
 def test_images_copy_metadata_policy_before_install(dockerfile):
     recipe = (REPO / dockerfile).read_text()

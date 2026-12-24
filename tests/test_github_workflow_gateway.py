@@ -283,19 +283,6 @@ def test_receipt_rejects_invalid_archive():
     assert exc.value.code == "receipt_invalid"
 
 
-def test_latest_semver_tag_ignores_non_release_tags_and_peels_annotated():
-    tags = [{"name": n} for n in ("v0.1.9", "v0.1.44", "v0.1.44-rc1", "v01.2.3", "permission-probe-1", "v0.0.99")]
-    tag_obj = "a" * 40
-    gateway, _ = _gateway({
-        ("GET", f"{API}/repos/bawthub/llm-bawt/tags?per_page=100"): httpx.Response(200, json=tags),
-        ("GET", f"{API}/repos/bawthub/llm-bawt/git/ref/tags/v0.1.44"): httpx.Response(
-            200, json={"object": {"type": "tag", "sha": tag_obj}}),
-        ("GET", f"{API}/repos/bawthub/llm-bawt/git/tags/{tag_obj}"): httpx.Response(
-            200, json={"object": {"type": "commit", "sha": SHA}}),
-    })
-    assert gateway.latest_semver_tag("bawthub/llm-bawt") == {"tag": "v0.1.44", "sha": SHA}
-
-
 def test_branch_head_and_compare():
     gateway, _ = _gateway({
         ("GET", f"{API}/repos/{REPO}/git/ref/heads/main"): httpx.Response(
