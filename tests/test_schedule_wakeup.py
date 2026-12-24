@@ -408,7 +408,9 @@ async def test_a_create_must_say_who_the_wakeup_is_for(rig):
 async def test_a_reminder_the_user_asked_for_is_stored_as_theirs(rig):
     """TASK-4087: it isn't about the work this turn happens to be on."""
     rig.turn_task = "TASK-2056"
-    await wake(message="Call the vet", in_minutes=30, for_user=True)
+    out = result(await wake(message="Call the vet", in_minutes=30, for_user=True))
+    assert out["error"] == "invalid_request" and "label is required" in out["message"] and rig.calls == []
+    await wake(message="Call the vet", in_minutes=30, for_user=True, label="Call the vet")
     body = [c for c in rig.calls if c[0] == "POST"][-1][3]
     assert body["for_user"] is True and body["task_id"] is None
     assert body["prompt"].startswith("[Reminder the user asked byte for") and body["prompt"].endswith("\n\nCall the vet")

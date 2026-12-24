@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 import httpx
@@ -10,7 +11,7 @@ from sqlalchemy import text
 
 from llm_bawt.integrations import notify, notify_bell
 from llm_bawt.service import reminder_alert
-from llm_bawt.service.reminder_alert import GIVE_UP_AFTER, LATE_AFTER, Alert, ReminderAlerts, is_reminder_turn, reminder_text
+from llm_bawt.service.reminder_alert import GIVE_UP_AFTER, LATE_AFTER, ON_TIME, Alert, ReminderAlerts, is_reminder_turn
 from tests.test_prompt_delivery import BOT, NOW, OWNER, end_wakeup, enqueue, occurrence, reserve, rig  # noqa: F401
 
 SOON = NOW + timedelta(seconds=5)
@@ -54,7 +55,7 @@ def test_a_bots_own_wakeup_or_a_cancelled_reminder_alerts_nobody(rig):  # noqa: 
 def test_a_failed_reminder_still_says_what_it_was(rig):  # noqa: F811
     fire(rig, "failed")
     [alert] = ReminderAlerts(rig.engine).due(SOON)
-    assert (alert.message, alert.link) == ("Reminder: Literal saved prompt", f"/chat/{BOT}")
+    assert (alert.message, alert.link) == ("Reminder: Automation", f"/chat/{BOT}")
 
 
 def test_a_busy_bot_delays_the_alert_only_briefly_and_never_doubles_it(rig):  # noqa: F811
@@ -63,7 +64,7 @@ def test_a_busy_bot_delays_the_alert_only_briefly_and_never_doubles_it(rig):  # 
     created = reminder_alert.db_utc(occurrence(rig, run).created_at)
     assert alerts.due(created + LATE_AFTER / 2) == []
     [alert] = alerts.due(created + LATE_AFTER + timedelta(seconds=1))
-    assert alert.message == "Reminder: Literal saved prompt"
+    assert alert.message == "Reminder: Automation"
     alerts._mark(run, "sent")
     end_wakeup(rig, run, record, "succeeded")
     assert occurrence(rig, run).user_alert == "sent"
@@ -77,17 +78,40 @@ def test_a_private_bots_words_stay_out_of_the_bell(rig, monkeypatch):  # noqa: F
     assert "vet" not in alert.message and alert.link.endswith("a%201")
 
 
+def test_a_private_bots_reminder_without_a_reply_opens_the_schedule(rig, monkeypatch):  # noqa: F811
+    """The chat shows nothing then: its prompt is hidden."""
+    monkeypatch.setattr(reminder_alert, "_content_is_private", lambda bot_id: True)
+    run, _ = fire(rig, "failed")
+    [alert] = ReminderAlerts(rig.engine).due(SOON)
+    assert alert.message == "Your reminder is due. Tap to see it."
+    assert alert.link == f"/ops/schedules?id={occurrence(rig, run).job_id}"
+
+
+@pytest.mark.parametrize("reply,shown", [
+    ("**Time to stretch!** See [this](https://example.test)", "Time to stretch! See this"),
+    ("```\ncode only\n```", "Reminder: Automation"),
+])
+def test_the_reply_is_alerted_as_plain_text(rig, reply, shown):  # noqa: F811
+    _, record = fire(rig, "succeeded")
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE turn_logs SET response_text = :r WHERE id = :id"), {"r": reply, "id": record.turn_id})
+    [alert] = ReminderAlerts(rig.engine).due(SOON)
+    assert alert.message == shown and alert.link.endswith("a%201")
+
+
+def test_a_reminder_is_on_time_for_a_quarter_of_an_hour(rig):  # noqa: F811
+    run, _ = fire(rig, "succeeded")
+    planned = reminder_alert.db_utc(occurrence(rig, run).scheduled_for)
+    alerts = ReminderAlerts(rig.engine)
+    assert alerts.due(planned + ON_TIME)[0].on_time
+    assert not alerts.due(planned + ON_TIME + timedelta(seconds=1))[0].on_time
+
+
 def test_an_alert_that_cannot_be_sent_gives_up_eventually(rig):  # noqa: F811
     fire(rig, "succeeded")
     alerts = ReminderAlerts(rig.engine)
     assert not alerts.due(SOON)[0].give_up
     assert alerts.due(SOON + GIVE_UP_AFTER)[0].give_up
-
-
-def test_only_a_tool_made_reminder_loses_its_header():
-    prompt = "[Reminder the user asked al for: your reply is sent to them as an alert]\n\nCall the vet"
-    assert reminder_text({"creator_bot_id": "al", "prompt": prompt}) == "Call the vet"
-    assert reminder_text({"creator_bot_id": None, "prompt": prompt}) == prompt
 
 
 class Bell:
@@ -132,6 +156,13 @@ async def test_the_bell_comes_first_then_a_push(rig, bell):  # noqa: F811
     assert (bot_id, message) == (BOT, "Call the vet!")
     assert kwargs == {"urgency": "high", "link": ALERT.link, "dedupe_key": "reminder-run-1",
                       "user_id": OWNER, "requested": True}
+
+
+@pytest.mark.anyio
+async def test_a_late_push_can_wait_for_quiet_hours(rig, bell):  # noqa: F811
+    bell.result = "suppressed:quiet_hours"
+    assert await ReminderAlerts(rig.engine)._deliver(replace(ALERT, on_time=False))
+    assert len(bell.entries) == 1 and bell.pushes[0][2]["urgency"] == "normal"
 
 
 @pytest.mark.anyio

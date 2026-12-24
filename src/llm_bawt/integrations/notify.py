@@ -241,7 +241,7 @@ class Notifier:
                      requested: bool = False) -> dict:
         """``user_id`` picks whose devices get the web push; None means the
         app's default recipients. ``requested`` is a push the user asked for at
-        this time (a reminder): quiet hours and rate limits don't apply to it."""
+        this time (a reminder): rate limits don't apply to it."""
         if urgency not in URGENCIES:
             raise ValueError("urgency must be normal or high")
         audit = (bot_id, urgency, message, dedupe_key)
@@ -269,7 +269,7 @@ class Notifier:
                 if credentials is None:
                     ha_problem = "not_connected"
         now = self.now()
-        if urgency != "high" and not requested and settings.quiet_hours and settings.quiet_hours.active(now):
+        if urgency != "high" and settings.quiet_hours and settings.quiet_hours.active(now):
             return await done("suppressed:quiet_hours")
         limits = (Limits(0, sys.maxsize, settings.limits.dedupe_window_seconds) if requested
                   else settings.limits)

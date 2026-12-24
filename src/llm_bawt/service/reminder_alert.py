@@ -6,16 +6,18 @@ relied on to do it, and ``notify_user`` stands down during a reminder's turn.
 
 The alert is due when the run ends, and says what the bot replied. A run that
 fails, or hasn't finished ``LATE_AFTER`` after it fired (the bot is busy), is
-alerted with the reminder's own words instead. ``user_alert`` on the occurrence
+alerted with the reminder's name instead. ``user_alert`` on the occurrence
 is the outbox: it is committed with the outcome and the scheduler sweep retries
 what isn't sent, so a restart can't lose one. A repeat is harmless: the
 bell entry upserts and the push is deduplicated on the run id.
+
+The person picked the time, so an on-time push ignores quiet hours. One more
+than ``ON_TIME`` late (BawtHub was down) respects them.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -29,10 +31,10 @@ from .prompt_schedule_store import db_utc
 logger = logging.getLogger(__name__)
 LATE_AFTER = timedelta(minutes=2)
 GIVE_UP_AFTER = timedelta(hours=2)
+ON_TIME = timedelta(minutes=15)
 RETRY_S = 60.0
 # An open, visible chat marks its bot's bell entries read at once.
 SEEN_WAIT_S = 3.0
-_HEADER = re.compile(r"^\[[^\]\n]*\]\n\n")
 
 
 @dataclass(frozen=True)
@@ -43,12 +45,7 @@ class Alert:
     message: str
     link: str
     give_up: bool = False
-
-
-def reminder_text(snapshot: dict) -> str:
-    """What the person asked to be reminded of, without schedule_wakeup's header."""
-    prompt = str(snapshot.get("prompt") or "")
-    return (_HEADER.sub("", prompt, count=1) if snapshot.get("creator_bot_id") else prompt).strip()
+    on_time: bool = True
 
 
 def is_reminder_turn(engine, turn_id: str) -> bool:
@@ -100,6 +97,8 @@ class ReminderAlerts:
             return [self._alert(session, row, now) for row in rows]
 
     def _alert(self, session, occurrence, now) -> Alert:
+        from ..bots import scrub_for_tts
+
         snapshot = occurrence.snapshot_json
         bot_id = str(snapshot["bot_id"])
         found = session.connection().execute(text("""
@@ -112,11 +111,16 @@ class ReminderAlerts:
         message_id = found.get("assistant_message_id") if reply else None
         link = f"/chat/{quote(bot_id, safe='')}" + (
             f"?message={quote(message_id, safe='')}" if message_id else "")
-        message = reply or f"Reminder: {reminder_text(snapshot)}"
+        # The bell and the phone show plain text, so the reply loses its Markdown.
+        message = scrub_for_tts(reply).strip() or f"Reminder: {snapshot['name']}"
         if _content_is_private(bot_id):
             message = "Your reminder is ready. Open the chat to read it."
+            if not reply:
+                message = "Your reminder is due. Tap to see it."
+                link = f"/ops/schedules?id={quote(occurrence.job_id, safe='')}"
         return Alert(occurrence.run_id, bot_id, snapshot["owner_user_id"], message, link,
-                     give_up=now - db_utc(occurrence.updated_at) > GIVE_UP_AFTER)
+                     give_up=now - db_utc(occurrence.updated_at) > GIVE_UP_AFTER,
+                     on_time=now - db_utc(occurrence.scheduled_for) <= ON_TIME)
 
     def _mark(self, run_id: str, state: str) -> None:
         with self.engine.begin() as conn:
@@ -161,9 +165,10 @@ class ReminderAlerts:
                 return False  # web push goes through BawtHub too
         async with httpx.AsyncClient(verify=shared_tls()) as http:
             receipt = await notify.Notifier(config, NotifyStore(self.engine), http).notify(
-                alert.bot_id, alert.message, urgency="high", link=alert.link, dedupe_key=key,
-                user_id=alert.user_id, requested=True)
-        # A user with no phone set up still has the bell entry.
+                alert.bot_id, alert.message, urgency="high" if alert.on_time else "normal",
+                link=alert.link, dedupe_key=key, user_id=alert.user_id, requested=True)
+        # With no phone set up, or in quiet hours, the bell entry is the alert.
         result = receipt["result"]
         return notify_bell.delivered(result) or (
-            belled and result in {"not_configured", "unknown", "suppressed:dedupe"})
+            belled and result in {"not_configured", "unknown", "suppressed:dedupe",
+                                  "suppressed:quiet_hours"})

@@ -254,7 +254,9 @@ async def schedule_wakeup(
     timezone: Annotated[str | None, Field(
         max_length=64, description="IANA; only if not the user's own.")] = None,
     task_id: Annotated[str | None, Field(max_length=32)] = None,
-    label: Annotated[str | None, Field(max_length=80)] = None,
+    label: Annotated[str | None, Field(
+        max_length=80, description="Required with for_user=true: what to remind them of, in a few of "
+                                   "their own words.")] = None,
     idempotency_key: Annotated[str | None, Field(max_length=128)] = None,
     schedule_id: Annotated[str | None, Field(max_length=64)] = None,
 ) -> str:
@@ -311,6 +313,10 @@ async def schedule_wakeup(
     if for_user is None:
         missing = ("for_user is required: true if the user asked for this reminder (they are alerted "
                    "when it fires), false for your own wake-up")
+        problem = f"{problem}; also {missing}" if problem else missing
+    if for_user and not (label or "").strip():
+        # The user reads it if the bot is too busy to reply.
+        missing = "label is required for a user's reminder: what to remind them of, in a few of their own words"
         problem = f"{problem}; also {missing}" if problem else missing
     if problem:
         return _error("invalid_request", problem)

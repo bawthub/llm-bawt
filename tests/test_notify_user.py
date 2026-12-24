@@ -422,12 +422,12 @@ async def test_the_tool_stands_down_in_a_reminders_turn(tool, rig, store, monkey
 
 
 @pytest.mark.anyio
-async def test_a_requested_push_ignores_quiet_hours_and_rate_limits_but_not_dedupe(rig, store):
+async def test_a_requested_push_ignores_rate_limits_but_not_dedupe_or_quiet_hours(rig, store):
     rig.setting["quiet_hours"] = {"start": "00:00", "end": "23:59", "timezone": "America/New_York"}
     for i in range(12):
-        assert (await send(rig, store, requested=True, dedupe_key=f"r{i}"))["result"] == "sent"
-    assert (await send(rig, store))["result"] == "suppressed:quiet_hours"
-    assert (await send(rig, store, requested=True, dedupe_key="r0"))["result"] == "suppressed:dedupe"
+        assert (await send(rig, store, requested=True, urgency="high", dedupe_key=f"r{i}"))["result"] == "sent"
+    assert (await send(rig, store, requested=True))["result"] == "suppressed:quiet_hours"
+    assert (await send(rig, store, requested=True, urgency="high", dedupe_key="r0"))["result"] == "suppressed:dedupe"
 
 
 # --- bell history (TASK-2002) ----------------------------------------------
