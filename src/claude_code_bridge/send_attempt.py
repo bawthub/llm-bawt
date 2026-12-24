@@ -246,6 +246,7 @@ class SendAttempt:
                 task_turn_capability=req.task_turn_capability,
                 remote_mcp=req.remote_mcp,
                 cli_env=sdk_env,
+                computer_locked=req.computer_locked,
             ),
             post_tool_use_cb=bridge._make_post_tool_use_hook(
                 session_key=turn.session_key,
@@ -258,6 +259,8 @@ class SendAttempt:
             skill_selection=req.skill_selection,
             remote_mcp=req.remote_mcp,
             run_id=self._browser_key,
+            computer_locked=req.computer_locked,
+            slash_command=self._maintenance,
         )
 
     def _log_stderr(self, line: str) -> None:

@@ -22,6 +22,7 @@ class TaskType(Enum):
     GUIDANCE_RUN = "guidance_run"
     HISTORY_COMPACTION = "history_compaction"
     DREAMS = "dreams"
+    TOPIC_REPORTS = "topic_reports"
 
 
 class TaskStatus(Enum):
@@ -142,6 +143,11 @@ def create_history_summarization_task(
             "model": model,
         },
     )
+
+
+def create_topic_reports_task(user_id: str = "system") -> Task:
+    """Make every topic report that is due (TASK-4073)."""
+    return Task(task_type=TaskType.TOPIC_REPORTS, bot_id="system", user_id=user_id, payload={})
 
 
 def create_dreams_task(bot_id: str, quiet_hours: float, user_id: str = "system") -> Task:

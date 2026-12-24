@@ -171,6 +171,7 @@ class JobParameterRegistry:
         "thread_auto_archive": ThreadAutoArchiveParameters,
         "guidance_run": GuidanceRunParameters,
         "dreams": DreamsParameters,
+        "topic_reports": SystemJobParameters,
     }
 
     @classmethod

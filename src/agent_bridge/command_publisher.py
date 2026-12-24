@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Mapping, Sequence
 
+from .computer_lock import FIELD as COMPUTER_ACCESS_FIELD
 from .continuity import RESET_SKILLS_FIELD, SEED_FRAMING_FIELD, SeedFraming, reset_skills_field
 from .publisher import COMMANDS_STREAM
 from .room_freeze import ROOM_FREEZE_FIELD, ROOM_FREEZE_STATES
@@ -85,6 +86,7 @@ class CommandPublisherMixin:
         skill_selection: Mapping | None = None,
         injected_skills: Sequence[str] | None = None,
         room_freeze: str | None = None,
+        computer_access: str | None = None,
         house: str | None = None,
         on_house_fallback=None,
     ) -> None:
@@ -116,6 +118,8 @@ class CommandPublisherMixin:
             if room_freeze not in ROOM_FREEZE_STATES:
                 raise ValueError(f"unknown room_freeze state {room_freeze!r}")
             fields[ROOM_FREEZE_FIELD] = room_freeze
+        if computer_access is not None:  # TASK-4073: any value locks the turn
+            fields[COMPUTER_ACCESS_FIELD] = computer_access
         if attachments:
             fields["attachments"] = json.dumps(attachments, ensure_ascii=False)
         if history:  # only for a backend that keeps no conversation of its own

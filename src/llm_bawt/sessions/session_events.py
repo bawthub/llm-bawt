@@ -109,6 +109,15 @@ def publish_dream(bot_id: str, user_id: str, dream: dict[str, Any]) -> None:
     })
 
 
+def publish_topic_report(bot_id: str, user_id: str, report: dict[str, Any],
+                         message: dict[str, Any] | None = None) -> None:
+    """A topic report changed (TASK-4073). Carries the whole view, and its chat message when it has one."""
+    _publish_from_thread(bot_id, user_id, {
+        "_type": "topic_report", "bot_id": bot_id, "user_id": user_id, "report": report,
+        "message": message, "ts": time.time(),
+    })
+
+
 def _publish_from_thread(bot_id: str, user_id: str, event: dict[str, Any]) -> None:
     """Best-effort publish from a worker thread, with its own short-lived client."""
     try:

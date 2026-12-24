@@ -442,6 +442,7 @@ async def test_real_mutation_still_passes_through_catalog_admission(monkeypatch,
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(turn_codec, "_get_fernet", lambda: signer)
     monkeypatch.setattr(invocation_attestation, "control_token", lambda: "synthetic-control-token")
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     capability = turn_codec.mint_task_turn_context(
         session_id=str(uuid4()), turn_id="turn-" + uuid4().hex,
         trigger_message_id=str(uuid4()), bot_id="fixture_bot", user_id="fixture_user")

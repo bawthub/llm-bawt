@@ -216,7 +216,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 context_suffix=agent_context_suffix,
                 context_prefix=getattr(ctx, "content_note", None),
                 author=user_author,
-                orientation_session_id=(ctx.thread_binding or {}).get("thread_session_id"),
                 history_write_session_id=ctx.terminal_history_session_id,
             )
             outbound_task = (
@@ -258,6 +257,12 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 turn_id=turn_log_id, service=self, request=request, user_prompt=user_prompt,
             )
             messages = scheduled_notices.apply(messages)
+            if is_agent_backend:
+                from .topic_report_notice import add_topic_reports
+
+                messages = add_topic_reports(
+                    messages, self._turn_log_store.engine, bot_id=bot_id, user_id=user_id,
+                    session_id=(ctx.thread_binding or {}).get("thread_session_id"))
 
             # TASK-215: the "AVATAR ANIMATION: You MUST call trigger_animation"
             # prompt-injection hack has been removed. Animation selection

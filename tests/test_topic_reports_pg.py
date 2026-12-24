@@ -1,0 +1,204 @@
+"""TASK-4073: running topic reports on PostgreSQL."""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+from llm_bawt.service import topic_report_notice
+from llm_bawt.service.jobs import topic_reports as job
+from llm_bawt.topic_reports import sources, store
+from llm_bawt.topic_reports.sources import Story
+from llm_bawt.utils.db import get_shared_engine
+from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
+
+pytestmark = pytest.mark.integration
+BOT, USER = "reporter", "sam"
+
+
+@pytest.fixture
+def env(private_app_pg, monkeypatch):  # noqa: F811
+    engine = get_shared_engine(private_app_pg)
+    with engine.begin() as conn:
+        for table in ("topic_watches", "messages", "sessions"):
+            conn.execute(text(f"DELETE FROM {table}"))
+    env = SimpleNamespace(
+        engine=engine, service=SimpleNamespace(config=private_app_pg), events=[], down=False, calls=0,
+        titles=["Station loses a cooling loop"], answer=None, during=lambda: None)
+
+    def collect(topic, fetch_one=None):
+        if env.down:
+            return {}, [source.name for source in topic.sources]
+        name = topic.sources[0].name
+        return {name: [Story(name, title, "", f"https://news.example/{title.replace(' ', '-')}",
+                             datetime.now(UTC)) for title in env.titles]}, []
+
+    def model(service, bot):
+        def ask(prompt):
+            env.calls += 1
+            env.during()
+            if env.answer is None:
+                raise TimeoutError
+            return env.answer
+        return ask
+
+    monkeypatch.setattr(sources, "collect", collect)
+    monkeypatch.setattr(job, "_own_model", model)
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda config: SimpleNamespace(
+        get_bot=lambda slug: SimpleNamespace(slug=slug, name="Rowan")))
+    monkeypatch.setattr("llm_bawt.sessions.session_events.publish_topic_report",
+                        lambda bot, user, report, message=None: env.events.append((report, message)))
+    with engine.begin() as conn:
+        store.start(conn, bot_id=BOT, user_id=USER, topic="space", local_time="07:00", timezone="UTC",
+                    now=datetime.now(UTC))
+    return env
+
+
+def run(env):
+    return job.run_watch(env.service, BOT, USER)
+
+
+def due(env):
+    with env.engine.begin() as conn:
+        store.make_due(conn, BOT, USER, now=datetime.now(UTC))
+
+
+def view(env):
+    with env.engine.connect() as conn:
+        return store.view(conn, BOT, USER)
+
+
+def chat(env):
+    with env.engine.connect() as conn:
+        return conn.execute(text("SELECT content FROM messages WHERE bot_id = :b ORDER BY timestamp"),
+                            {"b": BOT}).scalars().all()
+
+
+ONE = '{"items": [{"id": 1, "text": "The station lost a loop.", "update": false}]}'
+
+
+def test_the_first_report_is_written_and_the_app_says_hello(env):
+    env.answer = ONE
+    assert run(env) == "written"
+    assert [e[0]["report"]["status"] for e in env.events] == ["collecting", "writing", "written"]
+    assert env.events[1][0]["report"]["items"][0]["text"] == env.titles[0]  # headlines while it writes
+    shown = view(env)
+    assert shown["first"] and shown["report"]["items"][0]["text"] == "The station lost a loop."
+    (hello,) = chat(env)
+    assert hello.startswith("Hi, I'm Rowan. Your first space report is ready")
+    assert env.events[-1][1]["content"] == hello
+    assert run(env) is None  # nothing due until the next slot
+
+
+def test_a_reported_story_never_comes_back_and_a_quiet_day_costs_no_model_call(env):
+    env.answer = ONE
+    run(env)
+    due(env)
+    assert run(env) == "nothing_new" and env.calls == 1
+    shown = view(env)
+    assert shown["report"]["items"] == [] and shown["previous"]["items"][0]["text"] == "The station lost a loop."
+    assert chat(env)[-1].startswith("Nothing new in space since")
+
+
+def test_no_sources_says_so_once_and_the_same_report_recovers(env):
+    env.down = True
+    assert run(env) == "no_sources" and env.calls == 0
+    first = view(env)
+    assert first["report"]["items"] == [] and "couldn't get today's news" in chat(env)[0]
+    assert datetime.fromisoformat(first["next_at"]) <= datetime.now(UTC) + timedelta(hours=1)
+    due(env)
+    assert run(env) == "no_sources" and len(chat(env)) == 1
+    env.down, env.answer = False, ONE
+    due(env)
+    assert run(env) == "written"
+    assert view(env)["report"]["id"] == first["report"]["id"]
+    assert len(chat(env)) == 1 and "report is ready" in chat(env)[0]
+
+
+def test_a_silent_model_leaves_headlines_and_only_those_count_as_told(env):
+    env.titles = [f"{word} event happened somewhere {n}" for n, word in enumerate(
+        ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"])]
+    assert run(env) == "headlines"
+    assert len(view(env)["report"]["items"]) == 5
+    env.answer = '{"items": [{"id": 1, "text": ""}, {"id": 2, "text": ""}]}'
+    due(env)
+    assert run(env) == "written"
+    assert [i["text"] for i in view(env)["report"]["items"]] == env.titles[5:]
+
+
+def test_pausing_during_a_run_keeps_the_report_off_the_chat(env):
+    env.answer = ONE
+
+    def pause():
+        with env.engine.begin() as conn:
+            store.change(conn, BOT, USER, state="paused", now=datetime.now(UTC))
+
+    env.during = pause
+    assert run(env) == "written"
+    assert chat(env) == [] and view(env)["next_at"] is None and view(env)["report"]["status"] == "written"
+
+
+def test_two_runs_make_one_report_and_a_dead_run_is_taken_over(env):
+    now = datetime.now(UTC)
+    with env.engine.begin() as conn:
+        watch, report = store.claim(conn, BOT, USER, now=now)
+    env.answer = ONE
+    assert run(env) is None
+    with env.engine.begin() as conn:
+        _, again = store.claim(conn, BOT, USER, now=now + store.CLAIM + timedelta(seconds=1))
+        assert again["id"] == report["id"]
+        # The dead run wakes up late and may no longer write.
+        assert store.finish(conn, watch, report["id"], status="written", items=[], missing=[], seen=[], now=now) is None
+
+
+def test_a_crash_is_released_for_a_later_try(env, monkeypatch):
+    monkeypatch.setattr(sources, "collect", lambda topic: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        run(env)
+    next_at = datetime.fromisoformat(view(env)["next_at"])
+    assert datetime.now(UTC) < next_at <= datetime.now(UTC) + store.CLAIM
+
+
+def test_changes_take_effect_with_the_next_report(env):
+    env.answer = ONE
+    run(env)
+    with env.engine.begin() as conn:
+        store.change(conn, BOT, USER, topic="tech", local_time="18:00", now=datetime.now(UTC))
+    shown = view(env)
+    assert shown["topic"] == "tech" and shown["report"]["topic"] == "space"
+    assert datetime.fromisoformat(shown["next_at"]).hour == 18
+
+
+def test_the_scheduler_wakes_for_the_earliest_report_and_sleeps_without_any(env):
+    with env.engine.begin() as conn:
+        assert store.next_wake(conn) <= datetime.now(UTC)
+        store.change(conn, BOT, USER, state="stopped", now=datetime.now(UTC))
+        assert store.next_wake(conn) is None and store.due_watches(conn, datetime.now(UTC)) == []
+
+
+def test_three_unopened_reports_offer_weekly_once(env):
+    env.answer = ONE
+    for number in range(4):
+        env.titles = [f"Mission {number} reached a distinct orbit{number}"]
+        due(env)
+        run(env)
+    offers = [m for m in chat(env) if "once a week instead" in m]
+    assert len(offers) == 1 and "once a week instead" in chat(env)[2]
+
+
+def test_the_bots_next_turn_sees_the_report_until_it_answers(env, monkeypatch):
+    env.answer = ONE
+    run(env)
+    monkeypatch.setattr("llm_bawt.working_memory.turn.append_to_last_user", lambda messages, body: [*messages, body])
+    with env.engine.connect() as conn:
+        session = conn.execute(text("SELECT session_id FROM messages WHERE bot_id = :b"), {"b": BOT}).scalar_one()
+
+    def seen():
+        return topic_report_notice.add_topic_reports([], env.engine, bot_id=BOT, user_id=USER, session_id=session)
+
+    assert "Your first space report is ready" in seen()[0]
+    with env.engine.begin() as conn:
+        job.post_message(conn, bot_id=BOT, session_id=session, content="An ordinary reply")
+    assert seen() == []

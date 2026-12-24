@@ -1,0 +1,199 @@
+"""Running topic reports (TASK-4073): collect, write, post.
+
+The scheduler's one ``topic_reports`` row wakes when the earliest report is
+due. Setup, Start reports and Try now call :func:`run_soon` so nobody waits
+for the scheduler's next look.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import text
+
+from ...topic_reports import packet, sources, store, writer
+from ...utils.bot_partition import sanitize_table_name
+
+log = logging.getLogger(__name__)
+
+#: How old a story may be. Anything already seen is dropped whatever its age.
+WINDOW = {"daily": timedelta(days=3), "weekly": timedelta(days=8)}
+
+
+def _own_model(service: Any, bot: Any):
+    """``ask(prompt)`` on the bot's own model, with no tools and no conversation."""
+    from ...model_catalog import bot_model_ref
+    from ...models.message import Message
+
+    ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
+    client, _ = service._get_background_client(model_override=ref, job="topic_reports")
+    if client is None:
+        raise writer.ReportFailed("the bot's model can't be called outside a conversation")
+    return lambda prompt: client.query(
+        messages=[Message(role="user", content=prompt)], plaintext_output=True, stream=False,
+        max_tokens=writer.MAX_TOKENS, temperature=0.3)
+
+
+def publish(engine, bot_id: str, user_id: str, message: dict[str, Any] | None = None):
+    """Send every open window the report as it now is, and its new chat message."""
+    from ...sessions.session_events import publish_topic_report
+
+    with engine.connect() as conn:
+        shown = store.view(conn, bot_id, user_id)
+    if shown is not None:
+        publish_topic_report(bot_id, user_id, shown, message)
+    return shown
+
+
+def post_message(conn, *, bot_id: str, session_id: str, content: str) -> dict[str, Any]:
+    """Add a message in the bot's name to the user's chat."""
+    from ...memory.postgresql import ensure_bot_partitions
+
+    ensure_bot_partitions(conn, bot_id)  # this can be the first message the bot ever has
+    row = {"id": str(uuid.uuid4()), "content": content, "timestamp": time.time(), "session_id": session_id}
+    conn.execute(text(
+        "INSERT INTO messages (bot_id, id, role, content, timestamp, session_id, author_entity_type, author_entity_id)"
+        " VALUES (:bot, :id, 'assistant', :content, :timestamp, :session_id, 'bot', :author)"),
+        {**row, "bot": sanitize_table_name(bot_id), "author": bot_id})
+    return {**row, "role": "assistant", "replaced": False}
+
+
+def _still_last(conn, bot_id: str, message_id: str | None) -> bool:
+    """Whether a retried report can replace its own message: nothing was said since."""
+    return message_id is not None and conn.execute(text(
+        "SELECT 1 FROM messages m WHERE bot_id = :bot AND id = :id AND NOT EXISTS ("
+        " SELECT 1 FROM messages later WHERE later.bot_id = :bot AND later.session_id = m.session_id"
+        " AND later.timestamp > m.timestamp)"),
+        {"bot": sanitize_table_name(bot_id), "id": message_id}).first() is not None
+
+
+def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[str, Any]:
+    """Put the report in the user's chat. ``words(first)`` writes it."""
+    partition, replace = sanitize_table_name(bot_id), _still_last(conn, bot_id, report["message_id"])
+    first = conn.execute(text("SELECT 1 FROM messages WHERE bot_id = :bot AND id <> :own LIMIT 1"),
+                         {"bot": partition, "own": report["message_id"] if replace else ""}).first() is None
+    content = words(first)
+    if replace:
+        conn.execute(text("UPDATE messages SET content = :content WHERE bot_id = :bot AND id = :id"),
+                     {"content": content, "bot": partition, "id": report["message_id"]})
+        return {"id": report["message_id"], "content": content, "replaced": True}
+    row = post_message(conn, bot_id=bot_id, session_id=session_id, content=content)
+    conn.execute(text("UPDATE topic_reports SET message_id = :message WHERE id = :id"),
+                 {"message": row["id"], "id": report["id"]})
+    return row
+
+
+def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
+    """``(status, items, missing sources, stories to remember, sources that answered)``."""
+    topic, now = sources.TOPICS[watch["topic"]], datetime.now(UTC)
+    found, missing = sources.collect(topic)
+    if not found:
+        return "no_sources", [], missing, [], 0
+    with engine.connect() as conn:
+        seen = store.seen_stories(conn, watch["id"])
+        reported = [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
+    fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
+                         now=now, window=WINDOW[watch["cadence"]])
+    if not fresh:
+        return "nothing_new", [], missing, [], len(found)
+    offered = fresh[:packet.MAX_OFFERED]
+    with engine.begin() as conn:
+        store.set_writing(conn, watch, report["id"], items=writer.headlines(offered), missing=missing)
+    publish(engine, watch["bot_id"], watch["user_id"])
+    try:
+        items = writer.write(_own_model(service, bot), topic=topic, stories=offered, reported=reported)
+    except Exception as error:  # noqa: BLE001 - the reader gets the headlines instead
+        log.warning("Topic report for bot %s was not written: %s", bot.slug,
+                    error if isinstance(error, writer.ReportFailed) else type(error).__name__)
+        shown = offered[:writer.MAX_ITEMS]
+        return ("headlines", writer.headlines(offered), missing,
+                [(packet.story_key(story), story.title) for story in shown], len(found))
+    return ("written" if items else "nothing_new", items, missing,
+            [(packet.story_key(story), story.title) for story in fresh], len(found))
+
+
+def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
+    """Make one due report. Returns its status, or None when there was nothing to do."""
+    from ...bots import BotManager
+    from ...memory.postgresql_short_term import PostgreSQLShortTermManager
+    from ...utils.db import get_shared_engine
+
+    engine = get_shared_engine(service.config)
+    with engine.begin() as conn:
+        held = store.claim(conn, bot_id, user_id, now=datetime.now(UTC))
+    if held is None:
+        return None
+    watch, report = held
+    try:
+        publish(engine, bot_id, user_id)
+        bot = BotManager(service.config).get_bot(bot_id)
+        if bot is None:
+            raise LookupError(f"bot {bot_id} is gone")
+        status, items, missing, seen, answered = _collect_and_write(service, engine, bot, watch, report)
+        session_id = PostgreSQLShortTermManager(
+            service.config, bot_id, user_id, provision_schema=False).get_or_create_active_session()
+        now = datetime.now(UTC)
+        message = None
+        with engine.begin() as conn:
+            current = store.finish(conn, watch, report["id"], status=status, items=items, missing=missing,
+                                   seen=seen, now=now)
+            if current is None:
+                return None
+            # Paused or stopped meanwhile: the page has the report, the chat stays quiet.
+            if current["state"] == "on" and not (status == "no_sources" and report["message_id"]):
+                def words(first: bool) -> str:
+                    return _words(conn, current, report, bot.name, status, items, missing, answered, now, first)
+
+                message = _post(conn, bot_id=bot_id, session_id=session_id, report=report, words=words)
+        publish(engine, bot_id, user_id, message)
+        return status
+    except Exception:
+        with engine.begin() as conn:
+            store.release(conn, watch, now=datetime.now(UTC))
+        raise
+
+
+def _words(conn, watch, report, bot_name, status, items, missing, answered, now, first) -> str:
+    topic = sources.TOPICS[report["topic"]]
+    next_at = writer.when(watch["due_at"], watch["timezone"], now)
+    if first:
+        return writer.hello(name=bot_name, topic=topic, status=status, next_at=next_at)
+    return writer.message(topic=topic, status=status, items=items, missing=missing, answered=answered,
+                          slot=report["slot"], zone=watch["timezone"], next_at=next_at,
+                          offer_weekly=status in ("written", "headlines") and store.offer_weekly(conn, watch))
+
+
+def run_due(service: Any) -> dict[str, Any]:
+    """Every report due now. The result names no story."""
+    from ...utils.db import get_shared_engine
+    from ..maintenance_health import safe_detail
+
+    with get_shared_engine(service.config).connect() as conn:
+        due = store.due_watches(conn, datetime.now(UTC))
+    if not due:
+        return {"skipped": True, "reason": "No report is due"}
+    result: dict[str, Any] = {"reports": 0, "failed": []}
+    for bot_id, user_id in due:
+        try:
+            result["reports"] += run_watch(service, bot_id, user_id) is not None
+        except Exception as error:  # noqa: BLE001 - tried again later; the next one still runs
+            log.exception("Topic report for bot %s failed", bot_id)
+            result["failed"].append(f"{type(error).__name__}: {safe_detail(error)}")
+    if result["failed"] and not result["reports"]:
+        result["error"] = result["failed"][0]
+    return result
+
+
+def run_soon(service: Any, bot_id: str, user_id: str) -> None:
+    """Make this user's due report now, on its own thread."""
+    def run() -> None:
+        try:
+            run_watch(service, bot_id, user_id)
+        except Exception:  # noqa: BLE001 - released above; the scheduler tries again
+            log.exception("Topic report for bot %s failed", bot_id)
+
+    threading.Thread(target=run, name="topic-report", daemon=True).start()

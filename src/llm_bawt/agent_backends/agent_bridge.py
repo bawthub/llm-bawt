@@ -36,6 +36,7 @@ from .bridge_run_events import (
     steer_lifecycle_item,
 )
 from ..seed_framing import resolve_seed_framing
+from ..computer_access import turn_lock, with_locked_notice
 from ..room_freeze_notice import room_freeze_state, with_room_freeze_notice
 from ..turn_cutoff_notice import with_cutoff_notice
 from ..service.turn_stream_context import (
@@ -345,6 +346,7 @@ class AgentBridgeBackend(AgentBackend):
         # holds the SDK's "user rejected" text for the killed tool call; say
         # plainly that it was the system, before the agent reads it as a person.
         room_freeze = None
+        computer_state = None
         if resume is None:
             prompt = with_cutoff_notice(
                 prompt, engine=_turn_log_engine(),
@@ -360,6 +362,13 @@ class AgentBridgeBackend(AgentBackend):
             )
             prompt = with_room_freeze_notice(
                 prompt, room_freeze, bot_id=str(config.get("bot_id") or "").strip() or None,
+                reset_action=config.get("bridge_reset_action"),
+            )
+            # TASK-4073: while computer access is off, the bridge starts the turn
+            # without the tools that reach the computer.
+            computer_state = turn_lock(_turn_log_engine(), self.name)
+            prompt = with_locked_notice(
+                prompt, computer_state, bot_id=str(config.get("bot_id") or "").strip() or None,
                 reset_action=config.get("bridge_reset_action"),
             )
 
@@ -383,7 +392,7 @@ class AgentBridgeBackend(AgentBackend):
                 config, backend=self.name, prompt=prompt, session_key=session_key,
                 request_id=request_id, attachments=attachments,
                 trigger_message_id=trigger_message_id, room_freeze=room_freeze,
-                seed_framing=seed_framing, remote_mcp=remote_mcp,
+                computer_access=computer_state, seed_framing=seed_framing, remote_mcp=remote_mcp,
                 private_session=_private_session(config.get("thread_session_id")),
                 on_house_fallback=house_fallback_for(config),
             )

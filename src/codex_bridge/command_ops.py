@@ -6,6 +6,7 @@ import logging
 import os
 from typing import Any
 
+from agent_bridge import computer_lock
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.private_home import FIELD as PRIVATE_FIELD, codex_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, with_note
@@ -239,6 +240,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     self._session_queue.cancel_event(session_key) if session_key else None
                 )
                 fresh_session_retry = False
+                computer_locked = computer_lock.is_locked(fields.get(computer_lock.FIELD))
                 # A fresh thread opens on the app's seed before its first turn.
                 seed_pending = bool(seed) and not resume_id
                 seeded_id: str | None = None
@@ -267,7 +269,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         from .context_window import compact_config_overrides
                         # TASK-2610: granted remote MCP servers, only with a turn capability.
                         from agent_bridge.remote_mcp import FIELD as REMOTE_MCP_FIELD, parse_remote_mcp
-                        from .local_plugins import remote_mcp_config_overrides
+                        from .local_plugins import configured_mcp_servers, remote_mcp_config_overrides
                         remote_mcp = (parse_remote_mcp(fields.get(REMOTE_MCP_FIELD))
                                       if task_turn_capability else ())
                         config_overrides = (
@@ -277,6 +279,8 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             ),
                             *compact_config_overrides(fields.get("compact_threshold")),
                             *remote_mcp_config_overrides(remote_mcp),
+                            *(computer_lock.codex_overrides(configured_mcp_servers(codex_environment))
+                              if computer_locked else ()),
                         )
                     except CodexMcpContextConfigError as context_error:
                         seq += 1
@@ -304,6 +308,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             codex_environment, config_overrides, seed, seed_framing,
                             model=model, bot_slug=bot_slug,
                             thread_session_id=thread_session_id, reset_evidence=reset_evidence,
+                            computer_locked=computer_locked,
                         )
                         resume_id = seeded_id
                         if reset_evidence is not None and reset_evidence.reset_only:
@@ -376,6 +381,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             thread_session_id=thread_session_id,
                             reset_evidence=reset_evidence,
                             config_overrides=config_overrides,
+                            computer_locked=computer_locked,
                         )
                         break
 
@@ -471,7 +477,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
     async def _seed_fresh_thread(
         self, environment: dict[str, str], config_overrides: tuple[str, ...],
         seed: list[dict], framing: Any, *, model: str, bot_slug: str,
-        thread_session_id: str | None, reset_evidence: Any,
+        thread_session_id: str | None, reset_evidence: Any, computer_locked: bool = False,
     ) -> str:
         """Open, seed and bind a fresh provider thread; return its id.
 
@@ -487,6 +493,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
             seeded_id = await seed_thread(
                 self, environment, config_overrides, model=model, cwd=self._cwd,
                 messages=seed, framing=framing, timeout=self._request_timeout,
+                computer_locked=computer_locked,
             )
             if reset_evidence is not None:
                 await reset_evidence.bind(self, bot_id=bot_slug, provider_id=seeded_id, model=model)

@@ -562,6 +562,18 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "agents.computer_locked_notice": PromptDefinition(
+        key="agents.computer_locked_notice",
+        title="Agent Computer Access Off Notice",
+        category="agent_execution",
+        metadata={
+            "notes": (
+                "Prefixed to every agent turn while computer access is off, the state a "
+                "new install starts in. It only explains: the tools are taken away in "
+                "code (agent_bridge.computer_lock), whatever this says. TASK-4073."
+            ),
+        },
+    ),
     "agents.room_freeze_notice": PromptDefinition(
         key="agents.room_freeze_notice",
         title="Agent In-the-Room Freeze Notice",
@@ -1152,20 +1164,31 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "and the bot then owns its own copy. Keep it owner-neutral."
         )},
     ),
-    "setup.first_chat": PromptDefinition(
-        key="setup.first_chat",
-        title="Setup: First Chat",
-        category="setup",
-        metadata={"notes": "One private trigger for the opted-in first bot's welcome turn."},
+    "agents.topic_report_notice": PromptDefinition(
+        key="agents.topic_report_notice",
+        title="Report the App Posted",
+        category="agents",
+        required_vars=("reports",),
+        metadata={"notes": "Added to an agent's next turn after the app posts a report as it (TASK-4073)."},
     ),
-    "setup.orientation": PromptDefinition(
-        key="setup.orientation",
-        title="Setup: Orientation",
-        category="setup",
+    "reports.topic": PromptDefinition(
+        key="reports.topic",
+        title="Daily Topic Report",
+        category="reports",
+        required_vars=("topic", "max_items", "stories", "reported"),
         metadata={"notes": (
-            "Guidance for the opted-in setup conversation, including later turns. "
-            "Bot overrides take precedence. For pinned agents, edits are picked up "
-            "at the next prompt refresh in that conversation (e.g. after /compact)."
+            "One tool-less call on the reporting bot's own model (TASK-4073). The app supplies the "
+            "stories, checks every number against them and adds the links itself."
+        )},
+    ),
+    "setup.first_week": PromptDefinition(
+        key="setup.first_week",
+        title="Setup: First Week",
+        category="setup",
+        required_vars=("facts", "voice"),
+        metadata={"notes": (
+            "Added to the coordinator's system prompt for seven days after setup (TASK-4073). "
+            "facts is what the installer's own check recorded."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

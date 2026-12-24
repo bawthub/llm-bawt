@@ -84,7 +84,6 @@ def test_first_bot_defaults_prompt_comes_from_the_registry():
     assert response.status_code == 200
     assert response.json() == {
         "default_system_prompt": "Operator-edited agent prompt",
-        "supports_orientation": True,
         "bot_type": "agent",
         "agent_backend": "claude-code",
     }
@@ -292,34 +291,22 @@ def test_custom_bot_on_an_existing_install_gets_no_role():
     assert "tags" not in env.persist.call_args.args[0]
 
 
-@pytest.mark.parametrize("guide_me", [True, False])
-def test_setup_orientation_receives_only_bound_user_and_is_announced_after_create(guide_me):
-    dispatcher = MagicMock()
-    record = SimpleNamespace(id="orientation-delivery") if guide_me else None
-    connection = object()
-    profile = SimpleNamespace(slug="helper")
-
-    async def _persist(_payload, *, create_only, on_create):
-        assert create_only
-        on_create(connection, profile)
-        dispatcher.announce_admitted.assert_not_called()
-        return {"slug": "helper"}
-
-    with (
-        _first_bot_env(persist=AsyncMock(side_effect=_persist)) as env,
-        patch.object(setup_routes, "prepare_first_chat", return_value="Welcome"),
-        patch.object(setup_routes, "_write_first_bot_settings"),
-        patch.object(setup_routes, "record_choice", return_value=record) as choice,
-    ):
-        env.service._inter_bot_dispatcher = dispatcher
-        response = _client().post("/v1/setup/first-bot?user_id=setup-owner", json={**_FIRST_BOT, "guide_me": guide_me})
-    assert response.status_code == 200, response.text
-    choice.assert_called_once_with(connection, profile, opted_in=guide_me, user_id="setup-owner",
-                                  prompt="Welcome" if guide_me else None, store=dispatcher.store)
-    if guide_me:
-        dispatcher.announce_admitted.assert_called_once_with(record)
-    else:
-        dispatcher.announce_admitted.assert_not_called()
+@pytest.mark.parametrize("topic", ["space", None])
+@pytest.mark.parametrize("already_there", [False, True])
+def test_the_first_job_starts_for_the_signed_in_person(topic, already_there):
+    persist = AsyncMock(side_effect=HTTPException(409, "exists") if already_there else None,
+                        return_value={"slug": "helper"})
+    store = MagicMock()
+    with _first_bot_env(persist=persist), patch.object(setup_routes.first_run, "start") as start, \
+            patch.object(setup_routes, "_record_first_default_bot"), \
+            patch.object(setup_routes, "get_bot_profile_store", return_value=store):
+        response = _client().post("/v1/setup/first-bot?user_id=setup-owner",
+                                  json={**_FIRST_BOT, "first_job": {"topic": topic, "timezone": "UTC"}})
+    assert response.status_code == (409 if already_there else 200), response.text
+    start.assert_called_once()
+    assert start.call_args.args[1] == "helper"
+    assert start.call_args.kwargs["user_id"] == "setup-owner"
+    assert start.call_args.kwargs["job"].topic == topic
 
 
 @pytest.mark.parametrize(("existing_default", "env_default", "expected"), [
@@ -331,7 +318,7 @@ def test_setup_orientation_receives_only_bound_user_and_is_announced_after_creat
     ('"gone"', "", "helper"),
     (None, "gone", "helper"),
 ])
-def test_welcome_recovery_can_see_settings_as_soon_as_it_can_see_the_delivery(
+def test_the_default_and_preferences_are_saved_with_the_first_bot(
     tmp_path, existing_default, env_default, expected,
 ):
     from sqlalchemy import create_engine, text
@@ -347,17 +334,12 @@ def test_welcome_recovery_can_see_settings_as_soon_as_it_can_see_the_delivery(
         if existing_default is not None:
             conn.execute(text("INSERT INTO runtime_settings VALUES ('global', '*', 'default_bot', :value, NULL)"),
                          {"value": existing_default})
-    dispatcher = MagicMock()
-    record = SimpleNamespace(id="welcome")
     observed = []
 
     async def persist(payload, *, create_only, on_create):
         assert create_only
         with engine.begin() as conn:
             on_create(conn, SimpleNamespace(slug=payload["slug"]))
-        # A recovery sweep can already claim the delivery at this point; it
-        # needn't wait for the route's explicit announcement.
-        dispatcher.announce_admitted.assert_not_called()
         with engine.connect() as conn:
             rows = conn.execute(text("SELECT key, value_json FROM runtime_settings"))
             observed.append({key: value for key, value in rows})
@@ -365,23 +347,19 @@ def test_welcome_recovery_can_see_settings_as_soon_as_it_can_see_the_delivery(
 
     with (
         _first_bot_env(persist=AsyncMock(side_effect=persist)) as env,
-        patch.object(setup_routes, "prepare_first_chat", return_value="Welcome"),
-        patch.object(setup_routes, "record_choice", return_value=record),
         patch.object(setup_routes, "get_runtime_settings_store", return_value=MagicMock()),
     ):
         env.service.config.DEFAULT_BOT = env_default
-        env.service._inter_bot_dispatcher = dispatcher
         response = _client().post("/v1/setup/first-bot?user_id=setup-owner",
-                                  json={**_FIRST_BOT, "guide_me": True, "voice_enabled": False})
+                                  json={**_FIRST_BOT, "voice_enabled": False})
     assert response.status_code == 200, response.text
     assert observed == [{"tenant.voice_enabled": "false", **({"default_bot": f'"{expected}"'} if expected else {})}]
-    dispatcher.announce_admitted.assert_called_once_with(record)
     engine.dispose()
 
 
-def test_orientation_requires_bound_person_before_persisting():
+def test_a_first_job_needs_a_signed_in_person():
     with _first_bot_env() as env:
-        response = _client().post("/v1/setup/first-bot", json={**_FIRST_BOT, "guide_me": True})
+        response = _client().post("/v1/setup/first-bot", json={**_FIRST_BOT, "first_job": {"topic": "space"}})
     assert response.status_code == 403
     env.persist.assert_not_awaited()
 
@@ -503,7 +481,7 @@ def test_first_bot_passes_through_duplicate_slug_conflict():
     assert response.json()["detail"] == "Bot 'helper' already exists"
 
 
-def test_first_bot_persists_preferences_without_legacy_client_choosing_orientation():
+def test_first_bot_persists_preferences_and_an_older_client_starts_no_first_job():
     conn = object()
 
     async def _persist(payload, *, create_only, on_create):
@@ -513,7 +491,7 @@ def test_first_bot_persists_preferences_without_legacy_client_choosing_orientati
     with (
         _first_bot_env(persist=AsyncMock(side_effect=_persist)) as env,
         patch.object(setup_routes, "_write_first_bot_settings") as write,
-        patch.object(setup_routes, "record_choice") as choice,
+        patch.object(setup_routes.first_run, "start") as choice,
     ):
         response = _client().post(
             "/v1/setup/first-bot",

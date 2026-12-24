@@ -699,6 +699,11 @@ class ToolExecutor:
 
     def _execute_web_fetch(self, tool_call: ToolCall) -> str:
         """Execute web fetch tool - retrieve web page content."""
+        from ..computer_access import tools_held
+
+        if self._provenance_store() is not None and tools_held():
+            # The fetcher runs on this computer, so it reaches the home network.
+            return format_tool_result(tool_call.name, None, error="Computer access is off.")
         if not self.web_fetch_client:
             self._ensure_web_fetch_client()
         if not self.web_fetch_client:

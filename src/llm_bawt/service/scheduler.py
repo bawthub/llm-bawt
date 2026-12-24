@@ -48,6 +48,7 @@ class JobType(str, Enum):
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
     DREAMS = "dreams"
+    TOPIC_REPORTS = "topic_reports"
 
 
 MAX_CONCURRENT_JOBS = 2
@@ -477,6 +478,12 @@ class JobScheduler:
                 if db_job and not interrupted and job.job_type != JobType.IDLE_CONTEXT_RESET:
                     db_job.last_run_at = start_time
                     db_job.next_run_at = start_time + timedelta(minutes=db_job.interval_minutes)
+                    if job.job_type == JobType.TOPIC_REPORTS:
+                        from ..topic_reports.store import next_wake
+
+                        # Each report has its own time of day; the interval is
+                        # only how long the job sleeps when there are none.
+                        db_job.next_run_at = min(db_job.next_run_at, next_wake(session) or db_job.next_run_at)
                     session.add(db_job)
                 
                 session.commit()
@@ -652,6 +659,14 @@ class JobScheduler:
 
                 return dream_due(self.engine, job.bot_id, quiet_hours=config["quiet_hours"])
 
+            if job.job_type == JobType.TOPIC_REPORTS:
+                from ..topic_reports.store import due_watches
+
+                with self.engine.connect() as conn:
+                    if due_watches(conn, datetime.now(timezone.utc)):
+                        return True, "A report is due"
+                return False, "No report is due"
+
             if job.job_type == JobType.PROFILE_MAINTENANCE:
                 entity_type = config.get("entity_type", "user")
                 entity_id = profile_entity(config.get("entity_id"), entity_type)
@@ -707,6 +722,7 @@ class JobScheduler:
             create_tool_result_gc_task,
             create_guidance_run_task,
             create_dreams_task,
+            create_topic_reports_task,
         )
 
         if job.job_type == JobType.PROFILE_MAINTENANCE:
@@ -761,6 +777,8 @@ class JobScheduler:
             )
         elif job.job_type == JobType.DREAMS:
             return create_dreams_task(bot_id=job.bot_id, quiet_hours=config["quiet_hours"])
+        elif job.job_type == JobType.TOPIC_REPORTS:
+            return create_topic_reports_task()
         elif job.job_type == JobType.HARNESS_VERSION_CHECK:
             return create_harness_version_check_task(
                 config=config,
@@ -913,6 +931,15 @@ def init_default_jobs(engine, config) -> None:
             job_type=JobType.DREAMS, bot_id=WILDCARD_BOT_ID,
             enabled=config.SCHEDULER_ENABLED, interval_minutes=15,
         ))
+
+        # TASK-4073: wakes when the earliest topic report is due.
+        if session.exec(select(ScheduledJob).where(
+                ScheduledJob.job_type == JobType.TOPIC_REPORTS)).first() is None:
+            session.add(ScheduledJob(
+                job_type=JobType.TOPIC_REPORTS, bot_id=SYSTEM_BOT_ID,
+                enabled=config.SCHEDULER_ENABLED, interval_minutes=60,
+            ))
+            session.commit()
 
         # TASK-231: nightly media_assets GC. Single global job (bot_id="system"
         # — it scans the whole table, not per-bot). Runs once a day at 04:00

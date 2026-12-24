@@ -38,8 +38,8 @@ from ...prompt_text import prompt_text
 from ...seeding import FIRST_BOT_AGENT_BACKEND, seed_tenant
 from ..agent_runtime import check_agent_runtime
 from ...seeding.setup_role_dependencies import install_missing_roles
+from .. import first_run
 from ..setup_coordinator import read_coordinators
-from ..setup_orientation import prepare_first_chat, record_choice
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import NEW_BOT_SLUG_PATTERN
 from ..dependencies import get_bot_profile_store, get_runtime_settings_store, get_service
@@ -58,6 +58,7 @@ class TenantPreferences(BaseModel):
     exposure: str | None = Field(default=None, pattern=r"^(private|public)$")
     domains: list[str] | None = Field(default=None, max_length=10)
     voice_enabled: bool | None = None
+    install_facts: first_run.InstallFacts | None = None
 
     @field_validator("domains")
     @classmethod
@@ -91,7 +92,7 @@ class FirstBotRequest(TenantPreferences):
     # Same shape as the admin bot-profile create (palette key / avatar ref).
     color: str | None = Field(default=None, max_length=64)
     avatar: str | None = Field(default=None, max_length=2048)
-    guide_me: bool | None = None  # Omitted by older clients; never infer consent server-side.
+    first_job: first_run.FirstJob | None = None
 
 
 def _setup_preferences(body: TenantPreferences | None) -> dict[str, object]:
@@ -101,6 +102,8 @@ def _setup_preferences(body: TenantPreferences | None) -> dict[str, object]:
         "tenant.exposure": body.exposure,
         "tenant.domains": body.domains,
         "tenant.voice_enabled": body.voice_enabled,
+        first_run.FACTS_KEY: (body.install_facts.model_dump(exclude_none=True)
+                              if body.install_facts is not None else None),
     }
     return {key: value for key, value in values.items() if value is not None}
 
@@ -190,6 +193,12 @@ async def apply_tenant_seed(body: TenantSeedRequest | None = None):
     return {"ok": True, "report": report, "preferences": preferences}
 
 
+@router.get("/v1/setup/first-run", tags=["Setup"])
+def get_first_run():
+    """What setup chose, what the installer found, and the coordinator's own first task."""
+    return first_run.view(get_service().config)
+
+
 @router.get("/v1/setup/agent-runtime", tags=["Setup"])
 async def get_agent_runtime():
     """Whether the agent bridge answers a strict ping now. Always 200; see ``ready``."""
@@ -207,7 +216,6 @@ async def get_first_bot_defaults():
         raise _http_error(exc, what="First bot defaults") from exc
     return {
         "default_system_prompt": prompt,
-        "supports_orientation": True,
         "bot_type": "agent",
         "agent_backend": FIRST_BOT_AGENT_BACKEND,
     }
@@ -230,25 +238,16 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
             raise HTTPException(status_code=503, detail=f"Agent runtime not ready: {runtime.detail}")
         actor = profile_actor(http_request, user_id)
         audience = user_id.strip() if user_id and actor == user_id.strip() else None
-        if body.guide_me and (not audience or actor.startswith("bot:")):
-            raise HTTPException(status_code=403, detail="Choose an administrator before starting the introduction")
-        dispatcher = getattr(service, "_inter_bot_dispatcher", None)
-        prompt = await run_in_threadpool(prepare_first_chat, service.config) if body.guide_me else None
-        delivery = None
+        job = body.first_job
+        if job and (not audience or actor.startswith("bot:")):
+            raise HTTPException(status_code=403, detail="Choose an administrator before the first job")
         preferences = _setup_preferences(body)
         # A new install's only bot is its coordinator (TASK-4069).
         team = await run_in_threadpool(read_coordinators, service.config)
         role, missing_roles = team.custom_bot_role() if team.required else (None, ())
 
         def finish_create(conn, profile):
-            nonlocal delivery
-            # A recovery sweep can claim the row at commit, before announcement.
             _write_first_bot_settings(conn, service.config, profile.slug, preferences)
-            if body.guide_me is not None:
-                delivery = record_choice(
-                    conn, profile, opted_in=body.guide_me, user_id=audience,
-                    prompt=prompt, store=dispatcher.store if dispatcher is not None else None,
-                )
 
         try:
             bot = await _persist_bot_profile({
@@ -283,12 +282,11 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
             # Never overwrites a default that names a saved bot (TASK-2404).
             if exc.status_code == 409:
                 await run_in_threadpool(_record_first_default_bot, service, body.slug)
+                if job and await run_in_threadpool(get_bot_profile_store(service.config).get, body.slug):
+                    await run_in_threadpool(first_run.start, service, body.slug, user_id=audience, job=job)
             raise
-        if delivery is not None:
-            try:
-                dispatcher.announce_admitted(delivery)
-            except Exception:
-                log.exception("First chat announcement failed; dispatcher will recover the durable row")
+        if job:
+            await run_in_threadpool(first_run.start, service, body.slug, user_id=audience, job=job)
     except Exception as exc:  # noqa: BLE001 — mapped to HTTP below
         raise _http_error(exc, what="First bot setup") from exc
 
