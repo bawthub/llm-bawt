@@ -72,6 +72,29 @@ def test_delete_and_purge_removes_profile_tags_and_data_in_one_commit(db):
     assert count(db, "SELECT count(*) FROM bot_profile_changes WHERE bot_slug='source'") == 1
 
 
+def test_purge_takes_private_facts_captured_requests_and_unshared_result_files(db, monkeypatch):
+    from llm_bawt.service import tool_call_store
+
+    files = {"only-source": 1, "shared": 1}
+    monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend",
+                        lambda: type("Files", (), {"delete": staticmethod(files.pop)}))
+    with db.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO entity_profile_attributes VALUES "
+                             "('USER','person','source'),('USER','person','dash'),('USER','person',NULL)")
+        conn.exec_driver_sql("INSERT INTO turn_egress_requests VALUES ('t-source','a'),('t-dash','b')")
+        conn.exec_driver_sql("INSERT INTO tool_call_records(id,bot_id,result_blob_key) VALUES "
+                             "(11,'source','only-source'),(12,'source','shared'),(13,'dash','shared')")
+    preview_rows = {r["key"]: r for r in preview.preview_bot_purge(db, "source")["inventory"]}
+    assert preview_rows["private_user_facts"]["count"] == preview_rows["turn_egress_requests"]["count"] == 1
+
+    deleted = run(db, delete_profile=False)["deleted_rows"]
+
+    assert deleted["private_user_facts"] == deleted["turn_egress_requests"] == deleted["tool_result_files"] == 1
+    assert count(db, "SELECT count(*) FROM entity_profile_attributes WHERE entity_id='person'") == 2
+    assert count(db, "SELECT turn_id FROM turn_egress_requests") == "t-dash"
+    assert list(files) == ["shared"]
+
+
 def test_standalone_purge_keeps_profile_and_tags(db):
     result = run(db, delete_profile=False)
     assert result["profile_deleted"] is False

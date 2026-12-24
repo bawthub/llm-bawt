@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/7"
+SCOPE_VERSION = "bot-purge/8"
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ DELETED = (
                     "CAST(entity_type AS TEXT) IN ('BOT','bot') AND entity_id=:slug", "deleted",
                     "Bot-typed entity rows only; same-ID USER/user rows are retained.")
       for t in ("entity_profile_attributes", "entity_profiles")),
+    InventorySpec("private_user_facts", "entity_profile_attributes", ("owner_bot_id",), "owner_bot_id=:slug", "deleted",
+                  "Facts this bot learned about a person and kept private to itself; shared facts are retained."),
     *(InventorySpec(t, t, ("job_id",), _JOB_PREDICATE, "deleted",
                     "Ownership follows the exact bot's scheduled job, not the child's bot_id or status.", _JOB_DEP)
       for t in ("prompt_occurrences", "prompt_schedules", "job_runs")),
@@ -52,6 +54,9 @@ DELETED = (
                   "tool_call_record_id IN (SELECT id FROM tool_call_records WHERE bot_id=:slug)", "deleted",
                   "Legacy payloads selected through owned tool records, not shared content-addressed blobs.",
                   (("tool_call_records", ("id", "bot_id")),)),
+    InventorySpec("turn_egress_requests", "turn_egress_requests", ("turn_id",),
+                  "turn_id IN (SELECT id FROM turn_logs WHERE bot_id=:slug)", "deleted",
+                  "Captured provider request bodies of this bot's turns.", (("turn_logs", ("id", "bot_id")),)),
     owned("tool_call_records"), owned("llm_response_records"), owned("worker_lifecycle_records"), owned("turn_logs"),
     owned("session_resumption_receipts"), owned("companion_digests"), owned("companion_moments"),
     owned("companion_moment_cursors"),
@@ -96,7 +101,21 @@ RETAINED = (
         "working_memory_task_suppressions", "message_route_eligibility", "talk_reply_subscriptions",
         "recall_evidence_ledgers", "notify_log", "ops_resume_notices", "system_events",
         "task_chain_checks", "task_chain_breaks", "task_chain_holds",
+        "bot_admin_calls", "commit_authoring_turns", "gate_escalations", "gate_members",
+        "guidance_run_receipts", "history_read_cursors", "message_author_backfill_audit",
+        "tool_approval_decisions", "utility_usage",
     )),
+    owned("approval_approver_fanout", "approver_bot_id", disposition="retained", reason=_RETAINED_REASON),
+    owned("bot_slug_aliases", "bot_slug", disposition="retained", reason="A purge is refused while retired aliases still point at the bot."),
+    owned("playground_artifacts", "sender_bot_id", disposition="retained", reason="Items the bot sent stay in the user's Playground."),
+    owned("skill_managed_bots", "bot_slug", disposition="retained", reason=_RETAINED_REASON),
+    InventorySpec("schedule_references", "prompt_schedules", ("creator_bot_id", "task_owner_bot_id"),
+                  "creator_bot_id=:slug OR task_owner_bot_id=:slug", "retained",
+                  "Other bots' schedules this bot created or is linked to; its own schedules are deleted above."),
+    InventorySpec("system_event_actor", "system_events", ("actor_id", "actor_type"),
+                  "actor_id=:slug AND CAST(actor_type AS TEXT) IN ('bot','BOT','agent')", "retained", _RETAINED_REASON),
+    InventorySpec("working_memory_change_actor", "working_memory_changes", ("actor_id", "actor_kind"),
+                  "actor_id=:slug AND actor_kind='bot'", "retained", _RETAINED_REASON),
     scoped("skill_assignments", disposition="retained", reason=_RETAINED_REASON),
     scoped("mcp_server_grants", disposition="retained", reason=_RETAINED_REASON),
     owned("message_routes", "selected_bot_id", disposition="retained", reason="Routing receipts are retained; other actor references are not exhaustively counted."),
@@ -122,7 +141,7 @@ PROFILE_DELETED = {
 # ownership/exclusive bytes or cross-store counts. Unknown never means zero.
 UNKNOWN = {
     "bawthub_associations": "External database task/session/turn associations are untouched and not inspected.",
-    "object_storage_and_media": "Shared/user-owned media, attachments and content-addressed blobs are untouched; exclusive ownership/physical bytes unknown.",
+    "object_storage_and_media": "Media and attachments are untouched; their exclusive ownership/physical bytes are unknown. Stored large tool results no other record uses are deleted.",
     "redis_and_bridge_state": "Redis, agent session/run keys, providers and bridge-local files are not inspected or drained.",
     "backups": "Backup copies and historical exports are untouched and not inspected.",
     "indirect_and_unmapped_references": "Indirect approval/gate/audit/working-memory references and future stores are not exhaustively inventoried; no complete erasure claim.",

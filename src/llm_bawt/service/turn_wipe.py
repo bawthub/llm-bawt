@@ -7,6 +7,11 @@ trigger (user prompt), its assistant reply and any input sent while it ran
 ``tool_call_records`` keyed by the turn. Any archived copies of those message
 rows are removed too, then the turn log row itself, so nothing re-injects them.
 
+Other copies of the turn's text go with it: captured provider requests, stored
+large tool results, worker summaries, asked questions, the reply's recording,
+and the text of the queue rows that carried its messages. A queue row itself
+stays as a receipt, and so do approval and changed-file records.
+
 Derived rows go too: summaries covering the turn (their other sources are
 marked unsummarized to rebuild), traits and companion moments sourced from the
 wiped messages, and the companion digests over a deleted summary. Agent bots (Claude/Codex bridges) also keep
@@ -20,9 +25,16 @@ from typing import Any
 from sqlalchemy import text
 
 from ..utils.bot_partition import sanitize_table_name
+from .tool_call_store import delete_unreferenced_blobs
 
 # A turn still writing would re-create its reply after the wipe.
 ACTIVE_STATUSES = frozenset({"streaming", "running", "pending"})
+
+#: What a finished queue row shows instead of a wiped message.
+WIPED_TEXT = "[Message deleted]"
+#: Rows that hold a turn's text, keyed by ``turn_id``. Not every install has each.
+_TURN_TEXT_TABLES = ("turn_egress_requests", "worker_lifecycle_records", "chat_pending_questions",
+                     "response_audio")
 
 
 class TurnNotFound(LookupError):
@@ -66,10 +78,20 @@ def wipe_turn(engine: Any, turn_id: str) -> dict[str, Any]:
         archived = conn.execute(text(
             "DELETE FROM forgotten_messages WHERE bot_id = :bot AND id = ANY(:ids) RETURNING id"),
             params).fetchall() if ids else []
+        if _has(conn, "tool_call_result_payloads"):
+            conn.execute(text(
+                "DELETE FROM tool_call_result_payloads WHERE tool_call_record_id IN "
+                "(SELECT id FROM tool_call_records WHERE turn_id = :turn)"), params)
         tools = conn.execute(text(
-            "DELETE FROM tool_call_records WHERE turn_id = :turn RETURNING id"), params).fetchall()
+            "DELETE FROM tool_call_records WHERE turn_id = :turn RETURNING id, result_blob_key"),
+            params).fetchall()
+        for table in _TURN_TEXT_TABLES:
+            if _has(conn, table):
+                conn.execute(text(f"DELETE FROM {table} WHERE turn_id = :turn"), params)
+        _blank_deliveries(conn, [str(i) for i in ids])
         conn.execute(text("DELETE FROM turn_logs WHERE id = :turn"), params)
         derived = _wipe_derived(conn, turn.bot_id, params["bot"], [str(i) for i in ids])
+    delete_unreferenced_blobs(engine, [r.result_blob_key for r in tools])
     return {
         "turn_id": turn_id,
         "bot_id": turn.bot_id,
@@ -92,6 +114,29 @@ def _unshared(conn: Any, turn_id: str, bot_id: str, ids: list[str]) -> list[str]
         "AND assistant_message_id = ANY(:ids)"),
         {"id": turn_id, "bot": bot_id, "ids": ids})}
     return [i for i in ids if i not in shared]
+
+
+def _blank_deliveries(conn: Any, ids: list[str]) -> None:
+    """Take a wiped message's text out of the finished queue rows that carried it.
+
+    A batch's first row also holds the combined text of the messages sent with
+    it. A pending restart retry is dropped: it would send the wiped message again.
+    """
+    if not ids or not _has(conn, "inter_bot_deliveries"):
+        return
+    conn.execute(text(
+        "UPDATE inter_bot_deliveries SET message = :gone, "
+        "payload_json = (payload_json - 'client_system_context') || jsonb_build_object('messages', "
+        "  jsonb_build_array(jsonb_build_object('role', 'user', 'content', CAST(:gone AS text)))), "
+        "metadata_json = metadata_json - 'restart_retry_pending' "
+        "WHERE user_message_id = ANY(:ids) AND status IN ('DELIVERED', 'FAILED', 'CANCELLED')"),
+        {"gone": WIPED_TEXT, "ids": ids})
+    conn.execute(text(
+        "UPDATE inter_bot_deliveries SET metadata_json = metadata_json - 'batch_prompt' "
+        "WHERE metadata_json ? 'batch_prompt' AND status IN ('DELIVERED', 'FAILED', 'CANCELLED') "
+        "AND (user_message_id = ANY(:ids) OR id IN "
+        "(SELECT batch_head_id FROM inter_bot_deliveries WHERE user_message_id = ANY(:ids)))"),
+        {"ids": ids})
 
 
 def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dict[str, Any]:

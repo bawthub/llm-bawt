@@ -123,3 +123,51 @@ def test_wipe_drops_summary_derived_from_mid_turn_input(chat):
 
     assert result["summaries_deleted"] == 1 and result["messages_resummarize"] == 1
     assert chat.ids() == {other}
+
+
+def test_wipe_takes_every_other_copy_of_the_text(chat, monkeypatch):
+    from llm_bawt.inter_bot_delivery_schema import bootstrap_delivery_schema
+    from llm_bawt.service import tool_call_store
+    from llm_bawt.service.egress_capture_store import EgressCaptureStore
+
+    files = {"mine": 1, "shared": 1}
+    monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend",
+                        lambda: type("Files", (), {"delete": staticmethod(files.pop)}))
+    with chat.engine.begin() as conn:
+        bootstrap_delivery_schema(conn)
+    captures = EgressCaptureStore(chat.engine)
+    captures.ensure_schema()
+    q, a, other = chat.say("secret words"), chat.say("a", "assistant"), chat.say("other")
+    wiped, kept = chat.turn(q, a), chat.turn(other)
+    with chat.engine.begin() as conn:
+        for turn in (wiped, kept):
+            conn.execute(text(
+                "INSERT INTO turn_egress_requests (turn_id, request_id, seq, attempt, body_bytes, body_sha256, "
+                "body_json, body_state, captured_at) VALUES (:t, :t, 1, 1, 1, 'x', 'secret words', 'retained', NOW())"),
+                {"t": turn})
+        for turn, key in ((wiped, "mine"), (wiped, "shared"), (kept, "shared")):
+            conn.execute(text(
+                "INSERT INTO tool_call_records (created_at, turn_id, bot_id, tool_name, result_blob_key, "
+                "result_payload_available, iteration) VALUES (NOW(), :t, :b, 'x', :k, TRUE, 1)"),
+                {"t": turn, "b": chat.bot, "k": key})
+        for mid, status in ((q, "DELIVERED"), (other, "DELIVERED")):
+            conn.execute(text(
+                "INSERT INTO inter_bot_deliveries (id, sender_bot_id, target_bot_id, author_entity_id, message, "
+                "payload_json, metadata_json, user_message_id, turn_id, status) VALUES "
+                "(:m, 'user', :b, 'user', 'secret words', CAST(:p AS jsonb), CAST(:meta AS jsonb), :m, :m, :s)"),
+                {"m": mid, "b": chat.bot, "s": status,
+                 "p": '{"stream": true, "client_system_context": "secret words", '
+                      '"messages": [{"role": "user", "content": "secret words"}]}',
+                 "meta": '{"batch_prompt": "secret words", "kept": 1}'})
+
+    wipe_turn(chat.engine, wiped)
+
+    with chat.engine.connect() as conn:
+        rows = {r.id: r for r in conn.execute(text(
+            "SELECT id, message, payload_json, metadata_json FROM inter_bot_deliveries "
+            "WHERE target_bot_id = :b"), {"b": chat.bot})}
+    assert "secret words" not in str(rows[q][1:])
+    assert rows[q].payload_json["stream"] is True and rows[q].metadata_json == {"kept": 1}
+    assert "secret words" in rows[other].message and "batch_prompt" in rows[other].metadata_json
+    assert captures.for_turn(wiped) == [] and len(captures.for_turn(kept)) == 1
+    assert list(files) == ["shared"]

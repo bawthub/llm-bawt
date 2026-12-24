@@ -79,6 +79,13 @@ THROWAWAY_MAX_AGE_HOURS = 48
 PARTITION_PARENTS = ("messages", "forgotten_messages")
 
 
+def tool_blob_keys(conn, slug: str) -> list[str]:
+    """Stored large tool results of the bot's calls, read before the rows are deleted."""
+    return list(conn.execute(text(
+        "SELECT DISTINCT result_blob_key FROM tool_call_records "
+        "WHERE bot_id=:s AND result_blob_key IS NOT NULL"), {"s": slug}).scalars())
+
+
 def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
     """Delete exactly the standalone-purge selection on the caller's transaction.
 
@@ -108,6 +115,8 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
     # Attributes first: there is no FK cascade between the entity tables.
     for table in ("entity_profile_attributes", "entity_profiles"):
         run(table, f"DELETE FROM {table} WHERE CAST(entity_type AS TEXT) IN ('BOT','bot') AND entity_id=:s")
+    if "entity_profile_attributes" in prompt_purge.tables:
+        run("private_user_facts", "DELETE FROM entity_profile_attributes WHERE owner_bot_id=:s")
     deleted.update(prompt_purge.delete_jobs(slug))
     for table in ("prompt_template_versions", "prompt_templates"):
         run(table, f"DELETE FROM {table} WHERE scope_type='bot' AND scope_id=:s")
@@ -120,6 +129,9 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
         run("llm_response_records", "DELETE FROM llm_response_records WHERE bot_id=:s")
     if "worker_lifecycle_records" in prompt_purge.tables:
         run("worker_lifecycle_records", "DELETE FROM worker_lifecycle_records WHERE bot_id=:s")
+    if "turn_egress_requests" in prompt_purge.tables:
+        run("turn_egress_requests", "DELETE FROM turn_egress_requests WHERE turn_id IN "
+            "(SELECT id FROM turn_logs WHERE bot_id=:s)")
     run("turn_logs", "DELETE FROM turn_logs WHERE bot_id=:s")
     # Content provenance (TASK-3307): edges first, they reference turn ids.
     if {"agent_content_lineage", "agent_content_turns"} <= prompt_purge.tables:
@@ -299,7 +311,7 @@ def _is_older_than_throwaway(conn, slug: str) -> bool:
 
 
 def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profile: bool,
-                       tables: set[str]) -> tuple[dict[str, Any], dict[str, int]]:
+                       tables: set[str]) -> tuple[dict[str, Any], dict[str, int], list[str]]:
     """The confirmed purge in one REPEATABLE READ transaction (admission already fenced).
 
     ``manifest_digest=None`` is the throwaway delete (TASK-3321): no preview
@@ -341,6 +353,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
             raise PurgeLocked(f"Message storage for {slug} can't be tied to this bot alone, so its data "
                               "can't be purged. Delete the profile only, or resolve the shared storage "
                               "first.", code="protected")
+        blobs = tool_blob_keys(conn, slug)
         deleted = delete_scoped_rows(conn, slug, prompt_purge)
         if delete_profile:
             deleted["bot_profile_tags"] = conn.execute(
@@ -359,7 +372,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
                 raise PurgeRefused(str(exc), code="dependent") from exc
             for key, n in swept.items():
                 deleted[f"swept:{key}"] = n
-    return current, deleted
+    return current, deleted, blobs
 
 
 def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_profile: bool,
@@ -391,7 +404,7 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
         with engine.connect() as raw:
             _acquire_admission_fence(raw, slug)
             try:
-                current, deleted = _purge_in_snapshot(raw, slug, manifest_digest, delete_profile, tables)
+                current, deleted, blobs = _purge_in_snapshot(raw, slug, manifest_digest, delete_profile, tables)
             finally:
                 _release_admission_fence(raw, slug)
     except PurgeRefused:
@@ -406,6 +419,8 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     except SQLAlchemyError as exc:
         raise PurgeUnavailable("PostgreSQL is unavailable") from exc
 
+    from .service.tool_call_store import delete_unreferenced_blobs
+    deleted["tool_result_files"] = delete_unreferenced_blobs(engine, blobs)
     evict_partition_caches(slug)
     dropped = drop_empty_partitions(engine, slug)
     if throwaway:

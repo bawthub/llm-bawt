@@ -132,6 +132,27 @@ def test_store_keeps_first_and_latest_bodies_and_is_idempotent(store):
     assert items[2]["model"] == "m" and items[1]["body_bytes"] > 0
 
 
+def test_expiry_clears_old_bodies_in_batches_and_keeps_their_rows(store, monkeypatch):
+    from datetime import datetime, timezone
+    from llm_bawt.service import egress_capture_store
+
+    monkeypatch.setattr(egress_capture_store, "EXPIRE_BATCH", 2)
+    for i in range(5):
+        store.record(turn_id=f"old-{i}", capture={**_capture(1), "request_id": f"r{i}"})
+    fresh = {**_capture(1), "request_id": "fresh", "captured_at": datetime.now(timezone.utc).isoformat()}
+    store.record(turn_id="fresh", capture=fresh)
+    pauses = []
+
+    assert store.expire_bodies(retention_days=14, dry_run=True) == 5
+    assert store.for_turn("old-0")[0]["body"] == {"model": "m"}
+    assert store.expire_bodies(retention_days=14, pause=pauses.append) == 5
+    assert len(pauses) == 2
+    (old,), (new,) = store.for_turn("old-0"), store.for_turn("fresh")
+    assert old["body"] is None and old["body_state"] == "expired" and old["body_bytes"] > 0
+    assert new["body_state"] == "retained"
+    assert store.expire_bodies(retention_days=14, pause=pauses.append) == 0
+
+
 def test_store_records_oversized_body_by_size_and_hash_only(store, monkeypatch):
     from llm_bawt.service import egress_capture_store
 

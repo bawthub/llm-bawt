@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,6 +63,31 @@ def _get_tool_blob_backend() -> "BlobBackend | None":
         )
         _TOOL_BLOB_BACKEND = None
     return _TOOL_BLOB_BACKEND
+
+
+def delete_unreferenced_blobs(engine, keys: Iterable[str]) -> int:
+    """Delete stored tool results that no record points at any more.
+
+    Called after the records naming ``keys`` were deleted and committed: the
+    nightly cleanup finds blobs through those records, so it can't find these.
+    Blobs are shared by content, so a key another record still uses stays.
+    """
+    keys = {key for key in keys if key}
+    backend = _get_tool_blob_backend() if keys else None
+    if backend is None:
+        return 0
+    with engine.connect() as conn:
+        keys -= set(conn.execute(
+            select(ToolCallRecord.result_blob_key).where(ToolCallRecord.result_blob_key.in_(keys))
+        ).scalars())
+    deleted = 0
+    for key in sorted(keys):
+        try:
+            backend.delete(key)
+            deleted += 1
+        except Exception as exc:
+            logger.warning("tool-result blob delete failed key=%s: %s", key, exc)
+    return deleted
 
 
 def reset_tool_blob_backend() -> None:

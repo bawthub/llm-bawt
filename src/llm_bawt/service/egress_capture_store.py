@@ -15,13 +15,17 @@ Scope and limits:
   growing history. Every call keeps its metadata (size, hash, transport,
   attempt), but only the turn's first and latest bodies are retained: the
   first shows the opening system/tool preamble, the latest the full request.
+* The nightly tool-result cleanup clears bodies past its retention (14 days by
+  default); the metadata row stays.
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timezone
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import Column, DateTime, Integer, String, Text, UniqueConstraint
@@ -35,6 +39,10 @@ logger = logging.getLogger(__name__)
 
 # One body larger than this is recorded by size and hash only.
 MAX_BODY_BYTES = 8 * 1024 * 1024
+
+# The nightly expiry commits after this many bodies, then rests.
+EXPIRE_BATCH = 200
+EXPIRE_PAUSE_SECONDS = 0.5
 
 
 class EgressCaptureRecord(SQLModel, table=True):
@@ -53,7 +61,7 @@ class EgressCaptureRecord(SQLModel, table=True):
     model: str | None = Field(default=None, sa_column=Column(String(128), nullable=True))
     body_bytes: int = Field(sa_column=Column(Integer, nullable=False))
     body_sha256: str = Field(sa_column=Column(String(64), nullable=False))
-    # NULL once superseded (neither first nor latest) or when over the cap.
+    # NULL once superseded (neither first nor latest), expired or over the cap.
     body_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     body_state: str = Field(default="retained", sa_column=Column(String(16), nullable=False))
     captured_at: datetime = Field(
@@ -162,10 +170,33 @@ class EgressCaptureStore:
             })
         return items
 
-    def delete_before(self, session: Session, cutoff: datetime) -> None:
-        session.exec(sa_text(
-            "DELETE FROM turn_egress_requests WHERE captured_at < :cutoff"
-        ).bindparams(cutoff=cutoff))
+    def expire_bodies(self, *, retention_days: int, dry_run: bool = False,
+                      pause: Callable[[float], None] = time.sleep) -> int:
+        """Clear bodies older than ``retention_days``; the size and hash rows stay.
+
+        Small committed batches, because one body can be megabytes and a first
+        run on an old install has years of them.
+        """
+        old = "body_json IS NOT NULL AND captured_at < :cutoff"
+        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+        if dry_run:
+            with Session(self.engine) as session:
+                return int(session.exec(sa_text(
+                    f"SELECT COUNT(*) FROM turn_egress_requests WHERE {old}"
+                ).bindparams(cutoff=cutoff)).scalar_one())
+        total = 0
+        while True:
+            with Session(self.engine) as session:
+                cleared = session.exec(sa_text(
+                    "UPDATE turn_egress_requests SET body_json = NULL, body_state = 'expired'"
+                    f" WHERE id IN (SELECT id FROM turn_egress_requests WHERE {old}"
+                    "  ORDER BY captured_at LIMIT :batch)"
+                ).bindparams(cutoff=cutoff, batch=EXPIRE_BATCH)).rowcount or 0
+                session.commit()
+            total += cleared
+            if cleared < EXPIRE_BATCH:
+                return total
+            pause(EXPIRE_PAUSE_SECONDS)
 
 
 def _parse_time(value: Any) -> datetime:

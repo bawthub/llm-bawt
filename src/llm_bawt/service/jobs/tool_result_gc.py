@@ -17,6 +17,8 @@ What it prunes past ``retention_days``:
 * **Legacy Postgres overflow rows.** ``tool_call_result_payloads`` rows attached
   to records older than the cutoff are deleted outright (this is the fallback
   table; the record keeps its preview).
+* **Captured provider requests.** Bodies in ``turn_egress_requests`` older than
+  the cutoff are cleared; each row keeps its size and hash.
 
 The ``tool_call_records`` rows THEMSELVES are never deleted — they are the tool
 timeline / audit. Only the heavy result body is reclaimed.
@@ -29,7 +31,7 @@ Blob deletes are idempotent (missing keys are not an error).
 Result payload
 --------------
 ``{"retention_days", "dry_run", "blob_candidates", "blobs_deleted",
-   "records_cleared", "legacy_rows_pruned", "errors"}``
+   "records_cleared", "legacy_rows_pruned", "request_bodies_expired", "errors"}``
 """
 
 from __future__ import annotations
@@ -101,6 +103,7 @@ def run_tool_result_gc(
     """
     from llm_bawt.utils.db import get_shared_engine
 
+    from ..egress_capture_store import EgressCaptureStore
     from ..tool_call_store import _get_tool_blob_backend
 
     engine = get_shared_engine(config)
@@ -118,8 +121,14 @@ def run_tool_result_gc(
         "blobs_deleted": 0,
         "records_cleared": 0,
         "legacy_rows_pruned": 0,
+        "request_bodies_expired": 0,
         "errors": [],
     }
+
+    captures = EgressCaptureStore(engine)
+    captures.ensure_schema()
+    result["request_bodies_expired"] = captures.expire_bodies(
+        retention_days=retention_days, dry_run=dry_run, pause=pause)
 
     with engine.begin() as conn:
         expired = _distinct_keys(conn, older_than=True, retention_days=retention_days)
@@ -213,11 +222,13 @@ def run_tool_result_gc(
             result["records_cleared"] += cleared.rowcount or 0
 
     logger.info(
-        "tool_result_gc: deleted %d blob(s), cleared %d record(s), pruned %d legacy row(s) "
+        "tool_result_gc: deleted %d blob(s), cleared %d record(s), pruned %d legacy row(s), "
+        "expired %d captured request(s) "
         "(retention=%dd, errors=%d)",
         result["blobs_deleted"],
         result["records_cleared"],
         result["legacy_rows_pruned"],
+        result["request_bodies_expired"],
         retention_days,
         len(result["errors"]),
     )

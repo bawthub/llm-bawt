@@ -23,6 +23,10 @@ def test_full_store_bot_columns_are_all_classified(full_store_db):
         columns = schema_columns(conn)
         assert unclassified_lookalikes(columns) == []
         swept = {f"{t}.{c}" for t, c, _ in reference_targets(conn)}
+    # A purge preview names every store that can mention the bot (TASK-3999).
+    from llm_bawt.bot_purge_inventory import DELETED, PROFILE_DELETED, RETAINED
+    listed = {f"{s.table}.{c}" for s in (*DELETED, *RETAINED) for c in s.columns}
+    assert sorted(c for c in swept - listed if c.split(".")[0] not in PROFILE_DELETED) == []
     # The tables the old delete left behind are all reached.
     assert {"inter_bot_deliveries.sender_bot_id", "inter_bot_deliveries.target_bot_id",
             "bot_profile_changes.bot_slug", "memory_ownership_activations.bot_id",
