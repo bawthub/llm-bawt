@@ -91,7 +91,7 @@ def test_mcp_listener_publishes_key_only_after_it_owns_the_port(tmp_path, monkey
             sock.close()
 
     monkeypatch.setattr(uvicorn.Server, "run", fake_run)
-    server.run_server(transport="http", host="127.0.0.1", port=0)
+    server.serve(transport="http", host="127.0.0.1", port=0)
     assert seen == [(True, True, 1)]
 
 
@@ -110,7 +110,7 @@ def test_mcp_start_that_loses_the_bind_keeps_the_serving_key(tmp_path, monkeypat
         holder.listen()
         port = holder.getsockname()[1]
         with pytest.raises(OSError):
-            server.run_server(transport="http", host="127.0.0.1", port=port)
+            server.serve(transport="http", host="127.0.0.1", port=port)
     assert path.read_text() == "serving-instance-key"
     assert not attestation.inspection_key_available()
 
@@ -139,7 +139,7 @@ def test_mcp_start_that_loses_listen_after_a_shared_bind_keeps_the_serving_key(t
 
         monkeypatch.setattr(uvicorn.Config, "bind_socket", bind_then_rival_listens)
         with pytest.raises(OSError):
-            server.run_server(transport="http", host="127.0.0.1", port=port)
+            server.serve(transport="http", host="127.0.0.1", port=port)
     assert path.read_text() == "serving-instance-key"
     assert not attestation.inspection_key_available()
 
@@ -149,7 +149,7 @@ def test_stdio_and_help_runs_never_publish(tmp_path, monkeypatch):
 
     server, path = _mcp_server_env(tmp_path, monkeypatch)
     monkeypatch.setattr(server.mcp, "run", lambda **kw: None)
-    server.run_server(transport="stdio")
+    server.serve(transport="stdio")
     monkeypatch.setattr("sys.argv", ["llm-mcp-server", "--help"])
     with pytest.raises(SystemExit):
         server.run_server()

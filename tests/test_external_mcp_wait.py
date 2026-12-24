@@ -20,7 +20,7 @@ def test_external_mcp_is_awaited_not_started(monkeypatch):
     assert started == []
 
 
-def test_external_mcp_that_never_listens_falls_back_to_in_process(monkeypatch):
+def test_a_slow_external_mcp_keeps_its_port(monkeypatch):
     clock = iter(range(0, 1000, 5))
     monkeypatch.setenv("LLM_BAWT_MCP_EXTERNAL", "1")
     monkeypatch.setattr(bs, "_is_tcp_listening", lambda host, port: False)
@@ -29,7 +29,7 @@ def test_external_mcp_that_never_listens_falls_back_to_in_process(monkeypatch):
     started = []
     monkeypatch.setattr(bs.threading, "Thread", lambda *a, **k: started.append(k) or SimpleNamespace(start=lambda: None))
     bs._ensure_mcp_server(_config())
-    assert len(started) == 1
+    assert started == []
 
 
 def test_without_external_mcp_the_service_starts_its_own(monkeypatch):
@@ -39,3 +39,26 @@ def test_without_external_mcp_the_service_starts_its_own(monkeypatch):
     monkeypatch.setattr(bs.threading, "Thread", lambda *a, **k: started.append(k) or SimpleNamespace(start=lambda: None))
     bs._ensure_mcp_server(_config())
     assert len(started) == 1
+
+
+def test_the_in_process_server_ignores_the_apps_own_command_line(monkeypatch):
+    from llm_bawt.mcp_server import server
+
+    monkeypatch.delenv("LLM_BAWT_MCP_EXTERNAL", raising=False)
+    monkeypatch.setattr("sys.argv", ["llm-service", "--host", "0.0.0.0", "--port", "8642"])
+    monkeypatch.setattr(bs, "_is_tcp_listening", lambda host, port: False)
+    monkeypatch.setattr(bs.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))
+    served = []
+    monkeypatch.setattr(server, "serve", lambda **k: served.append(k))
+    bs._ensure_mcp_server(_config())
+    assert served == [{"host": "127.0.0.1", "port": 8001}]
+
+
+def test_the_command_line_entry_point_passes_its_arguments(monkeypatch):
+    from llm_bawt.mcp_server import server
+
+    monkeypatch.setattr("sys.argv", ["llm-mcp-server", "--transport", "stdio", "--host", "127.0.0.1", "--port", "9001"])
+    served = []
+    monkeypatch.setattr(server, "serve", lambda **k: served.append(k))
+    server.run_server()
+    assert served == [{"transport": "stdio", "host": "127.0.0.1", "port": 9001}]

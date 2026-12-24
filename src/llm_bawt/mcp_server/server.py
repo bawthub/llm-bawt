@@ -437,33 +437,15 @@ from . import youtube_tools as _youtube_tools  # noqa: F401, E402
 # ---------------------------------------------------------------------------
 
 
-def run_server(
-    transport: str | None = None,
-    host: str = "0.0.0.0",
-    port: int = 8001,
-) -> None:
-    """Run the MCP server.
-
-    When called as CLI entry point, parses command-line arguments.
-    When called programmatically, uses provided arguments.
-
-    Args:
-        transport: 'stdio' or 'http'. Defaults to 'http' for service mode.
-        host: Bind host for HTTP transport.
-        port: Bind port for HTTP transport.
-    """
-    from llm_bawt.api_auth.outbound import install as _install_api_key  # TASK-2380
-    from llm_bawt.inspection_attestation import export_inspection_key
-
-    _install_api_key()
+def run_server() -> None:
+    """Command-line entry point (``llm-mcp-server``)."""
     import argparse
 
-    # Parse CLI arguments when called as entry point
     parser = argparse.ArgumentParser(description="Run the MCP mcp server")
     parser.add_argument(
         "--transport",
         choices=["stdio", "http"],
-        default=None,
+        default="http",
         help="Transport protocol: 'stdio' for local tools, 'http' for web services (default: http)",
     )
     parser.add_argument(
@@ -477,13 +459,20 @@ def run_server(
         default=8001,
         help="Bind port for HTTP transport (default: 8001)",
     )
-
     args, _ = parser.parse_known_args()
+    serve(transport=args.transport, host=args.host, port=args.port)
 
-    # CLI args override function arguments
-    final_transport = args.transport or transport or "http"
-    final_host = args.host if args.host != "0.0.0.0" else host
-    final_port = args.port if args.port != 8001 else port
+
+def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -> None:
+    """Run the MCP server with exactly these settings.
+
+    Never reads the command line: the app starts it in-process, where the
+    command line holds the app's own ``--host`` and ``--port``.
+    """
+    from llm_bawt.api_auth.outbound import install as _install_api_key  # TASK-2380
+    from llm_bawt.inspection_attestation import export_inspection_key
+
+    _install_api_key()
 
     # Default to verbose logging for the MCP server so tool invocations
     # are visible when running standalone. Can be disabled via env.
@@ -508,9 +497,9 @@ def run_server(
 
     # Only log startup message when running standalone
     if is_standalone:
-        logger.info("Starting MCP server: transport=%s host=%s port=%s", final_transport, final_host, final_port)
+        logger.info("Starting MCP server: transport=%s host=%s port=%s", transport, host, port)
 
-    if final_transport == "stdio":
+    if transport == "stdio":
         mcp.run(transport="stdio")
     else:
         # Use streamable-http which exposes /mcp endpoint for JSON-RPC calls.
@@ -536,12 +525,12 @@ def run_server(
         # behind the same caller gate.
         app = mcp_auth.wrap(WithInstallMail(with_remote_mcp(
             BotAccessMiddleware(TaskTurnCapabilityMiddleware(
-                mcp.streamable_http_app(**HTTP_APP_OPTIONS, host=final_host))),
+                mcp.streamable_http_app(**HTTP_APP_OPTIONS, host=host))),
             security_settings=HTTP_APP_OPTIONS["transport_security"])))
         config = uvicorn.Config(
             app,
-            host=final_host,
-            port=final_port,
+            host=host,
+            port=port,
             log_level=mcp.settings.log_level.lower(),
         )
         # TASK-2523: inspect_bawthub_tasks signs with this process's key, so
@@ -553,7 +542,7 @@ def run_server(
         try:
             sock = config.bind_socket()
         except SystemExit as exc:  # uvicorn exits on bind failure
-            raise OSError(f"MCP server could not bind {final_host}:{final_port}") from exc
+            raise OSError(f"MCP server could not bind {host}:{port}") from exc
         try:
             sock.listen(config.backlog)
         except OSError:
