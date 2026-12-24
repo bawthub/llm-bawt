@@ -12,7 +12,8 @@ place, so an agent can read the text first and fetch only the images it needs.
 
 Results are cached per source content and page cap: a manifest in a named
 media slot (``named/pdf-convert/<sha256>-p<cap>.json``) maps the PDF to the
-stored assets, so the same PDF converts once.
+stored assets, so the same PDF converts once. A result with pages missing is
+reused only for ``PARTIAL_REUSE_SECONDS``, long enough to read it in chunks.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any
 
 import httpx
@@ -44,6 +46,7 @@ MAX_PDF_BYTES = 100 * 1024 * 1024
 #: The converter's own per-document limit is 600 s; allow for queueing behind one.
 CONVERT_TIMEOUT = httpx.Timeout(1300.0, connect=5.0)
 CACHE_VERSION = 1
+PARTIAL_REUSE_SECONDS = 3600
 #: Markdown characters one ``text_from`` read returns.
 TEXT_CHUNK_CHARS = 20_000
 _SOURCE = "tool_generated"
@@ -123,6 +126,9 @@ def _cached(key: str) -> dict[str, Any] | None:
     except Exception:  # a damaged slot just converts again and overwrites it
         logger.warning("pdf_convert: unreadable cache manifest %s", key, exc_info=True)
         return None
+    if manifest["timed_out"] or manifest.get("errors"):
+        if time.time() - manifest.get("converted_at", 0) > PARTIAL_REUSE_SECONDS:
+            return None
     ids = [manifest["markdown"]["asset_id"]] + [f["asset_id"] for f in manifest["figures"] if f.get("asset_id")]
     if len(store.db.get_many(ids)) != len(set(ids)):
         return None
@@ -154,6 +160,8 @@ def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str
         "pages_converted": result.get("pages_converted"),
         "truncated": (result.get("pages_converted") or 0) < (result.get("pages_total") or 0),
         "timed_out": bool(result.get("timed_out")),
+        "errors": result.get("errors") or [],
+        "converted_at": time.time(),
     }
     store.upload(json.dumps(manifest).encode("utf-8"), "application/json", _SOURCE, owner,
                  kind="file", filename="pdf-convert-manifest.json", replace_key=key)
@@ -229,6 +237,7 @@ async def pdf_convert(ref: str, max_pages: int = DEFAULT_MAX_PAGES,
     Markdown where they appear. Returns ``markdown`` and ``figures`` (page,
     caption) with ``url`` for the user and ``agent_url`` to fetch from tools.
     The same PDF converts once; later calls return the cached result.
+    ``truncated``, ``timed_out`` or ``errors`` mean text is missing: say so.
     Can't fetch URLs? ``text_from=0`` also returns the Markdown itself as
     ``text``, 20,000 characters at a time; pass ``text_next`` to read on.
     """

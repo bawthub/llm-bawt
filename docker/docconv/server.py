@@ -11,7 +11,8 @@ never imports it. One small stdlib HTTP service on the internal network:
 
 One conversion runs at a time; Docling already uses every CPU it is given.
 A document that runs past ``DOCCONV_TIMEOUT_SECONDS`` returns what was
-converted so far with ``timed_out`` set.
+converted so far with ``timed_out`` set. ``errors`` says why anything is
+missing, a page that failed included; it is empty for a complete result.
 """
 
 from __future__ import annotations
@@ -76,9 +77,14 @@ def convert(pdf: bytes, max_pages: int) -> dict:
         page_range=(1, last),
         raises_on_error=False,
     )
+    elapsed = time.monotonic() - started
+    partial = result.status == ConversionStatus.PARTIAL_SUCCESS
+    errors = [str(e.error_message)[:300] for e in (result.errors or [])][:20] if partial else []
+    if partial and not errors:
+        errors = ["part of the document was not converted"]
     if result.status not in (ConversionStatus.SUCCESS, ConversionStatus.PARTIAL_SUCCESS):
-        errors = "; ".join(str(e.error_message) for e in (result.errors or []))[:500]
-        raise ValueError(f"conversion failed ({result.status.value}){': ' + errors if errors else ''}")
+        detail = "; ".join(str(e.error_message) for e in (result.errors or []))[:500]
+        raise ValueError(f"conversion failed ({result.status.value}){': ' + detail if detail else ''}")
     doc = result.document
     figures = []
     for item, _level in doc.iterate_items():
@@ -101,7 +107,8 @@ def convert(pdf: bytes, max_pages: int) -> dict:
         "figures": figures,
         "pages_total": total,
         "pages_converted": last,
-        "timed_out": result.status == ConversionStatus.PARTIAL_SUCCESS,
+        "timed_out": partial and elapsed >= TIMEOUT_SECONDS,
+        "errors": errors,
         "seconds": round(time.monotonic() - started, 1),
     }
 

@@ -149,6 +149,25 @@ def test_cache_is_ignored_when_a_stored_blob_is_gone(store, converter):
     assert again["cached"] is False and len(converter) == 2
 
 
+@pytest.mark.parametrize("missing", [{"errors": ["page 3 failed"]}, {"timed_out": True}])
+def test_a_partial_result_is_reported_and_converted_again_later(store, converter, monkeypatch, missing):
+    whole = pdf_tools._convert
+
+    async def partial(pdf, max_pages):
+        return {**await whole(pdf, max_pages), **missing}
+
+    monkeypatch.setattr(pdf_tools, "_convert", partial)
+    first = asyncio.run(pdf_tools.pdf_convert(SOURCE))
+    assert missing.items() <= first.items()
+    # Reading on in chunks must not convert again.
+    assert asyncio.run(pdf_tools.pdf_convert(SOURCE, text_from=0))["cached"] is True
+
+    later = pdf_tools.time.time() + pdf_tools.PARTIAL_REUSE_SECONDS + 1
+    monkeypatch.setattr(pdf_tools, "time", SimpleNamespace(time=lambda: later))
+    assert asyncio.run(pdf_tools.pdf_convert(SOURCE))["cached"] is False
+    assert len(converter) == 2
+
+
 def test_missing_converter_is_reported_as_not_installed(store, monkeypatch):
     with socket.socket() as sock:  # a local port with nothing listening
         sock.bind(("127.0.0.1", 0))
