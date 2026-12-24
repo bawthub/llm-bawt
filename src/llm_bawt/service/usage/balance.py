@@ -20,9 +20,6 @@ A counted turn with no recorded cost is never charged a guess. It increments
 an estimate with that many uncounted turns (TASK-1821). Such turns are mostly
 interrupted ones: their usage covers only the last model iteration, so pricing
 it would understate the cost and hide that the turn is uncounted.
-
-The turn-log scan (``backfill_ledger``) exists only for schema creation,
-migration and repair. It is never on the read path.
 """
 
 from __future__ import annotations
@@ -46,69 +43,6 @@ BALANCE_PROVIDER = "provider"
 _CENT_FRACTION = Decimal("0.00000001")  # NUMERIC(18,8): compare at stored precision
 SOURCE_CHAT = "chat"
 SOURCE_MAINTENANCE = "maintenance"
-
-
-def bootstrap_balance_schema(conn) -> None:
-    """Create the ledger and counter tables; backfill the ledger once on creation."""
-    if getattr(getattr(conn, "dialect", None), "name", None) != "postgresql":
-        return
-    ledger_is_new = conn.execute(text("SELECT to_regclass('public.api_balance_ledger') IS NULL")).scalar_one()
-    conn.execute(text("""
-        CREATE TABLE IF NOT EXISTS api_balance_ledger (
-            turn_id VARCHAR(128) PRIMARY KEY,
-            provider VARCHAR(64) NOT NULL,
-            access_path_key VARCHAR(64) NOT NULL,
-            turn_created_at TIMESTAMPTZ NOT NULL,
-            cost_usd NUMERIC(18, 8),
-            updated_at TIMESTAMPTZ NOT NULL
-        )
-    """))
-    conn.execute(text(
-        "CREATE INDEX IF NOT EXISTS ix_api_balance_ledger_provider_created"
-        " ON api_balance_ledger (provider, turn_created_at)"
-    ))
-    # TASK-1733: background (maintenance) calls share the ledger. ``source``
-    # splits chat from maintenance spend; ``usage_json`` keeps a background
-    # call's tokens (a chat turn's live in its turn log).
-    conn.execute(text(
-        "ALTER TABLE api_balance_ledger ADD COLUMN IF NOT EXISTS source VARCHAR(16) NOT NULL DEFAULT 'chat'"
-    ))
-    conn.execute(text("ALTER TABLE api_balance_ledger ADD COLUMN IF NOT EXISTS usage_json TEXT"))
-    conn.execute(text("""
-        CREATE TABLE IF NOT EXISTS api_balances (
-            provider VARCHAR(64) PRIMARY KEY,
-            anchor_usd NUMERIC(18, 8) NOT NULL
-                CONSTRAINT api_balances_anchor_usd_nonnegative CHECK (anchor_usd >= 0),
-            anchor_at TIMESTAMPTZ NOT NULL,
-            spent_usd NUMERIC(18, 8) NOT NULL DEFAULT 0,
-            unpriced_turns INTEGER NOT NULL DEFAULT 0,
-            updated_at TIMESTAMPTZ NOT NULL
-        )
-    """))
-    _upgrade_anchor_constraint(conn)
-    if ledger_is_new:
-        backfill_ledger(conn)
-    _migrate_legacy_anchors(conn)
-
-
-def _upgrade_anchor_constraint(conn) -> None:
-    """Relax the managed positive-only check transactionally; preserve all rows.
-
-    The caller's SchemaBootstrapGuard holds the cross-process schema lock.
-    Install the replacement before dropping the old check, and perform no
-    ALTER on an already-upgraded table.
-    """
-    names = set(conn.execute(text(
-        "SELECT conname FROM pg_constraint"
-        " WHERE conrelid = 'api_balances'::regclass AND contype = 'c'"
-    )).scalars())
-    if "api_balances_anchor_usd_nonnegative" not in names:
-        conn.execute(text(
-            "ALTER TABLE api_balances ADD CONSTRAINT api_balances_anchor_usd_nonnegative"
-            " CHECK (anchor_usd >= 0)"
-        ))
-    if "api_balances_anchor_usd_check" in names:
-        conn.execute(text("ALTER TABLE api_balances DROP CONSTRAINT api_balances_anchor_usd_check"))
 
 
 def balance_adapter_for_path(key: Any):
@@ -232,34 +166,6 @@ def charge_ledger_entry(conn, *, entry_id: str, adapter: Any, path: str, created
            "unpriced": int(cost is None) - int(was_unpriced), "now": datetime.now(timezone.utc)})
 
 
-def backfill_ledger(conn, *, provider: str | None = None, since: datetime | None = None) -> int:
-    """Rebuild ledger rows from terminal turn logs (creation, migration, repair only)."""
-    from . import _ACCESS_PATH_ADAPTERS
-
-    paths = sorted(key for key, adapter in _ACCESS_PATH_ADAPTERS.items()
-                   if adapter.balance_mode and (provider is None or adapter.provider == provider))
-    if not paths:
-        return 0
-    hints = " OR ".join(f"token_usage_json LIKE :hint{i}" for i in range(len(paths)))
-    params: dict[str, Any] = {f"hint{i}": f'%"{key}"%' for i, key in enumerate(paths)}
-    params["since"] = since or datetime(1970, 1, 1, tzinfo=timezone.utc)
-    rows = conn.execute(text(f"""
-        SELECT id, created_at, token_usage_json FROM turn_logs
-        WHERE ended_at IS NOT NULL AND created_at > :since AND ({hints})
-    """), params)
-    count = 0
-    for turn_id, created_at, raw in rows:
-        usage = _usage(raw)
-        path = _frozen_path(usage)
-        adapter = balance_adapter_for_path(path)
-        if adapter is None or path not in paths:
-            continue
-        _upsert_ledger(conn, turn_id=turn_id, provider=adapter.provider, path=path,
-                       created_at=created_at, cost=_cost(usage))
-        count += 1
-    return count
-
-
 def _recount(conn, provider: str) -> None:
     conn.execute(text("""
         UPDATE api_balances b SET
@@ -271,39 +177,6 @@ def _recount(conn, provider: str) -> None:
             updated_at = :now
         WHERE b.provider = :p
     """), {"p": provider, "now": datetime.now(timezone.utc)})
-
-
-def _migrate_legacy_anchors(conn) -> None:
-    """Move a runtime-setting anchor (TASK-1461 r2) into the counter, once."""
-    from . import _REGISTRY
-
-    if conn.execute(text("SELECT to_regclass('public.runtime_settings') IS NULL")).scalar_one():
-        return
-    for adapter in list(_REGISTRY.values()):
-        key = adapter.legacy_balance_setting
-        if not key:
-            continue
-        raw = conn.execute(text(
-            "SELECT value_json FROM runtime_settings WHERE scope_type='global' AND key=:k"
-        ), {"k": key}).scalar_one_or_none()
-        if raw is None:
-            continue
-        value = _usage(raw) or {}
-        try:
-            amount = Decimal(str(value.get("amount_usd")))
-            anchor_at = datetime.fromisoformat(str(value.get("as_of")))
-        except (InvalidOperation, TypeError, ValueError):
-            amount, anchor_at = Decimal(0), None
-        if anchor_at is not None and anchor_at.tzinfo is not None and amount.is_finite() and amount > 0:
-            _lock_provider(conn, adapter.provider)
-            conn.execute(text("""
-                INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at)
-                VALUES (:p, :amount, :at, 0, 0, :now) ON CONFLICT (provider) DO NOTHING
-            """), {"p": adapter.provider, "amount": amount, "at": anchor_at, "now": datetime.now(timezone.utc)})
-            _recount(conn, adapter.provider)
-        else:
-            logger.warning("Dropping invalid legacy balance anchor for %s", adapter.provider)
-        conn.execute(text("DELETE FROM runtime_settings WHERE scope_type='global' AND key=:k"), {"k": key})
 
 
 @dataclass(frozen=True)
@@ -368,18 +241,6 @@ class ApiBalanceStore:
             _recount(conn, provider)
             row = self._select(conn, provider)
             return BalanceRow(*row) if row is not None else None
-
-    def repair(self, provider: str) -> BalanceRow | None:
-        """Re-ledger turns since the anchor from turn logs, then recount (repair/tests only)."""
-        with self.engine.begin() as conn:
-            _lock_provider(conn, provider)
-            row = conn.execute(text("SELECT anchor_at FROM api_balances WHERE provider=:p"),
-                               {"p": provider}).first()
-            if row is None:
-                return None
-            backfill_ledger(conn, provider=provider, since=row.anchor_at)
-            _recount(conn, provider)
-        return self.read(provider)
 
     def spend(self, provider: str, *, since: datetime, starts: tuple[datetime, ...]) -> tuple[Decimal, ...]:
         """Ledgered cost after ``since`` within each window start (indexed, no turn-log scan)."""

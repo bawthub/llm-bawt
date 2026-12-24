@@ -26,7 +26,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
     from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
     from llm_bawt.ops.store import OpsStore
     from llm_bawt.runtime_settings import BotProfileStore
-    from llm_bawt.service.turn_logs import TurnLogStore
     from llm_bawt.utils.alembic_state import upgrade_on_startup
 
     # Dependencies matter: the migrations come first, as in the app;
@@ -37,7 +36,6 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
         ("runtime_settings:BotProfileStore", lambda: BotProfileStore(config)),
         ("memory.model_catalog_migration:ensure_model_catalog", lambda: ensure_model_catalog(engine)),
         ("approval_policy_store:ToolApprovalPolicyStore", lambda: ToolApprovalPolicyStore(config, engine=engine)),
-        ("service.turn_logs:TurnLogStore", lambda: TurnLogStore(config)),
         ("ops.store:OpsStore", lambda: OpsStore(config, engine=engine)),
     ]
 

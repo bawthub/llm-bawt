@@ -96,7 +96,6 @@ class AnthropicApiUsageAdapter(ApiKeyBalanceAdapter):
     backend = "claude-code"
     access_path_keys = ("anthropic-api",)
     connection_id = INFERENCE_CONNECTION
-    legacy_balance_setting = "anthropic_api_balance_anchor"
 
     def _admin_key(self) -> str | None:
         from ...dependencies import get_service

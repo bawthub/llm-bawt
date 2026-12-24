@@ -1,8 +1,6 @@
 """Utility usage: nullable ``cost_usd`` per background call (TASK-3841).
 
-Uses the runtime's idempotent bootstrap, with no data transitions; existing
-rows read as unpriced. Online only because the bootstrap inspects the actual
-catalog.
+Existing rows read as unpriced. Online only: it inspects the live catalog.
 
 Revision ID: 0016_utility_usage_cost
 Revises: 0015_playground_approved
@@ -13,6 +11,8 @@ from __future__ import annotations
 
 from alembic import context, op
 
+from llm_bawt.utils.schema import ensure_columns
+
 revision = "0016_utility_usage_cost"
 down_revision = "0015_playground_approved"
 branch_labels = None
@@ -22,9 +22,7 @@ depends_on = None
 def upgrade() -> None:
     if context.is_offline_mode():
         raise RuntimeError("0016_utility_usage_cost inspects the live catalog; run it online, not with --sql")
-    from llm_bawt.service.usage.utility_usage import bootstrap_utility_usage_schema
-
-    bootstrap_utility_usage_schema(op.get_bind())
+    ensure_columns(op.get_bind(), "utility_usage", {"cost_usd": ("NUMERIC(18, 8)", None)})
 
 
 def downgrade() -> None:

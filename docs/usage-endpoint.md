@@ -95,9 +95,9 @@ from the committed turn row:
 `updated_at` and `balance.updated_at` are fractional epochs that order updates.
 Runs with no app turn move no balance.
 
-The turn-log scan (`backfill_ledger`) runs only on ledger creation, legacy
-migration (the retired `anthropic_api_balance_anchor` runtime setting moves into
-`api_balances` once) and `ApiBalanceStore.repair`. Runtime-setting writes to
+Turn logs are never scanned at runtime. Migration `0038_api_balances` fills the
+ledger from them once on an install that has none, and moves the retired
+`anthropic_api_balance_anchor` runtime setting into `api_balances`. Runtime-setting writes to
 `anthropic_api_balance_anchor` or `anthropic_api_monthly_budget_usd` return
 `400`.
 

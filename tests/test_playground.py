@@ -26,6 +26,7 @@ from llm_bawt.playground.service import (
 from llm_bawt.playground.store import OpenRefused, PlaygroundStore, artifacts, public_view
 from llm_bawt.service.routes import playground as routes
 from tests.sqlite_support import fast_sqlite_engine
+from tests.store_tables import create_store_tables
 
 USER = "user-1"
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
@@ -33,7 +34,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 
 @pytest.fixture
 def pg(tmp_path):
-    store = PlaygroundStore(fast_sqlite_engine(tmp_path / "pg.db"))
+    store = PlaygroundStore(create_store_tables(fast_sqlite_engine(tmp_path / "pg.db")))
     return Playground(store, FsBlobBackend(tmp_path / "blobs"))
 
 

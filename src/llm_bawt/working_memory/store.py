@@ -27,7 +27,6 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..service.providers.crypto import derive_key
-from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relations
 from .task_links import TaskInfo
 from .contracts import (
     ARCHIVED_STATUSES,
@@ -48,112 +47,6 @@ ActorKind = Literal["bot", "user"]
 Authorize = Callable[[Connection], Any]
 """A policy gate run on the store's connection; it refuses by raising."""
 
-_RELATIONS = {
-    "working_memory_namespaces": """
-        CREATE TABLE IF NOT EXISTS working_memory_namespaces (
-            bot_id VARCHAR(128) NOT NULL,
-            user_id VARCHAR(128) NOT NULL,
-            version BIGINT NOT NULL DEFAULT 0,
-            PRIMARY KEY (bot_id, user_id)
-        )
-    """,
-    "working_memory_items": """
-        CREATE TABLE IF NOT EXISTS working_memory_items (
-            id UUID PRIMARY KEY,
-            bot_id VARCHAR(128) NOT NULL,
-            user_id VARCHAR(128) NOT NULL,
-            kind VARCHAR(32) NOT NULL CHECK (kind IN ('personal', 'initiative_link')),
-            initiative_task_id VARCHAR(128),
-            objective TEXT NOT NULL,
-            status VARCHAR(16) NOT NULL
-                CHECK (status IN ('planned', 'active', 'blocked', 'done', 'cancelled')),
-            next_action TEXT,
-            blockers JSONB NOT NULL DEFAULT '[]'::jsonb,
-            checkpoint TEXT,
-            priority INTEGER,
-            refs JSONB NOT NULL DEFAULT '[]'::jsonb,
-            revision INTEGER NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            archived_at TIMESTAMPTZ,
-            removed_at TIMESTAMPTZ,
-            CHECK ((kind = 'initiative_link') = (initiative_task_id IS NOT NULL)),
-            CHECK ((status IN ('done', 'cancelled')) = (archived_at IS NOT NULL))
-        )
-    """,
-    "ix_working_memory_items_namespace": """
-        CREATE INDEX IF NOT EXISTS ix_working_memory_items_namespace
-        ON working_memory_items (bot_id, user_id)
-    """,
-    "working_memory_task_suppressions": """
-        CREATE TABLE IF NOT EXISTS working_memory_task_suppressions (
-            bot_id VARCHAR(128) NOT NULL,
-            user_id VARCHAR(128) NOT NULL,
-            task_digest CHAR(64) NOT NULL,
-            key_version SMALLINT NOT NULL DEFAULT 1,
-            key_check CHAR(64),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (bot_id, user_id, key_version, task_digest)
-        )
-    """,
-    "working_memory_task_purge_audit": """
-        CREATE TABLE IF NOT EXISTS working_memory_task_purge_audit (
-            item_id UUID PRIMARY KEY,
-            task_digest CHAR(64),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )
-    """,
-    "working_memory_changes": """
-        CREATE TABLE IF NOT EXISTS working_memory_changes (
-            seq BIGSERIAL PRIMARY KEY,
-            bot_id VARCHAR(128) NOT NULL,
-            user_id VARCHAR(128) NOT NULL,
-            ns_version BIGINT NOT NULL,
-            item_id UUID NOT NULL,
-            revision INTEGER NOT NULL,
-            kind VARCHAR(16) NOT NULL
-                CHECK (kind IN ('create', 'update', 'archive', 'removed', 'purged')),
-            actor_kind VARCHAR(8) NOT NULL CHECK (actor_kind IN ('bot', 'user')),
-            actor_id VARCHAR(128) NOT NULL,
-            session_id VARCHAR(64),
-            turn_id VARCHAR(128),
-            idempotency_key UUID,
-            create_fingerprint CHAR(64),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            CHECK (kind = 'create' OR (idempotency_key IS NULL AND create_fingerprint IS NULL))
-        )
-    """,
-    "ix_working_memory_changes_ns_version": """
-        CREATE INDEX IF NOT EXISTS ix_working_memory_changes_ns_version
-        ON working_memory_changes (bot_id, user_id, ns_version)
-    """,
-    "ix_working_memory_changes_item": """
-        CREATE INDEX IF NOT EXISTS ix_working_memory_changes_item
-        ON working_memory_changes (item_id)
-    """,
-    "ux_working_memory_changes_create_key": """
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_working_memory_changes_create_key
-        ON working_memory_changes (bot_id, user_id, idempotency_key)
-        WHERE kind = 'create'
-    """,
-}
-
-_TASK_COLUMNS = {
-    "canonical_task_id": ("VARCHAR(128)", None),
-    "task_short_id": ("VARCHAR(64)", None),
-    "task_title": ("VARCHAR(160)", None),
-    "task_status": ("VARCHAR(32)", None),
-}
-_SUPPRESSION_COLUMNS = {"key_check": ("CHAR(64)", None)}
-_TASK_RELATIONS = {
-    "ux_working_memory_live_task_links": """
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_working_memory_live_task_links
-        ON working_memory_items (bot_id, user_id, canonical_task_id)
-        WHERE kind = 'initiative_link' AND canonical_task_id IS NOT NULL
-          AND removed_at IS NULL AND status IN ('planned', 'active', 'blocked')
-    """,
-}
-
 _ITEM_COLUMNS = (
     "id, kind, initiative_task_id, canonical_task_id, task_short_id, task_title, task_status,"
     " objective, status, next_action, blockers, checkpoint, priority, refs,"
@@ -171,19 +64,6 @@ _EXTERNAL_CHANGES = text(
     " AND session_id IS DISTINCT FROM :session),"
     " (SELECT version FROM working_memory_namespaces WHERE bot_id = :bot AND user_id = :user)"
 )
-
-_schema_guard = SchemaBootstrapGuard()
-
-# Alembic revision that owns this family's DDL on stamped databases (TASK-631).
-WORKING_MEMORY_SCHEMA_REVISION = "0003_working_memory"
-
-
-def bootstrap_working_memory_schema(conn: Connection) -> None:
-    """Idempotent DDL for the working memory tables; shared by the runtime path and 0003."""
-    ensure_relations(conn, _RELATIONS)
-    ensure_columns(conn, "working_memory_items", _TASK_COLUMNS)
-    ensure_columns(conn, "working_memory_task_suppressions", _SUPPRESSION_COLUMNS)
-    ensure_relations(conn, _TASK_RELATIONS)
 
 
 @contextmanager
@@ -344,13 +224,6 @@ class WorkingMemoryStore:
             raise WorkingMemoryError("unavailable", "working memory unavailable")
         self.engine = engine
 
-    def ensure_schema(self) -> None:
-        from ..utils.alembic_state import owns
-
-        if owns(self.engine, WORKING_MEMORY_SCHEMA_REVISION):
-            return  # TASK-631: revision 0003_working_memory owns this DDL
-        _schema_guard.run(self.engine, "working-memory", bootstrap_working_memory_schema)
-
     # -- reads --------------------------------------------------------------
 
     def list_items(self, bot_id: str, user_id: str, *, include_archived: bool = False,
@@ -363,7 +236,6 @@ class WorkingMemoryStore:
         if not include_archived:
             where.append("status IN ('planned', 'active', 'blocked')")
         with _storage_errors():
-            self.ensure_schema()
             with self.engine.connect() as conn:
                 conn = conn.execution_options(isolation_level="REPEATABLE READ")
                 with conn.begin():
@@ -383,7 +255,6 @@ class WorkingMemoryStore:
         where = ["bot_id = :bot", "user_id = :user", "removed_at IS NULL",
                  "status IN ('planned', 'active', 'blocked')"]
         with _storage_errors():
-            self.ensure_schema()
             with self.engine.connect() as conn:
                 conn = conn.execution_options(isolation_level="REPEATABLE READ")
                 with conn.begin():
@@ -418,7 +289,6 @@ class WorkingMemoryStore:
             if conn is not None:
                 row = conn.execute(_EXTERNAL_CHANGES, params).one()
             else:
-                self.ensure_schema()
                 with self.engine.connect() as own:
                     row = own.execute(_EXTERNAL_CHANGES, params).one()
         external, version = row
@@ -454,7 +324,6 @@ class WorkingMemoryStore:
         setting is turned off can still commit.
         """
         with _storage_errors():
-            self.ensure_schema()
             with self.engine.connect() as conn:
                 transaction = conn.begin()
                 try:
@@ -517,7 +386,6 @@ class WorkingMemoryStore:
         """
         bot, user = normalize_identity(bot_id, user_id)
         with _storage_errors():
-            self.ensure_schema()  # index creation must succeed before the gate opens
             with self.engine.connect() as conn:
                 authorize(conn)
                 if conn.execute(text("SELECT to_regclass('ux_working_memory_live_task_links')")).scalar() is None:
@@ -791,7 +659,6 @@ class WorkingMemoryStore:
         bot, user = normalize_identity(bot_id, user_id)
         item = normalize_item_id(item_id)
         with _storage_errors():
-            self.ensure_schema()
             with self.engine.connect() as conn:
                 return conn.execute(text(
                     "SELECT initiative_task_id FROM working_memory_items"

@@ -1,8 +1,6 @@
 """Playground: nullable ``approved_revisions`` on ``playground_artifacts`` (TASK-3801).
 
-Uses the runtime's idempotent bootstrap, with no data transitions; existing
-rows read as not approved. Online only because the bootstrap inspects
-the actual catalog.
+Existing rows read as not approved. Online only: it inspects the live catalog.
 
 Revision ID: 0015_playground_approved
 Revises: 0014_playground_task
@@ -13,6 +11,8 @@ from __future__ import annotations
 
 from alembic import context, op
 
+from llm_bawt.utils.schema import ensure_columns
+
 revision = "0015_playground_approved"
 down_revision = "0014_playground_task"
 branch_labels = None
@@ -22,9 +22,7 @@ depends_on = None
 def upgrade() -> None:
     if context.is_offline_mode():
         raise RuntimeError("0015_playground_approved inspects the live catalog; run it online, not with --sql")
-    from llm_bawt.playground.store import bootstrap_playground_schema
-
-    bootstrap_playground_schema(op.get_bind())
+    ensure_columns(op.get_bind(), "playground_artifacts", {"approved_revisions": ("TEXT", None)})
 
 
 def downgrade() -> None:

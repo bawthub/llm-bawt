@@ -52,17 +52,14 @@ from sqlalchemy import (
     and_,
     func,
     insert,
-    inspect,
     or_,
     select,
-    text,
     update,
 )
 from sqlalchemy.engine import Engine
 
 from ..media.assets import _encode_crockford
 from ..service.commit_wake import notify_in_transaction
-from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -150,16 +147,6 @@ VERSION_COLUMNS = ("revision", "author_bot_id", "title", "note", "kind", "mime",
 #: built from the default list follow the Inbox.
 VIEWS = ("inbox", "archive", "trash", "all")
 _DATE_COLUMNS = ("created_at", "opened_at", "expired_at", "archived_at", "trashed_at", "updated_at")
-#: Nullable columns added after the table first shipped: name -> SQL type.
-_ADDED_COLUMNS = {
-    "archived_at": "timestamp",
-    "trashed_at": "timestamp",
-    "revision": "INTEGER",
-    "updated_at": "timestamp",
-    "revised_by_bot_id": "VARCHAR(64)",
-    "task_id": "VARCHAR(32)",
-    "approved_revisions": "TEXT",
-}
 
 
 def new_artifact_id() -> str:
@@ -208,28 +195,6 @@ def public_view(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _add_columns(conn) -> None:
-    """Add later nullable columns to a table created before them; data untouched."""
-    present = {c["name"] for c in inspect(conn).get_columns(TABLE_NAME)}
-    for name, kind in _ADDED_COLUMNS.items():
-        if name in present:
-            continue
-        if kind == "timestamp":
-            kind = "TIMESTAMP WITH TIME ZONE" if conn.dialect.name == "postgresql" else "TIMESTAMP"
-        conn.execute(text(f"ALTER TABLE {TABLE_NAME} ADD COLUMN {name} {kind}"))
-
-
-#: The newest revision whose DDL this bootstrap covers; older states keep the
-#: runtime bootstrap so the added columns exist before any query uses them.
-PLAYGROUND_SCHEMA_REVISION = "0015_playground_approved"
-
-
-def bootstrap_playground_schema(conn) -> None:
-    """Idempotent DDL shared by runtime compatibility mode and revision 0005."""
-    metadata.create_all(conn, checkfirst=True)
-    _add_columns(conn)
-
-
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -251,14 +216,8 @@ class ReviseRefused(Exception):
 
 
 class PlaygroundStore:
-    _schema_guard = SchemaBootstrapGuard()
-
     def __init__(self, engine: Engine):
         self.engine = engine
-        from ..utils.alembic_state import owns
-
-        if not owns(engine, PLAYGROUND_SCHEMA_REVISION):
-            self._schema_guard.run(engine, "playground-artifacts-v2", bootstrap_playground_schema)
 
     # -- write ---------------------------------------------------------------
 

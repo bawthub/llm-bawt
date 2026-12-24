@@ -19,7 +19,6 @@ from ..bot_tags import BehaviorTag, sql_allowed
 from . import metrics
 from .notice import entry_version
 from .policy import SETTING_KEY, WorkingMemoryPolicy, _enabled
-from .store import WorkingMemoryStore
 
 _PIN_KEY = "system_prompt_pin"  # TASK-1318 pointer (service/system_prompt_pin.py PIN_KEY)
 
@@ -97,12 +96,11 @@ def bot_report(conn, policy: WorkingMemoryPolicy, bot_id: str) -> dict[str, Any]
 
 
 def health_report(engine) -> dict[str, Any]:
-    """Ensure schema, then collect the report on one connection.
+    """Collect the report on one connection.
 
     Storage exceptions propagate; the HTTP route maps failures to a 503
     ``unavailable`` response. No read-only or snapshot isolation is requested.
     """
-    WorkingMemoryStore(engine).ensure_schema()
     policy = WorkingMemoryPolicy(engine)
     with engine.connect() as conn:
         bots = [bot_report(conn, policy, slug) for slug in _opted_in_bots(conn)]

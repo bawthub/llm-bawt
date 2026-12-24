@@ -4,8 +4,8 @@ The counter moves only in the transaction that ends a turn (every terminal
 writer), by the change in a turn's ledgered cost: replay is a no-op, a
 revision charges the difference,
 turns before the anchor or on other paths never count, and an unpriced turn
-makes the balance unknown instead of charging a guess. Repair, re-anchor,
-creation backfill and legacy-setting migration rebuild the same numbers.
+makes the balance unknown instead of charging a guess. A re-anchor and
+a recount rebuild the same numbers.
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from llm_bawt.service.usage.balance import (
     ApiBalanceStore,
     anchored_balance,
     balance_update_for_turn,
-    bootstrap_balance_schema,
 )
 from tests.pg_isolation import require_test_db_config
 from tests.pg_lock_wait import wait_blocked_by
@@ -116,30 +115,10 @@ def test_zero_is_a_known_balance_and_clear_restores_unset(rig):
     assert row.anchor_usd == 0 and row.spent_usd == 0
     balance, reason = anchored_balance(row, None)
     assert reason is None and balance.amount_usd == 0 and balance.remaining_usd == 0
-    assert balances.clear(PROVIDER) and balances.read(PROVIDER) is None
-    assert anchored_balance(None, None)[0] is None
-
-
-def test_existing_positive_constraint_upgrades_without_rewriting_balances(rig):
-    store, balances, _bot = rig
-    balances.set_anchor(PROVIDER, Decimal("12.50"))
-    _turn(rig, _usage("1.25"))
-    before = balances.read(PROVIDER)
-    with store.engine.begin() as conn:
-        conn.execute(text("ALTER TABLE api_balances DROP CONSTRAINT api_balances_anchor_usd_nonnegative"))
-        conn.execute(text("ALTER TABLE api_balances ADD CONSTRAINT api_balances_anchor_usd_check"
-                          " CHECK (anchor_usd > 0)"))
-    with pytest.raises(IntegrityError):
-        balances.set_anchor(PROVIDER, Decimal("0"))
-    with store.engine.begin() as conn:
-        bootstrap_balance_schema(conn)
-        bootstrap_balance_schema(conn)  # Repeated startup is safe.
-    assert balances.read(PROVIDER) == before
-    balances.set_anchor(PROVIDER, Decimal("0"))
-    assert balances.read(PROVIDER).anchor_usd == 0
     with pytest.raises(IntegrityError):
         balances.set_anchor(PROVIDER, Decimal("-0.01"))
-    assert balances.read(PROVIDER).anchor_usd == 0
+    assert balances.clear(PROVIDER) and balances.read(PROVIDER) is None
+    assert anchored_balance(None, None)[0] is None
 
 
 def test_an_ended_turn_is_charged_once_whatever_a_late_writer_says(rig):
@@ -224,22 +203,21 @@ def test_reanchor_restarts_the_count_and_old_turns_never_return(rig):
     _finish(rig, old, _usage(6))  # a late revision of a pre-anchor turn
     _turn(rig, _usage(2))
     assert _counter(rig) == (Decimal(2), 0)
-    assert rig[1].repair(PROVIDER).spent_usd == Decimal(2)
+    assert rig[1].recount(PROVIDER).spent_usd == Decimal(2)
     assert rig[1].clear(PROVIDER) and rig[1].read(PROVIDER) is None
     _turn(rig, _usage(3))  # no anchor: ledgered only
     assert rig[1].read(PROVIDER) is None
 
 
-def test_repair_rebuilds_the_counter_and_ledger_from_turn_logs(rig):
+def test_a_recount_rebuilds_the_counter_from_the_ledger(rig):
     rig[1].set_anchor(PROVIDER, Decimal("100"))
     _turn(rig, _usage(1.5))
     _turn(rig, _usage(2))
     _turn(rig, _usage(None))
     expected = _counter(rig)
     with rig[0].engine.begin() as conn:
-        conn.execute(text("DELETE FROM api_balance_ledger"))
         conn.execute(text("UPDATE api_balances SET spent_usd=999, unpriced_turns=0"))
-    repaired = rig[1].repair(PROVIDER)
+    repaired = rig[1].recount(PROVIDER)
     assert (repaired.spent_usd, repaired.unpriced_turns) == expected == (Decimal("3.5"), 1)
 
 
@@ -273,49 +251,6 @@ def test_turn_complete_update_reads_the_committed_counter(rig, monkeypatch):
     assert update["provider"] == PROVIDER and update["access_path_key"] == "anthropic-api"
     assert update["balance"]["remaining_usd"] == 19.5 and update["balance"]["used_usd"] == 0.5
     assert update["updated_at"] == update["balance"]["updated_at"]
-
-
-def test_schema_creation_backfills_the_ledger_from_turn_logs(rig):
-    before = _turn(rig, _usage(1.5))
-    other = _turn(rig, _usage(3, path={"key": "anthropic-oauth"}))
-    with rig[0].engine.begin() as conn:
-        conn.execute(text("DROP TABLE api_balance_ledger"))
-        bootstrap_balance_schema(conn)
-    assert _ledger(rig, before).cost_usd == Decimal("1.5")
-    assert _ledger(rig, other) is None
-
-
-def test_legacy_runtime_setting_anchor_migrates_once(rig):
-    from llm_bawt.runtime_settings import RuntimeSettingsStore
-
-    settings = RuntimeSettingsStore(require_test_db_config())
-    as_of = datetime.now(timezone.utc) - timedelta(hours=2)
-    _turn(rig, _usage(9), as_of - timedelta(hours=1))
-    _turn(rig, _usage(1.25), as_of + timedelta(hours=1))
-    _turn(rig, _usage(None), as_of + timedelta(hours=1))
-    settings.set_value("global", "*", "anthropic_api_balance_anchor",
-                       {"amount_usd": "157", "as_of": as_of.isoformat()})
-    with rig[0].engine.begin() as conn:
-        bootstrap_balance_schema(conn)
-    row = rig[1].read(PROVIDER)
-    assert (row.anchor_usd, row.anchor_at, row.spent_usd, row.unpriced_turns) == (
-        Decimal(157), as_of, Decimal("1.25"), 1)
-    assert "anthropic_api_balance_anchor" not in settings.get_scope_settings("global", "*")
-    rig[1].set_anchor(PROVIDER, Decimal("40"))
-    with rig[0].engine.begin() as conn:
-        bootstrap_balance_schema(conn)  # nothing left to migrate: the new anchor stands
-    assert rig[1].read(PROVIDER).anchor_usd == Decimal(40)
-
-
-def test_invalid_legacy_anchor_is_dropped_not_trusted(rig):
-    from llm_bawt.runtime_settings import RuntimeSettingsStore
-
-    settings = RuntimeSettingsStore(require_test_db_config())
-    settings.set_value("global", "*", "anthropic_api_balance_anchor", {"amount_usd": "-5", "as_of": "yesterday"})
-    with rig[0].engine.begin() as conn:
-        bootstrap_balance_schema(conn)
-    assert rig[1].read(PROVIDER) is None
-    assert "anthropic_api_balance_anchor" not in settings.get_scope_settings("global", "*")
 
 
 # -- every terminal writer charges (Loopy r1 Blocker 1) ------------------------

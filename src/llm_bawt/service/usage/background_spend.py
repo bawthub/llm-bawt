@@ -13,9 +13,8 @@ endpoint's catalog pricing, else unpriced) and charges it through
 ``balance.charge_ledger_entry`` with ``source='maintenance'``.
 
 An entry id is derived from the provider's response id, so a replayed response
-never charges twice. Turn-log repair (``backfill_ledger``) only rewrites
-``turn_logs`` rows and ``_recount`` sums the whole ledger, so repair neither drops
-nor double-counts maintenance entries.
+never charges twice. ``_recount`` sums the whole ledger, so a recount neither
+drops nor double-counts maintenance entries.
 """
 
 from __future__ import annotations
