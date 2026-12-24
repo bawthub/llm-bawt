@@ -118,6 +118,23 @@ def test_two_sources_update_independently_with_rollback(world) -> None:
     assert not (service.store.current / "gamma").exists()
 
 
+def test_checks_keep_only_the_revisions_in_use(world) -> None:
+    service, remote, tmp = world
+    for name in "abcd":
+        tree = tmp / f"tree-{name}"
+        skill(tree, "alpha", name)
+        remote.set(URL_A, tree, REV[name])
+        if name == "a":
+            service.add(label="A", url=URL_A, ref=None, subdir=None)
+        else:
+            service.check("a")
+    revisions = service.store.root / "sources" / "a" / "revs"
+    assert {path.name for path in revisions.iterdir()} == {REV["a"], REV["d"]}
+    service.update("a", revision=REV["d"])
+    assert service.rollback("a")["changes"]["changed"] == ["alpha"]
+    assert "\na\n" in body(service, "alpha")
+
+
 def test_collisions_failures_and_removal_leave_others_untouched(world) -> None:
     service, remote, tmp = world
     a = tmp / "a"

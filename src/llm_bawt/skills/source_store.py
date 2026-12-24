@@ -213,7 +213,7 @@ def scan_skills(tree: Path) -> dict[str, str]:
             total += size
             if size > MAX_FILE_BYTES:
                 raise SourceError(422, "file_too_large",
-                                  f"{path.relative_to(tree).as_posix()} is {size} bytes (limit {MAX_FILE_BYTES}).")
+                                  f"{path.relative_to(tree).as_posix()} is larger than the {MAX_FILE_BYTES:,} bytes a file may be.")
             if files > MAX_FILES or total > MAX_TOTAL_BYTES:
                 raise SourceError(422, "source_too_large", "The source is larger than a skill source may be.")
         try:
@@ -282,11 +282,12 @@ class GitFetcher:
             env[f"GIT_CONFIG_VALUE_{index}"] = value
         return env
 
-    def _run(self, args: list[str], *, token: str | None, cwd: Path | None = None) -> str:
+    def _run(self, args: list[str], *, token: str | None, cwd: Path | None = None,
+             stdin: str | None = None) -> str:
         try:
             result = subprocess.run(
                 ["git", *args], cwd=cwd, env=self._env(token), capture_output=True,
-                text=True, timeout=self.timeout, check=False, start_new_session=True,
+                input=stdin, text=True, timeout=self.timeout, check=False, start_new_session=True,
             )
         except subprocess.TimeoutExpired as exc:
             raise SourceError(504, "fetch_timeout", "Git timed out reading the source.") from exc
@@ -310,15 +311,45 @@ class GitFetcher:
 
     def fetch(self, spec: GitSpec, token: str | None, into: Path) -> str:
         """Shallow-clone ``spec`` into ``into`` (must not exist); return the commit."""
-        args = ["clone", "--template=", "--quiet", "--depth", "1", "--no-tags",
-                "--single-branch", "--no-recurse-submodules"]
+        # A file over the limit is refused anyway, so it is never downloaded. A
+        # server without filter support sends everything, as before.
+        args = ["clone", "--template=", "--quiet", "--depth", "1", "--no-tags", "--no-checkout",
+                "--single-branch", "--no-recurse-submodules", f"--filter=blob:limit={MAX_FILE_BYTES + 1}"]
         if spec.ref:
             args += ["--branch", spec.ref]
         self._run([*args, "--", spec.url, str(into)], token=token)
         revision = self._run(["rev-parse", "HEAD"], token=None, cwd=into).strip()
         if not REVISION.fullmatch(revision):
             raise SourceError(502, "fetch_failed", "Git returned an unexpected revision.")
+        self._check_out(into)
         return revision
+
+    def _check_out(self, repo: Path) -> None:
+        """Write the files Git has; stand a sparse file in for each one left out for its size.
+
+        The stand-in is over the limit too, so ``scan_skills`` refuses it inside
+        a skill and ignores it elsewhere, as it would the real file.
+        """
+        missing = {line[1:] for line in self._run(
+            ["rev-list", "--objects", "--missing=print", "HEAD"], token=None, cwd=repo).splitlines()
+            if line.startswith("?")}
+        self._run(["read-tree", "HEAD"], token=None, cwd=repo)
+        left_out = []
+        if missing:
+            for entry in self._run(["ls-tree", "-r", "-z", "HEAD"], token=None, cwd=repo).split("\0"):
+                details, _, name = entry.partition("\t")
+                if name and details.split()[2] in missing:
+                    left_out.append(name)
+            self._run(["update-index", "-z", "--force-remove", "--stdin"], token=None, cwd=repo,
+                      stdin="".join(f"{name}\0" for name in left_out))
+        self._run(["checkout-index", "--all", "--quiet"], token=None, cwd=repo)
+        for name in left_out:
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.parent.resolve().is_relative_to(repo.resolve()):
+                raise SourceError(422, "symlink_refused", "A path in the repository goes through a link.")
+            with open(path, "xb") as handle:
+                handle.truncate(MAX_FILE_BYTES + 1)
 
 
 def layer_map(layers: Iterable[Layer]) -> dict[str, str]:

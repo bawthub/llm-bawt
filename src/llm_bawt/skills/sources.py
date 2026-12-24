@@ -420,6 +420,7 @@ class SkillSourceService:
                 conn.execute(text("""
                     UPDATE skill_sources SET latest_revision = :rev, last_checked_at = :now, last_error = NULL
                     WHERE id = :id"""), {"rev": latest, "now": _now(), "id": source_id})
+            self._prune(source_id)
         return {
             "source": self._public(source_id),
             "active_revision": row.active_revision,
@@ -472,12 +473,15 @@ class SkillSourceService:
             return changes
 
         changes = self._transition(pin)
-        with self.engine.connect() as conn:
-            rows = self._rows(conn)
-        current = next(r for r in rows if r.id == source_id)
-        keep = {r for r in (current.active_revision, current.previous_revision, current.latest_revision) if r}
-        self.store.prune_revisions(source_id, keep)  # only once the transition is durable
+        self._prune(source_id)  # only once the transition is durable
         return {"source": self._public(source_id), "changes": changes}
+
+    def _prune(self, source_id: str) -> None:
+        """Drop revisions no longer active, previous or latest. Call under the store lock."""
+        with self.engine.connect() as conn:
+            row = self._get(conn, source_id)
+        self.store.prune_revisions(
+            source_id, {r for r in (row.active_revision, row.previous_revision, row.latest_revision) if r})
 
     def rollback(self, source_id: str, *, updated_by: str | None = None) -> dict[str, Any]:
         self._require_store()

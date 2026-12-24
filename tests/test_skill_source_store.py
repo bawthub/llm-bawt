@@ -179,6 +179,58 @@ def test_git_env_keeps_token_off_argv_and_disables_hooks() -> None:
     assert "GIT_CONFIG_COUNT" in GitFetcher._env(None)
 
 
+def test_git_fetch_leaves_out_files_over_the_limit(tmp_path: Path) -> None:
+    import subprocess
+
+    from llm_bawt.skills.source_store import MAX_FILE_BYTES, GitFetcher
+
+    class LocalGit(GitFetcher):
+        """The real fetcher, allowed to read a repository on this disk."""
+
+        @staticmethod
+        def _env(token):
+            env = GitFetcher._env(token)
+            env[f"GIT_CONFIG_VALUE_{next(i for i in range(20) if env[f'GIT_CONFIG_KEY_{i}'] == 'protocol.allow')}"] = "always"
+            return env
+
+    origin = tmp_path / "origin"
+    skill(origin, "alpha")
+    (origin / "alpha" / "run me.sh").write_text("#!/bin/sh\n")
+    (origin / "alpha" / "run me.sh").chmod(0o755)
+    (origin / "alpha" / "limit.bin").write_bytes(os.urandom(MAX_FILE_BYTES))
+    (origin / "media").mkdir()
+    (origin / "media" / "démo.bin").write_bytes(os.urandom(5 * MAX_FILE_BYTES))
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=origin,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit() -> str:
+        git("add", "-A")
+        git("commit", "-qm", "x")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    git("config", "uploadpack.allowFilter", "true")
+    head = commit()
+    spec = GitSpec(origin.as_uri())
+
+    clone = tmp_path / "clone"
+    assert LocalGit().fetch(spec, None, clone) == head
+    assert set(scan_skills(clone)) == {"alpha"}  # a big file outside a skill is still ignored
+    assert (clone / "alpha" / "limit.bin").read_bytes() == (origin / "alpha" / "limit.bin").read_bytes()
+    assert os.access(clone / "alpha" / "run me.sh", os.X_OK)
+    downloaded = sum(f.stat().st_size for f in (clone / ".git").rglob("*") if f.is_file())
+    assert downloaded < 2 * MAX_FILE_BYTES
+
+    (origin / "alpha" / "big.bin").write_bytes(os.urandom(MAX_FILE_BYTES + 1))
+    commit()
+    LocalGit().fetch(spec, None, tmp_path / "second")
+    with pytest.raises(SourceError) as exc:
+        scan_skills(tmp_path / "second")
+    assert exc.value.code == "file_too_large"
+
+
 def test_bridge_links_store_current_only_when_it_resolves(tmp_path: Path, monkeypatch) -> None:
     from agent_bridge.skill_selection import legacy_claude_skill_roots
     from claude_code_bridge.bootstrap import skills_link_target
