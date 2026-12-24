@@ -32,10 +32,12 @@ TRIES = 3
 LINE_CHARS = 400
 MAX_TOKENS = 1200
 
-_WORD = re.compile(r"[^\W\d_]{4,}")
-_EVERYDAY = frozenset("about after again always been before being from have into just like more only"
-                      " same something that their them then there they thing this through very want"
-                      " were what when where which while whose with without your".split())
+_WORD = re.compile(r"[^\W\d_]{3,}")
+_EVERYDAY = frozenset("about after again all always and any are been before being but can did for from"
+                      " get got had has have her him his how into its just like more not now off one only"
+                      " our out own same see she some something that the their them then there they thing"
+                      " this through too two very want was way were what when where which while who whose"
+                      " with without yet you your".split())
 
 #: ``ask(prompt, temperature)``: one isolated call to the bot's own model.
 Ask = Callable[[str, float], str]
@@ -81,12 +83,23 @@ def draw_scraps(conn, held: Claim) -> list[Scrap]:
 
 
 def _words(value: str) -> set[str]:
-    return {w.rstrip("s") for w in _WORD.findall(value.lower())} - _EVERYDAY
+    return {w.rstrip("s") for w in set(_WORD.findall(value.lower())) - _EVERYDAY}
 
 
-def _nouns(reply: str) -> list[str]:
-    parts = (p.strip(" .\"'*-") for p in re.split(r"[,;\n]", reply))
-    return [p for p in parts if p and len(p.split()) <= 4][:3]
+def _nouns(reply: str, line: str) -> list[str]:
+    """The reply's nouns, without any name the model made up.
+
+    Asked for a person where the line has none, it invents one. A capital that
+    the line doesn't have either is only a capital: the noun is an ordinary thing.
+    """
+    nouns = []
+    for part in re.split(r"[,;\n]", reply):
+        noun = part.strip(" .\"'*-")
+        if noun[:1].isupper() and noun not in line:
+            noun = noun.lower() if noun.lower() in line.lower() else ""
+        if noun and len(noun.split()) <= 4:
+            nouns.append(noun)
+    return nouns[:3]
 
 
 def repeats_itself(dream: str) -> bool:
@@ -138,7 +151,7 @@ def make_dream(ask: Ask, *, bot_id: str, user_name: str, draw: Callable[[], list
         if not scraps:
             raise DreamFailed("there is no conversation to dream about")
         for scrap in scraps:
-            boiled = _nouns(_reply(ask, words("dreams.boil", line=scrap.text), 0.3))
+            boiled = _nouns(_reply(ask, words("dreams.boil", line=scrap.text), 0.3), scrap.text)
             fresh = [n for n in boiled if n not in nouns and (n[:1].isupper() or not _words(n) & seen)]
             if fresh:
                 nouns += fresh

@@ -23,7 +23,7 @@ def lines(key):
     return DEFAULT_PROMPT_DEFINITIONS[key].default_body().splitlines()
 
 
-def make(seed=1, recent=(), ask=None, scraps=("one", "two")):
+def make(seed=1, recent=(), ask=None, scraps=("Sam one", "Sam two")):
     prompts = []
 
     def default(prompt, temperature):
@@ -53,6 +53,19 @@ def test_things_from_the_last_dreams_stay_away_but_people_may_return():
         _, _, recipe, _ = make(seed, recent=past)
         assert recipe["nouns"] == ["Sam"]
         assert recipe["odd_thing"] in odd[200:]
+
+
+def test_a_short_word_stays_away_too():
+    past = [{"content": "The dogs watch the car.", "recipe": {}}]
+    recipe = make(recent=past, scraps=("the dog by the car",),
+                  ask=lambda p, t: "dog, car, gate" if p.startswith("Boil") else "I run.")[2]
+    assert recipe["nouns"] == ["gate"]
+
+
+def test_a_name_the_line_does_not_have_is_dropped():
+    recipe = make(scraps=("swept the Garage with Ana, birdseed everywhere",),
+                  ask=lambda p, t: "Mara, Ana, Birdseed" if p.startswith("Boil") else "I run.")[2]
+    assert recipe["nouns"] == ["Ana", "birdseed"]
 
 
 def test_a_dream_that_repeats_a_sentence_is_written_again():
