@@ -36,6 +36,23 @@ def history_owner_clause(params: dict, *, bot_id: str, user_id: str,
     )
 
 
+def newest_summaries_sql(
+    table: str, where: str, params: dict, *, limit: int | None, thread_id: str | None,
+) -> str:
+    """``where`` narrowed to the newest ``limit`` summaries, plus every one of
+    ``thread_id``'s own: a prompt never drops those by count (TASK-3189).
+    No limit reads them all."""
+    if limit is None or limit < 0:
+        return where
+    params["summary_limit"] = limit
+    newest = (f"id IN (SELECT id FROM {table} WHERE {where}"
+              " ORDER BY timestamp DESC, id DESC LIMIT :summary_limit)")
+    if not thread_id:
+        return f"{where} AND {newest}"
+    params["thread_id"] = thread_id
+    return f"{where} AND (session_id = :thread_id OR {newest})"
+
+
 class ShortTermMessageReadsMixin:
     def _with_captions(self, messages):
         """Append stored image captions to the read's messages (TASK-3611)."""
@@ -134,6 +151,7 @@ class ShortTermMessageReadsMixin:
         session_id: str | None = None,
         *,
         user_id: str | None = None,
+        summary_limit: int | None = None,
     ) -> list | None:
         """Session-scoped history read (TASK-251) — direct-manager twin of the
         MCP adapter's ``load_session_scoped`` so embedded mode (no MCP server)
@@ -147,6 +165,9 @@ class ShortTermMessageReadsMixin:
         ``user_id`` (TASK-1774, default: this manager's user) scopes both the
         thread and the summaries to that user's sessions, so a session id
         belonging to someone else yields no rows.
+
+        ``summary_limit`` reads only the newest N summaries and this thread's
+        own; ``None`` reads all.
         """
         from ..models.message import Message
 
@@ -180,6 +201,11 @@ class ShortTermMessageReadsMixin:
             raw_clauses.append(not_private_sql())
             summary_clauses.append(not_private_sql())
 
+        summary_where = newest_summaries_sql(
+            self._backend._messages_table_name, " AND ".join(summary_clauses), summary_params,
+            limit=summary_limit, thread_id=session_id,
+        )
+
         with self._backend.engine.connect() as conn:
             raw_rows = conn.execute(
                 text(f"""
@@ -196,7 +222,7 @@ class ShortTermMessageReadsMixin:
                     SELECT id, role, content, timestamp, session_id,
                            author_entity_type, author_entity_id, summary_metadata->'session_start' AS summary_start
                     FROM {self._backend._messages_table_name}
-                    WHERE {' AND '.join(summary_clauses)}
+                    WHERE {summary_where}
                     ORDER BY timestamp ASC
                 """),
                 summary_params,
@@ -440,20 +466,6 @@ class ShortTermMessageReadsMixin:
                     ORDER BY timestamp ASC, id ASC
                 """
                 rows = conn.execute(text(sql), params).fetchall()
-
-                return self._with_captions([
-                    Message(
-                        role=row.role,
-                        content=row.content,
-                        timestamp=row.timestamp,
-                        db_id=row.id,
-                        session_id=row.session_id,
-                        author_entity_type=row.author_entity_type,
-                        author_entity_id=row.author_entity_id,
-                        summary_start=getattr(row, "summary_start", None),
-                    )
-                    for row in rows
-                ])
             else:
                 # Raw messages only (no summary filtering)
                 stmt = (
@@ -466,18 +478,20 @@ class ShortTermMessageReadsMixin:
                     stmt = stmt.where(self._backend.messages_table.c.timestamp >= cutoff)
                 stmt = stmt.where(text(owner).bindparams(**params))
 
-                with Session(self._backend.engine) as session:
-                    rows = session.execute(stmt).fetchall()
+                rows = conn.execute(stmt).fetchall()
 
-                    return [
-                        Message(
-                            role=row.role,
-                            content=row.content,
-                            timestamp=row.timestamp,
-                            db_id=row.id,
-                            session_id=row.session_id,
-                            author_entity_type=row.author_entity_type,
-                            author_entity_id=row.author_entity_id,
-                        )
-                        for row in rows
-                    ]
+        messages = [
+            Message(
+                role=row.role,
+                content=row.content,
+                timestamp=row.timestamp,
+                db_id=row.id,
+                session_id=row.session_id,
+                author_entity_type=row.author_entity_type,
+                author_entity_id=row.author_entity_id,
+                summary_start=getattr(row, "summary_start", None),
+            )
+            for row in rows
+        ]
+        # After the connection is back in the pool: the captions use their own.
+        return self._with_captions(messages) if include_summaries else messages

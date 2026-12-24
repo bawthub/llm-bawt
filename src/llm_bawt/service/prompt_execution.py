@@ -23,11 +23,11 @@ class PromptHistoryManager(HistoryManager):
             raise ValueError("Automation requires persistent scoped history")
         messages = loader(
             since_minutes=since_minutes, session_id=session_id, user_id=self.user_id,
+            summary_limit=0,
         )
         if messages is None:
             raise ValueError("Automation scoped history is unavailable")
-        # Existing thread loaders intentionally include global rolling summaries
-        # for interactive hydration. Automation must carry only its own thread.
+        # Automation must carry only its own thread, never the personal summaries.
         self.messages = [message for message in messages if message.session_id == session_id]
 
 

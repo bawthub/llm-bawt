@@ -313,3 +313,50 @@ def test_window_reads_one_snapshot_across_a_concurrent_summarization(snapshot, m
     )]
     assert fired and during == before
     assert len(set(during)) == len(during)
+
+
+@pytest.mark.parametrize("through_mcp", [False, True])
+def test_thread_read_takes_the_newest_summaries_and_all_of_its_own(snapshot, through_mcp):
+    thread = snapshot.get_or_create_active_session(bot_id=snapshot.bot_id, user_id="user_a")
+
+    def summaries(session_id, limit):
+        if through_mcp:  # the MCP server's twin of the same read
+            from llm_bawt.mcp_server.storage import MemoryStorage
+
+            rows = MemoryStorage(require_test_db_config())._get_summary_husks(
+                snapshot.bot_id, limit=limit, user_id="user_a", session_id=session_id)
+            return [r["content"][:9] for r in rows]
+        rows = snapshot.load_session_scoped(
+            session_id=session_id, user_id="user_a", summary_limit=limit)
+        return [m.content[:9] for m in rows if m.role == "summary"]
+
+    every = [f"summary {i}" for i in range(6)]
+    assert summaries("another-thread", 2) == every[-2:]
+    assert summaries("another-thread", 0) == []
+    assert summaries("another-thread", None) == every
+    assert summaries(thread, 2) == every  # a prompt never drops its own thread's
+
+
+def test_full_reads_hold_one_connection_at_a_time(snapshot):
+    from sqlalchemy import event
+
+    pool, held, most = snapshot._backend.engine.pool, 0, 0
+
+    def out(*_):
+        nonlocal held, most
+        held += 1
+        most = max(most, held)
+
+    def back(*_):
+        nonlocal held
+        held -= 1
+
+    event.listen(pool, "checkout", out)
+    event.listen(pool, "checkin", back)
+    try:
+        assert snapshot.get_messages(user_id="user_a")
+        assert snapshot.get_messages(user_id="user_a", include_summaries=False)
+    finally:
+        event.remove(pool, "checkout", out)
+        event.remove(pool, "checkin", back)
+    assert (held, most) == (0, 1)

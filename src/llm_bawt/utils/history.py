@@ -259,6 +259,10 @@ class HistoryManager:
         except Exception:
             return fallback
 
+    def _summary_count(self) -> int:
+        """How many of the newest summaries a prompt may carry."""
+        return max(0, int(self._setting("summary_count", setting_default("summary_count", 5))))
+
     def load_history(
         self, since_minutes: int | None = None, session_id: str | None = None,
         *, fork_from: dict | None = None,
@@ -319,7 +323,7 @@ class HistoryManager:
                 try:
                     scoped = scoped_loader(
                         since_minutes=since_minutes, session_id=session_id,
-                        user_id=self.user_id,
+                        user_id=self.user_id, summary_limit=self._summary_count(),
                     )
                     if scoped is not None:
                         self.messages = scoped

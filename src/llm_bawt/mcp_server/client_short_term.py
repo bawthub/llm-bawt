@@ -123,6 +123,7 @@ class _MCPShortTermManager:
         session_id: str | None = None,
         *,
         user_id: str | None = None,
+        summary_limit: int | None = None,
     ) -> list | None:
         """Session-scoped history read (TASK-284 step 12 / TASK-251).
 
@@ -142,6 +143,8 @@ class _MCPShortTermManager:
 
         ``user_id`` (TASK-1774) limits the thread and the summaries to that
         user's sessions; another user's session id yields no raw rows.
+        ``summary_limit`` reads only the newest N summaries and this thread's
+        own; ``None`` reads all.
         """
         from llm_bawt.models.message import Message
 
@@ -156,7 +159,8 @@ class _MCPShortTermManager:
             exclude_summarized=True, user_id=user_id,
         )
         summary_rows = self._memory_client.get_messages(
-            summaries_only=True, user_id=user_id,
+            summaries_only=True, user_id=user_id, limit=summary_limit,
+            session_id=session_id,
         )
 
         merged = [

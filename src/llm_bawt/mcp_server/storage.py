@@ -22,7 +22,7 @@ from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.memory.ownership import MemoryAuthority, not_private_sql
 from llm_bawt.memory.message_store import _NativeSelectedOwnerConstraint, NativeSelectedOwnerDenied
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.memory.short_term_message_reads import history_owner_clause
+from llm_bawt.memory.short_term_message_reads import history_owner_clause, newest_summaries_sql
 from llm_bawt.message_authorship import (
     AuthorReference,
     normalize_author,
@@ -415,6 +415,7 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
                 bot_id,
                 limit=limit,
                 user_id=user_id,
+                session_id=session_id,
             )
         if session_id is not None:
             return await asyncio.to_thread(
@@ -568,13 +569,15 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
         bot_id: str = "default",
         limit: int | None = None,
         user_id: str | None = None,
+        session_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Direct-table read of the ``role='summary'`` continuity husks only.
 
         TASK-284 step 12: the session-scoped v2 read composes the active thread's
         raw bubbles with these rolling summaries so a `/new`'d thread still shows
         the gist of prior threads. Ordered oldest-first; ``limit`` keeps the most
-        recent N (the assembler's ``summary_count`` still bounds what's injected).
+        recent N (the assembler's ``summary_count`` still bounds what's injected)
+        and every one of ``session_id``'s own.
         """
         from sqlalchemy import text
 
@@ -585,17 +588,21 @@ class MemoryStorage(StorageAdminMixin, StorageSearchMixin, StorageSessionsMixin)
             clauses.append(history_owner_clause(params, bot_id=bot_id, user_id=user_id))
         else:
             clauses.append(not_private_sql())
+        where = newest_summaries_sql(
+            backend._messages_table_name, " AND ".join(clauses), params,
+            limit=limit, thread_id=session_id,
+        )
         sql = f"""
             SELECT id, role, content, timestamp, session_id,
                    summary_metadata->'session_start' AS summary_start,
                    author_entity_type, author_entity_id
             FROM {backend._messages_table_name}
-            WHERE {" AND ".join(clauses)}
-            {_newest_sql(params, limit)}
+            WHERE {where}
+            ORDER BY timestamp ASC
         """
         try:
             with backend.engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()[::-1]
+                rows = conn.execute(text(sql), params).fetchall()
             out = [
                 {
                     "summary_start": getattr(r, "summary_start", None),
