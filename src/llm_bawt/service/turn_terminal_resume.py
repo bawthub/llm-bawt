@@ -19,6 +19,7 @@ import time
 from types import SimpleNamespace
 
 from agent_bridge.events import AgentEventKind as Kind
+from agent_bridge.logfmt import bind_log_context
 from agent_bridge.publisher import RUN_STREAM_PREFIX
 
 from .pending_tool_calls import PendingToolCallCorrelator
@@ -269,6 +270,7 @@ class TurnRunResumer:
             if await asyncio.to_thread(is_private_session, row.history_session_id):
                 # A private turn's records lived only in the old process.
                 return False
+            bind_log_context(req=row.agent_request_id, bot=row.bot_id, session=row.agent_session_key)
             execution = follower.execution
             execution.resume_bridge(
                 backend=row.agent_backend, session_key=row.agent_session_key, request_id=row.agent_request_id,

@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 import httpx
+from agent_bridge.logfmt import log_context
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
 from ..delivery.auto import unclaim
@@ -634,15 +635,17 @@ class InterBotDeliveryDispatcher:
             # settle at claim time. Never dispatch a terminal receipt again.
             return True
         if record.status == "STEERING":
-            await self._steer(record)
+            with log_context(bot=record.target_bot_id, task=record.task_id):
+                await self._steer(record)
         else:
             # A fallback turn runs for its whole duration. Holding the target's
             # drain open for it would hide later deliveries until the turn ends,
             # so they could never steer into it (TASK-1067). The claim already
             # serializes the target; the stream runs as its own tracked task.
-            task = asyncio.create_task(
-                self._dispatch(record), name=f"inter-bot-dispatch:{record.id}"
-            )
+            with log_context(req=delivery_run_request_id(record.id), bot=record.target_bot_id, task=record.task_id):
+                task = asyncio.create_task(
+                    self._dispatch(record), name=f"inter-bot-dispatch:{record.id}"
+                )
             self._dispatch_tasks.add(task)
             self._dispatch_records[task] = record
             task.add_done_callback(self._dispatch_done)

@@ -261,6 +261,16 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 
 
 @pytest.fixture(autouse=True)
+def no_leftover_log_ids():
+    """A turn's code run straight on the test thread leaves its log ids bound there."""
+    from agent_bridge import logfmt
+
+    token = logfmt._ctx.set({})
+    yield
+    logfmt._ctx.reset(token)
+
+
+@pytest.fixture(autouse=True)
 def force_fs_media_backend(monkeypatch):
     """Never let the unit suite talk to Garage (TASK-847).
 

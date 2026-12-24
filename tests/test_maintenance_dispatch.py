@@ -32,7 +32,7 @@ async def test_publication_finishes_before_claim_or_dispatch(monkeypatch, public
         return await publish(target)
     monkeypatch.setattr("llm_bawt.service.maintenance_queue.MaintenanceQueue.publish_ready", bound_publish)
     dispatcher = _make_dispatcher()
-    record = SimpleNamespace(id="one", status="DISPATCHING")
+    record = SimpleNamespace(id="one", target_bot_id="fixture", task_id=None, status="DISPATCHING")
     dispatcher.store.claim_next = Mock(side_effect=lambda *a, **k: (order.append("claimed"), record)[1])
     dispatcher._emit = AsyncMock()
     dispatcher._dispatch = AsyncMock(side_effect=lambda _: order.append("dispatched"))

@@ -7,6 +7,7 @@ from agent_bridge.logfmt import (  # noqa: F401
     LogfmtFormatter,
     RedactFilter,
     bind_log_context,
+    carry_log_context,
     configure_logging,
     is_tty,
     log_context,

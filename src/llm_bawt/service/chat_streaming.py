@@ -8,6 +8,7 @@ import time
 import uuid
 from typing import AsyncIterator
 
+from agent_bridge.logfmt import bind_log_context, log_context
 from agent_bridge.maintenance import is_new_command
 
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
@@ -74,7 +75,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
 
         terminal_scope = TerminalFollowerScope(self._turn_log_store)
         try:
-            return await self._start_turn(request, terminal_scope=terminal_scope)
+            with log_context(bot=request.bot_id, req=getattr(request, "inter_bot_bridge_request_id", None)):
+                return await self._start_turn(request, terminal_scope=terminal_scope)
         except asyncio.CancelledError:
             # TASK-2541: a disconnect before launch (persist or /new prep)
             # settles the admitted row instead of leaving it open.
@@ -94,6 +96,16 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # Claim validation reads the DB and may call the MCP server
         # synchronously: keep it off the event loop (TASK-2802).
         inter_bot_author = await asyncio.to_thread(validate_inter_bot_claim, self, request)
+
+        _reserved_turn_id = getattr(request, "inter_bot_turn_id", None)
+        turn_log_id = (
+            _reserved_turn_id.strip()
+            if isinstance(_reserved_turn_id, str) and _reserved_turn_id.strip()
+            else f"turn-{uuid.uuid4().hex}"
+        )
+        if not getattr(request, "inter_bot_bridge_request_id", None):
+            # No bridge run id yet; the agent backend binds it when it mints one.
+            bind_log_context(req=turn_log_id)
 
         # Create request context for logging
         if request.client_system_context is not None:
@@ -233,12 +245,6 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         # chat generation. Agent turns use independent execution handles.
         cancel_event = threading.Event()
         done_event = threading.Event()
-        _reserved_turn_id = getattr(request, "inter_bot_turn_id", None)
-        turn_log_id = (
-            _reserved_turn_id.strip()
-            if isinstance(_reserved_turn_id, str) and _reserved_turn_id.strip()
-            else f"turn-{uuid.uuid4().hex}"
-        )
 
         # Abort routing retains the ordinary per-bot/user bridge key; explicit
         # SDK transcript identity is carried separately by thread_binding.

@@ -356,7 +356,7 @@ async def test_fallback_turn_does_not_hold_target_drain_open(monkeypatch):
     from unittest.mock import AsyncMock
     monkeypatch.setattr("llm_bawt.service.maintenance_queue.MaintenanceQueue.publish_ready", AsyncMock())
     dispatcher = _make_dispatcher()
-    record = SimpleNamespace(id="delivery-1", status="DISPATCHING")
+    record = SimpleNamespace(id="delivery-1", target_bot_id="byte", task_id=None, status="DISPATCHING")
     dispatcher.store.claim_next = lambda *_a, **_k: record
     release = asyncio.Event()
     started = asyncio.Event()

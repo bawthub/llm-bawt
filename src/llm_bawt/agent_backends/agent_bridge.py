@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterator
 
 from agent_bridge.abort_contract import ABORT_RPC_TIMEOUT_S
 from agent_bridge.events import AgentEventKind
+from agent_bridge.logfmt import bind_log_context, carry_log_context
 
 from .base import AgentBackend
 from .bridge_command import bridge_command
@@ -322,6 +323,8 @@ class AgentBridgeBackend(AgentBackend):
         request_id = configured_request_id or f"req_{uuid.uuid4().hex}"
         self._active_request_id = request_id  # diagnostics only; never abort authority
         execution = config.get("turn_execution")
+        if execution is not None:  # the turn's own worker, whose context ends with it
+            bind_log_context(req=request_id, session=session_key)
         # TASK-3887: a side chat takes no steered or queued input.
         pinned_steer_caps = (
             frozenset() if config.get("lane") == "side" else self.steer_capabilities(config)
@@ -407,7 +410,7 @@ class AgentBridgeBackend(AgentBackend):
         try:
             # The run is read on its own thread and event loop, with its own
             # Redis client, to avoid event loop cross-contamination.
-            thread = threading.Thread(target=_read_in_thread, daemon=True)
+            thread = threading.Thread(target=carry_log_context(_read_in_thread), daemon=True)
             thread.start()
             if execution is not None:
                 execution.attach_stream_thread(thread)

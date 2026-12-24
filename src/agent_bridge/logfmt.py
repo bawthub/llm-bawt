@@ -22,6 +22,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import contextvars
+import functools
 import json
 import logging
 import os
@@ -30,7 +31,7 @@ import re
 import sys
 import time
 from logging.handlers import QueueHandler, QueueListener
-from typing import Any, Iterator, TextIO
+from typing import Any, Callable, Iterator, TextIO
 
 from .secret_scrub import scrub_log
 
@@ -85,6 +86,22 @@ def bind_log_context(**fields: Any) -> None:
     merged = dict(_ctx.get())
     merged.update({k: str(v) for k, v in fields.items() if v not in (None, "")})
     _ctx.set(merged)
+
+
+def carry_log_context(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """``fn`` with this task's correlation fields, for a thread or an executor,
+    which start without them. Nothing else in the context is carried over."""
+    fields = _ctx.get()
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        token = _ctx.set(fields)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _ctx.reset(token)
+
+    return run
 
 
 def utc_timestamp(created: float) -> str:

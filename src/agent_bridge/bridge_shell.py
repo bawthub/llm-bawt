@@ -19,10 +19,12 @@ from .abort_rpc import answer_abort, cancel_request_handler
 from .consumer_group import GroupReader, ack_command
 from .consumer_liveness import BACKEND_GROUPS
 from .houses import HouseSlot, gate_send, house_from_env, is_recycle, open_private, start_recycle
+from .logfmt import log_context
 from .ping import PING_METHOD, answer_ping
 from .private_home import end_from_command, reset_all, sweep_forever
 from .publisher import COMMANDS_STREAM, READ_TIMEOUT_S
 from .run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
+from .user_scope import session_bot
 
 logger = logging.getLogger(__name__)
 
@@ -203,18 +205,24 @@ class BridgeShell:
         if handler is None or (fields.get("backend") or "").strip() != self._backend_name:
             await self._ack(async_redis, msg_id)
             return
-        if action == "chat.send" and not await gate_send(
-            slot, fields, msg_id, async_redis,
-            group=self._command_group, publisher=self._publisher,
+        session_key = fields.get("session_key", "")
+        # The handler's task copies these, so every line it logs carries them.
+        with log_context(
+            req=fields.get("target_request_id") or fields.get("request_id"),
+            bot=fields.get("bot_id") or session_bot(session_key), session=session_key,
         ):
-            return
-        # TASK-4030: the answer to a private session's question.
-        if action == "chat.tool_result" and not await open_private(slot, fields, msg_id, async_redis):
-            await self._ack(async_redis, msg_id)
-            return
-        # Its own task, never under the session lock: a steer or an answer has
-        # to reach the send that is holding that lock.
-        asyncio.create_task(handler(fields, msg_id, async_redis))
+            if action == "chat.send" and not await gate_send(
+                slot, fields, msg_id, async_redis,
+                group=self._command_group, publisher=self._publisher,
+            ):
+                return
+            # TASK-4030: the answer to a private session's question.
+            if action == "chat.tool_result" and not await open_private(slot, fields, msg_id, async_redis):
+                await self._ack(async_redis, msg_id)
+                return
+            # Its own task, never under the session lock: a steer or an answer has
+            # to reach the send that is holding that lock.
+            asyncio.create_task(handler(fields, msg_id, async_redis))
 
     # ----- Remote calls ---------------------------------------------------
 

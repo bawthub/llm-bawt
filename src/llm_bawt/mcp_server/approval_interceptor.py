@@ -17,6 +17,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from agent_bridge.logfmt import bind_log_context, log_context
 from agent_bridge.mcp_call_context import (
     MCP_CALL_CONTEXT_KEY,
     McpCallContext,
@@ -230,7 +231,9 @@ class ApprovalAwareFastMCP(MCPServer):
             raise ValueError("approved MCP invocation hash mismatch")
         token = _approved_caller_context.set(caller_context)
         try:
-            return await super().call_tool(name, received)
+            with log_context(bot=caller_context and caller_context.bot_id,
+                             session=caller_context and caller_context.session_key):
+                return await super().call_tool(name, received)
         finally:
             _approved_caller_context.reset(token)
 
@@ -241,10 +244,11 @@ class ApprovalAwareFastMCP(MCPServer):
         context: Context | None = None,
     ):
         tool = self._tool_manager.get_tool(name)
-        return policy_result(
-            await self._intercept_call(name, arguments, context),
-            has_output_schema=bool(tool is not None and tool.output_schema),
-        )
+        with log_context():  # ends what _intercept_call binds with this call
+            return policy_result(
+                await self._intercept_call(name, arguments, context),
+                has_output_schema=bool(tool is not None and tool.output_schema),
+            )
 
     async def _intercept_call(
         self,
@@ -307,6 +311,9 @@ class ApprovalAwareFastMCP(MCPServer):
                     invalid=True,
                     message=f"Trusted approval context is invalid: {error}. The tool was not executed.",
                 )
+
+            bind_log_context(req=call_context.agent_request_id, bot=turn_context.bot_id,
+                             session=call_context.session_key, tool_use=call_context.tool_use_id)
 
         from .tool_gates import GATED_TOOLS, GateRefused, record_gate
 

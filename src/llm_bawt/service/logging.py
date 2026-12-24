@@ -32,7 +32,6 @@ import logging
 import os
 import sys
 import time
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -46,9 +45,6 @@ from ..shared.rich_safe import SafeConsole, SafeRichHandler, escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.theme import Theme
-
-# Context variable to track request IDs across async operations
-_request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 # Custom theme for service logs
 SERVICE_THEME = Theme({
@@ -289,11 +285,6 @@ def setup_service_logging(verbose: bool = False, debug: bool = False) -> None:
 def generate_request_id() -> str:
     """Generate a short request ID for tracing."""
     return uuid4().hex[:8]
-
-
-def get_request_id() -> str | None:
-    """Get the current request ID."""
-    return _request_id.get()
 
 
 @dataclass

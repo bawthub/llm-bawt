@@ -21,6 +21,7 @@ from typing import Any
 
 from agent_bridge.bridge_events import BridgeEventMixin
 from agent_bridge.bridge_shell import BridgeShell
+from agent_bridge.logfmt import carry_log_context
 from agent_bridge.run_contract import TeardownReport
 from agent_bridge.send_admission import RunOutcome, admit_send
 from agent_bridge.events import AgentEventKind
@@ -254,7 +255,7 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
                 # worker thread so VRAM allocation doesn't block the event loop.
                 worker = loop.run_in_executor(
                     self._executor,
-                    self._loader.get_client,
+                    carry_log_context(self._loader.get_client),
                     model_alias,
                 )
                 self._run_workers[request_id] = worker
@@ -309,7 +310,7 @@ class LocalModelBridge(BridgeShell, BridgeEventMixin):
                                 logger.debug("stream close failed", exc_info=True)
                         loop.call_soon_threadsafe(chunk_queue.put_nowait, _SENTINEL)
 
-                worker = loop.run_in_executor(self._executor, _produce)
+                worker = loop.run_in_executor(self._executor, carry_log_context(_produce))
                 self._run_workers[request_id] = worker
 
                 aborted = False

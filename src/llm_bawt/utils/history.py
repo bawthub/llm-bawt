@@ -297,18 +297,11 @@ class HistoryManager:
         return self._owned_message_dicts(data) is not None
 
     def _warn_userless_history_load(self) -> None:
-        request_id = None
-        try:
-            from ..service.logging import get_request_id
-
-            request_id = get_request_id()
-        except Exception:  # CLI/standalone: no service request context
-            pass
         logger.warning(
-            "History load refused for bot=%s request=%s: no user_id, so the "
+            "History load refused for bot=%s: no user_id, so the "
             "bot's shared history cannot be scoped (TASK-1774); context has "
             "no history",
-            self.bot_id, request_id,
+            self.bot_id,
         )
 
     def save_history(self):

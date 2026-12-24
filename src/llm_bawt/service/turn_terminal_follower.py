@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from threading import Event, Lock, Thread, current_thread
 
+from agent_bridge.logfmt import carry_log_context
 from sqlalchemy.exc import OperationalError
 
 from .turn_execution import TurnExecution, TurnExecutionDetached, turn_executions
@@ -53,7 +54,7 @@ class TerminalFollower:
             self._detach()
             raise
         self._thread = Thread(
-            target=self._run, name=f"turn-follower-{self.lease.turn_id}", daemon=True,
+            target=carry_log_context(self._run), name=f"turn-follower-{self.lease.turn_id}", daemon=True,
         )
         self._thread.start()
         return self

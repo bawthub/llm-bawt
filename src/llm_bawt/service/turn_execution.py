@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock, Thread
 from typing import Any
 
+from agent_bridge.logfmt import carry_log_context
 from agent_bridge.run_contract import RunTerminal
 
 from ..delivery.turn_gates import execution_exit_record, stamp_turn_exit
@@ -86,7 +87,7 @@ class TurnExecution:
             finally:
                 self._worker_exited.set()
 
-        return loop.run_in_executor(TURN_WORKERS, run)
+        return loop.run_in_executor(TURN_WORKERS, carry_log_context(run))
 
     def attach_stream_thread(self, thread: Thread) -> None:
         """The bridge stream thread reading this run's Redis stream."""
