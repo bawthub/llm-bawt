@@ -24,6 +24,7 @@ from llm_bawt.bot_tags.vocabulary import BEHAVIOR_TAGS, LEGACY_FLAG_ASSIGNER, MI
 from llm_bawt.orphan_partitions import protected_storage_ids, read_protected_slugs
 from llm_bawt.runtime_settings import BotProfile, BotProfileStore
 from tests.bot_tag_fixtures import PRIVATE_MODES, make_private, tag
+from tests.message_schema_fixture import create_ownership_activations
 from tests.private_postgres import private_url
 
 pytestmark = pytest.mark.integration
@@ -36,6 +37,8 @@ class Rig:
         self.url = url
         self.engines = []
         self.engine = self.connect()
+        with self.engine.begin() as conn:
+            create_ownership_activations(conn)  # a new profile is marked there
 
     def connect(self, search_path: str | None = None):
         args = {"options": f"-csearch_path={search_path}"} if search_path else {}
