@@ -91,9 +91,21 @@ def _amount(raw) -> Decimal | None:
         return None
     try:
         amount = Decimal(str(raw))
-        # Rounded here, half to even as the app does; the column would round half up.
-        return amount.quantize(Decimal("0.00000001")) if amount.is_finite() else None
     except InvalidOperation:
+        return None
+    return amount if amount.is_finite() else None
+
+
+def _cost(usage: dict) -> Decimal | None:
+    if usage.get("cost_kind") not in (None, "billed"):
+        return None
+    cost = _amount(usage.get("total_cost_usd"))
+    if cost is None or cost < 0:
+        return None
+    try:
+        # Half to even, as the app does; the column would round half up.
+        return cost.quantize(Decimal("0.00000001"))
+    except InvalidOperation:  # too large to hold
         return None
 
 
@@ -121,9 +133,8 @@ def fill_ledger(conn) -> None:
         key = path.get("key") if isinstance(path, dict) else None
         if not isinstance(key, str) or key not in PROVIDERS:
             continue
-        cost = _amount(usage.get("total_cost_usd")) if usage.get("cost_kind") in (None, "billed") else None
         entries.append({"turn": turn_id, "provider": PROVIDERS[key], "path": key, "created": created_at,
-                        "cost": cost if cost is not None and cost >= 0 else None})
+                        "cost": _cost(usage)})
     if entries:
         conn.execute(text(
             "INSERT INTO api_balance_ledger"

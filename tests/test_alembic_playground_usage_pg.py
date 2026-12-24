@@ -117,7 +117,7 @@ def test_an_install_from_before_the_ledger_gets_its_spend_and_old_balance(make_d
         _turn(conn, "priced", _usage(1.25))
         _turn(conn, "text-cost", _usage("0.5", cost_kind="billed"))
         _turn(conn, "rounds-to-even", _usage("0.000000005"))
-        for number, cost in enumerate((None, -1, "NaN", True, "abc")):
+        for number, cost in enumerate((None, -1, "NaN", True, "abc", "-0.000000001")):
             _turn(conn, f"unpriced-{number}", _usage(cost))
         _turn(conn, "not-billed", _usage(4, cost_kind="estimate"))
         _turn(conn, "other-provider", _usage(2, key="openai-responses"))
@@ -131,11 +131,11 @@ def test_an_install_from_before_the_ledger_gets_its_spend_and_old_balance(make_d
         run = conn.exec_driver_sql
         assert dict(map(tuple, run("SELECT turn_id, cost_usd FROM api_balance_ledger"))) == {
             "before": 9, "priced": Decimal("1.25"), "text-cost": Decimal("0.5"), "not-billed": None,
-            "other-provider": 2, "rounds-to-even": 0, **{f"unpriced-{number}": None for number in range(5)}}
+            "other-provider": 2, "rounds-to-even": 0, **{f"unpriced-{number}": None for number in range(6)}}
         assert run("SELECT DISTINCT provider, access_path_key, source FROM api_balance_ledger ORDER BY 1").all() == [
             ("anthropic_api", "anthropic-api", "chat"), ("openai_api", "openai-responses", "chat")]
         assert run("SELECT provider, anchor_usd, anchor_at, spent_usd, unpriced_turns FROM api_balances").all() == [
-            ("anthropic_api", 157, ANCHOR_AT, Decimal("1.75"), 6)]
+            ("anthropic_api", 157, ANCHOR_AT, Decimal("1.75"), 7)]
         assert run("SELECT count(*) FROM runtime_settings WHERE key = 'anthropic_api_balance_anchor'").scalar() == 0
 
 
