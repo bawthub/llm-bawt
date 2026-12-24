@@ -337,13 +337,16 @@ class InstanceManagerMixin:
                       *, pinned: bool = False):
         """Run the serialized cached lookup from a synchronous worker.
 
+        The caller gets its own copy for the turn (``for_turn``), never the
+        cached instance, so turns running at the same time can't mix.
+
         ``pinned`` uses exactly ``model_alias`` and leaves the user's pending
         switch and session model override untouched (scheduled chat turns).
         """
         with self._chat_instance_lock:
             try:
                 return self._resolve_chat_instance(model_alias, bot_id, user_id, local_mode,
-                                                   pinned=pinned)
+                                                   pinned=pinned).for_turn()
             finally:
                 with self._bg_client_lock:
                     self._chat_build_key = None

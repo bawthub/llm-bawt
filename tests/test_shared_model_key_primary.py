@@ -85,7 +85,7 @@ def _build(svc, model, bot_id):
     def fake_instance(*, resolved_model_alias, **_kwargs):
         # BaseLLMBawt registers its alias as the process-wide primary.
         svc._model_lifecycle.register_client(resolved_model_alias, MagicMock())
-        return SimpleNamespace(client=MagicMock(), memory=MagicMock(), _db_available=True)
+        return SimpleNamespace(client=MagicMock(), memory=MagicMock(), _db_available=True, for_turn=MagicMock())
 
     with patch("llm_bawt.service.instance_manager.BotManager") as manager, \
             patch("llm_bawt.service.core.ServiceLLMBawt", side_effect=fake_instance) as cls:

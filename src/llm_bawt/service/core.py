@@ -4,6 +4,7 @@ This is separate from the CLI's core.py which only supports OpenAI API calls.
 The service runs on the server and can load models directly.
 """
 
+import copy
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -12,6 +13,7 @@ from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434
 from ..shared.rich_safe import escape
 
 from ..clients import LLMClient, GrokClient
+from ..clients.agent_backend_client import AgentBackendClient
 from ..clients.openai_client import OpenAIClient
 from ..core.base import BaseLLMBawt, is_operator_turn, mcp_tool_kwargs, uses_tool_loop, warm_mcp_catalog
 from ..utils.config import Config, has_database_credentials
@@ -426,6 +428,28 @@ class ServiceLLMBawt(BaseLLMBawt):
             self.history_manager.load_history(since_minutes=since_minutes)
         return [msg.to_dict() for msg in self.history_manager.messages]
 
+    @property
+    def _cached(self) -> "ServiceLLMBawt":
+        """The cached instance this turn's copy came from, or itself."""
+        return getattr(self, "_turn_source", None) or self
+
+    def for_turn(self) -> "ServiceLLMBawt":
+        """This bot, for one turn (TASK-3974).
+
+        One instance is cached per model, bot and user, and a bot's main chat
+        and side chat can reply at the same time. Each turn works on its own
+        copy: its settings, prompt parts, loaded history and agent result are
+        its own, while clients, tools and memory stay the warm shared ones.
+        """
+        turn = copy.copy(self)
+        turn._turn_source = self._cached
+        turn.history_manager = copy.copy(self.history_manager)
+        turn.history_manager.messages = list(self.history_manager.messages)
+        if isinstance(self.client, AgentBackendClient):
+            turn.client = copy.copy(self.client)
+            turn.client.last_result = None
+        return turn
+
     def keep_seed_history(self, window: tuple[int, int]) -> None:
         """Remember a continuous window read made for a seed (TASK-2395).
 
@@ -436,15 +460,15 @@ class ServiceLLMBawt(BaseLLMBawt):
         selection) discards it, and it expires quickly.
         """
         if window != self.history_window():
-            self._seed_history = None
+            self._cached._seed_history = None
             return
-        self._seed_history = (
+        self._cached._seed_history = (
             window, list(self.history_manager.messages), time.monotonic(),
         )
 
     def _take_seed_history(self) -> bool:
-        kept = getattr(self, "_seed_history", None)
-        self._seed_history = None
+        kept = getattr(self._cached, "_seed_history", None)
+        self._cached._seed_history = None
         if not kept:
             return False
         window, messages, at = kept
@@ -478,9 +502,9 @@ class ServiceLLMBawt(BaseLLMBawt):
         ``keep_seed_history`` is only for session rotation, which leaves the
         continuous pool unchanged (see ``keep_seed_history``).
         """
-        self._last_history_load_at = 0.0
+        self._last_history_load_at = self._cached._last_history_load_at = 0.0
         if not keep_seed_history:
-            self._seed_history = None
+            self._cached._seed_history = None
     
     def _initialize_client(self) -> LLMClient:
         """Initialize client based on model type - supports local models."""
@@ -742,9 +766,6 @@ class ServiceLLMBawt(BaseLLMBawt):
         # TASK-251: explicit thread selection. When the request carried a
         # session_id, this turn assembles context from THAT thread's pool
         # (raw scoped to the thread + rolling summaries) and persists to it.
-        # The scoped pool is strictly per-turn state on this cached instance —
-        # invalidate the history cache so the next continuous turn reloads the
-        # continuous pool instead of inheriting the scoped one.
         _thread_override = (getattr(self, "_session_id_override", None) or "").strip() or None
         if history_write_session_id is not None:
             if (
@@ -774,6 +795,8 @@ class ServiceLLMBawt(BaseLLMBawt):
             session_id=history_write_session_id if history_write_session_id is not None else _thread_override,
             author=author,
         )
+        # The cached copy lacks this turn's messages, so the next turn reloads.
+        self._cached._last_history_load_at = 0.0
 
         # Build context with system prompt, memory, and history. context_suffix
         # (e.g. the TASK-391 attachment manifest) rides the OUTBOUND user

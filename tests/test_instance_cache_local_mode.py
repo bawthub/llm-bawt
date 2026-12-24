@@ -70,6 +70,7 @@ def _fake_instance(
         memory=memory,
         _db_available=_db_available,
     )
+    inst.for_turn = lambda: inst  # what a turn's own copy holds: test_turn_isolation.py
     return inst
 
 
@@ -230,7 +231,7 @@ class TestMissingLocalModeAttribute:
         """getattr(cached, 'local_mode', False) should treat missing attr as
         non-local (memory-enabled), so no eviction for memory requests."""
         svc = _make_service()
-        old = SimpleNamespace(client=MagicMock(), memory=MagicMock(), _db_available=True)  # no local_mode attr
+        old = SimpleNamespace(client=MagicMock(), memory=MagicMock(), _db_available=True, for_turn=lambda: old)  # no local_mode attr
         svc._llm_bawt_cache[("test-model", "byte", "operator", False)] = old
 
         result = svc._get_llm_bawt("test-model", "byte", "operator", local_mode=False)
