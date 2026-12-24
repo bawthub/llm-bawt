@@ -79,6 +79,7 @@ def summarize_history(
         setup = build_history_summarizer(
             service, effective_bot_id, job="history_summary_rebuild", model=model,
             heuristic_fallback=use_heuristic, batch=True,
+            template_on_outage=use_heuristic,
         )
         result = setup.summarizer.summarize_eligible_sessions(
             use_heuristic_fallback=use_heuristic,
@@ -117,6 +118,7 @@ def rebuild_history_summaries(
         setup = build_history_summarizer(
             service, effective_bot_id, job="history_summary_rebuild", model=model,
             heuristic_fallback=use_heuristic, batch=True,
+            template_on_outage=use_heuristic,
         )
         result = setup.summarizer.rebuild_recent_sessions(
             session_limit=sessions,

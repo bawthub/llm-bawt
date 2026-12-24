@@ -635,6 +635,14 @@ def summary_system_prompt(config: Any | None = None, *, bot_id: str | None = Non
     )
 
 
+class SummaryModelUnavailable(RuntimeError):
+    """The summary model could not answer now. The messages must stay unsummarized."""
+
+
+# The provider answered and rejected this request itself, so waiting won't help.
+_TEXT_REFUSED_STATUSES = frozenset({400, 413, 422})
+
+
 def summarize_session_with_client(
     session: Session,
     client: Any,
@@ -652,8 +660,11 @@ def summarize_session_with_client(
     is whatever ``_get_background_client`` handed out — the global job model,
     never a chat model or a bot identity.
 
-    Returns the summary text, or ``None`` when the caller should fall back to
-    :func:`summarize_session_heuristic` (no client, prompt too large, error).
+    Returns the summary text, or ``None`` when the model can't summarize this
+    text (no model, prompt too large, refused, empty reply), so the caller may
+    store :func:`summarize_session_heuristic` instead. Raises
+    :class:`SummaryModelUnavailable` when the model could not be used at all:
+    an outage must not turn a conversation into a template (TASK-3997).
     """
     if client is None:
         return None
@@ -685,9 +696,12 @@ def summarize_session_with_client(
             plaintext_output=True,
             stream=False,
         )
-    except Exception as e:  # noqa: BLE001
-        logger.error(f"History summarization LLM call failed: {e}")
-        return None
+    except Exception as e:  # noqa: BLE001 - every client failure is one of the two below
+        if getattr(e, "status_code", None) in _TEXT_REFUSED_STATUSES:
+            logger.warning("Summary model refused session %s: %s", session.session_id, e)
+            return None
+        logger.error("History summarization model call failed: %s", e)
+        raise SummaryModelUnavailable(f"summary model unavailable: {safe_error_text(e)}") from e
     return (response or "").strip() or None
 
 
@@ -761,6 +775,10 @@ def summarize_session_heuristic(session: Session) -> str:
         f"Tone: {tone}\n"
         f"Open Loops: {open_loops}"
     )
+
+
+# Failed tries before a stored heuristic summary is kept for good.
+RESUMMARIZE_MAX_ATTEMPTS = 3
 
 
 class HistorySummarizer:
@@ -1021,7 +1039,9 @@ class HistorySummarizer:
 
         Args:
             session: The session to summarize
-            use_heuristic_fallback: If True, use heuristic if LLM fails
+            use_heuristic_fallback: If True, store the heuristic summary when
+                the model can't summarize this text. A model outage raises
+                SummaryModelUnavailable instead and stores nothing.
 
         Returns:
             Dict with 'success', 'summary_id', 'summary_text', 'method'
@@ -1228,7 +1248,9 @@ class HistorySummarizer:
         this thread's ``session_id`` structurally.
 
         Returns an aggregate dict: ``{"success", "summaries_created",
-        "messages_summarized", "results", "errors"}``. Never raises.
+        "messages_summarized", "results", "errors", "model_unavailable"}``.
+        A model outage stops at that chunk and sets ``model_unavailable``; its
+        messages stay unsummarized. Never raises.
         """
         from sqlalchemy import text as _sql_text
 
@@ -1288,9 +1310,14 @@ class HistorySummarizer:
         errors: list[str] = []
         created = 0
         total_messages = 0
+        model_unavailable = False
         for i, chunk in enumerate(split_session_into_chunks(session, max_tokens_per_chunk)):
             try:
                 result = self.summarize_session(chunk, use_heuristic_fallback)
+            except SummaryModelUnavailable as e:
+                errors.append(f"thread {session_id} chunk {i + 1}: {e}")
+                model_unavailable = True
+                break
             except Exception as e:
                 errors.append(f"thread {session_id} chunk {i + 1}: {safe_error_text(e)}")
                 continue
@@ -1311,6 +1338,7 @@ class HistorySummarizer:
             "messages_summarized": total_messages,
             "results": results,
             "errors": errors,
+            "model_unavailable": model_unavailable,
         }
 
     def _summarize_sessions_batch(
@@ -1593,7 +1621,8 @@ class HistorySummarizer:
         the model's context window.
 
         Returns:
-            Dict with 'sessions_summarized', 'messages_summarized', 'results', 'errors'
+            Dict with 'sessions_summarized', 'messages_summarized', 'results',
+            'errors', and 'model_unavailable' when an outage ended the run early
         """
         # Clean up any legacy active-session summary rows
         self._cleanup_active_session_summaries()
@@ -1613,6 +1642,7 @@ class HistorySummarizer:
         total_messages = 0
         created_count = 0
         skipped_existing_count = 0
+        model_unavailable = False
 
         if self._summarize_batch_fn and max_tokens_per_chunk <= 0 and len(eligible) > 1:
             batch_results, batch_errors, batch_created, batch_messages, _ = self._summarize_sessions_batch(
@@ -1648,6 +1678,9 @@ class HistorySummarizer:
                             1 for r in thread_result.get("results", [])
                             if not r.get("created", True)
                         )
+                        if thread_result.get("model_unavailable"):
+                            model_unavailable = True
+                            break
                         continue
 
                     # Legacy fallback: NULL-session rows (gap-detected window)
@@ -1670,9 +1703,15 @@ class HistorySummarizer:
                                 error_msg = result.get("error", "Unknown error")
                                 errors.append(f"Session{chunk_label}: {error_msg}")
                                 logger.error(f"Failed to summarize{chunk_label}: {error_msg}")
+                        except SummaryModelUnavailable:
+                            raise
                         except Exception as e:
                             logger.error(f"Error summarizing session{chunk_label}: {e}")
                             errors.append(f"Session{chunk_label}: {safe_error_text(e)}")
+                except SummaryModelUnavailable as e:
+                    errors.append(str(e))
+                    model_unavailable = True
+                    break
                 except Exception as e:
                     logger.error(f"Error processing session: {e}")
                     errors.append(safe_error_text(e))
@@ -1683,7 +1722,25 @@ class HistorySummarizer:
             "sessions_skipped_existing": skipped_existing_count,
             "results": results,
             "errors": errors,
+            "model_unavailable": model_unavailable,
         }
+
+    def _record_resummarize_attempts(self, attempts: dict[str, int]) -> None:
+        """Remember how often each stored heuristic summary could not be replaced."""
+        if not attempts:
+            return
+        from sqlalchemy import text
+
+        with self._backend.engine.begin() as conn:
+            for summary_id, count in attempts.items():
+                conn.execute(
+                    text(
+                        f"UPDATE {self._backend._messages_table_name} SET summary_metadata = "
+                        "summary_metadata || jsonb_build_object('resummarize_attempts', CAST(:count AS int)) "
+                        "WHERE id = :id AND role = 'summary'"
+                    ),
+                    {"id": summary_id, "count": count},
+                )
 
     def resummarize_heuristic_summaries(
         self,
@@ -1692,18 +1749,16 @@ class HistorySummarizer:
         thread_id: str | None = None,
         dry_run: bool = False,
     ) -> dict:
-        """Regenerate summaries that were written by the heuristic fallback.
+        """Replace stored heuristic summaries with model-written ones.
 
-        TASK-857: for months every summary path silently fell back to
-        :func:`summarize_session_heuristic` because the job-model resolver
-        borrowed an agent bot's identity. Those rows are still on disk and are
-        what ``/new`` seeds from, so fixing the resolver alone leaves the bad
-        text in place. This walks the stored heuristic summaries newest-first,
-        rebuilds each one's source :class:`Session` from the message ids in its
-        own metadata, and re-runs the normal
-        :meth:`summarize_session` path with ``replace_existing=True`` — same
-        normalization, same provenance, no LLM fallback to heuristic (a failed
-        row is left untouched rather than rewritten with the same slop).
+        The background job runs this a few rows at a time, so a template that
+        ``/new`` stored while the model was away is only temporary. Newest
+        first, each row's source :class:`Session` is rebuilt from the message
+        ids in its own metadata and goes through :meth:`summarize_session` with
+        ``replace_existing=True`` and no heuristic fallback, so a failed row is
+        left as it is. A row the model fails ``RESUMMARIZE_MAX_ATTEMPTS`` times,
+        or whose source messages are gone, is not tried again. An outage ends
+        the run and counts against no row.
         """
         from sqlalchemy import text
 
@@ -1715,16 +1770,21 @@ class HistorySummarizer:
                     SELECT id, summary_metadata
                     FROM {table}
                     WHERE role = 'summary'
-                      AND summary_metadata->>'summarization_method' = 'heuristic'
+                      AND summary_metadata->>'summarization_method'
+                          IN ('heuristic', 'heuristic-fallback')
+                      AND COALESCE(CAST(summary_metadata->>'resummarize_attempts' AS int), 0)
+                          < :max_attempts
                       AND (:thread_id IS NULL OR session_id = :thread_id)
                     ORDER BY timestamp DESC
                     LIMIT :limit
                     """
                 ),
-                {"limit": max(int(limit), 0), "thread_id": thread_id},
+                {"limit": max(int(limit), 0), "thread_id": thread_id,
+                 "max_attempts": RESUMMARIZE_MAX_ATTEMPTS},
             ).fetchall()
 
-            targets: list[Session] = []
+            targets: list[tuple[str, int, Session]] = []
+            attempts: dict[str, int] = {}
             skipped: list[str] = []
             for row in rows:
                 meta = row.summary_metadata or {}
@@ -1736,6 +1796,7 @@ class HistorySummarizer:
                 message_ids = meta.get("message_ids") or []
                 if not isinstance(message_ids, list) or not message_ids:
                     skipped.append(f"{row.id[:8]}: no source message_ids")
+                    attempts[row.id] = RESUMMARIZE_MAX_ATTEMPTS
                     continue
                 src = conn.execute(
                     text(
@@ -1753,22 +1814,24 @@ class HistorySummarizer:
                     skipped.append(
                         f"{row.id[:8]}: {len(src)}/{len(message_ids)} source rows still present"
                     )
+                    attempts[row.id] = RESUMMARIZE_MAX_ATTEMPTS
                     continue
                 thread_ids = {r.session_id for r in src if r.session_id}
-                targets.append(
+                targets.append((
+                    row.id, int(meta.get("resummarize_attempts") or 0),
                     Session(
                         start_timestamp=float(src[0].timestamp),
                         end_timestamp=float(src[-1].timestamp),
                         messages=[
-                            {"role": r.role, "content": r.content, "timestamp": r.timestamp,
+                            {"id": r.id, "role": r.role, "content": r.content, "timestamp": r.timestamp,
                              "author_entity_type": r.author_entity_type,
                              "author_entity_id": r.author_entity_id}
                             for r in src
                         ],
                         message_ids=[r.id for r in src],
                         session_id=(thread_ids.pop() if len(thread_ids) == 1 else None),
-                    )
-                )
+                    ),
+                ))
 
         if dry_run:
             return {
@@ -1780,7 +1843,7 @@ class HistorySummarizer:
 
         regenerated = 0
         errors: list[str] = []
-        for session in targets:
+        for summary_id, tried, session in targets:
             try:
                 result = self.summarize_session(
                     session,
@@ -1790,12 +1853,17 @@ class HistorySummarizer:
                 if result.get("success") and result.get("created", True):
                     regenerated += 1
                 else:
+                    attempts[summary_id] = tried + 1
                     errors.append(
                         f"{(session.session_id or '?')[:8]}: "
                         f"{result.get('error') or result.get('method')}"
                     )
+            except SummaryModelUnavailable as e:
+                errors.append(str(e))
+                break
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{(session.session_id or '?')[:8]}: {safe_error_text(e)}")
+        self._record_resummarize_attempts(attempts)
 
         logger.info(
             "Re-summarized %s/%s heuristic summaries for %s",

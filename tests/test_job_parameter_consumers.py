@@ -48,7 +48,7 @@ def test_history_worker_forwards_controls_and_keeps_model_provenance(monkeypatch
     ))
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver",
                         lambda **kw: SimpleNamespace(resolve=lambda key, fallback: fallback))
-    captured = {}
+    captured, outage = {}, []
 
     class Summarizer:
         def __init__(self, config, **kwargs):
@@ -56,17 +56,35 @@ def test_history_worker_forwards_controls_and_keeps_model_provenance(monkeypatch
 
         def summarize_eligible_sessions(self, **kwargs):
             captured["run"] = kwargs
-            return {"results": []}
+            return {"results": [], "errors": outage, "model_unavailable": bool(outage)}
+
+        def resummarize_heuristic_summaries(self, limit):
+            captured["resummarized"] = limit
+            return {"regenerated": 0}
 
     monkeypatch.setattr("llm_bawt.memory.summarization.HistorySummarizer", Summarizer)
     payload = {"model": model, "trigger_tokens": 0, "protected_recent_turns": 0,
                "session_gap_seconds": 20, "max_tokens_per_chunk": 0}
-    service._process_history_summarization(SimpleNamespace(bot_id="fixture", user_id="owner", payload=payload))
+    task = SimpleNamespace(bot_id="fixture", user_id="owner", payload=payload)
+    assert "error" not in service._process_history_summarization(task)
+    assert captured.pop("resummarized") > 0
     assert service._get_background_client.call_args.kwargs["allow_fallback"] is allow_fallback
     assert captured["job_parameters"]["protected_recent_turns"] == 0
     assert captured["job_parameters"]["session_gap_seconds"] == 20
     assert captured["max_context_tokens"] == 7000
     assert captured["run"]["max_tokens_per_chunk"] == 0
+
+    # An outage fails the run and leaves the stored summaries alone.
+    outage.append("summary model unavailable")
+    assert service._process_history_summarization(task)["error"] == "summary model unavailable"
+    assert "resummarized" not in captured
+
+    # So does a configured model with no usable client.
+    from llm_bawt.memory.summarization import SummaryModelUnavailable
+    service._get_background_client.return_value = (None, None)
+    service._process_history_summarization(task)
+    with pytest.raises(SummaryModelUnavailable):
+        captured["summarize_fn"](object())
 
 
 def test_history_activity_probe_uses_the_same_local_controls_as_worker(monkeypatch):

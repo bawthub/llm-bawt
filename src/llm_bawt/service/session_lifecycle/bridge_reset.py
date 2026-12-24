@@ -487,6 +487,7 @@ class BridgeSessionResetMixin:
                     summarizer = build_history_summarizer(
                         self, bot_id, job="session_seed_summary",
                         heuristic_fallback=True, selects_sessions=False,
+                        template_on_outage=True,
                     ).summarizer
                     # Mixed raw+summary seeds preserve the configured recent
                     # tail verbatim. Summary-only seeds have no raw fallback:

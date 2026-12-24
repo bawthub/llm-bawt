@@ -133,18 +133,30 @@ def test_summarize_with_client_none_client():
     assert summarize_session_with_client(_session(), None) is None
 
 
-@pytest.mark.parametrize("bad", ["Error: boom", "", "CUDA error: out of memory"])
-def test_summarize_with_client_rejects_error_bodies(monkeypatch, bad):
+def test_summarize_with_client_empty_reply_is_no_summary(monkeypatch):
     from llm_bawt.memory.summarization import summarize_session_with_client
     _render_stub(monkeypatch)
     client = MagicMock()
-    client.query.return_value = bad
+    client.query.return_value = "  "
     assert summarize_session_with_client(_session(), client) is None
 
 
-def test_summarize_with_client_swallows_exception(monkeypatch):
-    from llm_bawt.memory.summarization import summarize_session_with_client
+@pytest.mark.parametrize("status", [None, 401, 404, 429, 500, 503])
+def test_summarize_with_client_reports_an_unusable_model(monkeypatch, status):
+    from llm_bawt.memory.summarization import SummaryModelUnavailable, summarize_session_with_client
+    from llm_bawt.utils.provider_errors import ProviderError
     _render_stub(monkeypatch)
     client = MagicMock()
-    client.query.side_effect = RuntimeError("upstream down")
+    client.query.side_effect = ProviderError("upstream down", status_code=status)
+    with pytest.raises(SummaryModelUnavailable):
+        summarize_session_with_client(_session(), client)
+
+
+@pytest.mark.parametrize("status", [400, 413, 422])
+def test_summarize_with_client_refused_text_is_no_summary(monkeypatch, status):
+    from llm_bawt.memory.summarization import summarize_session_with_client
+    from llm_bawt.utils.provider_errors import ProviderError
+    _render_stub(monkeypatch)
+    client = MagicMock()
+    client.query.side_effect = ProviderError("too long", status_code=status)
     assert summarize_session_with_client(_session(), client) is None

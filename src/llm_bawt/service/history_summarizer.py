@@ -43,6 +43,7 @@ def build_history_summarizer(
     writes: bool = True,
     batch: bool = False,
     selects_sessions: bool = True,
+    template_on_outage: bool = False,
 ) -> SummarizerSetup:
     """Build a summarizer for ``bot_id`` from the global summarization job settings.
 
@@ -51,10 +52,17 @@ def build_history_summarizer(
     scheduled job's own settings. ``writes=False`` is a dry run: no model is
     resolved unless the trigger depends on it. ``selects_sessions=False`` is for
     callers that name the thread to summarize, so no trigger or live-thread
-    exclusion applies.
+    exclusion applies. ``template_on_outage`` is for a caller that needs a
+    summary now: when the model can't be reached it gets the heuristic one,
+    which the scheduled job replaces later. Without it an outage raises
+    ``SummaryModelUnavailable`` and the messages stay unsummarized (TASK-3997).
     """
     from ..memory.session_compaction import job_skipped_threads
-    from ..memory.summarization import HistorySummarizer, summarize_session_with_client
+    from ..memory.summarization import (
+        HistorySummarizer,
+        SummaryModelUnavailable,
+        summarize_session_with_client,
+    )
     from ..memory.summarization_batch import summarize_sessions_with_client
     from ..runtime_settings import RuntimeSettingsResolver, resolve_job_model
 
@@ -67,10 +75,11 @@ def build_history_summarizer(
     model_sets_trigger = selects_sessions and trigger_tokens <= 0
 
     client = model_alias = None
+    requested_model = (model or params.get("model")
+                       or resolve_job_model(config, "maintenance_model"))
     if writes or model_sets_trigger:
         client, model_alias = service._get_background_client(
-            model_override=(model or params.get("model")
-                            or resolve_job_model(config, "maintenance_model")),
+            model_override=requested_model,
             job=job, allow_fallback=not model, heuristic_fallback=heuristic_fallback,
         )
     if model_sets_trigger and model_alias:
@@ -80,8 +89,19 @@ def build_history_summarizer(
     max_chunk_tokens = 0
     if writes:
         max_prompt_tokens, max_chunk_tokens = resolve_summarization_limits(config, model_alias)
-        options["summarize_fn"] = lambda session: summarize_session_with_client(
-            session, client, config, bot_id=bot_id, max_prompt_tokens=max_prompt_tokens)
+
+        def summarize(session) -> str | None:
+            try:
+                if client is None and requested_model:
+                    raise SummaryModelUnavailable(f"summary model '{requested_model}' can't be used")
+                return summarize_session_with_client(
+                    session, client, config, bot_id=bot_id, max_prompt_tokens=max_prompt_tokens)
+            except SummaryModelUnavailable:
+                if template_on_outage:
+                    return None
+                raise
+
+        options["summarize_fn"] = summarize
         if batch:
             options["summarize_batch_fn"] = lambda sessions: summarize_sessions_with_client(
                 sessions, client, config, bot_id=bot_id, model_alias=model_alias,

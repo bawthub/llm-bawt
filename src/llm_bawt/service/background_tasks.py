@@ -15,6 +15,9 @@ from .tasks import Task, TaskResult, TaskStatus, TaskType
 
 log = get_service_logger(__name__)
 
+# Stored heuristic summaries replaced per history run and bot.
+RESUMMARIZE_PER_RUN = 5
+
 class BackgroundTasksMixin:
     """Mixin providing background task processing for BackgroundService.
 
@@ -159,6 +162,12 @@ class BackgroundTasksMixin:
             from .maintenance_fallback import served_model
             result["model"] = served_model(client, setup.model_alias)
         result["used_heuristic_fallback"] = use_heuristic_fallback
+        if result.get("model_unavailable"):
+            # The job run shows as failed; its messages wait for the next run.
+            result["error"] = result["errors"][-1]
+        elif client is not None:
+            result["resummarized"] = summarizer.resummarize_heuristic_summaries(
+                limit=RESUMMARIZE_PER_RUN)
 
         # TASK-2725 step 3: a companion's summaries that left the prompt window
         # fold into weekly and monthly digests instead of vanishing.

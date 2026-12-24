@@ -44,7 +44,10 @@ class HistorySummarizationParameters(JobParameters):
     user_id: str = Field(default="system", min_length=1, title="User")
     model: str = Field(default="", title="Model",
                        description="Blank inherits the shared summarization/maintenance model.")
-    use_heuristic_fallback: StrictBool = Field(default=True, title="Heuristic fallback")
+    use_heuristic_fallback: StrictBool = Field(default=True, title="Heuristic fallback",
+                                               description="Stores a simple built-in summary when no model is set "
+                                                           "or the model can't summarize the text. "
+                                                           "During an outage messages wait instead.")
     max_tokens_per_chunk: int = Field(default=4000, strict=True, title="Chunk token limit",
                                       description="Zero or negative disables splitting.")
     session_gap_seconds: int = Field(default=3600, strict=True, ge=0, title="Session gap (seconds)")
