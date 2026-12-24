@@ -4,10 +4,6 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-import threading
-import time
-import uuid
-from typing import Any, Iterator
 
 import pytest
 from claude_agent_sdk.types import AssistantMessage, ToolResultBlock, ToolUseBlock, UserMessage
@@ -116,28 +112,10 @@ def test_request_cancel_rpc_never_uses_session_wide_abort():
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])
 def test_app_timeout_cancels_only_supported_request_and_preserves_error(monkeypatch, backend):
     from agent_bridge import subscriber as transport
-    from llm_bawt.agent_backends.agent_bridge import drain_with_idle_flush
+    from llm_bawt.agent_backends import agent_bridge
 
-    source = Path(__file__).parents[1] / "src/llm_bawt/agent_backends/agent_bridge.py"
-    tree = ast.parse(source.read_text())
-    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "stream_raw")
-    module = ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[]))
-    subscriber = SimpleNamespace(_redis_url="redis://fixture.invalid/0", _redis=SimpleNamespace(connection_pool=SimpleNamespace(
-        connection_kwargs={"url": "redis://test.invalid"},
-    )))
-    scope = {
-        "asyncio": asyncio, "logger": Mock(), "time": time, "uuid": uuid,
-        "Iterator": Iterator, "Any": Any, "AgentResult": lambda **kw: SimpleNamespace(**kw),
-        "get_agent_subscriber": lambda: subscriber,
-        "resolve_seed_framing": lambda messages, _bot_id: None if not messages else pytest.fail("seeded"),
-        "_turn_log_engine": lambda: None,
-        "with_cutoff_notice": lambda prompt, **_kw: prompt,
-        "room_freeze_state": lambda *_a, **_kw: None,
-        "with_room_freeze_notice": lambda prompt, *_a, **_kw: prompt,
-        "drain_with_idle_flush": drain_with_idle_flush,
-        "_private_session": lambda _sid: None,  # TASK-3002: ordinary turn
-    }
-    exec(compile(module, str(source), "exec"), scope)
+    monkeypatch.setattr(agent_bridge, "get_agent_subscriber",
+                        lambda: SimpleNamespace(_redis_url="redis://fixture.invalid/0"))
     local = SimpleNamespace(connect=AsyncMock(), close=AsyncMock(), send_command=AsyncMock(),
                             send_rpc=AsyncMock(return_value={"ok": True, "cancelled": True}))
 
@@ -147,11 +125,10 @@ def test_app_timeout_cancels_only_supported_request_and_preserves_error(monkeypa
 
     local.subscribe_run = timeout
     monkeypatch.setattr(transport, "RedisSubscriber", lambda url: local)
-    owner = SimpleNamespace(name=backend, _resolve_session_key=lambda config: "snark:operator",
-                            steer_capabilities=lambda config: frozenset(),
-                            _thread_local=threading.local())
+    owner = agent_bridge.AgentBridgeBackend()
+    owner.name = backend
     with pytest.raises(TimeoutError, match="original inactivity error"):
-        list(scope["stream_raw"](owner, "test", {"request_id": "doomed"}))
+        list(owner.stream_raw("test", {"request_id": "doomed", "session_key": "snark:operator"}))
     if backend == "claude-code":
         local.send_rpc.assert_awaited_once_with(
             "chat.cancel", {"sessionKey": "snark:operator", "requestId": "doomed"},

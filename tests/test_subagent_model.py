@@ -171,16 +171,11 @@ class TestBridgeEnvInjection:
 # ---------------------------------------------------------------------------
 
 class TestAgentBridgeConfigForwarding:
-    def test_stream_raw_reads_subagent_model_from_config(self):
-        """Verify that agent_bridge.py stream_raw reads subagent_model
-        from the config dict and forwards it to send_command."""
-        # Structural test: verify the source code contains the config key
-        import inspect
-        from llm_bawt.agent_backends import agent_bridge as ab
+    def test_command_carries_the_configured_subagent_model(self):
+        from tests.bridge_command_support import command_for
 
-        source = inspect.getsource(ab)
-        assert 'config.get("subagent_model")' in source
-        assert "subagent_model=" in source
+        assert command_for({"subagent_model": " haiku "})["subagent_model"] == "haiku"
+        assert command_for({})["subagent_model"] is None
 
 
 if __name__ == "__main__":

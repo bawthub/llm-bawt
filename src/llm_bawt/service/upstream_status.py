@@ -1,7 +1,7 @@
 """Upstream-status relay contract + live turn phase (TASK-1074).
 
 Single owner of the ``upstream_status`` field list: the bridge-event relay
-(``agent_backends/agent_bridge.py``) and the unified-SSE publisher
+(``agent_backends/bridge_run_events.py``) and the unified-SSE publisher
 (``service/tool_event_interceptor.py``) both go through here instead of each
 enumerating fields by hand.
 
