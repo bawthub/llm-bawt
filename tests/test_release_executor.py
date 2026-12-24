@@ -33,6 +33,7 @@ IMAGE_REPO = "ghcr.io/bawthub/frontend"
 RELEASE, DEPLOY = "bawthub.release-prod", "bawthub.deploy-prod-image"
 RUN, TOKEN, SCRIPT_SOURCE = "123456", "test-token", b"print('build')\n"
 ARGS = {"release_task": "TASK-1030"}
+CHECK_FIRST = f"Check what production runs; if it is not v0.1.63 ({DIGEST}), run {DEPLOY} with workflow_run_id={RUN}."
 
 
 def line(**values):
@@ -370,24 +371,29 @@ def test_a_build_that_did_not_finish_never_deploys(rig, outcome, state, release_
 
 
 @pytest.mark.parametrize("how, code, hint", [
-    ("vanished", "build_container_missing", "Release frontend release-"),
+    ("vanished", "build_container_missing", "v0.1.63 is built"),
+    ("vanished before the run was found", "build_container_missing", "Release frontend release-"),
+    ("finished without naming the run", "build_result_invalid", "Release frontend release-"),
     ("killed", "build_script_died", "v0.1.63 is built"),
     ("hung", "build_timeout", "v0.1.63 is built")])
 def test_losing_the_script_says_how_to_recover_and_never_builds_again(rig, how, code, hint):
     rig.docker.script = None
     parent = rig.start()
     [build] = rig.docker.builds
-    build.lines = [step()]
+    build.lines = [] if how == "vanished before the run was found" else [step()]
     rig.poll(parent["id"], 1)
-    if how == "vanished":
+    if how.startswith("vanished"):
+        rig.restart()
         rig.docker.containers.clear()
+    elif how == "finished without naming the run":
+        build.finish(ending(github_run_id=None))
     elif how == "killed":
         build.finish(step(), code=137)
     else:
         rig.now[0] += timedelta(days=2)
     job, release = rig.end()
     assert (job["state"], release["error_code"]) == ("lost", code) and hint in release["error_text"]
-    assert build.status == "exited" or how == "vanished"
+    assert build.status == "exited" or how.startswith("vanished")
     assert len(rig.docker.builds) == 1 and rig.docker.dispatches == []
 
 
@@ -426,6 +432,9 @@ def test_a_deploy_that_did_not_succeed_is_reported_for_what_it_is(rig, result, s
     rig.start()
     _job, release = rig.end()
     assert (release["state"], release["error_code"]) == (state, code) and release["deploy_job_id"]
+    # A pin that was not saved carries the worker's own repair instruction.
+    uncertain = state == "lost_requires_inspection" and code != "deploy_pin_not_persisted"
+    assert release["error_text"].endswith(CHECK_FIRST) == uncertain
     assert len(rig.docker.dispatches) == 1
 
 
@@ -449,6 +458,7 @@ def test_unreadable_production_is_retried_then_lost(rig, monkeypatch):
     rig.now[0] += timedelta(minutes=31)
     job, release = rig.end()
     assert (job["state"], release["error_code"]) == ("lost", "deploy_inspection_timeout")
+    assert release["error_text"].endswith(CHECK_FIRST)
 
 
 @pytest.mark.parametrize("blocked", ["config", "credential"])

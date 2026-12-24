@@ -58,13 +58,17 @@ _JOB_STATES = {view.DEPLOYED: JOB_SUCCEEDED, view.BUILD_FAILED_SAFE: JOB_FAILED,
                view.BUILD_CANCELLED: JOB_CANCELLED, view.DEPLOY_DECLINED: JOB_CANCELLED, view.LOST: JOB_LOST}
 _OUTCOMES = {"failed_safe": view.BUILD_FAILED_SAFE, "cancelled": view.BUILD_CANCELLED, "lost": view.LOST}
 
+_RUN_FIELDS = ("github_run_id", "github_run_attempt", "github_run_url", "rerun_count")
+
 
 class _End(Exception):
-    """The release is over. ``recover`` adds how to deploy the build by hand."""
+    """The release is over. ``recover`` adds how to deploy the build by hand;
+    ``check`` does too, but only after looking at what production runs."""
 
     def __init__(self, state: str, code: str | None = None, text: str | None = None, *, at: str | None = None,
-                 recover: bool = False):
-        self.state, self.code, self.text, self.at, self.recover = state, code, text, at, recover
+                 recover: bool = False, check: bool = False):
+        self.state, self.code, self.text, self.at = state, code, text, at
+        self.recover, self.check = recover, check
         super().__init__(text or state)
 
 
@@ -274,6 +278,9 @@ class ReleaseExecutor(Executor):
     def _reconcile(self, job_id: str, snapshot: dict) -> ReconcileResult:
         summary: dict[str, Any] = {"schema": view.RELEASE_OUTPUT_SCHEMA, "state": "dispatching_build",
                                    "rerun_count": 0, "events": [], "error_code": None, "error_text": None}
+        # The last pass's run, for when the container that printed it is gone.
+        recorded = _loads(self.ops.store.get_job(job_id).progress_json)
+        summary |= {key: recorded[key] for key in _RUN_FIELDS if key in recorded}
         started = None
         try:
             container = self.docker._get_worker(container_worker_name(job_id))
@@ -299,8 +306,11 @@ class ReleaseExecutor(Executor):
         except _End as end:
             at = end.at or self._clock().isoformat()
             text = end.text
-            if end.recover:
-                text = f"{(text or '').rstrip('. ')}. {self._recovery(job_id, snapshot, summary)}"
+            if end.recover or end.check:
+                step = (self._recovery(job_id, snapshot, summary) if end.recover else
+                        f"Check what production runs; if it is not {summary['tag']} ({summary['digest']}), run "
+                        f"{snapshot['spec']['deploy_operation']} with workflow_run_id={summary['github_run_id']}.")
+                text = f"{(text or '').rstrip('. ')}. {step}"
             summary |= {"state": end.state, "error_code": end.code, "error_text": text}
             summary["events"].append({"at": at, "event": "finished", "state": end.state, "message": text or ""})
             state = _JOB_STATES[end.state]
@@ -321,7 +331,7 @@ class ReleaseExecutor(Executor):
     @staticmethod
     def _read_steps(summary: dict, lines: list[dict]) -> None:
         for line in lines:
-            for key in ("github_run_id", "github_run_attempt", "github_run_url", "rerun_count"):
+            for key in _RUN_FIELDS:
                 summary[key] = line.get(key)
             if "outcome" not in line:
                 summary["state"] = line.get("state") or summary["state"]
@@ -355,7 +365,8 @@ class ReleaseExecutor(Executor):
             raise _End(ending, code, outcome.get("error_text"), at=outcome["at"],
                        recover=ending == view.LOST and code != "receipt_identity")
         if not str(outcome.get("github_run_id") or "").isdigit():
-            raise _End(view.LOST, "build_result_invalid", "the finished build names no GitHub run", at=outcome["at"])
+            raise _End(view.LOST, "build_result_invalid", "the finished build names no GitHub run", at=outcome["at"],
+                       recover=True)
         return datetime.fromisoformat(state["FinishedAt"])
 
     # ── deploying what it built ──────────────────────────────────────────
@@ -425,7 +436,7 @@ class ReleaseExecutor(Executor):
         record, at = parse_deployment(child.output_tail), _iso(child.finished_at)
         if child.state == JOB_SUCCEEDED and child.exit_code == 0:
             if problem := self._deployment_problem(record, approved):
-                raise _End(view.LOST, "deploy_verification_failed", problem, at=at)
+                raise _End(view.LOST, "deploy_verification_failed", problem, at=at, check=True)
             executor = self.ops._resolve_executor(approved["execution"]["executor_kind"])
             try:
                 current = executor.inspect_target_image(approved["spec"])
@@ -433,21 +444,22 @@ class ReleaseExecutor(Executor):
             except ExecutorError as exc:
                 if self._clock() - datetime.fromisoformat(at) >= RETRY_WINDOW:
                     raise _End(view.LOST, "deploy_inspection_timeout",
-                               "the deploy succeeded but production could not be inspected") from exc
+                               "the deploy succeeded but production could not be inspected", check=True) from exc
                 raise _Later("deploy_inspection", str(exc)) from exc
             if current != record["deployed"].get("image_id") or health != "healthy":
                 raise _End(view.LOST, "deploy_verification_failed",
-                           f"after the deploy, production runs {current} and is {health}", at=at)
+                           f"after the deploy, production runs {current} and is {health}", at=at, check=True)
             raise _End(view.DEPLOYED, at=at)
         text = (record or {}).get("error") or child.error_text or f"deploy job {child.state}"
         if child.state in (JOB_FAILED, JOB_CANCELLED) and child.dispatched_at is None:
             raise _End(view.DEPLOY_DECLINED, "deploy_interlocked", text, at=at, recover=True)
         if child.state != JOB_FAILED:
-            raise _End(view.LOST, f"deploy_{child.state}"[:64], text, at=at)
+            raise _End(view.LOST, f"deploy_{child.state}"[:64], text, at=at, check=True)
         # The worker reports failure only for a known outcome, but "restored"
         # is true only if it verified the old container healthy.
         if not record or record.get("action") != "deploy":
-            raise _End(view.LOST, "deploy_receipt_missing", "the failed deploy left no validated outcome", at=at)
+            raise _End(view.LOST, "deploy_receipt_missing", "the failed deploy left no validated outcome", at=at,
+                       check=True)
         if record.get("restored") is True:
             raise _End(view.DEPLOY_RESTORED, "deploy_restored", text, at=at, recover=True)
         if record.get("phase") == "persist-pin" and record.get("deployed"):
@@ -456,7 +468,8 @@ class ReleaseExecutor(Executor):
             raise _End(view.LOST, "deploy_pin_not_persisted", text, at=at)
         if record.get("phase") not in {"init", "inspect", "verify-image", "create"}:
             raise _End(view.LOST, "deploy_outcome_unknown",
-                       "the deploy failed after production may have changed, without a verified restore", at=at)
+                       "the deploy failed after production may have changed, without a verified restore", at=at,
+                       check=True)
         raise _End(view.DEPLOY_DECLINED, "deploy_refused_unchanged", text, at=at, recover=True)
 
     @staticmethod
@@ -480,7 +493,7 @@ class ReleaseExecutor(Executor):
     def _recovery(self, job_id: str, snapshot: dict, summary: dict) -> str:
         """The one step that deploys this build without building it again."""
         slug, run_id = snapshot["spec"]["deploy_operation"], str(summary.get("github_run_id") or "")
-        if not run_id:
+        if not run_id.isdigit():
             return (f'Find the run titled "Release frontend {release_request_id(job_id)}" on GitHub; if it finished, '
                     f"run {slug} with its workflow_run_id. If there is none, a new release is safe.")
         step = f"run {slug} with workflow_run_id={run_id}"
