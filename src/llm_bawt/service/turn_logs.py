@@ -15,6 +15,7 @@ from sqlalchemy.orm import defer
 from sqlmodel import Session, delete, select
 
 from ..utils.config import Config
+from ..utils.database_store import DatabaseStore
 from ..utils.schema import SchemaBootstrapGuard
 from .tool_call_store import ToolCallRecord, ToolCallStore
 from .turn_log_schema import (  # noqa: F401 — re-exported for existing importers
@@ -56,9 +57,10 @@ if TYPE_CHECKING:
 DeliveryTargetBusy = TargetBusy
 
 
-class TurnLogStore:
+class TurnLogStore(DatabaseStore):
     """DB access helper for persistent turn logs."""
 
+    store_label = "Turn logs"
     config: Config | None = None
     _last_cleanup_at: float = 0.0
     _cleanup_interval_seconds: float = 300.0
@@ -69,21 +71,13 @@ class TurnLogStore:
         self.config = config
         # None disables expiry entirely — turn logs are retained forever.
         self.ttl_hours = max(1, int(ttl_hours)) if ttl_hours is not None else None
-        self.engine = None
-        try:
-            from ..utils.db import get_shared_engine
-            self.engine = get_shared_engine(config)  # TASK-202: shared pool
-            if self.engine is None:
-                return
-            self._ensure_tables_exist()
-            self._backfill_trigger_message_ids()
-        except Exception as e:
-            self.engine = None
-            logger.warning("Turn logs DB unavailable: %s", e)
+        self._open(config)
+
+    def _prepare(self) -> None:
+        super()._prepare()
+        self._backfill_trigger_message_ids()
 
     def _ensure_tables_exist(self) -> None:
-        if self.engine is None:
-            return
         # Keep orchestration here while each nested store remains independently
         # guarded for direct callers.
         ToolCallStore(self.engine).ensure_schema()
@@ -103,7 +97,7 @@ class TurnLogStore:
 
     def _backfill_trigger_message_ids(self) -> None:
         """One-time backfill: populate trigger_message_id for existing rows."""
-        if self.engine is None or TurnLogStore._backfill_done:
+        if TurnLogStore._backfill_done:
             return
         TurnLogStore._backfill_done = True
         backfill_trigger_message_ids(self.engine)

@@ -41,7 +41,6 @@ def retired_pair(monkeypatch):
 def _seeded_store() -> PromptTemplateStore:
     store = PromptTemplateStore.__new__(PromptTemplateStore)
     store.config = None
-    store.connection_url = "sqlite://test"
     store.engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(
         store.engine, tables=[PromptTemplate.__table__, PromptTemplateVersion.__table__]

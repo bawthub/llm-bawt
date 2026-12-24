@@ -22,7 +22,8 @@ from sqlmodel import Session, SQLModel, select
 
 from ..service.commit_wake import notify_in_transaction
 from ..system_events import SystemEventEmitter
-from ..utils.config import Config, has_database_credentials
+from ..utils.config import Config
+from ..utils.database_store import DatabaseStore
 from ..utils.alembic_state import owns
 from .schema_revision import OPS_SCHEMA_REVISION
 from ..utils.schema import SchemaBootstrapGuard, ensure_relations
@@ -214,29 +215,20 @@ class IdempotencyConflict(ValueError):
     pass
 
 
-class OpsStore:
+class OpsStore(DatabaseStore):
+    store_label = "Ops store"
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config, engine: Any = None):
         self.config = config
-        self.engine = engine
         self.events: SystemEventEmitter | None = None
-        if engine is not None:
-            self._ensure_tables_exist()
-            self._ensure_event_ledger()
-        elif has_database_credentials(config):
-            try:
-                from ..utils.db import get_shared_engine
-                self.engine = get_shared_engine(config)
-                self._ensure_tables_exist()
-                self._ensure_event_ledger()
-            except Exception as exc:
-                self.engine = None
-                logger.warning("Ops store DB unavailable: %s", exc)
+        self._open(config, engine)
+
+    def _prepare(self):
+        super()._prepare()
+        self._ensure_event_ledger()
 
     def _ensure_event_ledger(self):
-        if self.engine is None:
-            return
         try:
             self.events = SystemEventEmitter(self.engine)
         except Exception:
@@ -244,8 +236,6 @@ class OpsStore:
             logger.exception("Ops event ledger unavailable; domain jobs continue")
 
     def _ensure_tables_exist(self):
-        if self.engine is None:
-            return
         if not owns(self.engine, OPS_SCHEMA_REVISION):
             # Unstamped DB: runtime DDL stays authoritative (TASK-631).
             self._schema_guard.run(self.engine, "ops-store-task861-v1", bootstrap_ops_store_schema)

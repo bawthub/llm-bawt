@@ -91,7 +91,6 @@ def test_chat_system_prompt_refine_instruction_is_registered_and_seeded() -> Non
 
     store = PromptTemplateStore.__new__(PromptTemplateStore)
     store.config = None
-    store.connection_url = "sqlite://test-refine"
     store.engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(
         store.engine,
@@ -163,7 +162,6 @@ def test_shared_refine_prompts_are_registered_with_safe_frame_variables() -> Non
 def test_prompt_store_seed_defaults_is_idempotent() -> None:
     store = PromptTemplateStore.__new__(PromptTemplateStore)
     store.config = None
-    store.connection_url = "sqlite://test"
     store.engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(
         store.engine,
@@ -283,7 +281,7 @@ def test_mcp_tool_context_default_declares_and_validates_its_vars() -> None:
 def _prompt_store(monkeypatch):
     from sqlalchemy import event
     store = PromptTemplateStore.__new__(PromptTemplateStore)
-    store.config, store.connection_url, store.engine = None, "sqlite://prompts", create_engine("sqlite://")
+    store.config, store.engine = None, create_engine("sqlite://")
     SQLModel.metadata.create_all(store.engine, tables=[PromptTemplate.__table__, PromptTemplateVersion.__table__])
     reads = []
     event.listen(store.engine, "before_cursor_execute",

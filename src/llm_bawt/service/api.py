@@ -117,7 +117,10 @@ async def lifespan(app):
 
     bridge_gates().export_tokens()
     # Bootstrap before the Crawl4AI generation read on a fresh tenant.
+    # Fatal when it can't be prepared: every /v1 request needs these settings to
+    # be admitted, so exit and let the restart policy try again.
     gate_settings = RuntimeSettingsStore(config)
+    gate_settings.require_ready()
     # TASK-1476/1955: the independently versioned Crawl4AI bearer.
     from .crawl4ai_token_export import export_crawl4ai_token
 
@@ -218,6 +221,9 @@ async def lifespan(app):
     _threading.Thread(target=_warm_embedding_model, daemon=True, name="embedding-warmup").start()
 
     service = BackgroundService(config)
+    # Fatal too: no turn can be admitted without the turn log, and terminal
+    # recovery below starts only when it is ready.
+    service._turn_log_store.require_ready()
     set_service(service)
     service.start_worker()
     # TASK-2108: committed work wakes the outbox loops via LISTEN; their timers are backstops.

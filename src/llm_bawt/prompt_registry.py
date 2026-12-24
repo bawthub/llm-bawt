@@ -10,9 +10,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+from weakref import WeakSet
 
 from sqlalchemy import Column, DateTime, String, Text, UniqueConstraint, and_, or_
 from sqlalchemy import update as sa_update
+from sqlalchemy.engine import Engine
 from sqlmodel import Field, SQLModel, Session, select
 
 # Re-exported for existing importers; the catalog lives in prompt_definitions.
@@ -27,7 +29,8 @@ from .prompt_sync import (
 )
 from .prompt_synced_defaults import body_sha256
 from .prompt_template_text import extract_placeholders, render_template  # noqa: F401
-from .utils.config import Config, has_database_credentials
+from .utils.config import Config
+from .utils.database_store import DatabaseStore
 from .utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
@@ -277,39 +280,25 @@ def stage_prompt_upsert(
     return row
 
 
-class PromptTemplateStore:
+class PromptTemplateStore(DatabaseStore):
     """Database access for prompt templates."""
 
-    _seeded_urls: set[str] = set()
+    store_label = "Prompt template"
+    _seeded_engines: WeakSet[Engine] = WeakSet()
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config):
         self.config = config
-        self.engine = None
-        self.connection_url: str | None = None
-        if not has_database_credentials(config):
-            return
-        try:
-            from .utils.db import build_postgres_url, get_shared_engine
-            self.connection_url = build_postgres_url(config)
-            # Process-wide shared engine (TASK-202).
-            self.engine = get_shared_engine(config)
-            if self.engine is None:
-                return
-            self._ensure_tables_exist()
-        except Exception as e:
-            self.engine = None
-            logger.warning("Prompt template DB unavailable: %s", e)
-            return
+        self._open(config)
 
+    def _prepare(self) -> None:
+        super()._prepare()
         try:
             self._seed_defaults_once()
         except Exception as e:
             logger.warning("Prompt template default seeding skipped: %s", e)
 
     def _ensure_tables_exist(self) -> None:
-        if self.engine is None:
-            return
         def bootstrap(conn) -> None:
             SQLModel.metadata.create_all(
                 bind=conn,
@@ -322,12 +311,10 @@ class PromptTemplateStore:
         self._schema_guard.run(self.engine, "prompt-template-store", bootstrap)
 
     def _seed_defaults_once(self) -> None:
-        if self.engine is None or not self.connection_url:
-            return
-        if self.connection_url in self._seeded_urls:
+        if self.engine in self._seeded_engines:
             return
         result = self.seed_defaults()
-        self._seeded_urls.add(self.connection_url)
+        self._seeded_engines.add(self.engine)
         if result["created"] > 0:
             logger.info("Seeded %s default prompt templates into DB", result["created"])
 

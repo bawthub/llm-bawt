@@ -144,7 +144,6 @@ def store(monkeypatch):
     monkeypatch.setattr(registry, "DEFAULT_PROMPT_DEFINITIONS", defs)
     s = PromptTemplateStore.__new__(PromptTemplateStore)
     s.config = None
-    s.connection_url = "sqlite://follow"
     s.engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(s.engine, tables=[PromptTemplate.__table__, PromptTemplateVersion.__table__])
     return s, defs
@@ -370,17 +369,14 @@ def test_synced_fixture_catalog_is_portable_and_matches_definitions() -> None:
 
 @pytest.mark.parametrize("tenant_seed_first", [False, True])
 def test_stock_role_defaults_are_not_materialized(monkeypatch, tenant_seed_first) -> None:
-    from llm_bawt import prompt_registry
     from llm_bawt.config_resolver import ConfigResolver
     from llm_bawt.seeding.engine import TenantSeeder
-    from llm_bawt.utils import db
+    from llm_bawt.utils import config as config_module, db
     from llm_bawt.utils.schema import SchemaBootstrapGuard
 
     engine = create_engine("sqlite://")
-    monkeypatch.setattr(prompt_registry, "has_database_credentials", lambda _: True)
+    monkeypatch.setattr(config_module, "has_database_credentials", lambda _: True)
     monkeypatch.setattr(db, "get_shared_engine", lambda _: engine)
-    monkeypatch.setattr(db, "build_postgres_url", lambda _: "sqlite://")
-    monkeypatch.setattr(PromptTemplateStore, "_seeded_urls", set())
     monkeypatch.setattr(PromptTemplateStore, "_schema_guard", SchemaBootstrapGuard())
     config = object()
     seeder = TenantSeeder(config, engine)

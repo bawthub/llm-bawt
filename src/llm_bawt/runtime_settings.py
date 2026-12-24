@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Session, SQLModel, select
 
 from .utils.config import Config, has_database_credentials
+from .utils.database_store import DatabaseStore
 from .utils.schema import SchemaBootstrapGuard
 from .bot_types import normalize_bot_type
 
@@ -187,35 +188,17 @@ class BotProfileNotFound(ValueError):
     """An update-only write found no profile under the per-bot lock."""
 
 
-class BotProfileStore:
+class BotProfileStore(DatabaseStore):
     """DB access for bot personality profiles."""
 
+    store_label = "Bot profiles"
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config):
         self.config = config
-        self.engine = None
-        # Why a configured DB left ``engine`` None, for callers that must
-        # report it rather than read it as an empty table (TASK-1819).
-        self.init_error: str | None = None
-        if not has_database_credentials(config):
-            return
-
-        try:
-            from .utils.db import get_shared_engine
-            self.engine = get_shared_engine(config)  # TASK-202: shared pool
-            if self.engine is None:
-                self.init_error = "bot profiles DB URL unavailable"
-                return
-            self._ensure_tables_exist()
-        except Exception as e:
-            self.engine = None
-            self.init_error = f"bot profiles DB unavailable: {e}"
-            logger.warning("Bot profiles DB unavailable: %s", e)
+        self._open(config)
 
     def _ensure_tables_exist(self) -> None:
-        if self.engine is None:
-            return
         def bootstrap(conn) -> None:
             from .bot_tags import catalog as tag_catalog
             # Before any DDL: the one-shot tag migration runs only in the
@@ -829,30 +812,17 @@ def cleanup_orphaned_bot_data(config: Config, dry_run: bool = True,
             "journal": str(journal) if outcomes else None}
 
 
-class RuntimeSettingsStore:
+class RuntimeSettingsStore(DatabaseStore):
     """Low-level DB access for runtime settings."""
 
+    store_label = "Runtime settings"
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config):
         self.config = config
-        self.engine = None
-        if not has_database_credentials(config):
-            return
-
-        try:
-            from .utils.db import get_shared_engine
-            self.engine = get_shared_engine(config)  # TASK-202: shared pool
-            if self.engine is None:
-                return
-            self._ensure_tables_exist()
-        except Exception as e:
-            self.engine = None
-            logger.warning("Runtime settings DB unavailable: %s", e)
+        self._open(config)
 
     def _ensure_tables_exist(self) -> None:
-        if self.engine is None:
-            return
         def bootstrap(conn) -> None:
             SQLModel.metadata.create_all(
                 bind=conn,

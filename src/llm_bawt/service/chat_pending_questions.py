@@ -21,6 +21,7 @@ from sqlalchemy import Column, DateTime, String, Text, update, text as sa_text
 from sqlmodel import Field, SQLModel, Session, select
 
 from ..utils.config import Config
+from ..utils.database_store import DatabaseStore
 from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
@@ -70,32 +71,21 @@ class PendingQuestion(SQLModel, table=True):
     )
 
 
-class PendingQuestionStore:
+class PendingQuestionStore(DatabaseStore):
     """DB access helper for ``chat_pending_questions``.
 
     Mirrors the patterns of :class:`TurnLogStore` — additive ALTERs on init,
     shared SQLAlchemy engine, graceful degradation when Postgres is missing.
     """
 
+    store_label = "Pending questions"
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config) -> None:
         self.config = config
-        self.engine = None
-        try:
-            from ..utils.db import get_shared_engine
-            self.engine = get_shared_engine(config)
-            if self.engine is None:
-                return
-            self._ensure_tables_exist()
-        except Exception as e:
-            self.engine = None
-            logger.warning("Pending-question store unavailable: %s", e)
+        self._open(config)
 
     def _ensure_tables_exist(self) -> None:
-        if self.engine is None:
-            return
-
         def bootstrap(conn) -> None:
             SQLModel.metadata.create_all(
                 bind=conn, tables=[PendingQuestion.__table__],

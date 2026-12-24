@@ -27,7 +27,8 @@ from .approval_models import (
 )
 from .service.commit_wake import notify_in_transaction
 from .system_events import SystemEventEmitter
-from .utils.config import Config, has_database_credentials
+from .utils.config import Config
+from .utils.database_store import DatabaseStore
 from .utils.schema import SchemaBootstrapGuard
 
 from .approval_request_store import ApprovalRequestStoreMixin
@@ -62,9 +63,10 @@ def _default_allow(action: str, policy_id: str | None, outcome: str | None = Non
     return action == "allow" and not policy_id and outcome in (None, "allow")
 
 
-class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
+class ToolApprovalPolicyStore(ApprovalRequestStoreMixin, DatabaseStore):
     """DB access for approval policies + request audit log."""
 
+    store_label = "Tool approval policies"
     _schema_guard = SchemaBootstrapGuard()
 
     def __init__(self, config: Config, engine: Any = None):
@@ -74,28 +76,13 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
         engine and must not re-resolve one from a partial config.
         """
         self.config = config
-        self.engine = None
         self.events: SystemEventEmitter | None = None
-        if engine is not None:
-            self.engine = engine
-            self._ensure_tables_exist()
-            self._ensure_event_ledger()
-            self._upgrade_superseded_once()
-            return
-        if not has_database_credentials(config):
-            return
-        try:
-            from .utils.db import get_shared_engine
+        self._open(config, engine)
 
-            self.engine = get_shared_engine(config)  # TASK-202: shared pool
-            if self.engine is None:
-                return
-            self._ensure_tables_exist()
-            self._ensure_event_ledger()
-            self._upgrade_superseded_once()
-        except Exception as e:  # noqa: BLE001
-            self.engine = None
-            logger.warning("Tool approval policies DB unavailable: %s", e)
+    def _prepare(self) -> None:
+        super()._prepare()
+        self._ensure_event_ledger()
+        self._upgrade_superseded_once()
 
     def _ensure_event_ledger(self) -> None:
         try:
@@ -117,9 +104,6 @@ class ToolApprovalPolicyStore(ApprovalRequestStoreMixin):
             logger.exception("Starter approval rule upgrade failed; rules unchanged")
 
     def _ensure_tables_exist(self) -> None:
-        if self.engine is None:
-            return
-
         def bootstrap(conn) -> None:
             SQLModel.metadata.create_all(
                 bind=conn,

@@ -16,7 +16,6 @@ from llm_bawt.prompt_synced_defaults import shipped_body
 def resolver(monkeypatch):
     store = registry.PromptTemplateStore.__new__(registry.PromptTemplateStore)
     store.config = None
-    store.connection_url = "sqlite://"
     store.engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(store.engine, tables=[
         registry.PromptTemplate.__table__, registry.PromptTemplateVersion.__table__,
