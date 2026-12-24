@@ -315,3 +315,99 @@ def test_broken_capabilities_do_not_erase_remaining_report(monkeypatch):
     assert checks["deliveries.queue"]["status"] == "down"
     assert checks["ops.executors"]["status"] == "down"
     assert checks["scheduler.prompts"]["status"] == "ok"
+
+
+# --- F049/F201: every endless loop is reported, and an outage logs once ---------
+
+
+@pytest.fixture
+def loops():
+    import asyncio
+
+    from llm_bawt.service import runtime_health
+
+    runtime_health._loops.clear()
+    yield runtime_health
+    asyncio.run(runtime_health.stop_loops())
+
+
+def test_a_loop_that_ends_or_dies_is_reported_down(loops, caplog):
+    import asyncio
+
+    async def endless():
+        await asyncio.Event().wait()
+
+    async def returns():
+        return None
+
+    async def dies():
+        raise RuntimeError("boom")
+
+    async def off():
+        return "no PostgreSQL"
+
+    async def run():
+        loops.start_loop("steady", endless())
+        loops.start_loop("optional", off())
+        await asyncio.sleep(0.01)
+        assert loops.check_loops() == {
+            "name": "background.loops", "status": "ok", "reason": "1 running; off: optional"}
+        loops.start_loop("returned", returns())
+        loops.start_loop("died", dies())
+        await asyncio.sleep(0.01)
+        row = loops.check_loops()
+        assert row["status"] == "down"
+        assert row["reason"] == "returned: not running; died: stopped on RuntimeError"
+        tasks = [health.task for health in loops._loops.values()]
+        await loops.stop_loops()
+        assert all(task.done() for task in tasks)
+
+    asyncio.run(run())
+    assert [r.exc_info is not None for r in caplog.records if "died stopped" in r.getMessage()] == [True]
+
+
+def test_a_failing_pass_degrades_its_loop_until_one_succeeds(loops):
+    import asyncio
+
+    async def loop(fail, step):
+        health = loops.this_loop()
+        while True:
+            await step.wait()
+            step.clear()
+            if fail:
+                health.failed(ValueError(fail.pop()))
+            else:
+                health.succeeded()
+
+    async def run():
+        step = asyncio.Event()
+        loops.start_loop("saver", loop(["disk full"], step))
+        step.set()
+        await asyncio.sleep(0.01)
+        assert loops.check_loops() == {"name": "background.loops", "status": "degraded",
+                                       "reason": "saver: last pass failed: ValueError: disk full"}
+        step.set()
+        await asyncio.sleep(0.01)
+        assert loops.check_loops()["status"] == "ok"
+        await loops.stop_loops()
+
+    asyncio.run(run())
+
+
+def test_an_outage_logs_one_traceback_then_a_count_then_the_recovery(caplog, monkeypatch):
+    import logging
+
+    from llm_bawt.utils import error_text
+
+    now = [1000.0]
+    monkeypatch.setattr(error_text.time, "monotonic", lambda: now[0])
+    outage = error_text.FailureLog("Saving")
+    with caplog.at_level(logging.INFO):
+        for _ in range(200):
+            outage.failed(ConnectionError("no database"))
+            now[0] += 2
+        outage.succeeded()
+        outage.succeeded()
+    assert [bool(r.exc_info) for r in caplog.records] == [True, False, False]
+    assert "still failing: 151 times" in caplog.messages[1]
+    assert caplog.messages[2] == "Saving works again after 200 failure(s)"

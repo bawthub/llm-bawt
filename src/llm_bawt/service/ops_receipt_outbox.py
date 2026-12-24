@@ -63,13 +63,16 @@ def build_resume_sender(service, receipts: QuiesceReceiptSender) -> QuiesceResum
                                on_enqueued=receipts.on_enqueued)
 
 
-async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
+async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> str:
     """Lifespan loop; a DB outage logs and retries, it never kills the loop.
 
     TASK-2108: woken when an ops job's terminal row commits; the timer is a
     backstop that only repairs a missed notification.
     """
     from .commit_wake import backstop, subscribe, wait_for_wake
+    from .runtime_health import this_loop
+
+    health = this_loop()
 
     sender = resumes = decisions = waits = None
     wake = subscribe(service)
@@ -78,8 +81,7 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
         try:
             sender = sender or build_receipt_sender(service)
             if sender is None:
-                log.info("ops receipt outbox disabled: no dispatcher or no PostgreSQL ops store")
-                return
+                return "no dispatcher or no PostgreSQL ops store"
             await asyncio.to_thread(sender.deliver_due)
             resumes = resumes or build_resume_sender(service, sender)
             await asyncio.to_thread(resumes.deliver_due)
@@ -94,10 +96,11 @@ async def run_ops_receipt_outbox(service, *, idle_seconds: float = 2.0) -> None:
                                          coordinators=resumes._coordinators,
                                          on_enqueued=sender.on_enqueued)
             await asyncio.to_thread(waits.deliver_due)
+            health.succeeded()
         except asyncio.CancelledError:
             raise
-        except Exception:
-            log.exception("ops receipt outbox pass failed; retrying")
+        except Exception as exc:
+            health.failed(exc)
         await wait_for_wake(wake, interval)
 
 

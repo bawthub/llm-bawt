@@ -60,12 +60,15 @@ async def deliver(engine: Any, http: httpx.AsyncClient, *, limit: int = BATCH_SI
     return len(rows), delivered
 
 
-async def run_ops_bell_pump(service: Any, store_factory, *, http_factory=bell_http) -> None:
+async def run_ops_bell_pump(service: Any, store_factory, *, http_factory=bell_http) -> str:
     """The app loop. ``store_factory`` returns the ops store, which owns the outbox table."""
     store = await asyncio.to_thread(store_factory)
     engine = getattr(store, "engine", None)
     if engine is None:
-        return
+        return "no ops store"
+    from .runtime_health import this_loop
+
+    health = this_loop()
     hub = getattr(service, "_commit_wake_hub", None)
     wake = hub.subscribe() if hub is not None else None
     # Retries come due on the backstop timer, not a commit.
@@ -77,10 +80,11 @@ async def run_ops_bell_pump(service: Any, store_factory, *, http_factory=bell_ht
                 claimed, delivered = await deliver(engine, http)
                 if delivered:
                     state_events.mark(service, state_events.NOTIFICATIONS)
+                health.succeeded()
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - staged rows wait for the next pass
-                logger.exception("ops bell pass failed")
+            except Exception as exc:  # noqa: BLE001 - staged rows wait for the next pass
+                health.failed(exc)
             # A full batch may leave more; a delivered start may release its finish.
             if claimed >= BATCH_SIZE or delivered:
                 continue

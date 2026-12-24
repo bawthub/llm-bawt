@@ -36,8 +36,11 @@ def build_checker(service) -> ChainChecker | None:
     return ChainChecker(engine, dispatcher.store, on_enqueued=announce(dispatcher), settings=settings)
 
 
-async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> None:
+async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:
     from .commit_wake import backstop, subscribe, wait_for_wake
+    from .runtime_health import this_loop
+
+    health = this_loop()
 
     checker = None
     wake = subscribe(service)
@@ -49,18 +52,18 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> None:
         try:
             checker = checker or build_checker(service)
             if checker is None:
-                log.info("chain check disabled: no dispatcher or no PostgreSQL")
-                return
+                return "no dispatcher or no PostgreSQL"
             await asyncio.to_thread(checker.run_pass, recheck_breaks=recheck)
             if recheck:
                 breaks_checked = time.monotonic()
             deadline = await asyncio.to_thread(checker.next_deadline_seconds)
             if deadline is not None:
                 wait = min(interval, deadline + 1.0)
+            health.succeeded()
         except asyncio.CancelledError:
             raise
-        except Exception:
-            log.exception("chain check pass failed; retrying")
+        except Exception as exc:
+            health.failed(exc)
         if await wait_for_wake(wake, wait):
             await asyncio.sleep(COMBINE_SECONDS)
             wake.clear()  # the pass about to run covers these too

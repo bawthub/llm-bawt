@@ -253,25 +253,27 @@ async def step(service: Any, engine: Any, store: Any) -> float | None:
     return await process_one(service, engine, store, *model)
 
 
-async def run_captioner(service: Any) -> None:
+async def run_captioner(service: Any) -> str:
     """App-lifespan loop. Cancelled on shutdown."""
     global _wake_event, _loop
     if os.environ.get("LLM_BAWT_CAPTIONER_DISABLED") == "1":
-        log.info("captioner: disabled")
-        return
+        return "switched off by LLM_BAWT_CAPTIONER_DISABLED"
+    from ..service.runtime_health import this_loop
     from .store import get_media_store
 
     _loop = asyncio.get_running_loop()
     _wake_event = asyncio.Event()
     store = get_media_store()
+    health = this_loop()
     while True:
         try:
             db = store.db
             wait = SWEEP_SECONDS if db is None else await step(service, db.engine, store)
+            health.succeeded()
             if wait is not None:
                 await _wait(wait)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            log.exception("captioner: loop error")
+        except Exception as exc:
+            health.failed(exc)
             await asyncio.sleep(BACKOFF_SECONDS)

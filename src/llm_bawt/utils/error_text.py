@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -107,6 +108,46 @@ def note_fallback(what: str, exc: BaseException | None) -> None:
     if _failing.get(what) != kind:
         _failing[what] = kind
         logger.warning("Couldn't read %s (%s: %s); using the fallback", what, kind, exc)
+
+
+class FailureLog:
+    """Logs an outage of ``what`` once instead of on every retry.
+
+    The first failure of each kind is logged with its traceback, the rest are
+    counted in a line every few minutes, and the first success ends the outage.
+    """
+
+    REPEAT_SECONDS = 300.0
+
+    def __init__(self, what: str, log: logging.Logger = logger):
+        self.what = what
+        self.log = log
+        self._end()
+
+    def _end(self) -> None:
+        self._refs: dict[str, str] = {}
+        self._count = 0
+        self._noted_at = 0.0
+
+    def failed(self, exc: BaseException) -> str:
+        """Record one failure; returns the ref its traceback was logged under."""
+        self._count += 1
+        now = time.monotonic()
+        kind = type(exc).__name__
+        ref = self._refs.get(kind)
+        if ref is None:
+            ref = self._refs[kind] = new_error_ref()
+            self._noted_at = now
+            self.log.error("%s failed [ref %s]; retrying: %s", self.what, ref, exc, exc_info=exc)
+        elif now - self._noted_at >= self.REPEAT_SECONDS:
+            self._noted_at = now
+            self.log.warning("%s still failing: %d times so far [ref %s]", self.what, self._count, ref)
+        return ref
+
+    def succeeded(self) -> None:
+        if self._count:
+            self.log.info("%s works again after %d failure(s)", self.what, self._count)
+            self._end()
 
 
 def safe_error_text(exc: BaseException, public: str = "Internal error") -> str:

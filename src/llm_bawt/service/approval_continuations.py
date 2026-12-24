@@ -577,7 +577,9 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
     backstop, which only repairs a missed notification.
     """
     from .commit_wake import backstop, subscribe, wait_for_wake
+    from .runtime_health import this_loop
 
+    health = this_loop()
     wake = subscribe(service)
     held: dict[str, Any] = {}  # id -> stamp inspected this drain; rechecked once it ends
     # Cancelling the loop (shutdown) also cancels and awaits running deliveries.
@@ -594,10 +596,11 @@ async def run_mcp_continuation_outbox(service, store, *, idle_seconds: float = 2
                     if due is not None:
                         draining = due <= 0
                         delay = min(delay, max(due, 0.05))
+                health.succeeded()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.exception("Approval recovery/outbox pass failed; retrying")
+            except Exception as exc:
+                health.failed(exc)
             if not draining:
                 held = {}  # the next pass (wake, retry due or backstop) rechecks parked rows
             await wait_for_wake(wake, delay)

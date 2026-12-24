@@ -178,8 +178,8 @@ class JobScheduler:
         # automation pages refresh (the app marks the `maintenance_jobs` topic).
         self.on_runs_changed = None
         from .runtime_health import LoopHealth
-        self.maintenance_health = LoopHealth()
-        self.prompt_health = LoopHealth()
+        self.maintenance_health = LoopHealth("Maintenance scheduler")
+        self.prompt_health = LoopHealth("Prompt scheduler")
     
     async def start(self) -> None:
         """Start the scheduler loop."""
@@ -219,7 +219,6 @@ class JobScheduler:
                 self.prompt_health.succeeded()
             except Exception as exc:
                 self.prompt_health.failed(exc)
-                logger.exception("Prompt scheduler sweep failed; will retry")
             await wait_for_wake(wake, 5)
     
     async def _run_loop(self) -> None:
@@ -230,7 +229,6 @@ class JobScheduler:
                 self.maintenance_health.succeeded()
             except Exception as e:
                 self.maintenance_health.failed(e)
-                logger.exception(f"Scheduler loop error: {e}")
             
             await asyncio.sleep(self.check_interval)
     
@@ -421,6 +419,7 @@ class JobScheduler:
         start_time = datetime.now(timezone.utc)
         status = JobStatus.RUNNING
         error_message: str | None = None
+        interrupted = False
 
         try:
             snapshot = json.loads(result_json) if result_json else {}
@@ -492,6 +491,10 @@ class JobScheduler:
                     status = JobStatus.SKIPPED
                     result_json = None
                     error_message = f"Unknown job type: {job.job_type}"
+        except asyncio.CancelledError:
+            interrupted = True
+            status = JobStatus.FAILED
+            error_message = "interrupted: the app shut down before the run finished"
         except Exception as e:
             status = JobStatus.FAILED
             if job.job_type != JobType.IDLE_CONTEXT_RESET:
@@ -514,9 +517,9 @@ class JobScheduler:
                     run.error_message = error_message
                     session.add(run)
                 
-                # Update job's next_run_at
+                # Update job's next_run_at; an interrupted job stays due.
                 db_job = session.get(ScheduledJob, job.id)
-                if db_job and job.job_type != JobType.IDLE_CONTEXT_RESET:
+                if db_job and not interrupted and job.job_type != JobType.IDLE_CONTEXT_RESET:
                     db_job.last_run_at = start_time
                     db_job.next_run_at = start_time + timedelta(minutes=db_job.interval_minutes)
                     session.add(db_job)
@@ -525,6 +528,8 @@ class JobScheduler:
         
         await loop.run_in_executor(None, update_run)
         self._runs_changed()
+        if interrupted:
+            raise asyncio.CancelledError
         if job.job_type == JobType.HARNESS_VERSION_CHECK and status == JobStatus.SUCCESS:
             # TASK-2470: only after the run committed, so a reader sees it.
             from ..harness_versions import publish_latest

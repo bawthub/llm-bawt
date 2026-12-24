@@ -285,12 +285,15 @@ def build_quiesce_exit_sweep(service) -> QuiesceExitSweep | None:
     return QuiesceExitSweep(engine)
 
 
-async def run_quiesce_exit_sweep(service, *, interval_seconds: float = INTERVAL_SECONDS) -> None:
+async def run_quiesce_exit_sweep(service, *, interval_seconds: float = INTERVAL_SECONDS) -> str:
     """Lifespan loop: passes start ``interval_seconds`` apart; holder records purged hourly.
 
     The interval is capped at the pass budget, so the per-member bound in the
     module docstring holds whatever the caller passes.
     """
+    from .runtime_health import this_loop
+
+    health = this_loop()
     interval_seconds = min(interval_seconds, PASS_BUDGET_SECONDS)
     sweep = None
     purged_at = 0.0
@@ -300,17 +303,17 @@ async def run_quiesce_exit_sweep(service, *, interval_seconds: float = INTERVAL_
             try:
                 sweep = sweep or build_quiesce_exit_sweep(service)
                 if sweep is None:
-                    log.info("quiesce exit sweep disabled: no PostgreSQL ops store")
-                    return
+                    return "no PostgreSQL ops store"
                 await sweep.run_once()
                 if started - purged_at >= PURGE_EVERY_SECONDS:
                     await asyncio.to_thread(purge_sightings, sweep.engine)
                     await asyncio.to_thread(purge_accepts, sweep.engine)
                     purged_at = started
+                health.succeeded()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.exception("quiesce exit sweep pass failed; retrying")
+            except Exception as exc:
+                health.failed(exc)
             await asyncio.sleep(max(0.0, interval_seconds - (time.monotonic() - started)))
     finally:
         if sweep is not None:

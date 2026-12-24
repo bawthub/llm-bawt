@@ -90,15 +90,15 @@ class BridgeDownAlert:
             logger.exception("bridge down alert %s failed", kind)
 
 
-async def run_bridge_down_alert(config) -> None:
+async def run_bridge_down_alert(config) -> str:
     """App lifespan loop; cancelled at shutdown."""
     from ..default_user import default_user_id
     from ..house_fallback import push_system_notice
+    from .runtime_health import this_loop
 
     base = (getattr(config, "WORKSPACE_BRIDGE_URL", "") or "").rstrip("/")
     if not base:
-        logger.warning("bridge down alert off: LLM_BAWT_WORKSPACE_BRIDGE_URL is not set")
-        return
+        return "LLM_BAWT_WORKSPACE_BRIDGE_URL is not set"
 
     async def send(title: str, message: str, dedupe_key: str):
         # Resolved per notice: the owner account may be created after startup.
@@ -108,9 +108,11 @@ async def run_bridge_down_alert(config) -> None:
 
     url = f"{base}/health"
     alert = BridgeDownAlert(lambda: probe_health(url), send, bridge=urlsplit(url).hostname or "agent bridge")
+    health = this_loop()
     while True:
         try:
             await alert.step()
-        except Exception:  # noqa: BLE001
-            logger.exception("bridge down alert pass failed")
+            health.succeeded()
+        except Exception as exc:  # noqa: BLE001
+            health.failed(exc)
         await asyncio.sleep(CHECK_INTERVAL_S)

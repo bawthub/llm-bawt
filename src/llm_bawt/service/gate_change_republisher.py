@@ -113,17 +113,20 @@ class GateChangeWaiter(JobCreatedWaiter):
         return False
 
 
-async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChangeWaiter) -> None:
+async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChangeWaiter) -> str:
     """The app loop: LISTEN, read the next expiry, wait for a change or it, republish.
 
     Every (re)connect republishes once, since a change made while nothing
     listened was not heard. A failed connect retries after
     :data:`RECONNECT_SECONDS`.
     """
+    from .runtime_health import this_loop
+
+    health = this_loop()
     dispatcher = getattr(service, "_inter_bot_dispatcher", None)
     engine = getattr(getattr(dispatcher, "store", None), "engine", None)
     if engine is None or engine.dialect.name != "postgresql":
-        return
+        return "no PostgreSQL"
     waiter = waiter_factory(engine, channel=GATE_CHANGED_CHANNEL)
     stop = threading.Event()
     listener = ThreadPoolExecutor(1, thread_name_prefix="gate-change")
@@ -131,23 +134,24 @@ async def run_gate_change_republisher(service: Any, *, waiter_factory=GateChange
         while True:
             try:
                 fresh = await asyncio.to_thread(waiter.ensure_listening)
-            except Exception:  # noqa: BLE001 - retried; nothing is lost while republish-on-connect holds
-                log.warning("gate change listener could not connect", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - retried; nothing is lost while republish-on-connect holds
+                health.failed(exc)
                 waiter.close()
                 await asyncio.sleep(RECONNECT_SECONDS)
                 continue
             try:
                 deadline = await asyncio.to_thread(next_expiry_wait, engine)
-            except Exception:  # noqa: BLE001 - a failed read waits for the next notify
-                log.warning("gate expiry read failed", exc_info=True)
+                health.succeeded()
+            except Exception as exc:  # noqa: BLE001 - a failed read waits for the next notify
+                health.failed(exc)
                 deadline = None
             if fresh:
                 await _republish(dispatcher)
             try:
                 woke = await asyncio.get_running_loop().run_in_executor(
                     listener, waiter.wait, stop, deadline if deadline is not None else IDLE_WAIT_SECONDS)
-            except Exception:  # noqa: BLE001 - reconnect now; the reconnect republishes
-                log.warning("gate change listener dropped; reconnecting", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - reconnect now; the reconnect republishes
+                health.failed(exc)
                 waiter.close()
                 await asyncio.sleep(RECONNECT_SECONDS)
                 continue

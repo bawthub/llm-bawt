@@ -12,8 +12,9 @@ from .dependencies import (
     get_profile_manager,
     set_service,
 )
-from .lifespan_shutdown import cancel_tasks, run_shutdown_phases
+from .lifespan_shutdown import run_shutdown_phases
 from .logging import get_service_logger, setup_service_logging
+from .runtime_health import LoopHealth, start_loop, stop_loops
 
 log = get_service_logger(__name__)
 
@@ -353,8 +354,10 @@ async def lifespan(app):
                             parent_tool_use_id=event_data.get("parent_tool_use_id"),
                         )
 
-            service._tool_persist_task = asyncio.create_task(
-                redis_subscriber.drain_tool_events(_tool_event_sink)
+            tool_events = LoopHealth("tool-events")
+            service._tool_persist_task = start_loop(
+                "tool-events",
+                redis_subscriber.drain_tool_events(_tool_event_sink, health=tool_events), tool_events,
             )
 
             log.info(
@@ -375,24 +378,24 @@ async def lifespan(app):
 
         service._terminal_recovery_stop = asyncio.Event()
         terminal_protocol = TurnTerminalProtocol(service._turn_log_store)
-        service._terminal_recovery_task = asyncio.create_task(
+        start_loop(
+            "terminal-recovery",
             run_terminal_recovery_pump(
                 terminal_protocol, redis_subscriber,
                 service._terminal_recovery_stop,
                 resume=TurnRunResumer(service, terminal_protocol, service._terminal_recovery_stop),
                 subscriber_factory=(lambda: RedisSubscriber(config.REDIS_URL)) if config.REDIS_URL else None,
             ),
-            name="terminal-recovery",
         )
 
     if service._system_events is not None and config.REDIS_URL:
         # Keep retrying Redis even when the shared subscriber was unavailable
         # at startup; committed rows must not wait for another app restart.
         from .system_event_outbox import run_system_event_outbox
-        service._system_event_outbox_task = asyncio.create_task(
+        start_loop(
+            "system-event-outbox",
             run_system_event_outbox(service._system_events, config.REDIS_URL,
                                     hub=service._commit_wake_hub),
-            name="system-event-outbox",
         )
 
     # Durable callbacks target agent harnesses and require the shared Redis
@@ -411,33 +414,27 @@ async def lifespan(app):
         service, startup_recovery=startup_recovery,
     )
     service._inter_bot_dispatcher.start()
-    service._commit_wake_task = asyncio.create_task(
-        run_commit_wake_listener(service, model_engine), name="commit-wake-listener")
+    start_loop("commit-wake-listener", run_commit_wake_listener(service, model_engine))
     # TASK-2109: one loop turns commit wakes into browser `state_changed` events.
     from .state_events import MAINTENANCE_JOBS, mark as mark_state, run_state_watcher
-    service._state_watcher_task = asyncio.create_task(
-        run_state_watcher(service, model_engine), name="state-watcher")
+    start_loop("state-watcher", run_state_watcher(service, model_engine))
     # TASK-1183: opted-in operations' start/finish entries into the BawtHub bell.
     from .dependencies import get_ops_store
     from .ops_bell_pump import run_ops_bell_pump
-    service._ops_bell_task = asyncio.create_task(
-        run_ops_bell_pump(service, lambda: get_ops_store(config)), name="ops-bell-pump")
+    start_loop("ops-bell-pump", run_ops_bell_pump(service, lambda: get_ops_store(config)))
     # TASK-2120: house up/down/recreating from lease keyspace events.
     from ..house_watcher import HouseWatcher
     service._house_watcher = HouseWatcher(service.config)
-    service._house_watcher_task = asyncio.create_task(
-        service._house_watcher.run(), name="house-watcher")
+    start_loop("house-watcher", service._house_watcher.run())
     # TASK-2403: the bridge's own watchers can't report its outage; the app does.
     from .bridge_down_alert import run_bridge_down_alert
-    service._bridge_down_alert_task = asyncio.create_task(
-        run_bridge_down_alert(config), name="bridge-down-alert")
+    start_loop("bridge-down-alert", run_bridge_down_alert(config))
     # TASK-2946: collect bot mail queued for this install on connected installs.
     from ..remote_mail.poller import run_remote_mail_poller
-    service._remote_mail_task = asyncio.create_task(
-        run_remote_mail_poller(config), name="remote-mail-poller")
+    start_loop("remote-mail-poller", run_remote_mail_poller(config))
     # TASK-3611: one-line captions for uploaded images, off the upload path.
     from ..media.captioner import run_captioner
-    service._captioner_task = asyncio.create_task(run_captioner(service), name="image-captioner")
+    start_loop("image-captioner", run_captioner(service))
     # TASK-3733: Ollama downloads run here, and unfinished ones resume.
     from .ollama_pulls import OllamaPulls
     service._ollama_pulls = OllamaPulls(service)
@@ -468,23 +465,21 @@ async def lifespan(app):
     # are not replayed), repair old result/outbox gaps, and deliver MCP results
     # plus server-owned harness decisions through the fenced durable outbox.
     from .approval_continuations import run_mcp_continuation_outbox
-    service._mcp_continuation_task = asyncio.create_task(
-        run_mcp_continuation_outbox(service, service._tool_approval_policy_store)
-    )
+    start_loop("approval-results", run_mcp_continuation_outbox(service, service._tool_approval_policy_store))
     # TASK-1233 (f) N1: direct quiesce receipts are enqueued here, beside the
     # dispatcher, so each is announced (QUEUED) at once.
     from .ops_receipt_outbox import run_ops_receipt_outbox
-    service._ops_receipt_task = asyncio.create_task(run_ops_receipt_outbox(service))
+    start_loop("ops-receipts", run_ops_receipt_outbox(service))
     # TASK-2700: every ended turn's chain check of its bot's open cards.
     from .task_chain_outbox import run_task_chain_outbox
-    service._task_chain_task = asyncio.create_task(run_task_chain_outbox(service))
+    start_loop("task-chain", run_task_chain_outbox(service))
     # TASK-1233 B1 (b)/(c): run.status exit evidence for held quiesce members;
     # needs the shared Redis transport started above.
     from .quiesce_exit_sweep import run_quiesce_exit_sweep
-    service._quiesce_exit_task = asyncio.create_task(run_quiesce_exit_sweep(service))
+    start_loop("quiesce-exit", run_quiesce_exit_sweep(service))
     # TASK-1676: relabel waiting chat sends when a gate opens, releases or lapses.
     from .gate_change_republisher import run_gate_change_republisher
-    service._gate_change_task = asyncio.create_task(run_gate_change_republisher(service))
+    start_loop("gate-changes", run_gate_change_republisher(service))
 
     # Log startup with rich formatting
     log.startup(
@@ -499,11 +494,11 @@ async def lifespan(app):
     # credential (bridge + usage are read-only consumers). Keep it fresh
     # proactively so readers never see a lapsed token, even when idle.
     from .usage.claude_oauth import proactive_refresh_loop
-    service._claude_refresh_task = asyncio.create_task(proactive_refresh_loop())
+    start_loop("claude-login-refresh", proactive_refresh_loop())
 
     # TASK-636 Phase 2: same pattern for the ChatGPT/codex OAuth bundle.
     from .usage.codex_oauth import proactive_refresh_loop as _codex_loop
-    service._codex_refresh_task = asyncio.create_task(_codex_loop())
+    start_loop("codex-login-refresh", _codex_loop())
 
     # TASK-2105 S3: the one provider probe kept on a timer (a switched-off Ollama
     # or llama.cpp server has no event). Requests read its last result.
@@ -555,27 +550,6 @@ async def lifespan(app):
                 log.info("lifespan shutdown: complete")
 
 
-BACKGROUND_TASK_ATTRIBUTES = (
-    "_terminal_recovery_task",
-    "_system_event_outbox_task",
-    "_tool_persist_task",
-    "_mcp_continuation_task",
-    "_ops_receipt_task",
-    "_task_chain_task",
-    "_quiesce_exit_task",
-    "_gate_change_task",
-    "_commit_wake_task",
-    "_state_watcher_task",
-    "_ops_bell_task",
-    "_house_watcher_task",
-    "_bridge_down_alert_task",
-    "_remote_mail_task",
-    "_captioner_task",
-    "_claude_refresh_task",
-    "_codex_refresh_task",
-)
-
-
 async def abandon_redis_subscriber(service, subscriber) -> None:
     """Undo a partly started shared Redis transport (TASK-1265).
 
@@ -625,7 +599,7 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
     dispatcher = service._inter_bot_dispatcher
     if dispatcher is not None:
         phases.append(("inter-bot dispatcher", dispatcher.stop))
-    phases.append(("background tasks", lambda: cancel_tasks(service, BACKGROUND_TASK_ATTRIBUTES)))
+    phases.append(("background tasks", stop_loops))
     if redis_subscriber:
         async def close_redis() -> None:
             from ..agent_backends.agent_bridge import set_agent_subscriber

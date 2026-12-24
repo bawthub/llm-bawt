@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from llm_bawt.service import api
-from llm_bawt.service.lifespan_shutdown import cancel_tasks, run_shutdown_phases
+from llm_bawt.service.lifespan_shutdown import run_shutdown_phases
 
 
 def _phase(events: list[str], name: str, *, raises: Exception | None = None):
@@ -50,17 +50,6 @@ async def test_no_failures_returns_an_empty_list():
     events: list[str] = []
     assert await run_shutdown_phases([_phase(events, "a"), _phase(events, "b")]) == []
     assert events == ["a", "b"]
-
-
-@pytest.mark.asyncio
-async def test_cancel_tasks_cancels_every_held_task_and_skips_missing_ones():
-    gate = asyncio.Event()
-    owner = SimpleNamespace(
-        running=asyncio.create_task(gate.wait()),
-        finished=None,
-    )
-    await cancel_tasks(owner, ("running", "finished", "absent"))
-    assert owner.running.cancelled()
 
 
 # --- what api.py wires -------------------------------------------------------
@@ -137,12 +126,3 @@ def test_phases_omit_absent_optional_components():
         service, scheduler=scheduler, redis_subscriber=redis, home_audio_worker=home_audio,
     )]
     assert names == ["home audio worker", "background tasks", "service"]
-
-
-def test_every_background_task_attribute_is_a_task_the_lifespan_creates():
-    """The attributes the cancel phase sweeps are the ones api.py assigns."""
-    import inspect
-
-    source = inspect.getsource(api)
-    for attribute in api.BACKGROUND_TASK_ATTRIBUTES:
-        assert f"service.{attribute} = " in source or f"{attribute} = " in source, attribute

@@ -15,6 +15,8 @@ from typing import AsyncIterator, Callable
 import redis.asyncio as aioredis
 from redis.asyncio import BlockingConnectionPool
 
+from llm_bawt.utils.error_text import FailureLog
+
 from .command_publisher import CommandPublisherMixin
 from .consumer_group import GroupReader
 from .user_events import publish_user_event
@@ -86,6 +88,9 @@ STREAM_DISCOVERY_SECONDS = 5.0
 
 
 class RedisSubscriber(CommandPublisherMixin):
+    #: One Redis serves every subscriber in the process, so they share its outage log.
+    _publishing = FailureLog("Publishing chat events", logger)
+
     def __init__(self, redis_url: str) -> None:
         # socket_timeout=None: redis-py 8.0 changed the default to 5s, which
         # races our blocking XREADGROUP(block=5000) reads — every idle poll
@@ -566,9 +571,10 @@ class RedisSubscriber(CommandPublisherMixin):
                 maxlen=UNIFIED_STREAM_MAXLEN,
                 approximate=True,
             )
+            self._publishing.succeeded()
             return stream_id
-        except Exception:
-            logger.exception("Failed to publish tool event to %s", stream_key)
+        except Exception as exc:
+            self._publishing.failed(exc)
             return None
 
     async def publish_global_config_event(self, event: dict) -> str | None:
@@ -581,14 +587,16 @@ class RedisSubscriber(CommandPublisherMixin):
 
         stream_key = f"{USER_ROWS_PREFIX}{user_id}"
         try:
-            return await self._pub_redis.xadd(
+            stream_id = await self._pub_redis.xadd(
                 stream_key,
                 {"payload": json.dumps(event, ensure_ascii=False, default=str)},
                 maxlen=USER_ROWS_MAXLEN,
                 approximate=True,
             )
-        except Exception:
-            logger.exception("Failed to publish user rows event to %s", stream_key)
+            self._publishing.succeeded()
+            return stream_id
+        except Exception as exc:
+            self._publishing.failed(exc)
             return None
 
     async def latest_activity(
@@ -788,6 +796,7 @@ class RedisSubscriber(CommandPublisherMixin):
         *,
         consumer_group: str = "persist:tools",
         consumer_name: str = "writer",
+        health=None,
     ) -> None:
         """Continuously drain tool events from ALL unified streams.
 
@@ -800,10 +809,14 @@ class RedisSubscriber(CommandPublisherMixin):
 
         The same pass renews the expiry of each stream that had events, and
         starts it on one seen for the first time.
+
+        ``health`` is told of each pass, so a long outage logs once.
         """
+        health = health or FailureLog("Saving chat events", logger)
         reader = GroupReader(self._redis, consumer_group, consumer_name, [], initial_id="0")
         discover_at = 0.0
         active: set[str] = set()
+        unsaved = False  # the last event could not be saved
         while True:
             try:
                 now = asyncio.get_running_loop().time()
@@ -850,14 +863,18 @@ class RedisSubscriber(CommandPublisherMixin):
                                 result = callback(data)
                                 if inspect.isawaitable(result):
                                     await result
-                            except Exception:
-                                logger.exception("Event persistence callback failed")
+                                unsaved = False
+                            except Exception as exc:
+                                unsaved = True
+                                health.failed(exc)
                         await self._redis.xack(stream_key, consumer_group, msg_id)
+                if not unsaved:
+                    health.succeeded()
 
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                logger.exception("Tool event drain error")
+            except Exception as exc:
+                health.failed(exc)
                 await asyncio.sleep(2)
 
     async def list_unified_streams(self) -> list[str]:

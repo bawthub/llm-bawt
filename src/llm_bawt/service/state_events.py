@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import text as sa_text
 
 from . import commit_wake
+from .runtime_health import LoopHealth, this_loop
 
 log = logging.getLogger(__name__)
 
@@ -236,6 +237,7 @@ class StateWatcher:
         self._lock = threading.Lock()
         self._last: dict[str, Any] = {}
         self.passes = 0
+        self.health = LoopHealth()
 
     # Thread-safe: called from routes' threadpool, the scheduler and other loops.
     def nudge(self) -> None:
@@ -264,6 +266,7 @@ class StateWatcher:
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
+        self.health = this_loop()
         self._event = commit_wake.subscribe(self.service) or asyncio.Event()
         try:
             self._last = await asyncio.to_thread(self._read)
@@ -285,9 +288,10 @@ class StateWatcher:
         self.passes += 1
         try:
             current = await asyncio.to_thread(self._read)
-        except Exception:  # noqa: BLE001 - the next wake retries
-            log.warning("state watcher read failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - the next wake retries
+            self.health.failed(exc)
             return set()
+        self.health.succeeded()
         last = self._last
         changed = {topic for topic, value in current.items() if topic in last and last[topic] != value}
         # A topic that only now became readable has no baseline: not a change.
@@ -313,10 +317,10 @@ def mark(service: Any, *topics: str) -> None:
         watcher.mark(*topics)
 
 
-async def run_state_watcher(service: Any, engine: Any) -> None:
+async def run_state_watcher(service: Any, engine: Any) -> str:
     """The app loop. PostgreSQL only: fingerprints and commit notifies need it."""
     if engine is None or engine.dialect.name != "postgresql":
-        return
+        return "no PostgreSQL"
     watcher = StateWatcher(service, engine)
     service._state_watcher = watcher
     await watcher.run()

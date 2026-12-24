@@ -356,12 +356,15 @@ class HouseWatcher:
                 # A failed lease read is not evidence that a house is down.
                 log.warning("house recreation reconciliation failed", exc_info=True)
 
-    async def run(self) -> None:
+    async def run(self) -> str:
         import redis.asyncio as aioredis
+
+        from .service.runtime_health import this_loop
 
         url = getattr(self.config, "REDIS_URL", None)
         if not url:
-            return
+            return "no Redis"
+        health = this_loop()
         first = True
         while True:
             client = aioredis.from_url(url, decode_responses=True)
@@ -398,12 +401,13 @@ class HouseWatcher:
                             await self._emit_previews(previews)
                             await self._emit_harness(harness)
                         first = False
+                        health.succeeded()
                     elif kind == "pmessage":
                         await self.handle(client, message["channel"], message["data"])
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.warning("house watcher disconnected; resubscribing", exc_info=True)
+            except Exception as exc:
+                health.failed(exc)
             finally:
                 recreation_watch.cancel()
                 await asyncio.gather(recreation_watch, return_exceptions=True)

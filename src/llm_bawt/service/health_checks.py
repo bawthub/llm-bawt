@@ -368,7 +368,7 @@ def check_media_root(root: Path | None = None, *, timeout: float = MEDIA_PROBE_T
 
 
 def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
-    from .runtime_health import RuntimeHealthChecks
+    from .runtime_health import RuntimeHealthChecks, check_loops
 
     checks = [
         check_database(ops_store.engine),
@@ -388,6 +388,7 @@ def collect(config: Any, ops_store, ops_service, *, service=None) -> dict:
         probes.extend([
             ("deliveries.queue", lambda: [runtime.deliveries()]),
             ("scheduler", runtime.scheduler),
+            ("background.loops", lambda: [check_loops()]),
             ("ops.admission", lambda: [check_ops_admission(
                 getattr(service, "_tool_approval_policy_store", None))]),
             ("mcp.tool_registry", lambda: [check_mcp_tool_registry()]),

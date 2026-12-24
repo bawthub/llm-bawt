@@ -45,16 +45,3 @@ async def run_shutdown_phases(
             failed.append(name)
             log.exception("lifespan shutdown: phase %r failed; continuing", name)
     return failed
-
-
-async def cancel_tasks(owner: Any, attributes: Iterable[str]) -> None:
-    """Cancel each task held in ``owner.<attribute>`` and wait for it to unwind."""
-    for attribute in attributes:
-        task = getattr(owner, attribute, None)
-        if not task:
-            continue
-        task.cancel()
-        try:
-            await task
-        except (asyncio.CancelledError, Exception):
-            pass

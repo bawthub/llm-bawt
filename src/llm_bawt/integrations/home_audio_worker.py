@@ -26,7 +26,9 @@ class HomeAudioWorker:
         self.task: asyncio.Task | None = None
 
     def start(self):
-        self.task = asyncio.create_task(self.run(), name="home-audio-worker")
+        from ..service.runtime_health import start_loop
+
+        self.task = start_loop("home-audio", self.run())
 
     async def stop(self):
         if self.task:
@@ -38,6 +40,9 @@ class HomeAudioWorker:
 
     async def run(self):
         from ..service.commit_wake import BACKSTOP_SECONDS, wait_for_wake
+        from ..service.runtime_health import this_loop
+
+        health = this_loop()
 
         # TASK-2108: an enqueue's commit wakes this loop; the timer is a
         # backstop for a missed notification or a quarantined lane lapsing.
@@ -50,10 +55,11 @@ class HomeAudioWorker:
                 job = await asyncio.to_thread(self.store.claim, owner)
                 if job:
                     await self._run_claim(owner, job)
+                health.succeeded()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                logger.exception("Home audio worker iteration failed")
+            except Exception as exc:
+                health.failed(exc)
                 await asyncio.sleep(1)
             if job and wake is not None:
                 continue  # the next queued clip plays now

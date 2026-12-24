@@ -74,6 +74,9 @@ async def run_terminal_recovery_pump(protocol, subscriber, stop: asyncio.Event, 
 
     ``resume(turn_id)`` follows a confirmed-live run again (TASK-3745).
     """
+    from .runtime_health import this_loop
+
+    health = this_loop()
     while not stop.is_set():
         try:
             result = await terminal_recovery_pass(
@@ -81,9 +84,11 @@ async def run_terminal_recovery_pump(protocol, subscriber, stop: asyncio.Event, 
             if result.candidates:
                 log.info("Terminal recovery: candidates=%s attempted=%s errors=%s",
                          len(result.candidates), result.attempted, result.errors)
-        except Exception:
-            log.exception("Terminal recovery discovery failed")
+            health.succeeded()
+        except Exception as exc:
+            health.failed(exc)
         try:
             await asyncio.wait_for(stop.wait(), timeout=RECOVERY_INTERVAL_SECONDS)
         except TimeoutError:
             pass
+    return "shutting down"
