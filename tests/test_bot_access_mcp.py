@@ -277,3 +277,31 @@ async def test_identity_only_turn_profile_is_bound_to_signed_user(signer):
     with identity(turn(bot="public_fixture", user="user_a")):
         await call("profile", {"action": "get", "entity_id": "user_b"}, None)
     assert seen[-1] == ("user", "user_b")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["schedule_wakeup", "working_memory_list", "companion_memory_search",
+                                  "bots_send_message", "tasks_board", "messages_get"])
+async def test_a_denied_bot_can_use_no_tool_and_others_still_can(name, signer):
+    resolver = Resolver()
+    resolver.rows += [{"slug": "public-fixture", "include_in_global_search": True}]  # shares a storage name
+    resolver.rows[0]["slug"] = "publicfixture"
+    server = CatalogFastMCP("test", bot_policy_resolver=resolver)
+    calls = []
+
+    async def handler(bot_id: str = "private_fixture") -> str:
+        calls.append(bot_id)
+        return "ok"
+
+    server.add_tool(handler, name=name)
+    for bot in ("public-fixture", "publicfixture"):
+        with identity(turn(bot)):
+            with pytest.raises(BotAccessError, match="^caller_unavailable$"):
+                await server.bot_access.preflight(name, {})
+            with pytest.raises(Exception, match="caller_unavailable"):
+                await server.call_tool(name, {})
+    assert calls == []
+    with identity(turn("private_fixture")):
+        await server.bot_access.preflight(name, {})
+        await server._tool_manager.call_tool(name, {}, None)
+    assert calls == ["private_fixture"]

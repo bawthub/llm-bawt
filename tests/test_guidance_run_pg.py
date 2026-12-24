@@ -74,7 +74,7 @@ def test_partition_collision_with_tagged_bot_is_refused(rig):
     with Session(rig.engine) as s:
         s.add(BotProfile(slug=twin, name=twin, system_prompt=""))
         s.commit()
-    with pytest.raises(ValueError, match="protected bot's storage partition"):
+    with pytest.raises(ValueError, match="at least one authorized bot"):
         gr.run_pair(rig.engine, bot_id=twin, user_id=rig.user)
 
 

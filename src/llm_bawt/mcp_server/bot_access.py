@@ -29,13 +29,16 @@ class ToolBotAccess:
         return self._resolver
 
     def register(self, name, fn):
-        if name not in GUARDED_TOOLS:
-            return fn
         signature = inspect.signature(fn, eval_str=True)
-        self._signatures[name] = signature
+        if name in GUARDED_TOOLS:
+            self._signatures[name] = signature
 
         @wraps(fn)
         async def guarded(*args, **kwargs):
+            if name not in GUARDED_TOOLS:
+                await self.refuse_denied_caller()
+                result = fn(*args, **kwargs)
+                return await result if inspect.isawaitable(result) else result
             bound = signature.bind(*args, **kwargs)
             access = await self.authorize(name, bound)
             with bind_bot_access(access):
@@ -49,6 +52,22 @@ class ToolBotAccess:
     async def preflight(self, name, arguments):
         if name in self._signatures:
             await self.authorize(name, self._signatures[name].bind(**arguments))
+        else:
+            await self.refuse_denied_caller()
+
+    async def refuse_denied_caller(self):
+        """A denied bot may use no tool at all (TASK-4040).
+
+        For tools outside the guard. A caller or policy that can't be read is
+        left to the tool's own rules, as those never depended on the policy.
+        """
+        try:
+            caller = trusted_caller()
+            access = await self.resolver.resolve() if caller is not None else None
+        except BotAccessError:
+            return
+        if access is not None and caller.bot_id in access.tags.denied:
+            raise BotAccessError("caller_unavailable")
 
     async def authorize(self, name, bound):
         """Check one call and narrow its bound arguments in place."""

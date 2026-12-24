@@ -453,15 +453,15 @@ def test_sql_allowed_excludes_every_private_mode_and_admits_the_public_control(r
 
 def test_sql_allowed_leaves_out_the_same_unusable_bots_as_the_snapshot(rig):
     saved = ["fixture-public", "fixture-twin", "fixturetwin", "a" * 42, "b" * 42, "b" * 50, "c" * 43]
-    with rig.engine.begin() as conn:
-        for slug in saved:
-            conn.execute(text("INSERT INTO bot_profiles(slug, include_in_global_search) VALUES (:s, :g)"),
-                         {"s": slug, "g": slug != "fixturetwin"})
-    sql, params = sql_allowed("r.slug", [BehaviorTag.PRIVATE])
-    with rig.engine.connect() as conn:
-        admitted = set(conn.execute(text(f"SELECT r.slug FROM bot_profiles r WHERE {sql}"), params).scalars())
-    assert admitted == {"fixture-public", "a" * 42}
-    assert set(BotTags(rig.engine).snapshot().denied) == set(saved) - admitted
+    legacy_profiles(rig, **{slug: slug != "fixturetwin" for slug in saved})
+    rig.store()
+    for tag_ in (BehaviorTag.PRIVATE, BehaviorTag.INACTIVE):
+        sql, params = sql_allowed("r.slug", [tag_])
+        with rig.engine.connect() as conn:
+            admitted = set(conn.execute(text(f"SELECT r.slug FROM bot_profiles r WHERE {sql}"), params).scalars())
+        admitted &= set(saved)
+        assert admitted == {"fixture-public", "a" * 42}
+        assert set(BotTags(rig.engine).snapshot().denied) == set(saved) - admitted
 
 
 def test_sql_allowed_on_inactive_keeps_private_and_unknown_bots(rig):

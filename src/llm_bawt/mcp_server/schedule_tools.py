@@ -120,13 +120,13 @@ async def task_owner(task: str) -> str | None:
 
 
 def _target_refusal(target: str, caller_bot: str) -> str | None:
+    if target == caller_bot:
+        return None
     tags = BotTags().snapshot()
     if not tags.available:
         return "bot policy is unavailable; try again"
-    if caller_bot in tags.denied:
-        return "this bot's access is denied; it can't schedule wake-ups"
     # One answer for both, so it never confirms that a private bot exists.
-    if target != caller_bot and (target not in tags.known_bots or tags.has(target, BehaviorTag.PRIVATE)):
+    if target not in tags.known_bots or tags.has(target, BehaviorTag.PRIVATE):
         return f"{target!r} is unknown or private; only a private bot can schedule its own wake-ups"
     return None
 

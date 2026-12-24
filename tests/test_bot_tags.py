@@ -178,10 +178,10 @@ def test_no_global_search_also_excludes_private_and_requires_a_profile():
     assert "FROM bot_profiles tgt_p" in sql and "tgt_p.include_in_global_search" in sql
 
 
-def test_inactive_alone_is_one_clause_with_no_profile_requirement():
+def test_inactive_alone_does_not_require_a_public_profile():
     sql, params = sql_allowed("s.bot_id", [BehaviorTag.INACTIVE])
     assert params == {"tagx_tags": ["inactive"]}
-    assert "bot_profiles" not in sql and sql.count("EXISTS") == 1
+    assert "include_in_global_search" not in sql and sql.count("EXISTS") == 1
 
 
 # --- BotAccess: readable vs searchable --------------------------------------
@@ -307,5 +307,6 @@ def test_a_bot_with_unusable_storage_is_private_with_no_opt_in_tag():
         {"slug": "fixturetwin", "include_in_global_search": False},
         {"slug": "fixture-ok", "include_in_global_search": True, "tags": ["external"]}])
     assert snap.private_bots == {"fixture-twin", "fixturetwin"} == set(snap.denied)
+    assert snap.has("fixture-twin", BehaviorTag.INACTIVE) and not snap.has("fixture-ok", BehaviorTag.INACTIVE)
     assert snap.has("fixture-twin", BehaviorTag.PRIVATE) and not snap.has("fixture-twin", "external")
     assert snap.has("fixture-ok", "external") and not snap.has("fixture-ok", BehaviorTag.PRIVATE)

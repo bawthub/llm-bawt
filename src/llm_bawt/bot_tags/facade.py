@@ -7,8 +7,9 @@ Effective rules, everywhere (BOT_TAGS.md §3, §4.1, §5.2):
 - a snapshot that could not be read treats every bot as private AND inactive;
 - an opt-in tag (``external``) fails closed the other way: an unread snapshot,
   or a catalog not yet seeded with it, grants it to nobody (TASK-1362);
-- a saved bot whose storage name is too long or shared is denied: private, with
-  no opt-in tag, and unable to call as itself. Other bots are unaffected.
+- a saved bot whose storage name is too long or shared is denied: private AND
+  inactive, with no opt-in tag, and unable to call as itself. Background jobs
+  skip it, so none reads the other bot's messages. Other bots are unaffected.
 """
 from __future__ import annotations
 
@@ -155,6 +156,8 @@ class TagSnapshot:
             return tag in (_PRIVATE, _NO_GLOBAL)
         if tag in _OPT_IN and bot in self.denied:
             return False
+        if tag == _INACTIVE and bot in self.denied:
+            return True
         private = _PRIVATE in stored or bot in self.column_private or bot in self.denied
         if tag == _PRIVATE:
             return private
@@ -235,7 +238,8 @@ def sql_allowed(column: str, exclude: Iterable[str], *, prefix: str = "tagx") ->
     be qualified with its table alias (``d.target_bot_id``). Excluding
     ``no_global_search`` also excludes ``private``; excluding ``private`` also
     requires a profile row whose legacy column is true (unknown bot = private,
-    BOT_TAGS.md §5.3) and a usable storage name (a denied bot is private). A missing table errors, which fails closed.
+    BOT_TAGS.md §5.3). A denied bot is private and inactive, so excluding
+    either leaves it out. A missing table errors, which fails closed.
     """
     if not _COLUMN.fullmatch(column) or not _PREFIX.fullmatch(prefix):
         raise ValueError("unsafe column or prefix for sql_allowed")
@@ -251,5 +255,6 @@ def sql_allowed(column: str, exclude: Iterable[str], *, prefix: str = "tagx") ->
     if _PRIVATE in excluded:
         clauses.append(f"""EXISTS (SELECT 1 FROM bot_profiles {prefix}_p
             WHERE {prefix}_p.slug = lower({column}) AND {prefix}_p.include_in_global_search)""")
+    if excluded & {str(_PRIVATE), str(_INACTIVE)}:
         clauses.append(f"lower({column}) NOT IN ({unusable_slugs_sql()})")
     return "(" + " AND ".join(clauses) + ")", {param: sorted(excluded)}
