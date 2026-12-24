@@ -204,8 +204,14 @@ def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict],
         due = next_slot(current, now)
         if status == "no_sources":
             due = min(due, now + RETRY)
+        if (current["topic"] != watch["topic"] and current["due_at"] is not None
+                and watch["due_at"] < current["due_at"] <= now):
+            # Another topic was asked for right away while this report was being made.
+            due = now
     conn.execute(text("UPDATE topic_watches SET due_at = :due, claimed_until = NULL WHERE id = :id"),
                  {"due": due, "id": watch["id"]})
+    if due == now:
+        wake_scheduler(conn)
     return {**current, "due_at": due, "claimed_until": None}
 
 

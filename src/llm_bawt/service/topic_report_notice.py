@@ -31,11 +31,12 @@ _UNREAD = text("""
 """)
 
 
-def add_topic_reports(messages, engine, *, bot_id: str, user_id: str, session_id: str | None):
+def add_topic_reports(messages, engine, *, bot_id: str, user_id: str, session_id: str | None,
+                      user_prompt: str | None):
     """``messages``, with any report the bot hasn't answered after appended to the user's turn."""
-    from ..working_memory.turn import append_to_last_user
+    from ..working_memory.turn import append_to_last_user, is_maintenance_command
 
-    if engine is None or not session_id:
+    if engine is None or not session_id or is_maintenance_command(user_prompt):
         return messages
     try:
         with engine.connect() as conn:
