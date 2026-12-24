@@ -11,6 +11,9 @@ target turn actually received it). A steer that is skipped because the turn
 ended, rejected or left uncertain changes nothing here: the continuation keeps
 its normal deferred idle-turn path. Harness approvals are not steered; their
 one-shot grant must accompany the turn that retries the tool.
+
+When a continuation fails for good, :func:`notify_undelivered` tells the bot so,
+through the same deliveries: it would otherwise wait for a result nobody will send.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ from ..inter_bot_steer_only import STEER_ONLY_KEY
 log = logging.getLogger(__name__)
 
 MESSAGE_KIND = "APPROVAL_RESULT_STEER"
+FAILED_KIND = "APPROVAL_RESULT_FAILED"
 
 
 def steer_key(row) -> str:
@@ -110,25 +114,48 @@ def request_steer(service, row, prompt: str) -> None:
     """
     if not steerable(row):
         return
+    from .content_lineage import APPROVAL_ORIGIN_KEY
+
+    _enqueue(service, row, prompt, key=steer_key(row), kind=MESSAGE_KIND,
+             metadata={APPROVAL_ORIGIN_KEY: row.id}, delivery={"prefer_steer": True, STEER_ONLY_KEY: True})
+
+
+def notify_undelivered(service, row) -> None:
+    """Tell the bot, once, that its approval result may never have reached it.
+
+    The result itself is not resent: the bot may already have acted on it.
+    """
+    from ..prompt_text import prompt_text
+
+    try:
+        notice = prompt_text("approvals.result_undelivered", row.bot_id, {
+            "tool_name": row.tool_name, "request_id": row.id, "decision": row.status,
+            "execution_state": row.execution_state or "not recorded",
+        })
+    except Exception:
+        log.exception("Approval continuation id=%s: could not write the failure notice", row.id)
+        return
+    _enqueue(service, row, notice, key=f"approval-result-failed:{row.id}", kind=FAILED_KIND,
+             metadata={}, delivery={"prefer_steer": False})
+
+
+def _enqueue(service, row, prompt: str, *, key: str, kind: str, metadata: dict, delivery: dict) -> None:
     dispatcher = _dispatcher(service)
     if dispatcher is None:
         return
     try:
-        from .content_lineage import APPROVAL_ORIGIN_KEY
-
         record, duplicate = dispatcher.store.enqueue(
             sender_bot_id=SYSTEM_BOT_ID, target_bot_id=row.bot_id, message=prompt,
-            idempotency_key=steer_key(row), message_kind=MESSAGE_KIND, on_gate="hold",
-            metadata={"approval_continuation_id": row.id, APPROVAL_ORIGIN_KEY: row.id},
+            idempotency_key=key, message_kind=kind, on_gate="hold",
+            metadata={"approval_continuation_id": row.id, **metadata},
             payload={
                 "bot_id": row.bot_id, "user": row.user_id, "session_id": None,
                 "messages": [{"role": "user", "content": prompt}],
-                "prefer_steer": True, STEER_ONLY_KEY: True, "reply_mode": "async",
-                "augment_memory": False, "stream": True,
+                "reply_mode": "async", "augment_memory": False, "stream": True, **delivery,
             },
         )
     except Exception:
-        log.exception("Approval continuation id=%s could not request a steer", row.id)
+        log.exception("Approval continuation id=%s could not queue %s", row.id, kind)
         return
     try:
         if duplicate:
@@ -136,7 +163,7 @@ def request_steer(service, row, prompt: str) -> None:
         else:
             dispatcher.announce_admitted(record)
     except Exception:  # the row is durable; the dispatcher sweep still finds it
-        log.exception("Approval steer announce failed for continuation id=%s", row.id)
+        log.exception("%s announce failed for continuation id=%s", kind, row.id)
 
 
 __all__ = ["FALLBACK", "LANDED", "NONE", "PENDING", "UNCERTAIN", "request_steer", "steer_key", "steer_lane", "steerable"]

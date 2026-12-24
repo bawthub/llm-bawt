@@ -67,6 +67,9 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "inter_bot.inbox_batch": ("Inbox Batch", "agent_execution", (), "Opens one turn that carries several waiting messages."),
     "ops.memory_wait_notice": ("Test Run Waiting for Memory", "agent_execution", (),
         "Sent when a test run has waited a while for memory. {minutes}, {message}, {holders} and {shmem} are filled in."),
+    "approvals.result_undelivered": ("Approval Result Not Delivered", "agent_execution", ("tool_name", "request_id"),
+        "Tells a bot that the result of its approval request may never have reached it. {decision} is what was "
+        "decided; {execution_state} is how far the approved call got."),
     "ops.catalog_decision": ("Ops Catalog Decision", "agent_execution", (),
         "Tells a bot that a person decided its proposed operation edits. The decisions follow as JSON."),
     # Sent by the bridges

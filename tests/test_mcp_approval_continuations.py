@@ -940,3 +940,66 @@ def test_a_busy_private_session_keeps_its_result_out_of_the_steer_queue(monkeypa
     asyncio.run(dispatch_mcp_result_continuation(service, store, row))
     assert store.get_request(row.id).continuation_state == CONT_PENDING
     assert service.requests == [] and len(steers) == (0 if private else 1)
+
+
+class Deliveries:
+    """The inter-bot dispatcher as the approval notices use it."""
+
+    def __init__(self, engine, error=None):
+        self.engine, self.error, self.sent, self.announced = engine, error, [], []
+        self.store = self
+
+    def enqueue(self, **kwargs):
+        from types import SimpleNamespace
+
+        if self.error:
+            raise self.error
+        self.sent.append(kwargs)
+        return SimpleNamespace(target_bot_id=kwargs["target_bot_id"]), False
+
+    def announce_admitted(self, record):
+        self.announced.append(record)
+
+
+def _failed_after(turn, *, error=None, failures=99):
+    store = _store()
+    service = SetupFailsService(store, failures=failures, **turn)
+    service._inter_bot_dispatcher = Deliveries(store.engine, error)
+    row = _ready_row(store)
+    return row, _dispatch_until_settled(service, store, row), service._inter_bot_dispatcher
+
+
+def test_the_bot_is_told_once_when_its_result_could_not_be_delivered(monkeypatch):
+    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.service import approval_continuations
+
+    monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")
+    row, saved, deliveries = _failed_after({"agent_request_id": "req-1"})
+
+    assert saved.continuation_state == CONT_FAILED
+    [notice] = deliveries.sent
+    assert len(deliveries.announced) == 1
+    assert notice["target_bot_id"] == row.bot_id
+    assert notice["idempotency_key"] == f"approval-result-failed:{row.id}"
+    assert row.id in notice["message"] and row.tool_name in notice["message"]
+    assert "job-1" not in notice["message"]  # the result is read, never resent
+
+
+@pytest.mark.parametrize("case", ["delivered", "stopped", "private"])
+def test_no_failure_notice_when_none_is_due(monkeypatch, case):
+    from llm_bawt.service import approval_continuations
+
+    monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")
+    monkeypatch.setattr(approval_continuations, "is_private_session", lambda _sid: case == "private")
+    turn = {"agent_request_id": "req-1", **({"status": "aborted"} if case == "stopped" else {})}
+    _row, _saved, deliveries = _failed_after(turn, failures=0 if case == "delivered" else 99)
+    assert deliveries.sent == []
+
+
+def test_a_failure_notice_that_cannot_be_queued_leaves_the_outcome_alone(monkeypatch):
+    from llm_bawt.approval_models import CONT_FAILED
+    from llm_bawt.service import approval_continuations
+
+    monkeypatch.setattr(approval_continuations, "steer_lane", lambda *a: "none")
+    _row, saved, _deliveries = _failed_after({"agent_request_id": "req-1"}, error=RuntimeError("db down"))
+    assert saved.continuation_state == CONT_FAILED

@@ -27,7 +27,7 @@ from typing import Any
 from .dependencies import get_ops_service, get_service
 from .approval_continuation_session import approval_delivery_session, approval_origin_session
 from . import approval_continuation_steer as steer_lanes
-from .approval_continuation_steer import request_steer, steer_lane
+from .approval_continuation_steer import notify_undelivered, request_steer, steer_lane
 from .ops_blocked_notification import OpsBlockedNotifier
 from .schemas import ChatCompletionRequest, ChatMessage, McpToolResultContinuation
 from .tool_call_store import ToolCallStore
@@ -266,8 +266,8 @@ async def _renew_unsent_identity(store, turn_store, row):
     return renewed
 
 
-async def _shorten_if_settled(service, store, row_id: str, identity) -> None:
-    """Cap the run stream only once the outbox row itself is final (TASK-3899).
+async def _after_attempt(service, store, row_id: str, identity) -> None:
+    """Once the outbox row itself is final, cap the run stream (TASK-3899) and report a failure.
 
     A failed attempt is usually requeued, and a lost claim belongs to another
     worker; both reuse this request id, so their stream keeps its full TTL.
@@ -280,6 +280,23 @@ async def _shorten_if_settled(service, store, row_id: str, identity) -> None:
         return
     if saved is not None and saved.continuation_state in (CONT_DELIVERED, CONT_FAILED):
         await shorten_settled_runs(service, [identity["inter_bot_bridge_request_id"]])
+    if saved is not None and saved.continuation_state == CONT_FAILED:
+        await _report_undelivered(service, saved, identity)
+
+
+async def _report_undelivered(service, row, identity) -> None:
+    """Tell the bot its result is lost, unless the user stopped it or the chat is private."""
+    try:
+        if await asyncio.to_thread(is_private_session, _continuation_session(row)):
+            return  # a delivery row would save the notice
+        turn_store = getattr(service, "_turn_log_store", None)
+        turn = (await asyncio.to_thread(turn_store.get_turn, identity["inter_bot_turn_id"])
+                if turn_store is not None else None)
+        if turn is not None and turn.status == "aborted":
+            return
+        await asyncio.to_thread(notify_undelivered, service, row)
+    except Exception:
+        log.exception("Could not report undelivered approval result id=%s", row.id)
 
 
 async def dispatch_mcp_result_continuation(
@@ -420,7 +437,7 @@ async def dispatch_mcp_result_continuation(
             await renewal
         await driver
         await asyncio.to_thread(store.mark_continuation_delivered, row.id, claim_token=token)
-        await _shorten_if_settled(service, store, row.id, identity)
+        await _after_attempt(service, store, row.id, identity)
     except asyncio.CancelledError:
         raise
     except ContinuationStillRunning as running:
@@ -438,7 +455,7 @@ async def dispatch_mcp_result_continuation(
             store.mark_continuation_failed,
             row.id, error=str(abandoned), claim_token=token, max_attempts=0,
         )
-        await _shorten_if_settled(service, store, row.id, identity)
+        await _after_attempt(service, store, row.id, identity)
     except TargetBusy as busy:
         # Not an attempt: the target is executing (or reserved/ambiguous).
         # Nothing was started; save_turn already dropped its own reservation.
@@ -467,7 +484,7 @@ async def dispatch_mcp_result_continuation(
         await asyncio.to_thread(
             store.mark_continuation_failed, row.id, error=str(error), claim_token=token,
         )
-        await _shorten_if_settled(service, store, row.id, identity)
+        await _after_attempt(service, store, row.id, identity)
         raise
     finally:
         for task in (renewal, driver):
