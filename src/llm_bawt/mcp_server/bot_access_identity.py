@@ -39,9 +39,9 @@ def current_turn_id(bot_id: str, user_id: str | None) -> str | None:
 
 
 def current_turn_trigger_message_id(bot_id: str, user_id: str | None) -> str | None:
-    """The calling turn's trigger message, if this call carries a turn for that bot/user."""
+    """The message that started the calling turn. Real for an identity-only turn, like its id."""
     turn = _current_turn(bot_id, user_id)
-    return (turn.trigger_message_id or None) if turn and not turn.identity_only else None
+    return turn.trigger_message_id if turn else None
 
 
 def trusted_caller() -> TrustedCaller | None:

@@ -489,6 +489,9 @@ def test_identity_only_turn_owns_no_conversation(monkeypatch):
         binding = task_association.set_current_task_turn_capability(token)
         try:
             assert bot_access_identity.trusted_session_owner(fields["session_id"], caller) == owner
+            # Its message is real, so a chat bot's push can open it (TASK-4104).
+            assert bot_access_identity.current_turn_trigger_message_id(
+                "fixture-bot", "fixture-owner") == fields["trigger_message_id"]
             if owner is None:
                 with pytest.raises(codec.TaskTurnContextError):
                     asyncio.run(task_association.associate_current_task("TASK-1"))
