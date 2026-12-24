@@ -359,7 +359,7 @@ def test_the_default_and_preferences_are_saved_with_the_first_bot(
 
 def test_a_first_job_needs_a_signed_in_person():
     with _first_bot_env() as env:
-        response = _client().post("/v1/setup/first-bot", json={**_FIRST_BOT, "first_job": {"topic": "space"}})
+        response = _client().post("/v1/setup/first-bot", json={**_FIRST_BOT, "first_job": {"topic": "space", "timezone": "America/New_York"}})
     assert response.status_code == 403
     env.persist.assert_not_awaited()
 
