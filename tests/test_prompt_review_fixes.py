@@ -192,6 +192,24 @@ def test_purge_checks_delivery_receipts_after_schedule_target_changes(engine):
             PromptPurgeGuard(conn).guard({"test"})
 
 
+@pytest.mark.parametrize("linked", [True, False])
+def test_purge_allows_an_accepted_failure_only_once_its_run_is_settled(engine, linked):
+    job, run = schedule_tables(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE prompt_occurrences SET state='failed', delivery_id=:id"),
+                     {"id": "delivery" if linked else None})
+        conn.execute(text("""CREATE TABLE inter_bot_deliveries (id TEXT, target_bot_id TEXT,
+            metadata_json TEXT, status TEXT, transport_accepted_at TEXT)"""))
+        conn.execute(text("""INSERT INTO inter_bot_deliveries VALUES
+            ('delivery', 'test', :meta, 'FAILED', 'accepted')"""),
+            {"meta": json.dumps({"prompt_schedule": {"schedule_id": job, "occurrence_id": run}})})
+        if linked:
+            PromptPurgeGuard(conn).guard({"test"})
+        else:
+            with pytest.raises(ValueError, match="deliveries are active or unknown"):
+                PromptPurgeGuard(conn).guard({"test"})
+
+
 def test_purge_child_deletes_roll_back_with_caller_transaction(engine):
     schedule_tables(engine)
     with engine.begin() as conn:

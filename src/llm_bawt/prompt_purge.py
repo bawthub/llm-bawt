@@ -48,11 +48,18 @@ class PromptPurgeGuard:
                                    if self.conn.dialect.name == "postgresql" else
                                    "json_extract(metadata_json, '$.prompt_schedule.schedule_id')")
                     targets.append(f"{schedule_id} IN (SELECT id FROM scheduled_jobs WHERE bot_id=:bot)")
+                # An accepted delivery that failed may still be running at the
+                # bridge, unless the scheduler has settled its run for good.
+                unsettled = ""
+                if "prompt_occurrences" in self.tables:
+                    unsettled = ("AND id NOT IN (SELECT delivery_id FROM prompt_occurrences "
+                                 "WHERE delivery_id IS NOT NULL AND state IN "
+                                 "('succeeded','failed','skipped','cancelled'))")
                 blocked = self.conn.execute(text(f"""
                     SELECT 1 FROM inter_bot_deliveries
                     WHERE ({' OR '.join(targets)}) AND {origin} IS NOT NULL
                       AND (status IS NULL OR status NOT IN ('DELIVERED','FAILED','CANCELLED')
-                           OR (transport_accepted_at IS NOT NULL AND status != 'DELIVERED'))
+                           OR (transport_accepted_at IS NOT NULL AND status != 'DELIVERED' {unsettled}))
                     LIMIT 1
                 """), params).first()
                 if blocked:
