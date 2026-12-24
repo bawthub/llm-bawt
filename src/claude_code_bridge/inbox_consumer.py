@@ -21,6 +21,11 @@ from .inbox_input import accept_inbox_input
 
 log = logging.getLogger(__name__)
 
+# Answers that say this body is wrong; sending it again can't help. An auth
+# failure, timeout or rate limit is not about the body and keeps retrying.
+_REFUSED = frozenset({400, 404, 409, 410, 413, 422})
+_MAX_REFUSALS = 3
+
 
 class InboxAPI:
     def __init__(self, base_url: str):
@@ -66,10 +71,12 @@ class InboxRun:
 @dataclass
 class BotInbox:
     runs: list[InboxRun] = field(default_factory=list)
-    operations: dict[str, dict] = field(default_factory=dict)
+    # None once settled: the id alone still blocks a second invocation.
+    operations: dict[str, dict | None] = field(default_factory=dict)
     receipts: deque[dict] = field(default_factory=deque)
     releases: deque[dict] = field(default_factory=deque)
     repairs: dict[str, dict] = field(default_factory=dict)
+    refusals: dict[tuple[str, str], int] = field(default_factory=dict)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
 
@@ -217,10 +224,30 @@ class InboxConsumer:
             "delivery_id": operation["delivery_id"], "evidence": operation["evidence"],
         }}
 
+    async def _settle(self, inbox: BotInbox, path: str, body: dict) -> dict | None:
+        """Post one report; None when the app refused it for good, so it is dropped."""
+        import httpx
+
+        key = (path, body["delivery_id"])
+        try:
+            result = await self.api(path, body)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in _REFUSED:
+                raise
+            # Kept once reached: a refused repair handed back is dropped at once.
+            count = inbox.refusals[key] = inbox.refusals.get(key, 0) + 1
+            if count < _MAX_REFUSALS:
+                raise
+            log.error("Inbox %s dropped after %d refusals: delivery=%s status=%d",
+                      path, count, body["delivery_id"], exc.response.status_code)
+            return None
+        inbox.refusals.pop(key, None)
+        return result
+
     async def _flush(self, inbox: BotInbox) -> None:
         while inbox.receipts:
             receipt = inbox.receipts[0]
-            result = await self.api("/lifecycle", receipt)
+            result = await self._settle(inbox, "/lifecycle", receipt) or {}
             if result.get("recorded") and receipt["state"] in {"queued", "started", "completed"}:
                 command = receipt["evidence"]["command_uuid"]
                 operation = inbox.operations.get(command)
@@ -228,18 +255,26 @@ class InboxConsumer:
                     inbox.repairs[operation["delivery_id"]] = operation
             elif result.get("recorded") and receipt["state"] in {"refused", "discarded", "cancelled", "uncertain"}:
                 inbox.repairs.pop(receipt["delivery_id"], None)
+            if result.get("recorded") and receipt["state"] in {"completed", "refused", "discarded", "cancelled"}:
+                self._forget(inbox, receipt["evidence"]["command_uuid"])
             inbox.receipts.popleft()
         while inbox.releases:
-            result = await self.api("/release", inbox.releases[0])
+            result = await self._settle(inbox, "/release", inbox.releases[0]) or {}
             if result.get("retry"):
                 break
-            inbox.releases.popleft()
+            self._forget(inbox, inbox.releases.popleft()["evidence"]["command_uuid"])
         for delivery_id, operation in list(inbox.repairs.items()):
-            result = await self.api("/repair", {
+            result = await self._settle(inbox, "/repair", {
                 "delivery_id": delivery_id, "claim_token": operation["claim_token"],
             })
-            if result.get("acknowledged"):
+            if result is None or result.get("acknowledged"):
                 inbox.repairs.pop(delivery_id, None)
+
+    @staticmethod
+    def _forget(inbox: BotInbox, command: str) -> None:
+        """Keep a settled message's id only, not its text."""
+        if command in inbox.operations:
+            inbox.operations[command] = None
 
     async def drain(self, bot_id: str) -> bool:
         """One bounded pass, also used by deterministic provider-free tests."""

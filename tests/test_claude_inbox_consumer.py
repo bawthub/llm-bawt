@@ -232,3 +232,42 @@ async def test_local_stop_is_captured_at_proof_and_waits_for_durable_release():
     r.api.release_retry = False
     assert not await r.consumer.drain("target")
     assert not r.inbox.releases and not r.client.frames
+
+
+def _status_error(code):
+    import httpx
+
+    request = httpx.Request("POST", "http://app/v1/internal/inbox/lifecycle")
+    return httpx.HTTPStatusError("refused", request=request, response=httpx.Response(code, request=request))
+
+
+@pytest.mark.anyio
+async def test_a_receipt_the_app_keeps_refusing_is_dropped_so_the_inbox_moves_on():
+    r = rig()
+    r.api.lifecycle_error = _status_error(422)
+    for _ in range(2):
+        with pytest.raises(Exception, match="refused"):
+            await r.consumer.drain("target")
+        assert r.inbox.receipts
+    r.api.calls.clear()
+    await r.consumer.drain("target")
+    assert not r.inbox.receipts
+    assert "/claim" in [path for path, _ in r.api.calls]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("code", [401, 429, 503])
+async def test_a_receipt_waits_out_an_answer_that_is_not_about_it(code):
+    r = rig()
+    r.api.lifecycle_error = _status_error(code)
+    for _ in range(5):
+        with pytest.raises(Exception, match="refused"):
+            await r.consumer.drain("target")
+    assert r.inbox.receipts
+
+
+@pytest.mark.anyio
+async def test_a_settled_message_keeps_its_id_but_not_its_text():
+    r = rig(states=("queued", "started", "completed"))
+    await r.consumer.drain("target")
+    assert r.inbox.operations == {BOT: None}
