@@ -253,7 +253,10 @@ def test_actual_http_selected_native_history_sql(native_runtime, real_storage, r
     # Active: the pinned row is the active session (one read + ping). Archived:
     # the active read finds nothing, so the pinned row is read by id too.
     assert session_total == (2 if status == "active" else 14), runtime.session_reads
-    assert len(whole.all_statements) == 24 + session_total, whole.all_statements
+    # The thread's raw read and its summary read both name the thread, so each
+    # is owner-checked at preflight and execution (five statements a check).
+    _owner_checks(runtime.reads[0], 4)
+    assert len(whole.all_statements) == 34 + session_total, whole.all_statements
     assert _receipt(whole)["read_bearing_owner_dml"] == 2
     # Admission and context SELECTs remain in the WHOLE HTTP receipt; do not
     # sell the append optimization as a zero-SELECT whole request.
