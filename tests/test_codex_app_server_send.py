@@ -160,6 +160,38 @@ def test_a_locked_turn_starts_read_only_and_without_its_own_tools(tmp_path, fake
 
 
 @REAL
+@pytest.mark.parametrize("private_session", ["priv-1", None])
+def test_usage_is_read_from_the_home_the_turn_ran_in(tmp_path, fake_codex, monkeypatch, private_session):
+    """A private session's codex has its own CODEX_HOME; its counts still arrive."""
+    from agent_bridge import private_home
+    from codex_bridge.rollout_usage import RolloutUsageReader
+    from tests.test_codex_bridge_usage import THREAD_ID, build_rollout
+
+    main_home, private_root = tmp_path / "codex-home", tmp_path / "private"
+    main_home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(main_home))
+    monkeypatch.setattr(private_home, "ROOT", private_root)
+    lines, _ = build_rollout([[(10, 4, 3)]])
+    lines.append(json.dumps({"type": "response_item", "payload": {"text": "private words"}}))
+    bridge = fake_codex(mode="complete")
+    env = fake.fake_env(tmp_path, mode="complete", thread=THREAD_ID, rollout="\n".join(lines) + "\n")
+    monkeypatch.setattr(app_server_send, "codex_process_env",
+                        lambda environment: {**env, "CODEX_HOME": environment["CODEX_HOME"]})
+    bridge._rollout_usage = RolloutUsageReader(attempts=1)
+    bridge._model_info = SimpleNamespace(get=AsyncMock(return_value={}))
+    extra = {private_home.FIELD: private_session} if private_session else {}
+    asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), **extra))
+
+    (done,) = _published(bridge, AgentEventKind.ASSISTANT_DONE)
+    usage = done["token_usage"]
+    assert (usage["input_tokens"], usage["cache_read_tokens"], usage["output_tokens"]) == (6, 4, 3)
+    assert "private words" not in json.dumps(usage)
+    # The rollout itself stays where the turn ran, so a private one goes with its session.
+    assert bool(list(main_home.rglob("rollout-*"))) is (private_session is None)
+    assert bool(list(private_root.rglob("rollout-*"))) is (private_session is not None)
+
+
+@REAL
 @pytest.mark.parametrize("threshold,expected", [("225000", 225000), ("bad", None), (None, None)])
 def test_app_server_send_receives_the_per_run_compaction_setting(
     tmp_path, fake_codex, monkeypatch, threshold, expected,

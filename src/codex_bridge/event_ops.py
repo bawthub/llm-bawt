@@ -108,7 +108,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         sdk_usage = TokenCounts.from_sdk_usage(usage_or_carrier)
         if sdk_usage is None:
             return None
-        turn = await self._rollout_usage.resolve(getattr(thread, "id", None), sdk_usage)
+        turn = await self._rollout_usage.resolve(
+            getattr(thread, "id", None), sdk_usage, getattr(thread, "codex_home", None),
+        )
         if turn is None:
             return None
         usage = turn.to_token_usage()

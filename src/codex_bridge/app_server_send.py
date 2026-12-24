@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -103,9 +104,12 @@ class CodexAppServerMixin:
         thread_session_id: str | None,
         reset_evidence: Any,
         config_overrides: tuple[str, ...],
+        codex_home: Path | None,
         computer_locked: bool = False,
     ) -> tuple[int, bool]:
         """Run one turn on ``client`` and tear it down; returns ``(seq, aborted)``.
+
+        ``codex_home`` is the private home ``client`` runs in, if it has one.
 
         Unless it was aborted, the turn has published its own completion or
         failure (``_handle_event``) by the time this returns.
@@ -131,7 +135,7 @@ class CodexAppServerMixin:
             thread_id = str(((opened or {}).get("thread") or {}).get("id") or "")
             if not thread_id:
                 raise RuntimeError("codex app-server opened a thread without an id")
-            thread = SimpleNamespace(id=thread_id)
+            thread = SimpleNamespace(id=thread_id, codex_home=codex_home)
             seq, persisted = await self._handle_event(
                 SimpleNamespace(type="thread.started", thread_id=thread_id),
                 bot_slug=bot_slug, session_key=session_key, request_id=request_id, seq=seq,

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 from agent_bridge import computer_lock
@@ -381,6 +382,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             thread_session_id=thread_session_id,
                             reset_evidence=reset_evidence,
                             config_overrides=config_overrides,
+                            codex_home=Path(private_env["CODEX_HOME"]) if private_env else None,
                             computer_locked=computer_locked,
                         )
                         break

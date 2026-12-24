@@ -227,9 +227,9 @@ async def test_resolve_waits_for_the_rollout_to_catch_up(tmp_path):
     original = reader.read_latest_turn
     reads = []
 
-    def read_then_flush(thread_id):
+    def read_then_flush(thread_id, codex_home):
         reads.append(thread_id)
-        result = original(thread_id)
+        result = original(thread_id, codex_home)
         path.write_text("\n".join(full) + "\n")
         return result
 
