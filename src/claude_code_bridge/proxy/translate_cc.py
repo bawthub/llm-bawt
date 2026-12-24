@@ -48,6 +48,7 @@ from .translate import (
     harden_skill_parameters,
     image_block_to_url,
     inline_system_text,
+    requested_effort,
     should_disable_skill_tool,
 )
 from .repeat_call_fuse import repeat_call_note
@@ -57,24 +58,10 @@ from agent_bridge.bridge_prompts import bridge_prompt
 logger = logging.getLogger(__name__)
 
 
-def effort_from_budget(budget: Any) -> str | None:
-    """Anthropic thinking ``budget_tokens`` → a Kimi ``reasoning_effort``.
-
-    Coarse by design; the scales don't line up. Distinct from
-    ``translate._effort_from_budget`` because that one emits ``medium`` (a valid
-    Responses effort) which Kimi does not advertise.
-    """
-    try:
-        n = int(budget)
-    except (TypeError, ValueError):
-        return None
-    if n <= 0:
-        return None
-    if n <= 4096:
-        return "low"
-    if n <= 32768:
-        return "high"
-    return "max"
+# Kimi advertises low/high/max via GET /v1/models -> think_efforts.valid_efforts.
+# There is deliberately no "medium": the API tolerates it silently, but an
+# advertised value is the correct behavior.
+_KIMI_EFFORT = {"low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max"}
 
 
 def _tool_result_content_to_str(raw: Any) -> tuple[str, list[str]]:
@@ -349,11 +336,9 @@ def anthropic_to_chat_completions(
     # turn. (Note this differs from Moonshot's OpenPlatform, which instead
     # silently rescales temperature by 0.6.)
 
-    thinking = body.get("thinking")
-    if isinstance(thinking, dict) and thinking.get("type") == "enabled":
-        effort = effort_from_budget(thinking.get("budget_tokens"))
-        if effort:
-            payload_out["reasoning_effort"] = effort
+    effort = requested_effort(body)
+    if effort:
+        payload_out["reasoning_effort"] = _KIMI_EFFORT[effort]
 
     if body.get("stream"):
         payload_out["stream"] = True

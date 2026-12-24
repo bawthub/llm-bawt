@@ -169,6 +169,27 @@ def _effort_from_budget(budget: Any) -> str | None:
     return "high"
 
 
+def requested_effort(body: dict[str, Any]) -> str | None:
+    """The effort an Anthropic request asks for, on the Responses scale.
+
+    Current SDKs send adaptive thinking with the bot's effort in
+    ``output_config.effort``; older callers send ``enabled`` with a token
+    budget. None means the request names no effort, so the provider's (or
+    adapter's) default stands.
+    """
+    thinking = body.get("thinking")
+    if not isinstance(thinking, dict):
+        return None
+    if thinking.get("type") == "enabled":
+        return _effort_from_budget(thinking.get("budget_tokens"))
+    if thinking.get("type") == "adaptive":
+        output_config = body.get("output_config")
+        raw = output_config.get("effort") if isinstance(output_config, dict) else None
+        if isinstance(raw, str) and raw.strip().lower() in _RESPONSES_EFFORTS:
+            return raw.strip().lower()
+    return None
+
+
 def _flatten_system(system: Any) -> str | None:
     """Anthropic ``system`` can be a string or list of content blocks."""
     if system is None:
@@ -616,22 +637,9 @@ def anthropic_to_responses(
         except (TypeError, ValueError):
             pass
 
-    # Anthropic extended-thinking → Responses reasoning. When the SDK enables
-    # thinking (driven by the bot's `effort` setting), forward it as a
-    # reasoning effort so the upstream actually reasons. budget_tokens is a
-    # coarse proxy for effort level. Adapters may override/default this.
-    thinking = body.get("thinking")
-    effort = None
-    if isinstance(thinking, dict) and thinking.get("type") == "enabled":
-        effort = _effort_from_budget(thinking.get("budget_tokens"))
-    elif isinstance(thinking, dict) and thinking.get("type") == "adaptive":
-        # Current SDKs send adaptive thinking with the bot's effort in
-        # ``output_config.effort``; without this the bot's effort was
-        # silently replaced by the adapter default.
-        output_config = body.get("output_config")
-        raw = output_config.get("effort") if isinstance(output_config, dict) else None
-        if isinstance(raw, str) and raw.strip().lower() in _RESPONSES_EFFORTS:
-            effort = raw.strip().lower()
+    # Forward the bot's effort so the upstream actually reasons. Adapters may
+    # override/default this.
+    effort = requested_effort(body)
     if effort:
         # `summary: auto` makes the upstream stream human-readable reasoning
         # summary deltas (surfaced as Anthropic thinking blocks). Without it

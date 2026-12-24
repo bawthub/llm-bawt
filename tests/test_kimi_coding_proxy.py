@@ -131,6 +131,31 @@ def test_translate_anthropic_history_tools_and_effort():
     assert out["stream_options"] == {"include_usage": True}
 
 
+@pytest.mark.parametrize(("effort", "kimi"), [
+    ("low", "low"), ("medium", "high"), ("high", "high"), ("xhigh", "max"), ("max", "max"),
+])
+def test_adaptive_thinking_forwards_the_bots_effort(effort, kimi):
+    """F125: the SDK sends adaptive thinking; the bot's effort was dropped."""
+    out = anthropic_to_chat_completions({
+        "messages": [{"role": "user", "content": "hi"}],
+        "tools": [{"name": "calc", "input_schema": {"type": "object"}}],
+        "tool_choice": {"type": "tool", "name": "calc"},
+        "thinking": {"type": "adaptive", "display": "summarized"},
+        "output_config": {"effort": effort},
+    }, "k3")
+    assert out["reasoning_effort"] == kimi
+    # Kimi rejects a forced tool while reasoning.
+    assert out["tool_choice"] == "auto"
+
+
+def test_adaptive_thinking_without_effort_keeps_kimis_default():
+    out = anthropic_to_chat_completions({
+        "messages": [{"role": "user", "content": "hi"}],
+        "thinking": {"type": "adaptive"},
+    }, "k3")
+    assert "reasoning_effort" not in out
+
+
 def test_stream_translates_reasoning_text_usage_and_stop():
     lines = [
         'data: {"choices":[{"delta":{"role":"assistant","content":null},"finish_reason":null}]}',
