@@ -319,3 +319,4 @@ class TurnStreamPublishMixin:
             "live_deadline": deadline,
             "ts": time.time(),
         })
+        return True
