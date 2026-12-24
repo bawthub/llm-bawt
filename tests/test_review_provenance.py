@@ -230,11 +230,16 @@ def test_an_unsigned_review_says_so_and_reads_nothing(world):
     assert world["gets"] == [] and world["delivery_reads"] == []
 
 
-@pytest.mark.parametrize("credential", ["foreign", "forged"])
-def test_a_foreign_or_forged_turn_is_refused_not_downgraded(world, fernet, credential):
-    capability = _capability(bot_id="fixture-other") if credential == "foreign" else "not-a-token"
-    assert _review(capability) == {"error": "caller_unavailable"}
+def test_a_forged_turn_is_refused_not_downgraded(world, fernet):
+    assert _review("not-a-token") == {"error": "caller_unavailable"}
     assert world["posts"] == []
+
+
+def test_a_review_naming_another_bot_is_recorded_under_the_signed_one(world, fernet):
+    """TASK-4114: bot_id can't put a review in another bot's name, nor fail it."""
+    assert _review(_capability(bot_id="fixture-other")) == {"id": "review-1"}
+    [payload] = world["posts"]
+    assert payload["actorBotId"] == "fixture-other" and payload["provenance"] == "signed_turn"
 
 
 @pytest.mark.parametrize(("deliveries", "note"), [
@@ -351,10 +356,9 @@ def test_a_signed_comment_recheck_carries_deferrals_with_turn_provenance(world, 
     }
 
 
-@pytest.mark.parametrize("credential", [None, "foreign", "forged"])
+@pytest.mark.parametrize("credential", [None, "forged"])
 def test_deferral_recheck_requires_the_reviewers_signed_turn(world, fernet, credential):
-    capability = (_capability(bot_id="fixture-other") if credential == "foreign"
-                  else "not-a-token" if credential == "forged" else None)
+    capability = "not-a-token" if credential == "forged" else None
     expected = ({"error": "recheck_requires_signed_turn", "code": "recheck_requires_signed_turn"}
                 if credential is None else {"error": "caller_unavailable"})
     assert _signed(capability, _deferral_recheck()) == expected
@@ -367,11 +371,16 @@ def test_an_unsigned_recheck_is_refused_before_any_request(world):
     assert world["posts"] == [] and world["gets"] == [] and world["delivery_reads"] == []
 
 
-@pytest.mark.parametrize("credential", ["foreign", "forged"])
-def test_a_recheck_with_a_bad_turn_is_refused(world, fernet, credential):
-    capability = _capability(bot_id="fixture-other") if credential == "foreign" else "not-a-token"
-    assert _signed(capability, _recheck()) == {"error": "caller_unavailable"}
+def test_a_recheck_with_a_bad_turn_is_refused(world, fernet):
+    assert _signed("not-a-token", _recheck()) == {"error": "caller_unavailable"}
     assert world["posts"] == []
+
+
+@pytest.mark.parametrize("call", ["recheck", "resolve"])
+def test_signed_review_writes_carry_the_signed_bot_whatever_bot_id_says(world, fernet, call):
+    """BawtHub decides whether that bot may recheck or settle this review."""
+    _signed(_capability(bot_id="fixture-other"), _recheck() if call == "recheck" else _resolve())
+    assert world["posts"][-1]["actorBotId"] == "fixture-other"
 
 
 def _resolve(bot_id=REVIEWER):
@@ -390,10 +399,8 @@ def test_a_signed_resolution_posts_only_the_signed_marker(world, fernet):
     assert world["gets"] == [] and world["delivery_reads"] == []
 
 
-@pytest.mark.parametrize("capability", [None, "not-a-token", "foreign"])
+@pytest.mark.parametrize("capability", [None, "not-a-token"])
 def test_an_unsigned_or_bad_resolution_is_refused(world, fernet, capability):
-    if capability == "foreign":
-        capability = _capability(bot_id="fixture-other")
     expected = ({"error": "resolve_requires_signed_turn", "code": "resolve_requires_signed_turn"}
                 if capability is None else {"error": "caller_unavailable"})
     assert _signed(capability, _resolve()) == expected

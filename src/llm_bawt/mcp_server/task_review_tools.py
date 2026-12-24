@@ -24,6 +24,7 @@ from llm_bawt.bot_access import BotAccessError
 
 from ..bawthub_auth import service_auth
 from .review_provenance import SIGNED_TURN, resolve_review_provenance, signed_review_turn
+from .inter_bot_sender import settle_bot_id
 from .registry import mcp
 from .tool_access import Access
 from mcp.types import ToolAnnotations
@@ -254,6 +255,7 @@ async def add_task_review(
         not change the task's status, description, response, or assignee.
         A recorded review is delivered to the task's owner (TASK-2056).
     """
+    bot_id = settle_bot_id(bot_id)[0] or ""
     result = await _record_review(
         task_id, stage, verdict, body, bot_id, target_revision, idempotency_key,
         findings, rechecks_review_id, resolutions, deferrals,
@@ -423,6 +425,7 @@ async def resolve_review_finding(
     """
     if not bot_id.strip():
         return {"error": "bot_id is required for review attribution"}
+    bot_id = settle_bot_id(bot_id)[0] or ""
     try:
         turn = signed_review_turn(bot_id)
     except BotAccessError as error:

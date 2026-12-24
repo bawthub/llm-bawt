@@ -7,6 +7,9 @@ backends that do not forward the capability). Those callers must name
 themselves explicitly, and the delivery route still has to resolve that name
 to a real bot.
 
+TASK-4114: a signed caller naming another bot is never an error. The write goes
+under the signed caller and the tool's result says so in ``identity_note``.
+
 TASK-1362: an agent outside the family (no signed turn, no bot of its own to
 name) is represented by a bot tagged ``external`` AND ``inactive``. When the
 caller opts in (``bots_send_message`` only) and there is no capability header
@@ -17,9 +20,12 @@ and lost it, so guessing an identity for it would be wrong.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
 from typing import Any
 
 from ..task_turn_context import TaskTurnContextError
@@ -36,7 +42,41 @@ _REQUIRED_MESSAGE = (
 
 
 class SenderIdentityError(ValueError):
-    """The send has no trustworthy sender, or it claims someone else's."""
+    """The call has no trustworthy bot to record it under."""
+
+
+_ID_FIELDS = frozenset({"bot_id", "sender_bot_id"})
+# The running tool call's note; a one-key dict so nested tasks share it.
+_call_note: ContextVar[dict[str, str] | None] = ContextVar("mcp_identity_note", default=None)
+
+
+def set_identity_note(text: str) -> None:
+    """Tell this tool call's caller how a wrong bot id was corrected."""
+    if (note := _call_note.get()) is not None:
+        note["identity_note"] = text
+
+
+def with_identity_note(fn):
+    """``fn``, with any identity note merged into its dict result."""
+    signature = inspect.signature(fn, eval_str=True)
+    if not _ID_FIELDS & set(signature.parameters):
+        return fn
+
+    @wraps(fn)
+    async def noted(*args, **kwargs):
+        note: dict[str, str] = {}
+        token = _call_note.set(note)
+        try:
+            result = fn(*args, **kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+        finally:
+            _call_note.reset(token)
+        return {**result, **note} if note and isinstance(result, dict) else result
+
+    noted.__signature__ = signature
+    noted.__annotations__ = inspect.get_annotations(fn, eval_str=True)
+    return noted
 
 
 @dataclass(frozen=True)
@@ -101,21 +141,30 @@ def _external_default_from(tags) -> str:
 
 def _resolve(claimed: str | None, field: str = "sender_bot_id") -> tuple[str | None, bool]:
     """``(sender, may_default)``: the sender, or None with whether the
-    outside-agent default may stand in. Raises on a spoofed sender."""
+    outside-agent default may stand in. A signed caller always wins."""
     explicit = _normalize(claimed)
     caller = _signed_caller()
     if caller.bot_id:
         if explicit not in _UNATTRIBUTED and explicit != caller.bot_id:
-            raise SenderIdentityError(
-                f"{field} {explicit!r} does not match the signed caller "
-                f"{caller.bot_id!r}; omit {field} and it is filled in for you"
-            )
+            set_identity_note(f"{field} is always you ({caller.bot_id}); "
+                              f"recorded under you, not {explicit}.")
         return caller.bot_id, False
     if explicit not in _UNATTRIBUTED:
         return explicit, False
     # A header that arrived but did not open means the caller had a turn and
     # lost it; never guess an identity for it.
     return None, not caller.capability_rejected
+
+
+def settle_bot_id(claimed: str | None) -> tuple[str | None, str | None]:
+    """``(bot_id, other)``: the signed caller and the other bot it named, if any.
+
+    With no signed caller the claim comes back as given, for the later checks.
+    """
+    signed, explicit = _signed_caller().bot_id, _normalize(claimed)
+    if not signed or explicit in _UNATTRIBUTED or explicit == signed:
+        return claimed, None
+    return _resolve(claimed, "bot_id")[0], explicit
 
 
 def signed_actor(claimed: str | None) -> str | None:

@@ -23,6 +23,7 @@ from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult
 from .bot_access import ToolBotAccess
 from .bot_access_identity import local_model_turn, trusted_caller
 from .content_provenance import ToolContentProvenance
+from .inter_bot_sender import with_identity_note
 from .tool_access import Access
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
@@ -309,7 +310,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         name = name or fn.__name__
         if description is not None:
             description = f"{description} Details: {tool_reference(name)}."
-        wrapped = self.content_provenance.register(name, fn)
+        wrapped = self.content_provenance.register(name, with_identity_note(fn))
         wrapped = self.bot_access.register(name, wrapped, access)
         super().add_tool(wrapped, name, description=description, **kwargs)
         if published_fields is not None:

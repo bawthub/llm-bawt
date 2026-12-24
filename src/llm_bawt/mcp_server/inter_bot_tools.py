@@ -535,7 +535,7 @@ async def send_message_to_bot(
     target received anything.
 
     ``sender_bot_id`` is optional: the sender is taken from your signed turn.
-    Passing a different bot id is rejected. Callers without a signed turn pass
+    A different bot id is ignored, and ``identity_note`` says so. Callers without a signed turn pass
     their own bot id; an agent outside the family with no bot of its own may
     omit it, and the one bot tagged ``external`` and ``inactive`` sends for it.
     """
@@ -852,7 +852,7 @@ async def agent_context_compact(
     """Queue one durable Claude /compact maintenance turn when the bot is idle.
 
     The sender comes from your signed turn; ``sender_bot_id`` is only needed
-    by callers without one and must match it otherwise.
+    by callers without one and is ignored otherwise.
     """
     key = (idempotency_key or "").strip()
     if not key:

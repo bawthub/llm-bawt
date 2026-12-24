@@ -19,8 +19,8 @@ def test_omitted_bot_id_uses_signed_turn_bot(monkeypatch):
     try:
         assert task_api.headers() == {"X-Agent-Bot-Id": "example-bot"}
         assert task_api.headers(" Example-Bot ") == {"X-Agent-Bot-Id": "example-bot"}
-        with pytest.raises(ValueError, match="bot_id 'other-bot' does not"):
-            task_api.headers("other-bot")
+        # TASK-4114: another bot's name is ignored, not refused.
+        assert task_api.headers("other-bot") == {"X-Agent-Bot-Id": "example-bot"}
     finally:
         task_association.reset_current_task_turn_capability(token)
 

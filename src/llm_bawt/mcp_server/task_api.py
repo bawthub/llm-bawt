@@ -203,7 +203,8 @@ def headers(bot_id: str | None = None) -> dict[str, str]:
     # TASK-3170: a bot that omits bot_id is still the actor. Without this its
     # writes were attributed to an anonymous user, so the board treated a bot
     # moving its own card back to IN_PROGRESS as a handoff and re-sent it the
-    # "assigned to you" notice. Naming another bot is refused.
+    # "assigned to you" notice. A signed caller naming
+    # another bot is still recorded as itself (TASK-4114).
     actor = signed_actor(bot_id)
     return {"X-Agent-Bot-Id": actor} if actor else {}
 

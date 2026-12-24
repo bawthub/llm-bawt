@@ -16,6 +16,8 @@ from llm_bawt.mcp_server.inter_bot_sender import (
     SenderIdentityError,
     resolve_message_sender,
     resolve_sender_bot_id,
+    signed_actor,
+    with_identity_note,
 )
 from llm_bawt.delivery import send
 from llm_bawt.bot_access import BotAccessError
@@ -77,10 +79,9 @@ def test_signed_caller_fills_or_confirms_sender(monkeypatch, claimed) -> None:
     assert resolve_sender_bot_id(claimed) == "al"
 
 
-def test_signed_caller_rejects_spoofed_sender(monkeypatch) -> None:
+def test_signed_caller_wins_over_another_sender(monkeypatch) -> None:
     _signed(monkeypatch, "al")
-    with pytest.raises(SenderIdentityError, match="does not match the signed caller"):
-        resolve_sender_bot_id("gavel")
+    assert resolve_sender_bot_id("gavel") == "al"
 
 
 @pytest.mark.parametrize("claimed", [None, "", "unknown", " Unknown "])
@@ -101,8 +102,7 @@ def test_approved_replay_uses_original_caller(monkeypatch) -> None:
     token = approval_interceptor._approved_caller_context.set(approved)
     try:
         assert resolve_sender_bot_id(None) == "byte"
-        with pytest.raises(SenderIdentityError):
-            resolve_sender_bot_id("snark")
+        assert resolve_sender_bot_id("snark") == "byte"
     finally:
         approval_interceptor._approved_caller_context.reset(token)
 
@@ -186,10 +186,9 @@ def test_a_signed_or_named_caller_never_reads_the_policy(monkeypatch, claimed) -
     assert policy.reads == 0
 
 
-def test_signed_caller_still_rejects_a_spoof_of_the_outside_agent(monkeypatch) -> None:
+def test_signed_caller_naming_the_outside_agent_is_still_itself(monkeypatch) -> None:
     _signed(monkeypatch, "al")
-    with pytest.raises(SenderIdentityError, match="does not match the signed caller"):
-        _message_sender("outside", _Policy(_OUTSIDE))
+    assert _message_sender("outside", _Policy(_OUTSIDE)) == "al"
 
 
 def test_sync_resolver_has_no_outside_agent_default(monkeypatch) -> None:
@@ -225,14 +224,35 @@ def test_send_without_sender_is_stamped_with_signed_bot(monkeypatch) -> None:
     assert calls[0]["sender_bot_id"] == "al"
 
 
-def test_send_with_spoofed_sender_has_no_side_effect(monkeypatch) -> None:
+def test_send_naming_another_sender_goes_out_as_the_caller_with_a_note(monkeypatch) -> None:
+    """TASK-4114: the wrong id is corrected, not refused."""
     _signed(monkeypatch, "al")
     calls = _capture_enqueue(monkeypatch)
-    result = asyncio.run(tools.send_message_to_bot(
-        target_bot_id="snark", message="hi", sender_bot_id="gavel",
-    ))
-    assert result["dispatched"] is False and "signed caller" in result["error"]
-    assert calls == []
+    send_tool = with_identity_note(tools.send_message_to_bot)
+    result = asyncio.run(send_tool(target_bot_id="snark", message="hi", sender_bot_id="gavel"))
+    assert result["dispatched"] is True and calls[0]["sender_bot_id"] == "al"
+    assert result["identity_note"] == "sender_bot_id is always you (al); recorded under you, not gavel."
+    assert "identity_note" not in asyncio.run(send_tool(target_bot_id="snark", message="hi"))
+
+
+def test_registered_tools_keep_their_schema_and_return_the_note(monkeypatch) -> None:
+    """The note is added where tools are registered, so every tool with a caller id has it."""
+    from llm_bawt.mcp_server.catalog import CatalogFastMCP
+    from llm_bawt.mcp_server.tool_access import Access
+
+    async def steps_update(step_id: str, bot_id: str = "") -> dict:
+        return {"ok": True, "actor": signed_actor(bot_id)}
+
+    server = CatalogFastMCP("fixture")
+    server.add_tool(steps_update, access=Access.NOT_HISTORY)
+    [tool] = asyncio.run(server.list_tools())
+    assert set(tool.input_schema["properties"]) == {"step_id", "bot_id"}
+    _signed(monkeypatch, "al")
+    registered = server._tool_manager.get_tool("steps_update").fn
+    assert asyncio.run(registered(step_id="s", bot_id="gavel")) == {
+        "ok": True, "actor": "al",
+        "identity_note": "bot_id is always you (al); recorded under you, not gavel."}
+    assert asyncio.run(registered(step_id="s", bot_id="al")) == {"ok": True, "actor": "al"}
 
 
 def test_unattributed_send_without_context_is_refused(monkeypatch) -> None:

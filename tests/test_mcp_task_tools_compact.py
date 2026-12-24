@@ -1,11 +1,13 @@
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from mcp.server.mcpserver import MCPServer as FastMCP
 
 from llm_bawt.mcp_server import project_tools, task_tools
+from llm_bawt.mcp_server.inter_bot_sender import with_identity_note
 from llm_bawt.mcp_server.server import mcp
 
 
@@ -640,6 +642,71 @@ def test_create_without_agent_bot_id_leaves_unassigned(
     _run(task_tools.create_task("t", agent_bot_id=value, bot_id="byte"))
 
     assert "agentBotId" not in calls[0]["json"]
+
+
+def _signed_as(monkeypatch: pytest.MonkeyPatch, bot: str, *, private: tuple[str, ...] = ()) -> None:
+    from llm_bawt.mcp_server import task_association
+
+    monkeypatch.setattr(task_association, "current_task_turn_context", lambda: SimpleNamespace(bot_id=bot))
+    known = frozenset({"snark", "byte", *private})
+    snapshot = SimpleNamespace(available=True, known_bots=known, private_bots=frozenset(private))
+    monkeypatch.setattr(task_tools, "BotTags", lambda: SimpleNamespace(snapshot=lambda: snapshot))
+
+    async def no_cards(_path: str, params: dict | None = None) -> dict[str, Any]:
+        return {"tasks": []}
+
+    monkeypatch.setattr(task_tools, "_api_get", no_cards)
+
+
+def test_create_naming_another_bot_assigns_the_card_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-4114: the assignee in bot_id is what the caller meant."""
+    calls = _capture_post(monkeypatch)
+    _signed_as(monkeypatch, "snark")
+
+    result = _run(with_identity_note(task_tools.create_task)("t", bot_id="byte"))
+
+    assert calls[0]["json"]["agentBotId"] == "byte"
+    assert calls[0]["headers"] == {"X-Agent-Bot-Id": "snark"}
+    assert result["identity_note"] == (
+        "bot_id is you (snark); assigned to byte instead. Use agent_bot_id for the assignee.")
+
+
+@pytest.mark.parametrize("named", ["ghost", "diary"])
+def test_create_never_hands_a_card_to_an_unknown_or_private_bot_by_mistake(
+    monkeypatch: pytest.MonkeyPatch, named: str,
+) -> None:
+    calls = _capture_post(monkeypatch)
+    _signed_as(monkeypatch, "snark", private=("diary",))
+
+    result = _run(with_identity_note(task_tools.create_task)("t", bot_id=named))
+
+    assert "agentBotId" not in calls[0]["json"]
+    assert calls[0]["headers"] == {"X-Agent-Bot-Id": "snark"}
+    assert "the card is unassigned" in result["identity_note"]
+
+
+def test_create_keeps_an_explicit_assignee_over_a_wrong_bot_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _capture_post(monkeypatch)
+    _signed_as(monkeypatch, "snark")
+
+    result = _run(with_identity_note(task_tools.create_task)("t", bot_id="byte", agent_bot_id="vex"))
+
+    assert calls[0]["json"]["agentBotId"] == "vex"
+    assert calls[0]["headers"] == {"X-Agent-Bot-Id": "snark"}
+    assert "identity_note" in result
+
+
+def test_update_naming_another_bot_applies_as_the_caller_and_does_not_reassign(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_patch(monkeypatch)
+    _signed_as(monkeypatch, "snark")
+
+    result = _run(with_identity_note(task_tools.update_task)("TASK-1", status="REVIEW", bot_id="byte"))
+
+    assert calls[0]["headers"] == {"X-Agent-Bot-Id": "snark"}
+    assert calls[0]["json"] == {"status": "REVIEW", "fallbackAgentBotId": "snark"}
+    assert "not assigned to byte. Use agent_bot_id" in result["identity_note"]
 
 
 def test_create_tool_schema_exposes_agent_bot_id() -> None:

@@ -5,12 +5,16 @@ Imported by server.py to register the task tool group.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Annotated, Any, Literal
 
 import httpx
 from pydantic import Field
 
+from llm_bawt.bot_tags import BotTags
+
+from .inter_bot_sender import set_identity_note, settle_bot_id
 from .registry import mcp
 from .tool_access import Access
 from .task_association import associate_current_task
@@ -752,6 +756,10 @@ async def update_task(
         # The backend accepts any casing; normalize here too so the REVIEW
         # owner fallback below sees the same status the backend will apply.
         status = status.strip().upper()
+    bot_id, other = settle_bot_id(bot_id)
+    if other and agent_bot_id is None:
+        set_identity_note(f"bot_id is always you ({bot_id}); recorded under you and not assigned "
+                          f"to {other}. Use agent_bot_id to hand the card over.")
     body = _given(
         status=status, response=response, modelId=model_id, title=title, description=description,
         outcome=outcome, priority=priority, planned=planned, projectId=project_id,
@@ -814,6 +822,12 @@ async def update_task(
             str(updated.get("shortId") or task_id))
     attached = [url for url in turn_urls if url in edit.fresh] if edit and edit.landed(updated) else []
     return _turn_images(result, attached, turn_error)
+
+
+def _assignable(bot: str) -> bool:
+    """Whether a card may go to a bot named by mistake: known and not private."""
+    tags = BotTags().snapshot()
+    return tags.available and bot in tags.known_bots and bot not in tags.private_bots
 
 
 def _given(**fields: Any) -> dict[str, Any]:
@@ -1192,9 +1206,10 @@ async def create_task(
         steps: Optional initial steps. Each dict needs "title" (str)
                and optional "type": PLAN, READ_FILE, EDIT_FILE, CREATE_FILE,
                DELETE_FILE, RUN_COMMAND, SEARCH, ASK_USER, or REVIEW.
-        bot_id: Your bot ID for activity attribution.
+        bot_id: Your bot ID for activity attribution. Another bot's id here,
+                without agent_bot_id, assigns the card to that bot.
         agent_bot_id: Assign the new task to this bot. Omit to leave it
-                      unassigned (bot_id alone does not assign it).
+                      unassigned (your own bot_id does not assign it).
                       Assigning hands the card to that bot (see handoff in
                       the result); don't also message it.
         associate_current_turn: Link the newly created task to this trusted
@@ -1226,6 +1241,10 @@ async def create_task(
     if error := _outcome_error(outcome):
         return error
     logger.debug("MCP tool invoked: tools/create_task title=%s", title)
+    bot_id, other = settle_bot_id(bot_id)
+    assigned = bool(other and not agent_bot_id and await asyncio.to_thread(_assignable, other))
+    if assigned:
+        agent_bot_id = other
     body = _given(
         title=title, priority=priority, status=status, description=description, outcome=outcome,
         projectId=project_id, blockedReason=blocked_reason, waitingOn=waiting_on, waitingReason=waiting_reason,
@@ -1260,6 +1279,12 @@ async def create_task(
 
     try:
         created = await _api_post("/tasks", json=body, headers=_headers(bot_id))
+        if assigned:
+            set_identity_note(f"bot_id is you ({bot_id}); assigned to {other} instead. "
+                              "Use agent_bot_id for the assignee.")
+        elif other and not agent_bot_id:
+            set_identity_note(f"bot_id is you ({bot_id}); {other} can't be assigned from it, so the card "
+                              "is unassigned. Use agent_bot_id for the assignee.")
         handed = isinstance(created, dict) and isinstance(created.get("handoff"), dict)
         warning = (await busy_assignment_warning(_api_get, agent_bot_id, created)
                    if agent_bot_id and isinstance(created, dict) and not handed else None)
