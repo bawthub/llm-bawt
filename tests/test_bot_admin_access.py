@@ -94,6 +94,7 @@ REFUSED = [
 @pytest.fixture
 def env(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    access.BotAdminCall.__table__.create(engine)
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE turn_logs (id TEXT, bot_id TEXT, user_id TEXT)"))
         conn.execute(text("INSERT INTO turn_logs VALUES ('open','openbot','exampleuser'),"

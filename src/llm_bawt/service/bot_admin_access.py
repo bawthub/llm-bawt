@@ -35,7 +35,6 @@ from sqlalchemy import Column, DateTime, text
 from sqlmodel import Field, Session, SQLModel, select
 
 from ..task_turn_context import TaskTurnContext
-from ..utils.schema import SchemaBootstrapGuard
 
 SETTING_KEY = "bot_admin_access"
 NO_STORE = {"Cache-Control": "no-store"}
@@ -163,14 +162,6 @@ class BotAdminCall(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=False, index=True))
 
 
-_guard = SchemaBootstrapGuard()
-
-
-def ensure_schema(engine) -> None:
-    _guard.run(engine, "bot-admin-calls-v1",
-               lambda conn: SQLModel.metadata.create_all(conn, tables=[BotAdminCall.__table__]))
-
-
 def _store():
     from .dependencies import get_runtime_settings_store, get_service
 
@@ -189,7 +180,6 @@ def recent_calls(limit: int = 50) -> list[dict[str, str]]:
     engine = _store().engine
     if engine is None:
         return []
-    ensure_schema(engine)
     with Session(engine) as session:
         rows = session.exec(
             select(BotAdminCall).order_by(BotAdminCall.created_at.desc()).limit(limit)).all()
@@ -283,12 +273,10 @@ def authorize(turn: TaskTurnContext, method: str, path: str,
         raise _refuse("storage unavailable", 503)
     _check_scope(rule, match, turn, query, engine)
     if writes:
-        ensure_schema(engine)
         with Session(engine) as session:
             session.add(BotAdminCall(bot_id=turn.bot_id, user_id=turn.user_id, turn_id=turn.turn_id,
                                      method=method.upper(), path=path[:500]))
             session.commit()
 
 
-__all__ = ["RULES", "SETTING_KEY", "authorize", "ensure_schema", "find_rule", "is_enabled",
-           "recent_calls", "set_enabled"]
+__all__ = ["RULES", "SETTING_KEY", "authorize", "find_rule", "is_enabled", "recent_calls", "set_enabled"]

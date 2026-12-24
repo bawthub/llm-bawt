@@ -20,6 +20,7 @@ from llm_bawt.service.routes import skills as skill_routes
 from llm_bawt.skills.resolver import Caps
 from llm_bawt.skills.service import SkillService, SkillServiceError
 from tests.bot_tag_fixtures import make_private, tag
+from tests.store_tables import create_remaining_stores
 from tests.test_bot_tags_pg import rig, upsert  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -44,6 +45,7 @@ def _bot(slug):
 @pytest.fixture
 def world(rig, tmp_path):  # noqa: F811
     store = rig.store()
+    create_remaining_stores(rig.engine)
     for slug in _BOTS:
         upsert(store, slug)
     with rig.engine.begin() as conn:
@@ -179,7 +181,6 @@ def test_tag_scope_refuses_unknown_tags(world):
 
 
 def test_the_schema_refuses_an_unknown_mode(world):
-    world.service.assignments()  # bootstraps the tables
     with pytest.raises(IntegrityError):
         with world.rig.engine.begin() as conn:
             conn.execute(text("INSERT INTO skill_assignments (scope_type, scope_id, skill_ref, mode)"
@@ -212,9 +213,11 @@ _ADOPT_ERA_EFFECTIVE = {
 def _adopt_era_table(world):
     with world.rig.engine.begin() as conn:
         tag(conn, "fixture-three", ROLE)
+        conn.execute(text("DROP TABLE skill_assignments"))
         conn.execute(text("""
             CREATE TABLE skill_assignments (
-                scope_type TEXT NOT NULL CHECK (scope_type IN ('bot', 'tag')),
+                scope_type TEXT NOT NULL CONSTRAINT skill_assignments_scope_vocab
+                    CHECK (scope_type IN ('bot', 'tag', 'global')),
                 scope_id TEXT NOT NULL, skill_ref TEXT NOT NULL,
                 mode TEXT NOT NULL CHECK (mode IN ('off', 'available', 'injected')),
                 position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
@@ -338,31 +341,6 @@ def test_a_global_inject_that_pushes_any_bot_over_the_cap_names_it_and_rolls_bac
     assert ("global", "*", "gamma") not in _rows(world)
 
 
-def test_a_pre_global_table_is_widened_in_place(world):
-    with world.rig.engine.begin() as conn:
-        conn.execute(text("""
-            CREATE TABLE skill_assignments (
-                scope_type TEXT NOT NULL CHECK (scope_type IN ('bot', 'tag')),
-                scope_id TEXT NOT NULL, skill_ref TEXT NOT NULL,
-                mode TEXT NOT NULL CONSTRAINT skill_assignments_mode_vocab
-                    CHECK (mode IN ('enable', 'disable', 'inject', 'available', 'off', 'injected')),
-                position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
-                updated_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                PRIMARY KEY (scope_type, scope_id, skill_ref))"""))
-        conn.execute(text("INSERT INTO skill_assignments (scope_type, scope_id, skill_ref, mode)"
-                          " VALUES ('bot', 'fixture-one', 'beta', 'disable')"))
-
-    world.service.put("global", "*", "gamma", "disable", 0, None)
-
-    assert _rows(world) == {("bot", "fixture-one", "beta"): "disable",
-                            ("global", "*", "gamma"): "disable"}
-    with world.rig.engine.connect() as conn:
-        assert set(conn.execute(text(
-            "SELECT conname FROM pg_constraint WHERE conrelid = 'skill_assignments'::regclass"
-            " AND conname LIKE 'skill_assignments_scope%'")).scalars()) == {
-                "skill_assignments_scope_vocab"}
-
-
 def test_removing_a_missing_row_is_404_and_changes_nothing(world):
     world.service.put("bot", "fixture-one", "alpha", "disable", 0, None)
     before = _rows(world)
@@ -379,7 +357,6 @@ def test_writes_fail_closed_when_tags_are_unavailable(world):
 
 
 def test_private_bots_show_only_a_lock(world):
-    world.service.assignments()  # bootstraps the tables
     with world.rig.engine.begin() as conn:
         conn.execute(text("INSERT INTO skill_assignments (scope_type, scope_id, skill_ref, mode)"
                           " VALUES ('bot', 'fixture-private', 'alpha', 'inject')"))
@@ -466,7 +443,7 @@ def test_tenant_seed_injects_starter_skills_once(rig):  # noqa: F811
     operator has chosen, so a re-seed leaves the table alone."""
     from llm_bawt.seeding.engine import STARTER_SKILL_INJECTS, TenantSeeder
 
-    seeder = TenantSeeder(config=SimpleNamespace(), engine=rig.engine)
+    seeder = TenantSeeder(config=SimpleNamespace(), engine=create_remaining_stores(rig.engine))
     assert seeder._seed_skill_assignments() == {"created": len(STARTER_SKILL_INJECTS)}
     rows = lambda: sorted(rig.engine.connect().execute(text(  # noqa: E731
         "SELECT scope_type, scope_id, skill_ref, mode FROM skill_assignments")).all())

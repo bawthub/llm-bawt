@@ -30,6 +30,7 @@ def world(monkeypatch):
     signer = Fernet(Fernet.generate_key())
     monkeypatch.setattr(codec, "_get_fernet", lambda: signer)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    records.CommitAuthoringTurn.__table__.create(engine)
     from llm_bawt.utils import db
     monkeypatch.setattr(db, "get_shared_engine", lambda config: engine)
     app = FastAPI()

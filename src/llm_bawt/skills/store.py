@@ -18,71 +18,26 @@ from contextlib import contextmanager
 
 from sqlalchemy import text
 
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
-from .resolver import GLOBAL, GLOBAL_ID, LEGACY_MODES, MODES, SCOPES, Assignment
+from .resolver import LEGACY_MODES, MODES, Assignment
 
 _ALL_MODES = ", ".join(f"'{m}'" for m in (*MODES, *LEGACY_MODES))
 _MODE_CHECK = "skill_assignments_mode_vocab"
-_SCOPE_CHECK = "skill_assignments_scope_vocab"
-_SCOPE_EXPR = (f"scope_type IN ({', '.join(repr(s) for s in SCOPES)})"
-               f" AND (scope_type <> '{GLOBAL}' OR scope_id = '{GLOBAL_ID}')")
-#: The unnamed bot/tag-only CHECK the table was first created with.
-_OLD_SCOPE_CHECK = "skill_assignments_scope_type_check"
-
-_RELATIONS = {
-    "skill_assignments": f"""
-        CREATE TABLE IF NOT EXISTS skill_assignments (
-            scope_type TEXT NOT NULL CONSTRAINT {_SCOPE_CHECK} CHECK ({_SCOPE_EXPR}),
-            scope_id TEXT NOT NULL,
-            skill_ref TEXT NOT NULL,
-            mode TEXT NOT NULL CONSTRAINT {_MODE_CHECK} CHECK (mode IN ({_ALL_MODES})),
-            position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
-            updated_by TEXT,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (scope_type, scope_id, skill_ref)
-        )""",
-}
-
 _LOCK = "llm_bawt.skill_assignments"
-_schema_guard = SchemaBootstrapGuard()
-
-
 _LEGACY_CHECKS = ("skill_assignments_mode_check", "skill_assignments_off_is_bot_only")
-
-
-def _bootstrap(conn) -> None:
-    ensure_relations(conn, _RELATIONS)
-    # Widen a pre-global table to the global scope. One catalog read decides,
-    # so an already-widened table takes no ACCESS EXCLUSIVE lock.
-    widened = conn.execute(text(
-        "SELECT count(*) FROM pg_constraint"
-        " WHERE conrelid = 'skill_assignments'::regclass AND conname = :name"),
-        {"name": _SCOPE_CHECK}).scalar_one()
-    if not widened:
-        conn.execute(text(f"""
-            ALTER TABLE skill_assignments
-                DROP CONSTRAINT IF EXISTS {_OLD_SCOPE_CHECK},
-                ADD CONSTRAINT {_SCOPE_CHECK} CHECK ({_SCOPE_EXPR})"""))
 
 
 class SkillAssignmentStore:
     def __init__(self, engine) -> None:
         self.engine = engine
 
-    def ensure_schema(self) -> None:
-        _schema_guard.run(self.engine, "skill-assignments",
-                          _bootstrap)
-
     @contextmanager
     def read(self) -> Iterator:
-        self.ensure_schema()
         with self.engine.connect() as conn:
             yield conn
 
     @contextmanager
     def write(self) -> Iterator:
         """One serialized write transaction."""
-        self.ensure_schema()
         with self.engine.begin() as conn:
             conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": _LOCK})
             yield conn

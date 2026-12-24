@@ -31,7 +31,6 @@ from .harness import capabilities_for
 ENABLE, DISABLE, INJECT = "enable", "disable", "inject"
 MODES = (ENABLE, DISABLE, INJECT)
 BOT, TAG, GLOBAL = "bot", "tag", "global"
-SCOPES = (BOT, TAG, GLOBAL)
 #: The one scope_id a global row carries.
 GLOBAL_ID = "*"
 #: Scope precedence: a lower number wins.

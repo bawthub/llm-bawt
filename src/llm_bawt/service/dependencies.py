@@ -4,14 +4,13 @@ Process-wide singleton stores
 -----------------------------
 The ``get_*_store`` / ``get_profile_manager`` helpers below return cached
 instances of Stores so that route handlers don't pay the construction
-cost (table-existence checks, schema migrations) on every request.
+cost (their one-time row checks) on every request.
 
 After the TASK-202 refactor, **all Stores share a single SQLAlchemy
 engine** (see :func:`llm_bawt.utils.db.get_shared_engine`), so caching
 the Store is no longer necessary to avoid connection-pool leaks — the
 underlying pool is the same regardless of how many Store instances
-exist. The cache survives mainly to avoid repeating
-``CREATE TABLE IF NOT EXISTS`` on every call.
+exist. The cache survives mainly to avoid repeating those checks.
 
 The cache is keyed on ``id(config)`` so a fresh config (e.g. after
 ``/v1/admin/reload``) yields a fresh Store. **Do NOT** call

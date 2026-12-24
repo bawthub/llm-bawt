@@ -1,10 +1,10 @@
-"""The app's schema startup in order: migrations, then store bootstraps (TASK-1802).
+"""The app's database startup in order: migrations, then store bootstraps (TASK-1802).
 
-Tables a revision doesn't own yet are created by their store on construction. This
-module is the single place that names those stores, in dependency order, so a disposable database
-(the schema-catalog acceptance test, the isolated preview stack) gets exactly
-the schema the running service owns. It creates schema only: no rows beyond
-what each store's bootstrap itself writes.
+The migrations create every shared table. The stores then write the rows they
+ship and create a bot's message partitions. This module is the single place that
+names those stores, in dependency order, so a disposable database (the
+schema-catalog acceptance test, the isolated preview stack) gets exactly what the
+running service has.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _steps(config, engine: Engine) -> list[tuple[str, Callable[[], object]]]:
 
 
 def bootstrap_full_store(config, engine: Engine) -> list[str]:
-    """Create every store-owned table on ``engine``; return the ordered manifest.
+    """Start ``engine`` like the app does; return the ordered manifest.
 
     The caller owns target safety: ``config`` and ``engine`` must point at the
     same disposable database. The scratch bot's partitions are dropped with

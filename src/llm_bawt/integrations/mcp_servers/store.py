@@ -12,8 +12,6 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
-from ...utils.schema import SchemaBootstrapGuard, ensure_relations
-
 TRANSPORTS = ("streamable_http", "sse")
 AUTH_KINDS = ("oauth", "bearer", "none")
 GRANT_SCOPES = ("bot", "tag")
@@ -25,37 +23,6 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,30}$")
 
 class McpServerError(Exception):
     """A bounded public error code; never contains a secret or an upstream body."""
-
-
-def _vocab(column: str, values: Iterable[str]) -> str:
-    return f"{column} IN ({', '.join(repr(v) for v in values)})"
-
-
-_RELATIONS = {
-    "mcp_servers": f"""
-        CREATE TABLE IF NOT EXISTS mcp_servers (
-            slug TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            url TEXT NOT NULL,
-            transport TEXT NOT NULL CHECK ({_vocab('transport', TRANSPORTS)}),
-            auth_kind TEXT NOT NULL CHECK ({_vocab('auth_kind', AUTH_KINDS)}),
-            enabled BOOLEAN NOT NULL DEFAULT true,
-            generation TEXT NOT NULL,
-            updated_by TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )""",
-    "mcp_server_grants": f"""
-        CREATE TABLE IF NOT EXISTS mcp_server_grants (
-            server_slug TEXT NOT NULL REFERENCES mcp_servers(slug) ON DELETE CASCADE,
-            scope_type TEXT NOT NULL CHECK ({_vocab('scope_type', GRANT_SCOPES)}),
-            scope_id TEXT NOT NULL,
-            updated_by TEXT,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (server_slug, scope_type, scope_id)
-        )""",
-}
-_schema_guard = SchemaBootstrapGuard()
 
 
 @dataclass(frozen=True)
@@ -124,13 +91,9 @@ class McpServerStore:
     def __init__(self, engine) -> None:
         self.engine = engine
 
-    def ensure_schema(self) -> None:
-        _schema_guard.run(self.engine, "mcp-servers", lambda conn: ensure_relations(conn, _RELATIONS))
-
     def _conn(self):
         if self.engine is None:
             raise McpServerError("storage_unavailable")
-        self.ensure_schema()
         return self.engine.begin()
 
     def list(self) -> list[McpServer]:

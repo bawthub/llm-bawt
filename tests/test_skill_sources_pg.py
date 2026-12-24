@@ -13,6 +13,7 @@ import pytest
 
 from llm_bawt.skills.source_store import GitSpec, SourceError, SourceStore
 from llm_bawt.skills.sources import SkillSourceService
+from tests.store_tables import create_remaining_stores
 from tests.test_bot_tags_pg import rig  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -61,7 +62,7 @@ def world(rig, tmp_path):  # noqa: F811
     skill(bundle, "alpha", "bundled")
     remote = Remote()
     store = SourceStore(tmp_path / "store", fallback=[bundle], fetcher=remote)
-    service = SkillSourceService(rig.engine, store, lambda spec: "minted-token")
+    service = SkillSourceService(create_remaining_stores(rig.engine), store, lambda spec: "minted-token")
     return service, remote, tmp_path
 
 
@@ -275,7 +276,6 @@ def test_failed_commit_never_publishes_and_reconcile_repairs(world, monkeypatch)
 
     # The commit is rejected: readers never saw B, even while the transaction was open.
     seen_during_tx: list[str] = []
-    monkeypatch.setattr(service, "ensure_schema", lambda: None)  # the guard is per engine object
     monkeypatch.setattr(service, "engine", CommitFails(service.engine, commit=False,
                         during=lambda: seen_during_tx.append(body(service, "alpha"))))
     with pytest.raises(RuntimeError):
@@ -338,8 +338,7 @@ def test_add_keeps_files_when_commit_ack_is_lost(world, monkeypatch) -> None:
     a1 = tmp / "a1"
     skill(a1, "alpha", "a-v1")
     remote.set(URL_A, a1, REV["a"])
-    service.ensure_current()  # schema and an initial tree, before commits start failing
-    monkeypatch.setattr(service, "ensure_schema", lambda: None)  # the guard is per engine object
+    service.ensure_current()  # an initial tree, before commits start failing
     monkeypatch.setattr(service, "engine", CommitFails(service.engine, commit=True))
     with pytest.raises(RuntimeError):
         service.add(label="A", url=URL_A, ref=None, subdir=None)
@@ -407,7 +406,7 @@ def test_missing_revision_files_refuse_a_build_that_would_drop_a_source(world) -
 
 
 def test_disabled_store_refuses_writes_and_creates_nothing(rig, tmp_path) -> None:  # noqa: F811
-    service = SkillSourceService(rig.engine, SourceStore(None, fallback=[tmp_path]), lambda spec: None)
+    service = SkillSourceService(create_remaining_stores(rig.engine), SourceStore(None, fallback=[tmp_path]), lambda spec: None)
     service.ensure_current()
     with pytest.raises(SourceError) as exc:
         service.add(label="A", url=URL_A, ref=None, subdir=None)

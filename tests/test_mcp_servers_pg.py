@@ -16,6 +16,7 @@ from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.service.providers import crypto
 from llm_bawt.service.providers.base import ConnectionRecord
 from tests.private_postgres import private_url
+from tests.store_tables import create_remaining_stores
 
 pytestmark = pytest.mark.integration
 
@@ -27,7 +28,7 @@ def servers(private_pg, monkeypatch):
     admin = create_engine(private_url(private_pg, "postgres"), isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
-    engine = create_engine(private_url(private_pg, name))
+    engine = create_remaining_stores(create_engine(private_url(private_pg, name)))
     SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
     cipher = Fernet(Fernet.generate_key())
     monkeypatch.setattr(crypto, "encrypt", lambda value: cipher.encrypt(value.encode()).decode())

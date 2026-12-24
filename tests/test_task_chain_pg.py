@@ -24,13 +24,11 @@ def chain(private_app_pg):
     from llm_bawt.ops.store import OpsStore
     from tests.scheduler_tables import create_scheduler_tables
     from llm_bawt.task_chain.checker import ChainChecker
-    from llm_bawt.task_chain.schema import ensure_schema
 
     deliveries = InterBotDeliveryStore(private_app_pg)
     engine = deliveries.engine
     OpsStore(private_app_pg)
     create_scheduler_tables(engine)
-    ensure_schema(engine)
     from llm_bawt.approval_models import ToolApprovalRequest
 
     ToolApprovalRequest.__table__.create(engine, checkfirst=True)

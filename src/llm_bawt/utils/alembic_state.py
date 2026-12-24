@@ -5,8 +5,7 @@ use it, whichever starts first. The recorded revision is in one of these states:
 
 * **none**: a fresh database, or one an older release's runtime code built. Every
   revision runs from the start; each is a no-op where its tables already exist.
-* **known**: upgraded to head. Runtime bootstraps whose DDL a revision now owns
-  are skipped.
+* **known**: upgraded to head.
 * **newer** (numbered past this source's head): a newer release migrated it and was
   then rolled back, or this is an older ops image. This source runs on it as it
   is, so a migration must leave the previous release working.
@@ -42,9 +41,6 @@ _OLD_VERSION_TABLE = "alembic_version"
 _cache_lock = threading.Lock()
 # Filled only after a committed startup upgrade; a pre-upgrade read is never cached.
 _upgraded: WeakKeyDictionary[Engine, str] = WeakKeyDictionary()
-# Targets ``owns`` found owned. A database never moves back while a process runs
-# on it, so a True holds; a False can still turn True and is read again.
-_owned: WeakKeyDictionary[Engine, set[str]] = WeakKeyDictionary()
 
 
 class AlembicStateError(RuntimeError):
@@ -111,29 +107,6 @@ def is_at_or_after(current: str | None, target: str) -> bool:
     if _newer(current):
         return True
     return any(r.revision == target for r in _script().iterate_revisions(current, "base"))
-
-
-def owns(engine: Engine | None, target: str) -> bool:
-    """True when a revision at or before the database's state owns ``target``'s DDL.
-
-    False before the app's first upgrade, so a process that got there first still
-    creates its own tables.
-    Raises ``AlembicStateError`` on an invalid state rather than guessing.
-    """
-    if engine is None or engine.dialect.name != "postgresql":
-        return False
-    with _cache_lock:
-        if target in _owned.get(engine, ()):
-            return True
-        current = _upgraded.get(engine)
-    if current is None:
-        with engine.connect() as conn:
-            current = read_revision(conn)
-    owned = is_at_or_after(current, target)
-    if owned:
-        with _cache_lock:
-            _owned.setdefault(engine, set()).add(target)
-    return owned
 
 
 def upgrade_on_startup(engine: Engine | None) -> str | None:
@@ -213,4 +186,3 @@ def upgrade_by_hand() -> None:
 def _reset_cache_for_tests() -> None:
     with _cache_lock:
         _upgraded.clear()
-        _owned.clear()

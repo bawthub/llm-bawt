@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0038_api_balances`.
+Status: **the migrations own every shared table (TASK-3977).** Head is `0039_remaining_stores`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -57,10 +57,11 @@ schedules of early releases kept. A new `JobType` needs a revision that adds its
 `0037_small_stores` owns the event, content provenance, prompt, app secret, phone notice and home audio tables.
 `0038_api_balances` owns `api_balances` and `api_balance_ledger`. An install from before the ledger gets it
 filled from its turn logs, and a balance kept in the `anthropic_api_balance_anchor` setting moves over.
-Nothing creates or alters the 0002 to 0007, 0013 to 0016, 0020 to 0029 and 0033 to 0038 tables at runtime, except that the app creates
-each bot's message partitions when that bot first writes.
-Every other table is still created and altered by the runtime bootstrap (`ensure_*`
-and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
+`0039_remaining_stores` owns the chain check, commit receipt, bot admin call, skill, MCP server, install mail and vault import tables.
+Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
+partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
+v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.
+Stores still write the rows they ship once per process, guarded by `utils/schema.SchemaBootstrapGuard`.
 
 ## Startup behavior
 
@@ -70,7 +71,7 @@ under the runtime schema advisory lock; whichever starts later finds the work do
 - **No revision:** a fresh database, or an install built by an older release's runtime
   code. Every revision runs from `0001_baseline` up. Each must be a no-op where its
   tables already exist.
-- **Known revision:** upgraded to head. Runtime DDL that a revision owns is skipped.
+- **Known revision:** upgraded to head.
   The ops store's current-revision repair still runs every start.
 - **Newer** (numbered past this source's head): the process logs a warning and runs on
   the database as it is. This is an install rolled back to its previous release, or an
@@ -91,8 +92,6 @@ skips the rename and the lock.
 Not covered yet:
 - **Parity.** `target_metadata` is None, so autogenerate is off. The SQLModel
   metadata covers only part of the schema; diffing it would propose dropping real tables.
-- **Full reconstruction.** `alembic upgrade head` on an empty database creates only
-  the families above; every other table still needs the runtime bootstrap.
 
 ## Where schema changes go
 

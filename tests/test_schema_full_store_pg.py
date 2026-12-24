@@ -21,28 +21,27 @@ from tests.full_store_fixture import full_store_db, load_previous_release  # noq
 
 pytestmark = pytest.mark.integration
 
-# Every shared table the migrations and store bootstraps make. Some features add
-# theirs on first use instead.
+# Every shared table the migrations make.
 TABLES = set("""
     access_paths agent_content_lineage agent_content_turns agent_content_write_decisions
-    api_balance_ledger api_balances approval_approver_fanout bawthub_auth_secrets bot_dreams bot_profile_changes bot_profile_tags
-    bot_profiles bot_secret_reveals bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions companion_moment_cursors
+    api_balance_ledger api_balances approval_approver_fanout bawthub_auth_secrets bot_admin_calls bot_dreams bot_profile_changes bot_profile_tags
+    bot_profiles bot_secret_reveals bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions commit_authoring_turns companion_moment_cursors
     companion_moments companion_person_digests delivery_events entity_profile_attributes
     entity_profiles forgotten_messages gate_escalations gate_members gpu_handoff_plans
     gpu_handoff_resolved_video_jobs gpu_handoff_state gpu_handoff_video_jobs gpu_video_calibrations
     guidance_proposals guidance_run_receipts history_read_cursors
     home_audio_jobs home_audio_lane house_retirements inter_bot_deliveries job_runs
-    llm_response_records media_assets media_generations memory_ownership_activations messages
-    message_route_eligibility message_routes recall_evidence_ledgers
+    llm_response_records mcp_server_grants mcp_servers media_assets media_generations memory_ownership_activations messages
+    message_route_eligibility message_routes recall_evidence_ledgers remote_installs remote_outbox
     model_endpoints models new_session_event_outbox notify_log ops_bell_outbox ops_catalog_proposals ops_host_access ops_jobs ops_operation_revisions
     ops_operations ops_release_events ops_release_runs ops_resume_notices playground_artifacts
     playground_retired_blobs playground_versions prompt_occurrences prompt_schedules
     prompt_template_versions prompt_templates quiesce_run_sightings response_audio runtime_settings scheduled_jobs
-    schema_contracts schema_revision session_resumption_receipts sessions system_events system_gates
-    talk_reply_subscriptions tool_approval_decisions tool_approval_policies
+    schema_contracts schema_revision session_resumption_receipts sessions skill_assignments skill_sources system_events system_gates
+    talk_reply_subscriptions task_chain_breaks task_chain_checks task_chain_events tool_approval_decisions tool_approval_policies
     tool_approval_policy_revisions tool_approval_requests tool_call_records
     tool_call_result_payloads turn_changed_files turn_diff_payloads turn_egress_requests turn_logs
-    utility_usage worker_lifecycle_records working_memory_changes working_memory_items
+    utility_usage vault_import_ledger worker_lifecycle_records working_memory_changes working_memory_items
     working_memory_namespaces working_memory_task_purge_audit working_memory_task_suppressions
 """.split())
 
@@ -254,15 +253,13 @@ def test_fresh_and_existing_installs_end_with_the_same_schema(full_store_db):
 
     def previous_release():
         load_previous_release(engine)
-        with engine.begin() as conn:  # tables the running app adds only when it uses them
-            for table in set(inspect(conn).get_table_names()) - tables:
-                conn.exec_driver_sql(f'DROP TABLE "{table}" CASCADE')
+        with engine.begin() as conn:  # v0.1.222 still uses it, so no revision drops it yet
+            conn.exec_driver_sql("DROP TABLE task_chain_holds")
 
     def start():
         bootstrap_full_store(config, engine)  # its first step is the upgrade
 
     fresh = catalog(start)
-    tables = set(inspect(engine).get_table_names())
     existing = catalog(previous_release, start)
     drift = {f"{row['key']} {row['state']}": str(row)[:600] for row in tool["compare"](fresh, existing)}
     # TASK-3997 keeps these two unused columns for one more release. Delete these

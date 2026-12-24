@@ -18,10 +18,8 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Field, SQLModel
 
 from llm_bawt.task_turn_context import TaskTurnContext
-from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 MAX_COMMIT_BYTES = 131_072
-_schema = SchemaBootstrapGuard()
 
 
 class CommitAuthoringTurn(SQLModel, table=True):
@@ -39,13 +37,6 @@ class CommitAuthoringTurn(SQLModel, table=True):
 
 class CommitAttributionConflict(ValueError):
     """An existing commit receipt cannot be reassigned."""
-
-
-def ensure_schema(engine: Engine) -> None:
-    _schema.run(
-        engine, "commit_authoring_turns",
-        lambda conn: SQLModel.metadata.create_all(bind=conn, tables=[CommitAuthoringTurn.__table__]),
-    )
 
 
 def validate_commit(commit_sha: str, commit_base64: str, bot_id: str) -> str:
@@ -78,7 +69,6 @@ def record_commit(
     from sqlalchemy.dialects.postgresql import insert as pg_insert
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-    ensure_schema(engine)
     table = CommitAuthoringTurn.__table__
     insert = sqlite_insert if engine.dialect.name == "sqlite" else pg_insert
     values = {
@@ -103,7 +93,6 @@ def authoring_turns(engine: Engine, revision: str) -> list[tuple[str, str]]:
     Reviews currently have an unqualified targetRevision, so any ambiguity
     across repositories is also unresolved. No prose, branch or tag guessing.
     """
-    ensure_schema(engine)
     table = CommitAuthoringTurn.__table__
     with engine.connect() as conn:
         rows = conn.execute(select(table.c.turn_id, table.c.bot_id).where(

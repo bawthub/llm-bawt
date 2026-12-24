@@ -35,7 +35,6 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..utils.schema import SchemaBootstrapGuard, ensure_relations
 from .source_store import (
     REVISION,
     SOURCE_ID,
@@ -52,39 +51,10 @@ from .source_store import (
 
 CREDENTIALS = ("none", "github")
 
-_RELATIONS = {
-    "skill_sources": """
-        CREATE TABLE IF NOT EXISTS skill_sources (
-            id TEXT PRIMARY KEY,
-            label TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK (kind IN ('git', 'archive')),
-            url TEXT NOT NULL,
-            ref TEXT,
-            subdir TEXT NOT NULL DEFAULT '',
-            credential TEXT NOT NULL DEFAULT 'none' CHECK (credential IN ('none', 'github')),
-            priority INTEGER NOT NULL DEFAULT 100,
-            builtin BOOLEAN NOT NULL DEFAULT false,
-            active_revision TEXT,
-            active_skills JSONB NOT NULL DEFAULT '{}'::jsonb,
-            previous_revision TEXT,
-            previous_skills JSONB,
-            latest_revision TEXT,
-            last_checked_at TIMESTAMPTZ,
-            last_error TEXT,
-            updated_by TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )""",
-}
 _LOCK = "llm_bawt.skill_sources"
-_schema_guard = SchemaBootstrapGuard()
 _COLUMNS = ("id", "label", "kind", "url", "ref", "subdir", "credential", "priority", "builtin",
             "active_revision", "active_skills", "previous_revision", "previous_skills",
             "latest_revision", "last_checked_at", "last_error", "updated_by", "created_at", "updated_at")
-
-
-def _bootstrap(conn) -> None:
-    ensure_relations(conn, _RELATIONS)
 
 
 def _now() -> datetime:
@@ -186,9 +156,6 @@ class SkillSourceService:
 
     # -- reads ---------------------------------------------------------------
 
-    def ensure_schema(self) -> None:
-        _schema_guard.run(self.engine, "skill-sources", _bootstrap)
-
     def _rows(self, conn) -> list[SourceRow]:
         result = conn.execute(text(
             f"SELECT {', '.join(_COLUMNS)} FROM skill_sources ORDER BY priority, created_at, id"))
@@ -205,7 +172,6 @@ class SkillSourceService:
 
     def list(self) -> dict[str, Any]:
         self._require_store()
-        self.ensure_schema()
         with self.engine.connect() as conn:
             rows = self._rows(conn)
         owners = self.store.owners()
@@ -294,13 +260,11 @@ class SkillSourceService:
         """Make the effective tree match the committed sources (fresh volume, interrupted write)."""
         if not self.store.available():
             return
-        self.ensure_schema()
         with self.store.locked():
             self._reconcile_locked()
 
     def rebuild(self) -> dict[str, str]:
         self._require_store()
-        self.ensure_schema()
         with self.store.locked(), self.engine.connect() as conn:
             return self._publish(self._rows(conn))
 
@@ -308,7 +272,6 @@ class SkillSourceService:
             credential: str = "none", priority: int = 100, updated_by: str | None = None,
             kind: str = "git", builtin: bool = False) -> dict[str, Any]:
         self._require_store()
-        self.ensure_schema()
         if credential not in CREDENTIALS:
             raise SourceError(400, "invalid_credential", "Unknown credential.")
         label = (label or "").strip()
@@ -370,7 +333,6 @@ class SkillSourceService:
         """
         if not url or not self.store.available():
             return None
-        self.ensure_schema()
         if not self.default_keys:
             raise SourceError(503, "untrusted_manifest", "No trusted publisher key is configured for the built-in source.")
         spec = archive_spec(url, subdir, self.default_keys)
@@ -399,7 +361,6 @@ class SkillSourceService:
     def check(self, source_id: str) -> dict[str, Any]:
         """Find the remote revision, stage it, and report what would change."""
         self._require_store()
-        self.ensure_schema()
         with self.store.locked():
             with self.engine.connect() as conn:
                 row = self._get(conn, source_id)
@@ -432,7 +393,6 @@ class SkillSourceService:
     def update(self, source_id: str, *, revision: str, updated_by: str | None = None) -> dict[str, Any]:
         """Activate exactly ``revision``, which a check must already have staged."""
         self._require_store()
-        self.ensure_schema()
         if not revision or not REVISION.fullmatch(revision):
             raise SourceError(400, "invalid_revision", "Check for updates and confirm a revision.")
         try:
@@ -485,7 +445,6 @@ class SkillSourceService:
 
     def rollback(self, source_id: str, *, updated_by: str | None = None) -> dict[str, Any]:
         self._require_store()
-        self.ensure_schema()
         with self.store.locked():
             self._reconcile_locked()
             with self.engine.connect() as conn:
@@ -497,7 +456,6 @@ class SkillSourceService:
 
     def remove(self, source_id: str) -> dict[str, Any]:
         self._require_store()
-        self.ensure_schema()
         with self.store.locked():
             def delete(conn) -> SourceRow:
                 row = self._get(conn, source_id, lock=True)

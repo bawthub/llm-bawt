@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 
 from llm_bawt.remote_mail.store import PeerAccountError, RemoteMailStore
 from tests.private_postgres import private_url
+from tests.store_tables import create_remaining_stores
 
 pytestmark = pytest.mark.integration
 
@@ -19,7 +20,7 @@ def store(private_pg, monkeypatch):
     admin = create_engine(private_url(private_pg, "postgres"), isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
-    engine = create_engine(private_url(private_pg, name))
+    engine = create_remaining_stores(create_engine(private_url(private_pg, name)))
     try:
         yield RemoteMailStore(engine)
     finally:
@@ -67,18 +68,6 @@ def test_first_account_owns_an_install_id(store):
         store.seen("a", "evil", account="bob")
     assert store.seen("a", "app", account="alice").label == "hub"
     assert store.seen("a", "app", "hub").name == "app"  # our own connection still reaches it
-
-
-def test_account_column_is_added_to_an_existing_table(store):
-    with store.engine.begin() as conn:
-        conn.execute(text("""CREATE TABLE remote_installs (
-            install_id TEXT PRIMARY KEY, name TEXT NOT NULL, is_self BOOLEAN NOT NULL DEFAULT false,
-            connection_slug TEXT, last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now())"""))
-        conn.execute(text("INSERT INTO remote_installs (install_id, name) VALUES ('a', 'app')"))
-    store.seen("a", "app", account="alice")
-    with pytest.raises(PeerAccountError):
-        store.seen("a", "app", account="bob")
 
 
 def test_prune_deletes_only_old_collected_mail(store):

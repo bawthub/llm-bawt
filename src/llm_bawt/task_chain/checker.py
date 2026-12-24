@@ -48,7 +48,7 @@ from . import prompts
 from .event_notices import wake_owner
 from .evidence import ESCALATION_KIND, OWNER_KIND, gather
 from .rules import card_key, card_refs, is_checked, missing, next_event, owner, running, waits_on
-from .schema import EPOCH_EVENT, ensure_schema
+from .schema import EPOCH_EVENT
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +171,6 @@ class ChainChecker:
         Open breaks alone are worth a board read only with ``recheck_breaks``
         (the timer); new checks or events re-judge them anyway.
         """
-        ensure_schema(self.engine)
         with self.engine.connect() as lock:
             lock.detach()  # held across HTTP calls, so it must not occupy a pool slot
             if not lock.execute(text("SELECT pg_try_advisory_lock(hashtext(:k))"), {"k": LOCK_KEY}).scalar():

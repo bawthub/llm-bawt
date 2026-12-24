@@ -16,34 +16,6 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..utils.schema import SchemaBootstrapGuard, ensure_columns, ensure_relations
-
-_RELATIONS = {
-    "remote_installs": """
-        CREATE TABLE IF NOT EXISTS remote_installs (
-            install_id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            is_self BOOLEAN NOT NULL DEFAULT false,
-            connection_slug TEXT,
-            account TEXT,
-            last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )""",
-    "remote_installs_self": """
-        CREATE UNIQUE INDEX IF NOT EXISTS remote_installs_self ON remote_installs (is_self) WHERE is_self""",
-    "remote_outbox": """
-        CREATE TABLE IF NOT EXISTS remote_outbox (
-            id TEXT PRIMARY KEY,
-            to_install_id TEXT NOT NULL,
-            envelope JSONB NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            delivered_at TIMESTAMPTZ
-        )""",
-    "remote_outbox_pending": """
-        CREATE INDEX IF NOT EXISTS remote_outbox_pending ON remote_outbox (to_install_id, created_at)
-        WHERE delivered_at IS NULL""",
-}
-_schema_guard = SchemaBootstrapGuard()
 FETCH_LIMIT = 20
 MAX_ACKS = 100
 DELIVERED_KEEP_DAYS = 7
@@ -51,11 +23,6 @@ DELIVERED_KEEP_DAYS = 7
 
 class PeerAccountError(ValueError):
     """The install id belongs to another account."""
-
-
-def _bootstrap(conn) -> None:
-    ensure_relations(conn, _RELATIONS)
-    ensure_columns(conn, "remote_installs", {"account": ("TEXT", None)})
 
 
 @dataclass(frozen=True)
@@ -74,7 +41,6 @@ class RemoteMailStore:
         self.engine = engine
 
     def _conn(self):
-        _schema_guard.run(self.engine, "remote-mail", _bootstrap)
         return self.engine.begin()
 
     # --- identity -----------------------------------------------------------

@@ -22,7 +22,7 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0038_api_balances"
+HEAD = "0039_remaining_stores"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -152,7 +152,6 @@ def test_an_early_install_keeps_its_rows_and_settings(make_db):
 
 def test_a_database_without_a_revision_is_upgraded(make_db):
     fresh = make_db()
-    assert alembic_state.owns(fresh, "0002_ops_store") is False
     assert alembic_state.upgrade_on_startup(fresh) == HEAD
 
     existing = make_db()
@@ -200,8 +199,6 @@ def test_invalid_states_fail_closed(make_db, rows):
             conn.execute(text("INSERT INTO schema_revision VALUES (:r)"), {"r": rev})
     with pytest.raises(alembic_state.AlembicStateError):
         alembic_state.upgrade_on_startup(engine)
-    with pytest.raises(alembic_state.AlembicStateError):
-        alembic_state.owns(engine, "0002_ops_store")
 
 
 def test_older_source_runs_on_a_newer_database(make_db):
@@ -213,7 +210,6 @@ def test_older_source_runs_on_a_newer_database(make_db):
     with engine.begin() as conn:
         conn.execute(text("UPDATE schema_revision SET version_num = '9999_from_a_newer_app'"))
     older = new_process(engine)
-    assert alembic_state.owns(older, "0002_ops_store")
     assert ops_store.OpsStore(None, engine=older).list_jobs(limit=1) == []
     assert alembic_state.upgrade_on_startup(older) == "9999_from_a_newer_app"
     older.dispose()

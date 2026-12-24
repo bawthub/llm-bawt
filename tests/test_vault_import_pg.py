@@ -52,9 +52,8 @@ def env(monkeypatch):
     yield engine, store
     with engine.begin() as conn:
         conn.execute(text("DROP SCHEMA IF EXISTS vault CASCADE"))
-        conn.execute(text("DROP TABLE IF EXISTS vault_import_ledger"))
+        conn.execute(text("DELETE FROM vault_import_ledger"))
         conn.execute(text("DELETE FROM runtime_settings WHERE key LIKE 'provider_connection:%'"))
-    VaultImporter._guard.reset_for_tests(engine)
 
 
 def vault_set(engine, name: str, value: str, key: str = KEY) -> None:

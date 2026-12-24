@@ -61,7 +61,6 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine
 
 from llm_bawt.service.providers.base import AUTH_API_KEY, STATUS_CONNECTED, ConnectionRecord, CredentialStore
-from llm_bawt.utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +83,8 @@ CONFLICT = "conflict"
 FAILED = "failed"
 FINAL = frozenset({IMPORTED, SKIPPED_EXISTS, UNMAPPED})
 
-_metadata = MetaData()
 ledger = Table(
-    "vault_import_ledger", _metadata,
+    "vault_import_ledger", MetaData(),
     Column("name", String(128), primary_key=True),
     Column("vault_updated_at", DateTime(timezone=True), nullable=True),
     Column("source_sha256", String(64), nullable=False),
@@ -143,8 +141,6 @@ def _error_code(error: BaseException) -> str:
 class VaultImporter:
     """Copies mapped vault names into the CredentialStore, never overwriting."""
 
-    _guard = SchemaBootstrapGuard()
-
     def __init__(self, engine: Engine, store: CredentialStore, master_key: str | None):
         self.engine = engine
         self.store = store
@@ -184,7 +180,6 @@ class VaultImporter:
 
     # --- ledger --------------------------------------------------------------
     def _ledger(self) -> dict[str, Any]:
-        self._guard.run(self.engine, "vault-import-ledger-v1", lambda conn: _metadata.create_all(conn))
         with self.engine.connect() as conn:
             return {row.name: row for row in conn.execute(select(ledger)).all()}
 
@@ -379,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
 
+    from llm_bawt.utils.alembic_state import upgrade_on_startup
     from llm_bawt.utils.config import Config
     from llm_bawt.utils.db import get_shared_engine
 
@@ -397,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     if not importer.vault_present():
         print(json.dumps({"vault": "absent"}))
         return 0
+    upgrade_on_startup(engine)  # it may run before the app does
     outcomes = importer.run()
     for outcome in outcomes:
         print(json.dumps(outcome.public()))
