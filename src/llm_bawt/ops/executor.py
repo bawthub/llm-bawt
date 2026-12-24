@@ -66,12 +66,9 @@ from . import host_key
 from . import compose_secrets
 from . import import_preflight
 from .compose_render import COMPOSE_SECRETS_RENDER_LABEL, OVERLAY_RENDER_LABEL
-from .execution_mode import EXECUTION_ISOLATED, EXECUTION_PROCESS, EXECUTOR_MODES, snapshot_execution_mode
-from .process_launch import ProcessLauncher
 from .self_target import (SELF_IDENTITY_UNKNOWN, SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError,
                           is_full_container_id, self_target as classify_self_target)
 from .worker_launch import ABANDONED, ContainerLauncher, Liveness, RecoveryRefused, container_worker_name
-from .worker_slots import worker_concurrency
 from .worker import (OPS_JOB_LABEL, QUIESCE_FENCE_LABEL, DockerAPI, atomic_json, is_ops_worker,
                      target_selector, utcnow)
 
@@ -136,15 +133,6 @@ def spec_capability_labels(spec: dict) -> tuple[str, ...]:
     return tuple(labels)
 
 
-def _require_supported_mode(executor, snapshot):
-    try:
-        mode = snapshot_execution_mode(snapshot, executor.kind())
-    except ValueError as exc:
-        raise ExecutorError(str(exc)) from exc
-    if mode not in executor.supported_execution_modes():
-        raise ExecutorError(f"execution_mode {mode!r} is not available on the {executor.kind()} executor")
-
-
 class Executor(ABC):
     @abstractmethod
     def kind(self) -> str: ...
@@ -155,8 +143,8 @@ class Executor(ABC):
     @abstractmethod
     def reconcile(self, **kwargs) -> ReconcileResult: ...
 
-    def execution_settings(self, spec: dict | None = None, execution_mode: str | None = None) -> dict:
-        """Executor pins for a snapshot; ``execution_mode`` selects runtime pins."""
+    def execution_settings(self, spec: dict | None = None, *, verify: bool = False) -> dict:
+        """Executor pins for a snapshot; ``verify`` first proves they can run."""
         return {}
 
     def readiness(self) -> str | None:
@@ -167,15 +155,10 @@ class Executor(ABC):
         """
         return None if self.available() else "executor not available"
 
-    def supported_execution_modes(self) -> frozenset[str]:
-        """The ``execution_mode`` values this executor can run (TASK-1169 S4)."""
-        return EXECUTOR_MODES.get(self.kind(), frozenset())
-
     def preflight(self, snapshot: dict) -> None:
         """Read-only prerequisite validation; no worker may be created here."""
         if not self.available():
             raise ExecutorError("executor not available")
-        _require_supported_mode(self, snapshot)
 
     def inspect_target_image(self, spec: dict) -> str:
         """Image ID the fixed image-action target runs now (approval-time CAS)."""
@@ -406,37 +389,8 @@ class DockerExecutor(Executor):
         # DB-stored ghcr-pull credential; the worker never holds one.
         self._pull_auth = pull_auth or _stored_pull_auth
         self._pulls: dict[str, Future] = {}  # Release image downloads by ref.
-        # TASK-1169 S4: the worker runtime. Isolated mode is the container
-        # launcher; process mode runs the same pinned worker code as a bounded
-        # child of this service. Job-level request/receipt handling stays here.
-        self._launchers = {
-            EXECUTION_ISOLATED: ContainerLauncher(
-                client=lambda: self.client, get_worker=lambda name: self._get_worker(name)),
-            EXECUTION_PROCESS: ProcessLauncher(client=lambda: self.client),
-        }
-
-    def supported_execution_modes(self):
-        return frozenset(self._launchers)
-
-    def process_health(self) -> tuple[int, int, float | None, bool]:
-        """The reconciler's own live child count, slot cap and interpreter pin.
-
-        The reconciler loop verifies its own image via Docker; the health HTTP
-        handler receives only the published sample and never touches Docker.
-        """
-        launcher = self._launchers[EXECUTION_PROCESS]
-        live, oldest = launcher.child_stats()
-        return live, worker_concurrency(), oldest, launcher.interpreter_pinned()
-
-    def _launcher_for(self, snapshot):
-        try:
-            mode = snapshot_execution_mode(snapshot, self.kind())
-        except ValueError as exc:
-            raise ExecutorError(str(exc)) from exc
-        launcher = self._launchers.get(mode)
-        if launcher is None:
-            raise ExecutorError(f"execution_mode {mode!r} is not available on this executor")
-        return launcher
+        self._launcher = ContainerLauncher(
+            client=lambda: self.client, get_worker=lambda name: self._get_worker(name))
 
     def kind(self):
         return "docker"
@@ -451,16 +405,12 @@ class DockerExecutor(Executor):
                 self._client = docker.from_env(timeout=15)
         return self._client
 
-    def execution_settings(self, spec=None, execution_mode=None):
+    def execution_settings(self, spec=None, *, verify=False):
         settings = {"worker_image": self.worker_image, "receipt_volume": self.receipt_volume,
                     "receipt_root": self.receipt_root}
-        if execution_mode is None:
-            return settings
-        launcher = self._launchers.get(execution_mode)
-        if launcher is None:
-            raise ExecutorError(f"execution_mode {execution_mode!r} is not available on this executor")
-        self._check_prerequisites(settings)
-        return {**settings, **launcher.execution_settings(settings)}
+        if verify:
+            self._check_prerequisites(settings)
+        return settings
 
     def inspect_target_image(self, spec):
         try:
@@ -897,9 +847,7 @@ class DockerExecutor(Executor):
     def preflight(self, snapshot):
         if is_release_spec(snapshot.get("spec")):
             raise ExecutorError("release orchestration specs run only on the release executor")
-        launcher = self._launcher_for(snapshot)
         self._check_prerequisites(snapshot["execution"])
-        launcher.preflight(snapshot["execution"])
         action = snapshot["spec"].get("action")
         if action == wake_on_lan.ACTION:
             try:
@@ -932,7 +880,7 @@ class DockerExecutor(Executor):
                 unverifiable="cannot verify the restart-health capability of the ops worker")
         if snapshot.get("quiesce"):
             self.check_quiesce_fence(snapshot["execution"])
-        # TASK-1169 S4c: a self-target the mode cannot survive, after the cheap
+        # TASK-1169 S4c: a self-target the job cannot survive, after the cheap
         # capability refusals and before any image pull, slot or spawn.
         self.self_target(snapshot)
         if action == REMOVE_ACTION:
@@ -1132,7 +1080,7 @@ class DockerExecutor(Executor):
             if path.read_bytes() != raw:
                 raise ExecutorError("immutable request conflict")
             digest = hashlib.sha256(raw).hexdigest()
-            name = self._launcher_for(snapshot).launch(job_id=job_id, settings=settings, directory=directory, digest=digest)
+            name = self._launcher.launch(job_id=job_id, settings=settings, directory=directory, digest=digest)
             return DispatchResult(name, str(directory / "receipt.json"))
         except ExecutorError:
             raise
@@ -1176,9 +1124,9 @@ class DockerExecutor(Executor):
                            "side_effect_unknown": False, "output_tail": None, "error": error})
         return ReconcileResult("failed", error=error, finished_at=finished)
 
-    def _diagnostics(self, snapshot, directory, output_tail_bytes):
-        """The launcher's own evidence for a worker with no terminal receipt, tail-capped."""
-        text = self._launcher_for(snapshot).diagnostics(directory)
+    def _diagnostics(self, job_id, output_tail_bytes):
+        """The worker's own evidence when it left no terminal receipt, tail-capped."""
+        text = self._launcher.diagnostics(job_id)
         return text.encode()[-max(1, output_tail_bytes):].decode(errors="replace") if text else None
 
     def _reconcile_locked(self, *, job_id: str, snapshot: dict, output_tail_bytes=4096,
@@ -1227,8 +1175,8 @@ class DockerExecutor(Executor):
                 return ReconcileResult("lost", output_tail=output, error=message, sequence=ledger)
             try:
                 # A recovery start is a dispatch: re-run the self-target check first.
-                liveness = self._launcher_for(snapshot).probe(
-                    job_id=job_id, directory=directory, digest=digest, settings=snapshot["execution"],
+                liveness = self._launcher.probe(
+                    job_id=job_id, directory=directory, digest=digest,
                     revalidate=lambda: self.self_target(snapshot))
             except RecoveryRefused as exc:
                 result = self._refuse_recovery_start(path, job_id, digest, exc)
@@ -1242,9 +1190,7 @@ class DockerExecutor(Executor):
                 return lost("worker missing; side effects unknown, not replayed")
             if liveness is Liveness.START_UNCONFIRMED:
                 return lost("worker start previously attempted without confirmation; not replayed",
-                            self._diagnostics(snapshot, directory, output_tail_bytes))
-            if liveness is Liveness.DEFERRED:
-                return ReconcileResult(None)  # No attempt/receipt: leave the ledger nonterminal.
+                            self._diagnostics(job_id, output_tail_bytes))
             if liveness is Liveness.STARTED:
                 return ReconcileResult("accepted")
             if liveness is Liveness.EXITED:
@@ -1262,7 +1208,7 @@ class DockerExecutor(Executor):
                 # containers read as finished (TASK-2905).
                 atomic_json(directory / ABANDONED, {"reason": "worker exited without terminal receipt"})
                 return lost("worker exited without terminal receipt; side effects unknown",
-                            self._diagnostics(snapshot, directory, output_tail_bytes))
+                            self._diagnostics(job_id, output_tail_bytes))
             if receipt and receipt.get("state") == "running":
                 progress = receipt.get("progress")
                 return ReconcileResult("running", started_at=receipt.get("started_at"),

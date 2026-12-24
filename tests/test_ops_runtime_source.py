@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from llm_bawt.ops import OpsDispatchError, OpsService
-from llm_bawt.ops.execution_mode import with_card_lines
+from llm_bawt.ops.card_lines import with_card_lines
 from llm_bawt.ops.executor import ConfigCheckError, spec_capability_labels, validate_spec
 from llm_bawt.ops.runtime_source import (
     EXTENDED_CAPABILITY_LABEL, WORKER_CAPABILITY_LABEL, bind_runtime_source, valid_runtime_binding,

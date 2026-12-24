@@ -105,20 +105,8 @@ def test_queue_stale_and_stranded_are_degraded():
     assert "reconciler" in row["reason"]
 
 
-def test_queue_waiting_on_a_full_pool_is_ok_with_a_note():
-    """TASK-2855: every slot busy, so a queued test run is just waiting."""
-    row = check_ops_queue(_store({JOB_QUEUED: [_job("llm-bawt.test-run", submitted=600),
-                                               _job("llm-bawt.test-run", submitted=700)]}),
-                          NOW, worker_pool=lambda _store: (4, 4))
-    assert row["status"] == OK
-    assert row["reason"] == "2 job(s) waiting for a free worker slot, 4 of 4 busy"
-
-
-def test_queue_stale_with_a_free_slot_or_stuck_hold_stays_degraded():
-    # The default pool reader returns None for a free slot, a spawn hold or
-    # an unreadable count; all three keep the stale report.
-    row = check_ops_queue(_store({JOB_QUEUED: [_job("a", submitted=600)]}), NOW,
-                          worker_pool=lambda _store: None)
+def test_queue_stale_is_degraded():
+    row = check_ops_queue(_store({JOB_QUEUED: [_job("a", submitted=600)]}), NOW)
     assert row["status"] == DEGRADED and row["reason"] == "a queued but unclaimed"
 
 
@@ -145,7 +133,7 @@ def test_queue_at_operation_cap_is_waiting_but_a_free_slot_is_degraded():
     store.engine = engine
 
     def check():
-        return check_ops_queue(store, NOW, worker_pool=lambda _store: None)
+        return check_ops_queue(store, NOW)
 
     row = check()
     assert row["status"] == OK
@@ -156,23 +144,6 @@ def test_queue_at_operation_cap_is_waiting_but_a_free_slot_is_degraded():
     row = check()
     assert row["status"] == DEGRADED
     assert row["reason"] == "x.test-run queued but unclaimed (3 jobs)"
-
-
-def test_worker_pool_full_only_when_busy(monkeypatch):
-    from contextlib import contextmanager
-
-    from llm_bawt.ops import worker_slots
-    from llm_bawt.service.health_checks import _worker_pool
-
-    @contextmanager
-    def begin():
-        yield object()
-
-    store = SimpleNamespace(engine=SimpleNamespace(begin=begin))
-    monkeypatch.setattr(worker_slots, "worker_concurrency", lambda: 4)
-    for busy, expected in ((4, (4, 4)), (3, None)):
-        monkeypatch.setattr(worker_slots, "live_worker_slots", lambda _c, b=busy: b)
-        assert _worker_pool(store) == expected
 
 
 def test_overall_takes_worst():

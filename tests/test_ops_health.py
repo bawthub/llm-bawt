@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from llm_bawt.ops.health_collector import ISOLATED_CAPABILITIES, OpsHealthCollector, observe_container
 from llm_bawt.ops.health_http import OpsHealthServer, _HealthProtocol, create_health_app
 from llm_bawt.ops.health_runtime import OpsHealthRuntime
-from llm_bawt.ops.health_state import ExecutorModeSample, HealthSample, OpsHealthState
+from llm_bawt.ops.health_state import HealthSample, OpsHealthState, WorkerSample
 from llm_bawt.ops.reconciler import OpsReconciler
 from tests.hang_guard import finishes
 
@@ -182,7 +182,7 @@ def test_isolated_mode_reports_only_first_party_capabilities(collector):
         "workerImageAvailable": True,
         "capabilityLabels": {name: True for name, _ in ISOLATED_CAPABILITIES},
     }
-    assert modes["process"]["status"] == "down"  # pump has not published yet
+    assert set(modes) == {"isolated"}
     assert client.images.get.call_count == 1
     client.images.get.return_value.attrs["Config"]["Labels"] = {"private": "secret value"}
     probe.collect_docker()
@@ -198,47 +198,24 @@ def test_isolated_mode_reports_only_first_party_capabilities(collector):
     assert "secret" not in json.dumps(isolated)
 
 
-def test_mode_diagnostics_are_non_gating_and_stale_counters_are_hidden():
+def test_worker_diagnostics_are_non_gating_and_stale_ones_are_hidden():
     clock = Clock()
     state = clock.state()
     seed(state)
-    state.publish_mode("process", ExecutorModeSample(state.sample_time(), "ok", live_children=2,
-                                                     bound=2, oldest_started=clock.elapsed - 6))
-    code, body = state.ready()
-    assert code == 200 and body["status"] == "ok"  # isolated was never collected
-    modes = next(check["modes"] for check in body["checks"] if check["name"] == "ops.executor")
-    assert modes["process"]["liveChildren"] == 2 and modes["process"]["bound"] == 2
-    assert modes["process"]["oldestAgeSeconds"] == 6
-    assert modes["isolated"]["status"] == "down"
+
+    def worker():
+        code, body = state.ready()
+        assert code == 200 and body["status"] == "ok"
+        return next(check["modes"]["isolated"] for check in body["checks"] if check["name"] == "ops.executor")
+
+    assert worker()["status"] == "down"  # never collected
+    state.publish_worker(WorkerSample(state.sample_time(), "ok", worker_image_available=True))
+    assert worker()["workerImageAvailable"] is True
     clock.advance(31)
-    seed(state)  # fresh gates, but old mode sample cannot look live
-    code, body = state.ready()
-    assert code == 200
-    process = next(check["modes"]["process"] for check in body["checks"]
-                   if check["name"] == "ops.executor")
-    assert process["status"] == "down" and "stale" in process["reason"]
-    assert process["liveChildren"] is process["bound"] is process["oldestAgeSeconds"] is None
-
-
-def test_reconciler_publishes_its_own_process_launcher():
-    clock = Clock()
-    state = clock.state()
-    seed(state)
-    executor = SimpleNamespace(process_health=Mock(return_value=(2, 4, 94.0, True)))
-    service = SimpleNamespace(executors=lambda: {"docker": executor}, reconcile_active_jobs=Mock(return_value=0))
-    stop = SimpleNamespace(is_set=Mock(side_effect=[False, True]), wait=Mock())
-    OpsReconciler(service, interval=0).run(stop, state)
-    assert executor.process_health.call_count == 1
-    mode = next(check["modes"]["process"] for check in state.ready()[1]["checks"]
-                if check["name"] == "ops.executor")
-    assert (mode["liveChildren"], mode["bound"], mode["oldestAgeSeconds"]) == (2, 4, 6)
-    executor.process_health.return_value = (0, 4, None, False)
-    stop.is_set = Mock(side_effect=[False, True])
-    OpsReconciler(service, interval=0).run(stop, state)
-    mode = next(check["modes"]["process"] for check in state.ready()[1]["checks"]
-                if check["name"] == "ops.executor")
-    assert mode["status"] == "down" and mode["liveChildren"] == 0
-    assert state.ready()[0] == 200
+    seed(state)  # fresh gates, but the old worker sample cannot look current
+    stale = worker()
+    assert stale["status"] == "down" and "stale" in stale["reason"]
+    assert stale["workerImageAvailable"] is stale["capabilityLabels"] is None
 
 
 def test_database_collection_is_read_only_and_failure_is_sanitized():

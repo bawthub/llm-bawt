@@ -5,7 +5,7 @@ import json
 import pytest
 
 from llm_bawt.ops import OpsDispatchError
-from llm_bawt.ops.execution_mode import with_card_lines
+from llm_bawt.ops.card_lines import with_card_lines
 from llm_bawt.ops.runtime_source import bind_runtime_source, valid_runtime_binding
 from llm_bawt.ops.sequence_approval import approval_text
 from llm_bawt.ops import worker

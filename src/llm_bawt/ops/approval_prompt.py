@@ -46,7 +46,7 @@ def approval_text(snapshot: dict) -> str:
         from . import sequence_approval
 
         prompt = sequence_approval.approval_text(snapshot, prefix)
-    from .execution_mode import with_card_lines
+    from .card_lines import with_card_lines
     from .operation_revision import with_safety_lines
 
     return with_safety_lines(with_card_lines(prompt, snapshot), snapshot)

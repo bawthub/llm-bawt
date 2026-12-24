@@ -22,7 +22,7 @@ from tests.test_ops_store import _op_data, _store
 
 def operation(store, name):
     return store.create_operation(_op_data(slug=f"test.sequence-{name}-{uuid.uuid4().hex}",
-                                           execution_mode="isolated", max_concurrent=2))
+                                           max_concurrent=2))
 
 
 def single_snapshot(store, op):

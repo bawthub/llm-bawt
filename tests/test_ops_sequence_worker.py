@@ -199,7 +199,6 @@ def test_reconciliation_retains_ledger_and_never_replays(tmp_path, monkeypatch, 
     snapshot, _, _, _ = fixture(tmp_path, monkeypatch)
     executor, client, single = executor_setup(tmp_path, monkeypatch)
     snapshot["execution"] = single["execution"]
-    snapshot["operation"]["execution_mode"] = snapshot["execution"]["execution_mode"] = "isolated"
     # Admission has its own coverage; this test exercises durable worker launch/reconciliation.
     monkeypatch.setattr(executor, "preflight", lambda snapshot: None)
     # dispatch refuses an existing request, so use its canonical immutable request.

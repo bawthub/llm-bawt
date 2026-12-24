@@ -70,7 +70,7 @@ class AdmissionExecutor(FakeExecutor):
         return [c for c in self.containers.values()
                 if all_labels_match(c.labels, filters["label"])]
 
-    def execution_settings(self, spec=None, execution_mode=None):
+    def execution_settings(self, spec=None, *, verify=False):
         return {"worker_image": self.workers.get((spec or {}).get("container_name"), WORKER)}
 
     def check_spec_capabilities(self, spec):

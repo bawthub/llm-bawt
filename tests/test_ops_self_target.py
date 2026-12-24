@@ -1,4 +1,4 @@
-"""TASK-1169 S4c: self-management requires isolated mode (hermetic)."""
+"""TASK-1169 S4c: jobs that target the ops service itself (hermetic)."""
 from __future__ import annotations
 
 import uuid
@@ -7,12 +7,12 @@ import pytest
 
 from llm_bawt.ops import JOB_ACCEPTED, JOB_QUEUED, OpsDispatchError, OpsService
 from llm_bawt.ops.models import JOB_LOST
-from llm_bawt.ops.execution_mode import SELF_TARGET_CARD_LINE, with_card_lines
+from llm_bawt.ops.card_lines import SELF_TARGET_CARD_LINE, with_card_lines
 from llm_bawt.ops.config_reconcile import ACTION as CONFIG_ACTION
 from llm_bawt.ops.executor import ExecutorError, ReconcileResult
 from llm_bawt.ops.image_deploy import DEPLOY_ACTION, ROLLBACK_ACTION
 from llm_bawt.ops.plan_reconcile import ACTION as PLAN_ACTION
-from llm_bawt.ops.self_target import (SELF_IDENTITY_UNKNOWN, SELF_REQUIRES_ISOLATED, SELF_STOP_UNRECOVERABLE,
+from llm_bawt.ops.self_target import (SELF_IDENTITY_UNKNOWN, SELF_STOP_UNRECOVERABLE,
                                       SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError, self_target)
 from tests.test_ops_executor import JOB as DOCKER_JOB, setup as docker_setup
 from tests.test_ops_service import FakeExecutor, _op_data, _store
@@ -32,10 +32,9 @@ def _inspect(name):
     return CONTAINERS[name]
 
 
-def _snapshot(spec, mode="isolated", args=None, plan=None):
+def _snapshot(spec, args=None, plan=None):
     snapshot = {"spec": spec, "resolved_args": args or {},
-                "execution": {"executor_kind": "docker", "execution_mode": mode},
-                "operation": {"execution_mode": mode}}
+                "execution": {"executor_kind": "docker"}, "operation": {}}
     if plan is not None:
         snapshot["plan"] = {"targets": [{"spec": target} for target in plan]}
     return snapshot
@@ -59,23 +58,23 @@ def _refused(snapshot, **kwargs):
     ({"action": "restart", "compose_project": "ops", "compose_service_from_arg": "service"},
      {"service": "reconciler"}),
 ])
-def test_a_process_job_on_the_ops_service_is_refused_however_it_names_it(spec, args):
-    assert _refused(_snapshot(spec, "process", args)) == SELF_REQUIRES_ISOLATED
+def test_a_job_on_the_ops_service_is_recognised_however_it_names_it(spec, args):
+    assert _classify(_snapshot(spec, args)) == "Compose service ops/reconciler"
 
 
 def test_the_same_service_name_in_another_project_is_not_the_ops_service():
     spec = {"action": "restart", "container_name": "other-project-reconciler"}
-    assert _classify(_snapshot(spec, "process")) is None
+    assert _classify(_snapshot(spec)) is None
     spec = {"action": "restart", "compose_project": "elsewhere", "compose_service": "reconciler"}
-    assert _classify(_snapshot(spec, "process")) is None
+    assert _classify(_snapshot(spec)) is None
 
 
 @pytest.mark.parametrize("spec", [
     {"action": "stop", "container_name": "reconciler-alias"},
     {"action": "remove", "container_name_from_arg": "target", "compose_project": "ops"},
 ])
-def test_an_isolated_job_that_would_leave_the_ops_service_down_is_refused(spec):
-    assert _refused(_snapshot(spec, "isolated", {"target": "ops-reconciler-1"})) == SELF_STOP_UNRECOVERABLE
+def test_a_job_that_would_leave_the_ops_service_down_is_refused(spec):
+    assert _refused(_snapshot(spec, {"target": "ops-reconciler-1"})) == SELF_STOP_UNRECOVERABLE
 
 
 @pytest.mark.parametrize("spec", [
@@ -85,7 +84,7 @@ def test_an_isolated_job_that_would_leave_the_ops_service_down_is_refused(spec):
     {"action": ROLLBACK_ACTION, "container_name": "ops-reconciler-1", "compose_project": "ops",
      "compose_service": "reconciler"},
 ])
-def test_isolated_self_restart_and_image_actions_are_allowed_and_named(spec):
+def test_self_restart_and_image_actions_are_allowed_and_named(spec):
     assert _classify(_snapshot(spec)) == "Compose service ops/reconciler"
 
 
@@ -93,22 +92,21 @@ def test_a_service_plan_is_classified_through_its_bound_targets():
     plan = {"action": PLAN_ACTION}
     targets = [{"action": CONFIG_ACTION, "container_name": "web"},
                {"action": CONFIG_ACTION, "container_name": "reconciler-alias"}]
-    assert _refused(_snapshot(plan, "process", plan=targets)) == SELF_REQUIRES_ISOLATED
     assert _classify(_snapshot(plan, plan=targets)) == "Compose service ops/reconciler"
-    assert _classify(_snapshot(plan, "process", plan=targets[:1])) is None
-    assert _refused(_snapshot(plan, "process")) == SELF_TARGET_UNVERIFIABLE
+    assert _classify(_snapshot(plan, plan=targets[:1])) is None
+    assert _refused(_snapshot(plan)) == SELF_TARGET_UNVERIFIABLE
 
 
 def test_a_job_on_another_container_is_not_a_self_target():
-    assert _classify(_snapshot({"action": "restart", "container_name": "web"}, "process")) is None
+    assert _classify(_snapshot({"action": "restart", "container_name": "web"})) is None
 
 
 def test_pull_touches_no_container():
-    assert _classify(_snapshot({"action": "pull", "container_name": "reconciler-alias"}, "process")) is None
+    assert _classify(_snapshot({"action": "pull", "container_name": "reconciler-alias"})) is None
 
 
 def test_an_uninspectable_target_and_an_unknown_own_identity_both_fail_closed():
-    assert _refused(_snapshot({"action": "restart", "container_name": "gone"}, "process")) == SELF_TARGET_UNVERIFIABLE
+    assert _refused(_snapshot({"action": "restart", "container_name": "gone"})) == SELF_TARGET_UNVERIFIABLE
 
     def unknown():
         raise SelfTargetError(SELF_IDENTITY_UNKNOWN, "cannot inspect own container")
@@ -124,8 +122,6 @@ def _docker(tmp_path, monkeypatch, *, own_labels):
     own.id, own.labels = OWN_ID, own_labels
     target = client.containers.rows.setdefault("app", type(own)())
     target.id = "a" * 64
-    snapshot["execution"]["execution_mode"] = "process"
-    snapshot["operation"] = {"execution_mode": "process"}
     return executor, client, snapshot
 
 
@@ -139,14 +135,15 @@ def test_the_docker_executor_reads_its_own_identity_once(tmp_path, monkeypatch):
     client.containers.rows["app"].labels = dict(client.containers.rows["app"].labels,
                                                 **{"com.docker.compose.project": "ops",
                                                    "com.docker.compose.service": "reconciler"})
-    with pytest.raises(ExecutorError, match=SELF_REQUIRES_ISOLATED):
-        executor.self_target(snapshot)
+    assert executor.self_target(snapshot) == "Compose service ops/reconciler"
 
 
-def test_the_docker_preflight_refuses_a_self_target_by_its_full_id(tmp_path, monkeypatch):
+def test_the_docker_executor_knows_itself_by_its_full_id(tmp_path, monkeypatch):
     executor, client, snapshot = _docker(tmp_path, monkeypatch, own_labels={})
     snapshot["spec"] = {"action": "restart", "container_name": "fake-app"}
-    with pytest.raises(ExecutorError, match=SELF_REQUIRES_ISOLATED):
+    assert executor.self_target(snapshot) == f"container {OWN_ID}"
+    snapshot["spec"] = {"action": "stop", "container_name": "fake-app"}
+    with pytest.raises(ExecutorError, match=SELF_STOP_UNRECOVERABLE):
         executor.self_target(snapshot)
     snapshot["spec"] = {"action": "restart", "container_name": "app"}
     assert executor.self_target(snapshot) is None
@@ -180,35 +177,31 @@ class SelfAwareExecutor(FakeExecutor):
         self.self_target(snapshot)
 
 
-def _service(mode, script, containers=None):
+def _service(script, containers=None):
     store = _store()
-    store.create_operation(_op_data(slug="test.self", execution_mode=mode, command_script=script))
+    store.create_operation(_op_data(slug="test.self", command_script=script))
     executor = SelfAwareExecutor(containers)
     return OpsService(store, executor=executor), store, executor
 
 
-@pytest.mark.parametrize("mode, script, code", [
-    ("process", '{"action":"restart","container_name":"reconciler-alias"}', SELF_REQUIRES_ISOLATED),
-    ("isolated", '{"action":"stop","container_name":"reconciler-alias"}', SELF_STOP_UNRECOVERABLE),
-])
-def test_prepare_refuses_a_self_target_before_any_approval_card(mode, script, code):
-    service, _, _ = _service(mode, script)
+def test_prepare_refuses_a_self_stop_before_any_approval_card():
+    service, _, _ = _service('{"action":"stop","container_name":"reconciler-alias"}')
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation("test.self", {"target": "a"})
-    assert caught.value.code == code
+    assert caught.value.code == SELF_STOP_UNRECOVERABLE
 
 
-def test_an_isolated_self_restart_is_prepared_and_the_card_names_it():
-    service, _, _ = _service("isolated", '{"action":"restart","container_name":"reconciler-alias"}')
+def test_a_self_restart_is_prepared_and_the_card_names_it():
+    service, _, _ = _service('{"action":"restart","container_name":"reconciler-alias"}')
     snapshot = service.prepare_invocation("test.self", {"target": "a"})
     assert snapshot["self_target"] == "Compose service ops/reconciler"
     assert SELF_TARGET_CARD_LINE in with_card_lines("Restart it?", snapshot)
-    other, _, _ = _service("isolated", '{"action":"restart","container_name":"web"}')
+    other, _, _ = _service('{"action":"restart","container_name":"web"}')
     assert "self_target" not in other.prepare_invocation("test.self", {"target": "a"})
 
 
 def test_a_target_that_became_the_ops_service_after_prepare_is_refused_at_claim():
-    service, store, executor = _service("process", '{"action":"restart","container_name":"web"}')
+    service, store, executor = _service('{"action":"stop","container_name":"web"}')
     calls = []
 
     def renamed(name):  # Not the ops service at prepare; it is by dispatch.
@@ -218,8 +211,8 @@ def test_a_target_that_became_the_ops_service_after_prepare_is_refused_at_claim(
     job = service.dispatch_job(operation_slug="test.self", args={"target": "a"},
                                idempotency_key=uuid.uuid4().hex)
     row = store.get_job(job["id"])
-    assert row.state == JOB_QUEUED and row.worker_slot_at is None
-    assert row.error_text.startswith(SELF_REQUIRES_ISOLATED)
+    assert row.state == JOB_QUEUED
+    assert row.error_text.startswith(SELF_STOP_UNRECOVERABLE)
     assert executor.dispatch_calls == []
     executor.self_target = lambda snapshot: None  # Back to another container: it runs.
     service.get_job_status(job["id"])
@@ -317,7 +310,7 @@ def test_the_abandoned_fence_alone_stops_a_created_worker_start_without_revalida
 
 def test_a_lost_refusal_is_terminal_for_the_service_and_a_late_receipt_is_not_imported():
     # The contract a prior-attempt refusal relies on: lost is terminal, never reopened.
-    service, store, executor = _service("isolated", '{"action":"restart","container_name":"web"}')
+    service, store, executor = _service('{"action":"restart","container_name":"web"}')
     job = service.dispatch_job(operation_slug="test.self", args={"target": "a"},
                                idempotency_key=uuid.uuid4().hex)
     executor.next_reconcile = ReconcileResult(

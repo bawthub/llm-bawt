@@ -7,9 +7,7 @@ those tables are skipped; the ops store's ongoing current-revision repair still
 runs at startup.
 
 This calls the same idempotent bootstrap functions the runtime path uses, so the
-two paths cannot diverge while both exist. Each data transition runs only when
-its column is added: the TASK-1169 execution_mode legacy mapping and the
-gate_plan_key backfill. Existing values are never rewritten. On a database whose
+two paths cannot diverge while both exist. Existing values are never rewritten. On a database whose
 runtime bootstrap already ran (live), this is a no-op.
 
 Online only: the bootstraps inspect the live catalog, so --sql cannot render it.

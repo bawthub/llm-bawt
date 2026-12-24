@@ -3,13 +3,11 @@ from __future__ import annotations
 
 import errno
 import json
-import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.ops import catalog_drift, control_client, control_http, process_launch as pl, sequence
+from llm_bawt.ops import catalog_drift, control_client, control_http, sequence
 from llm_bawt.ops.control_protocol import CLIENT_TIMEOUT_SECONDS, SERVER_BUDGET_SECONDS
 from llm_bawt.ops.dev_config_reconcile import _MEMORY_TEXT, memory_text
 from llm_bawt.ops.restart_health import RestartUnhealthy, wait_healthy
@@ -128,23 +126,6 @@ def test_a_failed_step_is_still_reported_failed():
                           execute=execute, checkpoint=lambda _l: None, sleep=lambda _s: None)
     step = ledger["steps"][0]
     assert (step["state"], step["exit"], step["health"]) == ("failed", 1, {"state": "failed"})
-
-
-# -- process launch: diagnostics that cannot be written ----------------------
-
-def test_an_exited_child_is_finalized_even_when_its_output_cannot_be_written(tmp_path, monkeypatch):
-    popen = subprocess.Popen([sys.executable, "-c", "print('x')"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    child = pl._Child(popen=popen, attempt=1)
-    launcher = pl.ProcessLauncher(client=lambda: None, boot_id=lambda: "boot")
-    launcher._children["job"] = child
-
-    def full_disk(*_a, **_k):
-        raise OSError(errno.ENOSPC, "no space")
-    monkeypatch.setattr(pl, "atomic_json", full_disk)
-    with pytest.raises(OSError):
-        launcher._supervise("job", child, tmp_path, "digest", 30, 1024)
-    assert child.done.is_set()
-    assert launcher.child_stats() == (0, None)
 
 
 # -- catalog drift: whitespace before stored JSON ----------------------------

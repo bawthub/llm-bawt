@@ -106,21 +106,6 @@ def _age_seconds(ts: datetime | None, now: datetime) -> float | None:
     return (now - ts).total_seconds()
 
 
-def _worker_pool(store) -> tuple[int, int] | None:
-    """(busy, limit) when every worker slot is taken, else None: a queued job
-    then really is waiting for a slot."""
-    from ..ops.worker_slots import live_worker_slots, worker_concurrency
-
-    try:
-        with store.engine.begin() as conn:
-            busy = live_worker_slots(conn)
-    except Exception:  # noqa: BLE001 - unknown pool: keep the stale report
-        logger.debug("ops.queue: worker slot count unavailable", exc_info=True)
-        return None
-    limit = worker_concurrency()
-    return (busy, limit) if busy >= limit else None
-
-
 def _operation_cap(store, job) -> tuple[int, int] | None:
     """(running, cap) when the job's operation is at its own max_concurrent,
     by the same rule that refuses the claim, else None."""
@@ -137,14 +122,13 @@ def _operation_cap(store, job) -> tuple[int, int] | None:
     return (len(holders), cap) if cap is not None and len(holders) >= cap else None
 
 
-def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_pool,
-                    operation_cap=_operation_cap) -> dict:
+def check_ops_queue(store, now: datetime | None = None, *, operation_cap=_operation_cap) -> dict:
     """Jobs the pipeline should have moved but has not.
 
     blocked  = QUEUED with a preflight error (operator must fix prerequisites)
     stale    = QUEUED, no error, unclaimed past QUEUED_STALE_SECONDS while it
-               could run: its operation is below its own cap (TASK-3824) and a
-               worker slot is free (TASK-2855). Otherwise it is only waiting.
+               could run: its operation is below its own cap (TASK-3824).
+               Otherwise it is only waiting.
     stranded = active but not reconciled recently (reconciler not running)
 
     Jobs of one operation with the same problem share one line.
@@ -175,15 +159,9 @@ def check_ops_queue(store, now: datetime | None = None, *, worker_pool=_worker_p
         running, limit = caps[0]
         waiting = "1 job waiting its turn" if len(caps) == 1 else f"{len(caps)} jobs waiting their turn"
         problems.append(f"{slug}: {waiting}, {running} of {limit} running")
-    stale = free
-    pool = worker_pool(store) if stale else None
-    if pool is not None:
-        busy, limit = pool
-        problems.append(f"{len(stale)} job(s) waiting for a free worker slot, {busy} of {limit} busy")
-    else:
-        for job in stale:
-            status = max(status, DEGRADED, key=_RANK.__getitem__)
-            problems.append(f"{job.operation_slug} queued but unclaimed")
+    for job in free:
+        status = max(status, DEGRADED, key=_RANK.__getitem__)
+        problems.append(f"{job.operation_slug} queued but unclaimed")
     for state in (JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING):
         for job in store.list_jobs(state=state, limit=None):
             seen = job.last_reconcile_at or job.dispatched_at or job.submitted_at

@@ -1,21 +1,17 @@
-"""How a DockerExecutor job's worker is started and observed (TASK-1169 S4).
+"""How a DockerExecutor job's worker container is started and observed.
 
 The executor owns everything job-level: the immutable request, the receipt and
-the mapping to job states. A :class:`WorkerLauncher` owns only the worker's
+the mapping to job states. :class:`ContainerLauncher` owns only the worker's
 runtime: starting the one-shot ``worker.run`` for a published request, and
-reporting whether that worker is still alive. Every launcher runs the same
-worker against the same request, receipt and lock files, so the receipt is the
-only outcome either can report.
+reporting whether that worker is still alive. The receipt is the only outcome.
 
-:class:`ContainerLauncher` is the ``isolated`` mode: one deterministic, locked-down
-container per job from the pinned worker image, moved here unchanged from
-``DockerExecutor``.
+Every Docker job runs in its own deterministic, locked-down container from the
+pinned worker image, so it outlives a restart of the ops service.
 """
 from __future__ import annotations
 
 import fcntl
 import re
-from abc import ABC, abstractmethod
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
@@ -30,43 +26,14 @@ class Liveness(Enum):
     MISSING = "missing"                      # no worker exists for this job
     START_UNCONFIRMED = "start_unconfirmed"  # a start was attempted, never confirmed
     STARTED = "started"                      # an unstarted worker was started just now
-    DEFERRED = "deferred"                    # transient spawn fence; no attempt consumed
     EXITED = "exited"                        # the worker has ended
     ALIVE = "alive"                          # the worker is running
 
 
-class WorkerLauncher(ABC):
-    """One way to run ``worker.run`` for a published job request."""
-
-    @abstractmethod
-    def launch(self, *, job_id: str, settings: dict, directory: Path, digest: str) -> str:
-        """Start (or adopt) the job's worker; return its stable handle name."""
-
-    @abstractmethod
-    def probe(self, *, job_id: str, directory: Path, digest: str, settings: dict | None = None,
-              revalidate: Callable[[], None] | None = None) -> Liveness:
-        """Observe the job's worker. May start a never-started worker exactly once.
-
-        ``revalidate`` runs immediately before any such recovery start and
-        refuses it by raising (the dispatch preflight's self-target check,
-        TASK-1169 S4c); observation and receipt reads never call it."""
-
-    def execution_settings(self, settings: dict) -> dict:
-        """Extra snapshot pins this runtime needs at prepare; none by default."""
-        return {}
-
-    def preflight(self, settings: dict) -> None:
-        """Refuse before dispatch if the approved runtime pins no longer hold."""
-
-    def diagnostics(self, directory: Path) -> str | None:
-        """Bounded evidence for a worker that ended without a terminal receipt."""
-        return None
-
-
 #: The one never-start-again fence of a job (TASK-1169 S4c). Written in a
 #: single fsynced ``atomic_json`` and read under the job's ``submission.lock``
-#: (held by every dispatch and reconcile) before every start: dispatch, the
-#: created-container start and the process respawn.
+#: (held by every dispatch and reconcile) before every start: dispatch and the
+#: created-container start.
 ABANDONED = "abandoned.json"
 
 
@@ -107,8 +74,8 @@ def container_worker_name(job_id: str) -> str:
     return f"llm-bawt-ops-{job_id}"
 
 
-class ContainerLauncher(WorkerLauncher):
-    """Isolated mode: a deterministic one-shot worker container per job."""
+class ContainerLauncher:
+    """A deterministic one-shot worker container per job."""
 
     def __init__(self, *, client: Callable[[], Any], get_worker: Callable[[str], Any]):
         # Both are late-bound so the executor's lazy client and its worker
@@ -151,7 +118,7 @@ class ContainerLauncher(WorkerLauncher):
         self._start_created_once(worker, directory)
         return name
 
-    def probe(self, *, job_id, directory, digest, settings=None, revalidate=None):
+    def probe(self, *, job_id, directory, digest, revalidate=None):
         worker = self._get_worker(container_worker_name(job_id))
         if worker is None:
             return Liveness.MISSING
@@ -166,6 +133,18 @@ class ContainerLauncher(WorkerLauncher):
         if worker.status in ("exited", "dead", "removing"):
             return Liveness.EXITED
         return Liveness.ALIVE
+
+    def diagnostics(self, job_id) -> str | None:
+        """Exit code and last output of a worker that left no terminal receipt."""
+        try:
+            worker = self._get_worker(container_worker_name(job_id))
+            if worker is None:
+                return None
+            code = ((worker.attrs or {}).get("State") or {}).get("ExitCode")
+            tail = worker.logs(tail=100).decode(errors="replace").strip()
+        except Exception as exc:  # noqa: BLE001 - evidence only; the outcome is already decided
+            return f"worker output unavailable: {type(exc).__name__}"
+        return f"worker exit code {code}\n{tail}".strip()
 
     @staticmethod
     def _start_created_once(worker, directory, revalidate=None):

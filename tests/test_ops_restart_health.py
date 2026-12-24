@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.ops.executor import ExecutorError, validate_spec
-from llm_bawt.ops.process_launch import WORKER_FILES
 from llm_bawt.ops.restart_health import HEALTH_KEYS, WORKER_CAPABILITY_LABEL, RestartUnhealthy
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import DockerAPI, run
@@ -147,7 +146,6 @@ def test_worker_image_carries_the_module_and_the_label():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/restart_health.py" in dockerfile
     assert f'LABEL {WORKER_CAPABILITY_LABEL}="1"' in dockerfile
-    assert "restart_health.py" in WORKER_FILES
 
 
 @pytest.mark.parametrize("labels,ok", [({}, False), ({WORKER_CAPABILITY_LABEL: "1"}, True)])

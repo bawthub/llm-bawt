@@ -36,7 +36,6 @@ import os
 import re
 from typing import Any
 
-from .execution_mode import EXECUTION_ISOLATED
 from .models import (
     EXECUTOR_DOCKER,
     EXECUTOR_FREEZE,
@@ -951,7 +950,6 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
         ),
         "enabled": False,
         "executor_kind": EXECUTOR_FREEZE,
-        "execution_mode": "process",
         "target_host": "",
         "working_directory": None,
         "command_script": _spec(action="operator_freeze", op="freeze"),
@@ -976,7 +974,6 @@ _FREEZE_SEEDS: list[dict[str, Any]] = [
         "description": "Release a freeze opened by the freeze operation, by its gate id.",
         "enabled": False,
         "executor_kind": EXECUTOR_FREEZE,
-        "execution_mode": "process",
         "target_host": "",
         "working_directory": None,
         "command_script": _spec(action="operator_freeze", op="thaw"),
@@ -1063,8 +1060,6 @@ def _test_run_seed(repo: str) -> dict[str, Any]:
                         "throwaway database where needed. The result wakes the bot that asked."),
         "enabled": bool(source and image),
         "executor_kind": EXECUTOR_DOCKER,
-        # An hour-long run must not hold one of the ops service's few child slots.
-        "execution_mode": EXECUTION_ISOLATED,
         "target_host": "",
         "working_directory": None,
         "command_script": _spec(action="test_run", repo=repo, source_path=source or "/unset",

@@ -14,7 +14,6 @@ from llm_bawt.ops import wake_on_lan as wol
 from llm_bawt.ops.executor import ExecutorError, validate_spec
 from llm_bawt.ops.gpu_guard import gpu_voice_target
 from llm_bawt.ops.models import OpsOperation
-from llm_bawt.ops.process_launch import WORKER_FILES
 from llm_bawt.ops.self_target import self_target
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.ops.worker import run
@@ -250,9 +249,9 @@ def test_no_local_container_or_gpu_target():
     assert self_target(snapshot(), own=lambda: object(), inspect=lambda _: pytest.fail("no target")) is None
 
 
-def test_packaged_in_container_and_process_workers():
+def test_packaged_in_the_worker_image():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker/Dockerfile.ops-worker").read_text()
-    assert "src/llm_bawt/ops/wake_on_lan.py" in dockerfile and "wake_on_lan.py" in WORKER_FILES
+    assert "src/llm_bawt/ops/wake_on_lan.py" in dockerfile
     assert f'LABEL {wol.WORKER_CAPABILITY_LABEL}="1"' in dockerfile
 
 

@@ -23,7 +23,6 @@ from . import compose_secrets, host_key, sequence
 from .executor import (ConfigCheckError, DockerExecutor, Executor, ExecutorError, QuiesceFenceUnsupported,
                        ReleaseImagePulling,
                        validate_spec)
-from .execution_mode import snapshot_execution_mode
 from .operation_revision import OperationChanged, changed_reason
 from .gpu_guard import (GPU_VOICE_SERVICES, STOP_ACTION, GpuGuardUnverifiable, gpu_voice_stop_target,
                         gpu_voice_target, handoff_only_service)
@@ -404,12 +403,9 @@ class OpsService:
         execution = {key: getattr(op, key) for key in ("executor_kind", "target_host", "run_as_user",
             "working_directory", "timeout_seconds", "start_delay_seconds", "max_output_bytes", "max_concurrent")}
         try:
-            # TASK-1169 S4: the row's mode, pinned with the approval like the
-            # rest, together with whatever that runtime needs pinned.
-            execution.update(executor.execution_settings(spec, op.execution_mode))
+            execution.update(executor.execution_settings(spec, verify=True))
         except ExecutorError as exc:
             raise OpsDispatchError("target_unavailable", str(exc)) from exc
-        execution["execution_mode"] = op.execution_mode
         snapshot = {"snapshot_version": 1, "operation": op.to_api(), "spec": spec,
                     "schema": json.loads(op.args_schema_json), "defaults": json.loads(op.args_defaults_json),
                     "input_args": {} if args is None else args, "resolved_args": merged, "execution": execution}
@@ -590,7 +586,6 @@ class OpsService:
                         "start_delay_seconds", "max_output_bytes", "max_concurrent"):
                 if detached["execution"][key] != op[key]:
                     raise ValueError(f"snapshot execution {key} mismatch")
-            snapshot_execution_mode(detached)  # legacy, or coherent in both copies
             if detached.get("quiesce") != quiesce_binding(op, detached["resolved_args"]):
                 raise ValueError("snapshot quiesce binding mismatch")
             if detached["spec"]["action"] == sequence.ACTION:
@@ -717,11 +712,6 @@ class OpsService:
             raise OpsDispatchError("operation_disabled", "operation is currently disabled or deleted")
         if reason := changed_reason(snapshot["operation"], current.to_api()):
             raise OpsDispatchError("operation_changed", reason)
-        if current.execution_mode != snapshot_execution_mode(snapshot):
-            # An approval runs where it was approved (a pre-S4 Docker one
-            # isolated), but only while the row still says so: an admin move
-            # to another mode needs a new approval.
-            raise OpsDispatchError("snapshot_invalid", "snapshot execution execution_mode mismatch")
         op = OpsOperation(**{k: v for k, v in snapshot["operation"].items()
                              if k not in {"created_at", "updated_at", "soft_deleted_at"}})
         self._require_gpu_handoff(snapshot, create_fence)

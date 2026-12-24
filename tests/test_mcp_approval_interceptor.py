@@ -105,7 +105,7 @@ def _server(store, order, executed, *, approval_required=True):
     ops.prepare_invocation = lambda operation, args: {
         "operation": {"slug": operation, "version": 1, "risk_level": "medium"},
         "spec": {"action": "restart", "container_name": "fixture"},
-        "resolved_args": args, "execution": {"timeout_seconds": 60, "execution_mode": "process"},
+        "resolved_args": args, "execution": {"timeout_seconds": 60},
     }
     mcp = ApprovalAwareFastMCP(
         "test",

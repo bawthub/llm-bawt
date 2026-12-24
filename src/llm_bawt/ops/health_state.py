@@ -63,36 +63,26 @@ class HealthSample:
 
 
 @dataclass(frozen=True)
-class ExecutorModeSample:
-    """Optional diagnostics; never an independent /health/ready gate.
+class WorkerSample:
+    """The worker image; diagnostics, never an independent /health/ready gate.
 
-    The oldest child start is monotonic. Labels contain only first-party
-    capability names and booleans, never Docker label values or worker IDs.
+    Labels contain only first-party capability names and booleans, never
+    Docker label values or worker IDs.
     """
 
     sampled: SampleTime
     status: str
     reason: str | None = None
-    live_children: int | None = None
-    bound: int | None = None
-    oldest_started: float | None = None
     worker_image_available: bool | None = None
     capability_labels: tuple[tuple[str, bool], ...] = ()
 
-    def to_api(self, mode: str, *, now: SampleTime, unavailable: str | None):
+    def to_api(self, *, unavailable: str | None):
         fresh = unavailable is None
-        body = {"status": self.status if fresh else "down", "reason": unavailable or self.reason,
-                "runtime": mode}
-        if mode == "process":
-            body.update({"liveChildren": self.live_children if fresh else None,
-                         "bound": self.bound if fresh else None,
-                         "oldestAgeSeconds": (max(0, round(now.monotonic - self.oldest_started, 3))
-                                              if fresh and self.oldest_started is not None else None)})
-        else:
-            body.update({"workerImageAvailable": self.worker_image_available if fresh else None,
-                         "capabilityLabels": (dict(self.capability_labels)
-                                              if fresh and self.status == "ok" else None)})
-        return body
+        return {"status": self.status if fresh else "down", "reason": unavailable or self.reason,
+                "runtime": "isolated",
+                "workerImageAvailable": self.worker_image_available if fresh else None,
+                "capabilityLabels": (dict(self.capability_labels)
+                                     if fresh and self.status == "ok" else None)}
 
 
 @dataclass(frozen=True)
@@ -150,9 +140,7 @@ class OpsHealthState:
         self._version = time.time_ns() // 1_000_000
         initial = HealthSample(self.sample_time(), "down", "not yet collected")
         self._samples = dict.fromkeys(("database", "docker", "ops.executor", "reconciler.loop"), initial)
-        # A dormant mode may be unconfigured while the other mode can run.
-        self._modes = dict.fromkeys(("process", "isolated"),
-                                    ExecutorModeSample(initial.sampled, "down", "not yet collected"))
+        self._worker = WorkerSample(initial.sampled, "down", "not yet collected")
         self._catalog = CatalogSample(initial.sampled, "down", "not yet collected")
         self._stopping = False
 
@@ -164,7 +152,8 @@ class OpsHealthState:
             if name not in self._samples:
                 raise ValueError("unknown health capability")
             if not self._stopping:
-                self._swap(self._samples, name, sample)
+                self._note_change(self._samples[name], sample)
+                self._samples[name] = sample
 
     def confirm(self, name: str):
         """Re-stamp the last sample: its producer is mid-pass, not silent."""
@@ -173,18 +162,16 @@ class OpsHealthState:
             if not self._stopping:
                 self._samples[name] = replace(self._samples[name], sampled=now)
 
-    def publish_mode(self, mode: str, sample: ExecutorModeSample):
-        if mode not in ("process", "isolated"):
-            raise ValueError("unknown executor mode")
+    def publish_worker(self, sample: WorkerSample):
         with self._lock:
             if not self._stopping:
-                self._swap(self._modes, mode, sample)
+                self._note_change(self._worker, sample)
+                self._worker = sample
 
     def publish_catalog(self, sample: CatalogSample):
         with self._lock:
             if not self._stopping:
-                if replace(sample, sampled=self._catalog.sampled) != self._catalog:
-                    self._bump()
+                self._note_change(self._catalog, sample)
                 self._catalog = sample
 
     def confirm_catalog(self, now: SampleTime):
@@ -197,12 +184,10 @@ class OpsHealthState:
             if not self._stopping and self._catalog.status == "ok":
                 self._catalog = replace(self._catalog, sampled=now)
 
-    def _swap(self, table, key, sample):
+    def _note_change(self, old, sample):
         """Caller holds the lock. Notify only when more than ``sampled`` changed."""
-        old = table[key]
-        if type(old) is not type(sample) or replace(sample, sampled=old.sampled) != old:
+        if replace(sample, sampled=old.sampled) != old:
             self._bump()
-        table[key] = sample
 
     def _bump(self):
         self._version += 1
@@ -232,8 +217,8 @@ class OpsHealthState:
             for name in ("docker", "ops.executor"):
                 if fresh(self._samples[name]):
                     self._samples[name] = replace(self._samples[name], sampled=now)
-            if fresh(self._modes["isolated"]):
-                self._modes["isolated"] = replace(self._modes["isolated"], sampled=now)
+            if fresh(self._worker):
+                self._worker = replace(self._worker, sampled=now)
 
     def catalog_ok(self):
         """True when the last catalog read succeeded."""
@@ -241,11 +226,11 @@ class OpsHealthState:
             return self._catalog.status == "ok"
 
     def docker_ok(self):
-        """True when the last docker, ops.executor and isolated publishes were ok."""
+        """True when the last docker, ops.executor and worker publishes were ok."""
         with self._lock:
             return (self._samples["docker"].status == "ok"
                     and self._samples["ops.executor"].status == "ok"
-                    and self._modes["isolated"].status == "ok")
+                    and self._worker.status == "ok")
 
     def stop(self):
         with self._lock:
@@ -254,7 +239,7 @@ class OpsHealthState:
 
     def _read(self):
         with self._lock:
-            return self._samples.copy(), self._modes.copy(), self._stopping
+            return self._samples.copy(), self._worker, self._stopping
 
     def _read_services(self):
         with self._lock:
@@ -277,7 +262,7 @@ class OpsHealthState:
         A published "down" is a reported outage, not silence; only a producer
         that stopped publishing at all (a stuck thread) is listed. Monotonic
         time only, so wall-clock steps never trip it."""
-        samples, _modes, stopping = self._read()
+        samples, _worker, stopping = self._read()
         if stopping:
             return []
         now = self.clock()
@@ -285,7 +270,7 @@ class OpsHealthState:
                       if now - sample.sampled.monotonic > max_age)
 
     def ready(self):
-        samples, modes, stopping = self._read()
+        samples, worker, stopping = self._read()
         now = self.sample_time()
         checks = []
         for name, sample in samples.items():
@@ -293,11 +278,10 @@ class OpsHealthState:
             status = "down" if unavailable else sample.status
             check = {"name": name, "status": status, "reason": unavailable or sample.reason}
             if name == "ops.executor":
-                check["modes"] = {mode: modes[mode].to_api(
-                    mode, now=now, unavailable=self._unavailable_reason(modes[mode], now, stopping))
-                    for mode in ("process", "isolated")}
+                check["modes"] = {"isolated": worker.to_api(
+                    unavailable=self._unavailable_reason(worker, now, stopping))}
             checks.append(check)
-        # Diagnostic modes never change the four existing readiness gates.
+        # The worker diagnostics never change the four existing readiness gates.
         status = max((c["status"] for c in checks), key={"ok": 0, "degraded": 1, "down": 2}.__getitem__)
         return (200 if status == "ok" else 503), {
             "status": status, "checkedAt": min(s.sampled.wall for s in samples.values()).isoformat(),

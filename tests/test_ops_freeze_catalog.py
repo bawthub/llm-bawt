@@ -64,7 +64,7 @@ def test_freeze_seed_requires_approval_and_is_high_risk():
 
 
 def test_freeze_spec_needs_the_freeze_executor():
-    seed = {**_seed("llm-bawt.thaw"), "executor_kind": "docker", "execution_mode": "isolated"}
+    seed = {**_seed("llm-bawt.thaw"), "executor_kind": "docker"}
     store = object.__new__(OpsStore)
     with pytest.raises(ValueError, match="operator_freeze"):
         OpsStore._validate_op(OpsOperation(**OpsStore._clean_op(store, seed)))

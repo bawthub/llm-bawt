@@ -119,7 +119,7 @@ def test_alembic_path_matches_runtime_schema(make_db):
 # --- seeded legacy data -------------------------------------------------------
 
 def _legacy_seed(engine) -> None:
-    """Build the pre-TASK-1169/1484 shape and seed rows that the transitions touch."""
+    """Rows from before operation revisions were recorded."""
     runtime_bootstrap(engine)
     with Session(engine) as session:
         for slug, kind in (("legacy-docker", ops_store.EXECUTOR_DOCKER),
@@ -133,21 +133,15 @@ def _legacy_seed(engine) -> None:
                                idempotency_key=f"seed-{job_id}"))
         session.commit()
     with engine.begin() as conn:
-        # Roll the shape back to before the columns existed, keeping the rows.
-        conn.execute(text("ALTER TABLE ops_operations DROP COLUMN execution_mode"))
         conn.execute(text("DELETE FROM ops_operation_revisions"))
 
 
 def _invariants(engine) -> dict:
     with engine.connect() as conn:
-        modes = dict(conn.execute(text("SELECT slug, execution_mode FROM ops_operations ORDER BY slug")).all())
         revs = conn.execute(text(
             "SELECT o.slug, count(r.id) FROM ops_operations o LEFT JOIN ops_operation_revisions r "
             "ON r.operation_id = o.id AND r.version = o.version GROUP BY o.slug ORDER BY o.slug")).all()
-        default = conn.execute(text(
-            "SELECT column_default FROM information_schema.columns "
-            "WHERE table_name='ops_operations' AND column_name='execution_mode'")).scalar()
-    return {"modes": modes, "revisions": [tuple(r) for r in revs], "default": default}
+    return {"revisions": [tuple(r) for r in revs]}
 
 
 def test_legacy_data_transitions_match_runtime_path(make_db):
@@ -168,24 +162,7 @@ def test_legacy_data_transitions_match_runtime_path(make_db):
     restarted.dispose()
 
     assert got == expected
-    assert got["modes"]["legacy-docker"] != got["modes"]["legacy-release"]
     assert all(count == 1 for _, count in got["revisions"])
-
-
-def test_existing_admin_choice_is_not_rewritten(make_db):
-    engine = make_db()
-    runtime_bootstrap(engine)
-    with Session(engine) as session:
-        session.add(OpsOperation(id="chosen", slug="chosen", title="c", executor_kind=ops_store.EXECUTOR_DOCKER,
-                                 version=1, script="true", execution_mode="process"))
-        session.commit()
-    stamp(engine, "0001_baseline")
-    restarted = new_process(engine)
-    alembic_state.upgrade_on_startup(restarted)
-    runtime_bootstrap(restarted)
-    with restarted.connect() as conn:
-        assert conn.execute(text("SELECT execution_mode FROM ops_operations WHERE slug='chosen'")).scalar() == "process"
-    restarted.dispose()
 
 
 # --- guard ---------------------------------------------------------------------

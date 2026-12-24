@@ -1,10 +1,8 @@
-"""Self-management requires isolated mode (TASK-1169 S4c).
+"""Jobs that target the ops service's own container (TASK-1169 S4c).
 
-A process-mode job runs as a child of the ops service, so a job that stops,
-restarts or recreates the ops service's own container would kill the worker
-running it, before any receipt. Such a job must run isolated: the worker is
-then a separate container, outlives the restart and writes its receipt, which
-the restarted service imports normally.
+The worker is a separate container: it outlives a restart or recreate of the
+ops service and writes its receipt, which the restarted service imports
+normally. A job that would leave the ops service down is refused.
 
 Classification compares by identity, never by a name string:
 
@@ -22,11 +20,10 @@ Refusals, raised at prepare and at preflight before any slot or spawn:
   container, so no Docker job can be proven not to target it (fail closed);
 - ``self_target_unverifiable``: a target that could be the ops service cannot
   be inspected;
-- ``self_management_requires_isolated``: a process-mode job targets it;
 - ``self_stop_unrecoverable``: a job would leave it stopped or removed. Nothing
-  would be left running to import the receipt, in either mode.
+  would be left running to import the receipt.
 
-Isolated restart, recreate, config reconcile and image deploy/rollback of the
+Restart, recreate, config reconcile and image deploy/rollback of the
 ops service are allowed, and the approval card names the self target.
 """
 from __future__ import annotations
@@ -35,7 +32,6 @@ import re
 from typing import Callable, Mapping, NamedTuple
 
 from .container_remove import ACTION as REMOVE_ACTION
-from .execution_mode import EXECUTION_PROCESS, snapshot_execution_mode
 from .executor_types import ExecutorError
 from .plan_reconcile import ACTION as PLAN_ACTION
 from . import sequence
@@ -59,7 +55,6 @@ STOPPING_ACTIONS = frozenset({"stop", REMOVE_ACTION})
 
 SELF_IDENTITY_UNKNOWN = "self_identity_unknown"
 SELF_TARGET_UNVERIFIABLE = "self_target_unverifiable"
-SELF_REQUIRES_ISOLATED = "self_management_requires_isolated"
 SELF_STOP_UNRECOVERABLE = "self_stop_unrecoverable"
 
 
@@ -172,14 +167,6 @@ def self_target(snapshot: Mapping, *, own: Callable[[], ContainerIdentity],
     if matched is None:
         return None
     described = matched.describe()
-    try:
-        mode = snapshot_execution_mode(snapshot, (snapshot.get("execution") or {}).get("executor_kind"))
-    except ValueError as exc:
-        raise SelfTargetError(SELF_TARGET_UNVERIFIABLE, str(exc)) from exc
-    if mode == EXECUTION_PROCESS:
-        raise SelfTargetError(SELF_REQUIRES_ISOLATED, (
-            f"this job targets the ops service itself ({described}); a process-mode worker would die with it. "
-            "Set the operation's execution_mode to isolated"))
     if spec.get("action") in STOPPING_ACTIONS:
         raise SelfTargetError(SELF_STOP_UNRECOVERABLE, (
             f"{spec.get('action')!r} would leave the ops service itself ({described}) stopped or removed, "

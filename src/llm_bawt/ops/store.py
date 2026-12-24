@@ -33,8 +33,6 @@ from .container_remove import ACTION as REMOVE_ACTION, validate_remove_schema  #
 from .executor import validate_spec
 from .release_spec import is_release_spec
 from .freeze_spec import is_freeze_spec
-from .execution_mode import (DEFAULT_EXECUTION_MODE, legacy_execution_mode,
-                             validate_execution_mode)
 from .models import (EXECUTOR_DOCKER, EXECUTOR_FREEZE, EXECUTOR_RELEASE, JOB_ACCEPTED, JOB_CANCELLED, JOB_DISPATCHING,
                      JOB_FAILED, JOB_OPEN_STATES, JOB_QUEUED,
                      JOB_QUIESCING, JOB_RUNNING, JOB_SUCCEEDED, JOB_READ_INDEXES, JOB_TERMINAL_STATES, OpsJob, OpsOperation,
@@ -43,7 +41,6 @@ from .quiesce_settings import validate_quiesce_settings
 from .operation_revision import OperationChanged, changed_reason
 from .sequence import initial_ledger, interrupted, read_ledger
 from .validation import canonical_json, validate_catalog
-from .worker_slots import WAITING_WORKER_SLOT, worker_slot_free
 from .wake_on_lan import ACTION as WAKE_ACTION, validate_budget as validate_wake_budget
 from .host_key import ACTION as HOST_KEY_ACTION, validate_budget as validate_host_key_budget
 from .compose_secrets import ACTION as COMPOSE_SECRETS_ACTION
@@ -82,7 +79,7 @@ _OP_WRITABLE = {"slug", "title", "description", "enabled", "executor_kind", "tar
                 "args_defaults_json", "timeout_seconds", "start_delay_seconds", "max_output_bytes",
                 "max_concurrent", "risk_level", "category", "approval_prompt_prefix",
                 "quiesce_enabled", "quiesce_timeout_seconds", "quiesce_scope_json",
-                "execution_mode", "execution_tag", "notify_bell", "approval_required"}
+                "execution_tag", "notify_bell", "approval_required"}
 _ACTIVE_CLAIMED = (JOB_DISPATCHING, JOB_ACCEPTED, JOB_RUNNING)
 
 _JOB_QUIESCE_COLUMNS = (
@@ -91,9 +88,6 @@ _JOB_QUIESCE_COLUMNS = (
     ("quiesce_deadline_at", "TIMESTAMP WITH TIME ZONE"),
     ("quiesce_fence_json", "TEXT"), ("quiesce_json", "TEXT"),
     ("receipt_callback_json", "TEXT"), ("receipt_callback_delivery_id", "VARCHAR(128)"),
-)
-_JOB_WORKER_SLOT_COLUMNS = (  # TASK-1169 process admission.
-    ("worker_slot_at", "TIMESTAMP WITH TIME ZONE"),
 )
 _OP_QUIESCE_COLUMNS = (
     ("quiesce_enabled", "BOOLEAN NOT NULL DEFAULT false"),
@@ -261,7 +255,7 @@ class OpsStore(DatabaseStore):
         for table, columns in (
             ("ops_jobs", (("invocation_snapshot_json", "TEXT"), ("request_payload_json", "TEXT"),
                           ("caller_actor", "VARCHAR(128)"), *_JOB_QUIESCE_COLUMNS,
-                          *_JOB_WORKER_SLOT_COLUMNS, ("sequence_json", "TEXT"),
+                          ("sequence_json", "TEXT"),
                           ("test_run_pin_json", "TEXT"), ("progress_json", "TEXT"))),
             ("ops_operations", (*_OP_QUIESCE_COLUMNS, ("execution_tag", "VARCHAR(64)"),
                                 ("notify_bell", "BOOLEAN NOT NULL DEFAULT false"),
@@ -271,26 +265,6 @@ class OpsStore(DatabaseStore):
             for name, kind in columns:
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN{clause} {name} {kind}"))
-        OpsStore._migrate_execution_mode(conn, clause)
-
-    @staticmethod
-    def _migrate_execution_mode(conn, clause):
-        """TASK-1169 S4: backfill existing rows to what they already do.
-
-        Existing Docker operations ran in an isolated worker container, so they
-        get ``isolated``. Release rows never start a worker; they get the inert
-        default. New rows default to ``process``. Runs only when the column is
-        added, so an admin's later choice is never rewritten.
-        """
-        if "execution_mode" in {c["name"] for c in inspect(conn).get_columns("ops_operations")}:
-            return
-        conn.execute(text(f"ALTER TABLE ops_operations ADD COLUMN{clause} execution_mode"
-                          f" VARCHAR(16) NOT NULL DEFAULT '{legacy_execution_mode(EXECUTOR_DOCKER)}'"))
-        conn.execute(text("UPDATE ops_operations SET execution_mode=:mode WHERE executor_kind=:release"),
-                     {"mode": legacy_execution_mode(EXECUTOR_RELEASE), "release": EXECUTOR_RELEASE})
-        if conn.dialect.name == "postgresql":
-            conn.execute(text(f"ALTER TABLE ops_operations ALTER COLUMN execution_mode"
-                              f" SET DEFAULT '{DEFAULT_EXECUTION_MODE}'"))
 
     def _require(self):
         if self.engine is None:
@@ -363,7 +337,6 @@ class OpsStore(DatabaseStore):
         schema, _ = validate_catalog(op.args_schema_json, op.args_defaults_json)
         if op.executor_kind not in (EXECUTOR_DOCKER, EXECUTOR_RELEASE, EXECUTOR_FREEZE):
             raise ValueError("executor_kind must be 'docker', 'release' or 'freeze'")
-        validate_execution_mode(op.execution_mode, op.executor_kind)
         if op.target_host or op.run_as_user or op.working_directory:
             raise ValueError("Operations do not support target_host/run_as_user/working_directory; no SSH or shell runner")
         spec = validate_spec(op.command_script)
@@ -695,16 +668,6 @@ class OpsStore(DatabaseStore):
             if slot_cap_reached(slot_holders(conn, job.operation_slug), max_concurrent):
                 return False
             values = dict(state=JOB_DISPATCHING, dispatched_at=_utcnow(), host_unit_name=f"llm-bawt-ops-{job_id}", error_text=None)
-            worker_slot = worker_slot_free(conn, snapshot, job_id=job_id) if snapshot else None
-            if worker_slot is False:
-                # Shown while it waits. The preflight deadline runs only after a
-                # failed preflight, so this note never starts it.
-                session.execute(update(OpsJob).where(OpsJob.id == job_id, OpsJob.state == JOB_QUEUED)
-                    .values(error_text=WAITING_WORKER_SLOT).execution_options(synchronize_session=False))
-                session.commit()
-                return False
-            if worker_slot:
-                values["worker_slot_at"] = values["dispatched_at"]
             conditions = [OpsJob.id == job_id, OpsJob.state == JOB_QUEUED]
             result = session.execute(update(OpsJob).where(*conditions)
                 .values(**values).execution_options(synchronize_session=False))

@@ -45,7 +45,7 @@ def approval_text(snapshot: dict, prefix: str | None) -> str:
              "One approval and terminal callback; quiesce held for the entire sequence.",
              "Stop on first failure. Earlier successful restarts are not undone.",
              "Interrupted mutations are reported for inspection, NEVER automatically retried."]
-    from .execution_mode import runtime_card_lines
+    from .card_lines import runtime_card_lines
 
     if any((item["snapshot"].get("runtime_source") or {}).get("allow_dirty")
            for item in snapshot["sequence"]["steps"]):

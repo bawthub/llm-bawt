@@ -24,7 +24,7 @@ from .health_state import (
     MAX_SERVICES,
     CatalogSample,
     ContainerObservation,
-    ExecutorModeSample,
+    WorkerSample,
     HealthSample,
     ServiceCapability,
     ServiceTarget,
@@ -359,8 +359,6 @@ class OpsHealthCollector:
         except Exception:
             ready = HealthSample(prerequisite_start, "down", "Docker executor prerequisites unavailable")
         self.state.publish("ops.executor", ready)
-        # The Docker collector inspects only the isolated worker image. The
-        # actual reconciler publishes process children from its own launcher.
         try:
             if client is None or executor is None or reason:
                 raise RuntimeError("worker prerequisites unavailable")
@@ -370,12 +368,12 @@ class OpsHealthCollector:
                 raise ValueError("invalid worker labels")
             capabilities = tuple((name, labels.get(label) == "1") for name, label in ISOLATED_CAPABILITIES)
             self._budget(prerequisite_start)
-            mode = ExecutorModeSample(prerequisite_start, "ok", worker_image_available=True,
-                                      capability_labels=capabilities)
+            worker = WorkerSample(prerequisite_start, "ok", worker_image_available=True,
+                                  capability_labels=capabilities)
         except Exception:
-            mode = ExecutorModeSample(prerequisite_start, "down", "isolated worker image or labels unavailable",
-                                      worker_image_available=False)
-        self.state.publish_mode("isolated", mode)
+            worker = WorkerSample(prerequisite_start, "down", "isolated worker image or labels unavailable",
+                                  worker_image_available=False)
+        self.state.publish_worker(worker)
         if client is not None:
             try:
                 client.close()
