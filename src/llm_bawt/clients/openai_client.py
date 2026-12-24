@@ -16,6 +16,7 @@ from .usage_hook import report_usage
 from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..models.message import Message
+from ..openrouter_models import job_effort
 from ..prompt_text import system_message
 from ..tools.formats.dsml import (
     START_RE as DSML_START_RE,
@@ -534,16 +535,15 @@ class OpenAIClient(LLMClient):
         return payload
 
     def job_request_options(self, job: str, *, reasoning_effort: str | None = None) -> dict[str, Any]:
-        """OpenRouter's ``reasoning`` object for ``maintenance_reasoning_effort`` (TASK-3470).
+        """OpenRouter's ``reasoning`` object (TASK-3470, TASK-4080).
 
-        Without it a reasoning model behind OpenRouter's chat route thinks by
-        default and can spend a small job cap (a 64-token title) before any
-        text. Other chat-completions servers have no shared knob, so they keep
-        the provider default.
+        Other chat-completions servers have no shared knob, so they keep the
+        provider default.
         """
-        if reasoning_effort and self.model_definition.get("access_vendor") == "openrouter":
-            return {"reasoning": {"effort": reasoning_effort}}
-        return {}
+        if self.model_definition.get("access_vendor") != "openrouter":
+            return {}
+        effort = job_effort(self.model_definition, reasoning_effort)
+        return {"reasoning": {"effort": effort}} if effort else {}
 
     def query_bounded(
         self, messages: List[Message], *, timeout_seconds: float,

@@ -22,6 +22,7 @@ from anthropic import Anthropic, BadRequestError
 from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
+from ..openrouter_models import job_effort
 from ..utils.config import Config
 
 logger = logging.getLogger(__name__)
@@ -154,7 +155,7 @@ class AnthropicMessagesClient(LLMClient):
         Other efforts have no Messages shape that OpenAI-style effort maps to
         honored across access paths, so they keep the provider default.
         """
-        if reasoning_effort == "none":
+        if job_effort(self.model_definition, reasoning_effort) == "none":
             return {"thinking": {"type": "disabled"}}
         return {}
 

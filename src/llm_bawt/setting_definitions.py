@@ -693,7 +693,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
         label="Background job reasoning effort",
-        help="How hard background jobs think, on models that support it (for example low or high).",
+        help="How hard background jobs think, on models that support it (for example low or high). "
+             "Empty uses the least an OpenRouter model allows, and the provider's default elsewhere.",
     ),
     "maintenance_fallback_cooldown_seconds": SettingDefinition(
         key="maintenance_fallback_cooldown_seconds",
