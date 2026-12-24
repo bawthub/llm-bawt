@@ -157,19 +157,78 @@ def test_a_redis_outage_is_made_up_for(redis, monkeypatch):
     assert MARKER not in dump(redis)
 
 
-def test_a_running_turn_publishes_nothing_once_its_session_ended(redis):
+def turn_worker(publish, turn="t1"):
     from llm_bawt.service.turn_stream_publish import TurnStreamPublishMixin
 
-    sent = []
+    worker = TurnStreamPublishMixin()
+    worker.ctx = SimpleNamespace(_redis_sub=SimpleNamespace(publish_tool_event=publish), bot_id="bot",
+                                 user_id="user", turn_log_id=turn, publish_lock=asyncio.Lock())
+    return worker
 
-    class Subscriber:
-        async def publish_tool_event(self, bot, user, event):
-            sent.append(event["n"])
+
+def test_an_unlisted_private_turn_writes_nothing(redis, monkeypatch):
+    """Its text would outlive the only record that it must be deleted."""
+    connect = campus_events._redis
+
+    def down(config=None):
+        raise RedisDown("down")
+
+    async def publish(bot, user, event):
+        say(redis, event["turn_id"])
 
     async def scenario():
-        worker = TurnStreamPublishMixin()
-        worker.ctx = SimpleNamespace(_redis_sub=Subscriber(), bot_id="bot", user_id="user",
-                                     turn_log_id="t1", publish_lock=asyncio.Lock())
+        sp.bind_turn_for_session("t1", "priv-1", "bot", "user")
+        await turn_worker(publish)._publish_unified({"turn_id": "t1"})
+        await turn_worker(publish, "ordinary-turn")._publish_unified({"turn_id": "ordinary-turn"})
+        assert redis.xlen(EVENTS) == 1  # only the ordinary turn's
+        with pytest.raises(ps.NotListed):
+            ps.note_run("run-t1", "priv-1", "t1")
+        ps.note_run("run-t1", "priv-1", "t1", resumed=True)
+        monkeypatch.setattr(campus_events, "_redis", connect)
+        await turn_worker(publish)._publish_unified({"turn_id": "t1"})  # lists itself first
+        assert redis.xlen(EVENTS) == 2 and redis.hexists(ps.REGISTRY, "turn:t1")
+
+    monkeypatch.setattr(campus_events, "_redis", down)
+    asyncio.run(scenario())
+
+
+def test_a_write_the_session_end_overtook_is_removed(redis):
+    """One write is in flight and one waits for its turn when the session ends
+    and is swept; neither may leave its text behind."""
+
+    async def scenario():
+        sending, go_on = asyncio.Event(), asyncio.Event()
+        written = []
+
+        async def publish(bot, user, event):
+            sending.set()
+            await go_on.wait()
+            say(redis, "t1")
+            written.append(event["n"])
+
+        sp.bind_turn_for_session("t1", "priv-1", "bot", "user")
+        worker = turn_worker(publish)
+        first = asyncio.create_task(worker._publish_unified({"n": 1}))
+        await sending.wait()
+        second = asyncio.create_task(worker._publish_unified({"n": 2}))
+        await asyncio.sleep(0)
+        await asyncio.to_thread(_explicit, redis)
+        go_on.set()
+        await asyncio.gather(first, second)
+        assert written == [1]  # the waiting one was never sent
+
+    asyncio.run(scenario())
+    assert MARKER not in dump(redis)
+
+
+def test_a_running_turn_publishes_nothing_once_its_session_ended(redis):
+    sent = []
+
+    async def publish(bot, user, event):
+        sent.append(event["n"])
+
+    async def scenario():
+        worker = turn_worker(publish)
         sp.bind_turn_for_session("t1", "priv-1", "bot", "user")
         await worker._publish_unified({"n": 1})
         sp.PRIVATE_HISTORY.end("priv-1")

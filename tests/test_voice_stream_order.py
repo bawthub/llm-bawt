@@ -61,7 +61,8 @@ def test_async_publish_lock_preserves_text_barrier_tool_and_terminal_order():
 
         publisher = TurnStreamPublishMixin()
         publisher.ctx = SimpleNamespace(_redis_sub=SimpleNamespace(publish_tool_event=publish),
-                                       bot_id="test", user_id="user", publish_lock=asyncio.Lock())
+                                       bot_id="test", user_id="user", turn_log_id="turn",
+                                       publish_lock=asyncio.Lock())
         first = asyncio.create_task(publisher._publish_unified({"_type": "text_delta"}))
         await entered.wait()
         rest = [asyncio.create_task(publisher._publish_unified({"_type": kind}))

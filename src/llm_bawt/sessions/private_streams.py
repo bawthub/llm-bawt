@@ -22,7 +22,11 @@ import json
 import logging
 import threading
 import time
-from typing import Any, Callable
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
+
+if TYPE_CHECKING:
+    from .persistence import SessionPersistence
 
 logger = logging.getLogger(__name__)
 
@@ -50,21 +54,63 @@ def note_turn(turn_id: str | None, session_id: str, bot_id: str | None, user_id:
         _note(f"turn:{turn_id}", {"session": session_id, "turn": turn_id, "bot": bot_id, "user": user_id or ""})
 
 
-def note_run(request_id: str, session_id: str, turn_id: str | None) -> None:
-    """List a private turn's bridge run before it is sent."""
-    _note(f"run:{request_id}", {"session": session_id, "turn": turn_id})
+def note_run(request_id: str, session_id: str, turn_id: str | None, *, resumed: bool = False) -> None:
+    """List a private turn's bridge run before it is sent. A run that can't be
+    listed must not start; a resumed one was listed when it did."""
+    listed = _note(f"run:{request_id}", {"session": session_id, "turn": turn_id})
+    if not listed and not resumed:
+        raise NotListed(f"run {request_id}")
 
 
-def _note(name: str, row: dict[str, Any]) -> None:
+class NotListed(RuntimeError):
+    """Redis has not accepted the private turn's entry in ``REGISTRY``, so text
+    written now could outlive the only record that it must be deleted."""
+
+
+def _note(name: str, row: dict[str, Any]) -> bool:
     with _unsaved_lock:
         _unsaved[name] = json.dumps(row)
+    return _listed(name)
+
+
+def _listed(name: str) -> bool:
+    """Whether Redis has the entry, saving it now if it doesn't."""
+    if name not in _unsaved:
+        return True
     try:
         client = _connect()
         if client is not None:
             with client:
                 _save_unsaved(client)
-    except Exception:  # noqa: BLE001 - kept for the next sweep
+        return True  # without Redis there is nothing to write to either
+    except Exception:  # noqa: BLE001 - kept for the next try
         logger.warning("private stream entry %s not listed yet", name, exc_info=True)
+        return False
+
+
+@asynccontextmanager
+async def writing_turn(sink: SessionPersistence, turn_id: str) -> AsyncIterator[bool]:
+    """Hold this around every write of a turn's text to its event stream.
+
+    Yields whether the text may be written: not once its private session ended.
+    Raises ``NotListed`` rather than let a private turn write unlisted. A
+    session that ends during the write is swept again after it, because the
+    sweep that ended it may have run before the text arrived.
+    """
+    if not sink.private:
+        yield True
+        return
+    name = f"turn:{turn_id}"
+    if sink.accepts(turn_id) and name in _unsaved and not await asyncio.to_thread(_listed, name):
+        raise NotListed(name)
+    if not sink.accepts(turn_id):
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        if not sink.accepts(turn_id):
+            await asyncio.to_thread(sweep_quietly)
 
 
 def _save_unsaved(client: Any) -> None:
@@ -103,7 +149,10 @@ def sweep(client: Any = None, *, holds: Callable[[str, str | None], bool] | None
                 stream = (f"{UNIFIED_EVENTS_PREFIX}{row['bot']}:{row['user']}" if kind == "turn"
                           else f"{RUN_STREAM_PREFIX}{ident}")
                 streams.setdefault(stream, {})[name] = row
-            return sum(_sweep_stream(client, stream, rows, clock()) for stream, rows in streams.items())
+            deleted = sum(_sweep_stream(client, stream, rows, clock()) for stream, rows in streams.items())
+            if deleted:
+                logger.info("Removed %d stream entries of ended private sessions", deleted)
+            return deleted
     finally:
         if owned:
             client.close()
@@ -164,9 +213,7 @@ def _is_bare_completion(event: dict) -> bool:
 
 def sweep_quietly() -> None:
     try:
-        deleted = sweep()
-        if deleted:
-            logger.info("Removed %d stream entries of ended private sessions", deleted)
+        sweep()
     except Exception:  # noqa: BLE001 - the next sweep tries again
         logger.warning("private stream sweep failed; it will be tried again", exc_info=True)
 
@@ -174,6 +221,13 @@ def sweep_quietly() -> None:
 async def run_private_stream_sweep() -> None:
     """At app start (every private session ended with the last process), then
     every minute, which is also what ends an idle session on time."""
+    from ..service.runtime_health import this_loop
+
+    health = this_loop()
     while True:
-        await asyncio.to_thread(sweep_quietly)
+        try:
+            await asyncio.to_thread(sweep)
+            health.succeeded()
+        except Exception as exc:  # noqa: BLE001 - the next sweep tries again
+            health.failed(exc)
         await asyncio.sleep(SWEEP_SECONDS)

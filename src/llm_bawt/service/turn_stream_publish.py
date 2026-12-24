@@ -59,11 +59,17 @@ class TurnStreamPublishMixin:
         if not _redis_sub:
             return None
         from ..sessions.persistence import persistence_for_turn
+        from ..sessions.private_streams import NotListed, writing_turn
 
-        if not persistence_for_turn(ctx.turn_log_id).accepts(ctx.turn_log_id):
-            return None  # TASK-4038: its private session ended while it was running
-        async with ctx.publish_lock:
-            return await _redis_sub.publish_tool_event(ctx.bot_id, ctx.user_id, event_dict)
+        turn_id = ctx.turn_log_id
+        try:
+            # Asked under the lock: a private session can end while this waits.
+            async with ctx.publish_lock, writing_turn(persistence_for_turn(turn_id), turn_id) as allowed:
+                if not allowed:
+                    return None
+                return await _redis_sub.publish_tool_event(ctx.bot_id, ctx.user_id, event_dict)
+        except NotListed:
+            return None  # logged where Redis refused it
 
     def _publish_event_direct(self, event_dict):
         ctx = self.ctx

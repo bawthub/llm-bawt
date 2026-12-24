@@ -464,7 +464,7 @@ class AgentBridgeBackend(AgentBackend):
             from ..sessions.private_streams import note_run
 
             await asyncio.to_thread(note_run, run.request_id, private_session,
-                                    getattr(execution, "turn_id", None))
+                                    getattr(execution, "turn_id", None), resumed=run.resume is not None)
         sub = RedisSubscriber(redis_url)
         await sub.connect()
         try:

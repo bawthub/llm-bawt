@@ -64,10 +64,6 @@ async def project_committed_terminal(
                 # The whole reply is saved; a lost cut must not block its delivery.
                 log.warning("Heard cut failed for turn %s", turn_id, exc_info=True)
         await asyncio.to_thread(protocol.mark_history_projected, lease)
-        if sink.private:
-            # The conversation may have ended since the reply was read. Read it
-            # again, so open chats are then told it is gone.
-            snapshot = (await asyncio.to_thread(protocol.load_projection, lease)).snapshot
     completion = snapshot["completion"]
     if not protocol.publishes:
         # No Redis in this install: the saved reply is the whole ending.
@@ -77,11 +73,23 @@ async def project_committed_terminal(
         # turn remembers it; recovery publishes the completion.
         raise RuntimeError("terminal publication requires the service Redis publisher")
     else:
-        result = await publish_terminal(
-            redis, bot_id=completion["bot_id"], user_id=completion["user_id"], turn_id=turn_id,
-            publication_deadline_epoch=projection.publication_deadline_epoch,
-            completion=completion, tts_tail=snapshot.get("tts_tail"),
-        )
+        from ..sessions.persistence import persistence_for_session, persistence_for_turn
+        from ..sessions.private_streams import writing_turn
+
+        session_id = snapshot.get("history_session_id")
+        sink = (await asyncio.to_thread(persistence_for_session, session_id) if session_id
+                else persistence_for_turn(turn_id))
+        async with writing_turn(sink, turn_id) as allowed:
+            if not allowed:
+                # The conversation may have ended since the reply was read. Read
+                # it again, so open chats are told it is gone.
+                snapshot = (await asyncio.to_thread(protocol.load_projection, lease)).snapshot
+                completion = snapshot["completion"]
+            result = await publish_terminal(
+                redis, bot_id=completion["bot_id"], user_id=completion["user_id"], turn_id=turn_id,
+                publication_deadline_epoch=projection.publication_deadline_epoch,
+                completion=completion, tts_tail=snapshot.get("tts_tail"),
+            )
     await asyncio.to_thread(protocol.record_publication, lease, result=result)
     # TASK-3207: open chats get the changed-file list as rows, not a refetch.
     from .changed_files_events import after_turn
