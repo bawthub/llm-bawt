@@ -19,7 +19,7 @@ async def bots_available(
     tag: str | None = Query(default=None),
 ):
     """Listable bots with their tags, capabilities and live turn state."""
-    from ...mcp_server.inter_bot_tools import list_available_bots
+    from ...mcp_server.bot_discovery_tools import list_available_bots
 
     try:
         bots = await list_available_bots(tag=tag, capability=capability, include_state=True, detail="full")

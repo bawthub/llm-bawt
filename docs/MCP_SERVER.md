@@ -5,7 +5,9 @@ The FastMCP instance and core memory/message tools are implemented in
 Focused registration modules keep tool families separate: task tools in
 [`task_tools.py`](../src/llm_bawt/mcp_server/task_tools.py), durable/immediate
 inter-bot tools in
-[`inter_bot_tools.py`](../src/llm_bawt/mcp_server/inter_bot_tools.py), session
+[`inter_bot_tools.py`](../src/llm_bawt/mcp_server/inter_bot_tools.py), bot
+discovery in
+[`bot_discovery_tools.py`](../src/llm_bawt/mcp_server/bot_discovery_tools.py), session
 tools in [`session_tools.py`](../src/llm_bawt/mcp_server/session_tools.py),
 profile tools in [`profile_tools.py`](../src/llm_bawt/mcp_server/profile_tools.py),
 and self-handoff tools in

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 
 import llm_bawt.mcp_server.server  # noqa: F401  registers tools; import first
-from llm_bawt.mcp_server import inter_bot_tools, task_tools, working_memory_tools
+from llm_bawt.mcp_server import bot_discovery_tools, task_tools, working_memory_tools
 
 
 def _chars(value) -> int:
@@ -51,7 +51,7 @@ BOT_ROW_BUDGET = 390
 
 
 def test_a_compact_bot_row_fits_its_budget_and_keeps_the_routing_facts():
-    row = inter_bot_tools._compact_bot(FULL_BOT)
+    row = bot_discovery_tools._compact_bot(FULL_BOT)
 
     assert _chars(row) <= BOT_ROW_BUDGET, row
     assert row == {
@@ -66,26 +66,26 @@ def test_a_compact_bot_row_fits_its_budget_and_keeps_the_routing_facts():
 def test_a_compact_bot_shows_a_failed_last_turn():
     error = {"code": "usage_exhausted", "error": "HTTP 429: weekly limit", "at": "2026-11-14T04:30:00+00:00"}
 
-    assert inter_bot_tools._compact_bot({**FULL_BOT, "last_error": error})["last_error"] == error
-    assert "last_error" not in inter_bot_tools._compact_bot(FULL_BOT)
+    assert bot_discovery_tools._compact_bot({**FULL_BOT, "last_error": error})["last_error"] == error
+    assert "last_error" not in bot_discovery_tools._compact_bot(FULL_BOT)
 
 
 def test_a_compact_bot_keeps_gate_and_unreadable_state():
     gated = {**FULL_BOT, "state": {**FULL_BOT["state"], "gated": True, "unavailable": ["session"],
                                     "gate": {"id": 7, "mode": "hold", "owner_kind": "ops",
                                              "reason": "restart", "expires_at": None}}}
-    row = inter_bot_tools._compact_bot(gated)
+    row = bot_discovery_tools._compact_bot(gated)
     assert row["gated"] is True
     assert row["gate"] == {"mode": "hold", "owner_kind": "ops", "reason": "restart"}
     assert row["unavailable"] == ["session"]
 
     unread = {**FULL_BOT, "state": {**FULL_BOT["state"], "gated": None, "gate": None}}
-    assert inter_bot_tools._compact_bot(unread)["gated"] is None  # unknown is never "not gated"
+    assert bot_discovery_tools._compact_bot(unread)["gated"] is None  # unknown is never "not gated"
 
 
 def test_a_compact_bot_names_only_a_bot_that_is_not_known_to_steer():
     def steer(value):
-        return inter_bot_tools._compact_bot({**FULL_BOT, "state": {**FULL_BOT["state"], "steerable": value}})
+        return bot_discovery_tools._compact_bot({**FULL_BOT, "state": {**FULL_BOT["state"], "steerable": value}})
 
     assert "steerable" not in steer(True)  # the common case costs nothing
     assert steer(False)["steerable"] is False
@@ -96,7 +96,7 @@ def test_a_compact_bot_names_only_a_bot_that_is_not_known_to_steer():
 def test_a_compact_bot_location_distinguishes_live_down_and_unreadable_lease():
     def at(house_live):
         loc = {"runtime": "house", "house": "h1", "house_live": house_live}
-        return inter_bot_tools._compact_bot({**FULL_BOT, "state": {**FULL_BOT["state"], "location": loc}})["location"]
+        return bot_discovery_tools._compact_bot({**FULL_BOT, "state": {**FULL_BOT["state"], "location": loc}})["location"]
 
     assert at(True) == "h1"
     assert at(False) == "house (h1 down)"

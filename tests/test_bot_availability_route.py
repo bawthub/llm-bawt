@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 import llm_bawt.mcp_server.server as server  # noqa: F401  registers tools; import first
-import llm_bawt.mcp_server.inter_bot_tools as tools
+import llm_bawt.mcp_server.bot_discovery_tools as tools
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.service.routes.bot_availability import bots_available
 

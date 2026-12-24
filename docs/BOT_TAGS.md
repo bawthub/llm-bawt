@@ -172,7 +172,7 @@ Roles have operator-defined capability tokens and optional instructions.
 Discovery returns the sorted capability union from assigned roles and can
 filter by tag/capability. Unknown filters raise. Private/inactive bots are
 excluded; live state is advisory, with unavailable sources identified rather
-than reported idle. See `mcp_server/inter_bot_tools.py`.
+than reported idle. See `mcp_server/bot_discovery_tools.py`.
 
 Agent prompt context renders own-role instructions and visible roster/catalog
 information. Instructions live in versioned global registry prompts with the

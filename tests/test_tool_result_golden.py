@@ -40,7 +40,7 @@ from llm_bawt.integrations.bawthub_mcp.client import BawtHubMcpClient
 from llm_bawt.delivery.store import submission_result
 from llm_bawt.delivery.record import DeliveryRecord
 from llm_bawt.mcp_server import (
-    bot_access_deliveries, house_tools, inter_bot_tools, media_generation_tools, project_tools,
+    bot_access_deliveries, bot_discovery_tools, house_tools, inter_bot_tools, media_generation_tools, project_tools,
     self_model_tools, self_tools, step_tools, task_review_tools, task_tools,
 )
 from llm_bawt.mcp_server import bot_grant_tools as _grant_tools
@@ -96,22 +96,22 @@ def _seed_bots(monkeypatch: pytest.MonkeyPatch) -> None:
 
     route = {"endpoint_id": 7, "model": "sample-model@sample-path", "provider": "vendor-a",
              "quota": "unknown", "quota_checked_at": None}
-    monkeypatch.setattr(inter_bot_tools, "_discovery_caller", lambda: (None, None))
-    monkeypatch.setattr(inter_bot_tools, "_policy_resolver", _Resolver)
-    monkeypatch.setattr(inter_bot_tools, "_role_capabilities",
+    monkeypatch.setattr(bot_discovery_tools, "_discovery_caller", lambda: (None, None))
+    monkeypatch.setattr(bot_discovery_tools, "_policy_resolver", _Resolver)
+    monkeypatch.setattr(bot_discovery_tools, "_role_capabilities",
                         lambda: {"coder": ("implement",), "reviewer": ("review",)})
-    monkeypatch.setattr(inter_bot_tools, "_profile_rows", lambda: [_profile(s) for s in sorted(tags)])
-    monkeypatch.setattr(inter_bot_tools, "_route_facts",
+    monkeypatch.setattr(bot_discovery_tools, "_profile_rows", lambda: [_profile(s) for s in sorted(tags)])
+    monkeypatch.setattr(bot_discovery_tools, "_route_facts",
                         lambda profiles, caller, turn: ({p.slug: dict(route) for p in profiles}, None))
-    monkeypatch.setattr(inter_bot_tools, "_live_states", live_states)
-    monkeypatch.setattr(inter_bot_tools, "_steerable", lambda profiles: {p.slug: True for p in profiles})
-    monkeypatch.setattr(inter_bot_tools, "_last_errors", lambda slugs: {})
+    monkeypatch.setattr(bot_discovery_tools, "_live_states", live_states)
+    monkeypatch.setattr(bot_discovery_tools, "_steerable", lambda profiles: {p.slug: True for p in profiles})
+    monkeypatch.setattr(bot_discovery_tools, "_last_errors", lambda slugs: {})
     monkeypatch.setattr("llm_bawt.bot_location.read_locations", read_locations)
 
     async def no_titles(states):
         return None
 
-    monkeypatch.setattr(inter_bot_tools, "_add_task_titles", no_titles)
+    monkeypatch.setattr(bot_discovery_tools, "_add_task_titles", no_titles)
 
 
 TASK_ROW = {"id": "task-cuid-11", "shortId": "TASK-11", "title": "Sample card", "status": "IN_PROGRESS",
@@ -964,7 +964,7 @@ def _seed_secret_show(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.MonkeyPatch], None]]] = [
-    ("bots_list_available", inter_bot_tools.list_available_bots, {}, _seed_bots),
+    ("bots_list_available", bot_discovery_tools.list_available_bots, {}, _seed_bots),
     ("tasks_list", task_tools.list_tasks, {"q": "sample"}, _seed_tasks),
     ("tasks_board", task_tools.tasks_board, {"q": "sample"}, _seed_task_reads),
     ("tasks_get", task_tools.get_task, {"task_id": "TASK-11"}, _seed_task_reads),

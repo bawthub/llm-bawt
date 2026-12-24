@@ -279,6 +279,7 @@ async def get_messages(
 
 from . import session_tools as _session_tools  # noqa: E402,F401
 from . import inter_bot_tools as _inter_bot_tools  # noqa: E402,F401
+from . import bot_discovery_tools as _bot_discovery_tools  # noqa: E402,F401
 from . import recall_tools as _recall_tools  # noqa: E402,F401
 from . import find_tools as _find_tools  # noqa: E402,F401
 from . import tool_call_tools as _tool_call_tools  # noqa: E402,F401
