@@ -29,6 +29,7 @@ from sqlalchemy import Column, DateTime, Integer, text
 from sqlmodel import Field, SQLModel
 
 from ..utils.config import Config
+from ..utils.error_text import store_errors
 from ..utils.schema import SchemaBootstrapGuard
 
 logger = logging.getLogger(__name__)
@@ -203,6 +204,7 @@ class MediaAssetStore:
     # Insert
     # ------------------------------------------------------------------
 
+    @store_errors("save the file")
     def insert(
         self,
         *,
@@ -284,6 +286,7 @@ class MediaAssetStore:
         existing = self.reuse(sha256)
         return existing if existing is not None else {}
 
+    @store_errors("save the file")
     def replace_named(self, *, storage_key: str, write_blob, **metadata) -> dict[str, Any]:
         """Serialize named writes and update one row, never immutable dedup rows.
 
@@ -316,12 +319,14 @@ class MediaAssetStore:
     # Query
     # ------------------------------------------------------------------
 
+    @store_errors("look up the file")
     def get_by_id(self, asset_id: str) -> dict[str, Any] | None:
         sql = text(f"SELECT * FROM {TABLE_NAME} WHERE id = :id")
         with self.engine.connect() as conn:
             row = conn.execute(sql, {"id": asset_id}).mappings().first()
             return dict(row) if row else None
 
+    @store_errors("look up the files")
     def get_many(self, asset_ids: list[str]) -> list[dict[str, Any]]:
         """Batch-fetch rows by id in a single round-trip (TASK-226).
 
@@ -343,6 +348,7 @@ class MediaAssetStore:
             rows = conn.execute(sql, {"ids": list(asset_ids)}).mappings().all()
             return [dict(r) for r in rows]
 
+    @store_errors("look up the file")
     def get_by_storage_key(self, storage_key: str) -> dict[str, Any] | None:
         """The row of one named slot (``named/…``), or None."""
         sql = text(f"SELECT * FROM {TABLE_NAME} WHERE storage_key = :key")
@@ -350,6 +356,7 @@ class MediaAssetStore:
             row = conn.execute(sql, {"key": storage_key}).mappings().first()
             return dict(row) if row else None
 
+    @store_errors("look up the file")
     def reuse(self, sha256: str) -> dict[str, Any] | None:
         """The asset already holding these bytes, marked as used now.
 
@@ -361,6 +368,7 @@ class MediaAssetStore:
             row = conn.execute(sql, {"sha": sha256}).mappings().first()
             return dict(row) if row else None
 
+    @store_errors("list the files")
     def browse(
         self, *, q: str = "", kind: str | None = None,
         source: str | None = None, limit: int = 48, offset: int = 0,
@@ -424,6 +432,7 @@ class MediaAssetStore:
     # Delete
     # ------------------------------------------------------------------
 
+    @store_errors("delete the file")
     def delete(self, asset_id: str) -> bool:
         """Hard-delete a row. Caller is responsible for removing the
         on-disk blob first (see :class:`MediaStorage`). Returns True if a

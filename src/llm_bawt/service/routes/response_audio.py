@@ -22,7 +22,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from ...media.object_store import BlobBackendUnavailable
 from ...media.response_audio import (
     MAX_AUDIO_BYTES,
     STATUS_FAILED,
@@ -153,13 +152,10 @@ async def upload_audio(
         raise HTTPException(status_code=400, detail="empty body")
     if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         raise HTTPException(status_code=415, detail="expected a WAV body")
-    try:
-        asset = await run_in_threadpool(
-            get_media_store().upload, raw, WAV_MIME, "tts_response", owner_user_id,
-            filename="reply.wav", kind="file",
-        )
-    except BlobBackendUnavailable:
-        raise HTTPException(status_code=503, detail="Media storage backend unavailable")
+    asset = await run_in_threadpool(
+        get_media_store().upload, raw, WAV_MIME, "tts_response", owner_user_id,
+        filename="reply.wav", kind="file",
+    )
     try:
         row = await run_in_threadpool(
             _audio_store().finalize, turn_id=turn_id, lease_token=lease_token, status=status,
@@ -277,8 +273,6 @@ async def serve(
         data, _mime = await run_in_threadpool(media.read_variant, row["media_asset_id"], "original")
     except (MediaAssetNotFound, FileNotFoundError):
         raise HTTPException(status_code=404, detail="Saved audio is missing")
-    except BlobBackendUnavailable:
-        raise HTTPException(status_code=503, detail="Media storage backend unavailable")
     size = len(data)
     if rng is None:
         return Response(content=data, media_type=WAV_MIME, headers=base)

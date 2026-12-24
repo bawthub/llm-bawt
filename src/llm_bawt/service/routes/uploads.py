@@ -82,7 +82,6 @@ from ...media.asset_kinds import (
     kind_for_mime,
     normalize_mime,
 )
-from ...media.object_store import BlobBackendUnavailable
 from ..http_errors import internal_error
 from ..request_body import capped_route
 
@@ -428,21 +427,8 @@ async def upload_asset(
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.
         raise HTTPException(status_code=400, detail=str(e))
-    except BlobBackendUnavailable as e:
-        # Garage / S3 unreachable. Chat itself keeps working; the upload
-        # path just refuses cleanly so the frontend can retry.
-        logger.error("MediaStore.upload: storage backend unavailable: %s", e)
-        raise HTTPException(
-            status_code=503,
-            detail="Media storage backend unavailable; try again shortly",
-        )
     except Exception as e:
-        # The text of an unexpected error can name the DB host and user
-        # (psycopg2 connect errors do), so it goes to the log only (TASK-1561).
-        logger.exception("MediaStore.upload failed")
-        raise HTTPException(
-            status_code=500, detail=f"upload failed ({type(e).__name__}); see the app log"
-        )
+        raise internal_error(e, "MediaStore.upload failed", public="upload failed") from e
 
     if getattr(asset, "caption_status", None) == "pending":
         from ...media.captioner import wake
@@ -524,12 +510,6 @@ def _serve_variant(
         # perspective; the actionable detail is logged for ops.
         logger.error("Asset %s has DB row but missing blob (variant=%s)", asset_id, variant)
         raise HTTPException(status_code=404, detail=f"Asset {asset_id!r} blob missing")
-    except BlobBackendUnavailable as e:
-        logger.error("upload serve: backend unavailable (asset=%s variant=%s): %s", asset_id, variant, e)
-        raise HTTPException(
-            status_code=503,
-            detail="Media storage backend unavailable; try again shortly",
-        )
     except UnsupportedVariant as e:
         # The asset exists but this rendition doesn't (thumb of a PDF).
         raise HTTPException(status_code=404, detail=str(e))
@@ -666,12 +646,6 @@ def delete_asset(
 
     try:
         store.delete(asset_id)
-    except BlobBackendUnavailable as e:
-        logger.error("MediaStore.delete: backend unavailable for %s: %s", asset_id, e)
-        raise HTTPException(
-            status_code=503,
-            detail="Media storage backend unavailable; try again shortly",
-        )
     except Exception as e:
         raise internal_error(e, f"MediaStore.delete failed for {asset_id}", public="Delete failed") from e
 

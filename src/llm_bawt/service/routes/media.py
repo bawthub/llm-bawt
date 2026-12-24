@@ -33,7 +33,6 @@ from ...media.gpu_handoff_store import (
     GpuHandoffStore,
 )
 from ...media.gpu_preflight import GpuPreflight
-from ...media.object_store import BlobBackendUnavailable
 from ...media.schemas import (
     MediaGenerationListResponse,
     MediaGenerationRequest,
@@ -632,12 +631,6 @@ async def stream_content(gen_id: str, request: Request):
         # size to hand here without an extra HEAD. 416 alone is enough
         # for browsers / video players.
         raise HTTPException(status_code=416, detail="Requested range not satisfiable")
-    except BlobBackendUnavailable as e:
-        logger.error("media content backend unavailable for %s: %s", gen_id, e)
-        raise HTTPException(
-            status_code=503,
-            detail="Media storage backend unavailable; try again shortly",
-        )
 
     mime_type = blob_range.content_type or row.get("mime_type", "application/octet-stream")
 
@@ -684,12 +677,6 @@ async def serve_thumbnail(gen_id: str):
         data = await asyncio.to_thread(storage.read, thumb_path)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Thumbnail file not found")
-    except BlobBackendUnavailable as e:
-        logger.error("thumbnail backend unavailable for %s: %s", gen_id, e)
-        raise HTTPException(
-            status_code=503,
-            detail="Media storage backend unavailable; try again shortly",
-        )
 
     return Response(
         content=data,

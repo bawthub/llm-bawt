@@ -19,7 +19,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
 
-from ...media.object_store import BlobBackendUnavailable
 from ...playground.service import get_playground, trash_days
 from ...playground.store import OpenRefused, public_view
 from ..dependencies import get_service
@@ -127,8 +126,6 @@ def artifact_content(
         raise HTTPException(status_code=410, detail="expired") from None
     except ValueError:
         raise HTTPException(status_code=416, detail="bad_range") from None
-    except BlobBackendUnavailable:
-        raise HTTPException(status_code=503, detail="storage_unavailable") from None
     if isinstance(content, str):
         return Response(content=content.encode("utf-8"), headers=headers,
                         media_type="text/plain; charset=utf-8")
@@ -174,8 +171,6 @@ def artifact_source(
         content = playground.read(row, None)
     except FileNotFoundError:
         raise HTTPException(status_code=410, detail="expired") from None
-    except BlobBackendUnavailable:
-        raise HTTPException(status_code=503, detail="storage_unavailable") from None
     data = content.encode("utf-8") if isinstance(content, str) else content.data
     mime = "text/plain; charset=utf-8" if row["kind"] in _TEXT_KINDS else row["mime"]
     return Response(content=data, headers=headers, media_type=mime)
@@ -219,8 +214,6 @@ def artifact_preview(artifact_id: str, user: str | None = Query(None)):
         content = playground.read(row, None)
     except FileNotFoundError:
         raise HTTPException(status_code=410, detail="expired") from None
-    except BlobBackendUnavailable:
-        raise HTTPException(status_code=503, detail="storage_unavailable") from None
     if kind in _TEXT_KINDS:
         text = content if isinstance(content, str) else content.data.decode("utf-8", "replace")
         return Response(content=text[:PREVIEW_TEXT_CHARS[kind]].encode("utf-8"), headers=headers,

@@ -9,8 +9,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
-from llm_bawt.service.http_errors import internal_error, store_unavailable_response
+from llm_bawt.service.http_errors import install_unavailable_handlers, internal_error
 from llm_bawt.service.session_lifecycle import bridge_reset
 from llm_bawt.service.session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from llm_bawt.utils.error_text import StoreUnavailable, client_error_text, note_fallback, store_errors
@@ -38,11 +39,27 @@ def test_other_errors_keep_their_type() -> None:
 
 def test_routes_answer_503_not_an_empty_list() -> None:
     app = FastAPI()
-    app.add_exception_handler(StoreUnavailable, store_unavailable_response)
+    install_unavailable_handlers(app)
     app.get("/things")(_read_missing_table)
     reply = TestClient(app).get("/things")
     assert reply.status_code == 503
     assert reply.json() == {"detail": "Couldn't read the things. Try again in a moment."}
+
+
+def test_unreachable_media_storage_is_a_503_that_names_nothing() -> None:
+    error = BlobBackendUnavailable("FS GET '/mnt/media/x' failed: disk full")
+
+    def route():
+        raise error
+
+    app = FastAPI()
+    install_unavailable_handlers(app)
+    app.get("/file")(route)
+    reply = TestClient(app).get("/file")
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": "Media storage backend unavailable; try again shortly"}
+    caught = internal_error(error, "context")
+    assert (caught.status_code, caught.detail) == (503, reply.json()["detail"])
 
 
 def test_a_fallback_logs_once_per_outage(caplog) -> None:

@@ -62,9 +62,10 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Optional, Protocol
+from typing import Any, Iterator, Literal, Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,8 @@ class BlobBackendUnavailable(IOError):
     """Backend cannot be reached or returned an unexpected error.
 
     Connection refused, 5xx, auth failure, transport error — anything the
-    caller couldn't have prevented. Route handlers should map this to
-    HTTP 503 JSON; background jobs should log and skip.
+    caller couldn't have prevented. The service answers 503 with a fixed
+    message (``service/http_errors.py``); background jobs log and skip.
     """
 
 
@@ -352,6 +353,15 @@ class BlobBackend(Protocol):
 # ---------------------------------------------------------------------------
 
 
+@contextmanager
+def _fs_errors(action: str, key: str) -> Iterator[None]:
+    """Raise the backend's own error for a full disk, a stale mount or a refused file."""
+    try:
+        yield
+    except OSError as e:
+        raise BlobBackendUnavailable(f"FS {action} {key!r} failed: {e}") from e
+
+
 class FsBlobBackend:
     """Local-filesystem backend with NFS ESTALE hardening.
 
@@ -395,55 +405,55 @@ class FsBlobBackend:
 
     def put(self, key: str, data: bytes, content_type: str) -> None:
         del content_type  # FS layer has no use for the MIME hint
-        _write_idempotent(self._abs(key), data)
+        path = self._abs(key)
+        with _fs_errors("PUT", key):
+            _write_idempotent(path, data)
 
     def replace(self, key: str, data: bytes, content_type: str) -> None:
         import tempfile
 
         path = self._abs(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
-                temporary = Path(out.name)
-                out.write(data)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(temporary, path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        with _fs_errors("PUT", key):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+                    temporary = Path(out.name)
+                    out.write(data)
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(temporary, path)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
 
     def get(self, key: str) -> bytes:
         path = self._abs(key)
         # exists() is the NFS-hardened check; read_bytes() can still race
         # with a concurrent delete, so we catch FileNotFoundError below too.
-        existence = _path_exists_nfs_safe(path)
-        if existence is False:
-            raise BlobNotFound(key)
-        try:
-            return path.read_bytes()
-        except FileNotFoundError as e:
-            raise BlobNotFound(key) from e
+        with _fs_errors("GET", key):
+            if _path_exists_nfs_safe(path) is False:
+                raise BlobNotFound(key)
+            try:
+                return path.read_bytes()
+            except FileNotFoundError as e:
+                raise BlobNotFound(key) from e
 
     def get_range(self, key: str, range_header: str | None) -> BlobRange:
         path = self._abs(key)
-        try:
-            total = path.stat().st_size
-        except FileNotFoundError as e:
-            raise BlobNotFound(key) from e
-
-        if range_header:
-            start, end = _parse_byte_range(range_header, total)
-            partial = True
-        else:
-            start, end = 0, max(total - 1, 0)
-            partial = False
-
-        length = end - start + 1 if total > 0 else 0
-        with path.open("rb") as f:
-            f.seek(start)
-            data = f.read(length)
+        with _fs_errors("GET", key):
+            try:
+                f = path.open("rb")
+            except FileNotFoundError as e:
+                raise BlobNotFound(key) from e
+            with f:
+                total = os.fstat(f.fileno()).st_size
+                if range_header:
+                    start, end = _parse_byte_range(range_header, total)
+                else:
+                    start, end = 0, max(total - 1, 0)
+                f.seek(start)
+                data = f.read(end - start + 1 if total > 0 else 0)
 
         return BlobRange(
             data=data,
@@ -451,15 +461,16 @@ class FsBlobBackend:
             end=end,
             total_size=total,
             content_type=_guess_mime_from_key(key),
-            partial=partial,
+            partial=bool(range_header),
         )
 
     def delete(self, key: str) -> None:
         path = self._abs(key)
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            return  # NoSuchKey == success
+        with _fs_errors("DELETE", key):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return  # NoSuchKey == success
 
         # Clean up empty shard prefixes so we don't leak thousands of
         # empty <aa>/<bb> dirs after GC sweeps. Mirror the loop in
@@ -473,7 +484,12 @@ class FsBlobBackend:
             pass
 
     def exists(self, key: str) -> bool:
-        return _path_exists_nfs_safe(self._abs(key)) is True
+        path = self._abs(key)
+        with _fs_errors("HEAD", key):
+            found = _path_exists_nfs_safe(path)
+        if found is None:
+            raise BlobBackendUnavailable(f"FS HEAD {key!r} failed: stale file handle")
+        return found
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,7 @@ in for Garage, which lets us run the suite with zero infrastructure.
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 from unittest.mock import patch
 
@@ -586,6 +587,30 @@ def test_store_module_reexports_helpers() -> None:
         "_ESTALE_RETRY_DELAYS",
     ):
         assert hasattr(store_mod, name), f"store.py is missing re-export: {name}"
+
+
+@pytest.mark.parametrize("patched,call", [
+    ("mkdir", lambda fs: fs.put("a/new.bin", b"x", "")),
+    ("mkdir", lambda fs: fs.replace("a/kept.bin", b"x", "")),
+    ("read_bytes", lambda fs: fs.get("a/kept.bin")),
+    ("open", lambda fs: fs.get_range("a/kept.bin", "bytes=0-1")),
+    ("unlink", lambda fs: fs.delete("a/kept.bin")),
+    ("exists", lambda fs: fs.exists("a/kept.bin")),
+])
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.ESTALE])
+def test_fs_os_error_is_an_unavailable_backend(fs, monkeypatch, patched, call, code) -> None:
+    """A full disk or a stale mount is the backend's own error, as on S3."""
+    fs.put("a/kept.bin", b"kept", "")
+    monkeypatch.setattr(os_mod, "_ESTALE_RETRY_DELAYS", (0.0,))
+
+    def refuse(self, *args, **kwargs):
+        raise OSError(code, "refused", str(self))
+
+    with monkeypatch.context() as patch_path:
+        patch_path.setattr(Path, patched, refuse)
+        with pytest.raises(BlobBackendUnavailable):
+            call(fs)
+    assert fs.get("a/kept.bin") == b"kept"
 
 
 def test_module_path_sanity() -> None:

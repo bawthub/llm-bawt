@@ -16,9 +16,10 @@ number of catch-all handlers that still echo exception text.
 
 from __future__ import annotations
 
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ..media.object_store import BlobBackendUnavailable
 from ..utils.error_text import (
     SEE_LOG,
     StoreUnavailable,
@@ -34,7 +35,9 @@ from ..utils.error_text import (
 __all__ = [
     "SEE_LOG",
     "StoreUnavailable",
+    "UNAVAILABLE_ERRORS",
     "client_error_text",
+    "install_unavailable_handlers",
     "internal_error",
     "internal_error_detail",
     "names_infrastructure",
@@ -44,10 +47,27 @@ __all__ = [
 ]
 
 
-async def store_unavailable_response(request: Request, exc: StoreUnavailable) -> JSONResponse:
-    """App-wide handler: an unreachable store is a 503, never an empty result."""
+#: An outage of the database or the media storage: always a 503, never "no data".
+UNAVAILABLE_ERRORS = (StoreUnavailable, BlobBackendUnavailable)
+
+
+def _unavailable_detail(exc: BaseException) -> str:
+    """Caller-safe text; a storage error's own text can name a path or endpoint."""
+    if isinstance(exc, StoreUnavailable):
+        return str(exc)
+    return "Media storage backend unavailable; try again shortly"
+
+
+async def store_unavailable_response(request: Request, exc: Exception) -> JSONResponse:
+    """App-wide handler for :data:`UNAVAILABLE_ERRORS`."""
     logger.error("%s %s: %s", request.method, request.url.path, exc, exc_info=exc)
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
+    return JSONResponse(status_code=503, content={"detail": _unavailable_detail(exc)})
+
+
+def install_unavailable_handlers(app: FastAPI) -> None:
+    """Answer 503 for every :data:`UNAVAILABLE_ERRORS` a route lets through."""
+    for error in UNAVAILABLE_ERRORS:
+        app.add_exception_handler(error, store_unavailable_response)
 
 
 def internal_error(
@@ -63,6 +83,6 @@ def internal_error(
     """
     ref = new_error_ref()
     logger.error("%s [ref %s]: %s", context, ref, exc, exc_info=exc)
-    if isinstance(exc, StoreUnavailable):
-        return HTTPException(status_code=503, detail=str(exc))
+    if isinstance(exc, UNAVAILABLE_ERRORS):
+        return HTTPException(status_code=503, detail=_unavailable_detail(exc))
     return HTTPException(status_code=status_code, detail=internal_error_detail(exc, public, ref))
