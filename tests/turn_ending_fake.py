@@ -45,6 +45,9 @@ class FakeEnding:
     def bind_history_session(self, lease, *, session_id):
         self.store.session_id = session_id
 
+    def turn_sink(self, turn_id):
+        return None
+
     def write_partial(self, lease, **partial):
         pass
 

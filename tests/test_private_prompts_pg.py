@@ -17,6 +17,7 @@ from llm_bawt.sessions.private_prompts import (
     PLACEHOLDER, PROMPT_KEY, PrivatePromptLost, PrivatePromptStore,
 )
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)
+from tests.test_turn_terminal_protocol import end_turn, start_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 SECRET = "the-private-words"
@@ -420,10 +421,11 @@ def test_a_direct_turn_is_still_known_as_private_after_a_restart(delivery_store,
     logs.save_turn(**sink.turn_log_fields(dict(
         turn_id=turn_id, request_id=None, path="/v1/chat/completions", stream=True, model="m",
         bot_id=target, user_id="operator", status="streaming", latency_ms=None, user_prompt=SECRET,
-        request_payload=_payload(), response_text=None, tool_calls=None, trigger_message_id=message_id)))
+        request_payload=_payload(), response_text=None, tool_calls=None, trigger_message_id=message_id,
+        assistant_message_id=str(uuid.uuid4()))))
+    start_run(logs.engine, turn_id, history_session_id=sid)
     # An ordinary turn that ends without text is a real empty reply.
-    logs.update_turn(**sink.turn_log_fields(dict(
-        turn_id=turn_id, status="ok", response_text=SECRET if private else "")))
+    assert end_turn(logs, turn_id, response_text=SECRET if private else "")
     persistence.release_turn(turn_id)  # the app restarted
     persistence._private_cache.clear()
     assert (SECRET in _stored(store, target)) is not private

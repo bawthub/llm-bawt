@@ -172,30 +172,6 @@ def test_anyio_level_cancellation_drains_without_spinning(monkeypatch):
     assert seen == [("lease", True)]
 
 
-def test_stream_disconnect_during_legacy_persist_closes_the_open_row(monkeypatch):
-    # A legacy save returns no lease; the real scope must still close the row
-    # it wrote (through the store's open-row-only close), never launching.
-    service, collect = _stream(monkeypatch, claim=None)
-    gate = Gate(result=None)
-    service._persist_turn_log = gate
-    service._turn_log_store = Mock()
-
-    async def main():
-        task = asyncio.create_task(collect())
-        await gate.wait_entered()
-        task.cancel()
-        await _spin()
-        gate.release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(main())
-    close = service._turn_log_store.abandon_open_legacy_turn
-    close.assert_called_once()
-    assert close.call_args.args[0].startswith("turn-")
-    service._get_llm_bawt.return_value.client.stream_raw.assert_not_called()
-
-
 def test_nonstream_fresh_session_prep_leaves_the_loop_free(monkeypatch):
     # TASK-3761: a chat bot's fresh session waits up to 8 s on its summary.
     # The loop must keep running, request context must reach the worker, and

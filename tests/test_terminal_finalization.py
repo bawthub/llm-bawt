@@ -332,6 +332,7 @@ def test_a_leased_turn_still_compacts_and_writes_the_debug_log(protocol, stream_
     ctx, finalizer, project, _ = stream_case
     svc = type("Service", (TurnLifecycleMixin,), {})()
     vars(svc).update(vars(ctx.svc))
+    del svc._after_turn_ended  # the real one
     order, tasks, debug = Mock(), [], Mock()
     svc.config = SimpleNamespace(DEBUG_TURN_LOG=True)
     svc.submit_task = lambda task: (order.compacted(), tasks.append(task))

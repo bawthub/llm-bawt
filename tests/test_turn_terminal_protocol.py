@@ -160,11 +160,12 @@ def test_partial_save_is_one_update_without_loading_the_row(protocol):
     turn = insert_turn(protocol.engine, expired_owner=False)
     row = read(protocol.engine, turn)
     lease = FollowerLease(turn, row.follower_owner, row.follower_lease_until)
+    sink = protocol.turn_sink(turn)  # its follower looks this up once
     statements = []
     event.listen(protocol.engine, "before_cursor_execute",
                  lambda conn, cursor, sql, *rest: statements.append(sql.split()[0]))
-    protocol.write_partial(lease, text_value="so far", reasoning="thinking")
-    protocol.write_partial(lease, text_value="so far, more")
+    protocol.write_partial(lease, text_value="so far", reasoning="thinking", sink=sink)
+    protocol.write_partial(lease, text_value="so far, more", sink=sink)
     assert statements == ["UPDATE", "UPDATE"]
     saved = read(protocol.engine, turn)
     assert (saved.response_text, saved.reasoning) == ("so far, more", "thinking")

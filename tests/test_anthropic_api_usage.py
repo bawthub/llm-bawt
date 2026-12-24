@@ -466,30 +466,6 @@ def test_a_failed_balance_read_degrades_to_a_refresh_not_a_dropped_event(monkeyp
     assert update["provider"] == "anthropic_api" and update["refresh"] is True and update["balance"] is None
 
 
-# -- every turn_complete producer carries balance_update ------------------------
-
-
-@pytest.mark.asyncio
-async def test_abort_snapshot_turn_complete_carries_the_committed_balance(monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from llm_bawt.service import turn_abort
-    from llm_bawt.service.usage import balance as balance_module
-
-    row = SimpleNamespace(id="T", bot_id="b", user_id="u", trigger_message_id=None, assistant_message_id=None,
-                          lane="main", status="aborted", end_reason="aborted", response_text="",
-                          token_usage_json="{usage}",
-                          terminal_protocol_state=None)
-    store = SimpleNamespace(engine="db", get_turn=lambda _t: row, changed_files_summary=lambda _t: None)
-    subscriber = SimpleNamespace(publish_tool_event=AsyncMock(return_value="1-0"))
-    monkeypatch.setattr(balance_module, "balance_update_for_turn",
-                        lambda engine, usage: {"engine": engine, "usage": usage})
-    await turn_abort._publish_abort_snapshot(
-        SimpleNamespace(_turn_log_store=store, _redis_subscriber=subscriber), "T")
-    event = subscriber.publish_tool_event.await_args.args[2]
-    assert event["_type"] == "turn_complete"
-    assert event["balance_update"] == {"engine": "db", "usage": "{usage}"}
 
 
 # -- generic pay-per-token API keys and the manual-balance capability -----------

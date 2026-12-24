@@ -153,7 +153,7 @@ class TestPostgresReservationHandoff:
         kwargs = {
             "turn_id": identity["inter_bot_turn_id"], "bot_id": owner.bot, "user_id": owner.user,
             "user_prompt": "approval reply", "request_json": identity,
-            "trigger_message_id": identity["user_message_id"], "terminal_protocol": True,
+            "trigger_message_id": identity["user_message_id"],
             "assistant_message_id": identity["assistant_message_id"], "fence": lambda conn: True,
         }
         turn = kwargs["turn_id"]
