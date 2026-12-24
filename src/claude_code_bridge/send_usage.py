@@ -26,12 +26,11 @@ from ._bridge_helpers import (
     _usage_input_total,
 )
 
+from llm_bawt.utils.token_estimate import CHARS_PER_TOKEN
+
 from .context_env import effective_context_window
 from .native_limits import TurnNativeLimits
 from .turn_prompt_cache import TurnPromptCache
-
-# Same rough ratio as llm_bawt.utils.token_estimate (the bridge can't import it).
-_CHARS_PER_TOKEN = 4
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -269,7 +268,7 @@ class LiveUsagePublisher:
         if main_requests and all(i in self._main_reasoning for i in main_requests):
             tokens, source = sum(self._main_reasoning[i] for i in main_requests), "exact"
         else:
-            tokens = output_tokens - self.visible_output_chars // _CHARS_PER_TOKEN
+            tokens = output_tokens - self.visible_output_chars // CHARS_PER_TOKEN
             source = "estimated"
         return min(max(tokens, 0), output_tokens), source
 

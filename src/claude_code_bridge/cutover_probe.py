@@ -6,8 +6,9 @@ uses (:func:`.provider_key_broker.broker_response`). It prints exactly one
 probe-contract line, with the broker's HTTP status and never the key, and
 exits 0 whatever the outcome.
 
-The bridge can't import the ``llm_bawt`` package (its ``__init__`` needs app
-dependencies), so the stdlib-only contract module is loaded by file path.
+The contract is loaded by file path because importing it as
+``llm_bawt.ops.probe_contract`` would run ``llm_bawt/ops/__init__``, which
+needs app dependencies the bridge image does not install.
 """
 from __future__ import annotations
 

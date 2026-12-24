@@ -43,7 +43,7 @@ from ..errors import (
 from ..request_context import ProxyRequestContext, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
 from ..text_only_images import without_images
-from claude_code_bridge.settings_locations import MODELS_SETTINGS
+from llm_bawt.settings_locations import MODELS_SETTINGS
 from ...provider_key_broker import (
     BrokerKeyError,
     BrokerKeyNotInstalled,

@@ -29,7 +29,7 @@ import llm_bawt.claude_accounts as claude_accounts
 
 from ._bridge_helpers import _fetch_broker_token, _get_fresh_oauth_token
 from .provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled, fetch_provider_api_key
-from claude_code_bridge.settings_locations import MODELS_SETTINGS
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 

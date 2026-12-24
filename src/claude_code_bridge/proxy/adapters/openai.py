@@ -22,7 +22,7 @@ from agent_bridge import bridge_token
 from claude_code_bridge.broker_http import broker_get
 
 from .base import ProviderAdapter
-from claude_code_bridge.settings_locations import MODELS_SETTINGS
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 

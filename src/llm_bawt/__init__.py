@@ -1,6 +1,9 @@
 # Keep package import side-effect free: the agent-bridge image installs this
 # project with --no-deps, so bridges that import a light subpackage (e.g.
 # llm_bawt.api_auth.outbound) must not drag in the client stack (rich, ...).
+# That is the whole rule for bridge code: import a submodule rather than copy
+# it, if it needs only what the bridge image installs
+# (tests/test_bridge_venv_imports.py checks).
 # OpenAIClient stays available as `llm_bawt.OpenAIClient`, loaded on first use.
 
 from typing import TYPE_CHECKING

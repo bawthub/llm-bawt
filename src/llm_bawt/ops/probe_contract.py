@@ -19,7 +19,7 @@ connected and readable (``connected``).
 This file is loaded three ways, so it imports nothing outside the standard
 library and nothing of llm_bawt: as ``llm_bawt.ops.probe_contract`` in the
 app, by bare module name in the standalone ops worker, and by file path in
-the claude-code bridge (which can't import the llm_bawt package).
+the claude-code bridge (which can't import ``llm_bawt.ops``).
 """
 from __future__ import annotations
 

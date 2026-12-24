@@ -39,7 +39,7 @@ from claude_code_bridge.broker_http import broker_get
 from agent_bridge.openrouter_routing import normalize_openrouter_provider
 from ..request_context import ProxyRequestContext
 from .anthropic_passthrough import AnthropicPassthroughAdapter
-from claude_code_bridge.settings_locations import MODELS_SETTINGS
+from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
 

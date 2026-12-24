@@ -21,7 +21,7 @@ from ..stream_cc import chat_completions_to_anthropic_sse
 from ..translate_cc import anthropic_to_chat_completions
 from ..request_context import ProxyRequestContext, report_egress
 from .base import ProviderAdapter
-from claude_code_bridge.settings_locations import MODELS_SETTINGS
+from llm_bawt.settings_locations import MODELS_SETTINGS
 from ...provider_key_broker import (
     BrokerKeyError,
     BrokerKeyNotInstalled,

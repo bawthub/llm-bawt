@@ -201,19 +201,6 @@ def test_fetch_uses_stale_passive_snapshot_without_claiming_bad_credential(monke
     assert [limit.used_pct for limit in result.limits] == [40.0, 60.0]
 
 
-def test_bridge_scope_contract_matches_app():
-    from pathlib import Path
-    from claude_code_bridge.proxy import usage_scope
-    from llm_bawt.shared import chatgpt_usage
-
-    assert Path(usage_scope.__file__).read_bytes() == Path(chatgpt_usage.__file__).read_bytes()
-    for account in (None, "", " ", "A", " B ", "åccount"):
-        scope = usage_scope.account_scope(account)
-        assert scope == chatgpt_usage.account_scope(account)
-        if scope:
-            assert usage_scope.snapshot_key(scope) == chatgpt_usage.snapshot_key(scope)
-
-
 def test_account_switch_rejects_old_passive_and_process_cache(monkeypatch):
     from unittest.mock import AsyncMock
     from llm_bawt.service import usage
