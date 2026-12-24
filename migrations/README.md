@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0018_schema_contracts`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0019_media_asset_last_used`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -22,6 +22,7 @@ settings, prompts and extraction-only columns (TASK-2875); unstamped databases g
 the same cleanup from `memory/old_memory_cleanup` at app startup.
 `0018_schema_contracts` adds the one-row-per-family version table the ops reconciler
 reads (see "Changing an ops or gate table").
+`0019_media_asset_last_used` adds `media_assets.last_used_at` to databases that already have the table.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).
 

@@ -72,9 +72,8 @@ CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
 )
 """
 
-# TASK-847: columns added after the table first shipped. ``CREATE TABLE IF
-# NOT EXISTS`` is a no-op on existing installs, so each new column also gets
-# an idempotent ``ADD COLUMN IF NOT EXISTS`` that runs on every bootstrap.
+# TASK-847: older columns added after the table first shipped, re-applied on
+# every bootstrap. A new column goes in ``migrations/`` instead, as 0019 does.
 # ``kind`` defaults to 'image' so every pre-existing row keeps its meaning.
 ALTER_TABLE_SQL = [
     f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'image'",
@@ -102,7 +101,6 @@ ALTER_TABLE_SQL = [
         END IF;
     END $$
     """,
-    f"ALTER TABLE {TABLE_NAME} ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ",
     # TASK-3611: one-line image captions written by media.captioner.
     # caption_status: pending -> running -> done | failed; NULL = not queued
     # (files, spoken replies, images from before captions existed).
