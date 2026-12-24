@@ -8,12 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from llm_bawt.ops.app_config_reconcile import PROCESS_PROFILE_LABEL
 from llm_bawt.ops.compose_config import BUILT_PROFILE, DEV_PROFILE, apply_desired, translate
 from llm_bawt.ops.compose_render import ComposeError, ComposeRenderer
-from llm_bawt.ops.config_reconcile import WORKER_CAPABILITY_LABEL as CONFIG_WORKER_LABEL, valid_config_binding
+from llm_bawt.ops.config_reconcile import valid_config_binding
 from llm_bawt.ops.dev_config_reconcile import (
-    ACTION, DEV_TARGET_LABEL, SCHEMA, WORKER_CAPABILITY_LABEL as DEV_WORKER_LABEL, DevConfigReconciler,
+    ACTION, DEV_TARGET_LABEL, SCHEMA, DevConfigReconciler,
     approval_text,
     dev_config_binding, memory_text, valid_dev_binding,
 )
@@ -44,7 +43,6 @@ HEALTH = {"test": ["CMD-SHELL", "curl -s -o /dev/null -m 8 http://localhost:5173
           "interval": "30s", "timeout": "12s", "start_period": "2m0s", "retries": 3}
 DOCKER_HEALTH = {"Test": list(HEALTH["test"]), "Interval": 30 * SECOND, "Timeout": 12 * SECOND,
                  "StartPeriod": 120 * SECOND, "Retries": 3}
-DEV_WORKER = {CONFIG_WORKER_LABEL: "1", PROCESS_PROFILE_LABEL: "1", DEV_WORKER_LABEL: "1"}
 
 
 def _bind(source_path, target):
@@ -245,7 +243,7 @@ def test_card_shows_names_memory_and_no_values():
 
 def test_moved_tag_is_shown_and_the_running_image_still_runs(tmp_path):
     api = DevDocker(compose=_with_env(REPOS_HOST_ROOT=SECRET), tag_moved=True)
-    approved = _executor(api, worker_labels=DEV_WORKER).config_approval(SPEC)
+    approved = _executor(api).config_approval(SPEC)
     assert approved["image_tag_moved"] is True and approved["drift"] == ["env:+REPOS_HOST_ROOT"]
     run(api, tmp_path, {"spec": SPEC, "resolved_args": {}, "config": approved, "execution": EXECUTION})
     assert api.create_bodies[0]["Image"] == DEV_ID
@@ -286,7 +284,7 @@ def test_an_unmarked_compose_service_refuses_at_approval(labels):
         binding(api)
     assert caught.value.code == "dev_target_unmarked" and caught.value.names == [DEV_TARGET_LABEL]
     with pytest.raises(ConfigCheckError) as caught:
-        _executor(api, worker_labels=DEV_WORKER).config_approval(SPEC)
+        _executor(api).config_approval(SPEC)
     assert caught.value.code == "dev_target_unmarked" and not api.create_bodies
 
 
@@ -314,7 +312,7 @@ def test_a_production_target_repointed_at_the_dev_action_refuses():
     spec = {**SPEC, "container_name": APP_NAME, "compose_project": "llm-bawt", "compose_service": "app",
             "health_url": "http://127.0.0.1:8642/health", "health_value": "ok"}
     with pytest.raises(ConfigCheckError) as caught:
-        _executor(app, worker_labels=DEV_WORKER).config_approval(spec)
+        _executor(app).config_approval(spec)
     assert caught.value.code in ("dev_target_unmarked", "compose_image_mismatch") and not app.create_bodies
 
 
@@ -350,19 +348,7 @@ def test_failed_health_restores_the_previous_container(tmp_path):
     assert caught.value.detail["restored"] and api.by_name(NAME)["Id"] == api.old_id
 
 
-# ── worker capability ──────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("missing", [CONFIG_WORKER_LABEL, PROCESS_PROFILE_LABEL, DEV_WORKER_LABEL])
-def test_dev_reconcile_requires_the_dev_worker(missing):
-    api = DevDocker()
-    executor = _executor(api, worker_labels={k: v for k, v in DEV_WORKER.items() if k != missing})
-    for call in (lambda: executor.config_approval(SPEC),
-                 lambda: executor.preflight({"spec": SPEC, "execution": executor.execution_settings()})):
-        with pytest.raises(ConfigCheckError) as caught:
-            call()
-        assert caught.value.code == "config_reconcile_unavailable" and missing in str(caught.value)
-    assert not api.render_bodies
-
+# ── worker ──────────────────────────────────────────────────────
 
 def test_worker_runs_the_dev_kind_from_a_receipt(tmp_path):
     api = DevDocker(compose=_with_env(REPOS_HOST_ROOT=SECRET))
@@ -370,14 +356,13 @@ def test_worker_runs_the_dev_kind_from_a_receipt(tmp_path):
     snap = {**snapshot(api), "execution": {**EXECUTION, "receipt_root": str(root)}}
     path, digest = _write_request(root, snap)
     assert not worker_run(path, digest, api_factory=lambda _: api, sleep=lambda _: None)
-    fresh = _executor(DevDocker(), worker_labels=DEV_WORKER)
+    fresh = _executor(DevDocker())
     fresh._get_worker = lambda _name: None
     result = fresh.reconcile(job_id=JOB_ID, snapshot=snap)
     assert result.state == "succeeded" and json.loads(result.output_tail)["schema"] == SCHEMA
     assert api.create_bodies[0]["Image"] == DEV_ID
 
 
-def test_worker_image_carries_the_module_and_the_label():
+def test_worker_image_carries_the_module():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/dev_config_reconcile.py" in dockerfile
-    assert f'LABEL {DEV_WORKER_LABEL}="1"' in dockerfile

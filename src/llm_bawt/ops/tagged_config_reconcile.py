@@ -54,10 +54,6 @@ else:  # standalone immutable worker
     from service_identity import SPEC_PATTERNS
 
 ACTION = "reconcile_tagged_config"
-# TASK-1831: a worker that runs a docker_health probe or the Compose source
-# guard on this kind. Required only by a spec that uses either, so dispatch
-# refuses before an older worker would refuse the spec shape mid-job.
-TAGGED_GUARD_LABEL = "llm-bawt.ops.tagged-guard"
 SCHEMA = "llm-bawt.ops.tagged-config-reconcile/v1"
 # An explicit tag, never a digest: ``[registry[:port]/]repository:tag``.
 IMAGE_TAG_PATTERN = (r"(?:[a-z0-9.-]+(?::[0-9]{1,5})?/)?[a-z0-9][a-z0-9._/-]{0,127}"
@@ -76,11 +72,6 @@ _GUARD_KEYS = frozenset({"source_repository", "source_branch"})
 _BINDING_KEYS = frozenset({"container_id", "image_id", "image_ref", "image_tag", "image_tag_moved", "source",
                            "current_config_hash", "desired_hash", "rendered_hash", "drift", "mounts", "tmpfs",
                            "ports", "depends_on", "display", "source_commit"})
-
-
-def needs_tagged_guard_worker(spec: dict) -> bool:
-    """Whether a (validated) tagged spec uses a TASK-1831 part."""
-    return "health_probe" in spec or source_guarded(spec)
 
 
 def source_guarded(spec: dict) -> bool:
@@ -189,5 +180,5 @@ class TaggedConfigReconciler(SourceGuardedReconciler):
             self._recheck_source()
 
 
-__all__ = ["ACTION", "IMAGE_TAG_PATTERN", "SCHEMA", "TAGGED_GUARD_LABEL", "TaggedConfigReconciler", "approval_text",
-           "needs_tagged_guard_worker", "source_guarded", "tagged_config_binding", "valid_tagged_binding", "validate_tagged_spec"]
+__all__ = ["ACTION", "IMAGE_TAG_PATTERN", "SCHEMA", "TaggedConfigReconciler", "approval_text",
+           "source_guarded", "tagged_config_binding", "valid_tagged_binding", "validate_tagged_spec"]

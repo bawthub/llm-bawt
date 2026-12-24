@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.ops import wake_on_lan as wol
-from llm_bawt.ops.executor import ExecutorError, validate_spec
+from llm_bawt.ops.executor import validate_spec
 from llm_bawt.ops.gpu_guard import gpu_voice_target
 from llm_bawt.ops.models import OpsOperation
 from llm_bawt.ops.self_target import self_target
@@ -244,6 +244,16 @@ def test_lost_start_response_is_unknown_and_helper_cleanup_runs(tmp_path):
     assert api.calls[-1][0] == "DELETE"
 
 
+def test_dispatch_starts_a_worker_without_network(tmp_path, monkeypatch):
+    executor, client, snap = setup(tmp_path, monkeypatch)
+    snap["spec"] = SPEC
+    snap["execution"]["timeout_seconds"] = 40
+    executor.check_target(SPEC, {})
+    executor.dispatch(job_id=JOB, snapshot=snap)
+    assert len(client.containers.creates) == 1
+    assert client.containers.creates[0][1]["network_mode"] == "none"
+
+
 def test_no_local_container_or_gpu_target():
     assert gpu_voice_target(SPEC, {}, object(), live=True) is None
     assert self_target(snapshot(), own=lambda: object(), inspect=lambda _: pytest.fail("no target")) is None
@@ -252,25 +262,6 @@ def test_no_local_container_or_gpu_target():
 def test_packaged_in_the_worker_image():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker/Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/wake_on_lan.py" in dockerfile
-    assert f'LABEL {wol.WORKER_CAPABILITY_LABEL}="1"' in dockerfile
-
-
-@pytest.mark.parametrize("capable", [False, True])
-def test_older_workers_refused_before_dispatch(tmp_path, monkeypatch, capable):
-    executor, client, snap = setup(tmp_path, monkeypatch)
-    labels = {wol.WORKER_CAPABILITY_LABEL: "1"} if capable else {}
-    client.images = SimpleNamespace(get=lambda _: SimpleNamespace(attrs={"Config": {"Labels": labels}}))
-    snap["spec"] = SPEC
-    snap["execution"]["timeout_seconds"] = 40
-    if capable:
-        executor.check_target(SPEC, {})
-        executor.dispatch(job_id=JOB, snapshot=snap)
-        assert len(client.containers.creates) == 1
-        assert client.containers.creates[0][1]["network_mode"] == "none"
-    else:
-        with pytest.raises(ExecutorError, match="wake-on-lan"):
-            executor.dispatch(job_id=JOB, snapshot=snap)
-        assert not client.containers.creates
 
 
 @pytest.mark.parametrize("change", [

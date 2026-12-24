@@ -16,15 +16,15 @@ class ReleaseImagePulling(ExecutorError):
     """The approved release image is still downloading; retry the preflight."""
 
 
-class QuiesceFenceUnsupported(ExecutorError):
-    """The worker this executor would start provably cannot enforce the quiesce
-    start fence (TASK-1169 S3). Definitive, unlike a fence that cannot be read
-    right now: a job pinned to that worker can never run fenced."""
+class WorkerOutdated(ExecutorError):
+    """The worker image was not built from this ops service's own commit.
+    Definitive for a job that pins that image, unlike a worker that cannot be
+    read right now."""
 
 
 class ConfigCheckError(ExecutorError):
     """A Compose config check or a container-removal check refused. ``code`` is
-    fixed (``config_drift``, ``config_reconcile_unavailable``, a
+    fixed (``config_drift``, a
     :class:`ComposeError` code or a :class:`RemoveRefused` code) and the
     message carries names only, never a value."""
 

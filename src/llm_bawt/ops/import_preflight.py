@@ -24,8 +24,6 @@ else:  # pragma: no cover - standalone worker image
     from sealed_container import SealedContainer, SealedRunError, demux_text
 
 ROLE = "import-preflight"
-# Worker image label: an older worker would skip the field (restart) or reject it mid-job.
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.import-preflight"
 MAX_OUTPUT_BYTES = 256 * 1024
 TRACEBACK_CHARS = 2000
 _MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
@@ -122,4 +120,4 @@ def run(api, config: dict, *, image: str, source_dir: str | None, tag: str) -> s
     return "import preflight ok: " + "; ".join(line for line in out.splitlines() if line.startswith("ok "))
 
 
-__all__ = ["ImportPreflightError", "PROBE", "WORKER_CAPABILITY_LABEL", "mount_source", "run", "validate"]
+__all__ = ["ImportPreflightError", "PROBE", "mount_source", "run", "validate"]

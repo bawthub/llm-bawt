@@ -8,12 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from llm_bawt.ops.app_config_reconcile import (
-    BUILT_PROFILE_LABEL, PROCESS_PROFILE_LABEL, SOURCE_GUARD_LABEL, WORKER_CAPABILITY_LABEL, uses_process_profile,
-)
 from llm_bawt.ops.compose_config import BUILT_PROFILE, PINNED_PROCESS_PROFILE, PINNED_PROFILE, translate
 from llm_bawt.ops.compose_render import ComposeError, ComposeRenderer
-from llm_bawt.ops.config_reconcile import WORKER_CAPABILITY_LABEL as CONFIG_WORKER_LABEL, valid_config_binding
+from llm_bawt.ops.config_reconcile import valid_config_binding
 from llm_bawt.ops.executor import ConfigCheckError, validate_spec
 from llm_bawt.ops.image_deploy import DeployFailed
 from llm_bawt.ops.service import _valid_config_snapshot
@@ -43,7 +40,6 @@ SPEC = {"action": ACTION, "compose_config": {"renderer_image": RENDERER}, "displ
         "stop_grace_seconds": 10, "health_timeout_seconds": 120, "health_value": "ok", "container_name": NAME,
         "compose_project": "llm-bawt", "compose_service": "crawl4ai",
         "health_url": "http://127.0.0.1:11235/health", "health_field": "status", "image_tag": TAG}
-TAGGED_WORKER = {CONFIG_WORKER_LABEL: "1", PROCESS_PROFILE_LABEL: "1"}
 
 
 def crawl_compose(**service):
@@ -253,9 +249,9 @@ def test_tmpfs_over_a_volume_target_refuses():
 
 def test_built_profile_models_healthcheck_and_tmpfs_only_when_declared():
     plain = translate(app_compose(), APP_SPEC, APP_TAG, BUILT_PROFILE)
-    assert "healthcheck" not in plain and "tmpfs" not in plain and not uses_process_profile(plain)
+    assert "healthcheck" not in plain and "tmpfs" not in plain
     declared = translate(app_compose(tmpfs=["/run/x"]), APP_SPEC, APP_TAG, BUILT_PROFILE)
-    assert declared["tmpfs"] == {"/run/x": ""} and uses_process_profile(declared)
+    assert declared["tmpfs"] == {"/run/x": ""}
 
 
 # ── entrypoint argv ────────────────────────────────────────────────────────
@@ -324,7 +320,7 @@ def test_drift_swaps_to_the_running_image_id_and_keeps_the_process(tmp_path):
 
 def test_moved_tag_is_shown_and_the_running_image_is_still_what_runs(tmp_path):
     api = CrawlDocker(compose=crawl_compose(environment={"CRAWL4AI_API_TOKEN": "", "NEW": "1"}), tag_moved=True)
-    approved = _executor(api, worker_labels=TAGGED_WORKER).config_approval(SPEC)
+    approved = _executor(api).config_approval(SPEC)
     assert approved["image_tag_moved"] is True and approved["drift"] == ["env:+NEW"]
     text = approval_text(SPEC, approved, None)
     assert "now names a different local image" in text and "keeps the RUNNING image" in text
@@ -336,7 +332,7 @@ def test_moved_tag_is_shown_and_the_running_image_is_still_what_runs(tmp_path):
 
 def test_a_target_already_running_by_id_still_binds():
     api = CrawlDocker()
-    assert _executor(api, worker_labels=TAGGED_WORKER).config_approval(SPEC)["image_tag_moved"] is False
+    assert _executor(api).config_approval(SPEC)["image_tag_moved"] is False
     api.by_name(NAME)["Config"]["Image"] = CRAWL_ID
     assert binding(api)["image_ref"] == CRAWL_ID
 
@@ -414,59 +410,25 @@ def test_a_declared_dependency_is_a_precondition(tmp_path):
     assert not api.create_bodies
 
 
-# ── worker capability: v3 labels ───────────────────────────────────────────
+# ── process keys ───────────────────────────────────────────
 
-@pytest.mark.parametrize("missing", [CONFIG_WORKER_LABEL, PROCESS_PROFILE_LABEL])
-def test_tagged_reconcile_requires_a_v3_worker(missing):
-    api = CrawlDocker()
-    executor = _executor(api, worker_labels={k: v for k, v in TAGGED_WORKER.items() if k != missing})
-    for call in (lambda: executor.config_approval(SPEC),
-                 lambda: executor.preflight({"spec": SPEC, "execution": executor.execution_settings()})):
-        with pytest.raises(ConfigCheckError) as caught:
-            call()
-        assert caught.value.code == "config_reconcile_unavailable" and missing in str(caught.value)
-    assert not api.render_bodies
-
-
-APP_V2_WORKER = {WORKER_CAPABILITY_LABEL: "1", SOURCE_GUARD_LABEL: "1", BUILT_PROFILE_LABEL: "1"}
-
-
-def test_app_needs_the_v3_worker_only_once_it_declares_a_v3_key():
-    assert _executor(AppDocker(), worker_labels=APP_V2_WORKER).config_approval(APP_SPEC)["drift"] == []
+def test_app_binds_process_keys():
+    assert _executor(AppDocker()).config_approval(APP_SPEC)["drift"] == []
     # A tmpfs is a mount destination: the install classifies it like any other.
     tmpfs_spec = {**APP_SPEC, "data_mounts": sorted([*APP_SPEC["data_mounts"], "/run/x"])}
     for service, spec in (({"tmpfs": ["/run/x"]}, tmpfs_spec), ({"healthcheck": {"test": ["CMD", "true"]}}, APP_SPEC),
                           ({"entrypoint": ["tini", "--"]}, APP_SPEC)):
-        api = AppDocker(compose=app_compose(**service))
-        with pytest.raises(ConfigCheckError) as caught:
-            _executor(api, worker_labels=APP_V2_WORKER).config_approval(spec)
-        assert caught.value.code == "config_reconcile_unavailable" and PROCESS_PROFILE_LABEL in str(caught.value)
-        approved = _executor(api, worker_labels={**APP_V2_WORKER, PROCESS_PROFILE_LABEL: "1"}).config_approval(spec)
-        assert approved["drift"]
+        assert _executor(AppDocker(compose=app_compose(**service))).config_approval(spec)["drift"]
 
 
-def test_app_needs_the_init_memory_worker_only_once_it_declares_init_or_a_cap():
-    # TASK-2088: an app worker without the label still binds a service declaring neither.
-    from llm_bawt.ops.compose_config import INIT_MEMORY_PROFILE_LABEL
-    for service in ({"init": True}, {"mem_limit": str(1 << 32)}):
-        api = AppDocker(compose=app_compose(**service))
-        with pytest.raises(ConfigCheckError) as caught:
-            _executor(api, worker_labels=APP_V2_WORKER).config_approval(APP_SPEC)
-        assert caught.value.code == "config_reconcile_unavailable" and INIT_MEMORY_PROFILE_LABEL in str(caught.value)
-        approved = _executor(api, worker_labels={**APP_V2_WORKER, INIT_MEMORY_PROFILE_LABEL: "1"}).config_approval(
-            APP_SPEC)
-        assert approved["drift"] in (["init:~"], ["memory:~"])
-    # r1: removing an undeclared Init is drift only the new worker computes.
+def test_app_binds_init_and_the_memory_cap():
+    # TASK-2088
+    for service, drift in (({"init": True}, ["init:~"]), ({"mem_limit": str(1 << 32)}, ["memory:~"])):
+        assert _executor(AppDocker(compose=app_compose(**service))).config_approval(APP_SPEC)["drift"] == drift
+    # r1: removing an undeclared Init is drift.
     api = AppDocker()
     api.by_name(APP_NAME)["HostConfig"]["Init"] = True
-    with pytest.raises(ConfigCheckError) as caught:
-        _executor(api, worker_labels=APP_V2_WORKER).config_approval(APP_SPEC)
-    assert caught.value.code == "config_reconcile_unavailable" and INIT_MEMORY_PROFILE_LABEL in str(caught.value)
-    approved = _executor(api, worker_labels={**APP_V2_WORKER, INIT_MEMORY_PROFILE_LABEL: "1"}).config_approval(
-        APP_SPEC)
-    assert approved["drift"] == ["init:~"]
-    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
-    assert f'LABEL {INIT_MEMORY_PROFILE_LABEL}="1"' in dockerfile
+    assert _executor(api).config_approval(APP_SPEC)["drift"] == ["init:~"]
 
 
 def test_worker_runs_the_tagged_kind_from_a_receipt(tmp_path):
@@ -475,33 +437,28 @@ def test_worker_runs_the_tagged_kind_from_a_receipt(tmp_path):
     snap = {**snapshot(api), "execution": {**EXECUTION, "receipt_root": str(root)}}
     path, digest = _write_request(root, snap)
     assert not worker_run(path, digest, api_factory=lambda _: api, sleep=lambda _: None)
-    fresh = _executor(CrawlDocker(), worker_labels=TAGGED_WORKER)
+    fresh = _executor(CrawlDocker())
     fresh._get_worker = lambda _name: None
     result = fresh.reconcile(job_id=JOB_ID, snapshot=snap)
     assert result.state == "succeeded" and json.loads(result.output_tail)["schema"] == SCHEMA
     assert api.create_bodies[0]["Image"] == CRAWL_ID
 
 
-def test_worker_image_carries_the_module_and_the_v3_label():
+def test_worker_image_carries_the_module():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/tagged_config_reconcile.py" in dockerfile
-    assert f'LABEL {PROCESS_PROFILE_LABEL}="1"' in dockerfile
 
 
 # ── TASK-1831: the container's own healthcheck and the Compose source guard ──
 
 from llm_bawt.ops.seeds import SEEDS  # noqa: E402
 from llm_bawt.ops.source_state import SourceStateError  # noqa: E402
-from llm_bawt.ops.tagged_config_reconcile import TAGGED_GUARD_LABEL  # noqa: E402
 from tests.test_ops_app_config_reconcile import HEAD, PublishedVerifier  # noqa: E402
 from tests.test_ops_image_deploy import _service  # noqa: E402
 
 _URL_KEYS = ("health_url", "health_field", "health_value")
 GSPEC = {**{k: v for k, v in SPEC.items() if k not in _URL_KEYS}, "health_probe": {"type": "docker_health"},
          "source_repository": "bawthub/llm-bawt", "source_branch": "master"}
-from llm_bawt.ops.health_probe import WORKER_LABEL as PROBE_WORKER_LABEL  # noqa: E402
-
-GUARD_WORKER = {**TAGGED_WORKER, TAGGED_GUARD_LABEL: "1", PROBE_WORKER_LABEL: "1"}
 REDIS_SEED = next(s for s in SEEDS if s["slug"] == "llm-bawt.recreate-redis")
 NEW_ENV = {"CRAWL4AI_API_TOKEN": "", "NEW": "1"}
 
@@ -595,7 +552,7 @@ def test_an_unguarded_binding_carries_no_commit(source):
 
 def test_a_dirty_compose_source_refuses_approval(source):
     source.answers = [SourceStateError("source_dirty", ["docker-compose.yml"])]
-    executor = _executor(CrawlDocker(), worker_labels=GUARD_WORKER)
+    executor = _executor(CrawlDocker())
     with pytest.raises(ConfigCheckError, match="source_dirty"):
         executor.config_approval(GSPEC)
 
@@ -614,13 +571,10 @@ def test_a_moved_or_dirty_source_refuses_before_create(tmp_path, source, answers
     assert not api.create_bodies and api.by_name(NAME)["Id"] == api.old_id
 
 
-def test_guarded_tagged_reconcile_requires_the_guard_worker():
+def test_only_a_guarded_tagged_reconcile_binds_a_source_commit():
     api = CrawlDocker()
-    with pytest.raises(ConfigCheckError) as caught:
-        _executor(api, worker_labels={**TAGGED_WORKER, PROBE_WORKER_LABEL: "1"}).config_approval(GSPEC)
-    assert caught.value.code == "config_reconcile_unavailable" and TAGGED_GUARD_LABEL in str(caught.value)
-    assert _executor(api, worker_labels=TAGGED_WORKER).config_approval(SPEC)["source_commit"] is None
-    assert _executor(api, worker_labels=GUARD_WORKER).config_approval(GSPEC)["source_commit"]["head"] == HEAD
+    assert _executor(api).config_approval(SPEC)["source_commit"] is None
+    assert _executor(api).config_approval(GSPEC)["source_commit"]["head"] == HEAD
 
 
 @pytest.mark.parametrize("published, code", [(HEAD, None), ("cd" * 20, "source_not_published")])
@@ -637,8 +591,3 @@ def test_a_guarded_row_must_run_the_published_head(published, code):
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation("x.guarded", {})
     assert caught.value.code == code
-
-
-def test_worker_image_carries_the_tagged_guard_label():
-    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
-    assert f'LABEL {TAGGED_GUARD_LABEL}="1"' in dockerfile

@@ -7,7 +7,7 @@ import struct
 import pytest
 
 from llm_bawt.ops import import_preflight
-from llm_bawt.ops.executor import spec_capability_labels, validate_spec
+from llm_bawt.ops.executor import validate_spec
 from llm_bawt.ops.import_preflight import ImportPreflightError
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import DockerAPI
@@ -123,11 +123,10 @@ def test_config_shape_is_strict(bad):
         import_preflight.validate(bad)
 
 
-def test_restart_spec_accepts_preflight_only_on_restart_and_needs_a_capable_worker():
+def test_restart_spec_accepts_preflight_only_on_restart():
     validate_spec(json.dumps(SPEC))
     with pytest.raises(ValueError, match="restart only"):
         validate_spec(json.dumps({**SPEC, "action": "stop"}))
-    assert import_preflight.WORKER_CAPABILITY_LABEL in spec_capability_labels(SPEC)
 
 
 @pytest.mark.parametrize("source,ok", [

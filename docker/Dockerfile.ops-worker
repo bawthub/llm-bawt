@@ -16,75 +16,9 @@ COPY src/llm_bawt/ops/worker.py src/llm_bawt/ops/image_deploy.py \
      src/llm_bawt/ops/sequence.py src/llm_bawt/ops/wake_on_lan.py src/llm_bawt/ops/compose_secrets.py \
      src/llm_bawt/ops/host_key.py src/llm_bawt/ops/test_run.py \
      src/llm_bawt/ops/import_preflight.py /ops/
-# TASK-2403: bridge reconcile/restart import the new source before stopping the bridge.
-LABEL llm-bawt.ops.import-preflight="1"
-LABEL llm-bawt.ops.wake-on-lan="1"
-# TASK-2699: disposable test-run containers.
-LABEL llm-bawt.ops.test-run="1"
-# TASK-2430: fixed host-key verify/add/remove, exec'd in the key container.
-LABEL llm-bawt.ops.host-key="1"
-# TASK-2520: ...plus the scan op (offered host keys, no login) and bot ssh trust.
-LABEL llm-bawt.ops.host-key-v2="1"
-LABEL llm-bawt.ops.operation-sequence="1"
-LABEL llm-bawt.ops.runtime-source="1"
-# TASK-1800: classified restart targets, published tested SHAs, pinned dirty capture.
-LABEL llm-bawt.ops.runtime-source-v2="1"
-# TASK-1518: this worker renders the target's Compose service, reconciles its
-# configuration and refuses a deploy over configuration drift.
-LABEL llm-bawt.ops.config-reconcile="1"
-# TASK-1474: this worker reconciles a Compose-BUILT target (the llm-bawt app).
-LABEL llm-bawt.ops.app-config-reconcile="1"
-# TASK-1474: ...and refuses unless the app's bind-mounted source is exactly the
-# approved commit (sealed git check, source_state.py).
-LABEL llm-bawt.ops.app-source-guard="1"
-# TASK-1474 step 4: ...with the v2 built profile (declared image, pull_policy and
-# security_opt; health field/value), so the BawtHub backend is a second target.
-LABEL llm-bawt.ops.built-profile-v2="1"
-# TASK-1476: ...and the v3 process profile (healthcheck, tmpfs, a declared
-# entrypoint) with the tagged-image kind (tagged_config_reconcile.py, crawl4ai).
-LABEL llm-bawt.ops.process-profile-v3="1"
-# TASK-1233: this worker enforces the quiesce start fence (worker.fence_expired).
-LABEL llm-bawt.ops.quiesce-fence="1"
-# TASK-1439 T2c: this worker removes ONE stopped Compose-orphan container
-# (container_remove.py).
-LABEL llm-bawt.ops.container-remove="1"
-# TASK-1649: ...and reconciles a Compose-built DEV target with its memory cap
-# (dev_config_reconcile.py, the BawtHub hot-reload frontend).
-LABEL llm-bawt.ops.dev-config-reconcile="1"
-# TASK-1697: ...and verifies a restart/start's in-container health URL afterwards
-# (restart_health.py), so a service that never comes back fails the job.
-LABEL llm-bawt.ops.restart-health="1"
-# TASK-1801: ...verifies an image target with the catalog row's health_probe
-# (health_probe.py) instead of a built-in port/path...
-LABEL llm-bawt.ops.health-probe="1"
-# TASK-1801: ...and reconciles/deploys the pinned-hardened profile (cap_drop,
-# cpus, pids_limit, read_only) with one-time adoption of an earlier file list.
-LABEL llm-bawt.ops.hardened-profile="1"
-# TASK-1831: ...and reconciles a tagged image verified by its own Docker
-# healthcheck and behind the Compose source guard (redis).
-LABEL llm-bawt.ops.tagged-guard="1"
-# TASK-2088: ...and models init and the memory cap on the built and
-# mutable-tag kinds (the agent bridges, playwright-mcp), plus a lone mem_limit.
-LABEL llm-bawt.ops.init-memory-profile="1"
-# TASK-2076: ...and models cgroup_parent (an optional host slice) on those kinds.
-LABEL llm-bawt.ops.cgroup-parent-profile="1"
-# TASK-2171: ...and models dns (ordered upstream resolvers) on the built kind.
-LABEL llm-bawt.ops.dns-profile="1"
-# TASK-1844: ...and the native-CDI GPU profile (runtime/devices/ipc), its daemon
-# preflight and the created-container check, for an app spec with gpu: true.
-LABEL llm-bawt.ops.gpu-profile="1"
-# TASK-2299: ...and the GPU image swap (deploy/rollback onto a local image by ID).
-LABEL llm-bawt.ops.gpu-image-swap="1"
-# TASK-2386: ...renders bootstrap secrets from the root-only volume
-# (compose_config.compose_secrets) and fills that volume (compose_secrets.py).
-LABEL llm-bawt.ops.compose-secrets-render="1"
-LABEL llm-bawt.ops.compose-secrets-write="1"
-# TASK-2406: ...renders a catalog-declared deployment overlay (single-file
-# read-only binds) and models a read-only root filesystem on the built kind.
-LABEL llm-bawt.ops.compose-overlay-render="1"
-LABEL llm-bawt.ops.read-only-profile="1"
-# Source revision (same as Dockerfile.app-cpu). Declared last so a new SHA
-# doesn't invalidate the cached layers above.
+# Source revision (same as Dockerfile.app-cpu). The ops service runs jobs only
+# on a worker built from its own commit (executor._check_worker_revision).
+# Declared last so a new SHA doesn't invalidate the cached layers above.
 ARG SOURCE_SHA=unknown
 LABEL org.opencontainers.image.revision="${SOURCE_SHA}"
 ENTRYPOINT ["python3", "-I", "/ops/worker.py"]

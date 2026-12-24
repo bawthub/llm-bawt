@@ -11,21 +11,18 @@ import io
 import json
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from llm_bawt.ops.compose_config import (
-    HARDENED_PROFILE, HARDENED_PROFILE_LABEL, apply_desired, drift, normalized, running, selected_profile, translate,
+    HARDENED_PROFILE, apply_desired, drift, normalized, running, selected_profile, translate,
 )
 from llm_bawt.ops.compose_render import ComposeError, compose_source
-from llm_bawt.ops.executor import Executor, ExecutorError, spec_capability_labels, validate_spec
-from llm_bawt.ops.health_probe import WORKER_LABEL as HEALTH_PROBE_LABEL
+from llm_bawt.ops.executor import validate_spec
 from llm_bawt.ops.health_probe import http_exec_argv, validate_health_probe
 from llm_bawt.ops.image_deploy import DeployFailed, ImageDeployer, StepError
 from llm_bawt.ops.release import (BINDING_CI_PUBLISH, GitHubReleaseVerifier, ReleaseVerificationError,
                                   binding_matches_args)
-from tests.test_ops_config_reconcile import WORKER, _executor
 from tests.test_ops_image_deploy import (
     DIGEST, JOB_ID, NAME, NEW_ID, OLD_ID, PROJECT_DIR, SEED, SOURCE, SPEC, FakeDocker, _labels, _client, _release, _resp,
 )
@@ -559,42 +556,9 @@ def test_pocket_spec_drift_is_refused_by_validation(mutate):
         validate_spec(json.dumps(spec))
 
 
-def test_capability_labels_follow_the_optional_fields():
-    assert spec_capability_labels(POCKET_DEPLOY) == (HEALTH_PROBE_LABEL, HARDENED_PROFILE_LABEL)
-    assert spec_capability_labels(SPEC) == (HEALTH_PROBE_LABEL,)
-    bare = copy.deepcopy(SPEC)
-    bare.pop("health_probe")
-    assert spec_capability_labels(bare) == ()
-
-
-def test_base_executor_refuses_specs_needing_worker_capabilities():
-    fake = SimpleNamespace(kind=lambda: "fake")
-    with pytest.raises(ExecutorError, match=HEALTH_PROBE_LABEL):
-        Executor.check_spec_capabilities(fake, POCKET_DEPLOY)
-
-
-@pytest.mark.parametrize("labels, missing", [
-    ({HEALTH_PROBE_LABEL: "1"}, HARDENED_PROFILE_LABEL),
-    ({HARDENED_PROFILE_LABEL: "1"}, HEALTH_PROBE_LABEL),
-    ({HEALTH_PROBE_LABEL: "1", HARDENED_PROFILE_LABEL: "0"}, HARDENED_PROFILE_LABEL),
-    ({}, HEALTH_PROBE_LABEL),
-])
-def test_docker_executor_refuses_a_worker_without_the_labels(labels, missing):
-    executor, _pulls = _executor(FakeDocker(), worker_labels=labels)
-    with pytest.raises(ExecutorError, match=missing):
-        executor.check_spec_capabilities(POCKET_DEPLOY)
-
-
-def test_docker_executor_accepts_a_worker_with_both_labels():
-    executor, _pulls = _executor(FakeDocker(), worker_labels={HEALTH_PROBE_LABEL: "1", HARDENED_PROFILE_LABEL: "1"})
-    executor.check_spec_capabilities(POCKET_DEPLOY)
-    assert executor.execution_settings(POCKET_DEPLOY)["worker_image"] == WORKER
-
-
-def test_worker_dockerfile_ships_the_probe_module_and_both_labels():
-    text = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
-    assert "src/llm_bawt/ops/health_probe.py" in text
-    assert f'LABEL {HEALTH_PROBE_LABEL}="1"' in text and f'LABEL {HARDENED_PROFILE_LABEL}="1"' in text
+def test_worker_dockerfile_ships_the_probe_module():
+    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
+    assert "src/llm_bawt/ops/health_probe.py" in dockerfile
 
 
 

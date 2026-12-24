@@ -77,9 +77,9 @@ class FakeExecutor(Executor):
         assert self.next_reconcile is not None, "test forgot to set next_reconcile"
         return self.next_reconcile
 
-    def check_quiesce_fence(self, settings: dict) -> None:
-        if not self._fenced:
-            raise ExecutorError("worker does not enforce the quiesce start fence")
+    @property
+    def enforces_quiesce(self):
+        return self._fenced
 
 
 def _op_data(**over):

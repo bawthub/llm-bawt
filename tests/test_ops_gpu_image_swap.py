@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.ops.app_config_reconcile import (
-    IMAGE_SWAP_LABEL, approval_text, valid_app_binding, valid_image_swap, validate_app_spec,
+    approval_text, valid_app_binding, valid_image_swap, validate_app_spec,
 )
 from llm_bawt.ops.executor import ExecutorError, validate_spec
 from llm_bawt.ops.gpu_reconcile import is_gpu_reconcile
@@ -270,12 +270,6 @@ def test_rollback_binds_the_recorded_previous_image_only_while_the_deploy_is_liv
             _service([job])._bind_image_swap(ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, config, ex)
     with pytest.raises(ValueError, match="SUCCEEDED"):
         _service()._bind_image_swap(ROLLBACK_SPEC, {"deploy_job_id": DEPLOY_JOB}, live, ex)
-
-
-def test_worker_label_constant_is_baked_into_the_worker_image():
-    from pathlib import Path
-    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
-    assert f'LABEL {IMAGE_SWAP_LABEL}="1"' in dockerfile
 
 
 # ── embedding probe before commit ──────────────────────────────────────────

@@ -11,9 +11,9 @@ import pytest
 
 from llm_bawt.ops import OpsDispatchError, OpsService
 from llm_bawt.ops.card_lines import with_card_lines
-from llm_bawt.ops.executor import ConfigCheckError, spec_capability_labels, validate_spec
+from llm_bawt.ops.executor import ConfigCheckError, validate_spec
 from llm_bawt.ops.runtime_source import (
-    EXTENDED_CAPABILITY_LABEL, WORKER_CAPABILITY_LABEL, bind_runtime_source, valid_runtime_binding,
+    bind_runtime_source, valid_runtime_binding,
     validate_runtime_args, validate_runtime_source, verify_runtime_source,
 )
 from llm_bawt.ops.release import GitHubReleaseVerifier, ReleaseVerificationError
@@ -145,11 +145,9 @@ def test_missing_tested_sha_refuses_and_unguarded_snapshots_remain_valid(repo, t
     assert valid_runtime_binding(snapshot)
 
 
-def test_spec_validation_and_capability(repo):
+def test_spec_validation(repo):
     spec = spec_for(repo)
     assert validate_spec(json.dumps(spec)) == spec
-    assert WORKER_CAPABILITY_LABEL in spec_capability_labels(spec)
-    assert WORKER_CAPABILITY_LABEL not in spec_capability_labels({"action": "restart"})
     for key, value in [("checker_image", "docker:latest"), ("project_dir", "relative"),
                        ("paths", ["../src"]), ("data_mounts", ["/app/src/pkg"])]:
         bad = copy.deepcopy(spec)
@@ -240,7 +238,6 @@ def test_source_check_cannot_outlive_quiesce_start_fence(repo, tmp_path):
 def test_worker_image_contains_guard():
     dockerfile = (Path(__file__).parents[1] / "docker/Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/runtime_source.py" in dockerfile
-    assert f'LABEL {WORKER_CAPABILITY_LABEL}="1"' in dockerfile
 
 
 def test_service_freezes_runtime_binding_and_rejects_missing_argument(repo, tmp_path):
@@ -437,11 +434,8 @@ def test_extended_catalog_validation_is_closed(repo, bad):
         validate_runtime_args(spec, schema)
 
 
-def test_extended_capability_and_backend_bytecode_env(repo, tmp_path):
+def test_backend_bytecode_env(repo, tmp_path):
     spec, container = extended_spec(repo), container_for(repo)
-    assert EXTENDED_CAPABILITY_LABEL in spec_capability_labels(spec)
-    dockerfile = (Path(__file__).parents[1] / "docker/Dockerfile.ops-worker").read_text()
-    assert f'LABEL {EXTENDED_CAPABILITY_LABEL}="1"' in dockerfile
     spec["runtime_source"]["mounts"]["/app/bawthub"] = spec["runtime_source"]["mounts"].pop("/app/src")
     container["Mounts"][0]["Destination"] = "/app/bawthub"
     container["Config"]["Env"] = ["PYTHONPYCACHEPREFIX=/tmp/bawthub-pycache"]

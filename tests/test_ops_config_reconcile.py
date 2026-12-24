@@ -11,10 +11,9 @@ import pytest
 
 from llm_bawt.ops.compose_render import ComposeRenderer
 from llm_bawt.ops.config_reconcile import (
-    SCHEMA, WORKER_CAPABILITY_LABEL, ConfigReconciler, approval_text, config_binding, valid_config_binding,
+    SCHEMA, ConfigReconciler, approval_text, config_binding, valid_config_binding,
 )
 from llm_bawt.ops.executor import ConfigCheckError, DockerExecutor, validate_spec
-from llm_bawt.ops.health_probe import WORKER_LABEL as HEALTH_PROBE_LABEL
 from llm_bawt.ops.image_deploy import DeployFailed
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.worker import run as worker_run
@@ -282,21 +281,19 @@ def test_approval_refusal_codes_reach_the_caller():
     assert caught.value.code == "unset_compose_variable" and "XAI_API_KEY" in str(caught.value)
 
 
-# ── app executor: capability label, renderer image, read-only checks ───────
+# ── app executor: renderer image, read-only checks ───────
 
 class _NotFound(Exception):
     status_code = 404
 
 
-def _executor(api, *, worker_labels=None, renderer_present=True):
+def _executor(api, *, renderer_present=True):
     pulls = []
     present = {"renderer": renderer_present}
 
     def get_image(ref):
         if ref == WORKER:
-            labels = ({WORKER_CAPABILITY_LABEL: "1", HEALTH_PROBE_LABEL: "1"} if worker_labels is None
-                      else worker_labels)
-            return SimpleNamespace(attrs={"Config": {"Labels": labels}})
+            return SimpleNamespace(attrs={"Config": {"Labels": {}}})
         if ref == RENDERER and not present["renderer"]:
             raise _NotFound(ref)
         return SimpleNamespace(attrs=api._find_image(ref))
@@ -341,37 +338,16 @@ def test_executor_config_check_refuses_drift_by_name_at_the_given_ref():
     assert caught.value.code == "config_check_unconfigured"
 
 
-def test_legacy_worker_without_the_capability_fails_before_render_or_dispatch():
-    api = ConfigDocker(compose=DRIFTED)
-    executor, _pulls = _executor(api, worker_labels={"llm-bawt.ops.wake-on-lan": "1"})
-    calls = (lambda: executor.config_approval(SPEC), lambda: executor.config_check(DEPLOY_SPEC),
-             lambda: executor.preflight({"spec": SPEC, "execution": executor.execution_settings()}))
-    for call in calls:
-        with pytest.raises(ConfigCheckError) as caught:
-            call()
-        assert caught.value.code == "config_reconcile_unavailable"
-    assert not api.render_bodies
-
-
-def test_image_deploy_check_of_a_lone_mem_limit_needs_the_init_memory_worker():
-    # TASK-2088 r1: an older worker's own config check refuses a lone mem_limit
-    # mid-job, so the admission check refuses first.
-    from llm_bawt.ops.compose_config import HARDENED_PROFILE_LABEL, INIT_MEMORY_PROFILE_LABEL
+def test_image_deploy_check_accepts_a_lone_mem_limit():
+    # TASK-2088 r1
     gib4 = 1 << 32
     api = ConfigDocker(compose=compose_project(mem_limit=str(gib4)))
     api.by_name(NAME)["HostConfig"].update(Memory=gib4, MemorySwap=2 * gib4)
     spec = copy.deepcopy(DEPLOY_SPEC)
     spec["compose_config"]["profile"] = "pinned-hardened"
-    old = {WORKER_CAPABILITY_LABEL: "1", HEALTH_PROBE_LABEL: "1", HARDENED_PROFILE_LABEL: "1"}
-    executor, _pulls = _executor(api, worker_labels=old)
-    with pytest.raises(ConfigCheckError) as caught:
-        executor.config_check(spec, f"{REPO}@{DIGEST}")
-    assert caught.value.code == "config_reconcile_unavailable" and INIT_MEMORY_PROFILE_LABEL in str(caught.value)
-    executor, _pulls = _executor(api, worker_labels={**old, INIT_MEMORY_PROFILE_LABEL: "1"})
+    executor, _pulls = _executor(api)
     assert executor.config_check(spec, f"{REPO}@{DIGEST}") is None
-    # A declared pair is what the older worker already modelled (TASK-1801).
     api.compose = compose_project(mem_limit=str(gib4), memswap_limit=str(2 * gib4))
-    executor, _pulls = _executor(api, worker_labels=old)
     assert executor.config_check(spec, f"{REPO}@{DIGEST}") is None
 
 
@@ -382,11 +358,11 @@ def test_preflight_checks_prerequisites_without_rendering():
     assert pulls == [(RENDERER, None)] and not api.render_bodies
 
 
-def test_worker_image_carries_the_modules_and_capability_label():
+def test_worker_image_carries_the_modules():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
-    for module in ("compose_render.py", "compose_config.py", "config_reconcile.py"):
-        assert f"src/llm_bawt/ops/{module}" in dockerfile
-    assert f'LABEL {WORKER_CAPABILITY_LABEL}="1"' in dockerfile
+    assert "src/llm_bawt/ops/compose_render.py" in dockerfile
+    assert "src/llm_bawt/ops/compose_config.py" in dockerfile
+    assert "src/llm_bawt/ops/config_reconcile.py" in dockerfile
 
 
 # ── r1 B1: external error text never reaches a receipt ─────────────────────

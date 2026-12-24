@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 
 from llm_bawt.house_retirement import RESERVATIONS, HouseAssignmentRetiring, assert_assignable, reservations
 from llm_bawt.ops.app_config_reconcile import approval_text, validate_label_compose_config
-from llm_bawt.ops.compose_config import BUILT_PROFILE, apply_desired, canonical_hash, needs_read_only_worker, translate
+from llm_bawt.ops.compose_config import BUILT_PROFILE, apply_desired, canonical_hash, translate
 from llm_bawt.ops.compose_render import (ComposeError, compose_source, overlay_files_valid, overlay_mounts,
                                          overlay_paths)
 from llm_bawt.ops.house_guard import hold_id, house_targets, recreate_houses, release_houses, reserve_houses
@@ -52,7 +52,7 @@ def _apply(old, desired):
 
 def test_undeclared_read_only_keeps_the_desired_configuration_and_its_hash():
     desired = translate(_rendered(), SPEC, "unused", BUILT_PROFILE)
-    assert "read_only" not in desired and not needs_read_only_worker(desired)
+    assert "read_only" not in desired
     assert canonical_hash(desired) == canonical_hash(translate(_rendered(read_only=False), SPEC, "unused",
                                                                BUILT_PROFILE))
     assert _drift(_rendered(), _container()) == []
@@ -62,7 +62,7 @@ def test_undeclared_read_only_keeps_the_desired_configuration_and_its_hash():
 def test_declared_read_only_is_modelled_compared_and_applied():
     rendered = _rendered(read_only=True)
     desired = translate(rendered, SPEC, "unused", BUILT_PROFILE)
-    assert desired["read_only"] is True and needs_read_only_worker(desired)
+    assert desired["read_only"] is True
     assert _drift(rendered, _container()) == ["read_only:~"]
     assert _drift(rendered, _container(ReadonlyRootfs=True)) == []
     assert _apply(_container(), desired)["HostConfig"]["ReadonlyRootfs"] is True
@@ -70,7 +70,6 @@ def test_declared_read_only_is_modelled_compared_and_applied():
 
 def test_an_undeclared_read_only_container_is_drift_and_is_cleared():
     assert _drift(_rendered(), _container(ReadonlyRootfs=True)) == ["read_only:~"]
-    assert needs_read_only_worker({}, ["read_only:~"])
 
 
 # ── overlay declaration ──────────────────────────────────────────────────────

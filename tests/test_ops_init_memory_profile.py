@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.ops.compose_config import (
-    BUILT_PROFILE, DEV_PROFILE, HARDENED_PROFILE, PINNED_PROCESS_PROFILE, apply_desired, canonical_hash, drift,
-    needs_init_memory_worker, normalized, running, translate,
+    BUILT_PROFILE, PINNED_PROCESS_PROFILE, apply_desired, canonical_hash, drift,
+    normalized, running, translate,
 )
 from llm_bawt.ops.compose_render import ComposeError
 
@@ -107,16 +107,3 @@ def test_the_mutable_tag_kind_admits_init_and_the_cap():
                                        "networks": {"default": None}, "init": True, "mem_limit": str(GIB6)}}}
     desired = translate(rendered, SPEC, "mcp/playwright", PINNED_PROCESS_PROFILE)
     assert desired["init"] is True and desired["memory"] == {"Memory": GIB6, "MemorySwap": 0}
-
-
-def test_the_worker_gate_covers_only_what_an_older_worker_refuses():
-    built = translate(_rendered(), SPEC, "unused", BUILT_PROFILE)
-    assert needs_init_memory_worker(built, BUILT_PROFILE)
-    assert needs_init_memory_worker({"memory": {"Memory": GIB6, "MemorySwap": GIB6}}, BUILT_PROFILE)
-    assert not needs_init_memory_worker(translate(_rendered(init=None, mem_limit=None), SPEC, "unused",
-                                                  BUILT_PROFILE), BUILT_PROFILE)
-    # The dev/hardened kinds already modelled a declared pair (TASK-1649/1801).
-    for profile in (DEV_PROFILE, HARDENED_PROFILE):
-        assert not needs_init_memory_worker({"memory": {"Memory": GIB6, "MemorySwap": GIB6}}, profile)
-        assert not needs_init_memory_worker({"memory": {"Memory": 0, "MemorySwap": 0}}, profile)
-        assert needs_init_memory_worker({"memory": {"Memory": GIB6, "MemorySwap": 0}}, profile)

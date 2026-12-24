@@ -51,9 +51,6 @@ else:  # standalone immutable worker
 
 ACTION = "reconcile_dev_config"
 SCHEMA = "llm-bawt.ops.dev-config-reconcile/v1"
-# Worker image label proving it carries this module and the memory profile.
-# Without it dispatch refuses first: an older worker rejects the action.
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.dev-config-reconcile"
 # The Compose label a service declares to be a dev target this kind may
 # recreate without a source check. A first-party contract name.
 DEV_TARGET_LABEL = "llm-bawt.ops.dev-target"
@@ -149,5 +146,5 @@ class DevConfigReconciler(ServiceConfigReconciler):
                                   tag_moved=lambda _tag: binding["image_tag_moved"])
 
 
-__all__ = ["ACTION", "DEV_TARGET_LABEL", "SCHEMA", "WORKER_CAPABILITY_LABEL", "DevConfigReconciler",
+__all__ = ["ACTION", "DEV_TARGET_LABEL", "SCHEMA", "DevConfigReconciler",
            "approval_text", "dev_config_binding", "memory_text", "valid_dev_binding", "validate_dev_spec"]

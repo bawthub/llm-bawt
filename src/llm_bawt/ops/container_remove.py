@@ -47,9 +47,6 @@ else:  # standalone immutable worker
 
 ACTION = "remove"
 SCHEMA = "llm-bawt.ops.container-remove/v1"
-# Worker image label proving it carries this module. An older worker would
-# refuse the unknown action mid-job; the app refuses before approval instead.
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.container-remove"
 REMOVABLE_STATES = frozenset({"exited", "created", "dead"})
 _WORKING_DIR = "com.docker.compose.project.working_dir"
 _ARG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")

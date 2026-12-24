@@ -33,9 +33,6 @@ else:  # standalone immutable worker
 
 ACTION = "reconcile_frontend_config"
 SCHEMA = "llm-bawt.ops.config-reconcile/v1"
-# Worker image label proving it carries the Compose renderer, the config
-# reconciler AND the deploy drift guard. Without it both ops refuse.
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.config-reconcile"
 CONTAINER_NAME_PATTERN = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}"
 _PATTERNS = {
     "container_name": CONTAINER_NAME_PATTERN,
@@ -354,7 +351,7 @@ class ConfigReconciler(ImageDeployer):
         return text if _STAT.fullmatch(text) else "unreadable"
 
 
-__all__ = ["ACTION", "SCHEMA", "WORKER_CAPABILITY_LABEL", "ConfigReconciler", "approval_card", "approval_text",
+__all__ = ["ACTION", "SCHEMA", "ConfigReconciler", "approval_card", "approval_text",
            "check_compose_identity", "config_binding", "current_config_hash", "running_image_line",
            "service_binding", "valid_config_binding", "valid_service_binding", "validate_compose_config",
            "validate_config_spec", "validate_renderer_image", "validate_target_fields"]

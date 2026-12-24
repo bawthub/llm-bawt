@@ -729,11 +729,8 @@ def test_preflight_only_pulls_for_deploy(monkeypatch):
     executor = _pull_executor(images)
     monkeypatch.setattr(executor, "_check_settings", lambda _s: None)
     # The deploy's config-check prerequisites have their own tests (test_ops_config_reconcile).
-    monkeypatch.setattr(executor, "_check_config_worker", lambda _s, _action=None: None)
     monkeypatch.setattr(executor, "ensure_renderer_image", lambda _s: None)
     monkeypatch.setattr(executor, "self_target", lambda _s: None)  # Not under test (TASK-1169 S4c).
-    # Worker capabilities have their own tests (TASK-1801, test_ops_health_probe).
-    monkeypatch.setattr(executor, "_check_spec_capabilities", lambda _s, _spec: None)
     executor.client.ping = lambda: True
     executor.preflight({"spec": {**SPEC, "action": "rollback_image"}, "execution": {}})
     executor.preflight({"spec": {"action": "restart"}, "execution": {}})
@@ -763,9 +760,6 @@ class FakeExecutor(Executor):
 
     def inspect_target_image(self, spec):
         return self.current_image
-
-    def check_spec_capabilities(self, spec):
-        pass  # a worker built with every capability (TASK-1801)
 
     def config_check(self, spec, image_ref=None):
         self.config_checks.append((spec["action"], image_ref))
@@ -853,10 +847,10 @@ def test_deploy_approval_checks_config_at_the_release_ref_and_refuses_drift():
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation("bawthub.deploy-prod-image", ARGS)
     assert caught.value.code == "config_drift" and "env:+BAWTHUB_AUTH_SESSIONS" in str(caught.value)
-    executor.config_error = ConfigCheckError("config_reconcile_unavailable", "config_reconcile_unavailable: old")
+    executor.config_error = ConfigCheckError("renderer_image_missing", "renderer_image_missing: old")
     with pytest.raises(OpsDispatchError) as caught:
         service.prepare_invocation("bawthub.deploy-prod-image", ARGS)
-    assert caught.value.code == "config_reconcile_unavailable"
+    assert caught.value.code == "renderer_image_missing"
 
 
 def test_unverified_release_is_refused_before_approval():

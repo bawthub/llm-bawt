@@ -64,19 +64,6 @@ else:  # standalone immutable worker
 
 ACTION = "reconcile_app_config"
 SCHEMA = "llm-bawt.ops.app-config-reconcile/v1"
-# Worker image labels proving it carries this module and the source guard.
-# Without both the op refuses: an older worker would recreate the app over
-# unpublished source.
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.app-config-reconcile"
-SOURCE_GUARD_LABEL = "llm-bawt.ops.app-source-guard"
-# ...and the v2 built profile (image/pull_policy/security_opt, health
-# field/value). An older worker would refuse the spec shape mid-job; with
-# this label required, dispatch refuses first with config_reconcile_unavailable.
-BUILT_PROFILE_LABEL = "llm-bawt.ops.built-profile-v2"
-# TASK-1476: ...and the process profile v3 (healthcheck, tmpfs, a declared
-# entrypoint; the tagged-image kind). Required whenever the bound desired
-# configuration uses one, so dispatch refuses before an older worker would.
-PROCESS_PROFILE_LABEL = "llm-bawt.ops.process-profile-v3"
 # The in-container health check every service-config kind runs.
 HEALTH_PATTERNS = {
     "health_url": r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/[A-Za-z0-9._/-]{0,128}",
@@ -114,11 +101,6 @@ def validate_label_compose_config(spec: dict) -> None:
     validate_adopt_paths(config)
 
 
-def uses_process_profile(desired: dict) -> bool:
-    """Does this desired configuration need the v3 process profile?"""
-    return "healthcheck" in desired or "tmpfs" in desired or desired.get("entrypoint") is not None
-
-
 _BINDING_KEYS = frozenset({"container_id", "image_id", "image_ref", "image_tag", "image_tag_moved", "source",
                            "current_config_hash", "desired_hash", "rendered_hash", "drift", "mounts",
                            "ports", "depends_on", "security_opt", "display", "source_commit",
@@ -133,7 +115,6 @@ IMAGE_SWAP_DEPLOY = "deploy"
 IMAGE_SWAP_ROLLBACK = "rollback"
 IMAGE_SWAP_MODES = frozenset({IMAGE_SWAP_DEPLOY, IMAGE_SWAP_ROLLBACK})
 IMAGE_SWAP_ARGS = {IMAGE_SWAP_DEPLOY: "image_id", IMAGE_SWAP_ROLLBACK: "deploy_job_id"}
-IMAGE_SWAP_LABEL = "llm-bawt.ops.gpu-image-swap"
 IMAGE_ID_RE = re.compile(r"sha256:[0-9a-f]{64}")
 JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
 _SWAP_KEYS = frozenset({"mode", "target_image_id", "from_image_id", "deploy_job_id"})
@@ -743,12 +724,12 @@ class HouseFollower(ImageDeployer):
                 "image_id": target["Id"], "warnings": self.detail["warnings"]}
 
 
-__all__ = ["HouseFollower", "house_containers", "ACTION", "BUILT_PROFILE_LABEL", "HEALTH_PATTERNS", "IMAGE_SWAP_ARGS", "IMAGE_SWAP_DEPLOY",
-           "IMAGE_SWAP_LABEL", "IMAGE_SWAP_MODES", "IMAGE_SWAP_ROLLBACK", "PROCESS_PROFILE_LABEL", "SCHEMA",
-           "SOURCE_GUARD_LABEL", "WORKER_CAPABILITY_LABEL",
+__all__ = ["HouseFollower", "house_containers", "ACTION", "HEALTH_PATTERNS", "IMAGE_SWAP_ARGS", "IMAGE_SWAP_DEPLOY",
+           "IMAGE_SWAP_MODES", "IMAGE_SWAP_ROLLBACK", "SCHEMA",
+           
            "AppConfigReconciler", "ServiceConfigReconciler", "SourceGuardedReconciler",
            "app_config_binding", "app_profile",
            "approval_text", "image_refs", "image_swap_mode", "image_tag", "newly_trusted", "snapshot_approval_text", "trust_text",
-           "uses_process_profile", "valid_app_binding", "valid_image_tag", "validate_app_spec",
+           "valid_app_binding", "valid_image_tag", "validate_app_spec",
            "valid_image_swap", "validate_health_value",
            "validate_label_compose_config"]

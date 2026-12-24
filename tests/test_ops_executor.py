@@ -9,12 +9,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.ops.executor import DockerExecutor, ExecutorError, validate_spec
+from llm_bawt.ops.executor import DockerExecutor, ExecutorError, WorkerOutdated, validate_spec
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import DockerAPI, atomic_json, run
 
 JOB = "a" * 32
 IMAGE = "sha256:" + "b" * 64
+
+
+SOURCE_SHA = "ab" * 20
+
+
+def worker_image(revision):
+    labels = {} if revision is None else {"org.opencontainers.image.revision": revision}
+    return SimpleNamespace(attrs={"Config": {"Labels": labels}})
 
 
 class NotFound(Exception):
@@ -63,10 +71,10 @@ class FakeContainers:
 def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_BAWT_OPS_APP_CONTAINER", "fake-app")
     client = SimpleNamespace(containers=FakeContainers(tmp_path),
-        images=SimpleNamespace(get=lambda _name: object()),
+        images=SimpleNamespace(get=lambda _name: worker_image(SOURCE_SHA)),
         volumes=SimpleNamespace(get=lambda _name: object()), ping=lambda: True)
     executor = DockerExecutor(client_factory=lambda: client, worker_image=IMAGE,
-                              receipt_volume="receipts", receipt_root=str(tmp_path))
+                              receipt_volume="receipts", receipt_root=str(tmp_path), source_sha=SOURCE_SHA)
     snapshot = {"execution": {**executor.execution_settings(), "start_delay_seconds": 4,
                               "timeout_seconds": 3, "max_output_bytes": 4096},
                 "spec": {"action": "restart", "container_name": "app"}, "resolved_args": {}}
@@ -136,6 +144,40 @@ def test_wrong_mount_or_mutable_image_fails_before_create(tmp_path, monkeypatch)
     with pytest.raises(ExecutorError, match="named volume"):
         executor.dispatch(job_id=JOB, snapshot=snapshot)
     assert not client.containers.creates
+
+
+@pytest.mark.parametrize("revision", ["cd" * 20, "unknown", None])
+def test_a_worker_from_another_commit_never_runs(tmp_path, monkeypatch, revision):
+    executor, client, snapshot = setup(tmp_path, monkeypatch)
+    assert executor.readiness() is None
+    client.images = SimpleNamespace(get=lambda _name: worker_image(revision))
+    assert "build both from one commit" in executor.readiness()
+    for call in (lambda: executor.execution_settings(verify=True), lambda: executor.preflight(snapshot),
+                 lambda: executor.dispatch(job_id=JOB, snapshot=snapshot)):
+        with pytest.raises(WorkerOutdated, match=SOURCE_SHA):
+            call()
+    assert not client.containers.creates
+
+
+def test_a_service_that_does_not_know_its_own_commit_runs_nothing(tmp_path, monkeypatch):
+    executor, client, snapshot = setup(tmp_path, monkeypatch)
+    for own in ("", "unknown"):  # no baked file, or a plain docker build
+        executor.source_sha = own
+        client.images = SimpleNamespace(get=lambda _name: worker_image(own))
+        with pytest.raises(ExecutorError, match="cannot read the commit"):
+            executor.dispatch(job_id=JOB, snapshot=snapshot)
+    assert not client.containers.creates
+
+
+def test_the_service_reads_the_commit_baked_into_its_image(tmp_path, monkeypatch):
+    baked = tmp_path / "sha"
+    monkeypatch.setattr("llm_bawt.ops.executor.SOURCE_SHA_FILE", baked)
+    assert DockerExecutor(worker_image=IMAGE).source_sha == ""
+    baked.write_text(SOURCE_SHA + "\n")
+    assert DockerExecutor(worker_image=IMAGE).source_sha == SOURCE_SHA
+    root = Path(__file__).resolve().parents[1]
+    assert "> /app/.image-source-sha" in (root / "Dockerfile.app-cpu").read_text()
+    assert 'org.opencontainers.image.revision="${SOURCE_SHA}"' in (root / "docker/Dockerfile.ops-worker").read_text()
 
 
 def test_request_conflict_fails_before_second_action(tmp_path, monkeypatch):

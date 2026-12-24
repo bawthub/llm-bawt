@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt.ops.container_remove import (
-    BINDING_KEYS, SCHEMA, WORKER_CAPABILITY_LABEL, ContainerRemover, RemoveRefused, approval_text,
+    BINDING_KEYS, SCHEMA, ContainerRemover, RemoveRefused, approval_text,
     removal_binding, valid_remove_binding, validate_remove_schema,
 )
 from llm_bawt.ops.compose_render import RENDER_LABEL, ComposeRenderer
@@ -366,11 +366,10 @@ class _NotFound(Exception):
     status_code = 404
 
 
-def _executor(api, *, worker_labels=None, renderer_present=True, pulls=None):
+def _executor(api, *, renderer_present=True, pulls=None):
     def get_image(ref):
         if ref == WORKER:
-            labels = {WORKER_CAPABILITY_LABEL: "1"} if worker_labels is None else worker_labels
-            return SimpleNamespace(attrs={"Config": {"Labels": labels}})
+            return SimpleNamespace(attrs={"Config": {"Labels": {}}})
         if ref == RENDERER and not renderer_present:
             raise _NotFound(ref)
         return SimpleNamespace(attrs=api._find_image(ref))
@@ -426,21 +425,6 @@ def test_a_missing_renderer_refuses_without_pulling(state):
     assert pulls == [] and not api.render_bodies and not api.deletes
 
 
-def test_an_old_worker_without_the_capability_is_refused_before_any_render():
-    from llm_bawt.ops.executor import ExecutorError
-
-    api = RemoveDocker()
-    executor = _executor(api, worker_labels={"llm-bawt.ops.config-reconcile": "1"})
-    for call in (lambda: executor.remove_approval(SPEC, ARGS),
-                 lambda: executor.preflight({"spec": SPEC, "execution": executor.execution_settings()})):
-        with pytest.raises(ExecutorError, match=WORKER_CAPABILITY_LABEL):
-            call()
-    assert not api.render_bodies
-
-
-def test_worker_image_carries_the_module_and_capability_label():
-    root = Path(__file__).resolve().parents[1]
-    dockerfile = (root / "docker" / "Dockerfile.ops-worker").read_text()
+def test_worker_image_carries_the_module():
+    dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/container_remove.py" in dockerfile
-    assert f'LABEL {WORKER_CAPABILITY_LABEL}="1"' in dockerfile
-

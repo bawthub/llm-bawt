@@ -21,9 +21,9 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.ops import (
-    JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_SUCCEEDED, OpsDispatchError, OpsService,
+    JOB_ACCEPTED, JOB_DISPATCHING, JOB_FAILED, JOB_SUCCEEDED, OpsService,
 )
-from llm_bawt.ops.executor import ExecutorError, QuiesceFenceUnsupported, ReconcileResult
+from llm_bawt.ops.executor import ExecutorError, WorkerOutdated, ReconcileResult
 from llm_bawt.ops.reconciler import JobCreatedWaiter
 from llm_bawt.ops.models import JOB_QUIESCING
 from llm_bawt.delivery.store import InterBotDeliveryStore
@@ -753,16 +753,6 @@ def test_an_approved_caller_is_told_its_receipt_arrives_as_a_new_turn(rig):
     assert rig.row(job_id)["receipt_callback_json"] is None  # its continuation delivers it
 
 
-def test_an_approved_quiesce_job_is_refused_for_an_unfenced_worker(rig):
-    approved = rig.service.prepare_invocation(rig.slug, {"target": "a"})
-    rig.executor._fenced = False  # the worker was repinned to an image without the fence
-    with pytest.raises(OpsDispatchError) as exc:
-        rig.service.dispatch_job(operation_slug=rig.slug, args={"target": "a"},
-                                 idempotency_key=uuid.uuid4().hex, approved_snapshot=approved)
-    assert exc.value.code == "quiesce_unavailable" and "fence" in str(exc.value)
-    assert rig.sql("SELECT count(*) FROM ops_jobs WHERE operation_slug=:s", s=rig.slug).scalar() == 0
-
-
 # ── TASK-1169 S3: the app admits, the ops service drives ───────────────────
 
 HANG_GUARD_S = 30.0
@@ -774,16 +764,16 @@ def _admission(rig):
                       preparer=SimpleNamespace(prepare=rig.service.prepare_invocation))
 
 
-def test_an_unfenced_worker_fails_an_admitted_quiesce_job_before_any_hold(rig, monkeypatch):
+def test_an_outdated_worker_fails_an_admitted_quiesce_job_before_any_hold(rig, monkeypatch):
     app = _admission(rig)
     job_id = app.dispatch_job(operation_slug=rig.slug, args={"target": "a"},
                               idempotency_key=uuid.uuid4().hex)["id"]
     assert rig.row(job_id)["state"] == JOB_QUIESCING  # the app checks no fence itself
 
-    def unfenced(snapshot):
-        raise QuiesceFenceUnsupported("worker does not enforce the quiesce start fence")
+    def outdated(snapshot):
+        raise WorkerOutdated("the ops worker image was built from another commit")
 
-    monkeypatch.setattr(rig.executor, "preflight", unfenced)
+    monkeypatch.setattr(rig.executor, "preflight", outdated)
     status = rig.service.get_job_status(job_id)
     assert status["state"] == JOB_FAILED
     assert rig.row(job_id)["error_text"].startswith("quiesce_unavailable: ")

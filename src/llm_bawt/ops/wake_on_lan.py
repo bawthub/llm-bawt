@@ -19,7 +19,6 @@ import time
 from urllib.parse import quote, urlencode
 
 ACTION = "wake_on_lan"
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.wake-on-lan"
 POLL_SECONDS = 2
 OUTPUT_LIMIT = 8192
 LIFECYCLE_MARGIN_SECONDS = 30

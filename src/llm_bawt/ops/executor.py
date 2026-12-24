@@ -20,42 +20,31 @@ from threading import Thread
 
 from ..service.providers.github_deploy import GhcrPullAdapter
 from ..utils.config import Config
-from .app_config_reconcile import (ACTION as APP_CONFIG_ACTION, BUILT_PROFILE_LABEL, PROCESS_PROFILE_LABEL,
-                                   SOURCE_GUARD_LABEL, WORKER_CAPABILITY_LABEL as APP_CONFIG_WORKER_LABEL,
-                                   app_config_binding, app_profile, uses_process_profile, validate_app_spec,
-                                   IMAGE_SWAP_LABEL)
-from .compose_config import (GPU_PROFILE_LABEL, DEV_PROFILE, HARDENED_PROFILE, HARDENED_PROFILE_LABEL,
-                             CGROUP_PARENT_PROFILE_LABEL, INIT_MEMORY_PROFILE_LABEL, PINNED_PROCESS_PROFILE,
-                             DNS_PROFILE_LABEL, READ_ONLY_PROFILE_LABEL, evaluate, needs_cgroup_parent_worker,
-                             needs_dns_worker, needs_read_only_worker,
-                             needs_init_memory_worker,
-                             selected_profile)
+from .app_config_reconcile import (ACTION as APP_CONFIG_ACTION, app_config_binding, validate_app_spec)
+from .compose_config import (evaluate, selected_profile)
 # TASK-1169 S4: the error/result types live in executor_types; re-exported here.
 from .executor_types import (ConfigCheckError, DispatchResult, ExecutorError,  # noqa: F401
-                             QuiesceFenceUnsupported, ReconcileResult, ReleaseImagePulling)
-from .dev_config_reconcile import (ACTION as DEV_CONFIG_ACTION, WORKER_CAPABILITY_LABEL as DEV_CONFIG_WORKER_LABEL,
-                                   dev_config_binding, validate_dev_spec)
+                             WorkerOutdated, ReconcileResult, ReleaseImagePulling)
+from .dev_config_reconcile import (ACTION as DEV_CONFIG_ACTION, dev_config_binding, validate_dev_spec)
 from .compose_render import ComposeError, ComposeRenderer
-from .container_remove import (ACTION as REMOVE_ACTION, WORKER_CAPABILITY_LABEL as REMOVE_WORKER_LABEL,
-                               RemoveRefused, removal_binding, target_name, validate_remove_spec)
-from .config_reconcile import (ACTION as CONFIG_ACTION, WORKER_CAPABILITY_LABEL as CONFIG_WORKER_LABEL,
-                               config_binding, validate_compose_config, validate_config_spec)
-from .health_probe import WORKER_LABEL as HEALTH_PROBE_LABEL, validate_health_probe
+from .container_remove import (
+    ACTION as REMOVE_ACTION, RemoveRefused, removal_binding, target_name, validate_remove_spec,
+)
+from .config_reconcile import (ACTION as CONFIG_ACTION, config_binding, validate_compose_config, validate_config_spec)
+from .health_probe import validate_health_probe
 from .image_deploy import CUTOVER_STOP_FIRST, CUTOVERS, DEPLOY_ACTION, IMAGE_ACTIONS
 from .release_spec import is_release_spec, validate_release_spec
 from .freeze_spec import is_freeze_spec, validate_freeze_spec
-from .restart_health import (HEALTH_KEYS as RESTART_HEALTH_KEYS, WORKER_CAPABILITY_LABEL as RESTART_HEALTH_LABEL,
-                             has_health as has_restart_health, validate_health as validate_restart_health)
+from .restart_health import (HEALTH_KEYS as RESTART_HEALTH_KEYS, validate_health as validate_restart_health)
 from .service_identity import SPEC_PATTERNS as COMPOSE_SPEC_PATTERNS
 from .sealed_container import OPS_HELPER_LABEL
 from .source_state import SourceChecker
-from .runtime_source import (WORKER_CAPABILITY_LABEL as RUNTIME_SOURCE_LABEL, bind_runtime_source,
-                             EXTENDED_CAPABILITY_LABEL as RUNTIME_SOURCE_V2_LABEL,
-                             MIGRATIONS, dirty_migrations, extended_runtime_source,
-                             reconciler_migration_lag, selected_runtime_spec,
+from .runtime_source import (bind_runtime_source,
+                             MIGRATIONS, dirty_migrations, reconciler_migration_lag, selected_runtime_spec,
                              validate_runtime_source)
-from .tagged_config_reconcile import (ACTION as TAGGED_CONFIG_ACTION, TAGGED_GUARD_LABEL, needs_tagged_guard_worker,
-                                      source_guarded, tagged_config_binding, validate_tagged_spec)
+from .tagged_config_reconcile import (
+    ACTION as TAGGED_CONFIG_ACTION, source_guarded, tagged_config_binding, validate_tagged_spec,
+)
 from .validation import canonical_json
 from . import sequence
 from . import wake_on_lan
@@ -63,68 +52,29 @@ from . import test_run
 from . import host_key
 from . import compose_secrets
 from . import import_preflight
-from .compose_render import COMPOSE_SECRETS_RENDER_LABEL, OVERLAY_RENDER_LABEL
 from .self_target import (SELF_IDENTITY_UNKNOWN, SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError,
                           is_full_container_id, self_target as classify_self_target)
 from .worker_launch import ABANDONED, ContainerLauncher, Liveness, RecoveryRefused, container_worker_name
-from .worker import (OPS_JOB_LABEL, QUIESCE_FENCE_LABEL, DockerAPI, atomic_json, is_ops_worker,
+from .worker import (OPS_JOB_LABEL, DockerAPI, atomic_json, is_ops_worker,
                      target_selector, utcnow)
 
 logger = logging.getLogger(__name__)
 
 HELPER_MIN_AGE_SECONDS = 3600.0
 SUPPORTED_ACTIONS = frozenset({"restart", "start", "stop", "pull"})
-# Ops whose target configuration is compared with its Compose service (TASK-1518),
-# and the worker capability labels each needs (TASK-1474: the app reconcile and
-# its source guard; an app worker without the guard would swap unpublished source;
-# and the v2 built profile, whose spec shape an older worker would refuse mid-job;
-# TASK-1476: the tagged-image kind lives in the v3 process profile, which an app
-# target also needs once its desired configuration uses a v3 key).
-CONFIG_WORKER_LABELS = {CONFIG_ACTION: (CONFIG_WORKER_LABEL,), DEPLOY_ACTION: (CONFIG_WORKER_LABEL,),
-                        APP_CONFIG_ACTION: (APP_CONFIG_WORKER_LABEL, SOURCE_GUARD_LABEL, BUILT_PROFILE_LABEL),
-                        TAGGED_CONFIG_ACTION: (CONFIG_WORKER_LABEL, PROCESS_PROFILE_LABEL),
-                        # TASK-1649: the dev kind and its memory profile.
-                        DEV_CONFIG_ACTION: (CONFIG_WORKER_LABEL, PROCESS_PROFILE_LABEL, DEV_CONFIG_WORKER_LABEL)}
-CONFIG_CHECKED_ACTIONS = frozenset(CONFIG_WORKER_LABELS)
+# Ops whose target configuration is compared with its Compose service (TASK-1518).
+CONFIG_CHECKED_ACTIONS = frozenset({CONFIG_ACTION, DEPLOY_ACTION, APP_CONFIG_ACTION, TAGGED_CONFIG_ACTION,
+                                    DEV_CONFIG_ACTION})
+#: The commit this image was built from (Dockerfile.app-cpu).
+SOURCE_SHA_FILE = Path("/app/.image-source-sha")
+REVISION_LABEL = "org.opencontainers.image.revision"
 
 
-def spec_capability_labels(spec: dict) -> tuple[str, ...]:
-    """TASK-1801: worker capabilities a spec's optional fields need. A worker
-    built before them would refuse the spec mid-job (or, for a probe, verify
-    the wrong port), so every action carrying them is refused before dispatch."""
-    labels = []
-    if spec.get("action") == wake_on_lan.ACTION:
-        labels.append(wake_on_lan.WORKER_CAPABILITY_LABEL)
-    if spec.get("action") == host_key.ACTION:
-        labels.append(host_key.WORKER_CAPABILITY_LABEL)
-    if spec.get("action") == test_run.ACTION:
-        labels.append(test_run.WORKER_CAPABILITY_LABEL)
-    if spec.get("action") == compose_secrets.ACTION:
-        labels.append(compose_secrets.WORKER_CAPABILITY_LABEL)
-    if "compose_secrets" in (spec.get("compose_config") or {}):
-        # TASK-2386: an older worker would reject the field mid-job.
-        labels.append(COMPOSE_SECRETS_RENDER_LABEL)
-    if "overlay_root" in (spec.get("compose_config") or {}):
-        # TASK-2406: an older worker would reject the field mid-job.
-        labels.append(OVERLAY_RENDER_LABEL)
-    if spec.get("action") == sequence.ACTION:
-        labels.append(sequence.WORKER_CAPABILITY_LABEL)
-    if "runtime_source" in spec:
-        labels.append(RUNTIME_SOURCE_LABEL)
-        if extended_runtime_source(spec):
-            labels.append(RUNTIME_SOURCE_V2_LABEL)
-    if "health_probe" in spec:
-        labels.append(HEALTH_PROBE_LABEL)
-    if "import_preflight" in spec:
-        # TASK-2403: an older worker would skip it on a restart.
-        labels.append(import_preflight.WORKER_CAPABILITY_LABEL)
-    config = spec.get("compose_config") or {}
-    if config.get("profile") == HARDENED_PROFILE.name or "adopt_files" in config:
-        labels.append(HARDENED_PROFILE_LABEL)
-    if spec.get("action") == TAGGED_CONFIG_ACTION and needs_tagged_guard_worker(spec):
-        # TASK-1831: a docker_health probe or the Compose source guard on the tagged kind.
-        labels.append(TAGGED_GUARD_LABEL)
-    return tuple(labels)
+def baked_source_sha() -> str:
+    try:
+        return SOURCE_SHA_FILE.read_text().strip()
+    except OSError:
+        return ""
 
 
 class Executor(ABC):
@@ -136,6 +86,9 @@ class Executor(ABC):
     def dispatch(self, **kwargs) -> DispatchResult: ...
     @abstractmethod
     def reconcile(self, **kwargs) -> ReconcileResult: ...
+
+    #: Its worker enforces the quiesce start fence (TASK-1233).
+    enforces_quiesce = False
 
     def execution_settings(self, spec: dict | None = None, *, verify: bool = False) -> dict:
         """Executor pins for a snapshot; ``verify`` first proves they can run."""
@@ -186,18 +139,6 @@ class Executor(ABC):
         """Refuse (ConfigCheckError) when the target's running configuration
         differs from its Compose service; read-only (TASK-1518)."""
         raise ExecutorError(f"{self.kind()} executor cannot check Compose configuration")
-
-    def check_quiesce_fence(self, settings: dict) -> None:
-        """Read-only: the worker this executor would start enforces the quiesce
-        start fence (TASK-1233). Fails closed unless an executor proves it."""
-        raise QuiesceFenceUnsupported(f"{self.kind()} executor cannot enforce the quiesce start fence")
-
-    def check_spec_capabilities(self, spec: dict) -> None:
-        """Approval-time, read-only: the worker carries every capability the
-        spec's optional fields need (TASK-1801). Raise ExecutorError."""
-        if spec_capability_labels(spec):
-            raise ExecutorError(f"{self.kind()} executor cannot run specs that need "
-                                + ", ".join(spec_capability_labels(spec)))
 
     def check_target(self, spec: dict, args: dict) -> None:
         """Approval-time, read-only: the spec's target exists where this executor
@@ -357,9 +298,11 @@ def _stored_pull_auth() -> dict | None:
 
 
 class DockerExecutor(Executor):
+    enforces_quiesce = True
+
     def __init__(self, *, client_factory=None, worker_image: str | None = None,
                  receipt_volume: str | None = None, receipt_root: str | None = None,
-                 pull_auth=None, render_api_factory=None):
+                 pull_auth=None, render_api_factory=None, source_sha: str | None = None):
         self._client_factory = client_factory
         self._client = None
         self._own = None  # The ops service's own container identity (S4c).
@@ -367,6 +310,7 @@ class DockerExecutor(Executor):
         # Docker API (attach before start); injectable in tests.
         self._render_api_factory = render_api_factory or (lambda: DockerAPI(60))
         self.worker_image = worker_image or os.getenv("LLM_BAWT_OPS_WORKER_IMAGE", "")
+        self.source_sha = baked_source_sha() if source_sha is None else source_sha
         self.receipt_volume = receipt_volume or os.getenv("LLM_BAWT_OPS_RECEIPT_VOLUME", "")
         self.receipt_root = receipt_root or os.getenv("LLM_BAWT_OPS_RECEIPT_ROOT", "/var/lib/llm-bawt-ops")
         # TASK-997: release images are pulled HERE (deploy preflight) with the
@@ -421,52 +365,6 @@ class DockerExecutor(Executor):
         except Exception as exc:
             raise ExecutorError(f"cannot inspect deploy target health {spec['container_name']}: {exc}") from exc
 
-    def _require_worker_label(self, settings, label, *, missing, unverifiable, missing_error=ExecutorError):
-        """The configured immutable worker image proves a capability by label."""
-        try:
-            worker = self.client.images.get(settings["worker_image"])
-            labels = worker.attrs.get("Config", {}).get("Labels") or {}
-            if labels.get(label) != "1":
-                raise missing_error(missing)
-        except ExecutorError:
-            raise
-        except Exception as exc:
-            raise ExecutorError(unverifiable) from exc
-
-    def check_quiesce_fence(self, settings):
-        # The worker runs from its image, not the bind-mounted source: an image
-        # built before the fence would start a quiesced job after its hold.
-        self._require_worker_label(
-            settings, QUIESCE_FENCE_LABEL,
-            missing=("configured immutable ops worker does not enforce the quiesce start fence; "
-                     "rebuild the worker image and repin LLM_BAWT_OPS_WORKER_IMAGE first"),
-            unverifiable="cannot verify quiesce fence support of the ops worker",
-            missing_error=QuiesceFenceUnsupported)
-
-    def check_spec_capabilities(self, spec):
-        self._check_spec_capabilities(self.execution_settings(spec), spec)
-
-    def _check_spec_capabilities(self, settings, spec):
-        for label in spec_capability_labels(spec):
-            self._require_worker_label(
-                settings, label,
-                missing=(f"configured immutable ops worker lacks {label}; "
-                         "rebuild the worker image and repin LLM_BAWT_OPS_WORKER_IMAGE first"),
-                unverifiable="cannot verify the capabilities of the ops worker")
-
-    def _check_config_worker(self, settings, action=CONFIG_ACTION, extra=()):
-        """The worker image carries the renderer, the reconciler and the deploy
-        drift guard. An older one would deploy without the guard."""
-        try:
-            for label in (*CONFIG_WORKER_LABELS[action], *extra):
-                self._require_worker_label(
-                    settings, label,
-                    missing=(f"configured immutable ops worker lacks {label}; "
-                             "rebuild the worker image and repin LLM_BAWT_OPS_WORKER_IMAGE first"),
-                    unverifiable="cannot verify the config-reconcile capability of the ops worker")
-        except ExecutorError as exc:
-            raise ConfigCheckError("config_reconcile_unavailable", f"config_reconcile_unavailable: {exc}") from exc
-
     def ensure_renderer_image(self, spec):
         """The digest-pinned renderer must be on the daemon: workers never pull
         and have no network. A public image, so the pull is anonymous."""
@@ -501,7 +399,6 @@ class DockerExecutor(Executor):
         """(renderer, container attrs, image attrs) after every prerequisite."""
         settings = self.execution_settings(spec)
         self._check_prerequisites(settings)
-        self._check_config_worker(settings, spec["action"], extra=spec_capability_labels(spec))
         self.ensure_renderer_image(spec)
         try:
             target = self.client.containers.get(spec["container_name"])
@@ -530,45 +427,16 @@ class DockerExecutor(Executor):
                                         tag="src" + os.urandom(4).hex())
                 binding, desired = app_config_binding(spec, container, image, renderer, source_checker=checker,
                                                       tag_moved=lambda tag: self._image_tag_moved(tag, image))
-                if uses_process_profile(desired):
-                    # TASK-1476: an older worker would refuse it mid-job; refuse first.
-                    self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                              extra=(PROCESS_PROFILE_LABEL,))
-                if "gpu" in desired:
-                    # TASK-1844: an older worker would refuse the GPU keys mid-job.
-                    self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                              extra=(GPU_PROFILE_LABEL,))
-                if "image_swap" in spec:
-                    # TASK-2299: an older worker would recreate on the SAME image.
-                    self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                              extra=(IMAGE_SWAP_LABEL,))
-                profile = app_profile(spec)
             elif spec["action"] == TAGGED_CONFIG_ACTION:
                 checker = (SourceChecker(self._render_api_factory(), spec["compose_config"]["renderer_image"],
                                          tag="src" + os.urandom(4).hex()) if source_guarded(spec) else None)
                 binding, desired = tagged_config_binding(spec, container, image, renderer, source_checker=checker,
                                                          tag_moved=lambda tag: self._image_tag_moved(tag, image))
-                profile = PINNED_PROCESS_PROFILE
             elif spec["action"] == DEV_CONFIG_ACTION:
                 binding, desired = dev_config_binding(spec, container, image, renderer,
                                                       tag_moved=lambda tag: self._image_tag_moved(tag, image))
-                profile = DEV_PROFILE
             else:
                 binding, desired = config_binding(spec, container, image, renderer)
-                profile = selected_profile(spec["compose_config"])
-            if needs_init_memory_worker(desired, profile, binding.get("drift") or ()):
-                # TASK-2088: likewise for init and the memory cap.
-                self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                          extra=(INIT_MEMORY_PROFILE_LABEL,))
-            if needs_cgroup_parent_worker(desired, binding.get("drift") or ()):  # TASK-2076
-                self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                          extra=(CGROUP_PARENT_PROFILE_LABEL,))
-            if needs_dns_worker(desired, binding.get("drift") or ()):  # TASK-2171
-                self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                          extra=(DNS_PROFILE_LABEL,))
-            if needs_read_only_worker(desired, binding.get("drift") or ()):  # TASK-2406
-                self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                          extra=(READ_ONLY_PROFILE_LABEL,))
             return binding
         except ComposeError as exc:  # fixed code and names only
             raise ConfigCheckError(exc.code, f"config target cannot be bound: {exc}") from exc
@@ -588,36 +456,15 @@ class DockerExecutor(Executor):
             raise ConfigCheckError(exc.code, f"compose config check failed: {exc}") from exc
         except (ValueError, KeyError) as exc:
             raise ExecutorError(f"compose config check failed: {exc}") from exc
-        if needs_init_memory_worker(result["desired"], profile, result["drift"]):
-            # TASK-2088: the image deploy's worker re-checks with its own parser.
-            self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                      extra=(INIT_MEMORY_PROFILE_LABEL,))
-        if needs_cgroup_parent_worker(result["desired"], result["drift"]):  # TASK-2076
-            self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                      extra=(CGROUP_PARENT_PROFILE_LABEL,))
-        if needs_dns_worker(result["desired"], result["drift"]):  # TASK-2171
-            self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                      extra=(DNS_PROFILE_LABEL,))
-        if needs_read_only_worker(result["desired"], result["drift"]):  # TASK-2406
-            self._check_config_worker(self.execution_settings(spec), spec["action"],
-                                      extra=(READ_ONLY_PROFILE_LABEL,))
         if result["drift"]:
             raise ConfigCheckError("config_drift", (
                 "config_drift: the running target differs from its Compose service ("
                 + ", ".join(result["drift"]) + "); run the config reconcile operation first"))
 
-    def _check_remove_worker(self, settings):
-        self._require_worker_label(
-            settings, REMOVE_WORKER_LABEL,
-            missing=(f"configured immutable ops worker lacks {REMOVE_WORKER_LABEL}; "
-                     "rebuild the worker image and repin LLM_BAWT_OPS_WORKER_IMAGE first"),
-            unverifiable="cannot verify the container-remove capability of the ops worker")
-
     def remove_approval(self, spec, args):
         """TASK-1439 T2c: every removal refusal, read-only, before an approval card."""
         settings = self.execution_settings(spec)
         self._check_prerequisites(settings)
-        self._check_remove_worker(settings)
         self.require_renderer_image(spec)
         try:
             name = target_name(spec, args)
@@ -658,26 +505,22 @@ class DockerExecutor(Executor):
             host_key.validate_spec(spec)
             if set(args or {}) != {"host_id"}:
                 raise ExecutorError("host_key takes exactly host_id")
-            self.check_spec_capabilities(spec)
             return
         if spec.get("action") == wake_on_lan.ACTION:
             wake_on_lan.validate_spec(spec)
             if args:
                 raise ExecutorError("wake_on_lan accepts no caller arguments")
-            self.check_spec_capabilities(spec)
             return
         if spec.get("action") == test_run.ACTION:
             try:
                 test_run.validate_args(test_run.validate_spec(spec), args or {})
             except ValueError as exc:
                 raise ExecutorError(str(exc)) from exc
-            self.check_spec_capabilities(spec)
             return
         if spec.get("action") == compose_secrets.ACTION:
             compose_secrets.validate_spec(spec)
             if args:
                 raise ExecutorError("compose_secrets_write accepts no caller arguments")
-            self.check_spec_capabilities(spec)
             return
         # TASK-1002: this executor only reaches its own Docker daemon. A target
         # that lives on another host (e.g. Unraid) must fail HERE, before an
@@ -700,7 +543,6 @@ class DockerExecutor(Executor):
                 "executor's Docker host, expected one")
 
     def runtime_source_approval(self, spec, args):
-        self._check_spec_capabilities(self.execution_settings(spec), spec)
         selected = selected_runtime_spec(spec, args)
         if selected is None:
             return None
@@ -827,26 +669,10 @@ class DockerExecutor(Executor):
                 host_key.validate_target(snapshot.get("host_key"))
             except ValueError as exc:
                 raise ExecutorError(str(exc)) from exc
-        if action == REMOVE_ACTION:
-            self._check_remove_worker(snapshot["execution"])
-        if action in CONFIG_CHECKED_ACTIONS:
-            self._check_config_worker(snapshot["execution"], action)
-        # TASK-1801: every action, rollback included.
-        self._check_spec_capabilities(snapshot["execution"], snapshot["spec"])
         if action == sequence.ACTION:
             sequence.validate_binding(snapshot)
             for child in sequence.snapshots(snapshot):
                 self.preflight(child)
-        if has_restart_health(snapshot["spec"]):
-            # TASK-1697: an older worker would reject the health fields mid-job
-            # or, worse, skip the probe; refuse before dispatch instead.
-            self._require_worker_label(
-                snapshot["execution"], RESTART_HEALTH_LABEL,
-                missing=(f"configured immutable ops worker lacks {RESTART_HEALTH_LABEL}; "
-                         "rebuild the worker image and repin LLM_BAWT_OPS_WORKER_IMAGE first"),
-                unverifiable="cannot verify the restart-health capability of the ops worker")
-        if snapshot.get("quiesce"):
-            self.check_quiesce_fence(snapshot["execution"])
         # TASK-1169 S4c: a self-target the job cannot survive, after the cheap
         # capability refusals and before any image pull, slot or spawn.
         self.self_target(snapshot)
@@ -923,7 +749,7 @@ class DockerExecutor(Executor):
         # Never let Docker implicitly create a misspelled volume. Deployment must
         # mount this SAME named volume at receipt_root in the app.
         self.client.volumes.get(volume)
-        self.client.images.get(image)  # No implicit pull at dispatch time.
+        self._check_worker_revision(self.client.images.get(image))  # No implicit pull at dispatch time.
         if not Path(root).is_dir():
             raise ExecutorError("receipt volume is not mounted at configured app path")
         owner = os.getenv("LLM_BAWT_OPS_APP_CONTAINER") or os.getenv("HOSTNAME", "")
@@ -933,6 +759,17 @@ class DockerExecutor(Executor):
         if not any(m.get("Type") == "volume" and m.get("Name") == volume and
                    m.get("Destination") == root and m.get("RW") for m in mounts):
             raise ExecutorError("configured receipt path is not the configured writable named volume in this container")
+
+    def _check_worker_revision(self, worker):
+        """The worker runs /ops/ code from its own image: it must be the commit
+        this service was built from, or the two disagree on specs and fences."""
+        if not re.fullmatch(r"[0-9a-f]{40}", self.source_sha):
+            raise ExecutorError(f"cannot read the commit this ops service was built from ({SOURCE_SHA_FILE})")
+        revision = ((worker.attrs.get("Config") or {}).get("Labels") or {}).get(REVISION_LABEL)
+        if revision != self.source_sha:
+            raise WorkerOutdated(
+                f"the ops worker image was built from {str(revision)[:40]}, this ops service from {self.source_sha}; "
+                "build both from one commit and repin LLM_BAWT_OPS_WORKER_IMAGE")
 
     worker_name = staticmethod(container_worker_name)
 

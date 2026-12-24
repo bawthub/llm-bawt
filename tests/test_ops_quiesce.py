@@ -10,7 +10,6 @@ import json
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +20,7 @@ from llm_bawt.ops.executor import DockerExecutor, Executor, ExecutorError, worke
 from llm_bawt.ops.models import JOB_QUIESCING
 from llm_bawt.ops.quiesce_settings import quiesce_binding, resolve_scope, validate_quiesce_settings
 from llm_bawt.ops.seeds import SEEDS
-from llm_bawt.ops.worker import QUIESCE_FENCE_LABEL, atomic_json, fence_expired, run
+from llm_bawt.ops.worker import atomic_json, fence_expired, run
 from llm_bawt.delivery.turn_gates import GateScope
 from tests.test_ops_executor import JOB, FakeAPI, FakeContainer, setup
 from tests.test_ops_service import _make, _op_data, _store
@@ -338,43 +337,13 @@ def test_fence_boundary():
     assert not fence_expired({}, limit + timedelta(days=1))
 
 
-# -- fence capability: the immutable worker must prove it enforces the fence ----
+# -- fence capability ----
 
-def _labelled_docker(monkeypatch, labels):
-    images = SimpleNamespace(get=lambda _: SimpleNamespace(attrs={"Config": {"Labels": labels}}))
-    executor = DockerExecutor(client_factory=lambda: SimpleNamespace(images=images))
-    monkeypatch.setattr(executor, "_check_prerequisites", lambda _: None)
-    monkeypatch.setattr(executor, "self_target", lambda _s: None)  # Not under test (TASK-1169 S4c).
-    return executor, images
-
-
-def test_docker_refuses_a_quiesce_job_for_a_worker_without_the_fence_label(monkeypatch):
-    executor, images = _labelled_docker(monkeypatch, {})
-    spec = {"action": "restart", "container_name": "x"}
-    quiesced = {"spec": spec, "execution": {"worker_image": "old"}, "quiesce": {"enabled": True}}
-    with pytest.raises(ExecutorError, match="repin LLM_BAWT_OPS_WORKER_IMAGE"):
-        executor.check_quiesce_fence({"worker_image": "old"})
-    with pytest.raises(ExecutorError, match="repin LLM_BAWT_OPS_WORKER_IMAGE"):
-        executor.preflight(quiesced)
-    executor.preflight({"spec": spec, "execution": {"worker_image": "old"}})  # unquiesced: no label needed
-    images.get = lambda _: SimpleNamespace(attrs={"Config": {"Labels": {QUIESCE_FENCE_LABEL: "1"}}})
-    executor.preflight(quiesced)
-
-    def unreachable(_):
-        raise RuntimeError("daemon gone")
-    images.get = unreachable
-    with pytest.raises(ExecutorError, match="cannot verify quiesce fence"):
-        executor.check_quiesce_fence({"worker_image": "new"})
-
-
-def test_fence_capability_fails_closed_and_the_worker_image_declares_it():
-    class PlainExecutor(Executor):  # overrides nothing about the fence
+def test_only_the_docker_executor_enforces_the_fence():
+    class PlainExecutor(Executor):  # says nothing about the fence
         kind = available = dispatch = reconcile = lambda self, **_: "plain"
 
-    with pytest.raises(ExecutorError, match="plain executor cannot enforce the quiesce start fence"):
-        PlainExecutor().check_quiesce_fence({})
-    dockerfile = Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker"
-    assert f'LABEL {QUIESCE_FENCE_LABEL}="1"' in dockerfile.read_text()
+    assert PlainExecutor().enforces_quiesce is False and DockerExecutor.enforces_quiesce is True
 
 
 def test_no_quiesce_approval_is_prepared_for_an_unfenced_worker():

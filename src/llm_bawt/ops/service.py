@@ -19,7 +19,7 @@ from .restart_announce import is_restart, redis_announcer
 from .container_remove import ACTION as REMOVE_ACTION, valid_remove_binding  # TASK-1439 T2c
 from .runtime_source import valid_runtime_binding
 from . import compose_secrets, host_key, sequence
-from .executor import (ConfigCheckError, DockerExecutor, Executor, ExecutorError, QuiesceFenceUnsupported,
+from .executor import (ConfigCheckError, DockerExecutor, Executor, ExecutorError, WorkerOutdated,
                        ReleaseImagePulling,
                        validate_spec)
 from .operation_revision import OperationChanged, changed_reason
@@ -239,15 +239,6 @@ class OpsService:
             raise OpsDispatchError("executor_kind_unknown", f"no executor registered for {kind!r}")
         return executor
 
-    @staticmethod
-    def _require_quiesce_fence(executor, execution):
-        """A quiesce job runs only on a worker that proves it enforces the start
-        fence (TASK-1233); an older worker would start after its hold lapsed."""
-        try:
-            executor.check_quiesce_fence(execution)
-        except ExecutorError as exc:
-            raise OpsDispatchError("quiesce_unavailable", str(exc)) from exc
-
     def list_operations_for_agent(self, *, include_disabled=False):
         # TASK-1707: never offer what only a GPU handoff can run.
         return [row.to_agent_summary() for row in self.store.list_operations(include_disabled=include_disabled)
@@ -404,7 +395,6 @@ class OpsService:
             from .sequence_approval import bind
 
             try:
-                executor.check_spec_capabilities(spec)
                 snapshot["sequence"] = bind(self, snapshot, display_args)
             except (ValueError, ExecutorError) as exc:
                 raise OpsDispatchError("sequence_invalid", str(exc)) from exc
@@ -464,9 +454,6 @@ class OpsService:
             # TASK-997: the approver sees and the worker executes ONE verified
             # release (or recorded last-known-good) plus an image CAS.
             try:
-                # TASK-1801: never put a probe/hardened spec before an approver
-                # when the worker could not run it.
-                executor.check_spec_capabilities(spec)
                 snapshot.update(bind_image_invocation(spec=spec, args=merged, store=self.store,
                                                       releases=self.releases, executor=executor,
                                                       verifier=self._release_verifier))
@@ -506,7 +493,9 @@ class OpsService:
         if binding is not None:
             snapshot["quiesce"] = binding
             # Never put a quiesce action before an approver that cannot run fenced.
-            self._require_quiesce_fence(executor, execution)
+            if not executor.enforces_quiesce:
+                raise OpsDispatchError("quiesce_unavailable",
+                                       f"{executor.kind()} executor cannot enforce the quiesce start fence")
         if spec["action"] == sequence.ACTION:
             try:
                 sequence.validate_binding(snapshot)
@@ -689,11 +678,6 @@ class OpsService:
         quiesce = bool(snapshot.get("quiesce"))
         if quiesce and getattr(getattr(self.store.engine, "dialect", None), "name", None) != "postgresql":
             raise OpsDispatchError("quiesce_unavailable", "quiesce operations require the PostgreSQL ops store")
-        if quiesce and not self.admission_only:
-            # Re-checked for an approved snapshot: the worker it pins is what runs.
-            # Admission-only, the ops driver checks it before opening any hold.
-            self._require_quiesce_fence(self._resolve_executor(snapshot["execution"]["executor_kind"]),
-                                        snapshot["execution"])
         callback = (self._receipt_callback(snapshot, bot_id=caller_bot_id, user_id=caller_user_id,
                                            session_id=caller_session_id)
                     if quiesce and not approval_request_id else None)
@@ -1119,9 +1103,9 @@ class OpsService:
             try:
                 executor.preflight(snapshot)
                 self._check_gpu_handoff(job, snapshot)
-            except QuiesceFenceUnsupported as exc:
-                # The app no longer re-checks the fence at creation (TASK-1169
-                # S3c): a worker that provably can't run fenced fails the job here.
+            except WorkerOutdated as exc:
+                # The approved snapshot pins a worker from another commit: it can
+                # never run this job, so fail it rather than wait for the deadline.
                 self.quiesce_driver.refuse_unopened(
                     job.id, f"quiesce_unavailable: {exc}; no hold opened, no action submitted")
                 return

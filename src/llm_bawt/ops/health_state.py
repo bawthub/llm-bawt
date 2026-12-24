@@ -63,29 +63,6 @@ class HealthSample:
 
 
 @dataclass(frozen=True)
-class WorkerSample:
-    """The worker image; diagnostics, never an independent /health/ready gate.
-
-    Labels contain only first-party capability names and booleans, never
-    Docker label values or worker IDs.
-    """
-
-    sampled: SampleTime
-    status: str
-    reason: str | None = None
-    worker_image_available: bool | None = None
-    capability_labels: tuple[tuple[str, bool], ...] = ()
-
-    def to_api(self, *, unavailable: str | None):
-        fresh = unavailable is None
-        return {"status": self.status if fresh else "down", "reason": unavailable or self.reason,
-                "runtime": "isolated",
-                "workerImageAvailable": self.worker_image_available if fresh else None,
-                "capabilityLabels": (dict(self.capability_labels)
-                                     if fresh and self.status == "ok" else None)}
-
-
-@dataclass(frozen=True)
 class ServiceCapability:
     """One enabled catalog operation that targets a service. ``args`` is the
     selector argument (name, value) for an enum-selected op, else empty."""
@@ -140,7 +117,6 @@ class OpsHealthState:
         self._version = time.time_ns() // 1_000_000
         initial = HealthSample(self.sample_time(), "down", "not yet collected")
         self._samples = dict.fromkeys(("database", "docker", "ops.executor", "reconciler.loop"), initial)
-        self._worker = WorkerSample(initial.sampled, "down", "not yet collected")
         self._catalog = CatalogSample(initial.sampled, "down", "not yet collected")
         self._stopping = False
 
@@ -161,12 +137,6 @@ class OpsHealthState:
         with self._lock:
             if not self._stopping:
                 self._samples[name] = replace(self._samples[name], sampled=now)
-
-    def publish_worker(self, sample: WorkerSample):
-        with self._lock:
-            if not self._stopping:
-                self._note_change(self._worker, sample)
-                self._worker = sample
 
     def publish_catalog(self, sample: CatalogSample):
         with self._lock:
@@ -217,8 +187,6 @@ class OpsHealthState:
             for name in ("docker", "ops.executor"):
                 if fresh(self._samples[name]):
                     self._samples[name] = replace(self._samples[name], sampled=now)
-            if fresh(self._worker):
-                self._worker = replace(self._worker, sampled=now)
 
     def catalog_ok(self):
         """True when the last catalog read succeeded."""
@@ -226,11 +194,10 @@ class OpsHealthState:
             return self._catalog.status == "ok"
 
     def docker_ok(self):
-        """True when the last docker, ops.executor and worker publishes were ok."""
+        """True when the last docker and ops.executor publishes were ok."""
         with self._lock:
             return (self._samples["docker"].status == "ok"
-                    and self._samples["ops.executor"].status == "ok"
-                    and self._worker.status == "ok")
+                    and self._samples["ops.executor"].status == "ok")
 
     def stop(self):
         with self._lock:
@@ -239,7 +206,7 @@ class OpsHealthState:
 
     def _read(self):
         with self._lock:
-            return self._samples.copy(), self._worker, self._stopping
+            return self._samples.copy(), self._stopping
 
     def _read_services(self):
         with self._lock:
@@ -262,7 +229,7 @@ class OpsHealthState:
         A published "down" is a reported outage, not silence; only a producer
         that stopped publishing at all (a stuck thread) is listed. Monotonic
         time only, so wall-clock steps never trip it."""
-        samples, _worker, stopping = self._read()
+        samples, stopping = self._read()
         if stopping:
             return []
         now = self.clock()
@@ -270,18 +237,14 @@ class OpsHealthState:
                       if now - sample.sampled.monotonic > max_age)
 
     def ready(self):
-        samples, worker, stopping = self._read()
+        samples, stopping = self._read()
         now = self.sample_time()
         checks = []
         for name, sample in samples.items():
             unavailable = self._unavailable_reason(sample, now, stopping)
             status = "down" if unavailable else sample.status
             check = {"name": name, "status": status, "reason": unavailable or sample.reason}
-            if name == "ops.executor":
-                check["modes"] = {"isolated": worker.to_api(
-                    unavailable=self._unavailable_reason(worker, now, stopping))}
             checks.append(check)
-        # The worker diagnostics never change the four existing readiness gates.
         status = max((c["status"] for c in checks), key={"ok": 0, "degraded": 1, "down": 2}.__getitem__)
         return (200 if status == "ok" else 503), {
             "status": status, "checkedAt": min(s.sampled.wall for s in samples.values()).isoformat(),
@@ -289,7 +252,7 @@ class OpsHealthState:
         }
 
     def containers(self):
-        samples, _, stopping = self._read()
+        samples, stopping = self._read()
         sample = samples["docker"]
         reason = self._unavailable_reason(sample, self.sample_time(), stopping) or sample.reason
         ok = sample.status == "ok" and reason is None

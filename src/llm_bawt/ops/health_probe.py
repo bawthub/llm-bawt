@@ -15,15 +15,13 @@ the probe is data on the catalog row instead:
   release labels must equal the bound release.
 
 Every image-family row must declare a probe (TASK-1811): the app refuses a
-row or dispatch without one, the worker refuses such a spec before it touches
-anything, and the app refuses to hand a probe spec to a worker that lacks
-:data:`WORKER_LABEL`.
+row or dispatch without one, and the worker refuses such a spec before it
+touches anything.
 """
 from __future__ import annotations
 
 import re
 
-WORKER_LABEL = "llm-bawt.ops.health-probe"
 HTTP_EXEC = "http_exec"
 DOCKER_HEALTH = "docker_health"
 _PATH = re.compile(r"/[A-Za-z0-9._~/-]{0,127}")
@@ -55,4 +53,4 @@ def http_exec_argv(probe: dict) -> list[str]:
     return ["curl", "-fsS", "--max-time", "10", f"http://127.0.0.1:{probe['port']}{probe['path']}"]
 
 
-__all__ = ["DOCKER_HEALTH", "HTTP_EXEC", "WORKER_LABEL", "http_exec_argv", "validate_health_probe"]
+__all__ = ["DOCKER_HEALTH", "HTTP_EXEC", "http_exec_argv", "validate_health_probe"]

@@ -147,8 +147,6 @@ BUILT_PROFILE = ServiceProfile("built", frozenset({
 GPU_KEYS = frozenset({"runtime", "devices", "ipc"})
 GPU_BUILT_PROFILE = ServiceProfile("built-gpu", BUILT_PROFILE.keys | GPU_KEYS, built=True, models_process=True,
                                    pull_policies=BUILT_PULL_POLICIES)
-# Worker image label proving it models, preflights and verifies the GPU keys.
-GPU_PROFILE_LABEL = "llm-bawt.ops.gpu-profile"
 _CDI_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}(?:/[a-z0-9][a-z0-9.-]{0,62})+=[A-Za-z0-9_.:-]{1,64}")
 # The daemon adds this when the container shares the host IPC namespace.
 _IMPLICIT_HOST_IPC_OPT = "label=disable"
@@ -180,43 +178,11 @@ _MAX_MEMORY = 1 << 50
 # capability (``cap_add`` is never accepted) is removed by a reconcile.
 # ``profiles`` is Compose activation metadata, validated and never applied.
 HARDENING_KEYS = frozenset({"cap_drop", "cpus", "pids_limit", "read_only"})
-# Worker image label proving it carries this profile and target adoption.
-HARDENED_PROFILE_LABEL = "llm-bawt.ops.hardened-profile"
 HARDENED_PROFILE = ServiceProfile("pinned-hardened", SERVICE_KEYS | HARDENING_KEYS | set(MEMORY_KEYS) | {
     "container_name", "healthcheck", "profiles", "security_opt", "tmpfs"}, built=False, models_process=True,
     pull_policies=PULL_POLICIES, owns_memory=True)
-# TASK-2088: worker image label proving it models ``init`` and the memory cap
-# on the built and mutable-tag kinds, and a lone ``mem_limit``.
-INIT_MEMORY_PROFILE_LABEL = "llm-bawt.ops.init-memory-profile"
-# TASK-2076: worker image label proving it models ``cgroup_parent`` (an
-# optional host slice, e.g. agents.slice) on the built and mutable-tag kinds.
-CGROUP_PARENT_PROFILE_LABEL = "llm-bawt.ops.cgroup-parent-profile"
-# TASK-2171: worker image label proving it models ``dns`` (ordered upstream
-# resolvers for Docker's embedded DNS) on the built kind.
-DNS_PROFILE_LABEL = "llm-bawt.ops.dns-profile"
-# TASK-2406: worker image label proving it models ``read_only`` (a read-only
-# root filesystem, e.g. an agent house) on the built kind.
-READ_ONLY_PROFILE_LABEL = "llm-bawt.ops.read-only-profile"
 # resolv.conf honours at most three nameservers.
 _MAX_DNS = 3
-
-
-def needs_cgroup_parent_worker(desired: dict, drift_names=()) -> bool:
-    """Would a worker built before TASK-2076 refuse this desired configuration
-    or miss this drift (it never computes ``cgroup_parent:~``)?"""
-    return "cgroup_parent" in desired or "cgroup_parent:~" in drift_names
-
-
-def needs_dns_worker(desired: dict, drift_names=()) -> bool:
-    """Would a worker built before TASK-2171 refuse this desired configuration
-    or miss this drift (it never computes ``dns:~``)?"""
-    return "dns" in desired or "dns:~" in drift_names
-
-
-def needs_read_only_worker(desired: dict, drift_names=()) -> bool:
-    """Would a worker built before TASK-2406 refuse this desired configuration
-    or miss this drift (it never computes ``read_only:~``)?"""
-    return "read_only" in desired or "read_only:~" in drift_names
 
 
 def _dns(value) -> list:
@@ -235,17 +201,6 @@ def _dns(value) -> list:
         if out[-1] is None or out[-1] in out[:-1]:
             raise ComposeError("unsupported_compose_key", ["dns"])
     return out
-
-
-def needs_init_memory_worker(desired: dict, profile: ServiceProfile, drift_names=()) -> bool:
-    """Would a worker built before TASK-2088 refuse this desired configuration,
-    or disagree with this drift (it never computes ``init:~``)?"""
-    if "init" in desired or "init:~" in drift_names:
-        return True
-    memory = desired.get("memory")
-    if memory is None:
-        return False
-    return not profile.owns_memory or (memory["Memory"] > 0 and memory["MemorySwap"] == 0)
 
 
 # Profiles a catalog row may select by name (``compose_config.profile``); the

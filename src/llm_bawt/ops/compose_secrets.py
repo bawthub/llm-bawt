@@ -32,7 +32,6 @@ import time
 from urllib.parse import quote, urlencode
 
 ACTION = "compose_secrets_write"
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.compose-secrets-write"
 SECRETS_VOLUME = "llm-bawt-compose-secrets"  # == compose_render.COMPOSE_SECRETS_VOLUME
 RECOVERY_VOLUME = "llm-bawt-env-recovery"
 # == compose_render.COMPOSE_SECRET_NAMES (kept literal: this file also runs alone

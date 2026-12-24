@@ -13,7 +13,6 @@ from llm_bawt.ops.compose_secrets import (
     ACTION, SecretsError, collect, helper_body, helper_purge, helper_write, parse_env, project_dir, run_worker,
     validate_spec,
 )
-from llm_bawt.ops.executor import spec_capability_labels
 
 KEY_FILE = "/home/op/.config/llm-bawt/secret.key"
 WRITE = {"action": ACTION, "mode": "write", "compose_project": "llm-bawt",
@@ -66,19 +65,9 @@ def test_key_file_iff_a_key_file_source():
         validate_spec({"action": ACTION, "mode": "purge_recovery", "compose_project": "x"})
 
 
-def test_worker_capabilities_cover_the_action_and_the_render_field():
-    assert compose_secrets.WORKER_CAPABILITY_LABEL in spec_capability_labels(WRITE)
-    spec = {"action": "reconcile_config", "compose_config": {"compose_secrets": ["POSTGRES_PASSWORD"]}}
-    assert compose_render.COMPOSE_SECRETS_RENDER_LABEL in spec_capability_labels(spec)
-    assert compose_render.COMPOSE_SECRETS_RENDER_LABEL not in spec_capability_labels(
-        {"action": "reconcile_config", "compose_config": {}})
-
-
-def test_dockerfile_ships_the_module_and_both_labels():
+def test_dockerfile_ships_the_module():
     text = open(os.path.join(os.path.dirname(__file__), "..", "docker", "Dockerfile.ops-worker")).read()
     assert "src/llm_bawt/ops/compose_secrets.py" in text
-    for label in (compose_secrets.WORKER_CAPABILITY_LABEL, compose_render.COMPOSE_SECRETS_RENDER_LABEL):
-        assert f'LABEL {label}="1"' in text
 
 
 # ── parser ────────────────────────────────────────────────────────────────

@@ -5,15 +5,13 @@ import hashlib
 import json
 import struct
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.ops.executor import ExecutorError, validate_spec
-from llm_bawt.ops.restart_health import HEALTH_KEYS, WORKER_CAPABILITY_LABEL, RestartUnhealthy
+from llm_bawt.ops.executor import validate_spec
+from llm_bawt.ops.restart_health import HEALTH_KEYS, RestartUnhealthy
 from llm_bawt.ops.seeds import SEEDS
 from llm_bawt.ops.worker import DockerAPI, run
-from tests.test_ops_executor import JOB, setup
 
 HEALTH = {"health_url": "http://127.0.0.1:5173/api/health", "health_field": "status",
           "health_value": "healthy", "health_timeout_seconds": 30}
@@ -142,21 +140,6 @@ def test_frontend_seed_probes_the_api_not_just_vite():
     assert json.loads(row["command_script"])["health_url"].endswith("/api/health")
 
 
-def test_worker_image_carries_the_module_and_the_label():
+def test_worker_image_carries_the_module():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
     assert "src/llm_bawt/ops/restart_health.py" in dockerfile
-    assert f'LABEL {WORKER_CAPABILITY_LABEL}="1"' in dockerfile
-
-
-@pytest.mark.parametrize("labels,ok", [({}, False), ({WORKER_CAPABILITY_LABEL: "1"}, True)])
-def test_dispatch_refuses_a_health_spec_on_an_older_worker(tmp_path, monkeypatch, labels, ok):
-    executor, client, snapshot = setup(tmp_path, monkeypatch)
-    client.images = SimpleNamespace(get=lambda _n: SimpleNamespace(attrs={"Config": {"Labels": labels}}))
-    snapshot["spec"] = {"action": "restart", "container_name": "app", **HEALTH}
-    if ok:
-        executor.dispatch(job_id=JOB, snapshot=snapshot)
-        assert len(client.containers.creates) == 1
-    else:
-        with pytest.raises(ExecutorError, match="restart-health"):
-            executor.dispatch(job_id=JOB, snapshot=snapshot)
-        assert client.containers.creates == []

@@ -6,10 +6,7 @@
     "checks": [
       {"name": "database", "status": "ok", "reason": null},
       {"name": "docker", "status": "ok", "reason": null},
-      {"name": "ops.executor", "status": "ok", "reason": null, "modes": {
-        "isolated": {"status": "ok", "reason": null, "runtime": "isolated", "workerImageAvailable": true,
-                     "capabilityLabels": {"appConfig": true, "builtProfile": true, "config": true, "containerRemove": true, "devConfig": true, "processProfile": true, "quiesceFence": true, "restartHealth": true, "sourceGuard": true}}
-      }},
+      {"name": "ops.executor", "status": "ok", "reason": null},
       {"name": "reconciler.loop", "status": "ok", "reason": null}
     ]
   },

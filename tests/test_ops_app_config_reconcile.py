@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from llm_bawt.ops.app_config_reconcile import (
-    BUILT_PROFILE_LABEL, SCHEMA, SOURCE_GUARD_LABEL, WORKER_CAPABILITY_LABEL, AppConfigReconciler,
+    SCHEMA, AppConfigReconciler,
     app_config_binding,
     approval_text, newly_trusted, snapshot_approval_text, valid_app_binding,
 )
@@ -460,13 +460,10 @@ class _NotFound(Exception):
     status_code = 404
 
 
-def _executor(api, *, worker_labels=None):
+def _executor(api):
     def get_image(ref):
         if ref == WORKER:
-            labels = ({WORKER_CAPABILITY_LABEL: "1", SOURCE_GUARD_LABEL: "1", BUILT_PROFILE_LABEL: "1"}
-                      if worker_labels is None
-                      else worker_labels)
-            return SimpleNamespace(attrs={"Config": {"Labels": labels}})
+            return SimpleNamespace(attrs={"Config": {"Labels": {}}})
         try:
             return SimpleNamespace(attrs=api._find_image(ref))
         except RuntimeError:
@@ -501,24 +498,6 @@ def test_unmoved_tag_and_a_target_already_running_by_id():
     assert _executor(api).config_approval(SPEC)["image_tag_moved"] is False
     api.by_name(APP_NAME)["Config"]["Image"] = APP_ID
     assert binding(api)["image_ref"] == APP_ID
-
-
-@pytest.mark.parametrize("labels, missing", [
-    ({"llm-bawt.ops.config-reconcile": "1"}, WORKER_CAPABILITY_LABEL),
-    # TASK-1474: a worker that reconciles the app but predates the source guard.
-    ({WORKER_CAPABILITY_LABEL: "1"}, SOURCE_GUARD_LABEL),
-    # TASK-1474 step 4: ...or predates the v2 built profile (image, security_opt, health field/value).
-    ({WORKER_CAPABILITY_LABEL: "1", SOURCE_GUARD_LABEL: "1"}, BUILT_PROFILE_LABEL),
-])
-def test_legacy_worker_without_the_app_capability_refuses(source, labels, missing):
-    api = AppDocker()
-    executor = _executor(api, worker_labels=labels)
-    for call in (lambda: executor.config_approval(SPEC),
-                 lambda: executor.preflight({"spec": SPEC, "execution": executor.execution_settings()})):
-        with pytest.raises(ConfigCheckError) as caught:
-            call()
-        assert caught.value.code == "config_reconcile_unavailable" and missing in str(caught.value)
-    assert not api.render_bodies and not source.calls
 
 
 # ── reconcile outcomes ──────────────────────────────────────────────────────
@@ -637,13 +616,11 @@ def test_worker_receipt_is_reconciled_by_a_fresh_app_process(tmp_path, kwargs, s
         assert receipt["config"]["source_commit"]["head"] == HEAD
 
 
-def test_worker_image_carries_the_module_and_capability_label():
+def test_worker_image_carries_the_modules():
     dockerfile = (Path(__file__).resolve().parents[1] / "docker" / "Dockerfile.ops-worker").read_text()
-    for module in ("app_config_reconcile", "source_state", "sealed_container"):
-        assert f"src/llm_bawt/ops/{module}.py" in dockerfile
-    assert f'LABEL {WORKER_CAPABILITY_LABEL}="1"' in dockerfile
-    assert f'LABEL {SOURCE_GUARD_LABEL}="1"' in dockerfile
-    assert f'LABEL {BUILT_PROFILE_LABEL}="1"' in dockerfile
+    assert "src/llm_bawt/ops/app_config_reconcile.py" in dockerfile
+    assert "src/llm_bawt/ops/source_state.py" in dockerfile
+    assert "src/llm_bawt/ops/sealed_container.py" in dockerfile
 
 
 # ── app side: snapshot binding ─────────────────────────────────────────────

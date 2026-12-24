@@ -28,7 +28,7 @@ from llm_bawt.ops.store import OpsStore, slot_holders
 from llm_bawt.ops.worker import atomic_json
 from llm_bawt.ops.validation import canonical_json
 from tests.pg_lock_wait import wait_blocked_by
-from tests.test_ops_executor import IMAGE, FakeContainer, setup as docker_setup
+from tests.test_ops_executor import IMAGE, SOURCE_SHA, FakeContainer, setup as docker_setup
 from tests.test_ops_quiesce_pg import _admission
 from tests.test_ops_service import _op_data
 
@@ -47,7 +47,7 @@ class CountingDocker(DockerExecutor):
 
     def __init__(self, client, root):
         super().__init__(client_factory=lambda: client, worker_image=IMAGE,
-                         receipt_volume="receipts", receipt_root=str(root))
+                         receipt_volume="receipts", receipt_root=str(root), source_sha=SOURCE_SHA)
         self.submits = 0
 
     def dispatch(self, **kwargs):

@@ -10,6 +10,7 @@ from llm_bawt.ops.service import OpsDispatchError, OpsService
 from llm_bawt.service.health_checks import (
     DEGRADED, DOWN, OK, check_ops_executors, check_ops_queue, overall,
 )
+from tests.test_ops_executor import SOURCE_SHA, worker_image
 
 IMAGE = "sha256:" + "b" * 64
 NOW = datetime(2026, 10, 18, 14, 0, tzinfo=timezone.utc)
@@ -22,10 +23,10 @@ def _executor(tmp_path, monkeypatch, *, root=None, mounts=None):
         {"Type": "volume", "Name": "receipts", "Destination": root, "RW": True}]})
     client = SimpleNamespace(
         containers=SimpleNamespace(get=lambda _name: app),
-        images=SimpleNamespace(get=lambda _name: object()),
+        images=SimpleNamespace(get=lambda _name: worker_image(SOURCE_SHA)),
         volumes=SimpleNamespace(get=lambda _name: object()), ping=lambda: True)
     return DockerExecutor(client_factory=lambda: client, worker_image=IMAGE,
-                          receipt_volume="receipts", receipt_root=root)
+                          receipt_volume="receipts", receipt_root=root, source_sha=SOURCE_SHA)
 
 
 def test_readiness_ok_and_available_agree(tmp_path, monkeypatch):

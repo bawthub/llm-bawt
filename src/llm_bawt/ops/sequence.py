@@ -12,7 +12,6 @@ import re
 from datetime import datetime, timezone
 
 ACTION = "operation_sequence"
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.operation-sequence"
 SCHEMA = "llm-bawt.ops.sequence/v1"
 MAX_STEPS = 6
 TAIL_BYTES = 1024

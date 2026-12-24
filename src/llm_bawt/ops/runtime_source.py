@@ -20,8 +20,6 @@ else:
         source_commit, valid_source_commit, validate_compose_source_spec,
     )
 
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.runtime-source"
-EXTENDED_CAPABILITY_LABEL = "llm-bawt.ops.runtime-source-v2"
 _IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}")
 _RELATIVE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
 _HASH = re.compile(r"[0-9a-f]{64}")

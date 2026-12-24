@@ -49,8 +49,6 @@ class AdmissionExecutor(FakeExecutor):
         self.workers = {}
         self.checked = []
         self.preflighted = []
-        self.capabilities = []
-        self.capability_error = None
         self.preflight_error = None
         self.self_names = set()
         self.config_bindings = {}
@@ -72,11 +70,6 @@ class AdmissionExecutor(FakeExecutor):
 
     def execution_settings(self, spec=None, *, verify=False):
         return {"worker_image": self.workers.get((spec or {}).get("container_name"), WORKER)}
-
-    def check_spec_capabilities(self, spec):
-        self.capabilities.append(spec["action"])
-        if self.capability_error:
-            raise ExecutorError(self.capability_error)
 
     def check_target(self, spec, args):
         self.checked.append((spec, args))
@@ -210,7 +203,6 @@ def test_prepare_binds_order_targets_and_individually_verifiable_children(action
         {"id": r.executor.containers[name].id, "name": name} for name in ("second", "first")
     ]
     assert r.executor.preflighted == ["test.second", "test.first"]
-    assert sequence.ACTION in r.executor.capabilities
     for item in bound:
         s = item["snapshot"]
         assert r.service._verify_snapshot(s, s["operation"]["slug"], s["input_args"]) == s
@@ -340,15 +332,13 @@ def test_protected_child_targets_are_refused(protected):
 
 
 @pytest.mark.parametrize("failure,code", [
-    ("target", "target_unavailable"), ("capability", "sequence_invalid"),
+    ("target", "target_unavailable"),
     ("preflight", "sequence_invalid"),
 ])
-def test_target_capability_and_child_preflight_refusals_create_no_job(failure, code):
+def test_target_and_child_preflight_refusals_create_no_job(failure, code):
     r = rig()
     if failure == "target":
         r.executor.containers.pop("first")
-    elif failure == "capability":
-        r.executor.capability_error = "worker lacks sequence capability"
     else:
         r.executor.preflight_error = "worker lacks restart health capability"
     refused(r, code=code)

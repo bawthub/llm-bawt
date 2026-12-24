@@ -92,10 +92,8 @@ Docker start/attach response remains unknown and is never automatically replayed
 Normal completion/failure removes the helper; parent death can leave a labelled
 exited helper for operator cleanup. Cleanup failure is explicit, not success.
 
-Activation: publish the reviewed/gated source, build and pin a worker carrying
-`llm-bawt.ops.wake-on-lan="1"`, reload the admission/reconciler processes, then
-create/enable the deployment's fixed wake row through the catalog API. Older
-workers are refused before dispatch. No HA token or SSH credential is needed.
+Activation: create/enable the deployment's fixed wake row through the catalog
+API. No HA token or SSH credential is needed.
 An already-awake run verifies admission, helper lifecycle and health, but is
 not evidence that a sleeping target's firmware/NIC accepts WOL; retain that
 acceptance until a naturally sleeping target can be woken.
@@ -228,10 +226,8 @@ and skip the remainder. Report `lost_requires_inspection`; never resume or
 automatically rerun remaining steps. A known pre-submit refusal, expired
 fence or failed quiesce reports skipped steps without claiming a mutation.
 
-**Activation:** publish and configure a worker carrying
-`llm-bawt.ops.operation-sequence="1"` before enabling the catalog row.
-Children need their own enabled, health-configured live rows. Capability
-checks fail closed before dispatch. Do not manufacture a multi-service
+**Activation:** children need their own enabled, health-configured live rows.
+Do not manufacture a multi-service
 restart as a smoke test: dry-run/admission plus fake-worker/private-DB
 tests precede the first genuine authorized use, which is live acceptance.
 
@@ -263,7 +259,7 @@ moved. Runtime changes, whether staged, committed, ignored or untracked, refuse.
 Bytecode is ignored only when the **inspected container's** `PYTHONPYCACHEPREFIX`
 is outside all mounts, never because the catalog claims it is safe.
 
-The immutable worker requires `llm-bawt.ops.runtime-source="1"`. After its start
+After its start
 delay and immediately before the Docker action it re-inspects/rechecks the
 binding; `[tree_changed]` means nothing was submitted. A successful receipt
 contains `runtime_source` and `runtime_source_after`, and its output includes
@@ -320,10 +316,8 @@ lists dirty paths (or a counted remainder), publication state and captured tree
 identity. The worker rechecks that same actual tree before action and after
 health; break-glass never approves subsequent drift.
 
-All extended/map specs additionally require worker image capability
-`llm-bawt.ops.runtime-source-v2="1"`, so an older worker cannot run new semantics.
-Update the catalog through the configuration API only after matching code and
-worker adoption, preserving target/quiesce/approval/health settings. An activation
+Update the catalog through the configuration API only after matching code
+adoption, preserving target/quiesce/approval/health settings. An activation
 hold remains a hold: TASK-1800 joins a planned app/reconciler restart and does not
 request a restart of its own.
 
@@ -343,11 +337,8 @@ require `compose_config`; a deploy refuses with `config_drift` (names only) when
 the running target differs from its rendered Compose service, at approval and
 again in the worker under the target lock. `bawthub.recreate-prod-frontend`
 (disabled seed, no arguments) recreates the target from its Compose service at
-the same pinned image. Both need a worker image labelled
-`llm-bawt.ops.config-reconcile="1"`; without it they refuse with
-`config_reconcile_unavailable`. After the app restarts on this code, production
-deploys are refused until the worker is rebuilt and the live deploy row gains
-`compose_config` (activation order in that doc).
+the same pinned image. Production deploys are refused until the live deploy row
+has `compose_config` (activation order in that doc).
 
 ## Remove one stopped Compose orphan (TASK-1439 T2c; not activated)
 
@@ -374,36 +365,32 @@ Compose service label, its `container_name` or the default
 never used. The DELETE is `force=false&v=false&link=false`, so Docker itself
 returns 409 (`target_running`, known) for a container started in between; a
 lost reply is `lost`. The GPU voice guard leaves it ungated (it starts
-nothing). Needs a worker image labelled `llm-bawt.ops.container-remove="1"`;
-without it the job is refused before any approval card. A removal never pulls an
+nothing). A removal never pulls an
 image: if the pinned renderer is not already on the daemon, approval and
 preflight refuse with `renderer_image_missing`.
 
-## Quiesce start fence: worker rollout (TASK-1233)
+## The worker image must match the ops service
+
+The worker runs from its own image and the ops service from another, so both
+must be built from one commit. Each image records it: the worker in its
+`org.opencontainers.image.revision` label, the service in
+`/app/.image-source-sha`. `DockerExecutor` compares the two in readiness, when
+preparing an approval, and in preflight and dispatch. A mismatch refuses every
+Docker job with a reason naming both commits; there is no per-feature label.
+Releases and `scripts/build-ops-images` always build the pair together.
+
+To fix a mismatch, rebuild the pair from one commit, repin
+`LLM_BAWT_OPS_WORKER_IMAGE` and recreate app and ops-reconciler so both read it
+(a restart alone does not change the environment). A queued job keeps the worker
+image in its snapshot, so after such an update it can no longer start and fails
+at its preflight deadline; request it again.
+
+## Quiesce start fence (TASK-1233)
 
 A quiesce job dispatches with `fence.start_not_after`, and the worker refuses a
-later start (`worker.fence_expired`). The worker runs from its immutable image,
-not the bind-mounted source, so the fence is enforced only by a worker image
-built from a tree that has it. Such an image carries the label
-`llm-bawt.ops.quiesce-fence="1"` (`docker/Dockerfile.ops-worker`).
-
-The app fails closed without it. `DockerExecutor.check_quiesce_fence` inspects
-the configured worker image, and a quiesce operation is refused with
-`quiesce_unavailable` when preparing its approval, again when creating the job
-(including from an approved snapshot), and in the driver's preflight before any
-hold opens. Operations without quiesce are unaffected.
-
-**Rollout step, before `quiesce_enabled` is set on any operation.** This needs
-the operator's approval; it is not an ops catalog action:
-
-1. Build `docker/Dockerfile.ops-worker` from the commit that has the fence, as
-   in the setup checklist below, and record its immutable image ID or digest.
-2. Confirm the label: `docker image inspect <id> --format
-   '{{ index .Config.Labels "llm-bawt.ops.quiesce-fence" }}'` prints `1`.
-3. Repin `LLM_BAWT_OPS_WORKER_IMAGE` to it and recreate app and ops-reconciler
-   so both read it (a restart alone does not change the environment).
-
-Jobs already created keep the worker image in their snapshot.
+later start (`worker.fence_expired`). An executor that can't enforce that
+(`enforces_quiesce` is false) has quiesce operations refused with
+`quiesce_unavailable`.
 
 ## Quiesce receipt callback and open deadline (TASK-1233)
 
@@ -1034,16 +1021,13 @@ pocket-tts worker. They seed **disabled** with `require_approval` policies.
   * `{"type": "http_exec", "port", "path"}`: an in-container GET.
 
   The app refuses a row or dispatch without one, and so does the worker.
-  The app refuses a probe spec on a worker without
-  `llm-bawt.ops.health-probe="1"`.
 * **`compose_config.profile: "pinned-hardened"`** models `cpus`, `mem_limit`
   and `memswap_limit`, `pids_limit`, `read_only`, `cap_drop`, `security_opt`
-  and `tmpfs` as drift. It needs a worker labelled
-  `llm-bawt.ops.hardened-profile="1"`.
+  and `tmpfs` as drift.
 
 Activation order:
 1. Rebuild the worker with a verified local base tag or qualified image digest
-   (not a bare sha256 image ID) and confirm both labels. The operator approves
+   (not a bare sha256 image ID). The operator approves
    the `LLM_BAWT_OPS_WORKER_IMAGE` repin; after verifying dependencies are healthy,
    recreate **only** app and ops-reconciler with `scripts/compose-secrets --
    up -d --no-deps --no-build app ops-reconciler`, never plain `docker compose` (using the deployed Compose overlays). Check that source is

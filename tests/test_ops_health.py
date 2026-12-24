@@ -17,10 +17,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.ops.health_collector import ISOLATED_CAPABILITIES, OpsHealthCollector, observe_container
+from llm_bawt.ops.health_collector import OpsHealthCollector, observe_container
 from llm_bawt.ops.health_http import OpsHealthServer, _HealthProtocol, create_health_app
 from llm_bawt.ops.health_runtime import OpsHealthRuntime
-from llm_bawt.ops.health_state import HealthSample, OpsHealthState, WorkerSample
+from llm_bawt.ops.health_state import HealthSample, OpsHealthState
 from llm_bawt.ops.reconciler import OpsReconciler
 from tests.hang_guard import finishes
 
@@ -68,8 +68,7 @@ def docker(rows=None, *, error=None):
         containers=Mock(return_value=[{"Id": str(i)} for i in range(len(rows))]),
         inspect_container=Mock(side_effect=error or (lambda i: rows[int(i)])),
     )
-    image = SimpleNamespace(attrs={"Config": {"Labels": {label: "1" for _, label in ISOLATED_CAPABILITIES}}})
-    return SimpleNamespace(api=api, close=Mock(), images=SimpleNamespace(get=Mock(return_value=image)),
+    return SimpleNamespace(api=api, close=Mock(),
                             create=Mock(side_effect=AssertionError("no mutation")))
 
 
@@ -170,52 +169,6 @@ def test_inventory_remains_fresh_despite_failed_readiness(collector):
     assert code == 503
     assert "private" not in json.dumps(body)
     assert next(c for c in body["checks"] if c["name"] == "ops.executor")["status"] == "down"
-
-
-def test_isolated_mode_reports_only_first_party_capabilities(collector):
-    _, state, client, probe, _ = collector
-    probe.collect_docker()
-    modes = next(check["modes"] for check in state.ready()[1]["checks"]
-                 if check["name"] == "ops.executor")
-    assert modes["isolated"] == {
-        "runtime": "isolated", "status": "ok", "reason": None,
-        "workerImageAvailable": True,
-        "capabilityLabels": {name: True for name, _ in ISOLATED_CAPABILITIES},
-    }
-    assert set(modes) == {"isolated"}
-    assert client.images.get.call_count == 1
-    client.images.get.return_value.attrs["Config"]["Labels"] = {"private": "secret value"}
-    probe.collect_docker()
-    available = next(check["modes"]["isolated"] for check in state.ready()[1]["checks"]
-                     if check["name"] == "ops.executor")
-    assert available["status"] == "ok" and not any(available["capabilityLabels"].values())
-    assert "private" not in json.dumps(available)
-    client.images.get.side_effect = RuntimeError("secret image identifier")
-    probe.collect_docker()
-    isolated = next(check["modes"]["isolated"] for check in state.ready()[1]["checks"]
-                    if check["name"] == "ops.executor")
-    assert isolated["status"] == "down" and isolated["capabilityLabels"] is None
-    assert "secret" not in json.dumps(isolated)
-
-
-def test_worker_diagnostics_are_non_gating_and_stale_ones_are_hidden():
-    clock = Clock()
-    state = clock.state()
-    seed(state)
-
-    def worker():
-        code, body = state.ready()
-        assert code == 200 and body["status"] == "ok"
-        return next(check["modes"]["isolated"] for check in body["checks"] if check["name"] == "ops.executor")
-
-    assert worker()["status"] == "down"  # never collected
-    state.publish_worker(WorkerSample(state.sample_time(), "ok", worker_image_available=True))
-    assert worker()["workerImageAvailable"] is True
-    clock.advance(31)
-    seed(state)  # fresh gates, but the old worker sample cannot look current
-    stale = worker()
-    assert stale["status"] == "down" and "stale" in stale["reason"]
-    assert stale["workerImageAvailable"] is stale["capabilityLabels"] is None
 
 
 def test_database_collection_is_read_only_and_failure_is_sanitized():

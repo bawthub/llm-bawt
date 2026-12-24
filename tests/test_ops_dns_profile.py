@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.ops.compose_config import (
-    BUILT_PROFILE, PINNED_PROFILE, apply_desired, canonical_hash, needs_dns_worker, translate,
+    BUILT_PROFILE, PINNED_PROFILE, apply_desired, canonical_hash, translate,
 )
 from llm_bawt.ops.compose_render import ComposeError
 from tests.test_ops_init_memory_profile import IMAGE, NAME, SERVICE, SPEC, _container, _drift, _rendered
@@ -20,7 +20,7 @@ def _apply(old, desired):
 
 def test_unset_dns_keeps_the_desired_configuration_and_its_hash():
     desired = translate(_rendered(), SPEC, "unused", BUILT_PROFILE)
-    assert "dns" not in desired and not needs_dns_worker(desired)
+    assert "dns" not in desired
     assert canonical_hash(desired) == canonical_hash(translate(_rendered(dns=[]), SPEC, "unused", BUILT_PROFILE))
     assert _drift(_rendered(), _container()) == []
     assert _apply(_container(), desired)["HostConfig"]["Dns"] is None
@@ -29,7 +29,7 @@ def test_unset_dns_keeps_the_desired_configuration_and_its_hash():
 def test_declared_dns_is_admitted_in_order_compared_and_applied():
     rendered = _rendered(dns=DNS)
     desired = translate(rendered, SPEC, "unused", BUILT_PROFILE)
-    assert desired["dns"] == DNS and needs_dns_worker(desired)
+    assert desired["dns"] == DNS
     assert _drift(rendered, _container()) == ["dns:~"]
     assert _drift(rendered, _container(Dns=list(reversed(DNS)))) == ["dns:~"]  # order matters
     assert _drift(rendered, _container(Dns=DNS)) == []
@@ -38,7 +38,6 @@ def test_declared_dns_is_admitted_in_order_compared_and_applied():
 
 def test_undeclared_dns_on_the_container_is_drift_and_is_removed():
     assert _drift(_rendered(), _container(Dns=DNS)) == ["dns:~"]
-    assert needs_dns_worker({}, ["dns:~"])
     desired = translate(_rendered(), SPEC, "unused", BUILT_PROFILE)
     assert _apply(_container(Dns=DNS), desired)["HostConfig"]["Dns"] is None
 

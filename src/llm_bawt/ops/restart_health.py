@@ -8,8 +8,7 @@ the worker then polls it after the action and fails the job when the service
 isn't healthy in time. The restart itself happened, so that failure is a known
 outcome, never ``side_effect_unknown``.
 
-Imported by the app (validation, worker capability check) and copied into the
-ops worker image, which carries :data:`WORKER_CAPABILITY_LABEL`.
+Imported by the app (validation) and copied into the ops worker image.
 """
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ if __package__:
 else:  # standalone immutable worker
     from sealed_container import demux_text
 
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.restart-health"
 HEALTH_ACTIONS = frozenset({"restart", "start"})
 HEALTH_KEYS = frozenset({"health_url", "health_field", "health_value", "health_timeout_seconds"})
 _URL = re.compile(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/[A-Za-z0-9._/-]{0,128}")

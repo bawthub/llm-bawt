@@ -20,7 +20,6 @@ import time
 from urllib.parse import quote, urlencode
 
 ACTION = "test_run"
-WORKER_CAPABILITY_LABEL = "llm-bawt.ops.test-run"
 JOB_LABEL = "llm-bawt.ops.job"
 RUN_LABEL = "llm-bawt.ops.test-run"
 #: The admission unit a container belongs to, so its memory use can be read
@@ -207,15 +206,6 @@ def receipt_key(repo: str, commit: str, suite: str, tests: list | None = None) -
 def names(job_id: str) -> dict:
     tag = hashlib.sha256(job_id.encode()).hexdigest()[:20]
     return {"tag": tag, "volume": f"llm-bawt-ops-test-{tag}", "network": f"llm-bawt-ops-test-{tag}"}
-
-
-def _run_rows(rows) -> list:
-    """Only this module's own test resources. The ops worker image carries the
-    capability label ``llm-bawt.ops.test-run=1`` (same key as RUN_LABEL), and
-    an isolated-mode worker container also carries this job's JOB_LABEL, so a
-    label filter alone matches the worker itself: cleanup then SIGKILLed its
-    own worker before the receipt (TASK-3286). Real roles are never "1"."""
-    return [row for row in rows or [] if (row.get("Labels") or {}).get(RUN_LABEL) != "1"]
 
 
 def _labels(job_id: str, role: str) -> dict:
@@ -816,8 +806,8 @@ def job_alive(api, job_id: str) -> bool:
     Unknown (Docker unreachable) counts as alive: a reservation is never
     dropped on a guess."""
     try:
-        rows = _run_rows(api.request("GET", "/containers/json?" + urlencode({"all": "1", "filters": json.dumps(
-            {"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})))
+        rows = api.request("GET", "/containers/json?" + urlencode({"all": "1", "filters": json.dumps(
+            {"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})) or []
     except (OSError, RuntimeError, ValueError):
         return True
     # The deps hold is never started and uses nothing, so it doesn't count.
@@ -954,7 +944,7 @@ def _cleanup(api, job_id: str, created: list, volumes: list, network: str | None
     label_filter = urlencode({"all": "1", "filters": json.dumps(
         {"label": [f"{JOB_LABEL}={job_id}", RUN_LABEL]})})
     try:
-        labelled = [row["Id"] for row in _run_rows(api.request("GET", "/containers/json?" + label_filter))]
+        labelled = [row["Id"] for row in api.request("GET", "/containers/json?" + label_filter) or []]
     except (OSError, RuntimeError):
         labelled = []
     for cid in [*reversed(created), *(c for c in labelled if c not in created)]:
@@ -964,7 +954,7 @@ def _cleanup(api, job_id: str, created: list, volumes: list, network: str | None
             if "404" not in str(exc):
                 leftover.append(cid)
     try:
-        live = _run_rows(api.request("GET", "/containers/json?" + label_filter))
+        live = api.request("GET", "/containers/json?" + label_filter) or []
         leftover += [row["Id"] for row in live if row["Id"] not in leftover]
     except (OSError, RuntimeError):
         leftover.append("container-list-unavailable")
@@ -1008,8 +998,8 @@ def reap_abandoned(api, own_job_id: str, *, now=None, jobs_root=None) -> list:
     query = "?" + urlencode({"filters": json.dumps({"label": [RUN_LABEL]})})
     jobs: dict = {}
     try:
-        containers = _run_rows(api.request("GET", "/containers/json?" + urlencode({"all": "1", "filters": json.dumps(
-            {"label": [RUN_LABEL]})})))
+        containers = api.request("GET", "/containers/json?" + urlencode({"all": "1", "filters": json.dumps(
+            {"label": [RUN_LABEL]})})) or []
         volumes = (api.request("GET", "/volumes" + query) or {}).get("Volumes") or []
         networks = api.request("GET", "/networks" + query) or []
     except (OSError, RuntimeError, ValueError, AttributeError):

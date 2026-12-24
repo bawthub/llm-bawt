@@ -18,7 +18,7 @@ from llm_bawt.ops.compose_config import (
     BUILT_PROFILE, PINNED_PROFILE, apply_desired, built_image_tag, canonical_hash, translate,
 )
 from llm_bawt.ops.compose_render import ComposeError, ComposeRenderer
-from llm_bawt.ops.executor import ConfigCheckError, validate_spec
+from llm_bawt.ops.executor import validate_spec
 from llm_bawt.ops.image_deploy import DeployFailed
 from tests.ops_install_rows import SEEDS
 from llm_bawt.ops.source_state import SourceStateError, SourceStateRefusals, reserved_env_name, source_plan
@@ -513,14 +513,6 @@ def test_the_container_name_defaults_to_composes_own():
     assert caught.value.code == "compose_container_name_mismatch"
     with pytest.raises(ComposeError):
         translate(backend_compose(container_name="other"), SPEC, TAG, BUILT_PROFILE)
-
-
-def test_an_old_worker_refuses_the_backend_row():
-    from llm_bawt.ops.app_config_reconcile import SOURCE_GUARD_LABEL, WORKER_CAPABILITY_LABEL
-    executor = _executor(BackendDocker(), worker_labels={WORKER_CAPABILITY_LABEL: "1", SOURCE_GUARD_LABEL: "1"})
-    with pytest.raises(ConfigCheckError) as caught:
-        executor.config_approval(SPEC)
-    assert caught.value.code == "config_reconcile_unavailable"
 
 
 # ── TASK-1476: every app mount the product's Compose files declare is classified ──

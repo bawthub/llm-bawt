@@ -6,8 +6,7 @@
 worker image and a catalog update (see [Activation](#activation-order)). A
 running app keeps its earlier behaviour until it restarts on this code. From that
 restart until activation steps 2–4 are done, production deploys are **refused**
-(the live deploy row has no `compose_config`, and an unrebuilt worker lacks the
-capability label). Treat any app restart as the start of activation.
+(the live deploy row has no `compose_config`). Treat any app restart as the start of activation.
 
 ## Problem
 
@@ -121,13 +120,6 @@ failure; a failed restore is an unknown outcome). Without drift it verifies only
 After success it reports mode, uid and gid (never contents) of each `stat_paths`
 entry. Receipts use `llm-bawt.ops.config-reconcile/v1`.
 
-## Worker capability
-
-The worker image must carry `llm-bawt.ops.config-reconcile="1"`
-(`docker/Dockerfile.ops-worker`). Without it the app refuses both the reconcile
-operation and every deploy with `config_reconcile_unavailable`, at approval and
-in preflight: an older worker would deploy without the guard.
-
 ## Activation order
 
 Each step needs the operator's authorization; none is a catalog action. **Do not touch
@@ -135,7 +127,7 @@ bridges or Redis.**
 
 1. Make sure every variable the Compose files interpolate is set in the project
    `.env` (the renderer refuses unset variables by name).
-2. Build `docker/Dockerfile.ops-worker`, confirm the label, and repin
+2. Build `docker/Dockerfile.ops-worker` and repin
    `LLM_BAWT_OPS_WORKER_IMAGE` for app and ops-reconciler.
 3. Recreate app and ops-reconciler.
 4. PATCH the live `bawthub.deploy-prod-image` row to add `compose_config` (seeds
@@ -184,20 +176,6 @@ first failure.
 
 Both kinds check `depends_on` as a precondition and verify the target's own
 in-container health URL. A failed verify restores the previous container.
-
-### Worker labels
-
-The app refuses an action unless the configured worker image carries each label
-it needs (`CONFIG_WORKER_LABELS`, `ops/executor.py`):
-
-| Action | Labels |
-|---|---|
-| `reconcile_frontend_config`, `deploy_image` | `config-reconcile` |
-| `reconcile_app_config` | `app-config-reconcile`, `app-source-guard`, `built-profile-v2` |
-| `reconcile_tagged_config` | `config-reconcile`, `process-profile-v3` |
-| `reconcile_dev_config` | `config-reconcile`, `process-profile-v3`, `dev-config-reconcile` |
-
-All are `llm-bawt.ops.<name>="1"` in `docker/Dockerfile.ops-worker`.
 
 ### Activation
 
@@ -278,4 +256,3 @@ pulls, and it binds the image by ID, never by tag.
   closed value shapes. `LD_LIBRARY_PATH` must sit entirely outside every mount.
   Any new `NV_*` name stays unclassified. Compose does not pass `HF_HOME`
   through, as for the app; the default is already the cache mount.
-- **Worker capability:** `llm-bawt.ops.gpu-profile`; approval refuses without it.
