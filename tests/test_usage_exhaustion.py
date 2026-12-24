@@ -2,7 +2,7 @@
 
 import pytest
 
-from llm_bawt.usage_exhaustion import PROXY_MARKER, classify, classify_payload
+from agent_bridge.usage_exhaustion import PROXY_MARKER, classify, classify_payload
 
 
 @pytest.mark.parametrize(
@@ -60,7 +60,7 @@ def test_payload_shapes():
 
 
 def test_native_model_specific_limit_is_quota():
-    from llm_bawt.usage_exhaustion import classify
+    from agent_bridge.usage_exhaustion import classify
     assert classify(status=429, message="You've hit your Opus limit · resets 7pm", native_claude_result=True)
     assert not classify(status=429, message="You've hit your Opus limit", native_claude_result=False)
 

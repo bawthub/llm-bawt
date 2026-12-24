@@ -6,7 +6,7 @@ import pytest
 
 from claude_code_bridge import secondary_fallback as sf
 from claude_code_bridge.send_errors import TerminalSDKResultError
-from llm_bawt.usage_exhaustion import PROXY_MARKER
+from agent_bridge.usage_exhaustion import PROXY_MARKER
 
 
 @pytest.fixture

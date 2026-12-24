@@ -140,16 +140,12 @@ def test_persona_marker_is_written_to_the_bots_stored_history():
 # a storage id are named for it (``p.partition``) or come from ``messages``.
 _COLUMN_PAIR = re.compile(r"\b(\w+)\.bot_id\s*=\s*(\w+)\.(bot_id|slug|target_bot_id|sender_bot_id|source_bot)\b")
 _MESSAGES_ALIAS = re.compile(r"\b(?:FROM|JOIN|UPDATE)\s+(?:forgotten_)?messages\s+(?:AS\s+)?(\w+)", re.IGNORECASE)
-# One-off scripts that have already run (the second compares message rows only).
-_FINISHED = {"message_author_backfill.py", "migrations_summary_provenance.py"}
 
 
 def test_no_query_joins_message_rows_to_a_raw_bot_id():
     root = Path(llm_bawt.__file__).parent
     found = []
     for path in sorted(root.rglob("*.py")):
-        if path.name in _FINISHED:
-            continue
         source = path.read_text()
         # Aliases are per query: read each one from the statement around the join.
         for pair in _COLUMN_PAIR.finditer(source):

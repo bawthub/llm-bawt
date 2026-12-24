@@ -741,8 +741,8 @@ class TestAgentKeyEndpointLiveDB:
                 ),
                 {"id": legacy_id, "b": live_thread.bot},
             )
-            # The exact statements the bootstrap runs (postgresql.py /
-            # migrations_memory.py — kept in sync by this test).
+            # The exact statements the bootstrap runs (postgresql.py),
+            # kept in sync by this test.
             for stmt in (
                 "UPDATE sessions SET status='archived', "
                 "archived_at=COALESCE(archived_at, ended_at) "
@@ -770,18 +770,6 @@ class TestAgentKeyEndpointLiveDB:
             )
             assert (r1.rowcount or 0) == 0
         assert live_thread.manager.get_session(legacy_id)["archived_at"] == first_archived
-
-    def test_backfill_insert_stamps_archived_at(self, live_thread):
-        """TASK-250 review finding: backfill_sessions' INSERT must stamp
-        archived_at = inferred ended_at (shape-level check of the SQL)."""
-        import inspect
-        from llm_bawt.memory import migrations_memory
-
-        src = inspect.getsource(migrations_memory)
-        # The historical-session INSERT carries archived_at, valued from the
-        # same inferred ended_at.
-        assert "ended_at, archived_at, status" in src
-        assert ":ended_at, :ended_at,\n                         'archived'" in src
 
     def test_unknown_thread_404(self, live_thread):
         from fastapi import HTTPException

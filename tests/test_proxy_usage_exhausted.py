@@ -7,7 +7,7 @@ import json
 from claude_code_bridge.proxy import retry as r
 from claude_code_bridge.proxy import routes
 from claude_code_bridge.proxy.errors import final_error_frame, upstream_usage_exhausted
-from llm_bawt.usage_exhaustion import PROXY_MARKER
+from agent_bridge.usage_exhaustion import PROXY_MARKER
 
 
 class _StatusError(Exception):
