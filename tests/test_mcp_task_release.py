@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
 from llm_bawt.mcp_server import task_tools
@@ -128,3 +129,47 @@ def test_blank_release_fields_do_not_tag_the_card(monkeypatch: pytest.MonkeyPatc
     result = asyncio.run(task_tools.update_task("task-9", response="done", **blank))
     assert "release" not in result
     assert not any("/releases" in call[1] for call in calls)
+
+
+def _refused(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    async def fake_patch(*_a: Any, **_kw: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(task_tools, "_api_patch", fake_patch)
+
+
+def _status_error(code: int, message: str) -> httpx.HTTPStatusError:
+    request = httpx.Request("PATCH", "http://bawthub.example/api/tasks/tasks/TASK-9")
+    return httpx.HTTPStatusError(
+        str(code), request=request, response=httpx.Response(code, request=request, json={"error": message}))
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (_status_error(400, "REVIEW needs check_links"), "REVIEW needs check_links"),
+    (httpx.ReadTimeout(""), "ReadTimeout"),
+])
+def test_a_failed_update_says_the_release_tag_was_saved(
+        monkeypatch: pytest.MonkeyPatch, error: Exception, reason: str) -> None:
+    _fakes(monkeypatch)
+    _refused(monkeypatch, error)
+    result = asyncio.run(task_tools.update_task("TASK-9", status="REVIEW", release="next", release_components=["app"]))
+    assert result["error"] == f"{reason} (the release change was saved; the other fields were not)"
+    assert result["release"] == {"name": "v0.1.144", "components": ["app"]}
+
+
+def test_a_failed_update_without_a_tag_reports_only_its_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    _refused(monkeypatch, _status_error(400, "REVIEW needs check_links"))
+    result = asyncio.run(task_tools.update_task("TASK-9", status="REVIEW"))
+    assert result == {"error": "REVIEW needs check_links", "status": 400}
+
+
+def test_a_move_that_fails_halfway_says_the_new_tag_was_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    tags = _board(monkeypatch, {"v0.1.144": ["app"]})
+
+    async def fail(*_a: Any, **_kw: Any) -> Any:
+        raise _status_error(500, "down")
+
+    monkeypatch.setattr(task_tools, "_api_delete", fail)
+    result = asyncio.run(task_tools.update_task("TASK-9", status="IN_PROGRESS", release="v0.1.145"))
+    assert result["release"] == "v0.1.145" and "v0.1.145" in tags
+    assert result["error"].startswith("Tagged v0.1.145, but its earlier planned release may still list the card")

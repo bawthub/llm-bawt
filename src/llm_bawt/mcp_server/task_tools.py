@@ -25,6 +25,7 @@ from .task_board_state import (
 from .task_images import (
     LABELS_UNSUPPORTED as IMAGE_LABELS_UNSUPPORTED,
     UNSUPPORTED as IMAGE_EDIT_UNSUPPORTED,
+    ImageEdit,
     ImageRefError,
     current_image_urls,
     image_edit,
@@ -497,8 +498,9 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
         return await associate_current_task(task_id)
     except httpx.HTTPStatusError as error:
         return _http_error(error)
-    except ValueError as error:
-        return {"error": str(error)}
+    except (httpx.HTTPError, ValueError) as error:
+        # Callers may already have saved the task: always answer, never raise.
+        return {"error": str(error) or type(error).__name__}
 
 
 @mcp.tool(name="tasks_update")
@@ -688,62 +690,89 @@ async def update_task(
     if error := _outcome_error(outcome):
         return error
     logger.debug("MCP tool invoked: tools/update_task id=%s status=%s", task_id, status)
+    if image_role is not None and not add_image_urls:
+        return {"error": "image_role labels add_image_urls; name the images to label there"}
+    focus_body, focus_error = _focus_patch(focus, focus_position, focus_anchor)
+    if focus_error:
+        return {"error": focus_error}
     if status is not None:
         # The backend accepts any casing; normalize here too so the REVIEW
         # owner fallback below sees the same status the backend will apply.
         status = status.strip().upper()
-    body: dict[str, Any] = {}
-    if status is not None:
-        body["status"] = status
-    if response is not None:
-        body["response"] = response
-    if model_id is not None:
-        body["modelId"] = model_id
-    if title is not None:
-        body["title"] = title
-    if description is not None:
-        body["description"] = description
-    if outcome is not None:
-        body["outcome"] = outcome
-    if priority is not None:
-        body["priority"] = priority
-    if planned is not None:
-        body["planned"] = planned
-    if project_id is not None:
-        body["projectId"] = project_id
+    body = _given(
+        status=status, response=response, modelId=model_id, title=title, description=description,
+        outcome=outcome, priority=priority, planned=planned, projectId=project_id,
+        blockedReason=blocked_reason, waitingOn=waiting_on, waitingReason=waiting_reason,
+        checkLinks=check_links, focus=focus_body, archived=archived,
+        # TASK-3558: applied to the stored list under the row lock.
+        specArtifactsAdd=add_spec_artifacts or None, specArtifactsRemove=remove_spec_artifacts or None,
+        replaceResults=replace_current_results or None,
+        hold=True if hold and agent_bot_id else None,
+        # TASK-2244: ownership is decided under the backend row lock, not from
+        # a racy GET. Keep a conditional fallback distinct from explicit reassignment.
+        fallbackAgentBotId=(bot_id or None) if status == "REVIEW" and agent_bot_id is None else None,
+    )
     if agent_bot_id is not None:
-        body["agentBotId"] = agent_bot_id or None
-        if hold and agent_bot_id:
-            body["hold"] = True
-    if blocked_reason is not None:
-        body["blockedReason"] = blocked_reason
-    if waiting_on is not None:
-        body["waitingOn"] = waiting_on
-    if waiting_reason is not None:
-        body["waitingReason"] = waiting_reason
-    if check_links is not None:
-        body["checkLinks"] = check_links
-    # TASK-3558: applied to the stored list under the row lock.
-    if add_spec_artifacts:
-        body["specArtifactsAdd"] = add_spec_artifacts
-    if remove_spec_artifacts:
-        body["specArtifactsRemove"] = remove_spec_artifacts
-    focus_body, focus_error = _focus_patch(focus, focus_position, focus_anchor)
-    if focus_error:
-        return {"error": focus_error}
-    if focus_body is not None:
-        body["focus"] = focus_body
-    if archived is not None:
-        body["archived"] = archived
-
-    # TASK-2244: ownership is decided under the backend row lock, not from
-    # a racy GET. Keep a conditional fallback distinct from explicit reassignment.
-    if status == "REVIEW" and agent_bot_id is None and bot_id:
-        body["fallbackAgentBotId"] = bot_id
+        body["agentBotId"] = agent_bot_id or None  # "" unassigns
 
     turn_urls, turn_error = await linked_turn_images(associate_current_turn, attach_turn_images)
-    if image_role is not None and not add_image_urls:
-        return {"error": "image_role labels add_image_urls; name the images to label there"}
+    try:
+        image_body, edit = await _image_changes(
+            task_id, add_image_urls, remove_image_urls, turn_urls, image_role, image_captions)
+    except ImageRefError as error:
+        return {"error": str(error)}
+    except httpx.HTTPStatusError as error:
+        return _http_error(error)
+    body.update(image_body)
+
+    tagged: dict | None = None
+    if release or release_components:  # An empty value is a field left blank, not a tag.
+        tagged = await _tag_release(task_id, release, release_components or [])
+        if "error" in tagged:
+            return tagged
+    if not body:
+        if not associate_current_turn:
+            return tagged or {"error": "No fields to update"}
+        association = await associate_task_to_current_turn(task_id)
+        if tagged:
+            return {**tagged, "currentTurnAssociation": association}
+        return _turn_images(association, [], turn_error)
+
+    try:
+        updated = await _api_patch(f"/tasks/{path_id(task_id)}", json=body, headers=_headers(bot_id))
+    except httpx.HTTPStatusError as error:
+        return _update_failed(_patch_error(error), tagged)
+    except (httpx.HTTPError, ValueError) as error:
+        if tagged is None:
+            raise
+        return _update_failed({"error": str(error) or type(error).__name__}, tagged)
+    if not isinstance(updated, dict):
+        return updated
+    result = _update_result(updated, body, edit)
+    if tagged is not None:
+        result["updated"] = sorted([*result["updated"], "release"])
+        result["release"] = _release_receipt(tagged)
+    if isinstance(updated.get("handoff"), dict):
+        result["handoff"] = updated["handoff"]
+    elif agent_bot_id and (warning := await busy_assignment_warning(_api_get, agent_bot_id, updated)):
+        result["assignmentWarning"] = warning
+    if associate_current_turn:
+        result["currentTurnAssociation"] = await associate_task_to_current_turn(
+            str(updated.get("shortId") or task_id))
+    attached = [url for url in turn_urls if url in edit.fresh] if edit and edit.landed(updated) else []
+    return _turn_images(result, attached, turn_error)
+
+
+def _given(**fields: Any) -> dict[str, Any]:
+    """The fields the caller set, under BawtHub's names."""
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+async def _image_changes(
+    task_id: str, add: list[str] | None, remove: list[str] | None, turn_urls: list[str],
+    role: str | None, captions: dict[str, str] | None,
+) -> tuple[dict[str, Any], ImageEdit | None]:
+    """The PATCH fields for an update's images, and the edit to check its reply against."""
     reads: dict[str, Any] = {}
 
     async def read_once(ref: str) -> Any:
@@ -751,104 +780,61 @@ async def update_task(
             reads[ref] = await _api_get(f"/tasks/{path_id(ref)}")
         return reads[ref]
 
-    edit = None
-    try:
-        if add_image_urls or remove_image_urls or turn_urls:
-            edit = await image_edit(read_once, task_id, add_image_urls, remove_image_urls, turn_urls)
-            if edit is not None:
-                body.update(edit.body())
-        # TASK-2494: roles and captions name the exact stored entries; BawtHub
-        # applies them under the row lock, after this PATCH's adds and removes.
-        dropped = set(stored_urls(remove_image_urls or []))
-        role_urls = [url for url in stored_urls(add_image_urls or []) if url not in dropped]
-        current = current_image_urls(await read_once(task_id)) if image_captions else []
-        labels = image_label_set(role_urls, image_role, image_captions, current)
-    except ImageRefError as error:
-        return {"error": str(error)}
-    except httpx.HTTPStatusError as error:
-        return _http_error(error)
-    if labels:
-        body["imageLabelsSet"] = labels
-    if replace_current_results:
-        body["replaceResults"] = True
+    edit = await image_edit(read_once, task_id, add, remove, turn_urls) if add or remove or turn_urls else None
+    # TASK-2494: roles and captions name the exact stored entries; BawtHub
+    # applies them under the row lock, after this PATCH's adds and removes.
+    dropped = set(stored_urls(remove or []))
+    role_urls = [url for url in stored_urls(add or []) if url not in dropped]
+    current = current_image_urls(await read_once(task_id)) if captions else []
+    labels = image_label_set(role_urls, role, captions, current)
+    return {**(edit.body() if edit else {}), **({"imageLabelsSet": labels} if labels else {})}, edit
 
-    tagged: dict | None = None
-    if release or release_components:  # An empty value is a field left blank, not a tag.
-        tagged = await _tag_release(task_id, release, release_components or [])
-        if "error" in tagged or not body:
-            if not body and associate_current_turn and "error" not in tagged:
-                tagged["currentTurnAssociation"] = await associate_task_to_current_turn(task_id)
-            return tagged
 
-    if not body:
-        if associate_current_turn:
-            return _turn_images(await associate_task_to_current_turn(task_id), [], turn_error)
-        return {"error": "No fields to update"}
+def _update_result(updated: dict, body: dict[str, Any], edit: ImageEdit | None) -> dict:
+    """The update's receipt, read from BawtHub's reply.
 
-    try:
-        updated = await _api_patch(
-            f"/tasks/{path_id(task_id)}",
-            json=body,
-            headers=_headers(bot_id),
-        )
-        if isinstance(updated, dict):
-            unconfirmed = [
-                f"{state.unsupported}; {state.name} was not changed" for state in (_FOCUS, _ARCHIVE)
-                if state.patch_key in body and state.row_key not in updated
-            ]
-            skipped = {state.patch_key for state in (_FOCUS, _ARCHIVE) if state.row_key not in updated}
-            images_landed = edit is None or edit.landed(updated)
-            if not images_landed:
-                unconfirmed.append(IMAGE_EDIT_UNSUPPORTED)
-                skipped |= {"imageUrlsAdd", "imageUrlsRemove"}
-            if ("imageLabelsSet" in body or "replaceResults" in body) and "imageLabels" not in updated:
-                unconfirmed.append(IMAGE_LABELS_UNSUPPORTED)
-                skipped |= {"imageLabelsSet", "replaceResults"}
-            turn_attached = [url for url in turn_urls if url in edit.fresh] if edit and images_landed else []
-            if unconfirmed:
-                # An older BawtHub ignores the unknown field but applies the
-                # rest of the PATCH. Say exactly that instead of reporting OK.
-                applied = sorted(key for key in body if key not in skipped)
-                result = {
-                    "error": "; ".join(unconfirmed)
-                    + (", the other fields were applied." if applied else "."),
-                    "updated": applied,
-                    "task": _compact_task(updated),
-                }
-            else:
-                result = {
-                    "ok": True,
-                    "updated": sorted(body.keys()),
-                    "task": _compact_task(updated),
-                    "detail": "Use tasks_get for a compact briefing; path=/task opens complete paginated detail.",
-                }
-            if tagged is not None:
-                # TASK-2779: the tag landed before the PATCH; report it, or a
-                # combined call looks like the release was ignored.
-                result["updated"] = sorted([*result["updated"], "release"])
-                result["release"] = {"name": tagged["release"], "components": tagged["components"]} | {
-                    key: tagged[key] for key in ("movedFrom", "removedFrom") if key in tagged
-                }
-            if isinstance(updated.get("handoff"), dict):
-                result["handoff"] = updated["handoff"]
-            elif agent_bot_id and (warning := await busy_assignment_warning(_api_get, agent_bot_id, updated)):
-                result["assignmentWarning"] = warning
-            if associate_current_turn:
-                try:
-                    task_ref = str(updated.get("shortId") or task_id)
-                    result["currentTurnAssociation"] = await associate_current_task(task_ref)
-                except (httpx.HTTPError, ValueError) as error:
-                    # The update is committed; a transport failure here must
-                    # still return its receipt (HTTPError covers both).
-                    result["currentTurnAssociation"] = (
-                        _http_error(error)
-                        if isinstance(error, httpx.HTTPStatusError)
-                        else {"error": str(error) or type(error).__name__}
-                    )
-            return _turn_images(result, turn_attached, turn_error)
-        return updated
-    except httpx.HTTPStatusError as e:
-        return _patch_error(e)
+    An older BawtHub ignores a field it doesn't know but applies the rest of
+    the PATCH. Say exactly that instead of reporting OK.
+    """
+    unconfirmed: list[str] = []
+    skipped: set[str] = set()
+    for state in (_FOCUS, _ARCHIVE):
+        if state.patch_key in body and state.row_key not in updated:
+            unconfirmed.append(f"{state.unsupported}; {state.name} was not changed")
+            skipped.add(state.patch_key)
+    if edit is not None and not edit.landed(updated):
+        unconfirmed.append(IMAGE_EDIT_UNSUPPORTED)
+        skipped |= {"imageUrlsAdd", "imageUrlsRemove"}
+    if ("imageLabelsSet" in body or "replaceResults" in body) and "imageLabels" not in updated:
+        unconfirmed.append(IMAGE_LABELS_UNSUPPORTED)
+        skipped |= {"imageLabelsSet", "replaceResults"}
+    applied = sorted(key for key in body if key not in skipped)
+    if unconfirmed:
+        return {
+            "error": "; ".join(unconfirmed) + (", the other fields were applied." if applied else "."),
+            "updated": applied,
+            "task": _compact_task(updated),
+        }
+    return {
+        "ok": True,
+        "updated": applied,
+        "task": _compact_task(updated),
+        "detail": "Use tasks_get for a compact briefing; path=/task opens complete paginated detail.",
+    }
+
+
+def _release_receipt(tagged: dict) -> dict:
+    return {"name": tagged["release"], "components": tagged["components"]} | {
+        key: tagged[key] for key in ("movedFrom", "removedFrom") if key in tagged
+    }
+
+
+def _update_failed(failure: dict, tagged: dict | None) -> dict:
+    """``failure`` as the update's error; the release tag lands first, so say it was saved."""
+    if tagged is None:
+        return failure
+    return {**failure, "error": f"{failure['error']} (the release change was saved; the other fields were not)",
+            "release": _release_receipt(tagged)}
 
 
 async def _planned_tags(short: str) -> list[dict]:
@@ -873,6 +859,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
     removing = ref.lower() == "none"
     if removing and components:
         return {"error": 'release="none" removes the tag; leave out release_components'}
+    saved = False
     try:
         short = task_id.upper()
         if not short.startswith("TASK-"):
@@ -892,6 +879,7 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
             f"/releases/{path_id(ref)}/tasks",
             json={"tasks": [{"task": short, "components": components}]},
         )
+        saved = True
         view = view if isinstance(view, dict) else {}
         moved: list[str] = []
         if view.get("status") == "PLANNED":
@@ -906,8 +894,13 @@ async def _tag_release(task_id: str, release: str | None, components: list[str])
                 )
             moved = [str(row["name"]) for row in old]
             await _untag(short, moved)
-    except httpx.HTTPStatusError as error:
-        return _http_error(error)
+    except httpx.HTTPError as error:
+        if not saved:
+            if isinstance(error, httpx.HTTPStatusError):
+                return _http_error(error)
+            raise
+        return {"error": f"Tagged {ref}, but its earlier planned release may still list the card: "
+                         f"{str(error) or type(error).__name__}. Nothing else was changed.", "release": ref}
     mine = next((t for t in view.get("tasks", []) if str(t.get("shortId", "")).upper() == short), None)
     result = {"ok": True, "release": ref, "task": short,
               "components": (mine or {}).get("components", components)}
@@ -1153,32 +1146,13 @@ async def create_task(
     if error := _outcome_error(outcome):
         return error
     logger.debug("MCP tool invoked: tools/create_task title=%s", title)
-    body: dict[str, Any] = {
-        "title": title,
-        "priority": priority,
-        "status": status,
-    }
-    if description is not None:
-        body["description"] = description
-    if outcome is not None:
-        body["outcome"] = outcome
-    if project_id is not None:
-        body["projectId"] = project_id
-    if blocked_reason is not None:
-        body["blockedReason"] = blocked_reason
-    if waiting_on is not None:
-        body["waitingOn"] = waiting_on
-    if waiting_reason is not None:
-        body["waitingReason"] = waiting_reason
-    if agent_bot_id:
-        body["agentBotId"] = agent_bot_id
-        if hold:
-            body["hold"] = True
-    if check_links is not None:
+    body = _given(
+        title=title, priority=priority, status=status, description=description, outcome=outcome,
+        projectId=project_id, blockedReason=blocked_reason, waitingOn=waiting_on, waitingReason=waiting_reason,
+        agentBotId=agent_bot_id or None, hold=True if hold and agent_bot_id else None,
         # A bot-created REVIEW task requires them; the backend validates.
-        body["checkLinks"] = check_links
-    if spec_artifacts:
-        body["specArtifacts"] = spec_artifacts
+        checkLinks=check_links, specArtifacts=spec_artifacts or None,
+    )
     if steps is not None:
         validation_error = validate_step_inputs(steps)
         if validation_error:
@@ -1220,17 +1194,8 @@ async def create_task(
                 },
                 **({"assignmentWarning": warning} if warning else {}),
             }
-        try:
-            association = await associate_current_task(task_ref)
-        except (httpx.HTTPError, ValueError) as error:
-            # The task is created; a transport failure here must still return
-            # it, or a retry would create a duplicate.
-            association = (
-                _http_error(error)
-                if isinstance(error, httpx.HTTPStatusError)
-                else {"error": str(error) or type(error).__name__}
-            )
-        result = {"task": created, "currentTurnAssociation": association}
+        # The task is created: a failed link must still return it, or a retry would create a duplicate.
+        result = {"task": created, "currentTurnAssociation": await associate_task_to_current_turn(task_ref)}
         if handed:
             result["handoff"] = created["handoff"]
         if warning:
