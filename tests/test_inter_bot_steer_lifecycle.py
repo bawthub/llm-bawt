@@ -445,6 +445,12 @@ def test_a_steer_no_registered_body_can_frame_is_refused(registry, registered, d
     assert any("is unavailable" in r.getMessage() for r in caplog.records)
 
 
+def test_an_interrupt_frame_naming_its_items_twice_fills_both():
+    from agent_bridge.steer_contract import render_interrupt
+
+    assert render_interrupt(f"{STEER_ITEMS_SLOT} / {STEER_ITEMS_SLOT}", ["a"]) == "a / a"
+
+
 def test_the_interrupt_frame_leaves_the_bridges_item_slot(registry):
     registry.bodies[steer_prompts.INTERRUPT_REPLACEMENT_KEY] = "[stop] {messages} [resume]"
     assert steer_prompts.render_interrupt_frame("byte") == f"[stop] {STEER_ITEMS_SLOT} [resume]"

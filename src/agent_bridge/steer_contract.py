@@ -101,7 +101,7 @@ def render_interrupt(frame: str, items: list[str]) -> str:
     """Fill an app-rendered interruption frame with its swept items."""
     if STEER_ITEMS_SLOT not in frame:
         raise RuntimeError(STEER_UNFRAMED)
-    return frame.replace(STEER_ITEMS_SLOT, STEER_ITEMS_SEPARATOR.join(items), 1)
+    return frame.replace(STEER_ITEMS_SLOT, STEER_ITEMS_SEPARATOR.join(items))
 
 
 def parse_steer_attachments(raw: str | None) -> list[dict]:
