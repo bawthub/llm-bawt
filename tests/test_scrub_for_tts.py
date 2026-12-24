@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from llm_bawt.bots import StreamingTTSScrubber, scrub_for_tts, should_scrub_for_tts
 
 
@@ -91,6 +93,18 @@ def test_html_card_demo_is_not_spoken():
 
 def test_unclosed_fence_drops_to_end():
     assert scrub_for_tts("Here:\n~~~\nraw <b>stuff</b>").strip() == "Here:"
+
+
+def test_a_longer_fence_can_show_a_shorter_one():
+    assert scrub_for_tts("Before\n````md\n```\nx = 1\n```\n````\nAfter").split() == ["Before", "After"]
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+def test_streamed_code_with_a_blank_line_is_never_spoken(fence):
+    scrubber = StreamingTTSScrubber()
+    text = f"Look:\n\n{fence}py\nx = 1\n\ny = 2\n{fence}\n\nDone."
+    spoken = "".join(scrubber.feed(char) for char in text) + scrubber.end_block() + scrubber.flush()
+    assert spoken.split() == ["Look:", "Done."]
 
 
 def test_unordered_and_ordered_lists():

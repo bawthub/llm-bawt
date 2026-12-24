@@ -713,6 +713,20 @@ def _end_list_items(text: str) -> str:
     )
 
 
+# A fenced block, from its opening ``` or ~~~ line to its own closing line, or
+# to the end while it is still open (``closed`` unset).
+_FENCED_BLOCK_RE = re.compile(
+    r'^[ \t]*(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n|\Z)'
+    r'(?:.*?^[ \t]*(?P=fence)[`~]*(?P<closed>)[ \t]*$|.*\Z)',
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _in_open_fence(text: str) -> bool:
+    """Whether ``text`` ends inside a fenced block."""
+    return any(m['closed'] is None for m in _FENCED_BLOCK_RE.finditer(text))
+
+
 def scrub_for_tts(text: str) -> str:
     """Scrub a COMPLETE assistant response into clean, speakable text for TTS.
 
@@ -740,11 +754,7 @@ def scrub_for_tts(text: str) -> str:
     # Fenced blocks (code, html-card demos, diagrams) are visual payloads:
     # drop each whole block, body included. An unclosed fence drops to the
     # end. The prose around a block carries what should be heard (TASK-3557).
-    for fence in ('```', '~~~'):
-        text = re.sub(
-            rf'^[ \t]*{fence}[^\n]*(?:\n|\Z)(?:.*?^[ \t]*{fence}[ \t]*$|.*\Z)',
-            '', text, flags=re.MULTILINE | re.DOTALL,
-        )
+    text = _FENCED_BLOCK_RE.sub('', text)
 
     # Images: ![alt](url) -> alt text (URL is unspeakable).
     text = re.sub(r'!\[([^\]]*)\]\([^)]*\)', r'\1', text)
@@ -807,7 +817,7 @@ class StreamingTTSScrubber:
 
     Markdown can't be scrubbed a *token* at a time — a link, fence or table
     spans token boundaries. But it CAN be scrubbed a *block* at a time: once a
-    blank-line boundary arrives (and we are not inside an open ``` code fence),
+    blank-line boundary arrives (and we are not inside an open code fence),
     everything before it is a complete block that ``scrub_for_tts`` can clean
     safely. This lets voice-optimized TTS keep streaming at paragraph
     granularity instead of waiting for the entire turn.
@@ -846,15 +856,14 @@ class StreamingTTSScrubber:
         self.buf += chunk
         out: list[str] = []
         while True:
-            # Find the earliest blank-line boundary whose preceding text has an
-            # EVEN number of ``` fences (i.e. we are NOT inside an open fence).
+            # Find the earliest blank-line boundary outside any open fence.
             search = 0
             idx = -1
             while True:
                 cand = self.buf.find("\n\n", search)
                 if cand == -1:
                     break
-                if self.buf[:cand].count("```") % 2 == 0:
+                if not _in_open_fence(self.buf[:cand]):
                     idx = cand
                     break
                 search = cand + 2
@@ -880,9 +889,9 @@ class StreamingTTSScrubber:
 
         A tool call ends the model's text block, so its text is complete and
         can be spoken now instead of waiting for the next block's separator.
-        Held while inside an open ``` fence; separated like ``feed`` output.
+        Held while inside an open code fence; separated like ``feed`` output.
         """
-        if not self.buf or self.buf.count("```") % 2:
+        if not self.buf or _in_open_fence(self.buf):
             return ""
         scrubbed = scrub_for_tts(self.buf)
         self.buf = ""
