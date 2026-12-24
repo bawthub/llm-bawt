@@ -25,7 +25,6 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -70,10 +69,6 @@ def _client_id() -> str:
     return os.getenv(_CLIENT_ID_ENV) or _CLIENT_ID
 
 
-def codex_auth_path() -> Path:
-    return Path(os.getenv("CODEX_AUTH_PATH") or (Path.home() / ".codex" / "auth.json"))
-
-
 def _jwt_claims(token: str) -> dict[str, Any]:
     """Best-effort unverified decode of a JWT payload — scheduling facts only,
     never a trust decision (same rationale as the bridge proxy's ``_jwt_exp``)."""
@@ -84,34 +79,6 @@ def _jwt_claims(token: str) -> dict[str, Any]:
         return claims if isinstance(claims, dict) else {}
     except Exception:  # noqa: BLE001
         return {}
-
-
-def codex_auth_status() -> dict[str, Any]:
-    """Cleartext facts about the codex OAuth bundle (no tokens)."""
-    path = codex_auth_path()
-    if not path.exists():
-        return {"present": False}
-    try:
-        data = json.loads(path.read_text())
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Failed to read codex auth bundle %s: %s", path, e)
-        return {"present": False, "error": str(e)}
-    tokens = data.get("tokens") or {}
-    access = tokens.get("access_token")
-    if not access:
-        return {"present": False}
-    claims = _jwt_claims(access)
-    id_claims = _jwt_claims(tokens.get("id_token") or "")
-    auth_claims = id_claims.get("https://api.openai.com/auth") or {}
-    exp = claims.get("exp")
-    return {
-        "present": True,
-        # epoch ms, matching the health-block convention.
-        "expires_at": int(exp) * 1000 if exp else None,
-        "account": id_claims.get("email"),
-        "plan": auth_claims.get("chatgpt_plan_type"),
-        "last_refresh": data.get("last_refresh"),
-    }
 
 
 class CodexAdapter(ProviderAdapter):
@@ -128,7 +95,7 @@ class CodexAdapter(ProviderAdapter):
             "If you're not sure which ChatGPT connection to use, pick this one."
         )
         db_record = self.store.load(_DB_PROVIDER_ID)
-        status = self._status_from_record(db_record) or codex_auth_status()
+        status = self._status_from_record(db_record) or {}
         if status.get("present"):
             conn = desc["connection"]
             conn["connected"] = True
@@ -141,7 +108,6 @@ class CodexAdapter(ProviderAdapter):
             conn["meta"] = {
                 **(db_record.meta if db_record else {}),
                 **(conn.get("meta") or {}),
-                "credentials_path": str(codex_auth_path()),
                 "plan": status.get("plan"),
                 "expires_at": status.get("expires_at"),
                 "last_refresh": status.get("last_refresh"),
@@ -176,8 +142,7 @@ class CodexAdapter(ProviderAdapter):
         ``provider_connection:openai_chatgpt`` with the tokens encrypted in
         ``secret_enc``.  The decrypted secret nests:
         ``{"codex_auth": {"tokens": {"access_token": "…", …}, …}}``.
-        We extract the JWT ``exp`` claim — same facts ``codex_auth_status()``
-        derives from the filesystem file.
+        We extract the JWT ``exp`` claim.
         """
         for provider_key in (_DB_PROVIDER_ID, self.id):
             status = self._status_from_record(self.store.load(provider_key))
@@ -186,9 +151,7 @@ class CodexAdapter(ProviderAdapter):
         return None
 
     def health(self) -> dict[str, Any]:
-        # Prefer DB credential store (available in every container), fall back
-        # to filesystem auth.json (only in the codex bridge container).
-        status = self._status_from_db() or codex_auth_status()
+        status = self._status_from_db() or {}
         if not status.get("present"):
             return health_block(
                 HEALTH_UNCONFIGURED,

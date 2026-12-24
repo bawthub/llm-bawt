@@ -211,7 +211,6 @@ def test_claude_credential_loading_is_not_on_event_loop(monkeypatch):
         assert threading.get_ident() != main_thread
         return SimpleNamespace(state="missing")
     monkeypatch.setattr(claude, "load_usage_token", load)
-    monkeypatch.setattr(claude, "usage_credentials_path", lambda: "fixture")
     assert asyncio.run(claude.ClaudeUsageAdapter().fetch()).status == "unauthorized"
 
 

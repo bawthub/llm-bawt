@@ -75,12 +75,6 @@ services:
       # looks only here (container-local, outside every mount). The config
       # reconcile refuses a checkout with __pycache__ unless this is set.
       - PYTHONPYCACHEPREFIX=/tmp/llm-bawt-pycache
-      # /v1/usage Claude adapter: a DEDICATED login bundle the app owns and
-      # refreshes itself (mode=owned) so it never goes stale and never touches
-      # your interactive Claude Code (TUI) login. Lives under the already-RW
-      # ~/.config/llm-bawt mount. One-time setup in docs/usage-endpoint.md.
-      - CLAUDE_USAGE_CREDENTIALS_PATH=/root/.config/llm-bawt/claude-usage/.credentials.json
-      - CLAUDE_USAGE_CREDENTIALS_MODE=owned
       # TASK-277: memory embeddings now POST to the local-model-bridge /embed
       # endpoint instead of loading MiniLM in-process. On the compose network
       # the bridge is reachable by service name; no host port publish needed.
@@ -269,9 +263,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      # Mount host config directory to avoid duplication. The /v1/usage
-      # endpoint's dedicated Claude login bundle lives under this (RW) mount at
-      # claude-usage/.credentials.json — the app refreshes it in place.
+      # Mount host config directory to avoid duplication.
       - ${HOME}/.config/llm-bawt:/root/.config/llm-bawt
       # TASK-2120: the deployment's house pool file (docs/HOUSES.md), read-only,
       # so /v1/campus lists configured houses even while empty or down. Unset:

@@ -31,7 +31,7 @@ from ..canonical import (
     STATUS_STALE,
     STATUS_ERROR,
 )
-from ..claude_oauth import credentials_mode, load_usage_token, usage_credentials_path
+from ..claude_oauth import load_usage_token
 
 logger = logging.getLogger(__name__)
 
@@ -194,29 +194,13 @@ class ClaudeUsageAdapter(UsageAdapter):
             return self._base(
                 available=False,
                 status=STATUS_UNAUTHORIZED,
-                error=(
-                    "No Claude usage credential found at "
-                    f"{usage_credentials_path()}. Point CLAUDE_USAGE_CREDENTIALS_PATH "
-                    "at a user:profile-scoped claudeAiOauth bundle (e.g. your "
-                    "interactive Claude Code login). See docs/usage-endpoint.md."
-                ),
+                error="No Claude login is connected. Connect Claude on the Providers page.",
             )
         if cred.state == "stale":
-            if credentials_mode() == "owned":
-                error = (
-                    "Owned usage credential could not be refreshed (refresh "
-                    "token rejected upstream). Re-mint the dedicated login: "
-                    "isolated `claude login` + copy the bundle to "
-                    f"{usage_credentials_path()}. Using Claude Code does NOT "
-                    "fix this — the owned bundle is a separate login."
-                )
-            else:
-                error = (
-                    "Usage credential's access token has expired. It refreshes "
-                    "automatically the next time you use Claude Code (the shared "
-                    "login owner); this app does not refresh it to avoid rotating "
-                    "the token out from under your session."
-                )
+            error = (
+                "The Claude login expired and could not be refreshed. Reconnect "
+                "Claude on the Providers page."
+            )
             return self._base(
                 available=False,
                 status=STATUS_STALE,

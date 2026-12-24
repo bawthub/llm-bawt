@@ -42,7 +42,6 @@ SETTINGS: dict[str, dict[str, tuple[str, ...]]] = {
         "a tenant uses another name or route for the same thing": (
             "ANTHROPIC_API_KEY_FILE",  # provider keys are connected in the app
             "BRIDGE_BROKER_TOKEN_EXPORT_FILE",  # BRIDGE_CLAUDE_TOKEN_SECRET
-            "CLAUDE_USAGE_CREDENTIALS_MODE", "CLAUDE_USAGE_CREDENTIALS_PATH",
             "LLM_BAWT_REDIS_URL_FILE",  # LLM_BAWT_REDIS_URL
             "POSTGRES_DATABASE", "POSTGRES_HOST", "POSTGRES_PASSWORD_FILE", "POSTGRES_PORT",
             "POSTGRES_USER", "PGSSLMODE",

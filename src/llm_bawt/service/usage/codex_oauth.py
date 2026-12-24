@@ -12,9 +12,6 @@ Consumers:
   ``~/.codex/auth.json`` that the bridge writes from the broker response.
 
 Neither consumer refreshes — the app owns the rotate-on-use refresh chain.
-One-time cutover: on first load, if the DB row has no bundle but the legacy
-file exists, the file is imported into the DB.
-
 Refresh is serialized behind a process-wide lock (the refresh token is
 single-use — two concurrent refreshes invalidate each other). A proactive
 background loop refreshes at ``exp - buffer`` so the access token never
@@ -31,7 +28,6 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import httpx
 
@@ -74,10 +70,6 @@ _last_refresh_ok_at: int | None = None
 _last_refresh_error: str | None = None
 _last_refresh_error_at: int | None = None
 
-# Migration import runs at most once per process.
-_migrated = False
-
-
 def _record_refresh_outcome(error: str | None) -> None:
     global _last_refresh_ok_at, _last_refresh_error, _last_refresh_error_at
     was_failing = _last_refresh_error is not None
@@ -102,17 +94,6 @@ def refresh_health() -> dict:
         "last_refresh_error": _last_refresh_error,
         "last_refresh_error_at": _last_refresh_error_at,
     }
-
-
-def codex_auth_path() -> Path:
-    """The LEGACY codex auth.json file (migration source).
-
-    TASK-636: no longer the source of truth — the encrypted DB row is. This
-    path is only ever read (one-time import on first load). ``CODEX_AUTH_PATH``
-    env override honored for the import.
-    """
-    p = os.getenv("CODEX_AUTH_PATH")
-    return Path(p) if p else Path.home() / ".codex" / "auth.json"
 
 
 class CodexToken:
@@ -149,19 +130,6 @@ def _credential_store():
         return CredentialStore(get_service().config)
     except Exception:  # noqa: BLE001 — service not initialized (CLI contexts)
         return None
-
-
-def _read_file_bundle() -> dict | None:
-    """Read the legacy ~/.codex/auth.json. Never writes."""
-    path = codex_auth_path()
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text())
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Failed to read legacy codex auth %s: %s", path, e)
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def _jwt_exp(token: str) -> float | None:
@@ -249,14 +217,12 @@ def _retry_pending_save() -> bool:
 def _load_db() -> tuple[dict, dict | None]:
     """Return (raw_record_json, auth_bundle). bundle is None if absent.
 
-    Source of truth is the DB row; the first load imports the legacy file
-    into the DB when the row has no bundle (one-time cutover, TASK-636).
+    The DB row is the only source: a login file on disk is never read, so a
+    disconnected account stays disconnected.
     """
-    global _migrated
     store = _credential_store()
     if store is None or not store.available:
-        # Service down / no DB — fall back to the legacy file read-only.
-        return {}, _read_file_bundle()
+        return {}, None
 
     record = store.load(_PROVIDER_ID)
     raw = record.public() if record else {}
@@ -265,19 +231,6 @@ def _load_db() -> tuple[dict, dict | None]:
         candidate = record.secret.get(_SECRET_KEY)
         if isinstance(candidate, dict):
             bundle = candidate
-
-    if bundle is None and not _migrated:
-        _migrated = True
-        legacy = _read_file_bundle()
-        if legacy:
-            try:
-                _save(raw, legacy)
-                logger.info(
-                    "Migrated legacy codex auth.json into the encrypted DB store"
-                )
-                bundle = legacy
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Codex auth DB migration failed: %s", e)
     return raw, bundle
 
 

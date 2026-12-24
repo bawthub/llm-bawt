@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from ... import claude_accounts
-from ..usage.claude_oauth import bundle_status, claude_credentials_path
+from ..usage.claude_oauth import bundle_status
 from .base import (
     AUTH_CLI_OAUTH,
     HEALTH_BROKEN,
@@ -209,13 +209,6 @@ class ClaudeAdapter(ClaudeSubAdapter):
                     last_refresh_at=last_ok,
                     fix="reconnect",
                 )
-        if status.get("mode") == "shared":
-            return health_block(
-                HEALTH_OK,
-                detail="Shared mode — an external owner refreshes this credential.",
-                expires_at=expires_at,
-                last_refresh_at=last_ok,
-            )
         return health_block(
             HEALTH_OK, expires_at=expires_at, last_refresh_at=last_ok
         )
@@ -242,15 +235,9 @@ class ClaudeAdapter(ClaudeSubAdapter):
     def disconnect(self) -> bool:
         ok = self.store.delete(self.id)
         if self.id != claude_accounts.DEFAULT_PROVIDER_ID:
-            return ok  # later accounts have no legacy records or file
+            return ok  # later accounts have no legacy records
         for legacy in _LEGACY_IDS:  # supersede old dual-flow records
             self.store.delete(legacy)
-        target = claude_credentials_path()
-        try:
-            if target.exists():
-                target.write_text("{}")
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to clear Claude credential: %s", e)
         return ok
 
 

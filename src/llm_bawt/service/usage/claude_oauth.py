@@ -14,10 +14,6 @@ of truth; consumers:
 * the claude-code bridge (broker endpoint ``GET /v1/providers/claude/token``
   on each native inference request — no token cache or credential bind mounts).
 
-One-time cutover: on first load, if the DB row has no bundle but the legacy
-file exists (:func:`claude_credentials_path`), the file is imported into the
-DB — so existing deployments switch over with zero re-login.
-
 Refresh is serialized behind a process-wide lock and re-checks freshness after
 acquiring it, so concurrent callers (usage fetch, broker endpoint, proactive
 loop) can never race the single-use refresh token. A proactive background loop
@@ -27,29 +23,18 @@ loop) can never race the single-use refresh token. A proactive background loop
 TASK-3033: a deployment may connect more than one Claude subscription. Each
 account (``claude``, ``claude-2``, … — see :mod:`llm_bawt.claude_accounts`) is
 its own encrypted row with its own lock, refresh outcome and pending rotation;
-every function takes ``provider`` (default ``claude``). The legacy-file import
-and the setup-token fallback belong to the first account only.
-
-``CLAUDE_USAGE_CREDENTIALS_MODE=shared`` is obsolete: the app owns the row and
-is always the refresher. The legacy file, when it exists, is only ever READ
-(once, for the migration import) — never written.
-
-The bundle is the standard wrapper ``{"claudeAiOauth": {...}}`` on disk; in the
-DB secret it is stored as the bare bundle (``accessToken``/``refreshToken``/
-``expiresAt``/``scopes``/…).
+every function takes ``provider`` (default ``claude``). The setup-token fallback
+belongs to the first account only.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 import httpx
 
@@ -102,9 +87,6 @@ def _lock(provider: str) -> threading.Lock:
 # Back-compat name for the first account's lock.
 _REFRESH_LOCK = _lock(_PROVIDER_ID)
 
-# Migration import runs at most once per process.
-_migrated = False
-
 # SHA-256 of a login access token that inference rejected and that a forced
 # recovery could not replace (TASK-2768). While the login still holds that
 # bearer, the broker serves the setup-token fallback without another 401 per
@@ -134,35 +116,6 @@ def refresh_health(provider: str = _PROVIDER_ID) -> dict:
         "last_refresh_error": state.get("error"),
         "last_refresh_error_at": state.get("error_at"),
     }
-
-
-def claude_credentials_path() -> Path:
-    """The LEGACY app-owned Claude credential bundle file (migration source).
-
-    TASK-636: no longer the source of truth — the encrypted DB row is. This
-    path is only ever read (one-time import on first load) and kept so older
-    docs/scripts still resolve. ``CLAUDE_CREDENTIALS_PATH`` /
-    ``CLAUDE_USAGE_CREDENTIALS_PATH`` env overrides honored for the import.
-    """
-    override = os.getenv("CLAUDE_CREDENTIALS_PATH") or os.getenv(
-        "CLAUDE_USAGE_CREDENTIALS_PATH"
-    )
-    if override:
-        return Path(override)
-    return Path.home() / ".config" / "llm-bawt" / "claude-usage-credentials.json"
-
-
-# Backwards-compatible alias — existing callers/docs use the usage-era name.
-usage_credentials_path = claude_credentials_path
-
-
-def credentials_mode() -> str:
-    """Legacy knob — always ``owned`` now (the app owns the DB row)."""
-    return "owned"
-
-
-# Backwards-compatible private alias (internal callers use _mode()).
-_mode = credentials_mode
 
 
 @dataclass
@@ -196,24 +149,6 @@ def _credential_store():
         return CredentialStore(get_service().config)
     except Exception:  # noqa: BLE001 — service not initialized (CLI contexts)
         return None
-
-
-def _read_file_bundle() -> dict | None:
-    """Read the legacy bundle file (wrapper or bare form). Never writes."""
-    path = claude_credentials_path()
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text())
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Failed to read legacy Claude credential %s: %s", path, e)
-        return None
-    if not isinstance(data, dict):
-        return None
-    bundle = data.get("claudeAiOauth")
-    if bundle is None and data.get("accessToken"):
-        bundle = data
-    return bundle if isinstance(bundle, dict) else None
 
 
 def _load(*, provider: str = _PROVIDER_ID) -> tuple[dict, dict | None]:
@@ -267,16 +202,12 @@ def _retry_pending_save(*, provider: str = _PROVIDER_ID) -> bool:
 def _load_db(*, provider: str = _PROVIDER_ID) -> tuple[dict, dict | None]:
     """Return (raw_record_json, oauth_bundle). bundle is None if absent.
 
-    Source of truth is the DB row; the first load imports the legacy file
-    into the DB when the row has no bundle (one-time cutover, TASK-636).
+    The DB row is the only source: a login file on disk is never read, so a
+    disconnected account stays disconnected.
     """
-    global _migrated
-    first = provider == _PROVIDER_ID
     store = _credential_store()
     if store is None or not store.available:
-        # Service down / no DB — fall back to the legacy file read-only so
-        # CLI contexts keep working (first account only).
-        return {}, _read_file_bundle() if first else None
+        return {}, None
 
     record = store.load(provider)
     raw = record.public() if record else {}
@@ -285,19 +216,6 @@ def _load_db(*, provider: str = _PROVIDER_ID) -> tuple[dict, dict | None]:
         candidate = record.secret.get(_SECRET_KEY)
         if isinstance(candidate, dict):
             bundle = candidate
-
-    if bundle is None and first and not _migrated:
-        _migrated = True
-        legacy = _read_file_bundle()
-        if legacy:
-            try:
-                _save(raw, legacy)
-                logger.info(
-                    "Migrated legacy Claude credential file into the encrypted DB store"
-                )
-                bundle = legacy
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Claude credential DB migration failed: %s", e)
     return raw, bundle
 
 
@@ -533,7 +451,6 @@ def bundle_status(provider: str = _PROVIDER_ID) -> dict:
         "expires_at": bundle.get("expiresAt"),
         "scopes": bundle.get("scopes") or [],
         "subscription": bundle.get("subscriptionType"),
-        "mode": _mode(),
         **refresh_health(provider),
     }
 

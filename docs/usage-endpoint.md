@@ -208,28 +208,17 @@ Claude usage is separate from Claude inference.
 Credential handling is implemented in
 [src/llm_bawt/service/usage/claude_oauth.py](../src/llm_bawt/service/usage/claude_oauth.py).
 
-### Modes
+### One login, stored in the database (TASK-635, TASK-636)
 
-- `shared`: read-only reuse of an existing login bundle; no refresh/write
-- `owned`: the app refreshes and rewrites its own dedicated bundle
-
-In the main compose stack, the app is configured for `owned` mode and uses:
-
-`/root/.config/llm-bawt/claude-usage/.credentials.json`
-
-### TASK-635: this is now THE Claude credential (single login)
-
-The owned bundle is no longer usage-only — it is the deployment's ONE Claude
-credential. The `claude` provider adapter's wizard login mints a full-scope
-bundle (`user:inference` + `user:profile` + …); the app is the sole refresher
-(serialized + a proactive lifespan loop that refreshes at `expiresAt − 20min`,
-so it never lapses even when idle). Consumers are read-only:
+The deployment's one Claude credential is the encrypted
+`provider_connection:claude` row, written by the Claude login on the Providers
+page. Login files on disk are never read. The app is the sole refresher
+(serialized, plus a proactive lifespan loop that refreshes at
+`expiresAt - 20min`). Consumers are read-only:
 
 - the usage adapter (same process),
-- the claude-code bridge, via a read-only compose mount
-  (`CLAUDE_CREDENTIALS_PATH`) with `GET /v1/providers/claude/token` as its
-  stale-file/force fallback (the app refreshes on demand; optional
-  `BRIDGE_CLAUDE_TOKEN_SECRET` guards the endpoint via `X-Bridge-Token`).
+- the claude-code bridge, through `GET /v1/providers/claude/token`
+  (`BRIDGE_CLAUDE_TOKEN_SECRET` guards it via `X-Bridge-Token`).
 
 The bridge never refreshes — the old dual-login (`claude-sub` + `claude-usage`)
 and its refresh-rotation race are gone.
@@ -273,9 +262,6 @@ one local Read; no live provider traffic/credentials or bot sessions).
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLAUDE_CREDENTIALS_PATH` | unset | Preferred bundle-path override (TASK-635 name) |
-| `CLAUDE_USAGE_CREDENTIALS_PATH` | `~/.config/llm-bawt/claude-usage-credentials.json` | Legacy bundle-path env (still honored) |
-| `CLAUDE_USAGE_CREDENTIALS_MODE` | `shared` | `shared` or `owned` |
 | `LLM_BAWT_USAGE_CACHE_TTL` | `120` | Cache TTL in seconds |
 | `ZAI_API_KEY` | unset | Required for live z.ai usage |
 

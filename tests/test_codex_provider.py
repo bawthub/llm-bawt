@@ -222,3 +222,22 @@ def test_health_ok_when_refresh_chain_clean(monkeypatch) -> None:
     health = adapter.health()
 
     assert health["state"] == "ok"
+
+
+def test_a_leftover_login_file_never_reconnects_a_disconnected_account(monkeypatch, tmp_path) -> None:
+    from llm_bawt.service.usage import claude_oauth, codex_oauth
+
+    home = tmp_path / "home"
+    (home / ".codex").mkdir(parents=True)
+    (home / ".codex" / "auth.json").write_text(json.dumps({"tokens": {"access_token": _jwt({"exp": 9999999999})}}))
+    claude_file = home / ".config" / "llm-bawt" / "claude-usage-credentials.json"
+    claude_file.parent.mkdir(parents=True)
+    claude_file.write_text(json.dumps({"claudeAiOauth": {"accessToken": "fixture", "refreshToken": "fixture"}}))
+    monkeypatch.setenv("HOME", str(home))
+    adapter, store = _adapter()
+    store.available = True
+    for module in (codex_oauth, claude_oauth):
+        monkeypatch.setattr(module, "_credential_store", lambda: store)
+        assert module._load_db() == ({}, None)
+    assert store.records == {}
+    assert adapter.health()["state"] == "unconfigured"
