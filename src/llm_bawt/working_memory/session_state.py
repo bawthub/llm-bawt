@@ -136,18 +136,14 @@ def compaction_succeeded(usage: Any) -> bool:
 def bump_after_finalize(ctx, usage: Any) -> None:
     """Finalization hook: bump the generation after a recorded compaction.
 
-    Runs for every non-protected bot whose backend pins, opted in or not, so a
+    Runs for every bot whose backend pins, private or not, opted in or not, so a
     compaction while working memory is disabled still re-arms an earlier
     notice (9.4). A failure is logged and costs only that re-arm.
     """
     if not compaction_succeeded(usage):
         return
-    from .policy import is_protected
-
     try:
         engine = ctx.svc._turn_log_store.engine
-        if is_protected(str(ctx.bot_id or ""), engine):
-            return
         backend = getattr(getattr(ctx.llm_bawt, "client", None), "_backend", None)
         if not getattr(backend, "pins_system_prompt", False):
             return

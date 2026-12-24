@@ -172,7 +172,6 @@ def prepare_notice(engine, *, bot_id: str, user_id: str, session_id: str, decisi
     if decision is None:
         return None
     try:
-        # describe() reads the tags first: a private bot is refused before any row.
         if not WorkingMemoryPolicy(engine).describe(bot_id).tools_allowed:
             return None
         state = read_state(engine, session_id)

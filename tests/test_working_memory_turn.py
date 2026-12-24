@@ -430,10 +430,12 @@ def test_bump_after_finalize_gating(monkeypatch, usage, ctx_kwargs, bumped):
     assert calls == ([("ENGINE", "s1")] if bumped else [])
 
 
-def test_bump_after_finalize_skips_protected_and_survives_failure(monkeypatch, private_bots):
+def test_bump_after_finalize_covers_private_bots_and_survives_failure(monkeypatch, private_bots):
     private_bots.add("guarded")
-    monkeypatch.setattr(session_state, "bump_compaction_gen", lambda *a: pytest.fail("bumped"))
+    calls = []
+    monkeypatch.setattr(session_state, "bump_compaction_gen", lambda engine, sid: calls.append(sid))
     session_state.bump_after_finalize(_final_ctx(bot="guarded"), OK_COMPACT)
+    assert calls == ["s1"]
 
     def boom(*a):
         raise RuntimeError("db down")
