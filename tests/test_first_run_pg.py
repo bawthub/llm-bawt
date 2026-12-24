@@ -13,6 +13,7 @@ from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import first_run
 from llm_bawt.topic_reports import store
+from llm_bawt.user_time_zone import user_time_zone
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
@@ -44,11 +45,12 @@ def chat(env):
 def test_the_first_topic_starts_once(env):
     job = first_run.FirstJob(topic="space", local_time="07:30", timezone="America/New_York")
     first_run.start(env.service, BOT, user_id=USER, job=job)
-    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob(topic="tech"))
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob(topic="tech", timezone="UTC"))
     assert env.ran == [(BOT, USER)] and chat(env) == []
     with env.engine.connect() as conn:
         watch = store.get(conn, BOT, USER)
     assert (watch["topic"], watch["local_time"]) == ("space", "07:30")
+    assert user_time_zone(env.config, USER) == "America/New_York"  # known before the first chat
 
 
 def test_nothing_yet_still_gets_a_hello_with_a_first_task(env):
@@ -91,7 +93,8 @@ def test_only_an_install_that_never_had_a_bot_starts_locked(env):
     assert computer_access.lock_state(env.engine) == computer_access.LOCKED
 
 
-@pytest.mark.parametrize("bad", [{"topic": "gossip"}, {"topic": "space", "timezone": "Mars/Base"}])
+@pytest.mark.parametrize("bad", [{"topic": "gossip", "timezone": "UTC"}, {"topic": "space"},
+                                 {"topic": "space", "timezone": "Mars/Base"}])
 def test_a_first_job_that_cannot_run_is_refused_before_any_bot_is_made(bad):
     with pytest.raises(ValidationError):
         first_run.FirstJob(**bad)

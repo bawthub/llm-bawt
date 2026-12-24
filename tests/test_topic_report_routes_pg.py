@@ -55,6 +55,14 @@ def test_start_pause_change_and_start_again(client):
     assert put(client, state="on", run_now=True).status_code == 200 and len(client.ran) == 2
 
 
+def test_a_report_without_a_zone_uses_the_persons_own_and_never_guesses(client, monkeypatch):
+    monkeypatch.setattr(route, "user_time_zone", lambda *_: None)
+    unknown = put(client, topic="tech", local_time="18:00")
+    assert unknown.status_code == 422 and "time zone" in unknown.json()["detail"]
+    monkeypatch.setattr(route, "user_time_zone", lambda _config, user: {"sam": "America/Denver"}[user])
+    assert put(client, topic="tech", local_time="18:00").json()["report"]["timezone"] == "America/Denver"
+
+
 def test_each_person_has_their_own_report_and_only_real_bots_give_one(client):
     put(client, **START)
     assert client.get(URL, params={"user_id": "alex"}).json() == {"report": None}

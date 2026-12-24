@@ -20,6 +20,7 @@ from .. import computer_access
 from ..prompt_text import prompt_text
 from ..topic_reports import store as reports
 from ..topic_reports.writer import MORE
+from ..user_time_zone import save_user_time_zone
 from ..utils.bot_partition import sanitize_table_name
 from .dependencies import get_runtime_settings_store
 
@@ -35,12 +36,13 @@ class FirstJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
     topic: str | None = Field(default=None, max_length=16)
     local_time: str = Field(default="07:00", max_length=5)
-    timezone: str = Field(default="UTC", max_length=64)
+    #: The browser's own; a report needs one, and it is kept as the user's zone.
+    timezone: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def valid(self) -> FirstJob:
         if self.topic is not None:
-            reports.check_choice(self.topic, self.local_time, self.timezone)
+            reports.check_choice(self.topic, self.local_time, self.timezone or "")
         return self
 
 
@@ -98,6 +100,7 @@ def start(service, bot_id: str, *, user_id: str, job: FirstJob) -> None:
     with get_shared_engine(service.config).begin() as conn:
         if not record(conn, bot_id, user_id=user_id, job=job, now=datetime.now(UTC)):
             return
+    save_user_time_zone(service.config, user_id, job.timezone)
     if job.topic is not None:
         run_soon(service, bot_id, user_id)
     else:

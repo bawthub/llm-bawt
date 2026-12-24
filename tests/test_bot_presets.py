@@ -254,7 +254,7 @@ def test_subset_creates_exactly_those_bots_and_rerun_skips(crew_catalog):
     f.default_bot.assert_called_once()
 
 
-@pytest.mark.parametrize("job", [None, {"topic": "space"}])
+@pytest.mark.parametrize("job", [None, {"topic": "space", "timezone": "America/New_York"}])
 def test_generated_subset_applies_once_and_the_first_job_goes_to_the_opened_bot(job, generated_catalog):
     with (
         _fakes() as f,

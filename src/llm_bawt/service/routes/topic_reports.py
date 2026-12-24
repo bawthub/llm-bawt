@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...topic_reports import store
 from ...topic_reports.sources import TOPICS
+from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
 from ..jobs.topic_reports import publish, run_soon
@@ -23,7 +24,7 @@ User = Annotated[str, Query(min_length=1, max_length=100)]
 
 
 class WatchWrite(BaseModel):
-    """Only what changes. Starting needs a topic, time and time zone."""
+    """Only what changes. Starting needs a topic and time, in the user's own zone unless given."""
     model_config = ConfigDict(extra="forbid")
     state: Literal["on", "paused", "stopped"] | None = None
     topic: str | None = None
@@ -68,11 +69,15 @@ def write(bot_id: Bot, user_id: User, body: WatchWrite) -> dict:
 def apply(service, bot_id: str, user_id: str, *, run_now: bool = False, **chosen) -> dict:
     """Start or change a watch; shared with the bot's own tool."""
     engine, now = get_shared_engine(service.config), datetime.now(UTC)
+    own_zone = None if chosen.get("timezone") else user_time_zone(service.config, user_id)
     try:
         with engine.begin() as conn:
             if store.get(conn, bot_id, user_id, lock=True) is None:
-                if not all(chosen.get(key) for key in ("topic", "local_time", "timezone")):
-                    raise store.WatchError("Starting reports needs a topic, a time and a time zone.")
+                if not chosen.get("topic") or not chosen.get("local_time"):
+                    raise store.WatchError("Starting reports needs a topic and a time.")
+                chosen["timezone"] = chosen.get("timezone") or own_zone
+                if not chosen["timezone"]:
+                    raise store.WatchError("The user's time zone isn't known yet. Say which one to use.")
                 store.start(conn, bot_id=bot_id, user_id=user_id, now=now,
                             **{key: chosen[key] for key in ("topic", "local_time", "timezone")})
                 run_now = True

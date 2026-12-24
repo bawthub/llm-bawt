@@ -33,7 +33,8 @@ def _call(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     access=Access.NOT_HISTORY,  # TASK-4073: the signed caller's own watch
     description=(
         "Read or change the news report you give your user. No arguments reads it. Starting needs "
-        "topic, local_time (HH:MM) and timezone; the first report comes right away. The app collects "
+        "topic and local_time (HH:MM, in the user's own time zone unless you give timezone); the first "
+        "report comes right away. The app collects "
         "the news and posts it itself: never write one yourself. state=on|paused|stopped."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),

@@ -106,7 +106,7 @@ def _real_ha_executor(monkeypatch, *, credentials=True, run=None):
     if run is not None:
         monkeypatch.setattr(client, "_run_async", run)
     executor = ToolExecutor.__new__(ToolExecutor)
-    executor.ha_native_client = client
+    executor.ha_native_client, executor._computer_held = client, lambda: False
     return executor
 
 
@@ -141,6 +141,7 @@ def test_real_ha_client_success_stays_success(monkeypatch):
 
 def test_ha_native_failure_is_an_error_result():
     executor = ToolExecutor.__new__(ToolExecutor)
+    executor._computer_held = lambda: False
     executor.ha_native_client = SimpleNamespace(call_tool=Mock(side_effect=RuntimeError("HA down")))
     result = executor._execute_ha_native_tool(ToolCall(name="HassTurnOn", arguments={}, raw_text=""))
     assert tool_result_is_error(result)
