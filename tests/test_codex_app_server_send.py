@@ -597,6 +597,10 @@ def test_abort_kills_an_app_server_that_ignores_the_interrupt(tmp_path, monkeypa
         register_process(procs[-1])
         return JsonRpcStdioClient(procs[-1])
 
+    async def inline(func, *args, **kwargs):  # the virtual clock refuses real threads
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", inline)
     monkeypatch.setattr(app_server_send, "spawn_app_server", spawn)
     bridge = _bridge(tmp_path, SimpleNamespace(_exec=SimpleNamespace(
         executable_path="codex", _build_env=lambda args: {})))
@@ -606,6 +610,7 @@ def test_abort_kills_an_app_server_that_ignores_the_interrupt(tmp_path, monkeypa
         loop = asyncio.get_running_loop()
         task = asyncio.create_task(_send(bridge, redis))
         while _live_run(bridge) is None:
+            assert not task.done(), task.exception()
             await asyncio.sleep(0)
         started = loop.time()
         reply = await abort(bridge, "active", redis)
