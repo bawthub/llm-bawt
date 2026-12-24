@@ -150,29 +150,6 @@ def render(digests: list[Digest], budget_tokens: int = BUDGET_TOKENS,
 
 # --------------------------------------------------------------------------- store
 
-def ensure_schema(conn) -> None:
-    if conn.dialect.name == "postgresql" and conn.execute(text(
-            "SELECT 1 FROM pg_class c WHERE c.oid = to_regclass(:t) AND NOT EXISTS (SELECT 1 FROM "
-            "pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'user_id' AND NOT a.attisdropped)"),
-            {"t": TABLE}).scalar():
-        # These digests mixed every person a bot talks to. They are derived
-        # from the summaries, so the next roll-up rebuilds them per person.
-        conn.execute(text(f"DROP TABLE {TABLE}"))
-    conn.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS {TABLE} (
-            bot_id VARCHAR(64) NOT NULL,
-            user_id VARCHAR(100) NOT NULL,
-            period VARCHAR(8) NOT NULL,
-            period_start DATE NOT NULL,
-            content TEXT NOT NULL,
-            source_hash VARCHAR(64) NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (bot_id, user_id, period, period_start)
-        )
-    """))
-
-
 def load(conn, bot_id: str, user_id: str) -> list[Digest]:
     rows = conn.execute(text(
         f"SELECT period, period_start, content, source_hash FROM {TABLE} "
@@ -250,7 +227,6 @@ def roll_up(engine: Any, messages_table: str, bot_id: str, *, keep_recent: int,
     today = today or datetime.now(UTC).date()
     stats = {"weeks_written": 0, "months_written": 0, "deleted": 0, "failed": 0}
     with engine.connect() as conn:
-        ensure_schema(conn)
         summaries = _load_summaries(conn, messages_table)
         people = sorted({s.user_id for s in summaries} | {row[0] for row in conn.execute(text(
             f"SELECT DISTINCT user_id FROM {TABLE} WHERE bot_id=:b"), {"b": bot_id})})

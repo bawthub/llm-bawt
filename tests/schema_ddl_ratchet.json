@@ -22,8 +22,6 @@
   "llm_bawt/media/db.py": 7,
   "llm_bawt/media/gpu_handoff_store.py": 5,
   "llm_bawt/media/response_audio.py": 3,
-  "llm_bawt/memory/companion_digests.py": 2,
-  "llm_bawt/memory/companion_moments.py": 5,
   "llm_bawt/memory/guidance.py": 2,
   "llm_bawt/memory/history_read_cursor.py": 1,
   "llm_bawt/memory/model_catalog_migration.py": 24,

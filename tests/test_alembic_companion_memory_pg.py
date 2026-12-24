@@ -1,0 +1,118 @@
+"""TASK-3977: revision 0023 owns companion memory, on new and existing installs.
+
+TASK-3999: memories kept before they had an owner go to the person who told them.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime
+
+import pytest
+from sqlalchemy import text
+
+from llm_bawt.memory import companion_digests as cd
+from llm_bawt.memory import companion_recall as cr
+from llm_bawt.memory.postgresql import ensure_bot_partitions
+from tests.full_store_fixture import load_previous_release
+from tests.private_postgres import private_module_db, private_pg  # noqa: F401
+from tests.test_alembic_ops_store_pg import HEAD, make_db  # noqa: F401
+from tests.test_alembic_turn_logs_pg import assert_same, owned
+
+pytest.importorskip("alembic")
+
+from llm_bawt.utils import alembic_state
+
+pytestmark = [pytest.mark.integration]
+
+# Hyphenated on purpose: its message rows are stored under "myhelper" (TASK-3805).
+BOT = "my-helper"
+T0 = datetime(2026, 11, 2, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def revision():
+    return alembic_state._script().get_revision("0023_companion_memory").module
+
+
+@pytest.fixture
+def expected(make_db, revision):  # noqa: F811
+    fresh = make_db()
+    assert alembic_state.upgrade_on_startup(fresh) == HEAD
+    return owned(fresh, revision.TABLES)
+
+
+@pytest.fixture
+def existing(make_db, expected):  # noqa: F811
+    """A v0.1.222 install, whose moments and digests don't say whose they are."""
+    engine = make_db()
+    load_previous_release(engine)
+    with engine.begin() as conn:
+        ensure_bot_partitions(conn, BOT)
+        conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status) VALUES"
+                          " ('sa', :b, 'Sam', 'archived'), ('sb', :b, 'kim', 'archived')"), {"b": BOT})
+        for mid, seconds, session, kind, who in (
+                ("m0", -3600, "sa", "user", "Sam"), ("m1", 0, "sa", None, None),
+                ("m2", 100, "sb", "user", "kim"), ("m3", 150, "sb", "bot", "other-bot")):
+            conn.execute(text("INSERT INTO messages (bot_id, id, role, content, session_id, timestamp,"
+                              " author_entity_type, author_entity_id)"
+                              " VALUES ('myhelper', :i, 'user', 'x', :s, :t, :k, :w)"),
+                         {"i": mid, "s": session, "t": T0.timestamp() + seconds, "k": kind, "w": who})
+        for mid, seconds, sources in (("sams", 10, None), ("kims", 200, ["m2"]), ("mixed", 200, ["m0", "m2"])):
+            told_at = datetime.fromtimestamp(T0.timestamp() + seconds, UTC).replace(tzinfo=None)
+            conn.execute(text("INSERT INTO companion_moments (bot_id, id, what, kind, told_at, significance,"
+                              " source_message_ids) VALUES (:b, :i, :w, 'joy', :t, 8, CAST(:s AS jsonb))"),
+                         {"b": BOT, "i": mid, "w": f"garden {mid}", "t": told_at,
+                          "s": json.dumps(sources) if sources else None})
+        conn.execute(text("INSERT INTO companion_digests (bot_id, period, period_start, content, source_hash)"
+                          " VALUES (:b, 'week', '2026-11-02', 'both people', 'h')"), {"b": BOT})
+        conn.execute(text("INSERT INTO companion_moment_cursors (bot_id, through_ts) VALUES (:b, 42)"), {"b": BOT})
+    return engine
+
+
+def _owners(engine) -> dict:
+    with engine.connect() as conn:
+        return dict(conn.execute(text("SELECT id, user_id FROM companion_moments")).tuples().all())
+
+
+def test_old_memories_get_their_person_and_recall_stays_apart(existing, revision, expected):
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert_same(owned(existing, revision.TABLES), expected)
+    assert _owners(existing) == {"sams": "sam", "kims": "kim", "mixed": None}
+    with existing.begin() as conn:
+        assert conn.exec_driver_sql("SELECT through_ts FROM companion_moment_cursors").scalar_one() == 42
+        assert cd.load(conn, BOT, "sam") == []
+        conn.execute(text("INSERT INTO companion_digests (bot_id, user_id, period, period_start, content, source_hash)"
+                          " VALUES (:b, 'kim', 'week', '2026-11-02', 'kim only', 'h')"), {"b": BOT})
+        assert [d.period_start for d in cd.load(conn, BOT, "Kim")] == [date(2026, 11, 2)]
+    now = datetime(2026, 11, 3)
+    assert [o.moment["id"] for o in cr.recall(existing, BOT, "Sam", "garden", now)] == ["sams"]
+    assert [o.moment["id"] for o in cr.recall(existing, BOT, "kim", "garden", now)] == ["kims"]
+    assert cr.recall(existing, BOT, "guest", "garden", now) == []
+
+
+def test_current_tables_keep_their_rows(existing, revision, expected):
+    """An install that already got the per-person tables from the runtime code."""
+    with existing.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE companion_digests")
+        conn.exec_driver_sql(revision.TABLES["companion_digests"])
+        conn.exec_driver_sql("ALTER TABLE companion_moments ADD COLUMN user_id VARCHAR(100)")
+        conn.exec_driver_sql("UPDATE companion_moments SET user_id = 'chosen' WHERE id = 'sams'")
+        conn.execute(text("INSERT INTO companion_digests (bot_id, user_id, period, period_start, content, source_hash)"
+                          " VALUES (:b, 'kim', 'week', '2026-11-02', 'kept', 'h')"), {"b": BOT})
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert_same(owned(existing, revision.TABLES), expected)
+    assert _owners(existing) == {"sams": "chosen", "kims": None, "mixed": None}
+    with existing.connect() as conn:
+        assert [d.content for d in cd.load(conn, BOT, "kim")] == ["kept"]
+
+
+def test_missing_parts_are_added(existing, revision, expected):
+    with existing.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE companion_moment_cursors, companion_digests")
+        conn.exec_driver_sql("DROP INDEX idx_companion_moments_bot_status")
+        conn.exec_driver_sql("ALTER TABLE companion_moments DROP COLUMN origin")
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert_same(owned(existing, revision.TABLES), expected)
+    with existing.connect() as conn:
+        assert set(conn.exec_driver_sql("SELECT origin FROM companion_moments").scalars()) == {"summary"}

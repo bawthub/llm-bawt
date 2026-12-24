@@ -26,7 +26,7 @@ from typing import Any
 
 from sqlalchemy import inspect, text
 
-from ..utils.bot_partition import sanitize_table_name, storage_id_sql
+from ..utils.bot_partition import sanitize_table_name
 
 logger = logging.getLogger(__name__)
 
@@ -173,80 +173,6 @@ def _key(what: str) -> str:
 
 
 # --------------------------------------------------------------------------- store
-
-def ensure_schema(conn) -> None:
-    conn.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS {TABLE} (
-            bot_id VARCHAR(64) NOT NULL,
-            id VARCHAR(36) NOT NULL,
-            user_id VARCHAR(100),
-            what TEXT NOT NULL,
-            kind VARCHAR(16) NOT NULL,
-            when_happened DATE,
-            told_at TIMESTAMP NOT NULL,
-            significance SMALLINT NOT NULL,
-            valence REAL NOT NULL DEFAULT 0,
-            arousal REAL NOT NULL DEFAULT 0.5,
-            sensitivity VARCHAR(8) NOT NULL DEFAULT 'normal',
-            follow_up_after DATE,
-            last_mentioned_at TIMESTAMP,
-            mention_count INTEGER NOT NULL DEFAULT 0,
-            status VARCHAR(8) NOT NULL DEFAULT 'active',
-            source_summary_id VARCHAR(36),
-            source_message_ids JSONB,
-            origin VARCHAR(8) NOT NULL DEFAULT 'summary',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (bot_id, id)
-        )
-    """))
-    # Catalog-checked so restarts take no SHARE/ACCESS EXCLUSIVE lock (TASK-3320).
-    from ..utils.schema import ensure_columns, ensure_relations
-    index_ddl = f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_bot_status ON {TABLE}(bot_id, status, significance)"
-    if conn.dialect.name == "postgresql":
-        ensure_relations(conn, {f"idx_{TABLE}_bot_status": index_ddl})
-    else:
-        conn.execute(text(index_ddl))
-    conn.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS {CURSOR_TABLE} (
-            bot_id VARCHAR(64) PRIMARY KEY,
-            through_ts DOUBLE PRECISION NOT NULL,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """))
-    # TASK-2873: "told" = saved on purpose by the bot's remember tool; older
-    # tables gain the column here.
-    if conn.dialect.name == "postgresql":
-        added = ensure_columns(conn, TABLE, {"origin": ("VARCHAR(8) NOT NULL DEFAULT 'summary'", None),
-                                             "user_id": ("VARCHAR(100)", None)})
-        if any("user_id" in ddl for ddl in added):
-            _assign_users(conn)
-
-
-def _assign_users(conn) -> None:
-    """Give moments kept before ``user_id`` to the person talking when they were told.
-
-    One whose person can't be found stays NULL: no conversation recalls it,
-    and the Memories panel still lists it.
-    """
-    conn.execute(text(f"""
-        UPDATE {TABLE} c SET user_id = (
-            SELECT lower(COALESCE(CASE WHEN m.author_entity_type='user' THEN m.author_entity_id END, s.user_id))
-            FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
-            WHERE m.bot_id = {storage_id_sql('c.bot_id')} AND m.role = 'user'
-              AND COALESCE(m.author_entity_type, '') <> 'bot'
-              AND m.timestamp <= EXTRACT(EPOCH FROM c.told_at AT TIME ZONE 'UTC') + 1
-            ORDER BY m.timestamp DESC LIMIT 1)
-        WHERE c.user_id IS NULL AND NOT EXISTS (
-            -- a window that mixed two people belongs to neither
-            SELECT 1 FROM messages m WHERE m.bot_id = {storage_id_sql('c.bot_id')} AND m.role = 'user'
-              AND m.author_entity_type = 'user'
-              AND m.id IN (SELECT jsonb_array_elements_text(
-                  CASE WHEN jsonb_typeof(c.source_message_ids) = 'array'
-                       THEN c.source_message_ids ELSE '[]'::jsonb END))
-            HAVING count(DISTINCT lower(m.author_entity_id)) > 1)
-    """))
-
 
 def load(conn, bot_id: str) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute(text(
@@ -503,8 +429,6 @@ def extract_new_turns(engine: Any, messages_table: str, bot_id: str,
     """
     stats: dict[str, Any] = {"windows": 0, "moments": 0, "profile": 0, "failed": 0}
     with engine.connect() as conn:
-        ensure_schema(conn)
-        conn.commit()
         cursor = get_cursor(conn, bot_id)
         if cursor is None:
             # Persist the first pass's lower bound, so a first window that

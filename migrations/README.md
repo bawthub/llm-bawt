@@ -1,6 +1,6 @@
 # Schema migrations (Alembic)
 
-Status: **partial ownership (TASK-631 slice 6).** Head is `0022_messages`.
+Status: **partial ownership (TASK-631 slice 6).** Head is `0023_companion_memory`.
 `0001_baseline` performs no DDL. `0002_ops_store` owns the ops store family
 (`ops_operations`, `ops_jobs`, `ops_operation_revisions`, `ops_bell_outbox`,
 `ops_release_runs`, `ops_release_events`, `quiesce_run_sightings`, `ops_host_access`).
@@ -31,7 +31,10 @@ the newest active session of each pair and builds the index.
 `0022_messages` owns `messages`, `forgotten_messages`, `memory_ownership_activations`, the
 `vector` and `pg_trgm` extensions, and the stored search column with its functions, trigger
 and index. Where message search is missing or broken, it re-indexes every message.
-Nothing creates or alters the 0020 to 0022 tables at runtime, except that the app creates
+`0023_companion_memory` owns `companion_moments`, `companion_moment_cursors` and
+`companion_digests`. Digests kept before each belonged to one person are dropped; the next
+roll-up writes them again. Moments from then are given to the person who was talking.
+Nothing creates or alters the 0020 to 0023 tables at runtime, except that the app creates
 each bot's message partitions when that bot first writes.
 Every other table is still created and altered by the runtime bootstrap (`ensure_*`
 and `create_all` units guarded by `utils/schema.SchemaBootstrapGuard`).

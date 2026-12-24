@@ -129,16 +129,11 @@ class FakeEngine:
         return Transaction()
 
 
-def test_memory_schema_has_shared_and_per_sanitized_bot_scopes(monkeypatch) -> None:
-    from llm_bawt.memory import companion_digests, companion_moments, postgresql
+def test_memory_schema_has_per_sanitized_bot_scopes(monkeypatch) -> None:
+    from llm_bawt.memory import postgresql
 
     engine = FakeEngine()
-    shared_calls: list[str] = []
     partition_calls: list[str] = []
-    for module in (companion_digests, companion_moments):
-        monkeypatch.setattr(
-            module, "ensure_schema", lambda _conn, name=module.__name__: shared_calls.append(name)
-        )
     monkeypatch.setattr(
         postgresql,
         "ensure_bot_partitions",
@@ -151,7 +146,6 @@ def test_memory_schema_has_shared_and_per_sanitized_bot_scopes(monkeypatch) -> N
             postgresql.PostgreSQLMemoryBackend
         )
         value.engine = engine
-        value.embedding_dim = 384
         value.bot_id = bot_id
         value.bot_id_sanitized = postgresql._sanitize_table_name(bot_id)
         return value
@@ -160,9 +154,8 @@ def test_memory_schema_has_shared_and_per_sanitized_bot_scopes(monkeypatch) -> N
     backend("Alpha Bot")._ensure_tables_exist()
     backend("Beta Bot")._ensure_tables_exist()
 
-    assert shared_calls == [companion_digests.__name__, companion_moments.__name__]
     assert partition_calls == ["alphabot", "betabot"]
-    assert engine.commits == 3
+    assert engine.commits == 2
 
 
 def test_a_finished_scope_does_not_wait_for_another_stores_bootstrap() -> None:

@@ -168,7 +168,6 @@ class Config(RuntimeTunables, BaseSettings):
     POSTGRES_DATABASE: str = Field(default="llm_bawt", description="PostgreSQL database name (Set via LLM_BAWT_POSTGRES_DATABASE)")
     
     # --- Embeddings --- #
-    MEMORY_EMBEDDING_DIM: int = Field(default=384, description="Dimension of local embedding vectors (384 for all-MiniLM-L6-v2)")
     MEMORY_EMBEDDING_MODEL: str = Field(default="all-MiniLM-L6-v2", description="Sentence-transformers model for local embeddings")
     # EXTRACTION_MODEL retired -> global runtime setting 'extraction_model' (TASK-522)
 
