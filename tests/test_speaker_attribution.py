@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,12 +49,9 @@ def test_writer_envelope_stays_tool_with_edited_guidance_and_reset(monkeypatch):
     from llm_bawt.service.approval_continuations import build_mcp_result_prompt
     from llm_bawt.mcp_result_envelope import append_reset_guidance
 
-    class Resolver:
-        def render(self, *, key, **_kwargs):
-            return {"approvals.mcp_result_guidance": "The operator-edited result guidance.",
-                    "approvals.continuation_reset_guidance": "The operator-edited reset guidance."}[key]
-
-    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: Resolver())
+    saved = {"approvals.mcp_result_guidance": "The operator-edited result guidance."}
+    resolver = SimpleNamespace(resolve=lambda key, **_scope: SimpleNamespace(body=saved[key]))
+    monkeypatch.setattr("llm_bawt.prompt_registry.get_prompt_resolver", lambda: resolver)
     payload = {"kind": "mcp_tool_result", "approval_request_id": "approval-1",
                "original_tool_use_id": None, "tool_name": "example_lookup",
                "is_error": False, "result": {"value": "trusted"}}

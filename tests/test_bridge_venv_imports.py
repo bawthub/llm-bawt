@@ -110,7 +110,8 @@ def test_constraints_snapshot_present() -> None:
 
 
 @pytest.mark.real_process(reason="imports each entrypoint in a fresh Python interpreter")
-@pytest.mark.parametrize("module", ENTRYPOINTS)
+# The entrypoints load the proxy only when it starts, so it is named here.
+@pytest.mark.parametrize("module", [*ENTRYPOINTS, "claude_code_bridge.proxy.usage_capture"])
 def test_bridge_entrypoint_imports_in_lean_venv(module: str) -> None:
     result = subprocess.run(
         [sys.executable, "-c", _PROBE, str(CONSTRAINTS), *_project_imports(module)],

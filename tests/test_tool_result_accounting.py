@@ -169,16 +169,22 @@ def test_store_leaves_old_producer_rows_unverified(engine):
 
 
 @pytest.mark.parametrize("run", ["=", "A", "_", " ", "\u2500"])
-def test_one_long_run_of_a_symbol_does_not_stall_the_count(run):
-    """Audit F104: the encoder is quadratic in an unbroken run."""
-    import time
+def test_one_long_run_of_a_symbol_does_not_stall_the_count(monkeypatch, run):
+    """Audit F104: the encoder is quadratic in an unbroken run, so it only gets slices."""
+    from agent_bridge import tool_results
 
-    from agent_bridge.tool_results import count_result_tokens
+    slices: list[str] = []
 
-    count_result_tokens("warm")  # resolves the encoder
-    started = time.perf_counter()
-    assert count_result_tokens("head " + run * 100_000 + " tail") > 0
-    assert time.perf_counter() - started < 1.0
+    class Encoder:
+        def encode(self, text, **_options):
+            slices.append(text)
+            return [0]
+
+    monkeypatch.setattr(tool_results, "_get_token_encoder", Encoder)
+    text = "head " + run * 100_000 + " tail"
+    assert tool_results.count_result_tokens(text) == len(slices)
+    assert "".join(slices) == text
+    assert max(map(len, slices)) <= tool_results._COUNT_SLICE_CHARS
 
 
 def test_event_preview_matches_the_payload_preview():
