@@ -41,10 +41,10 @@ from urllib.parse import urlencode
 # check. OPS_JOB_LABEL is re-exported for the target selectors.
 if __package__:
     from .sealed_container import OPS_JOB_LABEL, SealedContainer, SealedRunError  # noqa: F401
-    from .sealed_container import demux_streams as demux_bytes
+    from .sealed_container import demux_text
 else:  # standalone immutable worker
     from sealed_container import OPS_JOB_LABEL, SealedContainer, SealedRunError  # noqa: F401
-    from sealed_container import demux_streams as demux_bytes
+    from sealed_container import demux_text
 
 RENDER_LABEL = "llm-bawt.ops.compose-render"
 RENDER_ROLE = "compose-render"
@@ -489,12 +489,6 @@ def renderer_argv(spec: dict, source: dict, *, hash_only: bool) -> list[str]:
     return argv + (["config", "--hash", service] if hash_only else ["config", "--format", "json", service])
 
 
-def demux_streams(raw: bytes) -> tuple[str, str]:
-    """(stdout, stderr) text of Docker's multiplexed non-TTY attach stream."""
-    out, err = demux_bytes(raw)
-    return out.decode(errors="replace"), err.decode(errors="replace")
-
-
 class ComposeRenderer:
     """Render the spec's service. ``api`` is the worker's stdlib DockerAPI shape:
     ``request(method, path, body=..., raw=...)`` plus ``attach_stream(id)``."""
@@ -562,7 +556,7 @@ class ComposeRenderer:
                                      env=[f"PATH={RENDER_PATH}"], directory=project_dir, max_bytes=256)
         except SealedRunError as exc:
             raise ComposeError(f"pin_{exc.kind}") from None
-        owner = demux_streams(raw)[0].strip()
+        owner = demux_text(raw)[0].strip()
         if status != 0 or not re.fullmatch(r"[0-9]{1,10}:[0-9]{1,10}", owner) or owner.startswith("0:"):
             raise ComposeError("pin_env_unreadable", detail="no .env owned by a regular user")
         try:
@@ -596,7 +590,7 @@ class ComposeRenderer:
                                      max_bytes=64 * 1024, ro_bind_files=overlay)
         except SealedRunError as exc:
             raise ComposeError(f"renderer_{exc.kind}") from None
-        stdout, _stderr = demux_streams(raw)
+        stdout, _stderr = demux_text(raw)
         if status != 0 or stdout.splitlines() != list(overlay):
             raise ComposeError("compose_source_invalid", detail="an overlay file is not a regular file")
 
@@ -623,7 +617,7 @@ class ComposeRenderer:
                                      ro_volume_files=compose_secret_mounts(secrets), ro_bind_files=overlay)
         except SealedRunError as exc:
             raise ComposeError(f"renderer_{exc.kind}") from None
-        stdout, stderr = demux_streams(raw)
+        stdout, stderr = demux_text(raw)
         unset, unexpected = set(), False
         for line in stderr.splitlines():
             if not line.strip():

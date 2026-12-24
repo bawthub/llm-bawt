@@ -57,6 +57,12 @@ def demux_streams(raw: bytes) -> tuple[bytes, bytes]:
     return bytes(out), bytes(err)
 
 
+def demux_text(raw: bytes) -> tuple[str, str]:
+    """:func:`demux_streams`, decoded."""
+    out, err = demux_streams(raw)
+    return out.decode(errors="replace"), err.decode(errors="replace")
+
+
 def sealed_body(image: str, *, entrypoint: list[str], cmd: list[str], env: list[str], directory: str,
                 labels: dict, role: str, tmpfs: bool = False, empty_dirs: tuple = (),
                 ro_volume_files: tuple = (), ro_bind_files: tuple = (), writable_dir: bool = False,
@@ -217,4 +223,4 @@ class SealedContainer:
 
 
 __all__ = ["OPS_HELPER_LABEL", "OPS_JOB_LABEL", "SESSION_SECONDS", "SealedContainer", "SealedRunError", "demux_streams",
-           "sealed_body"]
+           "demux_text", "sealed_body"]

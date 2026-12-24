@@ -19,9 +19,9 @@ from __future__ import annotations
 import re
 
 if __package__:
-    from .sealed_container import SealedContainer, SealedRunError, demux_streams
+    from .sealed_container import SealedContainer, SealedRunError, demux_text
 else:  # pragma: no cover - standalone worker image
-    from sealed_container import SealedContainer, SealedRunError, demux_streams
+    from sealed_container import SealedContainer, SealedRunError, demux_text
 
 ROLE = "import-preflight"
 # Worker image label: an older worker would skip the field (restart) or reject it mid-job.
@@ -115,7 +115,7 @@ def run(api, config: dict, *, image: str, source_dir: str | None, tag: str) -> s
                                  directory=source_dir, max_bytes=MAX_OUTPUT_BYTES)
     except SealedRunError as exc:
         raise ImportPreflightError(f"import_preflight_unavailable ({exc.kind})") from None
-    out, err = (part.decode("utf-8", "replace") for part in demux_streams(raw))
+    out, err = demux_text(raw)
     if status != 0:
         tail = err.strip()[-TRACEBACK_CHARS:] or "no traceback"
         raise ImportPreflightError(f"import_preflight_failed (exit {status}):\n{tail}")

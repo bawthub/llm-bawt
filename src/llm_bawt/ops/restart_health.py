@@ -15,7 +15,11 @@ from __future__ import annotations
 
 import json
 import re
-import struct
+
+if __package__:
+    from .sealed_container import demux_text
+else:  # standalone immutable worker
+    from sealed_container import demux_text
 
 WORKER_CAPABILITY_LABEL = "llm-bawt.ops.restart-health"
 HEALTH_ACTIONS = frozenset({"restart", "start"})
@@ -59,16 +63,6 @@ def validate_health(spec: dict) -> None:
         raise ValueError("health_timeout_seconds must be an integer in 10..600")
 
 
-def _demux_stdout(raw: bytes) -> str:
-    out, i = bytearray(), 0
-    while i + 8 <= len(raw):
-        stream, size = raw[i], struct.unpack(">I", raw[i + 4:i + 8])[0]
-        if stream == 1:
-            out += raw[i + 8:i + 8 + size]
-        i += 8 + size
-    return out.decode(errors="replace")
-
-
 def _probe_once(api, container_id: str, spec: dict) -> str | None:
     """None when healthy, else a short reason. Never echoes the response body."""
     # The restart already ran: a failed inspect is one unhealthy sample to
@@ -90,7 +84,7 @@ def _probe_once(api, container_id: str, spec: dict) -> str | None:
     if code != 0:
         return f"health request exited {code}"
     try:
-        payload = json.loads(_demux_stdout(raw))
+        payload = json.loads(demux_text(raw)[0])
     except ValueError:
         return "health response is not JSON"
     field, value = spec["health_field"], spec["health_value"]

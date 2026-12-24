@@ -19,14 +19,16 @@ if __package__:
     from .compose_render import (COMPOSE_FILE, COMPOSE_SECRET_NAMES, MAX_COMPOSE_FILES, SAFE_PATH,
                                  validate_compose_secrets, validate_interpolation_env)
     from .health_probe import validate_health_probe
-    from .image_deploy import ImageDeployer, clone_create_body, demux_stdout, release_from_labels
+    from .image_deploy import ImageDeployer, clone_create_body, release_from_labels
+    from .sealed_container import demux_text
     from .service_identity import SPEC_PATTERNS, ComposeServiceRef
 else:  # standalone immutable worker
     from compose_config import apply_desired, canonical_hash, evaluate, selected_profile
     from compose_render import (COMPOSE_FILE, COMPOSE_SECRET_NAMES, MAX_COMPOSE_FILES, SAFE_PATH,
                                 validate_compose_secrets, validate_interpolation_env)
     from health_probe import validate_health_probe
-    from image_deploy import ImageDeployer, clone_create_body, demux_stdout, release_from_labels
+    from image_deploy import ImageDeployer, clone_create_body, release_from_labels
+    from sealed_container import demux_text
     from service_identity import SPEC_PATTERNS, ComposeServiceRef
 
 ACTION = "reconcile_frontend_config"
@@ -288,7 +290,7 @@ class ConfigReconciler(ImageDeployer):
         exec_id = self.api.request("POST", f"/containers/{quote(container_id, safe='')}/exec", body={
             "AttachStdout": True, "AttachStderr": True, "Cmd": cmd})["Id"]
         raw = self.api.request("POST", f"/exec/{exec_id}/start", body={"Detach": False, "Tty": False}, raw=True)
-        return self.api.request("GET", f"/exec/{exec_id}/json").get("ExitCode"), demux_stdout(raw)
+        return self.api.request("GET", f"/exec/{exec_id}/json").get("ExitCode"), demux_text(raw)[0]
 
     def _stat(self, container_id, path):
         """Mode/uid/gid of a file via a fixed argv; never its contents."""

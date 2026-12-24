@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import os
+import struct
 import subprocess
 
 import pytest
@@ -222,14 +223,11 @@ class FakeApi:
                 self._next = (0, "", "")
             return {"Id": "e1"}
         if path.endswith("/start"):
-            return b""
+            return b"".join(struct.pack(">BxxxI", stream, len(text)) + text.encode()
+                            for stream, text in enumerate(self._next[1:], 1))
         if path.endswith("/json"):
             return {"ExitCode": self._next[0]}
         raise AssertionError(path)
-
-
-def _demux_factory(api):
-    return lambda _raw: (api._next[1], api._next[2])
 
 
 def _snapshot(op, **target):
@@ -240,7 +238,7 @@ def _snapshot(op, **target):
 def _run_worker(op, results, **target):
     api = FakeApi(results)
     receipt = {}
-    out = hk.run_worker(api, _snapshot(op, **target), "job-1", receipt, demux=_demux_factory(api))
+    out = hk.run_worker(api, _snapshot(op, **target), "job-1", receipt)
     return api, receipt, out
 
 
@@ -248,7 +246,7 @@ def test_worker_refuses_changed_bot_key():
     api = FakeApi([])
     snap = _snapshot("verify", key_fingerprint=hk.fingerprint(OTHER))
     with pytest.raises(hk.HostKeyFailed):
-        hk.run_worker(api, snap, "j", {}, demux=_demux_factory(api))
+        hk.run_worker(api, snap, "j", {})
     assert not any(c[2] and c[2].get("Cmd", [""])[0] == "timeout" for c in api.calls)
 
 

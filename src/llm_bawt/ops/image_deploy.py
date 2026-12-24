@@ -29,7 +29,6 @@ import fcntl
 import hashlib
 import json
 import re
-import struct
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -40,11 +39,13 @@ if __package__:
     from .compose_config import CONFIG_HASH_LABEL, evaluate, selected_profile
     from .compose_render import ComposeError, ComposeRenderer, compose_source
     from .health_probe import DOCKER_HEALTH, HTTP_EXEC, http_exec_argv, validate_health_probe
+    from .sealed_container import demux_text
     from .service_identity import ComposeServiceRef
 else:  # standalone immutable worker
     from compose_config import CONFIG_HASH_LABEL, evaluate, selected_profile
     from compose_render import ComposeError, ComposeRenderer, compose_source
     from health_probe import DOCKER_HEALTH, HTTP_EXEC, http_exec_argv, validate_health_probe
+    from sealed_container import demux_text
     from service_identity import ComposeServiceRef
 
 DEPLOY_SCHEMA = "llm-bawt.ops.image-deploy/v1"
@@ -593,7 +594,7 @@ class ImageDeployer:
             "AttachStdout": True, "AttachStderr": True, "Cmd": http_exec_argv(probe)})["Id"]
         raw = self.api.request("POST", f"/exec/{exec_id}/start", body={"Detach": False, "Tty": False}, raw=True)
         code = self.api.request("GET", f"/exec/{exec_id}/json").get("ExitCode")
-        stdout = demux_stdout(raw)
+        stdout = demux_text(raw)[0]
         if code != 0:
             raise StepError(f"in-container health request exited {code}")
         payload = json.loads(stdout)
@@ -690,14 +691,3 @@ def overlap_blockers(body: dict) -> list[str]:
             blockers.append("fixed network address")
             break
     return blockers
-
-
-def demux_stdout(raw: bytes) -> str:
-    """Extract stdout from Docker's multiplexed (non-TTY) attach stream."""
-    out, i = bytearray(), 0
-    while i + 8 <= len(raw):
-        stream, size = raw[i], struct.unpack(">I", raw[i + 4:i + 8])[0]
-        if stream == 1:
-            out += raw[i + 8:i + 8 + size]
-        i += 8 + size
-    return out.decode(errors="replace")

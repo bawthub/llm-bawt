@@ -13,9 +13,10 @@ from llm_bawt.ops.compose_config import (
     mount_source_changes, normalized, running, translate,
 )
 from llm_bawt.ops.compose_render import (
-    RENDER_DOCKER_CONFIG, RENDER_PATH, ComposeError, ComposeRenderer, compose_source, demux_streams, renderer_env,
+    RENDER_DOCKER_CONFIG, RENDER_PATH, ComposeError, ComposeRenderer, compose_source, renderer_env,
 )
 from llm_bawt.ops.config_reconcile import validate_compose_config
+from llm_bawt.ops.sealed_container import demux_text
 from tests.test_ops_image_deploy import (
     COMPOSE_FILES, NAME, PROJECT_DIR, RENDERER, REPO, SPEC, TOKEN_TARGET, FakeDocker, _frame, _Stream,
     compose_project,
@@ -279,7 +280,7 @@ def test_compose_config_validation(mutate):
 # ── renderer: demux and cleanup in every outcome ───────────────────────────
 
 def test_demux_separates_stdout_and_stderr():
-    assert demux_streams(_frame(1, "out") + _frame(2, "err") + _frame(1, "put")) == ("output", "err")
+    assert demux_text(_frame(1, "out") + _frame(2, "err") + _frame(1, "put")) == ("output", "err")
 
 
 class _BrokenDocker(FakeDocker):
@@ -391,7 +392,7 @@ def test_regression_the_image_home_was_rendered_into_home_binds():
     container = {"Config": {"Cmd": ["compose", "config"], "Entrypoint": ["docker"],
                             "Env": [f"BAWTHUB_FRONTEND_IMAGE={REF}"]}}
     api.containers["old"] = container
-    out, _ = demux_streams(old(api, "old").read(1 << 20))
+    out, _ = demux_text(old(api, "old").read(1 << 20))
     assert "/root/.codex" in out
 
 

@@ -37,6 +37,11 @@ import json
 import re
 from urllib.parse import quote
 
+if __package__:
+    from .sealed_container import demux_text
+else:  # standalone immutable worker
+    from sealed_container import demux_text
+
 ACTION = "host_key"
 # v2 (TASK-2520): the scan op and bot ssh trust. A v1 worker would pass a v1
 # label check and then refuse ``scan`` mid-job, so the label moves with the ops.
@@ -318,15 +323,15 @@ def verify_fields(markers: dict) -> dict:
 
 # --- Docker plumbing -------------------------------------------------------
 
-def read_file(api, container: str, path: str, *, demux) -> str:
-    code, out, _err = _exec(api, container, ["cat", "--", path], demux=demux)
+def read_file(api, container: str, path: str) -> str:
+    code, out, _err = _exec(api, container, ["cat", "--", path])
     if code != 0:
         raise HostKeyFailed(f"cannot read {path} in the key container")
     return out
 
 
-def read_public_key(api, container: str, *, demux) -> tuple[str, str, str]:
-    algorithm, blob = parse_public_key(read_file(api, container, KEY_PATH + ".pub", demux=demux))
+def read_public_key(api, container: str) -> tuple[str, str, str]:
+    algorithm, blob = parse_public_key(read_file(api, container, KEY_PATH + ".pub"))
     return algorithm, blob, fingerprint(blob)
 
 
@@ -335,7 +340,7 @@ def read_public_key(api, container: str, *, demux) -> tuple[str, str, str]:
 _WRITE = 'umask 077; printf %s "$1" > "$2"'
 
 
-def _exec(api, container: str, argv: list[str], *, demux) -> tuple[object, str, str]:
+def _exec(api, container: str, argv: list[str]) -> tuple[object, str, str]:
     cid = quote(container, safe="")
     exec_id = api.request("POST", f"/containers/{cid}/exec", body={
         "Cmd": argv, "AttachStdout": True, "AttachStderr": True, "Tty": False,
@@ -344,18 +349,16 @@ def _exec(api, container: str, argv: list[str], *, demux) -> tuple[object, str, 
     state = api.request("GET", f"/exec/{exec_id}/json") or {}
     if len(raw) > OUTPUT_LIMIT * 2:
         raise HostKeyUnknown("ssh output exceeded limit")
-    out, err = demux(raw)
-    out = out.decode(errors="replace") if isinstance(out, bytes) else out
-    err = err.decode(errors="replace") if isinstance(err, bytes) else err
+    out, err = demux_text(raw)
     return state.get("ExitCode"), out[:OUTPUT_LIMIT], err[:OUTPUT_LIMIT]
 
 
-def _ssh(api, container, target, op, command, job_dir, *, demux):
+def _ssh(api, container, target, op, command, job_dir):
     code, _o, _e = _exec(api, container, ["sh", "-c", _WRITE, "sh", known_hosts_text(target),
-                                          f"{job_dir}/known_hosts"], demux=demux)
+                                          f"{job_dir}/known_hosts"])
     if code != 0:
         raise HostKeyFailed("cannot write the job known_hosts file")
-    return _exec(api, container, ssh_argv(target, op, command, job_dir), demux=demux)
+    return _exec(api, container, ssh_argv(target, op, command, job_dir))
 
 
 # Bot-visible trust (TASK-2520): fixed scripts; content and paths arrive as
@@ -390,49 +393,43 @@ def trust_files(target: dict) -> tuple[str, str, str]:
     return stem, known_hosts_text(target), conf
 
 
-def install_trust(api, container: str, target: dict, *, demux) -> str:
+def install_trust(api, container: str, target: dict) -> str:
     stem, known, conf = trust_files(target)
-    code, out, _e = _exec(api, container, ["sh", "-c", _INSTALL_TRUST, "sh", TRUST_DIR, known, stem, conf],
-                          demux=demux)
+    code, out, _e = _exec(api, container, ["sh", "-c", _INSTALL_TRUST, "sh", TRUST_DIR, known, stem, conf])
     return "installed" if code == 0 and "HK_TRUST=installed" in out else "not_writable"
 
 
-def remove_trust(api, container: str, target: dict, *, demux) -> str:
+def remove_trust(api, container: str, target: dict) -> str:
     stem = trust_files(target)[0]
-    code, out, _e = _exec(api, container, ["sh", "-c", _REMOVE_TRUST, "sh", TRUST_DIR, stem], demux=demux)
+    code, out, _e = _exec(api, container, ["sh", "-c", _REMOVE_TRUST, "sh", TRUST_DIR, stem])
     return "removed" if code == 0 and "HK_TRUST=removed" in out else "not_writable"
 
 
-def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, demux=None) -> str:
-    if demux is None:
-        if __package__:
-            from .sealed_container import demux_streams as demux
-        else:  # pragma: no cover - standalone worker image
-            from sealed_container import demux_streams as demux
+def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
     spec = validate_spec(snapshot["spec"])
     validate_budget(snapshot["execution"]["timeout_seconds"])
     target = validate_target(snapshot["host_key"])
     container, op = spec["key_container"], spec["op"]
-    algorithm, blob, actual = read_public_key(api, container, demux=demux)
+    algorithm, blob, actual = read_public_key(api, container)
     if actual != target["key_fingerprint"]:
         raise HostKeyFailed("bot public key changed since approval; nothing was run")
     tag = hashlib.sha256(job_id.encode()).hexdigest()[:24]
     job_dir = f"{JOB_ROOT}-{tag}"
     # mkdir via exec with a fixed argv; the archive PUT needs an existing dir.
-    _exec(api, container, ["mkdir", "-m", "700", "-p", job_dir], demux=demux)
+    _exec(api, container, ["mkdir", "-m", "700", "-p", job_dir])
     result = {"op": op, "host_id": target["host_id"], "key_fingerprint": actual}
     receipt["host_key"] = result
     try:
         api.side_effect_started = op in ("add", "remove")
         if op == "scan":
-            code, out, err = _exec(api, container, keyscan_argv(target), demux=demux)
+            code, out, err = _exec(api, container, keyscan_argv(target))
             keys = parse_keyscan(out)
             if not keys:
                 result["reason"] = "timeout" if code in (124, 137) else classify_failure(code, err or "timed out")
                 raise HostKeyFailed(f"host key scan failed: {result['reason']}")
             result["scanned_host_keys"] = [{"key": k, "fingerprint": host_key_fingerprint(k)} for k in keys]
             return "host keys scanned: " + json.dumps(result, sort_keys=True)
-        code, out, err = _ssh(api, container, target, op, remote_command(op, algorithm, blob), job_dir, demux=demux)
+        code, out, err = _ssh(api, container, target, op, remote_command(op, algorithm, blob), job_dir)
         markers = parse_markers(out)
         if op == "verify":
             if code != 0:
@@ -440,7 +437,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, demux=None) -
                 result["login_ok"] = False
                 raise HostKeyFailed(f"login check failed: {result['reason']}")
             result.update(login_ok=True, **verify_fields(markers))
-            result["bot_ssh_config"] = install_trust(api, container, target, demux=demux)
+            result["bot_ssh_config"] = install_trust(api, container, target)
             return "host login verified: " + json.dumps(result, sort_keys=True)
         if op == "add":
             if code != 0 or markers.get("HK_DONE") != "add" or markers.get("HK_ADD") not in ("added", "present"):
@@ -463,8 +460,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, demux=None) -
         result["remove"] = markers["HK_REMOVE"]
         # Corroborate with a fresh login; only a key-specific refusal counts.
         code2, _out2, err2 = _ssh(api, container, target, "verify", remote_command("verify", algorithm, blob),
-                                  job_dir, demux=demux)
-        result["bot_ssh_config"] = remove_trust(api, container, target, demux=demux)
+                                  job_dir)
+        result["bot_ssh_config"] = remove_trust(api, container, target)
         result["corroboration"] = ("login_refused" if code2 != 0 and classify_failure(code2, err2) == "key_refused"
                                    else "login_still_works" if code2 == 0
                                    else "inconclusive:" + classify_failure(code2, err2))
@@ -476,6 +473,6 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, demux=None) -
         return "bot key removed from host: " + json.dumps(result, sort_keys=True)
     finally:
         try:
-            _exec(api, container, ["rm", "-rf", "--", job_dir], demux=demux)
+            _exec(api, container, ["rm", "-rf", "--", job_dir])
         except (OSError, RuntimeError, ValueError, KeyError):
             receipt["host_key_cleanup"] = {"removed": False, "path": job_dir}
