@@ -71,6 +71,7 @@ class BotCreateTransaction:
             ("forgotten_messages", "bot_id", storage_id),
             ("sessions", "bot_id", slug),
             ("companion_person_digests", "bot_id", slug),
+            ("companion_digests", "bot_id", slug),
             ("companion_moments", "bot_id", slug),
             ("companion_moment_cursors", "bot_id", slug),
             ("turn_logs", "bot_id", slug),

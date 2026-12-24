@@ -11,9 +11,13 @@ from datetime import UTC, date, datetime
 import pytest
 from sqlalchemy import text
 
+from llm_bawt.bot_purge_execute import delete_scoped_rows
+from llm_bawt.bot_purge_preview import collect_preview
 from llm_bawt.memory import companion_digests as cd
 from llm_bawt.memory import companion_recall as cr
 from llm_bawt.memory.postgresql import ensure_bot_partitions
+from llm_bawt.prompt_purge import PromptPurgeGuard
+from llm_bawt.service.turn_wipe import _wipe_derived
 from tests.full_store_fixture import load_previous_release
 from tests.private_postgres import private_module_db, private_pg  # noqa: F401
 from tests.test_alembic_ops_store_pg import HEAD, make_db  # noqa: F401
@@ -150,3 +154,27 @@ def test_the_previous_release_still_writes_its_digests_after_a_rollback(existing
         assert conn.execute(text("SELECT content FROM companion_digests WHERE bot_id=:b"),
                             {"b": BOT}).scalars().all() == ["second"]
         assert [d.content for d in cd.load(conn, BOT, "kim")] == ["kim only"]
+
+    # Upgraded again, 0023 doesn't rerun, so what the old release wrote must still go with the bot.
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    with existing.connect() as conn:
+        rows = {r["key"]: r for r in collect_preview(conn, BOT)["inventory"]}
+        assert rows["companion_digests"]["count"] == rows["companion_person_digests"]["count"] == 1
+    with existing.begin() as conn:
+        deleted = delete_scoped_rows(conn, BOT, PromptPurgeGuard(conn))
+        assert deleted["companion_digests"] == deleted["companion_person_digests"] == 1
+        assert conn.exec_driver_sql("SELECT count(*) FROM companion_digests").scalar_one() == 0
+
+
+def test_wiping_a_turn_drops_digests_the_previous_release_wrote(existing):
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    with existing.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE companion_digests (bot_id VARCHAR(64), period VARCHAR(8),"
+                             " period_start DATE, content TEXT)")
+        conn.execute(text("INSERT INTO companion_digests VALUES (:b, 'week', '2026-11-02', 'wiped'),"
+                          " (:b, 'week', '2026-10-26', 'kept')"), {"b": BOT})
+        conn.execute(text("INSERT INTO messages (bot_id, id, role, content, timestamp, summary_metadata)"
+                          " VALUES ('myhelper', 'sum', 'summary', 'x', :t, CAST(:m AS jsonb))"),
+                     {"t": T0.timestamp(), "m": json.dumps({"message_ids": ["m2"]})})
+        assert _wipe_derived(conn, BOT, "myhelper", ["m2"])["digests_deleted"] == 1
+        assert conn.exec_driver_sql("SELECT content FROM companion_digests").scalars().all() == ["kept"]
