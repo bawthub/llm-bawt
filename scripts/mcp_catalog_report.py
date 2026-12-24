@@ -61,17 +61,18 @@ def measure(tools: list[dict], encoding: str) -> dict:
 async def get_catalog(url: str | None) -> list[dict]:
     if url:
         from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
+        from mcp.client.streamable_http import streamable_http_client
+        from mcp.types import PaginatedRequestParams
 
-        async with streamablehttp_client(url) as (read, write, _):
+        async with streamable_http_client(url) as (read, write, *_):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = []
                 cursor = None
                 while True:
-                    page = await session.list_tools(cursor=cursor)
+                    page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
                     tools.extend(page.tools)
-                    cursor = page.nextCursor
+                    cursor = page.next_cursor
                     if not cursor:
                         break
     else:
