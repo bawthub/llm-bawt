@@ -51,12 +51,19 @@ def _bot_slug_from_session_key(session_key: str) -> str:
     return sk.split(":", 1)[0]
 
 
+class ModelInUse(RuntimeError):
+    """A send holds the local chat model, so it can't be unloaded now."""
+
+
 class LocalModelBridge:
     """Reads chat.send commands from Redis, runs them through a locally loaded
     model, and publishes AgentEvent-formatted text deltas back to Redis."""
 
     DEFAULT_REQUEST_TIMEOUT = 1800
     SHUTDOWN_UNLOAD_WAIT = 10.0
+    #: Free the GPU for voice and video once no send has used the model this long.
+    IDLE_UNLOAD_AFTER = 600.0
+    _idle_unload: asyncio.TimerHandle | None = None
 
     def __init__(
         self,
@@ -117,6 +124,7 @@ class LocalModelBridge:
                 await self._command_task
             except (asyncio.CancelledError, Exception):
                 pass
+        self._cancel_idle_unload()
         # Unload only once no send is between load and the end of generation;
         # a native token can't be interrupted, so wait briefly, then leave the
         # model to process exit rather than unload under a running generation.
@@ -135,6 +143,43 @@ class LocalModelBridge:
         self._executor.shutdown(wait=False, cancel_futures=True)
         self._publisher.close()
         logger.info("LocalModelBridge stopped")
+
+    # ----- Model residency ------------------------------------------------
+
+    def model_status(self) -> dict[str, Any]:
+        """Which chat model holds GPU memory, and whether a send is using it."""
+        return {"loaded": self._loader.current_alias, "in_use": self._model_lock.locked()}
+
+    async def unload_model(self) -> bool:
+        """Free the loaded chat model. True if there was one; ModelInUse while a send runs."""
+        if self._model_lock.locked():
+            raise ModelInUse("The local chat model is answering a message; try again when it finishes")
+        async with self._model_lock:
+            self._cancel_idle_unload()
+            return await asyncio.get_running_loop().run_in_executor(
+                self._executor, self._loader.unload,
+            )
+
+    def _cancel_idle_unload(self) -> None:
+        if self._idle_unload is not None:
+            self._idle_unload.cancel()
+            self._idle_unload = None
+
+    def _release_model(self) -> None:
+        """End a send's hold on the model and start its idle countdown."""
+        self._model_lock.release()
+        self._cancel_idle_unload()
+        self._idle_unload = asyncio.get_running_loop().call_later(
+            self.IDLE_UNLOAD_AFTER, lambda: asyncio.ensure_future(self._unload_idle()),
+        )
+
+    async def _unload_idle(self) -> None:
+        try:
+            await self.unload_model()
+        except ModelInUse:
+            pass  # That send starts a new countdown when it ends.
+        except Exception:
+            logger.exception("Could not unload the idle local model")
 
     async def run_forever(self) -> None:
         await self.start()
@@ -485,7 +530,7 @@ class LocalModelBridge:
             finally:
                 # Every path above has waited for the worker to stop.
                 if holds_model:
-                    self._model_lock.release()
+                    self._release_model()
                 await finalize()
 
     @staticmethod

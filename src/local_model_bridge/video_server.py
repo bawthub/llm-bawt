@@ -24,6 +24,7 @@ from llm_bawt.media.gpu_profile import video_profile
 from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
 
+from .bridge import LocalModelBridge, ModelInUse
 from .gpu_telemetry import GpuTelemetry
 from .video_models import VideoModelManager
 from .video_residency import ResidentVideoWorker, WorkerBusy
@@ -110,6 +111,7 @@ class VideoJobs:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             try:
                 await verify_voice_park(ledger)
+                await unload_chat_model()
                 if request.calibration_generation is None:
                     gpu = await asyncio.to_thread(GpuTelemetry().observe)
                     await asyncio.to_thread(ledger.validate_video_profile, video_profile(request), gpu, self._worker_reserved_mib)
@@ -244,6 +246,19 @@ class VideoJobs:
 jobs = VideoJobs(Path(tempfile.gettempdir()) / "llm-bawt-video-jobs")
 models = VideoModelManager()
 app = FastAPI(title="Local GPU video API", docs_url=None, redoc_url=None)
+#: The chat bridge in this process, which shares the GPU; set by serve_video.
+chat_bridge: LocalModelBridge | None = None
+
+
+@app.post("/chat-model/unload")
+async def unload_chat_model() -> dict:
+    """Free the local chat model's GPU memory; 409 while it is answering."""
+    if chat_bridge is None:
+        return {"unloaded": False}
+    try:
+        return {"unloaded": await chat_bridge.unload_model()}
+    except ModelInUse as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/models/wan2.2-ti2v-5b")
@@ -276,6 +291,11 @@ def health() -> dict:
 def gpu_telemetry() -> dict:
     """Fresh driver observation; a healthy worker is not proof of CUDA capacity."""
     return GpuTelemetry().observe()
+
+
+@app.get("/chat-model")
+async def chat_model_status() -> dict:
+    return chat_bridge.model_status() if chat_bridge else {"loaded": None, "in_use": False}
 
 
 @app.post("/videos")
@@ -313,9 +333,11 @@ async def reset_worker() -> dict:
         return await jobs.reset()
 
 
-async def serve_video(port: int) -> None:
+async def serve_video(port: int, bridge: LocalModelBridge) -> None:
     import uvicorn
 
+    global chat_bridge
+    chat_bridge = bridge
     # Restart loses process-local residency even if no render claim survived.
     # Do not silently grant the prior video owner a newly started worker.
     ledger = await asyncio.to_thread(GpuHandoffStore, get_shared_engine(Config()))

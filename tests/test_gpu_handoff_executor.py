@@ -31,6 +31,8 @@ class FakeAdapter(HandoffAdapter):
         self.jobs = {}
         self.render_active = False
         self.unhealthy = False
+        self.chat_busy = False
+        self.chat_unloads = 0
 
     async def observe(self):
         timestamp = datetime.now(UTC) - timedelta(seconds=60 if self.stale else 0)
@@ -57,6 +59,11 @@ class FakeAdapter(HandoffAdapter):
         assert lease_id == self.voice["park_id"]
         self.effects.append("unpark")
         self.voice.update(parked=False, park_id=None)
+
+    async def unload_chat_model(self):
+        if self.chat_busy:
+            raise HandoffConflict("The local chat model is answering a message")
+        self.chat_unloads += 1
 
     async def reset_video(self):
         self.effects.append("reset_video")
@@ -284,6 +291,24 @@ async def restore(controller, store):
                                                  expected_generation=offered["generation"], approved=True)
     await controller.execute_restore(user="operator", generation=generation)
     return offered
+
+
+def test_both_switches_free_the_chat_model_and_wait_for_its_answer(setup):
+    store, adapter, controller = setup
+
+    async def run():
+        offered = await offer(controller)
+        adapter.chat_busy = True
+        with pytest.raises(HandoffConflict, match="answering"):
+            await confirm(controller, offered)
+        assert adapter.effects == [] and store.status().phase == "offered"
+        adapter.chat_busy = False
+        await confirm(controller, offered)
+        assert adapter.chat_unloads == 1
+        await restore(controller, store)
+        assert adapter.chat_unloads == 2
+
+    asyncio.run(run())
 
 
 def test_restore_voice_after_video_switch(setup):

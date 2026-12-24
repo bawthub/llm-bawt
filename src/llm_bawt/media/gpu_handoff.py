@@ -50,6 +50,10 @@ class HandoffAdapter(ABC):
     async def unpark(self, lease_id: str) -> None: ...
 
     @abstractmethod
+    async def unload_chat_model(self) -> None:
+        """Free the local chat model's GPU memory; HandoffConflict while it answers."""
+
+    @abstractmethod
     async def reset_video(self) -> None: ...
 
     @abstractmethod
@@ -183,6 +187,7 @@ class GpuHandoff:
         await self.adapter.check_operations(plan["operations"])
         observed = await self.adapter.observe()
         self._check(observed, original=plan["observed"])
+        await self.adapter.unload_chat_model()
         state = await asyncio.to_thread(self.store.confirm, user=user, token=token,
                                         expected_generation=expected_generation)
         generation = state.generation
@@ -293,6 +298,7 @@ class GpuHandoff:
         calibration = await asyncio.to_thread(self.store.calibration)
         if not (calibration and calibration.get("supported")):
             raise HandoffConflict("No passing memory calibration; restore voice, then switch to video")
+        await self.adapter.unload_chat_model()
         observed = await self.adapter.observe()
         self._check(observed, stopped=SERVICES, lease=lease)
         state = await asyncio.to_thread(self.store.resume_video, expected_generation=expected_generation)
@@ -427,6 +433,7 @@ class GpuHandoff:
                 any(observed["services"][s].get("id") != plan["observed"]["services"][s].get("id")
                     for s in SERVICES)):
             raise HandoffConflict("Moshi state changed since the offer; request a fresh plan")
+        await self.adapter.unload_chat_model()
         state = await asyncio.to_thread(self.store.confirm, user=user, token=token,
                                         expected_generation=expected_generation)
         expected_actions = ("reset_video_worker", *(f"start_moshi_{s}" for s in plan["start_services"]),

@@ -184,6 +184,9 @@ class LocalHandoffAdapter(HandoffAdapter):
                                         json={"lease_id": lease_id}, timeout=3, auth=voice_backend_auth())
         response.raise_for_status()
 
+    async def unload_chat_model(self):
+        await self.video.unload_chat_model()
+
     async def reset_video(self):
         await self.video.reset_worker()
 

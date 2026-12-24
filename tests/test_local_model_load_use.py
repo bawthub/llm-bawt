@@ -217,3 +217,70 @@ def test_a_sealed_send_is_opened_before_it_runs(tmp_path, monkeypatch):
     fields, redis = asyncio.run(run())
     assert fields["message"] == "hello"
     redis.xdel.assert_awaited_once_with("agent:commands", "m1")
+
+
+def test_an_idle_model_unloads_and_each_send_restarts_the_countdown():
+    async def run():
+        loader = _Loader()
+        bridge = _bridge(loader)
+        bridge.IDLE_UNLOAD_AFTER = 60
+        await _send(bridge, "r1", "bot-a:operator", "B")
+        first = bridge._idle_unload
+        assert loader.unloads == [] and not first.cancelled()
+        bridge.IDLE_UNLOAD_AFTER = 0.01
+        await _send(bridge, "r2", "bot-a:operator", "B")
+        assert first.cancelled()
+        async with asyncio.timeout(5):
+            while not loader.unloads:
+                await asyncio.sleep(0.01)
+        bridge._executor.shutdown(wait=True)
+        return loader
+
+    assert asyncio.run(run()).unloads == ["B"]
+
+
+def test_unload_refuses_during_a_send_and_frees_the_model_after(monkeypatch):
+    import httpx
+    from local_model_bridge import video_server
+
+    async def run():
+        loader = _Loader()
+        bridge = _bridge(loader)
+        monkeypatch.setattr(video_server, "chat_bridge", bridge)
+        transport = httpx.ASGITransport(app=video_server.app)
+        loader.current_alias = None
+        async with httpx.AsyncClient(transport=transport, base_url="http://gpu") as client:
+            a = _send(bridge, "ra", "bot-a:operator", "A")
+            await asyncio.to_thread(loader.loading_a.wait, 5)
+            assert (await client.get("/chat-model")).json() == {"loaded": None, "in_use": True}
+            assert (await client.post("/chat-model/unload")).status_code == 409
+            loader.gate_a.set()
+            await asyncio.wait_for(a, 10)
+            assert loader.unloads == []
+            assert (await client.post("/chat-model/unload")).json() == {"unloaded": True}
+            assert (await client.post("/chat-model/unload")).json() == {"unloaded": False}
+        assert bridge._idle_unload is None
+        bridge._executor.shutdown(wait=True)
+        return loader
+
+    assert asyncio.run(run()).unloads == ["A"]
+
+
+def test_changed_settings_reload_the_model_and_a_failed_lookup_keeps_it(monkeypatch):
+    from local_model_bridge.inference import LocalModelLoader
+
+    loader = LocalModelLoader(Mock(), "http://app")
+    loader._defs.LIFETIME = 0  # every send looks the definition up again
+    answers = [{"type": "vllm", "v": 1}, {"type": "vllm", "v": 1}, None, {"type": "vllm", "v": 2}]
+    monkeypatch.setattr(loader._defs, "_fetch", lambda alias: answers.pop(0))
+    monkeypatch.setattr(loader, "_build_client", lambda alias, definition: Mock(definition=definition))
+
+    first = loader.get_client("A")
+    assert loader.get_client("A") is first
+    assert loader.get_client("A") is first  # the app didn't answer
+    changed = loader.get_client("A")
+    assert changed is not first and changed.definition["v"] == 2
+    first.unload.assert_called_once()
+
+    loader._defs.LIFETIME = 60
+    assert loader.get_client("A") is changed  # no further lookup

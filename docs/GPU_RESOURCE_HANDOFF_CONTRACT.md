@@ -92,7 +92,7 @@ there refer to their dated checkpoints, not the completed 2026-10-15 acceptance.
 
 - Fix GPU device visibility in `llm-bawt-local-model-bridge` and obtain fresh, authoritative host GPU telemetry through a narrowly scoped supported interface (not a guessed in-container `nvidia-smi`). This involves operational changes outside this task's permission to mutate services.
 - Define operator-owned dedicated Moshi STT/TTS start and stop ops actions and approval rules. Seeded-but-disabled operations alone do not make a transition runnable; the operator must review and enable them. The generic Docker UI route is not a substitute.
-- Instrument cross-process active voice sessions and an atomic admission barrier that coordinates websocket accepts with transitions, plus a reliable safe local-model unload/status path. Profile Wan and Moshi peak demand on the actual GPU to choose enforceable thresholds. Until this evidence exists, every preflight must fail closed rather than promise a capacity-safe switch.
+- Instrument cross-process active voice sessions and an atomic admission barrier that coordinates websocket accepts with transitions, plus a reliable safe local-model unload/status path (since added: the video server's `GET /chat-model` and `POST /chat-model/unload`, which refuses while a message is being answered; the switch and each render call it, and an idle model unloads after ten minutes). Profile Wan and Moshi peak demand on the actual GPU to choose enforceable thresholds. Until this evidence exists, every preflight must fail closed rather than promise a capacity-safe switch.
 
 ## Implementation progress (2026-09-26)
 

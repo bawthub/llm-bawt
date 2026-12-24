@@ -99,6 +99,12 @@ class LocalVideoClient(MediaClient):
         response.raise_for_status()
         return response.json()
 
+    async def unload_chat_model(self) -> None:
+        response = await self._client.post("/chat-model/unload")
+        if response.status_code == 409:
+            raise HandoffConflict(response.json().get("detail") or "The local chat model is busy")
+        response.raise_for_status()
+
     async def remove_job(self, provider_job_id: str) -> None:
         response = await self._client.delete(f"/videos/{provider_job_id}")
         response.raise_for_status()

@@ -213,7 +213,7 @@ def main() -> None:
         if not embed_only:
             from .video_server import serve_video
 
-            video_task = asyncio.create_task(serve_video(int(os.getenv("LOCAL_MODEL_VIDEO_PORT", "8685"))))
+            video_task = asyncio.create_task(serve_video(int(os.getenv("LOCAL_MODEL_VIDEO_PORT", "8685")), bridge))
             video_task.add_done_callback(_supervise("video"))
         if embed_only:
             logger.info("EMBED-ONLY mode: app/Redis inference bridge NOT started")
