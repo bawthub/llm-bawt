@@ -80,7 +80,7 @@ def test_live_lineup_filters_private_and_follows_edits(rig, live_readers, monkey
     assert stage_catalog(lambda: live_setup_snapshot(read(), {"role.fixture"}), target)
     prior = json.loads(target.read_bytes())
     assert [(p["slug"], p["icon"], p["color"], p["role"], p["summary"]) for p in prior["presets"]] == [
-        ("later-private", "", None, "Assistant", "General-purpose assistant."),
+        ("later-private", "", None, "Assistant", "An everyday assistant to talk to, look things up and set reminders."),
         ("visible-bot", "🧪", "#123456", "Fixture role", "Reviews fixture changes."),
     ]
     for marker in ("hidden", "Private note", "example_grant", "inactive", "explicit"):

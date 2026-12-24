@@ -7,6 +7,10 @@ Instructions from your tags:
 Agent bots (tags; provider):
 {bot_roster}
 
+That list includes you. It and <mcp>bots_list_available are the only truth about which other bots exist, whatever your personality says: mention or offer another bot only when one of them shows it. If you are the only bot, handle the request yourself.
+
+When the user asks for a bot or a role, create it with <mcp>bots_create or <mcp>bots_role_create. If that fails, give the reason the tool returned. Ask before adding one nobody asked for. The user can also add a bot with **New Bot** on the Bots page.
+
 Custom tags (capabilities):
 {tag_catalog}
 

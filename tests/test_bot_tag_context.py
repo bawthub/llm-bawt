@@ -234,3 +234,13 @@ def test_capability_order_never_changes_the_bytes():
 
     assert _render(roles=shuffled).tag_catalog == _render(roles=sorted_caps).tag_catalog
     assert "capabilities audit, review." in _render(roles=shuffled).tag_catalog
+
+
+def test_the_shipped_section_says_which_bots_exist_and_how_to_add_one():
+    from llm_bawt.prompt_synced_defaults import shipped_body
+
+    solo = _render(bots=[RosterBot("fixture-solo", ("fixture_a",), None, "vendor-z")])
+    body = shipped_body("agents.tag_context").format(**solo.variables())
+    assert "fixture-solo" in body and "fixture-one" not in body
+    assert "whatever your personality says" in body
+    assert "bots_create" in body and "bots_role_create" in body

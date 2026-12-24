@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from ..prompt_sync import install_terms_in
+from ..prompt_synced_defaults import synced_body
 from .bot_presets import GENERATED_PACK, PresetError, nonportable_content, parse_pack, portable_icon, safe_color
 from .setup_live_source import LiveSetupSource
 from .setup_role_dependencies import required_roles
@@ -36,15 +38,37 @@ class SetupSeedSnapshot:
     portable_prompt_keys: Collection[str]
 
 
-_FALLBACK_SUMMARY = "General-purpose assistant."
+ASSISTANT_ROLE = "assistant"
+_ASSISTANT_SUMMARY = "An everyday assistant to talk to, look things up and set reminders."
+#: Text that takes other bots for granted. A new install may have only this one (TASK-4080).
+_OTHER_BOTS = re.compile(
+    r"\bsiblings?\b|\brest of the (?:family|fleet|team)\b|\bthe only \w+ in the (?:family|fleet|team)\b"
+    r"|\b(?:primary|secondary|backup|other|another|responsible) coordinators?\b(?!, if there is)",
+    re.IGNORECASE)
+
+
+def describes_other_bots(text: str) -> bool:
+    return _OTHER_BOTS.search(text) is not None
+
+
+def _starter_prompt(text: str, name: str, role: str) -> str:
+    """The bot's own personality, or its role's starter one when it describes other bots.
+
+    Without a starter personality for the role the text stays, and
+    :func:`render_catalog` holds the bot.
+    """
+    starter = synced_body(f"setup.persona.{role}") if describes_other_bots(text) else None
+    return starter.replace("{name}", name).strip() if starter else text
 
 
 def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collection[str]) -> SetupSeedSnapshot:
-    """Project the live lineup into preset fields; nothing is renamed or rewritten.
+    """Project the live lineup into preset fields.
 
-    The summary is the bot's primary role description; a bot's own description
-    is written for this installation's fleet (siblings, house jargon), so it
-    travels only for a bot without a role (TASK-2828). Avatars and colors
+    The summary is the bot's primary role description, or a plain assistant line
+    without a role; a bot's own description is written for this installation's
+    fleet (siblings, tools it has here), so it never travels (TASK-2828,
+    TASK-4080). A personality that describes other bots is replaced by its
+    role's starter personality. Avatars and colors
     travel only in their portable forms (an emoji, a hex or palette color);
     anything else is left out rather than copied.
     """
@@ -63,16 +87,17 @@ def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collectio
         first = source.roles[primary] if primary else {}
         avatar = str(row.get("avatar") or "").strip()
         color = str(row.get("color") or "").strip()
-        summary = (str(first.get("description") or "").strip() or str(row.get("description") or "").strip()
-                   or _FALLBACK_SUMMARY)
+        summary = str(first.get("description") or "").strip() or _ASSISTANT_SUMMARY
+        name = str(row.get("name") or "").strip() or slug
         if len(summary) > 400:
             summary = summary[:399].rstrip() + "\u2026"
         bots.append({
             "key": slug, "slug": slug,
-            "name": str(row.get("name") or "").strip() or slug,
+            "name": name,
             "role": (str(first.get("name") or "").strip() or "Assistant")[:80],
             "summary": summary,
-            "system_prompt": str(row.get("system_prompt") or "").strip(),
+            "system_prompt": _starter_prompt(str(row.get("system_prompt") or "").strip(), name,
+                                             primary or ASSISTANT_ROLE),
             "icon": avatar if portable_icon(avatar) else "",
             "color": color if safe_color(color) else None,
             "tags": roles,
@@ -111,6 +136,8 @@ def render_catalog(snapshot: SetupSeedSnapshot, *, install_terms: Collection[str
         hits = nonportable_content(strings)
         hits.extend(f"{label} contains an installation-specific term" for label, value in strings.items()
                     if install_terms_in(value, install_terms))
+        if describes_other_bots(str(item.get("system_prompt") or "")):
+            hits.append("system_prompt describes other bots and its role has no starter personality")
         if not hits:
             try:
                 parse_pack({"pack": GENERATED_PACK, "presets": [item]})

@@ -1126,6 +1126,21 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "overrides supported."
         )},
     ),
+    **{
+        f"setup.persona.{role}": PromptDefinition(
+            key=f"setup.persona.{role}",
+            title=f"Setup: Starter Personality ({role.title()})",
+            category="setup",
+            required_vars=("name",),
+            metadata={"notes": (
+                "Personality of a starter bot whose live text describes other bots, which a new "
+                "install doesn't have (TASK-4080). Written into the Setup catalog by the product "
+                "sync, by the bot's main role ('assistant' without one). {name} is the bot's name. "
+                "Never mention other bots by name or assume any exist."
+            )},
+        )
+        for role in ("assistant", "coder", "coordinator", "lead")
+    },
     "setup.first_agent_prompt": PromptDefinition(
         key="setup.first_agent_prompt",
         title="Setup: First Agent Prompt",
