@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..message_authorship import AuthorReference
@@ -29,7 +28,7 @@ def persist_input_history(
     author: AuthorReference, persist_anchor, content_offset: int | None,
     attachment_refs: list[dict] | None,
 ) -> bool:
-    """Blocking message + anchor mutation, optionally inside a caller's fence."""
+    """Blocking message + anchor mutation."""
     memory_client = service.get_memory_client(destination.bot_id, destination.user_id)
     if memory_client is None:
         raise RuntimeError("Memory client unavailable")
@@ -61,16 +60,12 @@ async def persist_accepted_input(
     persist_anchor,
     content_offset: int | None = None,
     attachment_refs: list[dict] | None = None,
-    resolve_offset: bool = True,
-    history_fence: Callable[[Callable[[], bool]], bool] | None = None,
 ) -> bool:
     """Save/repair history for the fixed message ID, then publish best effort.
 
     The caller owns acceptance and claim-token validation. Returning True says
     only that history and any required anchor were saved, never that this
     function obtained SDK acceptance or acknowledged a durable delivery.
-    Inbox repair supplies its durable offset (including an explicit unknown)
-    with resolve_offset=False; it never samples a later run's text position.
     """
     persisted = False
     target = destination
@@ -81,18 +76,13 @@ async def persist_accepted_input(
             service, bot_id=target.bot_id, user_id=target.user_id,
             turn_id=target.turn_id, message_id=message_id,
         )
-        offset = await timeline.content_offset(subscriber, content_offset) if resolve_offset else content_offset
-
-        def write():
-            return persist_input_history(
-                service, destination=target, message_id=message_id, message=message,
-                author=author, persist_anchor=persist_anchor, content_offset=offset,
-                attachment_refs=attachment_refs,
-            )
-
-        # The blocking fence and both mutations run in the SAME worker. Cancelling
-        # this coroutine cannot release a DB lock while its writer still runs.
-        persisted = await asyncio.to_thread(history_fence, write) if history_fence else await asyncio.to_thread(write)
+        offset = await timeline.content_offset(subscriber, content_offset)
+        persisted = await asyncio.to_thread(
+            persist_input_history,
+            service, destination=target, message_id=message_id, message=message,
+            author=author, persist_anchor=persist_anchor, content_offset=offset,
+            attachment_refs=attachment_refs,
+        )
         if persisted:
             await timeline.publish(subscriber)
     except Exception:

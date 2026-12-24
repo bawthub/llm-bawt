@@ -21,7 +21,6 @@ _ERROR_KINDS: tuple[tuple[str, str], ...] = (
     ("Stopped by user", "user_stop"),
     ("delivery attempts exhausted", "attempts_exhausted"),
     ("delivery lease expired", "lease_expired"),
-    ("inbox claim expired", "inbox_claim_expired"),
 )
 
 

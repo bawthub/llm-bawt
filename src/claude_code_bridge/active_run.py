@@ -253,8 +253,8 @@ class ClaudeActiveRun:
     # end with a reply (a user correction, an ops quiesce): later results stop
     # waiting for background work (TASK-595).
     _steered_over_background: bool = False
-    # Track surviving attempts, not saved booleans: inbox receipt waits release
-    # the input lock, so overlapping failures may roll back in either order.
+    # Track surviving attempts, not saved booleans: overlapping failures may
+    # roll back in either order.
     _background_steer_intents: set[object] = field(default_factory=set)
     _background_steer_baseline: bool | None = None
     _completed: asyncio.Event = field(default_factory=asyncio.Event)
@@ -408,9 +408,8 @@ class ClaudeActiveRun:
     ) -> asyncio.Event:
         """Write/register a next command; the caller must hold ``_steer_lock``.
 
-        This is transport admission, not a CLI acceptance receipt. The legacy
-        push path waits under its lock as before; the durable inbox waits for
-        lifecycle evidence outside it so an interrupt need not wait for an ack.
+        This is transport admission, not a CLI acceptance receipt: the caller
+        waits on the returned event for that.
         """
         if self._completed.is_set():
             raise RuntimeError("no_active_run")

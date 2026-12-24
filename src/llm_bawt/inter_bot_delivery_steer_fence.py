@@ -96,7 +96,6 @@ def rejection_merge(metadata: Mapping[str, Any], proof: str,
         rejection["turn_id"] = row.get("target_turn_id")
         rejection["attempt_no"] = int(row.get("attempt_no") or 1)
     return {
-        **({"_inbox": None} if isinstance(metadata.get("_inbox"), dict) else {}),
         "steer_generation": generation + 1,
         STEER_REJECTED_PENDING: None,
         STEER_REJECTION: rejection,
@@ -236,9 +235,6 @@ class SteerLifecycleFence:
     def _matches(row: Mapping[str, Any] | None, generation: int, target_turn_id: str) -> bool:
         return bool(
             row is not None
-            # Inbox lifecycle evidence also needs the original write token and
-            # full binding. Legacy generation/turn-only events cannot settle it.
-            and not isinstance(_metadata(row).get("_inbox"), dict)
             and row.get("delivery_mode") == "steer"
             and target_turn_id
             and row.get("target_turn_id") == target_turn_id
@@ -381,8 +377,7 @@ class SteerLifecycleFence:
         with self.store.engine.begin() as conn:
             row = self._locked_row(conn, delivery_id)
             if (row is None or row["status"] != "STEERING" or row["claim_token"] != claim_token
-                    or row.get("delivery_mode") != "steer"
-                    or isinstance(_metadata(row).get("_inbox"), dict)):
+                    or row.get("delivery_mode") != "steer"):
                 return None
             if has_conflict(row):
                 return fail_conflict(conn, row, str(_metadata(row)[STEER_CONFLICT].get("detail")))
@@ -458,8 +453,6 @@ class SteerLifecycleFence:
         if row is None or not target_turn_id:
             return False
         metadata = _metadata(row)
-        if isinstance(metadata.get("_inbox"), dict):
-            return False
         rejection = metadata.get(STEER_REJECTION)
         if _marker_generation(metadata, STEER_REJECTION) != generation:
             return False

@@ -32,7 +32,6 @@ class ClaudeCommandMixin(BridgeShell):
     GROUP_START_ID = "0"
     PRIVATE_HOME = "claude"
 
-    _inbox_consumer = None
     # The request tombstone shared with the in-process proxy.
     _proxy_cancel_request: Callable[[str], None] | None = None
     _proxy_clear_request: Callable[[str], None] | None = None
@@ -71,8 +70,6 @@ class ClaudeCommandMixin(BridgeShell):
             self._approval_reload_task = asyncio.create_task(
                 self._approval_reload_listener(redis_url)
             )
-        if self._inbox_consumer is not None:
-            self._inbox_consumer.start(redis_url)
 
     async def _handle_steer(
         self, fields: dict, msg_id: str, async_redis,

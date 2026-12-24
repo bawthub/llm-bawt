@@ -76,7 +76,6 @@ class CommandPublisherMixin:
         thread_resume_id: str | None = None,
         explicit_thread: bool = False,
         fork_session: bool = False,
-        inbox_next: bool = False,
         task_turn_capability: str | None = None,
         remote_mcp: Sequence[str] | None = None,
         access_path: str | None = None,
@@ -105,8 +104,6 @@ class CommandPublisherMixin:
             "message": message,
             "request_id": request_id,
         }
-        if inbox_next:
-            fields["inbox_next"] = "1"
         if skill_selection is not None:  # TASK-1309: validated before it is published
             from .skill_selection import SELECTION_FIELD, ManagedSelection
 

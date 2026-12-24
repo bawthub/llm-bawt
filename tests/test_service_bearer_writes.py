@@ -124,8 +124,8 @@ PROTECTED = {
 
 #: Every other write in the API: an API key or a bot's signed turn is enough.
 #: A new write needs the bearer or a line here, so leaving one open is a choice.
-#: Two check the caller themselves: ``DELETE /v1/bots/{slug}/profile`` (a bot may
-#: delete only a test bot) and ``/v1/internal/inbox`` (a bridge token).
+#: One checks the caller itself: ``DELETE /v1/bots/{slug}/profile`` (a bot may
+#: delete only a test bot).
 OPEN_WRITES = {
     # health
     "POST /v1/maintenance/primary-available",
@@ -179,14 +179,6 @@ OPEN_WRITES = {
     "POST /v1/inter-bot-deliveries/{delivery_id}/retry",
     "POST /v1/inter-bot-deliveries/{delivery_id}/send-now",
     "POST /v1/inter-bot-deliveries/{delivery_id}/cancel",
-    # bridge_inbox
-    "POST /v1/internal/inbox/inventory",
-    "POST /v1/internal/inbox/claim",
-    "POST /v1/internal/inbox/prepare",
-    "POST /v1/internal/inbox/release",
-    "POST /v1/internal/inbox/repair/claim",
-    "POST /v1/internal/inbox/repair",
-    "POST /v1/internal/inbox/lifecycle",
     # queue_hold
     "POST /v1/bots/{bot_id}/queue-hold/resume",
     "POST /v1/bots/{bot_id}/queue-hold/cancel-all",

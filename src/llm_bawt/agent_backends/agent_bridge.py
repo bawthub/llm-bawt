@@ -123,7 +123,7 @@ def _turn_log_engine():
         return None
 
 
-async def _settle_bot_steer(payload: dict[str, Any], execution: Any) -> str | None:
+async def _settle_bot_steer(payload: dict[str, Any], execution: Any) -> None:
     """Apply a bot steer's lifecycle to its delivery row (TASK-1300).
 
     The run's turn is the steer's target turn. Never raises: a failure here
@@ -139,13 +139,10 @@ async def _settle_bot_steer(payload: dict[str, Any], execution: Any) -> str | No
         if dispatcher is None:
             logger.warning("bot steer lifecycle %s: no delivery dispatcher", payload.get("steer_rpc_id"))
             return
-        outcome = await asyncio.to_thread(
+        await asyncio.to_thread(
             apply_bot_steer_lifecycle, dispatcher, payload,
             target_turn_id=getattr(execution, "turn_id", None),
         )
-        if "inbox_write" in payload and outcome != "ignored":
-            record = await asyncio.to_thread(dispatcher.store.get, payload["inbox_write"]["delivery_id"])
-            return record.user_message_id if record is not None else None
     except Exception:
         logger.exception("Could not settle bot steer lifecycle %s", payload.get("steer_rpc_id"))
 
@@ -384,7 +381,7 @@ class AgentBridgeBackend(AgentBackend):
 
             return bridge_command(
                 config, backend=self.name, prompt=prompt, session_key=session_key,
-                request_id=request_id, steer_caps=pinned_steer_caps, attachments=attachments,
+                request_id=request_id, attachments=attachments,
                 trigger_message_id=trigger_message_id, room_freeze=room_freeze,
                 seed_framing=seed_framing, remote_mcp=remote_mcp,
                 private_session=_private_session(config.get("thread_session_id")),
@@ -564,14 +561,7 @@ class AgentBridgeBackend(AgentBackend):
         bot_id, user_id = run.config.get("bot_id"), run.config.get("user_id")
         if meta.get("origin") == "bot":
             # TASK-1300: settle the steered delivery row.
-            history_message_id = await _settle_bot_steer(meta, run.execution)
-            if "inbox_write" in meta:
-                # SDK command UUID is not the durable history UUID. Publish
-                # only a validated row's ID, never the private write-proof
-                # envelope.
-                if history_message_id is None:
-                    return
-                message_id = history_message_id
+            await _settle_bot_steer(meta, run.execution)
         elif message_id and bot_id and user_id:
             state, proof = await _readmit_stop_swept_steer(meta, bot_id, user_id)
         if not (message_id and state and bot_id and user_id):
