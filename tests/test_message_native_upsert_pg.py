@@ -10,6 +10,7 @@ import asyncio
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -44,10 +45,11 @@ def real_storage(rig, monkeypatch):
     manager = storage.get_short_term_manager(rig.bot, provision_schema=True)
     assert storage.engine is backend.engine is manager._backend.engine is rig.engine
     assert storage.engine.pool._pre_ping is True
-    # Warm both steady-state connections: fresh-connection driver SET/bootstrap
-    # work is outside this normal-write receipt, not misreported as zero SQL.
-    with storage.engine.connect(), storage.engine.connect():
-        pass
+    # Fill the pool: a turn uses several threads, and a connection opened during
+    # a measured write skips the pre-ping that the receipts count.
+    with ExitStack() as warmed:
+        for _ in range(storage.engine.pool.size()):
+            warmed.enter_context(storage.engine.connect())
     monkeypatch.setattr(storage_module, "_storage", storage)
     return storage
 
