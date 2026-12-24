@@ -38,6 +38,7 @@ from agent_bridge.approval import (
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge import playwright_preflight as preflight
 from claude_code_bridge.playwright_preflight import playwright_syntax_error  # noqa: F401 (AST test namespace)
+from claude_code_bridge.skill_hooks import command_gates  # noqa: F401 (AST test namespace)
 
 
 # Extract the actual mixin without importing bridge.py's SDK/app/DB graph.
@@ -244,6 +245,45 @@ def test_pre_tool_use_hook_gates_dangerous_bash():
     assert asyncio.run(run("ls")) == {}                                  # allow
     assert _hook_decision(asyncio.run(run("dd of=/dev/sda"))) == "deny"  # deny
     assert _hook_decision(asyncio.run(run("rm -rf /home/x"))) == "deny"  # require→deny
+
+
+def test_command_gates_run_in_the_hook_before_the_approval_gate(monkeypatch, tmp_path, caplog):
+    _skip_if_no_sdk()
+    from claude_code_bridge import skill_hooks
+
+    monkeypatch.setattr(skill_hooks, "MARKER_DIR", tmp_path)
+    monkeypatch.delenv(skill_hooks.INJECTED_SKILLS_ENV, raising=False)  # set when a bot runs this
+    b = _bridge()
+    b._publish_event = lambda *a, **k: None  # type: ignore[assignment]
+
+    def run(command, cli_env):
+        hook = b._make_pre_tool_use_hook(
+            request_id="r", session_key="s", seq_holder=[0], cli_env=cli_env)
+        return asyncio.run(hook({"tool_name": "Bash", "session_id": "s1", "cwd": str(tmp_path),
+                                 "tool_input": {"command": command}, "tool_use_id": "x"}, "x", {}))
+
+    skilled = {skill_hooks.INJECTED_SKILLS_ENV: "git-commits"}
+    workspace = {"BAWT_AGENT_BRIDGE": "1", "BRIDGE_WORKSPACE_ROOT": str(tmp_path)}
+    (tmp_path / "llm-bawt").mkdir()
+    (tmp_path / "llm-bawt" / "pyproject.toml").write_text('[project]\nname = "llm-bawt"\n')
+    evaluated = []
+
+    async def evaluate(*args, **kwargs):
+        evaluated.append(args)
+        return {}
+
+    b._evaluate_tool_gate_hook = evaluate  # type: ignore[method-assign]
+    assert _hook_decision(run("git push", {})) == "deny"
+    assert _hook_decision(run("cd llm-bawt && uv sync", workspace)) == "deny"
+    assert not evaluated
+    assert run("git push", skilled) == {}
+
+    def broken(data, env):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(skill_hooks, "git_gate", broken)
+    assert run("git push", {}) == {}
+    assert "boom" in caplog.text
 
 
 def test_pre_tool_use_hook_skips_policy_for_non_shell_tools():

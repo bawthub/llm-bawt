@@ -158,19 +158,22 @@ def test_reminder_without_injection_keeps_the_all_skills_warning():
 
 def test_main_prints_one_decision_and_never_fails():
     out = io.StringIO()
-    assert main(["git-gate"], stdin=io.StringIO(json.dumps(_push())), env={}, stdout=out) == 0
-    assert json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert main(["resume-reminder"], stdin=io.StringIO('{"source": "resume"}'), env={}, stdout=out) == 0
+    assert json.loads(out.getvalue())["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     out = io.StringIO()
-    assert main(["git-gate"], stdin=io.StringIO("not json"), env={}, stdout=out) == 0
+    assert main(["resume-reminder"], stdin=io.StringIO("not json"), env={}, stdout=out) == 0
     assert out.getvalue() == ""
 
 
-def test_install_replaces_legacy_scripts_and_keeps_other_hooks():
+def test_install_replaces_retired_hooks_and_keeps_other_hooks():
     guard = {"type": "command", "command": "/opt/agent-skills/bin/git-guard", "if": "Bash(git *)"}
     legacy = {"type": "command", "command": "/home/bridge/.claude/hooks/git-skill-gate.sh",
               "if": "Bash(git *)"}
+    moved = [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": hook_command(name), "timeout": 10}]}
+        for name in ("git-gate", "environment-gate")]
     settings = {"hooks": {
-        "PreToolUse": [{"matcher": "Bash", "hooks": [guard, legacy]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [guard, legacy]}, *moved],
         "PostToolUse": [{"matcher": "Skill", "hooks": [
             {"type": "command", "command": "/home/bridge/.claude/hooks/skill-load-record.sh"}]}],
         "SessionStart": [{"hooks": [
@@ -182,11 +185,7 @@ def test_install_replaces_legacy_scripts_and_keeps_other_hooks():
     hooks = once["hooks"]
     commands = [h["command"] for event in hooks.values() for g in event for h in g["hooks"]]
     assert not any(".claude/hooks/" in c for c in commands)
-    assert hooks["PreToolUse"][0]["hooks"] == [guard]
-    assert hooks["PreToolUse"][1] == {"matcher": "Bash", "hooks": [
-        {"type": "command", "command": hook_command("git-gate"), "timeout": 10}]}
-    assert hooks["PreToolUse"][2] == {"matcher": "Bash", "hooks": [
-        {"type": "command", "command": hook_command("environment-gate"), "timeout": 10}]}
+    assert hooks["PreToolUse"] == [{"matcher": "Bash", "hooks": [guard]}]
     assert hooks["PostToolUse"] == [{"matcher": "Skill", "hooks": [
         {"type": "command", "command": hook_command("record"), "timeout": 10}]}]
     assert hooks["SessionStart"][-1]["hooks"][0]["command"] == hook_command("resume-reminder")

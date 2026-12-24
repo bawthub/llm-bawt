@@ -12,6 +12,7 @@ from claude_agent_sdk.types import (
     MirrorErrorMessage,
     ResultMessage,
     SystemMessage,
+    TaskStartedMessage,
     UserMessage,
 )
 
@@ -478,6 +479,7 @@ class ClaudeSendMixin(
                         seq_holder=seq_holder,
                         task_turn_capability=task_turn_capability,
                         remote_mcp=req.remote_mcp,
+                        cli_env=sdk_env,
                     )
                     worker_liveness = WorkerLiveness()  # TASK-1148 resumed-worker containment
                     post_tool_use_cb = self._make_post_tool_use_hook(
@@ -544,9 +546,8 @@ class ClaudeSendMixin(
                     latest_assistant_usage: dict | None = None
                     # Late-bound on purpose: resume_id is None after a fresh-
                     # session retry, and then no earlier spawn can exist.
-                    subagent_usage = SubagentUsage(
-                        spawn_lookup=AgentSpawnIndex(lambda: resume_id),
-                    )
+                    spawn_index = AgentSpawnIndex(lambda: resume_id)
+                    subagent_usage = SubagentUsage(spawn_lookup=spawn_index)
                     # TASK-2110: per-LLM-response identity + attributable usage.
                     response_tracker = ResponseTracker()
                     # One request-local publisher merges sparse message_delta
@@ -816,6 +817,8 @@ class ClaudeSendMixin(
                                         session_key=session_key,
                                         phase_tracker=phase_tracker,
                                     )
+                                if isinstance(msg, TaskStartedMessage):
+                                    await spawn_index.prepare()
                                 # TASK-623: sub-agent (Task*) lifecycle event
                                 # emission extracted into _emit_subagent_task_events.
                                 seq = self._emit_subagent_task_events(

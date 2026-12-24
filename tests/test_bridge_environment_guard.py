@@ -1,14 +1,11 @@
 """TASK-1523: refuse shared-environment writers before executing any tool."""
 from __future__ import annotations
 
-import io
-import json
 import sys
 
 import pytest
 
 from claude_code_bridge.environment_guard import environment_gate
-from claude_code_bridge.skill_hooks import main
 
 
 @pytest.fixture
@@ -216,7 +213,7 @@ def test_does_not_apply_the_bridge_rule_on_the_host(workspace):
                                               "BRIDGE_BROKER_TOKEN_FILE": "/broker"}) is not None
 
 
-def test_cli_emits_pretool_deny_without_starting_the_command(workspace, monkeypatch):
+def test_gate_denies_without_starting_the_command(workspace, monkeypatch):
     import subprocess
 
     def forbidden(*args, **kwargs):
@@ -226,9 +223,6 @@ def test_cli_emits_pretool_deny_without_starting_the_command(workspace, monkeypa
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     shared, _, env = workspace
     data = {"cwd": str(shared), "tool_input": {"command": "uv sync"}}
-    out = io.StringIO()
-    assert main(["environment-gate"], stdin=io.StringIO(json.dumps(data)),
-                env=env, stdout=out) == 0
-    output = json.loads(out.getvalue())["hookSpecificOutput"]
+    output = environment_gate(data, env)["hookSpecificOutput"]
     assert output["hookEventName"] == "PreToolUse"
     assert output["permissionDecision"] == "deny"

@@ -1,17 +1,17 @@
 """Claude CLI hooks that track which skills a session has in context (TASK-1691).
 
-Hooks share one command (``python -m claude_code_bridge.skill_hooks <name>``):
+These share one command (``python -m claude_code_bridge.skill_hooks <name>``):
 
 * ``record`` (PostToolUse, Skill): appends the loaded skill to a per-session
   marker file.
-* ``git-gate`` (PreToolUse, Bash git): denies a mutating git command until a
-  git-relevant skill is in context: loaded with the Skill tool this session,
-  or injected into this turn's system prompt.
-* ``environment-gate`` (PreToolUse, Bash): refuses uv/pip commands targeting
-  the shared checkout's host-owned environment before a tool can execute them.
 * ``resume-reminder`` (SessionStart, resume/compact): warns that skills loaded
   with the Skill tool did not survive the lossy summary. Injected skills did:
   the system prompt is sent again on every turn.
+
+:func:`command_gates` runs inside the bridge's own PreToolUse hook
+(``approval_ops``). :func:`git_gate` denies a mutating git command until a
+git-relevant skill is in context: loaded with the Skill tool this session, or
+injected into this turn's system prompt.
 
 The bridge names the injected skills in :data:`INJECTED_SKILLS_ENV` on the CLI
 process, which hook commands inherit. Every hook prints at most one JSON
@@ -20,10 +20,13 @@ decision and always exits 0, so a hook fault never blocks a turn by crashing.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 #: Comma-separated refs whose SKILL.md bodies this turn's system prompt carries.
 INJECTED_SKILLS_ENV = "LLM_BAWT_INJECTED_SKILLS"
@@ -268,6 +271,24 @@ def git_gate(data: Mapping, env: Mapping[str, str]) -> dict | None:
                                        env, "bridge.git_skill_required")}}
 
 
+def command_gates(data: Mapping, env: Mapping[str, str]) -> dict | None:
+    """The first deny from the git and shared-environment gates for a Bash command.
+
+    They are accident guards, so a broken one is logged and lets the command run.
+    """
+    from .environment_guard import environment_gate
+
+    for gate in (git_gate, environment_gate):
+        try:
+            denied = gate(data, env)
+        except Exception:
+            logger.exception("%s failed; the command is allowed", gate.__name__)
+            continue
+        if denied is not None:
+            return denied
+    return None
+
+
 def resume_reminder(data: Mapping, env: Mapping[str, str]) -> dict | None:
     if data.get("source") not in ("resume", "compact"):
         return None
@@ -288,26 +309,20 @@ def resume_reminder(data: Mapping, env: Mapping[str, str]) -> dict | None:
                                    "additionalContext": text}}
 
 
-def environment_gate(data: Mapping, env: Mapping[str, str]) -> dict | None:
-    from .environment_guard import environment_gate as gate
+HOOKS = {"record": record, "resume-reminder": resume_reminder}
 
-    return gate(data, env)
-
-
-HOOKS = {"record": record, "git-gate": git_gate, "environment-gate": environment_gate,
-         "resume-reminder": resume_reminder}
-
-#: (event, matcher, ``if`` rule, hook name) for each settings entry we own.
+#: (event, matcher, hook name) for each settings entry we own.
 _ENTRIES = (
-    ("PostToolUse", "Skill", None, "record"),
-    # No ``if`` rule: git also runs inside subshells, ``cd x && git ...`` and
-    # ``bash -c``; the gate parses every Bash command itself.
-    ("PreToolUse", "Bash", None, "git-gate"),
-    ("PreToolUse", "Bash", None, "environment-gate"),
-    ("SessionStart", None, None, "resume-reminder"),
+    ("PostToolUse", "Skill", "record"),
+    ("SessionStart", None, "resume-reminder"),
 )
 #: The untracked host scripts these hooks replace; their entries are removed.
 LEGACY_SCRIPTS = ("skill-load-record.sh", "git-skill-gate.sh", "session-resume-reminder.sh")
+#: Hooks that now run inside the bridge; saved settings may still name them.
+MOVED_HOOKS = ("git-gate", "environment-gate")
+
+#: Events that hold, or once held, an entry of ours.
+_EVENTS = {"PreToolUse", "PostToolUse", "SessionStart"}
 
 
 def hook_command(name: str) -> str:
@@ -320,7 +335,7 @@ def _is_ours(hook: object) -> bool:
     command = hook.get("command") if isinstance(hook, dict) else None
     if not isinstance(command, str):
         return False
-    return (command in {hook_command(name) for name in HOOKS}
+    return (command in {hook_command(name) for name in (*HOOKS, *MOVED_HOOKS)}
             or any(command.endswith("/.claude/hooks/" + script) for script in LEGACY_SCRIPTS))
 
 
@@ -333,12 +348,10 @@ def install_settings(settings: dict) -> dict:
     """
     hooks = settings.get("hooks") if settings.get("hooks") is not None else {}
     if not isinstance(hooks, dict) or not all(
-            isinstance(hooks.get(event, []), list) for event, *_ in _ENTRIES):
+            isinstance(hooks.get(event, []), list) for event in _EVENTS):
         return dict(settings)
     updated = dict(hooks)
-    # Remove old entries once per event, before appending any owned hooks.
-    # Two PreToolUse hooks must not remove each other on installation.
-    for event in dict.fromkeys(entry[0] for entry in _ENTRIES):
+    for event in _EVENTS & updated.keys():
         groups = []
         for group in updated.get(event, []):
             if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
@@ -348,14 +361,12 @@ def install_settings(settings: dict) -> dict:
             if kept or not group["hooks"]:
                 groups.append({**group, "hooks": kept})
         updated[event] = groups
-    for event, matcher, rule, name in _ENTRIES:
+    for event, matcher, name in _ENTRIES:
         hook = {"type": "command", "command": hook_command(name), "timeout": 10}
-        if rule:
-            hook["if"] = rule
         group = {"hooks": [hook]}
         if matcher:
             group["matcher"] = matcher
-        updated[event] = [*updated[event], group]
+        updated[event] = [*updated.get(event, []), group]
     return {**settings, "hooks": updated}
 
 

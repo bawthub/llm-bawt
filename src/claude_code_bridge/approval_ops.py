@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,6 +31,7 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.publisher import COMMANDS_STREAM
 from agent_bridge.bridge_prompts import bridge_prompt
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
+from claude_code_bridge.skill_hooks import command_gates
 
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -724,6 +726,7 @@ class ClaudeApprovalMixin:
         seq_holder: list[int],
         task_turn_capability: str | None = None,
         remote_mcp: tuple[str, ...] = (),
+        cli_env: dict[str, str] | None = None,
     ):
         """Build the per-run PreToolUse hook bound to this turn (TASK-292).
 
@@ -732,8 +735,10 @@ class ClaudeApprovalMixin:
         is handed back to the SDK (return {}) so its dedicated can_use_tool
         deferral (TASK-269) keeps owning it — the policy gate must not
         double-handle the question flow. Everything else goes through the policy
-        engine via _evaluate_tool_gate_hook.
+        engine via _evaluate_tool_gate_hook. ``cli_env`` is the env this turn's
+        CLI gets on top of the bridge's own; the command gates read it.
         """
+        gate_env = {**os.environ, **(cli_env or {})}
 
         async def pre_tool_use(input_data, tool_use_id, context):
             decision = await decide(input_data, tool_use_id, context)
@@ -838,6 +843,11 @@ class ClaudeApprovalMixin:
                     # TASK-2418: only shell tools meet regex rules here; ops is
                     # gated by the MCP server. Everything else is not evaluated.
                     return {}
+                if tool_name == "Bash":
+                    # Before the approval gate: a refused command needs no card.
+                    denied = await asyncio.to_thread(command_gates, input_data, gate_env)
+                    if denied is not None:
+                        return denied
                 return await self._evaluate_tool_gate_hook(
                     tool_name, tool_input, tuid,
                     request_id, session_key, seq_holder, cwd=cwd,
