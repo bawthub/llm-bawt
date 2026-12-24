@@ -46,7 +46,7 @@ def real_credential_store(monkeypatch) -> Iterator[tuple[object, Callable[[], No
     every stored secret becomes undecryptable.
     """
     from cryptography.fernet import Fernet
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
     from sqlmodel import SQLModel
 
@@ -55,10 +55,6 @@ def real_credential_store(monkeypatch) -> Iterator[tuple[object, Callable[[], No
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    with engine.begin() as conn:
-        conn.execute(text(
-            "CREATE UNIQUE INDEX idx_runtime_settings_scope_key ON runtime_settings (scope_type, scope_id, key)"
-        ))
     runtime = object.__new__(RuntimeSettingsStore)
     runtime.engine = engine
     runtime.config = None

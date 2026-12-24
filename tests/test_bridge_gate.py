@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, select
 
@@ -336,9 +336,6 @@ def test_derived_token_follows_the_root(monkeypatch):
 def engine():
     made = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(made, tables=[RuntimeSetting.__table__])
-    with made.begin() as conn:  # mirrors the production unique index
-        conn.execute(text("CREATE UNIQUE INDEX idx_runtime_settings_scope_key "
-                          "ON runtime_settings (scope_type, scope_id, key)"))
     return made
 
 

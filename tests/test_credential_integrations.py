@@ -49,9 +49,6 @@ def store(monkeypatch):
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    with engine.begin() as conn:  # mirrors the production unique index
-        conn.execute(text("CREATE UNIQUE INDEX idx_runtime_settings_scope_key "
-                          "ON runtime_settings (scope_type, scope_id, key)"))
     runtime = object.__new__(RuntimeSettingsStore)
     runtime.config = None
     runtime.engine = engine

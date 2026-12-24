@@ -13,7 +13,7 @@ import logging
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel
 
@@ -62,9 +62,6 @@ def store(monkeypatch):
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine, tables=[RuntimeSetting.__table__])
-    with engine.begin() as conn:
-        conn.execute(text("CREATE UNIQUE INDEX idx_runtime_settings_scope_key "
-                          "ON runtime_settings (scope_type, scope_id, key)"))
     made = _store(engine)
     monkeypatch.setattr(connection_secrets, "_store", lambda config, kind: made)
     monkeypatch.setattr(connection_secrets, "_legacy_warned", set())

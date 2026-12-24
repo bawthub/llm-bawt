@@ -84,8 +84,6 @@ def transactional_adapter(monkeypatch):
     engine = create_engine("sqlite://")
     RuntimeSetting.__table__.create(engine)
     with engine.begin() as conn:
-        conn.execute(text("CREATE UNIQUE INDEX idx_runtime_settings_scope_key "
-                          "ON runtime_settings (scope_type, scope_id, key)"))
         conn.execute(text("CREATE TABLE access_paths (key TEXT PRIMARY KEY, base_url TEXT, updated_at TEXT)"))
         conn.execute(text("INSERT INTO access_paths (key, base_url) VALUES ('ollama', 'http://old:11434/v1')"))
         conn.execute(text("INSERT INTO access_paths (key, base_url) VALUES ('ollama-anthropic', 'http://old:11434')"))
