@@ -46,7 +46,7 @@ _PASSED: set[str] = set()  # nodeids whose call phase really passed (not skipped
 pg_connection_guard.install()
 git_env_guard.install()
 
-pytest_plugins = ("tests.private_postgres", "tests.session_lifecycle_pg_fixtures")
+pytest_plugins = ("tests.hang_watchdog", "tests.private_postgres", "tests.session_lifecycle_pg_fixtures")
 
 
 def pytest_addoption(parser):

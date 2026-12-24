@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-import faulthandler
 import json
 import os
 from pathlib import Path
@@ -38,9 +37,10 @@ import threading
 import time
 from typing import Any
 
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 import pytest
 
-from tests import virtual_clock
+from tests import hang_watchdog, virtual_clock
 
 REPORT_ENV = "LLM_BAWT_TIMING_REPORT"
 STEP_COST_ENV = "LLM_BAWT_TIMING_STEP_COST"
@@ -131,11 +131,11 @@ def _allowed(item: pytest.Item) -> dict[str, str]:
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item, nextitem):
     _current.update(events=defaultdict(list), follow={})
-    faulthandler.dump_traceback_later(WATCHDOG_S, exit=True)
     try:
-        yield
+        with hang_watchdog.watch(item.nodeid, WATCHDOG_S, item.config.stash[fault_handler_stderr_fd_key],
+                                 exit=True):
+            yield
     finally:
-        faulthandler.cancel_dump_traceback_later()
         _current.clear()
 
 
