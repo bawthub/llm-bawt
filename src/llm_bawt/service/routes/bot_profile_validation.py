@@ -72,11 +72,6 @@ def _request_to_profile_payload(
     return payload
 
 
-#: ``agent_backend_config.codex_transport`` values (TASK-1243): ``exec`` is the
-#: one-shot ``codex exec`` stream, ``app_server`` the steerable JSON-RPC server.
-CODEX_TRANSPORTS = ("exec", "app_server")
-
-
 def _validate_profile_payload(payload: dict[str, object]) -> None:
     if "cli_color" in payload:
         from ...bot_colors import normalize_cli_color
@@ -96,12 +91,10 @@ def _validate_profile_payload(payload: dict[str, object]) -> None:
         # Skill bundles were retired (TASK-2196); fail loudly instead of
         # storing a setting nothing reads. Use skill assignments instead.
         raise HTTPException(status_code=400, detail="skill_bundle is no longer supported; use skill assignments")
-    if isinstance(config, dict) and config.get("codex_transport") is not None:
-        # TASK-1243: which codex runtime serves the bot's turns.
-        if agent_backend != "codex":
-            raise HTTPException(status_code=400, detail="codex_transport requires the Codex backend")
-        if config["codex_transport"] not in CODEX_TRANSPORTS:
-            raise HTTPException(status_code=400, detail="codex_transport must be one of: " + ", ".join(CODEX_TRANSPORTS))
+    if isinstance(config, dict) and "codex_transport" in config:
+        # Retired (TASK-3990): every Codex turn runs on app-server. Saved
+        # profiles still carry it, so drop it rather than refuse the save.
+        payload["agent_backend_config"] = {k: v for k, v in config.items() if k != "codex_transport"}
     if "house" in payload:
         from agent_bridge.houses import normalize_house
         try:

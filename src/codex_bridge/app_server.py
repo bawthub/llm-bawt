@@ -1,10 +1,8 @@
 """The Codex ``app-server`` JSON-RPC transport over stdio (TASK-1243 P2).
 
-``codex exec`` runs one turn per process and can only be stopped by killing
-it. ``codex app-server`` keeps the turn addressable while it runs, so the
-bridge can add input to it (``turn/steer``) and stop it cleanly
-(``turn/interrupt``). A bot opts in with ``agent_backend_config.codex_transport
-= "app_server"``; everything else stays on exec.
+``codex app-server`` keeps a turn addressable while it runs, so the bridge can
+add input to it (``turn/steer``) and stop it cleanly (``turn/interrupt``).
+Every Codex turn runs on it.
 
 The protocol is newline-delimited JSON-RPC on the child's stdin/stdout,
 without the ``"jsonrpc"`` member: requests ``{"id", "method", "params"}``,
@@ -16,9 +14,7 @@ one of them with a JSON-RPC error: fail closed, never an implied approval.
 
 The pinned :data:`APP_SERVER_VERSION` is the version whose schema
 (``tests/fixtures/codex_app_server/``) this client was written against. A
-different binary is not trusted to speak it, and the send fails. It never
-runs on exec instead: the app pinned the run's steer capabilities from the
-bot's opt-in, so an exec run would be offered steers it cannot take.
+different binary is not trusted to speak it, and the send fails.
 """
 
 from __future__ import annotations
@@ -35,7 +31,6 @@ from typing import Any
 from agent_bridge.harness_telemetry import codex_telemetry_overrides
 from agent_bridge.steer_contract import STEER_RUN_FINISHING
 
-from .exec_patch import read_event_line
 from .process_ledger import register_process
 
 logger = logging.getLogger(__name__)
@@ -51,6 +46,11 @@ METHOD_NOT_FOUND = -32601
 
 STREAM_LIMIT_BYTES = 1024 * 1024
 STDERR_TAIL_LINES = 40
+#: Hard ceiling for one line from codex. Lines may outgrow the reader's buffer
+#: limit (see ``read_event_line``); this only stops a runaway child from
+#: growing bridge memory without bound. A full-viewport Playwright screenshot
+#: event is a few MiB of base64.
+MAX_EVENT_LINE_BYTES = 64 * 1024 * 1024
 # Teardown escalation: close stdin (app-server exits on EOF), then SIGTERM,
 # then SIGKILL, waiting this long after each step.
 CLOSE_STEP_GRACE_S = 2.0
@@ -99,6 +99,38 @@ class AppServerClosed(RuntimeError):
 
 class AppServerVersionMismatch(RuntimeError):
     """The binary is not the app-server version this client speaks."""
+
+
+async def read_event_line(
+    stream: asyncio.StreamReader, *, max_bytes: int = MAX_EVENT_LINE_BYTES,
+) -> bytes:
+    """Read one newline-terminated line of any length up to ``max_bytes``.
+
+    ``StreamReader.readline()`` raises once a line outgrows the reader's
+    buffer limit, which killed whole turns whenever a tool result carried a
+    screenshot. This drains the over-limit line in buffer-sized pieces
+    instead. Returns ``b""`` at EOF, or the trailing partial line if the
+    stream ends without a newline (same contract as ``readline``).
+    """
+    parts: list[bytes] = []
+    total = 0
+    done = False
+    while not done:
+        try:
+            chunk = await stream.readuntil(b"\n")
+            done = True
+        except asyncio.IncompleteReadError as exc:
+            chunk = exc.partial
+            done = True
+        except asyncio.LimitOverrunError as exc:
+            # The buffer holds ``exc.consumed`` bytes that contain no complete
+            # line yet; take them and keep scanning for the separator.
+            chunk = await stream.readexactly(exc.consumed)
+        total += len(chunk)
+        if total > max_bytes:
+            raise RuntimeError(f"Codex event line exceeded {max_bytes} bytes; aborting turn")
+        parts.append(chunk)
+    return b"".join(parts)
 
 
 def server_version(initialize_result: Any) -> str | None:
@@ -460,17 +492,13 @@ class CodexAppServerRun:
         """
         if self.stopping or self.turn_done.is_set() or self.turn_id is None:
             raise RuntimeError(STEER_RUN_FINISHING)
-        input_items: list[dict] = [{"type": "text", "text": text, "text_elements": []}]
-        if images:
-            # Same local-image files a normal send writes (TASK-774).
-            from .app_server_events import app_server_input
-            from .event_ops import CodexEventMixin
+        # Same input a normal send builds, local-image files included (TASK-774).
+        from .event_ops import CodexEventMixin
 
-            prompt_input, paths = CodexEventMixin._build_prompt_input(text, images)
-            self.tmp_paths.extend(paths)
-            if len(paths) != len(images):
-                raise RuntimeError("chat.steer attachment could not be decoded")
-            input_items = [input_items[0], *app_server_input(prompt_input)[1:]]
+        input_items, paths = CodexEventMixin._build_prompt_input(text, images or [])
+        self.tmp_paths.extend(paths)
+        if len(paths) != len(images or []):
+            raise RuntimeError("chat.steer attachment could not be decoded")
         params: dict[str, Any] = {
             "threadId": self.thread_id,
             "expectedTurnId": self.turn_id,
@@ -590,6 +618,6 @@ class CodexAppServerRun:
 __all__ = [
     "APP_SERVER_VERSION", "AppServerClosed", "AppServerError", "AppServerVersionMismatch",
     "CodexAppServerRun", "GRACEFUL_STOPS", "INVALID_REQUEST", "JsonRpcStdioClient",
-    "PendingSteer", "STEERED", "STEERED_UNCONFIRMED", "close_and_reap", "server_version",
+    "PendingSteer", "STEERED", "STEERED_UNCONFIRMED", "close_and_reap", "read_event_line", "server_version",
     "spawn_app_server",
 ]

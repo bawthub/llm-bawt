@@ -46,9 +46,9 @@ def _bridge(tmp_path: Path) -> CodexBridge:
 
 
 async def _event(bridge: CodexBridge, request_id: str, event: SimpleNamespace, seq: int = 0) -> int:
-    seq, _, _ = await bridge._handle_event(
+    seq, _ = await bridge._handle_event(
         event, bot_slug="vex", session_key=SESSION, request_id=request_id, seq=seq,
-        text_parts=[], item_text={}, model="gpt", actual_model_ref=["gpt"],
+        text_parts=[], item_text={}, model="gpt",
         resume_id="thread-1", session_persisted=True, item_buffers={},
         thread=SimpleNamespace(id="thread-1"),
     )

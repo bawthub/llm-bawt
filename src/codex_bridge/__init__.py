@@ -1,7 +1,7 @@
-"""Codex bridge — translates OpenAI Codex SDK events to the shared AgentEvent protocol.
+"""Codex bridge — translates codex app-server events to the shared AgentEvent protocol.
 
 Reads chat.send commands from the shared Redis ``agent:commands`` stream,
-runs them through the OpenAI Codex SDK (which spawns the codex Rust binary),
+runs each on its own ``codex app-server`` process,
 and publishes AgentEvent-compatible events back to Redis run streams.
 
 The main app sees identical events regardless of which agent bridge handled

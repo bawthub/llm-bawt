@@ -96,7 +96,7 @@ class CodexSidecar:
         while not self._stopping:
             started = loop.time()
             try:
-                # Own process group, so a crash can't leave its codex exec runs
+                # Own process group, so a crash can't leave its codex runs
                 # working on with nobody reading them.
                 self.proc = await asyncio.create_subprocess_exec(
                     *self.argv, env=self.env, start_new_session=True)

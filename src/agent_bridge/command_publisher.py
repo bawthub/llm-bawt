@@ -69,7 +69,6 @@ class CommandPublisherMixin:
         local_base_url: str | None = None,
         responses_strict_tools: bool = False,
         responses_apply_patch: str | None = None,
-        codex_transport: str | None = None,
         mcp_tool_timeout_ms: int | None = None,
         question_answer_wait_seconds: int | None = None,
         prompt_cache_ttl: str | None = None,
@@ -162,8 +161,6 @@ class CommandPublisherMixin:
             fields["responses_strict_tools"] = "1"
         if responses_apply_patch:  # TASK-1976: freeform | function
             fields["responses_apply_patch"] = responses_apply_patch
-        if codex_transport:  # TASK-1243: codex exec or app-server
-            fields["codex_transport"] = codex_transport
         if mcp_tool_timeout_ms is not None and mcp_tool_timeout_ms > 0:
             fields["mcp_tool_timeout_ms"] = str(mcp_tool_timeout_ms)
         if question_answer_wait_seconds is not None:

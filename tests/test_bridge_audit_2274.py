@@ -208,15 +208,14 @@ def test_codex_toml_migration_drops_multiline_args(tmp_path):
     assert data["other"] == {"k": 1}
 
 
-def test_codex_final_command_output_wins_over_buffered_update():
+def test_codex_command_output_is_published_whole():
     from codex_bridge.event_ops import CodexEventMixin
     ops = CodexEventMixin.__new__(CodexEventMixin)
     published = []
     ops._publish_event = lambda *a, **kw: published.append(kw)
     item = {"type": "command_execution", "id": "i1",
             "aggregated_output": "first line\nfinal line\n", "exit_code": 0}
-    buffers = {"i1": {"aggregated_output": "first line\n"}}
-    ops._emit_tool_end(item, "r", "s", 0, buffers, [])
+    ops._emit_tool_end(item, "r", "s", 0, {}, [])
     assert published[-1]["tool_result"] == "first line\nfinal line\n"
 
 

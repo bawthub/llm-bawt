@@ -1,7 +1,7 @@
 """Codex agent backend.
 
 Uses the shared agent-bridge Redis command/event protocol, but routes
-to ``codex-bridge`` (OpenAI Codex SDK / ChatGPT-mode OAuth) instead of
+to ``codex-bridge`` (``codex app-server`` / ChatGPT-mode OAuth) instead of
 the claude-code-bridge (Claude Agent SDK).
 
 Each bot+user pair gets its own Codex thread — the persisted ``session_key``
@@ -29,8 +29,6 @@ class CodexBackend(AgentBridgeBackend):
                      set manually; cleared by ``/new`` or model change)
         model:       Codex model id (default ``gpt-5.4``)
         timeout_seconds: Max wait for response (default: 600)
-        codex_transport: ``exec`` (default) or ``app_server``. Only an
-                     app-server run can be steered mid-turn (TASK-1243).
     """
 
     name = "codex"
@@ -43,13 +41,11 @@ class CodexBackend(AgentBridgeBackend):
     def steer_capabilities(self, config: dict) -> frozenset[str]:
         # TASK-1243: app-server accepts ``turn/steer`` into the running turn,
         # which is a ``next`` steer. It has no queued-command handle, so no
-        # ``now``, escalate or cancel. ``codex exec`` cannot steer at all.
+        # ``now``, escalate or cancel.
         # TASK-774: ``turn/steer`` input takes the same local-image items.
-        from ..steer_capabilities import IMAGES, NEXT, NO_STEER_CAPS
+        from ..steer_capabilities import IMAGES, NEXT
 
-        if str(config.get("codex_transport") or "").strip() == "app_server":
-            return frozenset({NEXT, IMAGES})
-        return NO_STEER_CAPS
+        return frozenset({NEXT, IMAGES})
 
     def stream_raw(
         self,

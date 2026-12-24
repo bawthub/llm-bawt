@@ -5,7 +5,6 @@ import pytest
 
 from agent_bridge.harness_telemetry import (
     CLAUDE_TELEMETRY_OFF_ENV,
-    CODEX_TELEMETRY_OFF_OVERRIDES,
     OPT_IN_ENV,
     claude_telemetry_env,
     codex_telemetry_overrides,
@@ -13,7 +12,7 @@ from agent_bridge.harness_telemetry import (
 )
 from claude_code_bridge.native_auth import LegacyNativeRoute
 from claude_code_bridge.send_stream import ClaudeStreamMixin
-from codex_bridge import app_server, exec_patch
+from codex_bridge import app_server
 from llm_bawt.service.providers import claude_sub
 
 
@@ -105,34 +104,6 @@ async def test_codex_app_server_opt_in(monkeypatch):
     monkeypatch.setenv(OPT_IN_ENV, "1")
     argv = await _spawned_argv(monkeypatch, ())
     assert argv == ("codex", "app-server")
-
-
-@pytest.mark.asyncio
-async def test_codex_exec_gets_telemetry_off(monkeypatch):
-    from openai_codex_sdk import exec as exec_mod
-
-    seen = {}
-
-    async def fake_exec(*argv, **_kw):
-        seen["argv"] = argv
-        raise _Spawned
-
-    monkeypatch.setattr(exec_mod.CodexExec, "run", exec_mod.CodexExec.run)
-    exec_patch.install()
-    monkeypatch.setattr(exec_patch.asyncio, "create_subprocess_exec", fake_exec)
-    token = exec_patch.CONFIG_OVERRIDES.set(("skills.bundled.enabled=false",))
-    try:
-        runner = exec_mod.CodexExec(executable_path="codex", env={})
-        with pytest.raises(_Spawned):
-            async for _ in runner.run(exec_mod.CodexExecArgs(input="hi")):
-                pass
-    finally:
-        exec_patch.CONFIG_OVERRIDES.reset(token)
-    argv = list(seen["argv"])
-    assert argv[1:3] == ["exec", "--experimental-json"]
-    pairs = [argv[i + 1] for i, part in enumerate(argv) if part == "--config"]
-    assert pairs[:2] == list(CODEX_TELEMETRY_OFF_OVERRIDES)
-    assert "skills.bundled.enabled=false" in pairs
 
 
 class _Execd(BaseException):

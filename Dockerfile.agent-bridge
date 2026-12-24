@@ -116,7 +116,6 @@ RUN uv venv && uv pip install --constraint /app/agent-bridge-constraints.txt \
     "httpx>=0.26.0" \
     "anyio>=4.0" \
     "claude-agent-sdk>=0.2.204" \
-    "openai-codex-sdk>=0.1.11" \
     "openai>=1.69.0" \
     "fastapi>=0.109.0" \
     "uvicorn>=0.27.0" \
@@ -125,11 +124,10 @@ RUN uv venv && uv pip install --constraint /app/agent-bridge-constraints.txt \
     "pyyaml>=6.0.2" \
     "tomlkit>=0.13.3"
 
-# Live Codex model discovery (codex.models()) for the /models health-server route.
+# The codex binary the Codex bridge runs (openai-codex-cli-bin, via openai-codex).
 # Separate layer + --prerelease=allow because openai-codex (beta) pulls the
 # prerelease openai-codex-cli-bin; kept out of the main install so it can't drag
-# the stable set toward prereleases. Import name openai_codex — coexists with the
-# openai-codex-sdk runtime above (import openai_codex_sdk).
+# the stable set toward prereleases.
 RUN uv pip install --constraint /app/agent-bridge-constraints.txt --prerelease=allow "openai-codex>=0.1.0b3"
 
 # Install project in editable mode so both bridge packages are importable

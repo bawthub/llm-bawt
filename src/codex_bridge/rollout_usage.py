@@ -1,6 +1,6 @@
 """Per-turn token usage for Codex threads, read from the rollout (TASK-1319).
 
-The Codex SDK's ``turn.completed`` usage is the *thread's* running total, not
+Codex's ``turn.completed`` usage is the *thread's* running total, not
 the turn's: on a resumed thread it grows every turn, and a tool-using turn adds
 every internal model call. Stored as per-turn usage it inflated context gauges
 and cost (a six-turn thread showed 7.7M input tokens).

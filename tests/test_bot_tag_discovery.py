@@ -174,8 +174,8 @@ def test_steerable_is_the_dispatchers_bot_steer_caps_answer(monkeypatch):
 
     got = _steer_rows(monkeypatch, {
         "a": bot("claude-code"),
-        "b": bot("codex", codex_transport="app_server"),  # next-only still steers
-        "c": bot("codex"),  # codex exec never steers
+        "b": bot("codex"),  # next-only still steers
+        "c": bot("local"),
         "e": RuntimeError("bad row"),
     })  # "d" is not in the registry
 

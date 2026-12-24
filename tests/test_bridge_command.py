@@ -14,12 +14,11 @@ def test_every_field_is_an_argument_the_publisher_accepts():
 
 def test_blank_text_is_left_out_and_numbers_are_parsed():
     command = command_for({
-        "bot_id": " ", "effort": " High ", "codex_transport": " ", "max_turns": 0,
+        "bot_id": " ", "effort": " High ", "max_turns": 0,
         "context_window": "200000", "compact_threshold": 0,
     })
     assert command["bot_id"] is None
     assert command["effort"] == "high"
-    assert command["codex_transport"] is None
     assert command["max_turns"] == 0
     assert command["context_window"] == 200000
     assert command["compact_threshold"] is None

@@ -40,7 +40,7 @@ assert sys.version_info[:2] == (3, 12), sys.version
 assert sys.executable == "/app/.venv/bin/python", sys.executable
 for name in (
     "redis", "sqlalchemy", "psycopg2", "websockets", "httpx", "anyio",
-    "claude_agent_sdk", "openai_codex_sdk", "openai_codex", "openai",
+    "claude_agent_sdk", "openai_codex", "openai",
     "fastapi", "uvicorn", "pydantic", "PIL", "yaml", "tomlkit",
     "claude_code_bridge.bridge", "codex_bridge.bridge", "llm_bawt.api_auth.outbound",
 ):

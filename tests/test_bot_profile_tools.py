@@ -464,11 +464,11 @@ def test_a_stale_agent_backend_config_is_a_conflict_and_writes_nothing(rig):
 
 
 def test_a_config_the_app_refuses_passes_the_400_through(rig):
-    rig.app.patch = _Response(400, {"detail": "codex_transport requires the Codex backend"})
-    out = _call(changes={"agent_backend_config": {"codex_transport": "exec"}})
+    rig.app.patch = _Response(400, {"detail": "skill_bundle is no longer supported; use skill assignments"})
+    out = _call(changes={"agent_backend_config": {"skill_bundle": "tenant"}})
 
     assert out["error"] == "rejected"
-    assert out["detail"] == "codex_transport requires the Codex backend"
+    assert out["detail"] == "skill_bundle is no longer supported; use skill assignments"
 
 
 def test_a_backend_switch_picks_from_the_new_runtimes_catalog(rig):

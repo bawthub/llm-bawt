@@ -14,7 +14,9 @@ from codex_bridge.app_server import (
 )
 from codex_bridge.thread_seed import CodexSeedUnsupported, seed_items, seed_thread
 from tests import virtual_clock
-from tests.test_codex_reset_evidence import ANSWER, TASK, assert_no_ack, harness, send  # noqa: F401
+from tests.test_codex_reset_evidence import (  # noqa: F401
+    ANSWER, TASK, ScriptedAppServer, assert_no_ack, harness, send,
+)
 
 SEED = [
     {"source_id": "s1", "role": "summary", "content": "[Previous conversation 2 days ago]\nPlanned the seed.",
@@ -72,9 +74,10 @@ def seeded(harness, app_server=None, *, framing=FRAMING):
     if framing is not None:
         harness.fields[SEED_FRAMING_FIELD] = framing.to_field()
     harness.app_server = app_server or FakeAppServer()
-    harness.bridge._open_app_server = AsyncMock(return_value=harness.app_server)
-    harness.provider_id = harness.app_server.thread_id
-    harness.script[0].thread_id = harness.app_server.thread_id
+    # The seed opens the first app-server; the turn then runs on its own.
+    opens = iter([harness.app_server])
+    harness.bridge._open_app_server = AsyncMock(
+        side_effect=lambda *args: next(opens, None) or ScriptedAppServer(harness))
     return harness
 
 
@@ -109,8 +112,8 @@ def test_seeded_follow_up_resumes_the_bound_seed_thread_and_pastes_the_prompt_on
     injected = json.dumps(harness.app_server.calls[1][1])
     assert PINNED not in injected and "PELICAN-42" in injected
     assert harness.app_server.closed == 1
-    harness.sdk.start_thread.assert_not_called()
-    assert harness.sdk.resume_thread.call_args.args[0] == "seeded-provider"
+    harness.threads.start.assert_not_called()
+    assert harness.threads.resume.call_args.args[0] == "seeded-provider"
     # A thread this send seeded is fresh: the pinned prompt rides its first turn.
     assert len(harness.prompts) == 1 and PINNED in harness.prompts[0] and TASK in harness.prompts[0]
     assert harness.writes == bound_to(harness, "seeded-provider")
@@ -129,9 +132,9 @@ def test_later_turn_on_the_seeded_thread_does_not_repaste_the_pinned_prompt(harn
     harness.fields.update(thread_resume_id="seeded-provider", inject_messages="[]",
                           system_prompt=PINNED, system_prompt_delivery="cold_start",
                           message="later turn")
-    harness.bridge._open_app_server = AsyncMock(side_effect=AssertionError("no reseed"))
     send(harness)
-    assert harness.sdk.resume_thread.call_args.args[0] == "seeded-provider"
+    harness.bridge._open_app_server.assert_awaited_once()  # the turn's, no reseed
+    assert harness.threads.resume.call_args.args[0] == "seeded-provider"
     assert harness.prompts == ["later turn"]
 
 
@@ -139,8 +142,8 @@ def test_seeded_standalone_reset_binds_the_seed_thread_without_a_turn(harness):
     seeded(harness)
     harness.fields.update(bridge_reset_action="reset_only", message="/new", thread_resume_id="")
     events = send(harness)
-    harness.sdk.start_thread.assert_not_called()
-    harness.sdk.resume_thread.assert_not_called()
+    harness.threads.start.assert_not_called()
+    harness.threads.resume.assert_not_called()
     assert not harness.prompts
     assert harness.writes == bound_to(harness, "seeded-provider")
     assert restored(harness) == [True]
@@ -157,21 +160,20 @@ def test_cold_start_turn_is_seeded_and_bound_without_a_reset_ack(harness):
     harness.fields.pop("bridge_reset_action")
     harness.fields.update(thread_resume_id="", message="first turn")
     events = send(harness)
-    assert harness.sdk.resume_thread.call_args.args[0] == "seeded-provider"
-    harness.sdk.start_thread.assert_not_called()
+    assert harness.threads.resume.call_args.args[0] == "seeded-provider"
+    harness.threads.start.assert_not_called()
     assert harness.writes == bound_to(harness, "seeded-provider")
     assert restored(harness) == [True]
     assert events[-1].kind == AgentEventKind.ASSISTANT_DONE and events[-1].raw == {}
 
 
 def test_resumed_turn_never_reseeds(harness):
-    seeded(harness)
     harness.fields.pop("bridge_reset_action")
-    harness.fields["message"] = "ordinary"
-    harness.provider_id = "previous-provider"
+    harness.fields.update(message="ordinary", inject_messages=json.dumps(SEED))
+    harness.fields[SEED_FRAMING_FIELD] = FRAMING.to_field()
     send(harness)
-    harness.bridge._open_app_server.assert_not_called()
-    assert harness.sdk.resume_thread.call_args.args[0] == "previous-provider"
+    harness.bridge._open_app_server.assert_awaited_once()  # the turn's, no reseed
+    assert harness.threads.resume.call_args.args[0] == "previous-provider"
     assert not harness.receipts
 
 
@@ -192,8 +194,8 @@ def test_seed_failure_fails_the_send_and_never_runs_a_blank_thread(harness, fail
     assert harness.events[-1].kind == AgentEventKind.ERROR
     if failure == "unsupported":
         assert APP_SERVER_VERSION in harness.events[-1].text
-    harness.sdk.start_thread.assert_not_called()
-    harness.sdk.resume_thread.assert_not_called()
+    harness.threads.start.assert_not_called()
+    harness.threads.resume.assert_not_called()
     assert not harness.prompts
     assert restored(harness) == [False]
 
@@ -204,18 +206,17 @@ def test_unframed_seed_is_refused_before_any_provider_work(harness):
     assert_no_ack(harness)
     assert "framing" in harness.events[-1].text
     harness.bridge._open_app_server.assert_not_called()
-    harness.bridge._ensure_codex.assert_not_called()
 
 
 def test_session_error_on_a_seeded_thread_is_not_retried_blank(harness):
     seeded(harness)
     harness.fields.pop("bridge_reset_action")
     harness.fields.update(thread_resume_id="", message="first turn")
-    harness.script = [RuntimeError("thread not found")]
+    harness.open_error = RuntimeError("thread not found")
     send(harness)
     assert harness.events[-1].kind == AgentEventKind.ERROR
-    assert harness.sdk.resume_thread.call_count == 1
-    harness.sdk.start_thread.assert_not_called()
+    assert harness.threads.resume.call_count == 1
+    harness.threads.start.assert_not_called()
 
 
 @pytest.mark.parametrize("second_cancel", [False, True], ids=["cancel-in-inject", "cancel-again-in-close"])
@@ -235,7 +236,7 @@ def test_a_cancelled_seed_returns_only_after_the_app_server_is_reaped(second_can
 
         async def seed():
             try:
-                return await seed_thread(bridge, object(), (), model="m", cwd=None,
+                return await seed_thread(bridge, {}, (), model="m", cwd=None,
                                          messages=SEED, framing=FRAMING, timeout=1)
             finally:
                 reaped_at_exit.append(app_server.reaped)
@@ -262,7 +263,7 @@ def test_method_not_found_names_the_pinned_app_server():
         bridge = MagicMock()
         bridge._open_app_server = AsyncMock(return_value=FakeAppServer(
             inject_error=AppServerError("thread/inject_items", METHOD_NOT_FOUND, "nope")))
-        await seed_thread(bridge, object(), (), model="m", cwd="/w", messages=SEED,
+        await seed_thread(bridge, {}, (), model="m", cwd="/w", messages=SEED,
                           framing=FRAMING, timeout=1)
 
     with pytest.raises(CodexSeedUnsupported, match=APP_SERVER_VERSION):

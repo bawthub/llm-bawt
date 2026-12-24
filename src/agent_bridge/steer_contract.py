@@ -64,7 +64,7 @@ STEER_UNFRAMED = "steer_unframed"
 # turn, the same as a steer to an idle bot.
 STEER_RUN_FINISHING = "run_finishing"
 
-# TASK-1243: the run's transport cannot steer at all (a codex exec run), or
+# TASK-1243: the run's backend cannot steer at all, or
 # can steer but not with the asked priority (``now``, escalate, cancel of a
 # queued message). Refused before anything reaches the model, by the app from
 # the run's pinned capabilities (``llm_bawt.steer_capabilities``) or by the

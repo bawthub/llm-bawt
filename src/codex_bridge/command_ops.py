@@ -15,10 +15,10 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import RESET_CONFIRMATION, is_new_command, new_command_follow_up
 from agent_bridge.bridge_prompts import refresh_bridge_prompts
 
-from .app_server_send import CodexAppServerMixin, wants_app_server
+from .app_server_send import CodexAppServerMixin
 from .auth_broker import materialize_auth_from_broker
 from .process_ledger import ProcessLedger, bind_ledger
-from .transport import auth_path
+from .transport import auth_path, validate_auth_json
 from .mcp_context import codex_mcp_environment
 from .local_plugins import CodexMcpContextConfigError
 from ._bridge_helpers import (
@@ -160,7 +160,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
         cleanup_complete = False
 
         async def on_cancel() -> None:
-            # Includes cancellation while queued or during pre-SDK setup.
+            # Includes cancellation while queued or during setup.
             if not cleanup_complete:
                 self._trigger_message_ids.pop(request_id, None)
                 await self._end_changed_file_request(request_id)
@@ -191,7 +191,6 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
 
             seq = 0
             text_parts: list[str] = []
-            actual_model: str = model
             tmp_image_paths: list[str] = []
 
             try:
@@ -245,10 +244,12 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                 seeded_id: str | None = None
                 while True:
                     try:
-                        codex_environment: dict[str, str] | None = None
+                        # Every attempt, so a bad login fails before codex starts.
+                        validate_auth_json()
+                        codex_environment = dict(os.environ)
                         if task_turn_capability:
                             codex_environment = codex_mcp_environment(
-                                codex_environment or os.environ,
+                                codex_environment,
                                 capability=task_turn_capability,
                                 agent_request_id=request_id,
                                 session_key=session_key,
@@ -259,27 +260,24 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         # bot ends the bot's other private homes.
                         private_env = await asyncio.to_thread(codex_env, bot_slug, private_session)
                         if private_env:
-                            codex_environment = {**(codex_environment or os.environ), **private_env}
-                        codex = (
-                            self._transport.codex_for_environment(codex_environment)
-                            if codex_environment is not None
-                            else self._ensure_codex()
-                        )
+                            codex_environment = {**codex_environment, **private_env}
                         # TASK-1309: the session's pinned skill selection, every attempt.
                         from agent_bridge.skill_codex import codex_config_overrides
                         from agent_bridge.skill_selection import SELECTION_FIELD, ManagedSelection
                         from .context_window import compact_config_overrides
-                        from .exec_patch import CONFIG_OVERRIDES
                         # TASK-2610: granted remote MCP servers, only with a turn capability.
                         from agent_bridge.remote_mcp import FIELD as REMOTE_MCP_FIELD, parse_remote_mcp
                         from .local_plugins import remote_mcp_config_overrides
                         remote_mcp = (parse_remote_mcp(fields.get(REMOTE_MCP_FIELD))
                                       if task_turn_capability else ())
-                        CONFIG_OVERRIDES.set(tuple(codex_config_overrides(
-                            ManagedSelection.from_field(fields.get(SELECTION_FIELD)),
-                            env=codex_environment or os.environ,
-                        )) + compact_config_overrides(fields.get("compact_threshold"))
-                            + tuple(remote_mcp_config_overrides(remote_mcp)))
+                        config_overrides = (
+                            *codex_config_overrides(
+                                ManagedSelection.from_field(fields.get(SELECTION_FIELD)),
+                                env=codex_environment,
+                            ),
+                            *compact_config_overrides(fields.get("compact_threshold")),
+                            *remote_mcp_config_overrides(remote_mcp),
+                        )
                     except CodexMcpContextConfigError as context_error:
                         seq += 1
                         self._publish_event(
@@ -290,7 +288,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         )
                         return
                     except RuntimeError as auth_err:
-                        # auth.json missing/invalid at startup — surface to user
+                        # auth.json missing/invalid — surface to user
                         seq += 1
                         self._publish_event(
                             request_id, session_key, seq,
@@ -303,7 +301,8 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     if seed_pending:
                         seed_pending = False
                         seeded_id = await self._seed_fresh_thread(
-                            codex, seed, seed_framing, model=model, bot_slug=bot_slug,
+                            codex_environment, config_overrides, seed, seed_framing,
+                            model=model, bot_slug=bot_slug,
                             thread_session_id=thread_session_id, reset_evidence=reset_evidence,
                         )
                         resume_id = seeded_id
@@ -356,132 +355,28 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                     aborted = False
                     item_text: dict[str, str] = {}  # last seen text per agent_message item
                     item_buffers: dict[str, dict[str, Any]] = {}
-                    final_usage: Any = None
-                    session_persisted = bool(resume_id)
 
-                    # TASK-1243: an app-server turn when the bot asks for one
-                    # (an unsupported binary fails it); otherwise exec, whose per-turn
-                    # AbortController lets chat.abort interrupt the codex
-                    # subprocess through the SDK's signal plumbing.
-                    from openai_codex_sdk import AbortController, AbortError
-
-                    controller = None
                     try:
-                        app_server = (
-                            await self._open_app_server(codex, CONFIG_OVERRIDES.get())
-                            if wants_app_server(fields) else None
+                        app_server = await self._open_app_server(
+                            codex_environment, config_overrides,
                         )
-                        if app_server is not None:
-                            (
-                                seq, aborted, session_persisted, final_usage, thread,
-                            ) = await self._run_app_server_turn(
-                                app_server,
-                                prompt_input=prompt_input,
-                                resume_id=resume_id,
-                                model=model,
-                                cancel_event=cancel_event,
-                                request_id=request_id,
-                                session_key=session_key,
-                                bot_slug=bot_slug,
-                                seq=seq,
-                                text_parts=text_parts,
-                                item_text=item_text,
-                                item_buffers=item_buffers,
-                                session_persisted=session_persisted,
-                                thread_session_id=thread_session_id,
-                                reset_evidence=reset_evidence,
-                            )
-                        else:
-                            controller = AbortController()
-                            if session_key:
-                                self._session_queue.set_active_client(session_key, controller)
-                            # Open or resume thread (sync API)
-                            thread_options = {
-                                "model": model,
-                                "working_directory": self._cwd,
-                                "approval_policy": "never",
-                                "sandbox_mode": "danger-full-access",
-                                "skip_git_repo_check": True,
-                            }
-                            if resume_id:
-                                thread = codex.resume_thread(resume_id, thread_options)
-                            else:
-                                thread = codex.start_thread(thread_options)
-
-                            streamed = await thread.run_streamed(
-                                prompt_input,
-                                {"signal": controller.signal},
-                            )
-
-                            async for event in self._iter_events(streamed):
-                                if cancel_event is not None and cancel_event.is_set():
-                                    logger.info(
-                                        "chat.abort signalled, aborting Codex turn: session=%s request=%s",
-                                        session_key, request_id,
-                                    )
-                                    aborted = True
-                                    try:
-                                        controller.abort("chat.abort")
-                                    except Exception:
-                                        logger.debug("controller.abort raised", exc_info=True)
-                                    break
-
-                                (
-                                    seq,
-                                    persisted_now,
-                                    usage_now,
-                                ) = await self._handle_event(
-                                    event,
-                                    bot_slug=bot_slug,
-                                    session_key=session_key,
-                                    request_id=request_id,
-                                    seq=seq,
-                                    text_parts=text_parts,
-                                    item_text=item_text,
-                                    model=model,
-                                    actual_model_ref=[actual_model],
-                                    resume_id=resume_id,
-                                    session_persisted=session_persisted,
-                                    item_buffers=item_buffers,
-                                    thread=thread,
-                                    thread_session_id=thread_session_id,
-                                    reset_evidence=reset_evidence,
-                                )
-                                if persisted_now:
-                                    session_persisted = True
-                                if usage_now is not None:
-                                    final_usage = usage_now
-
-                        # On a fresh thread, capture the id once the stream is
-                        # done in case we never saw a typed thread.started event.
-                        if (
-                            reset_evidence is None
-                            and not session_persisted
-                            and not resume_id
-                            and bot_slug
-                            and thread_session_id
-                            and getattr(thread, "id", None)
-                        ):
-                            await self._set_thread_session(
-                                thread_session_id, bot_slug,
-                                str(thread.id), model,
-                            )
-                            session_persisted = True
-
-                        if not aborted and not self._already_sent_done(seq, item_buffers):
-                            if reset_evidence is not None:
-                                raise RuntimeError("Codex reset has no verified turn.completed event")
-                            token_usage = await self._turn_token_usage(
-                                final_usage, thread=thread, model=actual_model,
-                            )
-                            seq += 1
-                            self._publish_event(
-                                request_id, session_key, seq,
-                                kind=AgentEventKind.ASSISTANT_DONE,
-                                text="".join(text_parts),
-                                model=actual_model,
-                                token_usage=token_usage,
-                            )
+                        seq, aborted = await self._run_app_server_turn(
+                            app_server,
+                            prompt_input=prompt_input,
+                            resume_id=resume_id,
+                            model=model,
+                            cancel_event=cancel_event,
+                            request_id=request_id,
+                            session_key=session_key,
+                            bot_slug=bot_slug,
+                            seq=seq,
+                            text_parts=text_parts,
+                            item_text=item_text,
+                            item_buffers=item_buffers,
+                            thread_session_id=thread_session_id,
+                            reset_evidence=reset_evidence,
+                            config_overrides=config_overrides,
+                        )
                         break
 
                     except asyncio.CancelledError:
@@ -491,22 +386,7 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         )
                         # The app persists partial text and aborted status.
                         # Do not emit a successful assistant completion.
-                        if controller is not None:
-                            try:
-                                controller.abort("task_cancelled")
-                            except Exception:
-                                pass
                         raise
-
-                    except AbortError:
-                        # Triggered by controller.abort(); the app owns partial
-                        # persistence, so only publish the transport terminal.
-                        logger.info(
-                            "Codex turn aborted: request_id=%s session=%s",
-                            request_id, session_key,
-                        )
-                        aborted = True
-                        break
 
                     except Exception as e:
                         # Never replay a possibly started turn after auth failure.
@@ -522,7 +402,6 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             )
                             if not refreshed:
                                 logger.warning("Codex broker bundle refresh unavailable")
-                            self._supervisor_teardown()
                             seq += 1
                             self._publish_event(
                                 request_id, session_key, seq,
@@ -538,17 +417,15 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             )
                             return
 
-                        # Retry only before the turn may have done work. Exec
-                        # already has input, so even a timeout with no events is
-                        # ambiguous. App-server can safely retry a pre-input
-                        # thread open/resume timeout. Never replace a seeded thread.
+                        # Retry only before the turn may have done work: a thread
+                        # open or resume that failed before the input was sent.
+                        # Never replace a seeded thread.
                         if (
                             reset_evidence is None
                             and seeded_id is None
                             and not fresh_session_retry
                             and not text_parts
                             and not item_buffers.get("__replay_unsafe__")
-                            and not (isinstance(e, TimeoutError) and not wants_app_server(fields))
                             and _is_codex_session_error(e)
                         ):
                             fresh_session_retry = True
@@ -560,11 +437,6 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             continue
 
                         raise
-                    finally:
-                        if session_key and controller is not None:
-                            current = self._session_queue.get_active_client(session_key)
-                            if current is controller:
-                                self._session_queue.pop_active_client(session_key)
 
                 if aborted:
                     logger.info(
@@ -597,7 +469,8 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                 cleanup_complete = True
 
     async def _seed_fresh_thread(
-        self, codex: Any, seed: list[dict], framing: Any, *, model: str, bot_slug: str,
+        self, environment: dict[str, str], config_overrides: tuple[str, ...],
+        seed: list[dict], framing: Any, *, model: str, bot_slug: str,
         thread_session_id: str | None, reset_evidence: Any,
     ) -> str:
         """Open, seed and bind a fresh provider thread; return its id.
@@ -606,14 +479,13 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
         only for the exact seeded thread and a later turn resumes it. Any
         failure fails the send; a blank thread is never substituted.
         """
-        from .exec_patch import CONFIG_OVERRIDES
         from .thread_seed import seed_thread
 
         try:
             if not (bot_slug and thread_session_id):
                 raise RuntimeError("Codex continuity seed needs a thread binding")
             seeded_id = await seed_thread(
-                self, codex, CONFIG_OVERRIDES.get(), model=model, cwd=self._cwd,
+                self, environment, config_overrides, model=model, cwd=self._cwd,
                 messages=seed, framing=framing, timeout=self._request_timeout,
             )
             if reset_evidence is not None:

@@ -57,8 +57,7 @@ def capabilities_for_backend(backend: str | None) -> AgentContextCapabilities:
         return AgentContextCapabilities(name, True, True, True, True)
     if name == "codex":
         # No context-health or compact API. Retained history is seeded into a
-        # fresh thread through app-server ``thread/inject_items`` (TASK-1579),
-        # whichever transport then runs the turn.
+        # fresh thread through app-server ``thread/inject_items`` (TASK-1579).
         return AgentContextCapabilities(name, False, False, True, True)
     return AgentContextCapabilities(name or "unknown", False, False, False, False)
 

@@ -298,7 +298,7 @@ async def test_turn_completed_publishes_per_turn_usage(tmp_path):
 
     await bridge._handle_event(
         event, bot_slug="codex", session_key="codex", request_id="r1", seq=0,
-        text_parts=["done"], item_text={}, model="gpt-6", actual_model_ref=["gpt-6"],
+        text_parts=["done"], item_text={}, model="gpt-6",
         resume_id=THREAD_ID, session_persisted=True, item_buffers={},
         thread=SimpleNamespace(id=THREAD_ID),
     )
@@ -316,18 +316,14 @@ async def test_turn_completed_publishes_per_turn_usage(tmp_path):
 @pytest.mark.parametrize("limit,expected", [(None, 258400), (225000, 225000), (400000, 258400)])
 async def test_turn_usage_falls_back_to_the_rollout_context_window(tmp_path, limit, expected):
     from codex_bridge.context_window import compact_config_overrides
-    from codex_bridge.exec_patch import CONFIG_OVERRIDES
 
     lines, total = build_rollout([TURN_1])
     write_rollout(tmp_path, lines)
     bridge = _bridge(tmp_path, {})
-    token = CONFIG_OVERRIDES.set(compact_config_overrides(limit))
-    try:
-        usage = await bridge._turn_token_usage(
-            sdk_usage(total), thread=SimpleNamespace(id=THREAD_ID), model="gpt-6",
-        )
-    finally:
-        CONFIG_OVERRIDES.reset(token)
+    usage = await bridge._turn_token_usage(
+        sdk_usage(total), thread=SimpleNamespace(id=THREAD_ID), model="gpt-6",
+        config_overrides=compact_config_overrides(limit),
+    )
     assert usage is not None and usage["context_window"] == expected
     assert usage["resident_tokens"] == TURN_1[-1][0]
 

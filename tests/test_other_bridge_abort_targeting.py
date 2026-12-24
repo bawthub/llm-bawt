@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -101,30 +100,27 @@ def test_queued_abort_is_exact_and_publishes_terminal(kind):
     asyncio.run(run())
 
 
-def test_codex_abort_interrupts_only_target_controller(monkeypatch):
+def test_codex_abort_while_app_server_starts_cancels_only_its_target(monkeypatch):
     async def run():
+        monkeypatch.setattr("codex_bridge.command_ops.validate_auth_json", lambda: None)
         bridge = make_bridge("codex")
         bridge._cwd = "/tmp"
         redis = SimpleNamespace(xack=AsyncMock())
-        controller = SimpleNamespace(signal=object(), abort=MagicMock())
-        monkeypatch.setitem(sys.modules, "openai_codex_sdk", SimpleNamespace(
-            AbortController=lambda: controller, AbortError=type("AbortError", (Exception,), {})))
         started = asyncio.Event()
 
-        async def stream(*args):
+        async def open_app_server(*args):
             started.set()
             await asyncio.Event().wait()
 
-        bridge._ensure_codex = lambda: SimpleNamespace(start_thread=lambda _: SimpleNamespace(run_streamed=stream))
-        bridge._build_prompt_input = lambda *args, **kwargs: ("hello", [])
+        bridge._open_app_server = open_app_server
+        bridge._build_prompt_input = lambda *args, **kwargs: ([], [])
         task = asyncio.create_task(send(bridge, "active", redis))
         await started.wait()
         assert (await abort(bridge, "stale", redis))["state"] == "tombstoned"
-        controller.abort.assert_not_called()
+        assert not task.cancelling()
         assert (await abort(bridge, "active", redis))["state"] == "cancelled"
         await asyncio.gather(task, return_exceptions=True)
-        controller.abort.assert_called_once_with("task_cancelled")
-        # No codex process was ledgered (the SDK stream is faked), so a
+        # No codex process was ledgered (app-server is faked), so a
         # cancelled running send cannot prove its exit.
         bridge._publisher.publish_run_done.assert_called_once_with(
             "active", teardown=TeardownReport(exited=False))

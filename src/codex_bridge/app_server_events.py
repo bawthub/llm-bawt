@@ -1,11 +1,10 @@
-"""Map codex ``app-server`` notifications onto exec-style events (TASK-1243 P2).
+"""Map codex ``app-server`` notifications onto the bridge's events (TASK-1243 P2).
 
-The bridge's event translation (``event_ops._handle_event``) was written for
-the ``codex exec --experimental-json`` stream: ``thread.started``,
-``item.started|updated|completed`` with snake_case item types, and
-``turn.completed`` carrying usage. app-server reports the same turn as
-JSON-RPC notifications with camelCase names. :class:`AppServerEventAdapter`
-converts one into the other so a single translation serves both transports.
+The bridge's event translation (``event_ops._handle_event``) reads
+``thread.started``, ``item.started|updated|completed`` with snake_case item
+types, and ``turn.completed`` carrying usage. app-server reports a turn as
+JSON-RPC notifications with camelCase names; :class:`AppServerEventAdapter`
+converts them.
 
 Events and items are ``SimpleNamespace`` because ``_handle_event`` reads
 agent-message text with ``getattr``. Nested values stay plain dicts, so tool
@@ -24,13 +23,13 @@ from agent_bridge.usage_exhaustion import USAGE_EXHAUSTED, classify
 
 logger = logging.getLogger(__name__)
 
-# exec reports a stopped turn this way; the send treats it as an abort.
+# A stopped turn; the send treats it as an abort.
 ABORTED = "aborted"
 REASONING = "reasoning.delta"
 
 _CAMEL = re.compile(r"(?<!^)(?=[A-Z])")
 
-# app-server camelCase item fields the exec translation reads in snake_case.
+# app-server camelCase item fields the event translation reads in snake_case.
 _ITEM_ALIASES = {
     "aggregatedOutput": "aggregated_output",
     "exitCode": "exit_code",
@@ -53,11 +52,10 @@ def snake_item_type(item_type: str) -> str:
 
 
 def usage_from_token_usage(token_usage: Any) -> dict | None:
-    """The thread's running total in the exec ``usage`` shape.
+    """The thread's running total, in snake_case.
 
-    exec's ``turn.completed`` usage is the thread total, and the rollout
-    resolver (``rollout_usage``) reads it that way, so ``total`` is the
-    matching app-server figure, not ``last``.
+    The rollout resolver (``rollout_usage``) checks its per-call counts
+    against the thread total, so this is ``total``, not ``last``.
     """
     total = token_usage.get("total") if isinstance(token_usage, Mapping) else None
     if not isinstance(total, Mapping):
@@ -83,7 +81,7 @@ class AppServerEventAdapter:
         return SimpleNamespace(type=REASONING, text=separator + text)
 
     def adapt(self, note: Mapping[str, Any]) -> SimpleNamespace | None:
-        """The exec-style event for one notification, or ``None`` to skip it."""
+        """The bridge event for one notification, or ``None`` to skip it."""
         method = note.get("method")
         params = note.get("params") or {}
         if not isinstance(params, Mapping):
@@ -183,7 +181,7 @@ class AppServerEventAdapter:
 
 
 def _flat_change(change: Any) -> Any:
-    """``{"kind": {"type": "add"}}`` → ``{"kind": "add"}``, as exec reports it."""
+    """``{"kind": {"type": "add"}}`` → ``{"kind": "add"}``, the shape the UI reads."""
     if not isinstance(change, Mapping):
         return change
     flat = dict(change)
@@ -193,33 +191,7 @@ def _flat_change(change: Any) -> Any:
     return flat
 
 
-def app_server_input(prompt_input: Any) -> list[dict]:
-    """``turn/start`` input from the exec prompt (a string, or text and image parts)."""
-    if isinstance(prompt_input, str):
-        return [_text(prompt_input)]
-    parts: list[dict] = []
-    for part in prompt_input:
-        kind = _field(part, "type")
-        if kind == "text":
-            parts.append(_text(str(_field(part, "text") or "")))
-        elif kind == "local_image":
-            parts.append({"type": "localImage", "path": str(_field(part, "path") or "")})
-        else:
-            raise ValueError(f"unsupported codex input part: {kind!r}")
-    return parts
-
-
-def _text(text: str) -> dict:
-    return {"type": "text", "text": text, "text_elements": []}
-
-
-def _field(part: Any, name: str) -> Any:
-    if isinstance(part, Mapping):
-        return part.get(name)
-    return getattr(part, name, None)
-
-
-__all__ = ["ABORTED", "AppServerEventAdapter", "app_server_input", "snake_item_type",
+__all__ = ["ABORTED", "AppServerEventAdapter", "snake_item_type",
            "usage_from_token_usage"]
 
 

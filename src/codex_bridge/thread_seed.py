@@ -6,9 +6,8 @@ this module only writes them into a new provider thread as one briefing turn
 The items carry no system prompt: the send pastes the pinned prompt with the
 first real turn, exactly as it does for an unseeded fresh thread.
 
-Both transports resume the seeded thread by id, so exec bots seed through a
-short-lived app-server process too. The app-server binary is version-pinned;
-a binary without ``thread/inject_items`` fails the send loudly instead of
+The seeding process is short-lived; the turn then resumes the thread by id on
+its own. The app-server binary is version-pinned; a binary without ``thread/inject_items`` fails the send loudly instead of
 silently starting a blank thread.
 """
 from __future__ import annotations
@@ -35,12 +34,12 @@ def seed_items(messages: list[dict], framing: SeedFraming) -> list[dict]:
 
 
 async def seed_thread(
-    bridge: Any, codex: Any, overrides: tuple[str, ...], *,
+    bridge: Any, environment: dict[str, str], overrides: tuple[str, ...], *,
     model: str, cwd: str | None, messages: list[dict], framing: SeedFraming,
     timeout: float | None,
 ) -> str:
     """Start a thread, inject the seed, and return the new provider thread id."""
-    client = await bridge._open_app_server(codex, overrides)
+    client = await bridge._open_app_server(environment, overrides)
     try:
         options: dict[str, Any] = {
             "model": model, "approvalPolicy": "never", "sandbox": "danger-full-access",

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import json
@@ -26,7 +25,7 @@ TURN_IMAGES_KEY = "__turn_images__"
 
 
 class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
-    """Codex SDK event translation + tool/usage emission (TASK-555).
+    """Codex event translation + tool/usage emission (TASK-555).
 
     Split out of ``CodexBridge`` (TASK-555). Composed back on via
     inheritance, so ``self.*`` state set in ``CodexBridge.__init__`` and
@@ -35,61 +34,29 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
 
     SHELL_TOOL_NAMES = frozenset({"shell"})
 
-    async def _iter_events(self, streamed):
-        """Async-iterate ``streamed.events`` with a per-event timeout.
-
-        TimeoutError surfaces as a failed send. Exec already has the input,
-        so missing events cannot prove that replay would avoid duplicate tools.
-        """
-        agen = streamed.events.__aiter__()
-        while True:
-            try:
-                event = await asyncio.wait_for(
-                    agen.__anext__(),
-                    timeout=self._request_timeout,
-                )
-            except StopAsyncIteration:
-                return
-            except TimeoutError:
-                raise TimeoutError(
-                    f"No Codex events for {self._request_timeout}s — codex CLI may be hung"
-                )
-            yield event
-
-    @staticmethod
-    def _already_sent_done(seq: int, item_buffers: dict) -> bool:
-        # turn.completed handler sets this sentinel.
-        return bool(item_buffers.get("__done_emitted__"))
-
     @staticmethod
     def _build_prompt_input(
         message: str,
         attachments: list[dict],
         *,
         system_prompt: str | None = None,
-    ) -> tuple[Any, list[str]]:
-        """Compose the codex turn input from text + image attachments.
+    ) -> tuple[list[dict], list[str]]:
+        """Compose app-server turn input from text + image attachments.
 
-        Returns ``(prompt, tmp_paths)`` where ``tmp_paths`` are temp image
-        files the caller must clean up after the turn completes. Codex SDK
-        only accepts ``LocalImageInput`` (file path), not inline base64, so
-        attachments are decoded into a tempdir.
+        Returns ``(input, tmp_paths)`` where ``tmp_paths`` are temp image
+        files the caller must clean up after the turn completes: codex takes
+        images as local files, so attachments are decoded into a tempdir.
 
         ``system_prompt``, when supplied, is prepended to ``message``. The
         codex CLI has no separate system-prompt slot, so this is the only
         way the bot's persona/MCP-context reaches the agent.
         """
-        from openai_codex_sdk import LocalImageInput, TextInput
-
         text = message
         if system_prompt:
             text = f"{system_prompt}\n\n---\n\n{message}"
 
-        if not attachments:
-            return text, []
-
         tmp_paths: list[str] = []
-        items: list = [TextInput(type="text", text=text)]
+        items: list[dict] = [{"type": "text", "text": text, "text_elements": []}]
         for att in attachments:
             data = att.get("content")
             if not data:
@@ -115,7 +82,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             finally:
                 tmp.close()
             tmp_paths.append(tmp.name)
-            items.append(LocalImageInput(type="local_image", path=tmp.name))
+            items.append({"type": "localImage", "path": tmp.name})
 
         return items, tmp_paths
 
@@ -130,10 +97,11 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
 
     async def _turn_token_usage(
         self, usage_or_carrier: Any, *, thread: Any, model: str,
+        config_overrides: tuple[str, ...] = (),
     ) -> dict | None:
         """This turn's AgentEvent token_usage, or ``None`` (TASK-1319).
 
-        The SDK's ``turn.completed`` usage is the thread's running total, so
+        The ``turn.completed`` usage is the thread's running total, so
         it only serves to check the rollout, which holds the per-call counts
         (see ``rollout_usage``).
         """
@@ -146,10 +114,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         usage = turn.to_token_usage()
         info = await self._model_info.get(model)
         from .context_window import effective_context_window
-        from .exec_patch import CONFIG_OVERRIDES
 
         usage["context_window"] = effective_context_window(
-            info.get("context_window") or turn.context_window, CONFIG_OVERRIDES.get(),
+            info.get("context_window") or turn.context_window, config_overrides,
         )
         usage["max_output_tokens"] = info.get("max_output_tokens")
         return usage
@@ -179,28 +146,27 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         text_parts: list[str],
         item_text: dict[str, str],
         model: str,
-        actual_model_ref: list[str],
         resume_id: str | None,
         session_persisted: bool,
         item_buffers: dict[str, dict[str, Any]],
         thread: Any,
         thread_session_id: str | None = None,
         reset_evidence: CodexResetEvidence | None = None,
-    ) -> tuple[int, bool, Any]:
-        """Translate a single ``ThreadEvent`` into AgentEvents.
+        config_overrides: tuple[str, ...] = (),
+    ) -> tuple[int, bool]:
+        """Translate a single codex event into AgentEvents.
 
-        Returns ``(next_seq, did_persist_session, usage_or_none)``.
-        ``usage`` is non-None only on ``turn.completed``.
+        Returns ``(next_seq, did_persist_session)``.
         """
         et = getattr(event, "type", None) or self._dig(event, "type") or ""
         # Silence is not inactivity: tools can run before assistant text. The
         # synthetic app-server thread.started still precedes input submission.
         if et and et != "thread.started":
             item_buffers["__replay_unsafe__"] = True
-        # Structured reset proof is terminal exactly once. Drain trailing SDK
+        # Structured reset proof is terminal exactly once. Drain trailing
         # events, but never turn an error into success or duplicate its receipt.
         if reset_evidence is not None and item_buffers.get("__done_emitted__"):
-            return seq, False, None
+            return seq, False
 
         # ---- thread.started: capture thread_id, persist on first turn ----
         if et == "thread.started":
@@ -223,12 +189,8 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                             thread_session_id, bot_slug,
                             str(thread_id), model,
                         )
-                    return seq, True, None
-            return seq, False, None
-
-        # ---- turn.started: no-op ----
-        if et == "turn.started":
-            return seq, False, None
+                    return seq, True
+            return seq, False
 
         # ---- turn.completed: ASSISTANT_DONE with usage ----
         if et == "turn.completed":
@@ -243,7 +205,8 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             usage = getattr(event, "usage", None) or self._dig(event, "usage")
             full_text = "".join(text_parts)
             token_usage = await self._turn_token_usage(
-                usage, thread=thread, model=actual_model_ref[0],
+                usage, thread=thread, model=model,
+                config_overrides=config_overrides,
             )
 
             seq += 1
@@ -251,13 +214,13 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 request_id, session_key, seq,
                 kind=AgentEventKind.ASSISTANT_DONE,
                 text=full_text,
-                model=actual_model_ref[0],
+                model=model,
                 token_usage=token_usage,
                 extra_raw={"new_session_ack": reset_ack} if reset_ack else None,
                 attachments=item_buffers.get(TURN_IMAGES_KEY) or None,
             )
             item_buffers["__done_emitted__"] = True
-            return seq, False, usage
+            return seq, False
 
         # ---- turn.failed: ERROR ----
         if et == "turn.failed":
@@ -272,11 +235,11 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 request_id, session_key, seq,
                 kind=AgentEventKind.ERROR,
                 text=str(err_msg),
-                model=actual_model_ref[0],
+                model=model,
                 extra_raw=codex_failure_raw(err),
             )
             item_buffers["__done_emitted__"] = True
-            return seq, False, None
+            return seq, False
 
         if et == "reasoning.delta":
             text = getattr(event, "text", "") or ""
@@ -287,14 +250,14 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                     kind=AgentEventKind.REASONING_DELTA,
                     text=text,
                 )
-            return seq, False, None
+            return seq, False
 
         # ---- item events: started / updated / completed --------------------
         item = getattr(event, "item", None) or self._dig(event, "item")
 
         if et == "item.started":
             if item is None:
-                return seq, False, None
+                return seq, False
             item_type = getattr(item, "type", None) or self._dig(item, "type") or ""
             item_id = getattr(item, "id", None) or self._dig(item, "id") or ""
 
@@ -311,7 +274,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                         kind=AgentEventKind.ASSISTANT_DELTA,
                         text=initial,
                     )
-                return seq, False, None
+                return seq, False
 
             if item_type in ("commandExecution", "command_execution"):
                 # TASK-2023: make the trees this command names snapshot
@@ -328,11 +291,11 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             seq = self._emit_tool_start(
                 item, request_id, session_key, seq, item_buffers,
             )
-            return seq, False, None
+            return seq, False
 
         if et == "item.updated":
             if item is None:
-                return seq, False, None
+                return seq, False
             item_type = getattr(item, "type", None) or self._dig(item, "type") or ""
             item_id = getattr(item, "id", None) or self._dig(item, "id") or ""
 
@@ -349,23 +312,11 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                         kind=AgentEventKind.ASSISTANT_DELTA,
                         text=delta,
                     )
-                return seq, False, None
-
-            if item_type == "command_execution":
-                # Buffer aggregated_output growth for the eventual TOOL_END.
-                aggregated = (
-                    getattr(item, "aggregated_output", None)
-                    or self._dig(item, "aggregated_output")
-                    or ""
-                )
-                if aggregated:
-                    buf = item_buffers.setdefault(item_id, {})
-                    buf["aggregated_output"] = aggregated
-            return seq, False, None
+            return seq, False
 
         if et == "item.completed":
             if item is None:
-                return seq, False, None
+                return seq, False
             item_type = getattr(item, "type", None) or self._dig(item, "type") or ""
             item_id = getattr(item, "id", None) or self._dig(item, "id") or ""
 
@@ -385,34 +336,16 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                             kind=AgentEventKind.ASSISTANT_DELTA,
                             text=delta,
                         )
-                return seq, False, None
+                return seq, False
 
             await self._persist_mcp_images(item, session_key, item_buffers)
             seq = self._emit_tool_end(
                 item, request_id, session_key, seq, item_buffers, text_parts,
             )
-            return seq, False, None
-
-        # ---- error event ----
-        if et == "error":
-            err_msg = (
-                getattr(event, "message", None)
-                or self._dig(event, "message")
-                or "Codex stream error"
-            )
-            seq += 1
-            self._publish_event(
-                request_id, session_key, seq,
-                kind=AgentEventKind.ERROR,
-                text=str(err_msg),
-                model=actual_model_ref[0],
-            )
-            if reset_evidence is not None:
-                item_buffers["__done_emitted__"] = True
-            return seq, False, None
+            return seq, False
 
         logger.debug("Unhandled Codex event: type=%s", et)
-        return seq, False, None
+        return seq, False
 
     def _emit_tool_start(
         self,
@@ -428,7 +361,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         to Claude tool names). The UI's provider-aware tool-render registry
         dispatches on (provider="codex", tool_name) so each item type can
         render its true shape — e.g. ``file_change`` carries only
-        ``path + kind`` (no diff content, since the SDK doesn't ship it).
+        ``path + kind`` (no diff content, since codex doesn't ship it).
         """
         item_type = self._dig(item, "type") or self._dig(item, "kind") or ""
         item_id = self._dig(item, "id") or ""
@@ -499,7 +432,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
     ) -> int:
         """Emit one ``file_change`` TOOL_START per touched file.
 
-        The codex SDK exposes ``file_change`` items as ``{path, kind}`` per
+        Codex reports ``file_change`` items as ``{path, kind}`` per
         change — no diff content, no before/after text. We pass that
         through verbatim; the UI's ``FileChangeBody`` (registered for
         ``provider="codex", tool_name="file_change"``) renders just the
@@ -556,13 +489,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             return seq
 
         if item_type in ("commandExecution", "command_execution"):
-            # The completed item is authoritative; buffered updates may be partial.
-            output = (
-                self._dig(item, "aggregated_output")
-                or self._dig(item, "aggregatedOutput")
-                or buf.get("aggregated_output")
-                or "".join(buf.get("output", []))
-            )
+            output = self._dig(item, "aggregated_output") or ""
             exit_code = self._dig(item, "exit_code") or self._dig(item, "exitCode") or 0
             duration_ms = self._dig(item, "duration_ms") or self._dig(item, "durationMs") or 0
             try:

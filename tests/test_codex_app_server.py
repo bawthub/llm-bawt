@@ -8,7 +8,9 @@ pinned 0.180.0 schema.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+from pathlib import Path
 
 import pytest
 
@@ -24,10 +26,12 @@ from codex_bridge.app_server import (
     AppServerVersionMismatch,
     CodexAppServerRun,
     JsonRpcStdioClient,
+    read_event_line,
     server_version,
     spawn_app_server,
 )
-from codex_bridge.app_server_events import ABORTED, AppServerEventAdapter, app_server_input
+from codex_bridge.app_server_events import ABORTED, AppServerEventAdapter
+from codex_bridge.event_ops import CodexEventMixin
 from codex_bridge.process_ledger import ProcessLedger, bind_ledger
 from tests import codex_app_server_fake as fake
 
@@ -48,7 +52,7 @@ async def _start_turn(client, cwd):
     opened = await client.request("thread/start", {"model": "m", "approvalPolicy": "never",
                                                    "sandbox": "danger-full-access", "cwd": cwd})
     started = await client.request("turn/start", {"threadId": opened["thread"]["id"],
-                                                  "input": app_server_input("hello")})
+                                                  "input": CodexEventMixin._build_prompt_input("hello", [])[0]})
     return opened["thread"]["id"], started["turn"]["id"]
 
 
@@ -427,9 +431,51 @@ def test_retry_errors_and_unknown_notes_are_skipped():
 
 
 def test_prompt_input_maps_text_and_images():
-    assert app_server_input("hi") == [{"type": "text", "text": "hi", "text_elements": []}]
-    parts = app_server_input([{"type": "text", "text": "see"}, {"type": "local_image", "path": "/tmp/a.png"}])
-    assert parts == [{"type": "text", "text": "see", "text_elements": []},
-                     {"type": "localImage", "path": "/tmp/a.png"}]
-    with pytest.raises(ValueError, match="unsupported"):
-        app_server_input([{"type": "audio"}])
+    png = b"\x89PNG fake"
+    parts, paths = CodexEventMixin._build_prompt_input(
+        "see", [{"mimeType": "image/png", "content": base64.b64encode(png).decode()},
+                {"mimeType": "image/png", "content": "not base64!"}], system_prompt="SYSTEM")
+    try:
+        (path,) = paths
+        assert parts == [{"type": "text", "text": "SYSTEM\n\n---\n\nsee", "text_elements": []},
+                         {"type": "localImage", "path": path}]
+        assert Path(path).read_bytes() == png
+    finally:
+        CodexEventMixin._cleanup_tmp_files(paths)
+
+
+# ---- reading event lines ---------------------------------------------------------
+# 2026-10-23: a screenshot tool result arrived as one >1 MiB line, readline()
+# raised past the reader's limit, and the whole turn was killed.
+
+
+def _reader(data: bytes) -> asyncio.StreamReader:
+    reader = asyncio.StreamReader(limit=64)
+    reader.feed_data(data)
+    reader.feed_eof()
+    return reader
+
+
+async def _drain(reader: asyncio.StreamReader) -> list[bytes]:
+    lines = []
+    while line := await read_event_line(reader):
+        lines.append(line)
+    return lines
+
+
+@pytest.mark.asyncio
+async def test_line_longer_than_the_reader_limit_is_read_whole():
+    big = b"x" * (3 * 1024 * 1024) + b"\n"
+    assert await _drain(_reader(b"a\n" + big + b"b\n")) == [b"a\n", big, b"b\n"]
+
+
+@pytest.mark.asyncio
+async def test_unterminated_tail_and_eof_match_readline():
+    assert await _drain(_reader(b"one\n" + b"y" * 300)) == [b"one\n", b"y" * 300]
+    assert await read_event_line(_reader(b"")) == b""
+
+
+@pytest.mark.asyncio
+async def test_line_over_the_hard_cap_fails_closed():
+    with pytest.raises(RuntimeError, match="exceeded 1000 bytes"):
+        await read_event_line(_reader(b"z" * 5000 + b"\n"), max_bytes=1000)

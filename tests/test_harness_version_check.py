@@ -21,7 +21,6 @@ LATEST = {
     "claude-agent-sdk": "0.2.177",
     "openai-codex": "0.163.0",
     "openai-codex-cli-bin": "0.163.0",
-    "openai-codex-sdk": "0.1.11",
 }
 
 
@@ -64,7 +63,7 @@ def pins(tmp_path):
     path = tmp_path / "constraints.txt"
     path.write_text(
         "# pins\nclaude-agent-sdk==0.2.176\nhttpx==0.28.1\nopenai-codex==0.163.0\n"
-        "openai-codex-cli-bin==0.163.0\nopenai-codex-sdk==0.1.11\n"
+        "openai-codex-cli-bin==0.163.0\n"
     )
     return str(path)
 

@@ -90,7 +90,6 @@ def bridge_command(
         ),
         "responses_strict_tools": config.get("responses_strict_tools") is True,
         "responses_apply_patch": apply_patch if apply_patch in ("freeform", "function") else None,
-        "codex_transport": _text(config.get("codex_transport")),
         "mcp_tool_timeout_ms": _number(config.get("mcp_tool_timeout_ms")),
         "question_answer_wait_seconds": config.get("question_answer_wait_seconds"),
         "prompt_cache_ttl": config.get("prompt_cache_ttl"),

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -19,18 +18,70 @@ TASK = "  /newspaper is literal task text.\nKeep these bytes.  "
 ANSWER = "The task answer, not a reset confirmation."
 
 
+def answer(text):
+    return {"method": "item/completed", "params": {"item": {
+        "type": "agentMessage", "id": "reply", "text": text}}}
+
+
+def turn_completed(status="completed", error=None):
+    turn = {"id": "turn-1", "status": status, **({"error": {"message": error}} if error else {})}
+    return {"method": "turn/completed", "params": {"turn": turn}}
+
+
+class ScriptedAppServer:
+    """One turn's app-server client: opens a thread, then plays ``state.script``.
+
+    An exception in the script is raised where the bridge would read the next
+    notification; an exhausted script is app-server exiting.
+    """
+
+    def __init__(self, state):
+        self.state = state
+        self._notes = iter(state.script)
+        self._close_task = None
+
+    async def request(self, method, params, *, timeout=None):
+        if method == "turn/start":
+            (part,) = params["input"]
+            assert part["type"] == "text"
+            self.state.prompts.append(part["text"])
+            return {"turn": {"id": "turn-1"}}
+        params = dict(params)
+        if method == "thread/resume":
+            thread_id = params.pop("threadId")
+            self.state.threads.resume(thread_id, params)
+        else:
+            assert method == "thread/start"
+            thread_id = self.state.provider_id
+            self.state.threads.start(params)
+        if self.state.open_error is not None:
+            raise self.state.open_error
+        return {"thread": {"id": thread_id}}
+
+    async def next_notification(self, timeout):
+        note = next(self._notes, None)
+        if isinstance(note, BaseException):
+            raise note
+        if self.state.abort:
+            self.state.bridge._session_queue.cancel_event("review-bot:operator").set()
+        return note
+
+    def add_observer(self, observer):
+        pass
+
+    def stderr_tail(self):
+        return ""
+
+    def close(self):
+        if self._close_task is None:
+            self._close_task = asyncio.ensure_future(asyncio.sleep(0, result="closed"))
+        return self._close_task
+
+
 @pytest.fixture
 def harness(monkeypatch):
-    state = SimpleNamespace(events=[], writes=[], script=[], provider_id="fresh-provider",
-                            put_status=200, prompts=[], abort=False, receipts=[])
-    controller = SimpleNamespace(signal=object(), abort=MagicMock())
-    abort_error = type("AbortError", (Exception,), {})
-    monkeypatch.setitem(sys.modules, "openai_codex_sdk", SimpleNamespace(
-        AbortController=lambda: controller, AbortError=abort_error,
-        LocalImageInput=SimpleNamespace, TextInput=SimpleNamespace,
-    ))
-    state.abort_error = abort_error
-    state.controller = controller
+    state = SimpleNamespace(events=[], writes=[], provider_id="fresh-provider", put_status=200,
+                            prompts=[], abort=False, receipts=[], open_error=None)
 
     def handle_http(request):
         if request.method == "POST":  # continuity receipt (TASK-1579)
@@ -46,55 +97,30 @@ def harness(monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_class(
         transport=httpx.MockTransport(handle_http), **kwargs,
     ))
+    monkeypatch.setattr("codex_bridge.command_ops.validate_auth_json", lambda: None)
     publisher = MagicMock()
     publisher.publish_run_event.side_effect = lambda _request, event: state.events.append(event)
     bridge = CodexBridge(publisher, app_api_url="http://test-app", cwd="/tmp")
     bridge._model_info.get = AsyncMock(return_value={})
+    bridge._open_app_server = AsyncMock(side_effect=lambda *args: ScriptedAppServer(state))
     state.bridge = bridge
     state.publisher = publisher
     state.redis = SimpleNamespace(xack=AsyncMock())
-    thread = SimpleNamespace(id=None)
-
-    async def events():
-        for event in state.script:
-            if callable(event):
-                event = event()
-            if isinstance(event, BaseException):
-                raise event
-            if state.abort:
-                bridge._session_queue.cancel_event("review-bot:operator").set()
-            yield event
-
-    async def run_streamed(prompt, options):
-        assert options == {"signal": controller.signal}
-        state.prompts.append(prompt)
-        thread.id = state.provider_id
-        return SimpleNamespace(events=events())
-
-    thread.run_streamed = run_streamed
-    state.thread = thread
-    state.sdk = SimpleNamespace(start_thread=MagicMock(return_value=thread),
-                                resume_thread=MagicMock(return_value=thread))
-    bridge._ensure_codex = MagicMock(return_value=state.sdk)
+    state.threads = SimpleNamespace(start=MagicMock(), resume=MagicMock())
     state.fields = {
         "request_id": "reset-run", "session_key": "review-bot:operator", "bot_id": "review-bot",
         "message": TASK, "model": "codex-fixture", "trigger_message_id": "task-trigger",
         "thread_session_id": "successor-thread", "thread_resume_id": "previous-provider",
         "bridge_reset_action": "reset_follow_up", "inject_messages": "[]",
     }
-    state.script = [
-        SimpleNamespace(type="thread.started", thread_id="fresh-provider"),
-        SimpleNamespace(type="item.completed", item=SimpleNamespace(
-            type="agent_message", id="reply", text=ANSWER)),
-        SimpleNamespace(type="turn.completed", usage=None),
-    ]
+    state.script = [answer(ANSWER), turn_completed()]
     return state
 
 
 def send(state):
     asyncio.run(state.bridge._handle_send(state.fields, "redis-message", state.redis))
     state.redis.xack.assert_awaited_once()
-    # No codex process was ledgered (the SDK is faked) and nothing was
+    # No codex process was ledgered (app-server is faked) and nothing was
     # cancelled, so nothing the send started is known to be running.
     state.publisher.publish_run_done.assert_called_once_with(
         state.fields["request_id"], teardown=TeardownReport(exited=True))
@@ -112,21 +138,13 @@ def test_send_merges_per_run_compact_threshold_with_skill_overrides(
     harness, monkeypatch, threshold, expected,
 ):
     from agent_bridge import skill_codex
-    from codex_bridge.exec_patch import CONFIG_OVERRIDES
 
     monkeypatch.setattr(skill_codex, "codex_config_overrides",
                         lambda *a, **kw: ["skills.bundled.enabled=false"])
     harness.fields["compact_threshold"] = threshold
-    observed = []
-    original = harness.thread.run_streamed
-
-    async def streamed(prompt, options):
-        observed.append(CONFIG_OVERRIDES.get())
-        return await original(prompt, options)
-
-    harness.thread.run_streamed = streamed
     send(harness)
-    assert observed == [expected]
+    (opened,) = harness.bridge._open_app_server.call_args_list
+    assert opened.args[1] == expected
 
 
 def assert_no_ack(state):
@@ -135,13 +153,10 @@ def assert_no_ack(state):
     state.publisher.publish_unified_event.assert_not_called()
 
 
-@pytest.mark.parametrize("started", [True, False])
-def test_clean_follow_up_proves_exact_binding_and_keeps_task_answer(harness, started):
-    if not started:
-        harness.script.pop(0)
+def test_clean_follow_up_proves_exact_binding_and_keeps_task_answer(harness):
     events = send(harness)
-    harness.sdk.start_thread.assert_called_once()
-    harness.sdk.resume_thread.assert_not_called()
+    harness.threads.start.assert_called_once()
+    harness.threads.resume.assert_not_called()
     assert harness.prompts == [TASK]
     assert harness.writes == [(
         "http://test-app/v1/sessions/successor-thread/agent-session-key?bot_id=review-bot",
@@ -162,15 +177,13 @@ def test_auth_failure_refreshes_app_bundle_without_replaying_turn(harness, monke
     refresh = MagicMock(return_value=True)
     monkeypatch.setattr("codex_bridge.command_ops.materialize_auth_from_broker", refresh)
     monkeypatch.setenv("LLM_BAWT_API_URL", "http://app.invalid")  # enables the pre-turn copy
-    harness.bridge._supervisor_teardown = MagicMock()
     harness.script = [RuntimeError("invalid_grant: stale local refresh token")]
 
     events = send(harness)
 
     # Once before the turn (TASK-2974), once after the auth failure.
     assert refresh.call_count == 2
-    harness.bridge._supervisor_teardown.assert_called_once()
-    harness.sdk.start_thread.assert_called_once()
+    harness.threads.start.assert_called_once()
     assert len(harness.prompts) == 1
     assert len(events) == 1 and events[0].kind == AgentEventKind.ERROR
     # The app keys its credential audit and reconnect alert on this contract.
@@ -179,13 +192,7 @@ def test_auth_failure_refreshes_app_bundle_without_replaying_turn(harness, monke
     assert_no_ack(harness)
 
 
-def test_thread_started_identity_is_sufficient_when_sdk_property_missing(harness):
-    harness.provider_id = None
-    send(harness)
-    assert harness.events[-1].raw["new_session_ack"]["provider_session_id"] == "fresh-provider"
-
-
-@pytest.mark.parametrize("mode", ["http-error", "missing-api", "no-id", "reused-id", "changed-id"])
+@pytest.mark.parametrize("mode", ["http-error", "missing-api", "no-id", "reused-id"])
 def test_unverified_binding_fails_closed_without_retry(harness, mode):
     if mode == "http-error":
         harness.put_status = 503
@@ -193,17 +200,13 @@ def test_unverified_binding_fails_closed_without_retry(harness, mode):
         harness.bridge._app_api_url = ""
     elif mode == "no-id":
         harness.provider_id = None
-        harness.script.pop(0)
-    elif mode == "reused-id":
-        harness.provider_id = "previous-provider"
-        harness.script[0].thread_id = "previous-provider"
     else:
-        harness.provider_id = "different-provider"
+        harness.provider_id = "previous-provider"
     send(harness)
     assert_no_ack(harness)
     assert harness.events[-1].kind == AgentEventKind.ERROR
-    harness.sdk.start_thread.assert_called_once()
-    harness.sdk.resume_thread.assert_not_called()
+    harness.threads.start.assert_called_once()
+    harness.threads.resume.assert_not_called()
 
 
 @pytest.mark.parametrize("field,value", [
@@ -216,11 +219,11 @@ def test_unverified_binding_fails_closed_without_retry(harness, mode):
     ("inject_messages", '{"not":"messages"}'),
     ("inject_messages", "not-json"),
 ])
-def test_invalid_reset_rejected_before_sdk_construction(harness, field, value):
+def test_invalid_reset_rejected_before_codex_starts(harness, field, value):
     harness.fields[field] = value
     send(harness)
     assert_no_ack(harness)
-    harness.bridge._ensure_codex.assert_not_called()
+    harness.bridge._open_app_server.assert_not_called()
     assert not harness.prompts and not harness.writes
     assert harness.events[-1].kind == AgentEventKind.ERROR
 
@@ -230,20 +233,20 @@ def test_incomplete_follow_up_never_acknowledges_or_replays(harness, failure):
     if failure == "eof":
         harness.script.pop()
     elif failure == "failed":
-        harness.script[-1] = SimpleNamespace(type="turn.failed", error={"message": "task failed"})
+        harness.script[-1] = turn_completed("failed", "task failed")
     elif failure == "abort":
-        harness.script[-1] = harness.abort_error("aborted")
+        harness.script[-1] = turn_completed("interrupted")
     elif failure == "cancel":
         harness.abort = True
     else:
-        # Fail before any assistant text, where legacy session retry would run.
-        harness.script = [TimeoutError("timeout") if failure == "timeout"
-                          else RuntimeError("thread not found")]
+        # Fail before the input is sent, where legacy session retry would run.
+        harness.open_error = (TimeoutError("timeout") if failure == "timeout"
+                              else RuntimeError("thread not found"))
     send(harness)
     assert_no_ack(harness)
-    harness.sdk.start_thread.assert_called_once()
-    harness.sdk.resume_thread.assert_not_called()
-    assert harness.prompts == [TASK]
+    harness.threads.start.assert_called_once()
+    harness.threads.resume.assert_not_called()
+    assert harness.prompts == ([] if harness.open_error else [TASK])
 
 
 def standalone(harness):
@@ -253,7 +256,7 @@ def standalone(harness):
 def test_standalone_clean_reset_does_not_invent_a_provider_turn(harness):
     standalone(harness)
     events = send(harness)
-    harness.bridge._ensure_codex.assert_not_called()
+    harness.bridge._open_app_server.assert_not_called()
     assert not harness.prompts and not harness.writes
     assert len(events) == 1 and events[0].kind == AgentEventKind.ASSISTANT_DONE
     assert events[0].raw == {"new_session_ack": {
@@ -298,7 +301,7 @@ def test_standalone_reset_rejects_unproven_clean_state(harness, field, value):
     harness.fields[field] = value
     send(harness)
     assert_no_ack(harness)
-    harness.bridge._ensure_codex.assert_not_called()
+    harness.bridge._open_app_server.assert_not_called()
 
 
 def test_standalone_ack_waits_for_existing_session_work(harness):
@@ -322,7 +325,7 @@ def test_standalone_ack_waits_for_existing_session_work(harness):
 
     asyncio.run(run())
     assert len(harness.events) == 1 and harness.events[0].raw["new_session_ack"]["clean_start"]
-    harness.bridge._ensure_codex.assert_not_called()
+    harness.bridge._open_app_server.assert_not_called()
     harness.redis.xack.assert_awaited_once()
     assert not harness.bridge._trigger_message_ids
 
@@ -377,28 +380,20 @@ def test_standalone_codex_receipt_requires_empty_successor_binding(harness, rig,
             assert conn.execute(text("""
                 SELECT count(*) FROM new_session_event_outbox WHERE delivery_id=:id
             """), {"id": record.id}).scalar_one() == 1
-    harness.bridge._ensure_codex.assert_not_called()
+    harness.bridge._open_app_server.assert_not_called()
     assert deliveries.claim_next(rig.bot, claim_owner="replay", steer_capable=False) is None
 
 
-@pytest.mark.parametrize("terminal", ["turn.failed", "error"])
-def test_error_terminal_cannot_be_followed_by_reset_ack(harness, terminal):
-    harness.script.insert(1, SimpleNamespace(type=terminal, message="failed", error={"message": "failed"}))
+def test_failed_turn_cannot_be_followed_by_reset_ack(harness):
+    harness.script.insert(1, turn_completed("failed", "failed"))
     send(harness)
     assert_no_ack(harness)
 
 
 def test_repeated_completion_emits_one_ack(harness):
-    harness.script.append(SimpleNamespace(type="turn.completed", usage=None))
+    harness.script.append(turn_completed())
     send(harness)
     assert sum(bool(event.raw.get("new_session_ack")) for event in harness.events) == 1
-
-
-def test_second_thread_started_cannot_change_provider_identity(harness):
-    harness.script.insert(1, SimpleNamespace(type="thread.started", thread_id="different-provider"))
-    send(harness)
-    assert_no_ack(harness)
-    assert len(harness.writes) == 1
 
 
 @pytest.mark.parametrize("message,is_reset,expected", [
@@ -420,8 +415,8 @@ def test_codex_legacy_new_requires_exact_command_token(harness, message, is_rese
     send(harness)
     reset = is_reset and not explicit
     assert harness.prompts == [expected if reset else message]
-    assert harness.sdk.start_thread.call_count == int(reset)
-    assert harness.sdk.resume_thread.call_count == int(not reset)
+    assert harness.threads.start.call_count == int(reset)
+    assert harness.threads.resume.call_count == int(not reset)
     assert harness.publisher.publish_unified_event.call_count == int(reset)
 
 
@@ -429,10 +424,10 @@ def test_ordinary_resumed_turn_keeps_existing_behavior(harness):
     harness.fields.pop("bridge_reset_action")
     harness.fields["message"] = "ordinary task"
     send(harness)
-    harness.sdk.start_thread.assert_not_called()
-    harness.sdk.resume_thread.assert_called_once_with("previous-provider", {
-        "model": "codex-fixture", "working_directory": "/tmp", "approval_policy": "never",
-        "sandbox_mode": "danger-full-access", "skip_git_repo_check": True,
+    harness.threads.start.assert_not_called()
+    harness.threads.resume.assert_called_once_with("previous-provider", {
+        "excludeTurns": True, "model": "codex-fixture", "approvalPolicy": "never",
+        "sandbox": "danger-full-access", "cwd": "/tmp",
     })
     assert harness.prompts == ["ordinary task"] and not harness.writes
     assert harness.events[-1].kind == AgentEventKind.ASSISTANT_DONE
@@ -463,7 +458,7 @@ def test_native_codex_ack_requires_exact_persisted_policy_binding(harness, rig, 
         session_key=rig.bot, thread_session_id=claim.new_session_id,
         trigger_message_id=claim.user_message_id, message=TASK_TEXT,
     )
-    harness.script[1].item.text = TASK_REPLY
+    harness.script[0] = answer(TASK_REPLY)
     events = send(harness)
     done = next(event for event in events if event.kind == AgentEventKind.ASSISTANT_DONE)
     assert harness.prompts == [TASK_TEXT] and done.text == TASK_REPLY

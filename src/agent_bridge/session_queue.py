@@ -86,7 +86,7 @@ class SessionQueue:
         # Opaque per-session run handles.
         # - Claude Code bridge stores its ClaudeActiveRun for chat.steer; abort
         #   cancels the send task, which owns the subprocess teardown.
-        # - Codex bridge stores an AbortController and abort calls `.abort()`.
+        # - Codex bridge stores its CodexAppServerRun for chat.steer and chat.abort.
         # Keep this registry duck-typed so shared agent_bridge code does not
         # import SDK-specific classes.
         self._active_clients: dict[str, Any] = {}
@@ -398,8 +398,8 @@ class SessionQueue:
 
         The handle is bridge-specific: Claude Code stores its
         ``ClaudeActiveRun`` (steer target; abort cancels the send task, which
-        owns the teardown); Codex stores an ``AbortController`` and abort
-        calls ``abort()``.
+        owns the teardown); Codex stores its ``CodexAppServerRun`` (steer
+        target; abort interrupts the turn first).
         """
         self._active_clients[session_key] = client
 

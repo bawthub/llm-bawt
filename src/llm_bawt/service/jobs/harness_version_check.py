@@ -33,7 +33,6 @@ DEFAULT_PACKAGES = (
     "claude-agent-sdk",
     "openai-codex",
     "openai-codex-cli-bin",
-    "openai-codex-sdk",
 )
 TITLE_PREFIX = "Agent harness upgrades available"
 SDK_CHANGELOG_URL = (

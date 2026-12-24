@@ -1,9 +1,8 @@
-"""Codex bridge: Redis command listener + Codex SDK event translator.
+"""Codex bridge: Redis command listener + codex app-server event translator.
 
-Mirrors ``src/claude_code_bridge/bridge.py`` but talks to the OpenAI Codex
-SDK (``openai_codex_sdk``) instead of the Claude Agent SDK. Architectural
-decisions are documented in the project's contextPrompt and the section
-headers below.
+Mirrors ``src/claude_code_bridge/bridge.py`` but runs each turn on
+``codex app-server`` (:mod:`codex_bridge.app_server`) instead of the Claude
+Agent SDK.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from pathlib import Path
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.session_queue import SessionQueue
 
-from .transport import CodexTransport, validate_auth_json
 from .rollout_usage import RolloutUsageReader
 from ._bridge_helpers import (
     _ModelInfoCache,
@@ -36,8 +34,8 @@ class CodexBridge(
     CodexCommandMixin,
     CodexEventMixin,
 ):
-    """Reads chat.send commands from Redis, runs them through the Codex
-    SDK, and publishes AgentEvent-formatted results back to Redis."""
+    """Reads chat.send commands from Redis, runs them on codex
+    app-server, and publishes AgentEvent-formatted results back to Redis."""
 
     DEFAULT_REQUEST_TIMEOUT = 900
 
@@ -77,7 +75,7 @@ class CodexBridge(
         self._cleanup_task: asyncio.Task | None = None
         self._redis = None
         self._session_queue = SessionQueue()
-        self._transport = CodexTransport(codex_bin=codex_bin)
+        self._codex_bin = codex_bin
         self._model_info = _ModelInfoCache(app_api_url)
         self._rollout_usage = RolloutUsageReader()
         # request_id → frontend user-message UUID, populated in _handle_send
@@ -110,29 +108,8 @@ class CodexBridge(
                     await task
                 except (asyncio.CancelledError, Exception):
                     pass
-        self._transport.reset()
         self._publisher.close()
         logger.info("CodexBridge stopped")
-
-    # ----- TASK-204: supervisor / self-heal -------------------------------
-
-    def _ensure_codex(self):
-        """Return the shared ``Codex`` SDK handle (lazy-built on first use)."""
-        return self._transport.ensure_codex()
-
-    def _supervisor_teardown(self) -> None:
-        """Drop the cached ``Codex`` so the next ensure rebuilds.
-
-        Re-validates auth.json defensively — useful when a fresh
-        ``codex login`` is the recovery path. The codex Rust binary is
-        spawned per-turn, so there's no subprocess to kill here; the next
-        ``run_streamed`` will pick up the rewritten ``auth.json`` on disk.
-        """
-        try:
-            validate_auth_json()
-        except RuntimeError as e:
-            logger.warning("auth.json still invalid during teardown: %s", e)
-        self._transport.reset()
 
     # ----- TASK-209: cache cleanup --------------------------------------
 

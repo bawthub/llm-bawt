@@ -7,12 +7,12 @@ Environment:
     LLM_BAWT_REDIS_URL              — Redis connection; falls back to REDIS_URL, then redis://localhost:6379/0
     LLM_BAWT_API_URL                — main app base URL for /v1/bots calls
     CODEX_AUTH_PATH                 — auth.json path (default /home/bridge/.codex/auth.json)
-    CODEX_HOME                      — exported as CODEX_HOME for the SDK (default /home/bridge/.codex)
+    CODEX_HOME                      — exported as CODEX_HOME for codex (default /home/bridge/.codex)
     CODEX_MODEL                     — default model when chat.send omits it
     CODEX_BACKEND_NAME              — backend filter on commands stream (default 'codex')
     CODEX_BRIDGE_HEALTH_PORT        — HTTP port for /health + /models (default 8682)
     CODEX_BRIDGE_LOG_LEVEL          — log level (default INFO)
-    CODEX_BRIDGE_REQUEST_TIMEOUT    — per-call SDK timeout, seconds (default 900)
+    CODEX_BRIDGE_REQUEST_TIMEOUT    — per-turn timeout, seconds (default 900)
     CODEX_BRIDGE_CWD                — codex thread cwd (default /home/bridge/dev)
     CODEX_BIN                       — explicit codex binary path (default bundled)
     CODEX_LOCAL_PLUGINS_ENABLED     — stage repo-managed local plugins into ~/.agents + ~/plugins
@@ -40,10 +40,8 @@ from agent_bridge.health_http import serve_health
 
 from .auth_broker import ensure_auth_file
 from .bridge import CodexBridge
-from .exec_patch import install as install_exec_patch
 from .local_plugins import install_repo_local_plugins
-from .parser_patch import install as install_parser_patch
-from .transport import auth_path, scrub_api_key_env, validate_auth_json
+from .transport import auth_path, codex_executable, scrub_api_key_env, validate_auth_json
 
 logger = logging.getLogger("codex_bridge")
 
@@ -62,18 +60,16 @@ async def _codex_client_version() -> str:
     """Report the installed codex CLI version to the backend's /models gate.
 
     Order: explicit ``CODEX_CLIENT_VERSION`` env override → the real binary's
-    ``--version`` (so a host ``npm update @openai/codex`` auto-unlocks newer
-    models with no code/env change) → a sane fallback. Never fake a version the
+    ``--version`` → a sane fallback. Never fake a version the
     binary can't back up: the backend would list models the 5.5-era binary
     can't actually run.
     """
     override = os.getenv("CODEX_CLIENT_VERSION")
     if override:
         return override.strip()
-    bin_path = os.getenv("CODEX_BIN") or "codex"
     try:
         proc = await asyncio.create_subprocess_exec(
-            bin_path, "--version",
+            codex_executable(os.getenv("CODEX_BIN")), "--version",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -92,10 +88,7 @@ async def _fetch_codex_models() -> list[dict]:
 
     Source of truth is the codex backend's own ``/models`` endpoint — the exact
     surface the codex CLI hits — reached over plain HTTP with the ChatGPT OAuth
-    bearer. We deliberately do NOT use the SDK: the installed package is
-    ``openai_codex_sdk`` and its ``Codex`` class exposes no ``models()`` method,
-    so the old ``from openai_codex import AsyncCodex`` path always 503'd and the
-    app silently fell back to a stale hardcoded catalog.
+    bearer.
 
     The proxy's ``OpenAIChatGPTAdapter`` handles token load + auto-refresh and
     supplies the mandatory ``chatgpt-account-id`` header. Returns dicts carrying
@@ -157,15 +150,11 @@ def main() -> None:
         stream=sys.stdout,
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    # Patch the SDK's strict-literal parser so a single mismatched item
-    # status doesn't kill the whole turn (see parser_patch.py).
-    install_parser_patch()
-    install_exec_patch()
     from agent_bridge.command_limits import limit_command_memory  # TASK-3901
 
     limit_command_memory()
 
-    # --- TASK-204: scrub API key env vars before constructing the SDK ---
+    # --- TASK-204: scrub API key env vars before anything starts codex ---
     scrubbed = scrub_api_key_env()
     if scrubbed:
         logger.warning(
@@ -173,7 +162,7 @@ def main() -> None:
             ", ".join(scrubbed),
         )
 
-    # --- TASK-204: validate auth.json before any SDK call ---
+    # --- TASK-204: validate auth.json before any turn ---
     auth_file = auth_path()
 
     # The app owns the refresh chain. A reconnect replaces its bundle but not
@@ -203,7 +192,7 @@ def main() -> None:
         auth_data.get("last_refresh") or tokens.get("last_refresh") or "<unknown>",
     )
 
-    # Make sure CODEX_HOME points at the dir containing auth.json so the SDK
+    # Make sure CODEX_HOME points at the dir containing auth.json so codex
     # picks up the same files we just validated.
     codex_home = os.getenv("CODEX_HOME") or str(auth_file.parent)
     os.environ["CODEX_HOME"] = codex_home

@@ -28,7 +28,7 @@ things that were previously conflated:
   terminal result time. This native resident value is preferred for health.
 - The final per-iteration Assistant/stream usage remains the fallback. Cumulative
   `ResultMessage.usage` is used for total output/cost only.
-- The installed native Codex Python SDK shells into `codex exec resume`. It has
+- The native Codex bridge resumes a thread through `codex app-server`. It has
   no context-health or compact API. It can start a fresh thread, so it supports
   clean reset but not retained-history reset in the current bridge.
 

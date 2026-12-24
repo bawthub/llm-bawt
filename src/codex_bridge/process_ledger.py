@@ -1,15 +1,14 @@
 """Per-run ledger of the ``codex`` subprocesses a send spawned (TASK-1233).
 
-The Codex SDK runs one ``codex exec`` subprocess per turn (``exec_patch``'s
-``patched_run``), and a send can run more than one (a fresh-session retry).
-The send binds a :class:`ProcessLedger` with :func:`bind_ledger` before it
-runs; ``patched_run`` registers each process it starts in the bound ledger.
+A send runs one ``codex app-server`` per turn, plus one to seed a fresh thread
+and one for a fresh-session retry. It binds a :class:`ProcessLedger` with
+:func:`bind_ledger` before it runs; ``spawn_app_server`` registers each process
+it starts in the bound ledger.
 After the run, :meth:`ProcessLedger.report` says whether every one of them was
 reaped, which is the run contract's ``teardown.exited`` for codex.
 
-A ``ContextVar`` carries the ledger because the SDK's call chain between the
-send and ``patched_run`` isn't ours; any task the SDK creates copies the
-context, so it still sees the send's ledger.
+A ``ContextVar`` carries the ledger, so the spawn doesn't need the send passed
+down to it, and concurrent sends keep separate ledgers.
 """
 
 from __future__ import annotations

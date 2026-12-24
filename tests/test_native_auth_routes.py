@@ -504,7 +504,7 @@ def test_api_key_tripwire_reaches_the_user_as_the_turn_error(monkeypatch, parent
 
 def test_bot_shells_never_inherit_the_bridges_secrets(monkeypatch):
     """TASK-3999: a bot running `env` sees none of the bridge's own secrets."""
-    from codex_bridge.transport import CodexTransport
+    from codex_bridge.transport import codex_process_env
     from llm_bawt import secret_files
 
     for name in secret_files.NAMES:
@@ -514,8 +514,5 @@ def test_bot_shells_never_inherit_the_bridges_secrets(monkeypatch):
         env = {**os.environ, **_sdk_env(route)}
         assert [n for n in secret_files.NAMES if env[n] == "bridge-secret"] == []
 
-    monkeypatch.setattr("codex_bridge.transport.validate_auth_json", lambda: {})
-    transport = CodexTransport(codex_bin="/bin/true")
-    for codex in (transport.ensure_codex(), transport.codex_for_environment(os.environ)):
-        env = codex._exec.env_override
-        assert not set(secret_files.NAMES) & set(env) and env["PATH"] == os.environ["PATH"]
+    env = codex_process_env(os.environ)
+    assert not set(secret_files.NAMES) & set(env) and env["PATH"] == os.environ["PATH"]

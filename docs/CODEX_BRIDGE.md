@@ -28,15 +28,15 @@ Rollback is an operator-controlled maintenance action:
    `--no-build` and `--pull never`, pinned to that image.
 3. Verify its own `/health` on port 8682 and Redis connectivity. The app-owned
    provider broker remains the credential source; do not copy host auth files.
-4. Through the bot profile API restore `agent_backend="codex"`,
-   `harness="codex"` and `agent_backend_config={"codex_transport":"app_server"}`,
-   retaining the bot's exact model/endpoint, identity, memory and tags. Use a
+4. Through the bot profile API restore `agent_backend="codex"` and
+   `harness="codex"`, retaining the bot's exact model/endpoint, identity,
+   memory and tags. Use a
    deliberate new session boundary, then verify a real review.
 5. Restore catalog restart schema/quiesce map and reconciliation/cutover
    targets only if native service management is intentionally being restored.
    Seeds do not overwrite live rows; use the catalog API and normal approvals.
 
-The Codex bridge runs bots through the OpenAI Codex SDK. The service entrypoint
+The Codex bridge runs every turn on its own `codex app-server` process. The service entrypoint
 is [src/codex_bridge/__main__.py](../src/codex_bridge/__main__.py)
 and the bridge logic is
 [src/codex_bridge/bridge.py](../src/codex_bridge/bridge.py).
@@ -47,9 +47,12 @@ and the bridge logic is
 - Uses `~/.codex/auth.json` OAuth credentials, not API keys.
 - Persists Codex thread IDs in `agent_backend_config.session_key` and tracks
   the model in `session_model`.
-- Reuses a shared SDK transport and serializes turns per session.
-- Builds a request-scoped SDK handle when trusted MCP correlation is present;
-  the base environment and shared SDK handle are never mutated.
+- Serializes turns per session. A message sent mid-turn is steered into the
+  running turn, and Stop interrupts it before anything is killed.
+- Runs only the codex version its client was written against
+  (`APP_SERVER_VERSION`, the one the image installs). Any other binary fails the
+  turn with a message naming both versions.
+- Gives each turn its own environment; the bridge's own is never mutated.
 - Emits provider-aware native Codex tool events instead of pretending they are
   Claude tool names.
 - Stages repo-managed local plugins into the Codex home when enabled.
@@ -81,18 +84,18 @@ shortcut. The app owns the refresh chain; do not introduce a second refresher.
 | Variable | Default | Purpose |
 |---|---|---|
 | `CODEX_AUTH_PATH` | `/home/bridge/.codex/auth.json` | ChatGPT OAuth bundle |
-| `CODEX_HOME` | `/home/bridge/.codex` | Codex home used by the SDK |
+| `CODEX_HOME` | `/home/bridge/.codex` | Codex home |
 | `CODEX_MODEL` | `gpt-5.4` | Fallback model when the request omits one |
 | `CODEX_BACKEND_NAME` | `codex` | Redis backend filter |
 | `CODEX_BRIDGE_HEALTH_PORT` | `8682` | `/health` TCP listener |
 | `CODEX_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging |
 | `CODEX_BRIDGE_REQUEST_TIMEOUT` | `900` | Per-turn timeout |
 | `CODEX_BRIDGE_CWD` | `/home/bridge/dev` | Codex working directory |
-| `CODEX_BIN` | bundled | Override Codex binary path |
+| `CODEX_BIN` | bundled | Override Codex binary path; it must be the supported version |
 | `CODEX_LOCAL_PLUGINS_ENABLED` | `1` | Install repo-managed local plugins |
 | `CODEX_LOCAL_PLUGINS_SRC` | `/home/bridge/dev/agent-skills/codex` | Local plugin source root |
 | `CODEX_DEV_ROOT` | `/home/bridge/dev` | Repo root used for local plugin resolution |
-| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Codex send OpenAI anonymous usage metrics and feedback uploads again. Off by default: every `codex exec` and `app-server` run gets `--config analytics.enabled=false --config feedback.enabled=false` (TASK-2683). |
+| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Codex send OpenAI anonymous usage metrics and feedback uploads again. Off by default: every `codex app-server` run gets `--config analytics.enabled=false --config feedback.enabled=false` (TASK-2683). |
 
 ## Trusted BawtHub MCP correlation
 

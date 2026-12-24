@@ -22,7 +22,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SCHEMA = 1
-HARNESS_PACKAGES = ("claude-agent-sdk", "openai-codex", "openai-codex-cli-bin", "openai-codex-sdk")
+HARNESS_PACKAGES = ("claude-agent-sdk", "openai-codex", "openai-codex-cli-bin")
 CLI_TIMEOUT_S = 10.0
 
 _cache: dict | None = None

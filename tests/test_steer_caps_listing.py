@@ -84,7 +84,7 @@ def test_in_flight_rows_carry_their_runs_pinned_caps(monkeypatch):
 
 def test_an_unbound_row_stands_in_with_its_bots_caps_read_once(monkeypatch):
     bots = {"worker": SimpleNamespace(
-        agent_backend="codex", agent_backend_config={"codex_transport": "app_server"},
+        agent_backend="codex", agent_backend_config={},
     )}
     caps, lookups = _list(monkeypatch, [_row("a"), _row("b"), _row("gone", bot_id="missing")], bots)
     assert caps == {"a": ["images", "next"], "b": ["images", "next"], "gone": []}
@@ -110,8 +110,8 @@ def _bot(slug, backend, config):
 def test_bot_listing_carries_what_a_new_run_would_bind(monkeypatch):
     bots = [
         _bot("one", "claude-code", {"model": "m"}),
-        _bot("two", "codex", {"codex_transport": "app_server"}),
-        _bot("three", "codex", {"codex_transport": "exec"}),
+        _bot("two", "codex", {}),
+        _bot("three", "local", {}),
         _bot("four", None, {}),
     ]
     monkeypatch.setattr(models_route, "get_service", lambda: SimpleNamespace(config=None))

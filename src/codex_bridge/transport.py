@@ -1,37 +1,28 @@
-"""Codex SDK lifecycle: auth validation + lazy ``Codex`` construction.
+"""What a ``codex app-server`` process needs to start: login, binary, environment.
 
-The real ``openai_codex_sdk.Codex`` is a thin sync handle around the bundled
-``codex`` Rust binary; each turn spawns a fresh subprocess, so there is no
-long-lived app-server to supervise. We hold a single ``Codex`` per bridge
-container (concurrency between sessions is bounded by ``[agents]
-max_threads`` in ``~/.codex/config.toml``; per-session ordering by
-``SessionQueue.lock`` in ``bridge.py``).
-
-If the OAuth bundle is invalid at startup we hard-fail. Mid-run auth
-failures surface as ``CodexAuthError`` from ``thread.run_streamed`` and the
-bridge translates them to an ERROR event for the user.
+The login is the app-owned ChatGPT OAuth bundle. An invalid bundle at startup
+hard-fails the bridge; one that goes bad later fails the turn with a clear
+error, because every turn checks it before starting codex.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import os
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from llm_bawt.secret_files import without as without_secrets
-
-if TYPE_CHECKING:
-    from openai_codex_sdk import Codex
-
-logger = logging.getLogger(__name__)
-
 
 CODEX_AUTH_PATH_ENV = "CODEX_AUTH_PATH"
 DEFAULT_AUTH_PATH = Path("/home/bridge/.codex/auth.json")
 SCRUB_ENV_VARS = ("CODEX_API_KEY", "OPENAI_API_KEY")
+
+# How codex names this client to OpenAI. The value predates app-server and is
+# kept so the account sees one unchanged client.
+ORIGINATOR_ENV = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+ORIGINATOR = "codex_sdk_py"
 
 
 def auth_path() -> Path:
@@ -90,51 +81,22 @@ def validate_auth_json(path: Path | None = None) -> dict:
     return data
 
 
-class CodexTransport:
-    """Lazy holder for a shared ``Codex`` instance.
+def codex_executable(codex_bin: str | None = None) -> str:
+    """The codex binary to run: ``codex_bin``, the packaged one, or ``codex`` on PATH."""
+    if codex_bin:
+        return codex_bin
+    try:
+        from codex_cli_bin import bundled_codex_path
 
-    The SDK's ``Codex`` is sync-constructed and spawns a fresh ``codex exec``
-    subprocess per turn, so there's no long-lived server to recycle. The
-    only state we hold is the SDK handle itself, lazily built on first use
-    (and rebuilt only if explicitly torn down after the app-owned provider
-    bundle has been recovered/materialized).
-    """
+        return str(bundled_codex_path())
+    except (ImportError, FileNotFoundError):
+        pass
+    found = shutil.which("codex")
+    if found is None:
+        raise RuntimeError("codex is not installed: install openai-codex-cli-bin or set CODEX_BIN")
+    return found
 
-    def __init__(self, *, codex_bin: str | None = None) -> None:
-        self._codex_bin = codex_bin
-        self._codex: "Codex | None" = None
 
-    @property
-    def codex(self) -> "Codex | None":
-        return self._codex
-
-    def ensure_codex(self) -> "Codex":
-        """Return the live ``Codex``, lazy-constructing on first use."""
-        if self._codex is not None:
-            return self._codex
-        self._codex = self.codex_for_environment(os.environ)
-        logger.info("Codex SDK ready (codex_bin=%s)", self._codex_bin or "<bundled>")
-        return self._codex
-
-    def codex_for_environment(self, environment: Mapping[str, str]) -> "Codex":
-        """Build an SDK handle whose subprocess gets ``environment`` minus the bridge's secrets."""
-        # Validate auth.json on every build so the failure surfaces
-        # before we hand a doomed Codex back to the caller.
-        validate_auth_json()
-        from openai_codex_sdk import Codex
-
-        opts: dict = {"env": without_secrets(environment)}
-        if self._codex_bin:
-            opts["codex_path_override"] = self._codex_bin
-        return Codex(opts)
-
-    def reset(self) -> None:
-        """Drop the cached ``Codex`` so the next ensure rebuilds.
-
-        Used after app-owned auth recovery/materialization so the new bundle
-        is picked up without restarting the container. No subprocess to tear
-        down — the next ``run_streamed`` call will spawn a fresh codex
-        binary that re-reads ``auth.json``.
-        """
-        self._codex = None
-        logger.info("Codex SDK handle reset; next request will rebuild")
+def codex_process_env(environment: Mapping[str, str]) -> dict[str, str]:
+    """The environment for one codex process: the turn's, minus the bridge's own secrets."""
+    return {ORIGINATOR_ENV: ORIGINATOR, **without_secrets(environment)}

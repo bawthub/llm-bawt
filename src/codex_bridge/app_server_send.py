@@ -1,12 +1,8 @@
 """The codex send's ``app-server`` turn, its steers and its stop (TASK-1243).
 
-``agent_backend_config.codex_transport = "app_server"`` runs a send's turn on
-``codex app-server`` (:mod:`codex_bridge.app_server`) instead of
-``codex exec``. That turn can take a ``priority=next`` steer while it runs
-(``turn/steer``), and ``chat.abort`` stops it with ``turn/interrupt`` before
-anything is killed. Notifications go through the exec event translation
-(:class:`~codex_bridge.app_server_events.AppServerEventAdapter`), so the app
-sees the same events from either transport.
+A send runs its turn on ``codex app-server`` (:mod:`codex_bridge.app_server`).
+The turn can take a ``priority=next`` steer while it runs (``turn/steer``),
+and ``chat.abort`` stops it with ``turn/interrupt`` before anything is killed.
 
 Steer lifecycle: a steer is ``started`` once app-server reports the user
 message carrying its ``clientUserMessageId``. One accepted but never seen
@@ -31,7 +27,6 @@ from agent_bridge.steer_contract import (
     LIFECYCLE_UNCERTAIN,
     STEER_PRIORITY_UNSUPPORTED,
     STEER_UNFRAMED,
-    STEER_UNSUPPORTED_TRANSPORT,
     parse_steer_attachments,
 )
 from .event_ops import CodexEventMixin
@@ -46,12 +41,11 @@ from .app_server import (
     close_and_reap,
     spawn_app_server,
 )
-from .app_server_events import ABORTED, AppServerEventAdapter, app_server_input
+from .app_server_events import ABORTED, AppServerEventAdapter
+from .transport import codex_executable, codex_process_env
 
 logger = logging.getLogger("codex_bridge.bridge")
 
-APP_SERVER_TRANSPORT = "app_server"
-CODEX_TRANSPORT_FIELD = "codex_transport"
 # chat.abort: how long the interrupt may take before the send is cancelled.
 # It and the teardown share ABORT_TEARDOWN_BOUND_S, the app's abort budget.
 ABORT_INTERRUPT_BOUND_S = 10.0
@@ -59,41 +53,33 @@ ABORT_INTERRUPT_BOUND_S = 10.0
 _CANCELLED = object()
 
 
-def wants_app_server(fields: dict) -> bool:
-    return (fields.get(CODEX_TRANSPORT_FIELD) or "").strip() == APP_SERVER_TRANSPORT
-
-
 class CodexAppServerMixin:
     """Composed onto ``CodexBridge`` through ``CodexCommandMixin``."""
 
     _app_server_unsupported: str | None = None
 
-    async def _open_app_server(self, codex: Any, overrides: tuple[str, ...]) -> JsonRpcStdioClient:
+    async def _open_app_server(
+        self, environment: dict[str, str], overrides: tuple[str, ...],
+    ) -> JsonRpcStdioClient:
         """A ready app-server for this attempt; failures raise into the send.
 
         A binary that is not the pinned app-server version fails the send,
-        and is remembered for this process (the binary doesn't change under
-        it). It is never run on exec instead: the app pinned this run's steer
-        capabilities from the bot's ``app_server`` opt-in, and an exec run
-        would be offered steers it can't take.
+        and is remembered for this process (the binary doesn't change under it).
         """
         if self._app_server_unsupported:
             raise AppServerVersionMismatch(self._app_server_unsupported)
-        from openai_codex_sdk.exec import CodexExecArgs
-
-        executor = codex._exec
         try:
             return await spawn_app_server(
-                executor.executable_path,
+                codex_executable(self._codex_bin),
                 overrides=overrides,
-                env=executor._build_env(CodexExecArgs(input="")),
+                env=codex_process_env(environment),
                 cwd=None,
                 timeout=self._request_timeout,
             )
         except AppServerVersionMismatch as exc:
             self._app_server_unsupported = (
-                f"{exc}; codex_transport=app_server sends fail until the supported codex "
-                "is installed or the bot is set to codex_transport=exec"
+                f"{exc}; Codex turns fail until the supported codex is installed "
+                "(unset CODEX_BIN to use the bundled one)"
             )
             logger.error("%s", self._app_server_unsupported)
             raise AppServerVersionMismatch(self._app_server_unsupported) from exc
@@ -102,7 +88,7 @@ class CodexAppServerMixin:
         self,
         client: JsonRpcStdioClient,
         *,
-        prompt_input: Any,
+        prompt_input: list[dict],
         resume_id: str | None,
         model: str,
         cancel_event: asyncio.Event | None,
@@ -113,20 +99,19 @@ class CodexAppServerMixin:
         text_parts: list[str],
         item_text: dict[str, str],
         item_buffers: dict[str, dict[str, Any]],
-        session_persisted: bool,
         thread_session_id: str | None,
         reset_evidence: Any,
-    ) -> tuple[int, bool, bool, Any, Any]:
-        """Run one turn on ``client`` and tear it down.
+        config_overrides: tuple[str, ...],
+    ) -> tuple[int, bool]:
+        """Run one turn on ``client`` and tear it down; returns ``(seq, aborted)``.
 
-        Returns ``(seq, aborted, session_persisted, final_usage, thread)``,
-        the values the exec path leaves for the send's shared completion.
+        Unless it was aborted, the turn has published its own completion or
+        failure (``_handle_event``) by the time this returns.
         """
         run: CodexAppServerRun | None = None
         cancelled = False
         aborted = False
-        final_usage: Any = None
-        thread: Any = None
+        session_persisted = bool(resume_id)
         try:
             options: dict[str, Any] = {
                 "model": model, "approvalPolicy": "never", "sandbox": "danger-full-access",
@@ -144,12 +129,13 @@ class CodexAppServerMixin:
             if not thread_id:
                 raise RuntimeError("codex app-server opened a thread without an id")
             thread = SimpleNamespace(id=thread_id)
-            seq, persisted, _ = await self._app_server_event(
+            seq, persisted = await self._handle_event(
                 SimpleNamespace(type="thread.started", thread_id=thread_id),
                 bot_slug=bot_slug, session_key=session_key, request_id=request_id, seq=seq,
                 text_parts=text_parts, item_text=item_text, model=model, resume_id=resume_id,
                 session_persisted=session_persisted, item_buffers=item_buffers, thread=thread,
                 thread_session_id=thread_session_id, reset_evidence=reset_evidence,
+                config_overrides=config_overrides,
             )
             session_persisted = session_persisted or persisted
 
@@ -159,7 +145,7 @@ class CodexAppServerMixin:
             item_buffers["__replay_unsafe__"] = True
             started = await client.request(
                 "turn/start", {
-                    "threadId": thread_id, "input": app_server_input(prompt_input),
+                    "threadId": thread_id, "input": prompt_input,
                     # TASK-3138: ask for reasoning summaries to stream.
                     "summary": "auto",
                 },
@@ -207,16 +193,15 @@ class CodexAppServerMixin:
                     if _is_auth_failure(RuntimeError(message)) or _is_codex_session_error(RuntimeError(message)):
                         # The send's own recovery: broker refresh, or one fresh thread.
                         raise RuntimeError(message)
-                seq, persisted, usage = await self._app_server_event(
+                seq, persisted = await self._handle_event(
                     event, bot_slug=bot_slug, session_key=session_key, request_id=request_id,
                     seq=seq, text_parts=text_parts, item_text=item_text, model=model,
                     resume_id=resume_id, session_persisted=session_persisted,
                     item_buffers=item_buffers, thread=thread,
                     thread_session_id=thread_session_id, reset_evidence=reset_evidence,
+                    config_overrides=config_overrides,
                 )
                 session_persisted = session_persisted or persisted
-                if usage is not None:
-                    final_usage = usage
                 if terminal:
                     break
         except asyncio.CancelledError:
@@ -240,11 +225,7 @@ class CodexAppServerMixin:
                 finally:
                     if run is not None and run.tmp_paths:
                         CodexEventMixin._cleanup_tmp_files(run.tmp_paths)
-        return seq, aborted, session_persisted, final_usage, thread
-
-    async def _app_server_event(self, event: Any, **kwargs: Any) -> tuple[int, bool, Any]:
-        model = kwargs["model"]
-        return await self._handle_event(event, actual_model_ref=[model], **kwargs)
+        return seq, aborted
 
     async def _next_app_server_note(self, client: JsonRpcStdioClient, cancel_event: asyncio.Event | None) -> Any:
         """The next notification, ``None`` once app-server is gone, or
@@ -333,13 +314,10 @@ class CodexAppServerMixin:
             run = self._session_queue.get_active_client(session_key)
             if run is None:
                 raise RuntimeError("no_active_run")
-            active_request_id = getattr(run, "request_id", "")
+            active_request_id = run.request_id
             target_request_id = (fields.get("target_request_id") or "").strip()
             if target_request_id and target_request_id != active_request_id:
                 raise RuntimeError("active_run_mismatch")
-            if not isinstance(run, CodexAppServerRun):
-                # An exec run: nothing can reach the model until it ends.
-                raise RuntimeError(STEER_UNSUPPORTED_TRANSPORT)
             priority = (fields.get("priority") or "next").strip().lower()
             if priority != "next" or fields.get("steer_action") or fields.get("escalate") == "1":
                 raise RuntimeError(STEER_PRIORITY_UNSUPPORTED)
@@ -380,11 +358,11 @@ class CodexAppServerMixin:
         in time the send finishes on its own and nothing is killed; otherwise
         the send is cancelled and its teardown kills app-server. Either way the
         reply carries the teardown, within ``ABORT_TEARDOWN_BOUND_S``. Any
-        other send (exec, queued, not started yet) is cancelled as before.
+        other send (queued, or its turn not started yet) is just cancelled.
         """
         queue = self._session_queue
         run = queue.get_active_client(session_key)
-        if not isinstance(run, CodexAppServerRun) or run.request_id != request_id:
+        if run is None or run.request_id != request_id:
             return await cancel_request_handler(queue)(session_key, request_id)
         deadline = asyncio.get_running_loop().time() + ABORT_TEARDOWN_BOUND_S
         queue.tombstone(session_key, request_id)
@@ -400,5 +378,4 @@ class CodexAppServerMixin:
         return AbortState.CANCELLED, detail
 
 
-__all__ = ["ABORT_INTERRUPT_BOUND_S", "APP_SERVER_TRANSPORT", "CODEX_TRANSPORT_FIELD",
-           "CodexAppServerMixin", "wants_app_server"]
+__all__ = ["ABORT_INTERRUPT_BOUND_S", "CodexAppServerMixin"]

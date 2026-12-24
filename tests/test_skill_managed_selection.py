@@ -128,22 +128,6 @@ def test_codex_unmanaged_gets_no_overrides_and_full_selection_denies_only_bundle
     assert codex_config_overrides(every, env=empty_home) == ["skills.bundled.enabled=false"]
 
 
-def test_codex_overrides_go_before_resume_on_the_real_sdk_command():
-    from openai_codex_sdk.exec import CodexExec, CodexExecArgs
-
-    from codex_bridge.exec_patch import with_config_overrides
-
-    args = CodexExec(executable_path="codex", env={})._build_command_args(
-        CodexExecArgs(input="x", model="m", thread_id="thread-1"))
-    out = with_config_overrides(args, ("skills.bundled.enabled=false", "a=1"))
-    assert out[:6] == ["exec", "--experimental-json", "--config", "skills.bundled.enabled=false",
-                       "--config", "a=1"]
-    assert out[6:] == args[2:] and out.index("resume") > 5
-    assert with_config_overrides(args, ()) is args
-    with pytest.raises(RuntimeError, match="unexpected codex command"):
-        with_config_overrides(["resume", "x"], ("a=1",))
-
-
 # ── app → command ───────────────────────────────────────────────────────────
 
 def _publish(**kwargs):
