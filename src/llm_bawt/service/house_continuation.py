@@ -30,15 +30,6 @@ log = logging.getLogger(__name__)
 MESSAGE_KIND = "HOUSE_MOVE_CONTINUE"
 METADATA_KEY = "house_move_of"
 PROMPT_KEY = "houses.move_in_continue"
-HOUSE_SLOT = "{house}"
-DEFAULT_CONTINUE = (
-    "[House move: you moved into house {house} and your last turn ended so the work "
-    "could carry on there. This new turn started by itself; nobody sent it. Pick up "
-    "what you were doing from where you stopped, without repeating finished steps or "
-    "moving again. BAWT_HOUSE in your shell names the house this turn runs in; if it "
-    "is empty the house was not available and you are on the main bridge, so carry on "
-    "there.]"
-)
 STOPPED = "The user stopped the bot after it moved house"
 ALREADY_CONTINUED = "Another message already started the bot's next turn after the move"
 
@@ -48,16 +39,9 @@ def continuation_key(turn_id: str) -> str:
 
 
 def render_prompt(house: str, bot_id: str) -> str:
-    body = DEFAULT_CONTINUE
-    try:
-        from ..prompt_registry import get_prompt_resolver
+    from ..prompt_text import prompt_text
 
-        resolved = get_prompt_resolver().resolve(PROMPT_KEY, scope_type="bot", scope_id=bot_id)
-        if resolved and (resolved.body or "").strip():
-            body = resolved.body
-    except Exception as error:  # a registry failure must not lose the instruction
-        log.warning("prompt %s resolve failed, using seed: %s", PROMPT_KEY, error)
-    return body.replace(HOUSE_SLOT, house)
+    return prompt_text(PROMPT_KEY, bot_id, {"house": house})
 
 
 def _moving_turn(conn, turn_id: str) -> dict[str, Any] | None:
@@ -153,4 +137,4 @@ def claim_fence(conn, head: dict[str, Any], *, stop_requested) -> str | None:
     return ALREADY_CONTINUED if later else None
 
 
-__all__ = ["DEFAULT_CONTINUE", "MESSAGE_KIND", "PROMPT_KEY", "claim_fence", "continuation_key", "enqueue"]
+__all__ = ["MESSAGE_KIND", "PROMPT_KEY", "claim_fence", "continuation_key", "enqueue"]

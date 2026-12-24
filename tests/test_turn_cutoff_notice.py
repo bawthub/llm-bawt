@@ -8,8 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 from llm_bawt import turn_cutoff_notice as notice
-from llm_bawt.chat_prompt_defaults import TURN_CUTOFF_NOTICE
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+
+TURN_CUTOFF_NOTICE = shipped_body("agents.turn_cutoff_notice")
 
 ENDED = datetime(2026, 10, 29, 19, 54, 57, tzinfo=timezone.utc)
 SHUTDOWN = json.dumps({"abort_cause": {"cause": "host_shutdown", "at": "x"}})

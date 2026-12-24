@@ -6,16 +6,13 @@ from unittest.mock import Mock
 import pytest
 
 from llm_bawt.memory.summarization import (
-    HistorySummarizer,
-    Session,
-    SUMMARIZATION_PROMPT,
-    compress_structured_summary_text,
-    extract_summary_sections,
-    normalize_structured_summary_text,
-    estimate_session_token_savings,
-    find_budget_overflow_sessions,
+    HistorySummarizer, Session, compress_structured_summary_text, extract_summary_sections,
+    normalize_structured_summary_text, estimate_session_token_savings, find_budget_overflow_sessions,
     prioritize_summarizable_sessions,
 )
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+SUMMARIZATION_PROMPT = shipped_body("history.summarization.single")
 
 
 def _session(start: float, end: float, messages: list[dict]) -> Session:

@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ..bot_identities import SYSTEM_BOT_ID
 from ..memory.postgresql import _sanitize_table_name
 from ..message_authorship import AuthorReference, SETUP_ORIENTATION_AUTHOR_ID
-from ..prompt_registry import get_prompt_resolver
+from ..prompt_text import prompt_text
 from .dependencies import get_runtime_settings_store
 
 PROMPT_KEY = "setup.first_chat"
@@ -53,10 +53,7 @@ def orientation_prompt(config, *, bot_id: str, user_id: str, session_id: str) ->
                    "producer": PRODUCER, "author": SETUP_ORIENTATION_AUTHOR_ID}).first()
         if matched is None:
             return None
-        resolved = get_prompt_resolver(config).resolve(
-            ORIENTATION_PROMPT_KEY, scope_type="bot", scope_id=bot_id,
-        )
-        return resolved.body if resolved else None
+        return prompt_text(ORIENTATION_PROMPT_KEY, bot_id, config=config)
     except SQLAlchemyError as exc:
         # Orientation is optional; a missing/unavailable store must not block chat.
         log.warning("Could not resolve setup orientation (%s)", type(exc).__name__)
@@ -64,10 +61,7 @@ def orientation_prompt(config, *, bot_id: str, user_id: str, session_id: str) ->
 
 
 def prepare_first_chat(config) -> str:
-    resolved = get_prompt_resolver(config).resolve(PROMPT_KEY)
-    if resolved is None:
-        raise RuntimeError(f"Prompt '{PROMPT_KEY}' is not registered")
-    return resolved.body
+    return prompt_text(PROMPT_KEY, config=config)
 
 
 def profile_name_line(conn, user_id: str) -> str:

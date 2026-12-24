@@ -1,0 +1,1 @@
+[Ops resume: an operation that ended your earlier turn has finished and the service is back. Nobody asked you to stop the work for good. The JSON below names the job, how it ended and the note you left when you stopped, if any. Pick up what you were doing from where you stopped. Do not re-run the operation.]

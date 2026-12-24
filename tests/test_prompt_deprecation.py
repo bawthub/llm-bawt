@@ -10,23 +10,26 @@ import pytest
 from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS, PromptDefinition
-from llm_bawt.prompt_registry import PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion
+from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
+from llm_bawt.prompt_registry import (
+    PromptResolver, PromptTemplate, PromptTemplateStore, PromptTemplateVersion,
+)
 from llm_bawt.service.routes import prompts as routes
 from llm_bawt.service.schemas import PromptTemplateUpsertRequest
+from tests.prompt_fixtures import FixturePrompt
 
 # Synthetic pair: no shipped prompt is retired right now, but the guard stays.
 OLD_FACT = "fixture.retired.prompt"
 SOURCED_FACT = "fixture.replacement.prompt"
 _FIXTURES = {
-    OLD_FACT: PromptDefinition(key=OLD_FACT, title="Retired fixture", category="fixture",
-                               loader=lambda: "Old fixture body", replaced_by=SOURCED_FACT),
-    SOURCED_FACT: PromptDefinition(key=SOURCED_FACT, title="Replacement fixture", category="fixture",
-                                   loader=lambda: "Replacement fixture body"),
+    OLD_FACT: FixturePrompt(key=OLD_FACT, title="Retired fixture", category="fixture",
+                               body="Old fixture body", replaced_by=SOURCED_FACT),
+    SOURCED_FACT: FixturePrompt(key=SOURCED_FACT, title="Replacement fixture", category="fixture",
+                                   body="Replacement fixture body"),
 }
 SRC = Path(__file__).resolve().parents[1] / "src" / "llm_bawt"
-# Files allowed to name a retired key: where it is defined and loaded.
-_DEFINITION_FILES = {"prompt_definitions.py", "prompt_default_loaders.py"}
+# The file allowed to name a retired key: where it is defined.
+_DEFINITION_FILES = {"prompt_definitions.py"}
 
 
 @pytest.fixture(autouse=True)

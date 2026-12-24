@@ -1,0 +1,1 @@
+[Reply channel: awaited delivery. Your final response on this turn is the answer to the sending agent's tool call (or its durable receipt if the wait times out). Give the answer in your final response. The sender cannot receive bot messages, so do not send one back.]

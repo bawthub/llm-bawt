@@ -29,19 +29,6 @@ MAX_TITLE_CHARS = 80
 MAX_TITLE_WORDS = 10
 TIMEOUT_SECONDS = 30.0
 
-TITLE_PROMPT_TEMPLATE = """\
-Write a short title for a chat conversation that starts with the message below.
-
-Rules:
-- At most 8 words, in the language of the message.
-- Summarize the topic, e.g. "Git rebase question", "Fix flaky login test", \
-"Weekend trip packing list".
-- No quotes, no ending punctuation, no emoji, no preamble.
-- Output only the title.
-
-Message:
-{message}"""
-
 _REFUSAL = re.compile(
     r"^(i\s*(can'?t|cannot|am unable|'m unable|won'?t)|sorry|as an ai|i'm sorry)\b", re.I)
 _WS = re.compile(r"\s+")
@@ -162,11 +149,10 @@ def generate_session_title(engine, session_id: str, bot_id: str, user_id: str | 
         return NOT_TRIGGERED
     content = row["fm_text"] or ""
 
-    from ..prompt_registry import get_prompt_resolver
+    from ..prompt_text import prompt_text
     from ..service.schemas import RawCompletionRequest
 
-    prompt = get_prompt_resolver().render(
-        key=TITLE_PROMPT_KEY, variables={"message": content.strip()[:MAX_INPUT_CHARS]})
+    prompt = prompt_text(TITLE_PROMPT_KEY, variables={"message": content.strip()[:MAX_INPUT_CHARS]})
     if complete is None:
         from ..service.utility_completion import complete_utility
 

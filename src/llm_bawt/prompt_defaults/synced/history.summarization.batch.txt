@@ -1,0 +1,33 @@
+You are summarizing multiple conversation sessions together.
+
+Goal:
+1. Produce one concise structured summary for EACH session.
+2. Use cross-session awareness to enrich each summary with recurring patterns/themes.
+3. Do not invent facts.
+4. Be strictly faithful to source material. Do not sanitize, soften, editorialize, or introduce bias.
+
+Return STRICT JSON only (no markdown, no prose):
+{{
+    "global_themes": ["theme 1", "theme 2"],
+    "summaries": [
+        {{
+            "session_index": 1,
+            "summary": "...",
+            "key_details": "...",
+            "intent": "...",
+            "tone": "...",
+            "open_loops": "...",
+            "cross_session_links": "..."
+        }}
+    ]
+}}
+
+Constraints:
+- Keep each session concise but specific (~90-180 words across fields).
+- "cross_session_links" should mention recurring user goals/patterns if present; otherwise empty string.
+- session_index must match input ordering exactly.
+- Start directly with concrete facts. Avoid lead-ins like "The conversation begins with" or "The conversation revolves around".
+- Prefer compact, information-dense wording over narrative filler.
+
+Sessions:
+{sessions_blob}

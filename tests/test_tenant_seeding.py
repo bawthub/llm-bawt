@@ -12,13 +12,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from llm_bawt.memory.model_catalog_migration import STANDARD_ACCESS_PATHS
-from llm_bawt.seeding.data import (
-    FIRST_AGENT_PROMPT_SEED,
-    EndpointSeed,
-    ModelSeed,
-)
+from llm_bawt.seeding.data import EndpointSeed, ModelSeed
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.seeding.engine import TenantSeeder
 from tests.host_only import host_only
+
+FIRST_AGENT_PROMPT_SEED = shipped_body("setup.first_agent_prompt")
 
 
 # ---------------------------------------------------------------------------

@@ -4,11 +4,8 @@ The recipient of a bot message needs to know whether its final response
 reaches the sender. A waited delivery returns that response to the sender's
 tool call; an async delivery does not, so an answer must be sent back with
 ``bots_send_message``. Each note is a prompt-registry key resolved per
-delivery (target-bot override, then global, then the seed below), so it is
-visible and editable in BawtHub's Prompt Registry.
-
-The ``DEFAULT_*`` constants are seed data only. This module has no side
-effects, so the registry can import it.
+delivery (:mod:`llm_bawt.prompt_text`), so it is visible and editable in
+BawtHub's Prompt Registry.
 """
 from __future__ import annotations
 
@@ -21,38 +18,10 @@ REPLY_CHANNEL_WAITED_KEY = "inter_bot.reply_channel.waited"
 REPLY_CHANNEL_ASYNC_KEY = "inter_bot.reply_channel.async"
 REPLY_CHANNEL_WAITED_NO_RETURN_KEY = "inter_bot.reply_channel.waited_no_return"
 
-DEFAULT_REPLY_CHANNEL_WAITED = (
-    "[Reply channel: awaited delivery. Your final response on this turn "
-    "is the answer to the sending bot's tool call (or its durable receipt "
-    "if the wait times out). Give the answer in your final response. "
-    "Do not send a separate message back merely to repeat that answer; "
-    "an intentional, distinct follow-up is still allowed by setting "
-    "separate_message_reason on bots_send_message.]"
-)
-
-DEFAULT_REPLY_CHANNEL_ASYNC = (
-    "[Reply channel: async delivery. The sending bot is not waiting, and your "
-    "final response on this turn is NOT returned to it; it stays in your own "
-    "chat. If this message asks for a reply, verdict, decision, or result, send "
-    "it back yourself with bots_send_message(target_bot_id=\"{sender_bot_id}\") "
-    "before ending your turn (include task_id when the work is task-scoped). If "
-    "no response is needed, do not send one.]"
-)
-
-# TASK-1362: an inactive sender (the outside-agent bot) cannot receive a bot
-# message, so its waited note drops the separate follow-up, and an async
-# delivery from it gets no note at all.
-DEFAULT_REPLY_CHANNEL_WAITED_NO_RETURN = (
-    "[Reply channel: awaited delivery. Your final response on this turn "
-    "is the answer to the sending agent's tool call (or its durable receipt "
-    "if the wait times out). Give the answer in your final response. The "
-    "sender cannot receive bot messages, so do not send one back.]"
-)
-
 _KEY_BY_MODE = {
-    "waited": (REPLY_CHANNEL_WAITED_KEY, DEFAULT_REPLY_CHANNEL_WAITED),
-    "async": (REPLY_CHANNEL_ASYNC_KEY, DEFAULT_REPLY_CHANNEL_ASYNC),
-    "waited_no_return": (REPLY_CHANNEL_WAITED_NO_RETURN_KEY, DEFAULT_REPLY_CHANNEL_WAITED_NO_RETURN),
+    "waited": REPLY_CHANNEL_WAITED_KEY,
+    "async": REPLY_CHANNEL_ASYNC_KEY,
+    "waited_no_return": REPLY_CHANNEL_WAITED_NO_RETURN_KEY,
 }
 # Delivery reply modes; ``waited_no_return`` is chosen from the sender's tags.
 _DELIVERY_MODES = frozenset({"waited", "async"})
@@ -71,26 +40,10 @@ def _sender_is_inactive(sender_bot_id: str) -> bool:
 
 
 def resolve_reply_channel_note(reply_mode: str, *, sender_bot_id: str, target_bot_id: str | None) -> str:
-    """Return the live reply-channel note for ``reply_mode``.
+    """Return the live reply-channel note for ``reply_mode``."""
+    from .prompt_text import prompt_text
 
-    A blank body or a registry error falls back to the seed, so a store hiccup
-    never silently drops the reply contract the recipient depends on.
-    """
-    key, seed = _KEY_BY_MODE[reply_mode]
-    body = seed
-    try:
-        from llm_bawt.prompt_registry import get_prompt_resolver
-
-        resolved = get_prompt_resolver().resolve(
-            key, scope_type="bot" if target_bot_id else "global", scope_id=target_bot_id,
-        )
-        if resolved and (resolved.body or "").strip():
-            body = resolved.body
-    except Exception as error:  # registry/DB failure must not break delivery
-        logger.warning("reply-channel prompt resolve failed for %s, using seed: %s", key, error)
-    # Substitute by replacement, never .format(): an edited body may contain
-    # literal braces (JSON examples) that must survive untouched.
-    return body.replace("{sender_bot_id}", sender_bot_id)
+    return prompt_text(_KEY_BY_MODE[reply_mode], target_bot_id, {"sender_bot_id": sender_bot_id})
 
 
 def delivery_reply_channel_note(record: Any) -> str | None:

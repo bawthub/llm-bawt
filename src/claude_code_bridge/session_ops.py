@@ -19,12 +19,10 @@ from agent_bridge.continuity import (
 )
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_new_command, new_command_follow_up
-from agent_bridge.mcp_inventory import render_tool_context
+from agent_bridge.mcp_tool_context import McpToolContextMixin
 from agent_bridge.publisher import COMMANDS_STREAM
 
 from ._bridge_helpers import (
-    MCP_TOOL_CONTEXT_KEY,
-    _MCP_TOOL_CONTEXT_FALLBACK,
     _SEED_CLI_VERSION,
     _SEED_SANITIZE_RE,
 )
@@ -32,7 +30,7 @@ from ._bridge_helpers import (
 logger = logging.getLogger("claude_code_bridge.bridge")
 
 
-class ClaudeSessionMixin:
+class ClaudeSessionMixin(McpToolContextMixin):
     """Claude session persistence + /new seed briefing (TASK-555).
 
     Split out of ``ClaudeCodeBridge`` (TASK-555); composed back via
@@ -188,50 +186,6 @@ class ClaudeSessionMixin:
             )
             return False
         return True
-
-    async def _get_mcp_tool_context(self, bot_slug: str, user_id: str = "") -> str:
-        """Return the MCP tool context block for a bot (TASK-490).
-
-        Fetches the (bot-overridable) template body from the app registry via
-        GET /v1/prompts/{key}, cached per bot for the process, and falls back to
-        a byte-identical local copy if the app is unreachable — so behavior is
-        preserved regardless. Returns the block WITHOUT the leading separator;
-        the caller prepends ``\\n\\n``.
-        """
-        cache = getattr(self, "_mcp_ctx_cache", None)
-        if cache is None:
-            cache = {}
-            self._mcp_ctx_cache = cache
-        cache_key = f"{bot_slug}\0{user_id}"
-        if cache_key in cache:
-            return cache[cache_key]
-
-        body = _MCP_TOOL_CONTEXT_FALLBACK
-        fetched_ok = False
-        if self._app_api_url:
-            try:
-                async with httpx.AsyncClient(timeout=5) as client:
-                    resp = await client.get(
-                        f"{self._app_api_url}/v1/prompts/{MCP_TOOL_CONTEXT_KEY}",
-                        params={"scope_type": "bot", "scope_id": bot_slug},
-                    )
-                    resp.raise_for_status()
-                    fetched = (resp.json() or {}).get("body")
-                    if fetched:
-                        body = fetched
-                    fetched_ok = True
-            except Exception as e:
-                logger.warning(
-                    "MCP tool context fetch failed for %s (%s); using local fallback",
-                    bot_slug, e,
-                )
-        # Bridge-side substitution (robust against stray braces in overrides).
-        rendered = render_tool_context(body, bot_slug, user_id)
-        # TASK-2286: cache only an answered fetch, so one app blip at a cold
-        # start does not pin the local fallback for the process lifetime.
-        if fetched_ok:
-            cache[cache_key] = rendered
-        return rendered
 
     def _project_slug(self, cwd: str) -> str:
         """Reproduce the SDK's project-dir sanitization (non-alnum -> '-')."""

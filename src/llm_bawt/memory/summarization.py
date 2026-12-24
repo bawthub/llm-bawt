@@ -35,71 +35,6 @@ from llm_bawt.utils.token_estimate import estimate_message_tokens, estimate_toke
 
 logger = logging.getLogger(__name__)
 
-# Summarization prompt template
-SUMMARIZATION_PROMPT = """Summarize this conversation session for future continuation.
-
-Requirements:
-0. Be strictly faithful to source material. Do not sanitize, soften, editorialize, or introduce bias. Do not omit concrete facts due to style preferences.
-1. Capture key topics, decisions, and unresolved threads.
-2. Capture user intent/goals (what they were trying to accomplish).
-3. Capture emotional tone/mood trajectory and communication style cues.
-4. Keep factual continuity anchors (names, constraints, preferences stated in-session).
-5. Preserve critical implementation details when present (files, commands, config values, errors, fixes, decisions).
-6. Do not add facts not present in the conversation.
-
-Output format (plain text, exactly these sections):
-Summary:
-Key Details:
-Intent:
-Tone:
-Open Loops:
-
-7. Start directly with concrete facts. Avoid boilerplate lead-ins like "The conversation begins with", "The conversation revolves around", or "The conversation is about".
-8. Prefer dense wording over scene-setting. If a short noun phrase is clearer than a full sentence, use it.
-
-Target detail level: concise but concrete (about 120-220 words total across all sections).
-Keep this materially shorter than the source dialog while preserving concrete facts. Do not pad with filler.
-
-Conversation:
-{messages}
-"""
-
-
-BATCH_SUMMARIZATION_PROMPT = """You are summarizing multiple conversation sessions together.
-
-Goal:
-1. Produce one concise structured summary for EACH session.
-2. Use cross-session awareness to enrich each summary with recurring patterns/themes.
-3. Do not invent facts.
-4. Be strictly faithful to source material. Do not sanitize, soften, editorialize, or introduce bias.
-
-Return STRICT JSON only (no markdown, no prose):
-{{
-    "global_themes": ["theme 1", "theme 2"],
-    "summaries": [
-        {{
-            "session_index": 1,
-            "summary": "...",
-            "key_details": "...",
-            "intent": "...",
-            "tone": "...",
-            "open_loops": "...",
-            "cross_session_links": "..."
-        }}
-    ]
-}}
-
-Constraints:
-- Keep each session concise but specific (~90-180 words across fields).
-- "cross_session_links" should mention recurring user goals/patterns if present; otherwise empty string.
-- session_index must match input ordering exactly.
-- Start directly with concrete facts. Avoid lead-ins like "The conversation begins with" or "The conversation revolves around".
-- Prefer compact, information-dense wording over narrative filler.
-
-Sessions:
-{sessions_blob}
-"""
-
 
 def _extract_json_object(text: str) -> dict[str, Any] | None:
     """Best-effort extraction of a JSON object from model output."""
@@ -794,11 +729,6 @@ def summarize_session_with_llm(
     except httpx.RequestError as e:
         logger.error(f"LLM service connection error: {e}")
         return None
-
-
-# Code default for the registry key ``history.summarization.system``; callers
-# resolve the key at call time (TASK-1721), never this constant directly.
-SUMMARY_SYSTEM_PROMPT = "You are a helpful assistant that summarizes conversations concisely."
 
 
 def summary_system_prompt(config: Any | None = None, *, bot_id: str | None = None) -> str:

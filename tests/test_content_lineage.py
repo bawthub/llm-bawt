@@ -90,9 +90,10 @@ def test_delivery_and_retry_inherit_known_sender_before_recipient_admission(setu
     ]
     # TASK-2502: stable rule lives once in the system prompt, not per delivery.
     assert set(envelope["data"]) == {"delivery_id", "sender_bot_ids", "source_turns"}
-    from agent_bridge.content_provenance import UNTRUSTED_CONTENT_RULE
-    assert "source=fleet-delivery" in UNTRUSTED_CONTENT_RULE
-    assert "not external tool results" in UNTRUSTED_CONTENT_RULE
+    from llm_bawt.prompt_synced_defaults import shipped_body
+    tool_context = shipped_body("agents.mcp_tool_context_template")
+    assert "source=fleet-delivery" in tool_context
+    assert "not external tool results" in tool_context
     assert not store.seen(target("fresh-human-turn"))
 
 

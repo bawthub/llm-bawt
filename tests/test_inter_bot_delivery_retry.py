@@ -17,14 +17,17 @@ from llm_bawt.bot_identities import SYSTEM_BOT_ID
 from llm_bawt.inter_bot_delivery import InterBotDeliveryStore
 from llm_bawt.inter_bot_delivery_recovery import RESTART_RETRY_PENDING
 from llm_bawt.inter_bot_delivery_retry import (
-    DEFAULT_RESTART_RETRY_CONTINUE, RESTART_RETRY_OUTCOME, DeliveryRetryConflict,
-    fail_claim_with_restart_retry, restart_abort_cause, restart_retry_delivery, retry_failed_delivery,
+    RESTART_RETRY_OUTCOME, DeliveryRetryConflict, fail_claim_with_restart_retry, restart_abort_cause,
+    restart_retry_delivery, retry_failed_delivery,
 )
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.inter_bot_reply_channel import delivery_reply_channel_note
 from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.turn_admission import write_reservation
 from tests.pg_isolation import isolated_pg_store
 from tests.pg_lock_wait import wait_blocked_by
+
+DEFAULT_RESTART_RETRY_CONTINUE = shipped_body("inter_bot.restart_retry.continue")
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 

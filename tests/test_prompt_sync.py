@@ -9,7 +9,6 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from llm_bawt import prompt_synced_defaults
-from llm_bawt.prompt_definitions import PromptDefinition
 from llm_bawt.prompt_registry import PromptTemplate, PromptTemplateStore, PromptTemplateVersion
 from llm_bawt.prompt_sync import (
     DEFAULT_MODE_KEY,
@@ -23,6 +22,8 @@ from llm_bawt.prompt_sync import (
     is_following,
 )
 from llm_bawt.prompt_synced_defaults import body_sha256, load_manifest
+from llm_bawt.prompt_template_text import extract_placeholders
+from tests.prompt_fixtures import FixturePrompt
 
 
 def _row(key, body, *, category="agents", scope_type="global", updated_by="operator", metadata=None):
@@ -34,7 +35,7 @@ def _row(key, body, *, category="agents", scope_type="global", updated_by="opera
 
 
 def _defn(key, body):
-    return PromptDefinition(key=key, title=key, category="agents", loader=lambda: body)
+    return FixturePrompt(key=key, title=key, category="agents", body=body)
 
 
 def test_classify_defaults_and_explicit_override() -> None:
@@ -183,14 +184,14 @@ def test_untouched_rows_follow_new_default_and_custom_rows_stay(store) -> None:
 def test_followed_row_takes_the_new_required_vars_and_custom_rows_keep_theirs(store) -> None:
     s, defs = store
     for key in ("k.follow", "k.custom"):
-        defs[key] = PromptDefinition(key=key, title=key, category="agents",
-                                     loader=lambda: "{a} {b}", required_vars=("a", "b"))
+        defs[key] = FixturePrompt(key=key, title=key, category="agents",
+                                     body="{a} {b}", required_vars=("a", "b"))
     s.seed_defaults()
     seeded = _bodies(s)
     s.upsert(key="k.custom", body="mine {a} {b}", required_vars=["a", "b"],
              metadata=json.loads(seeded["k.custom"].metadata_json), updated_by="operator")
     for key in ("k.follow", "k.custom"):
-        defs[key] = PromptDefinition(key=key, title=key, category="agents", loader=lambda: "{a}", required_vars=("a",))
+        defs[key] = FixturePrompt(key=key, title=key, category="agents", body="{a}", required_vars=("a",))
     assert s.seed_defaults()["followed_keys"] == ["k.follow"]
     rows = _bodies(s)
     assert rows["k.follow"].body == "{a}" and json.loads(rows["k.follow"].required_vars_json) == ["a"]
@@ -202,8 +203,8 @@ def test_contract_only_default_change_reaches_following_rows_not_overrides(store
     used to leave following rows on the old contract forever."""
     s, defs = store
     for key in ("k.follow", "k.custom"):
-        defs[key] = PromptDefinition(key=key, title=key, category="agents",
-                                     loader=lambda: "{a} {b}", required_vars=("b",))
+        defs[key] = FixturePrompt(key=key, title=key, category="agents",
+                                     body="{a} {b}", required_vars=("b",))
     s.seed_defaults()
     seeded = _bodies(s)
     s.upsert(key="k.custom", body="{a} {b}", required_vars=["b"],
@@ -211,8 +212,8 @@ def test_contract_only_default_change_reaches_following_rows_not_overrides(store
     before = _bodies(s)
     versions_before = [v.version for v in s.list_versions("k.follow")]
     for key in ("k.follow", "k.custom"):
-        defs[key] = PromptDefinition(key=key, title=key, category="agents",
-                                     loader=lambda: "{a} {b}", required_vars=("a", "b"))
+        defs[key] = FixturePrompt(key=key, title=key, category="agents",
+                                     body="{a} {b}", required_vars=("a", "b"))
     result = s.seed_defaults()
     assert result["adopted_keys"] == ["k.follow"] and result["followed_keys"] == []
     rows = _bodies(s)
@@ -231,11 +232,11 @@ def test_contract_repair_loses_to_a_concurrent_save(store, monkeypatch, tmp_path
     s, defs = store
     s.engine = create_engine(f"sqlite:///{tmp_path / 'contract-race.db'}")
     SQLModel.metadata.create_all(s.engine, tables=[PromptTemplate.__table__, PromptTemplateVersion.__table__])
-    defs["k.follow"] = PromptDefinition(key="k.follow", title="k.follow", category="agents",
-                                        loader=lambda: "{a}", required_vars=())
+    defs["k.follow"] = FixturePrompt(key="k.follow", title="k.follow", category="agents",
+                                        body="{a}", required_vars=())
     s.seed_defaults()
-    defs["k.follow"] = PromptDefinition(key="k.follow", title="k.follow", category="agents",
-                                        loader=lambda: "{a}", required_vars=("a",))
+    defs["k.follow"] = FixturePrompt(key="k.follow", title="k.follow", category="agents",
+                                        body="{a}", required_vars=("a",))
     original = PromptTemplateStore._follow_default
 
     def interleaved(session, row, body, sha, now, *rest):
@@ -339,11 +340,16 @@ def test_synced_fixture_catalog_is_portable_and_matches_definitions() -> None:
         key = path.stem
         assert key in DEFAULT_PROMPT_DEFINITIONS, f"unregistered fixture {key}"
         definition = DEFAULT_PROMPT_DEFINITIONS[key]
+        body = path.read_text(encoding="utf-8")
+        assert set(definition.required_vars) <= set(extract_placeholders(body)), key
+        if definition.category == "install":
+            assert not body, f"{key} is each installation's own text"
+            continue
         errors = validate_promotion_item({
             "key": key, "title": definition.title, "category": definition.category,
-            "format": definition.format, "required_vars": list(definition.required_vars),
+            "format": definition.format, "required_vars": extract_placeholders(body),
             "scope_type": "global", "scope_id": "*", "sync_class": PRODUCT,
-            "body": path.read_text(encoding="utf-8"),
+            "body": body,
         })
         assert not errors, f"{key}: {errors}"
     # Validate the serialized manifest itself too: Python-defined keys may ignore

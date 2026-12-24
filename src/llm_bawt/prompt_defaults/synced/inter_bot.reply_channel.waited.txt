@@ -1,0 +1,1 @@
+[Reply channel: awaited delivery. Your final response on this turn is the answer to the sending bot's tool call (or its durable receipt if the wait times out). Give the answer in your final response. Do not send a separate message back merely to repeat that answer; an intentional, distinct follow-up is still allowed by setting separate_message_reason on bots_send_message.]

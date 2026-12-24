@@ -33,7 +33,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
-from ...prompt_registry import get_prompt_resolver
+from ...prompt_text import prompt_text
 from ...seeding import FIRST_BOT_AGENT_BACKEND, seed_tenant
 from ..agent_runtime import check_agent_runtime
 from ..setup_orientation import prepare_first_chat, record_choice
@@ -153,10 +153,7 @@ def _record_first_default_bot(service, slug: str) -> None:
 
 
 def _first_agent_prompt(service) -> str:
-    resolved = get_prompt_resolver(service.config).resolve(FIRST_AGENT_PROMPT_KEY)
-    if resolved is None:  # the key is a built-in definition; absence is a code bug
-        raise RuntimeError(f"Prompt '{FIRST_AGENT_PROMPT_KEY}' is not registered")
-    return resolved.body
+    return prompt_text(FIRST_AGENT_PROMPT_KEY, config=service.config)
 
 
 def _http_error(exc: Exception, *, what: str) -> HTTPException:

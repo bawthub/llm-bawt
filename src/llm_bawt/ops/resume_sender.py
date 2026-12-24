@@ -38,9 +38,10 @@ from sqlalchemy import text
 
 from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.vocabulary import BehaviorTag
+from ..prompt_text import prompt_text
 from .models import JOB_SUCCEEDED, JOB_TERMINAL_STATES
 from .quiesce import ACK_FINISHED
-from .quiesce_prompts import RESUME_BLOCKED_KEY, RESUME_KEY, resolve
+from .quiesce_prompts import RESUME_BLOCKED_KEY, RESUME_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +217,7 @@ class QuiesceResumeSender:
 
     def _send(self, job, bot_id: str, user_id: str | None, prompt_key: str,
               facts: dict[str, Any], *, key: str, kind: str):
-        message = (resolve(prompt_key, bot_id) + "\n"
+        message = (prompt_text(prompt_key, bot_id) + "\n"
                    + json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str))
         record, duplicate = self.deliveries.enqueue(
             sender_bot_id=SYSTEM_BOT_ID, target_bot_id=bot_id, message=message,

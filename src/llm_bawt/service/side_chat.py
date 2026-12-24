@@ -342,21 +342,9 @@ def with_side_notice(note: str | None, binding: Mapping[str, Any] | None,
 
 
 def render_side_notice(bot_id: str | None) -> str:
-    from ..prompt_registry import PromptResolver, get_prompt_resolver
+    from ..prompt_text import prompt_text
 
-    try:
-        body = get_prompt_resolver().render(
-            key=SIDE_NOTICE_KEY, variables={},
-            scope_type="bot" if bot_id else "global", scope_id=bot_id,
-        )
-        if body.strip():
-            return body
-    except Exception as error:  # a DB failure falls back to the registered default
-        logger.warning("side chat notice resolve failed, using its default: %s", error)
-    definition = PromptResolver.definition_for(SIDE_NOTICE_KEY)
-    if definition is None:
-        raise RuntimeError(f"{SIDE_NOTICE_KEY} is not registered")
-    return definition.default_body()
+    return prompt_text(SIDE_NOTICE_KEY, bot_id, {})
 
 
 def side_event(bot_id: str, user_id: str, side: dict | None) -> dict:

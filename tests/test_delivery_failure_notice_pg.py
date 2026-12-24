@@ -19,7 +19,7 @@ from llm_bawt.memory.postgresql import (
     PARENT_TABLES, _sanitize_table_name, ensure_bot_partitions, partition_name,
 )
 from llm_bawt.service.delivery_failure_notice import FailureNoticePump
-from llm_bawt.service.delivery_failure_notice_prompt import PROMPT_KEY
+from llm_bawt.service.delivery_failure_notice import PROMPT_KEY
 from llm_bawt.task_turn_context import TaskTurnContext
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.test_turn_gates_pg import gated  # noqa: F401 -- shared fixture
@@ -412,22 +412,17 @@ def test_duplicate_admission_and_restarted_pump_keep_one_logical_notice(notices)
     assert len(_notices_for(notices, source.id)) == 1
 
 
-@pytest.mark.parametrize("failure", ["blank", "render", "enqueue"])
+@pytest.mark.parametrize("failure", ["render", "enqueue"])
 def test_render_or_enqueue_failure_rolls_back_the_notice_and_source_decision(notices, monkeypatch, caplog, failure):
-    import llm_bawt.prompt_registry as registry
-
     source, _ = _send(notices)
     assert notices.deliveries.mark_failed(source.id, f"worker error: {SECRET} {TOOL_ARG}")
     before = _row(notices, source.id)["metadata_json"]
     original_enqueue = notices.deliveries.enqueue
-    resolver = registry.get_prompt_resolver()
     seen = []
 
-    def broken_render(**kwargs):
-        seen.append(kwargs)
-        if failure == "render":
-            raise RuntimeError(f"registry error: {SECRET} {TOOL_ARG}")
-        return "   "
+    def broken_render(key, bot_id, variables):
+        seen.append((key, bot_id, variables))
+        raise RuntimeError(f"registry error: {SECRET} {TOOL_ARG}")
 
     def broken_enqueue(**kwargs):
         # Raise after inserting inside the supplied transaction: a real rollback
@@ -439,7 +434,7 @@ def test_render_or_enqueue_failure_rolls_back_the_notice_and_source_decision(not
         if failure == "enqueue":
             patch.setattr(notices.deliveries, "enqueue", broken_enqueue)
         else:
-            patch.setattr(resolver, "render", broken_render)
+            patch.setattr("llm_bawt.prompt_text.prompt_text", broken_render)
         failed = notices.pump.run_pass()
 
     assert (failed.notified, failed.skipped, failed.errors) == ([], 0, 1)
@@ -447,8 +442,7 @@ def test_render_or_enqueue_failure_rolls_back_the_notice_and_source_decision(not
     assert _notices_for(notices, source.id) == []
     assert SECRET not in caplog.text and TOOL_ARG not in caplog.text
     if seen:
-        assert seen[0]["key"] == PROMPT_KEY
-        assert (seen[0]["scope_type"], seen[0]["scope_id"]) == ("bot", notices.sender)
+        assert seen[0][:2] == (PROMPT_KEY, notices.sender)
         assert SECRET not in json.dumps(seen) and TOOL_ARG not in json.dumps(seen)
     # A fresh pump has no process-local backoff and retries durable pending work.
     [notice] = FailureNoticePump(notices.deliveries).run_pass().notified

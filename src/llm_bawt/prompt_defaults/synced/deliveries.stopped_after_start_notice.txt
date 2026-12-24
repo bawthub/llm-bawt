@@ -1,0 +1,2 @@
+[Delivery stopped: your message {delivery_id} to {target_bot_id} (task: {task_id}) was stopped by user after it ran. Reason: {reason}. It began: "{excerpt}"]
+The target started working on this delivery but the user stopped its turn; some work may already have happened. Do not resend it on your own. Check the turn or ask the user before reporting what was completed.

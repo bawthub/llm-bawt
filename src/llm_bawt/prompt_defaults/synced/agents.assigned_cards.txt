@@ -1,0 +1,3 @@
+[Your assigned task cards, live from the board:
+{cards}{fleet}
+Each WAITING card above shows its event, so checking them needs no board call. If a listed WAITING card's event has already happened, resume it or hand it back; hold at most one executable card.]

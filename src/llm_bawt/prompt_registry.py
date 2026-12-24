@@ -13,10 +13,6 @@ from sqlalchemy import update as sa_update
 from sqlmodel import Field, SQLModel, Session, select
 
 # Re-exported for existing importers; the catalog lives in prompt_definitions.
-from .chat_prompt_defaults import (  # noqa: F401
-    AGENT_GLOBAL_PROMPT,
-    RUNTIME_CONTEXT_TEMPLATE,
-)
 from .prompt_definitions import (  # noqa: F401
     COMPACT_SUMMARY_KEY,
     DEFAULT_PROMPT_DEFINITIONS,

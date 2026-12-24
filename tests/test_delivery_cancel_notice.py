@@ -9,10 +9,12 @@ import pytest
 from llm_bawt import runtime_setting_resolution
 from llm_bawt.prompt_definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.service import delivery_cancel_notice as cn
-from llm_bawt.service.delivery_cancel_notice_prompt import (
-    DEFAULT_CANCEL_NOTICE, DEFAULT_STARTED_NOTICE, PROMPT_KEY, STARTED_PROMPT_KEY,
-)
+from llm_bawt.service.delivery_cancel_notice import PROMPT_KEY, STARTED_PROMPT_KEY
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+
+DEFAULT_CANCEL_NOTICE = shipped_body("deliveries.cancel_notice")
+DEFAULT_STARTED_NOTICE = shipped_body("deliveries.stopped_after_start_notice")
 
 VARS = {"delivery_id": "d-1", "target_bot_id": "loopy", "task_id": "TASK-9",
         "reason": "Stopped by user", "excerpt": "run the migration"}
@@ -53,32 +55,34 @@ def test_the_prompt_is_registered_with_every_variable_the_notice_renders():
     assert "before it ran" not in DEFAULT_STARTED_NOTICE
 
 
-@pytest.mark.parametrize("failure", ["blank", "none", "error"])
-def test_notice_text_never_sends_the_seed_in_place_of_the_registry(monkeypatch, failure):
+def _resolver(monkeypatch, resolve):
     import llm_bawt.prompt_registry as registry
 
-    def render(**kwargs):
+    monkeypatch.setattr(registry, "get_prompt_resolver", lambda: SimpleNamespace(resolve=resolve))
+
+
+@pytest.mark.parametrize("failure", ["blank", "none", "error"])
+def test_notice_text_uses_the_shipped_text_without_a_usable_saved_one(monkeypatch, failure):
+    def resolve(key, **kwargs):
         if failure == "error":
             raise RuntimeError("registry down")
-        return "   " if failure == "blank" else None
+        return SimpleNamespace(body="   ") if failure == "blank" else None
 
-    monkeypatch.setattr(registry, "get_prompt_resolver", lambda: SimpleNamespace(render=render))
-    with pytest.raises((RuntimeError, ValueError)):
-        cn.notice_text("caid", VARS)
+    _resolver(monkeypatch, resolve)
+    assert cn.notice_text("caid", VARS) == DEFAULT_CANCEL_NOTICE.format(**VARS)
 
 
-def test_notice_text_uses_the_senders_rendered_body(monkeypatch):
-    import llm_bawt.prompt_registry as registry
+def test_notice_text_uses_the_senders_saved_body(monkeypatch):
+    body = "custom " + " ".join(f"{{{name}}}" for name in VARS)
+    seen = []
 
-    seen = {}
+    def resolve(key, **kwargs):
+        seen.append((key, kwargs))
+        return SimpleNamespace(body=body)
 
-    def render(**kwargs):
-        seen.update(kwargs)
-        return "custom {delivery_id}".format(**kwargs["variables"])
-
-    monkeypatch.setattr(registry, "get_prompt_resolver", lambda: SimpleNamespace(render=render))
-    assert cn.notice_text("caid", VARS) == "custom d-1"
-    assert (seen["key"], seen["scope_type"], seen["scope_id"]) == (PROMPT_KEY, "bot", "caid")
+    _resolver(monkeypatch, resolve)
+    assert cn.notice_text("caid", VARS) == body.format(**VARS)
+    assert seen == [(PROMPT_KEY, {"scope_type": "bot", "scope_id": "caid"})]
 
 
 def test_the_mode_setting_defaults_to_notify():

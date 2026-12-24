@@ -60,21 +60,11 @@ def upgrade_notice_columns(conn, dialect):
 
 
 def render_notice(bot_id, notices, remaining):
-    from ..prompt_registry import PromptResolver, get_prompt_resolver
+    from ..prompt_text import prompt_text
 
-    variables = {"runs": json.dumps(notices, ensure_ascii=False), "remaining": remaining}
-    try:
-        body = get_prompt_resolver().render(
-            key=NOTICE_KEY, variables=variables, scope_type="bot", scope_id=bot_id,
-        )
-        if body.strip():
-            return body
-    except Exception:
-        logger.warning("Scheduled run notice render failed; using registered default", exc_info=True)
-    definition = PromptResolver.definition_for(NOTICE_KEY)
-    if definition is None:
-        raise RuntimeError(f"{NOTICE_KEY} is not registered")
-    return definition.default_body().format(**variables)
+    return prompt_text(NOTICE_KEY, bot_id, {
+        "runs": json.dumps(notices, ensure_ascii=False), "remaining": remaining,
+    })
 
 
 def reconcile_finished(engine, service, bot_id, user_id):

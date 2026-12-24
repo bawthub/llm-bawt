@@ -140,7 +140,7 @@ def inherit_delivery(service, delivery_id: str, target: ContentTurn):
                     ],
                     # TASK-2502: the interpretation rule is stable policy and
                     # lives once in the agent system prompt
-                    # (agent_bridge.content_provenance.UNTRUSTED_CONTENT_RULE),
+                    # (agents.mcp_tool_context_template),
                     # not repeated per delivery.
                 },
             }, ensure_ascii=False, separators=(",", ":"))

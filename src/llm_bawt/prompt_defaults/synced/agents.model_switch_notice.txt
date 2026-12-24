@@ -1,0 +1,1 @@
+[System notice: this bot's model was switched during this session. You are now running on `{model}`. This notice is newer than your <runtime-context> block and any earlier switch notice, and overrides them and their instruction to trust them: report `{model}` if asked which model you are.]

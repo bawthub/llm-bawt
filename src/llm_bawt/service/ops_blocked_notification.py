@@ -3,35 +3,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 
 from ..bot_identities import SYSTEM_BOT_ID
 
-logger = logging.getLogger(__name__)
-
 PROMPT_KEY = "ops.blocked_notification"
-DEFAULT_BLOCKED_INSTRUCTIONS = (
-    "The approved job is still queued because preflight failed. No action "
-    "was submitted by that preflight attempt. Do not submit another job or "
-    "re-issue <mcp>ops_run. Report the blocker; inspect this same job with "
-    "<mcp>ops_job_status. The existing job may run after prerequisites recover. "
-    "Its terminal receipt will be delivered separately."
-)
 
 
 def blocked_notification_prompt(bot_id: str) -> str:
-    """Resolve the target bot's instructions, retaining the default on failure."""
-    try:
-        from ..prompt_registry import get_prompt_resolver
+    """The target bot's live instructions."""
+    from ..prompt_text import prompt_text
 
-        resolved = get_prompt_resolver().resolve(
-            PROMPT_KEY, scope_type="bot", scope_id=bot_id,
-        )
-        if resolved and (resolved.body or "").strip():
-            return resolved.body
-    except Exception as error:
-        logger.warning("ops prompt %s resolve failed, using seed: %s", PROMPT_KEY, error)
-    return DEFAULT_BLOCKED_INSTRUCTIONS
+    return prompt_text(PROMPT_KEY, bot_id)
 
 
 class OpsBlockedNotifier:

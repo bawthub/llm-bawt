@@ -1,0 +1,5 @@
+[The user DENIED the {tool_name} action you requested:
+
+{shown}
+
+Do not attempt it again. Continue without it, or explain what you need.]

@@ -35,13 +35,14 @@ from llm_bawt.service.schemas import (
 from llm_bawt.task_turn_context import TaskTurnContext
 from llm_bawt.utils.db import get_shared_engine
 from llm_bawt.working_memory import health as wm_health
-from llm_bawt.working_memory import metrics, prompts, session_state
+from llm_bawt.working_memory import metrics, session_state
 from llm_bawt.working_memory import notice as notice_module
 from llm_bawt.working_memory.contracts import WorkingMemoryError
 from llm_bawt.working_memory.notice import prepare_notice
 from llm_bawt.working_memory.render import render_section
 from llm_bawt.working_memory.service import WorkingMemoryService
 from llm_bawt.working_memory.store import Actor
+from llm_bawt.prompt_synced_defaults import shipped_body
 from tests.bot_tag_fixtures import PRIVATE_MODES, make_private
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -732,14 +733,14 @@ def test_notice_fires_on_external_changes_once(wm, ses):
     assert "notice" not in ses.metadata(sid).get("working_memory", {})
 
     wm.service.owner_update(on, wm.user, item["id"], 2, {"priority": 2})  # REST edit
-    assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
     assert _notice(wm, sid, kept) is None  # not the one after
     assert ses.metadata(sid)["working_memory"]["notice"]["version"] == wm.version()
 
     wm.service.bot_update(ses.ctx(other), item["id"], 3, {"priority": 3})  # another session
     assert _notice(wm, sid, kept, eligible=False) is None  # maintenance/scheduler: stays pending
     assert _notice(wm, sid, _decision(boundary=True, pinned=kept.pinned_sections)) is None
-    assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
     assert metrics.snapshot(on)["notices_fired"] == 2
 
 
@@ -750,12 +751,12 @@ def test_notice_mark_is_best_effort_and_the_loss_window_holds(wm, ses):
     on = wm.bots["on"]
     item = wm.service.bot_create(wm.context(), {"objective": "x"}, _key())["item"]
     kept = _decision(pinned=_pin(0))
-    assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
     # The turn carrying it is lost before the model sees it: nothing re-sends.
     assert _notice(wm, sid, kept) is None
     assert _notice(wm, sid, kept) is None
     wm.service.owner_update(on, wm.user, item["id"], 1, {"priority": 1})
-    assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
 
 
 def test_compaction_rearms_but_an_earlier_one_does_not(wm, ses):
@@ -763,14 +764,14 @@ def test_compaction_rearms_but_an_earlier_one_does_not(wm, ses):
     wm.service.bot_create(wm.context(), {"objective": "x"}, _key())
     kept = _decision(pinned=_pin(0))
     session_state.bump_compaction_gen(wm.engine, sid)  # finalized before the mark: counted in g
-    assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
     assert ses.metadata(sid)["working_memory"]["notice"]["compaction_gen"] == 1
     assert _notice(wm, sid, kept) is None
     session_state.bump_compaction_gen(wm.engine, sid)  # compacted after the mark
-    assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
     assert _notice(wm, sid, kept) is None
     # A new pin episode also starts over.
-    assert _notice(wm, sid, _decision(pin="pin-2", pinned=_pin(0))) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, _decision(pin="pin-2", pinned=_pin(0))) == shipped_body("agents.working_memory.notice")
 
 
 def test_missing_section_notices_once_per_episode(wm, ses):
@@ -778,7 +779,7 @@ def test_missing_section_notices_once_per_episode(wm, ses):
     sid = ses.new()
     for pinned in (None, _pin(None, "unavailable")):
         decision = _decision(pin=f"pin-{uuid.uuid4().hex[:6]}", pinned=pinned)
-        assert _notice(wm, sid, decision) == prompts.DEFAULT_NOTICE
+        assert _notice(wm, sid, decision) == shipped_body("agents.working_memory.notice")
         assert _notice(wm, sid, decision) is None
 
 
@@ -790,12 +791,12 @@ def test_unverified_floor_counterexample_across_turns(wm, ses):
     wm.service.bot_update(ctx, item["id"], 1, {"priority": 1})              # v2, own
     wm.service.bot_update(ctx, item["id"], 2, {"priority": 2})              # v3, own
     first = _decision(pin="p1", unverified=True, pinned=None, candidate=_pin(3))
-    assert _notice(wm, sid, first) == prompts.DEFAULT_NOTICE  # missing S -> one notice
+    assert _notice(wm, sid, first) == shipped_body("agents.working_memory.notice")  # missing S -> one notice
     wm.service.owner_update(wm.bots["on"], wm.user, item["id"], 3, {"priority": 4})  # v4, external
     wm.service.bot_update(ctx, item["id"], 4, {"priority": 5})                      # v5, own
     # Same episode, N = 3: only the folded floor (3, not C2's 5) makes v4 count.
     second = _decision(pin="p1", unverified=True, pinned=None, candidate=_pin(5))
-    assert _notice(wm, sid, second) == prompts.DEFAULT_NOTICE
+    assert _notice(wm, sid, second) == shipped_body("agents.working_memory.notice")
     assert _notice(wm, sid, second) is None
     assert ses.metadata(sid)["working_memory"]["unverified_floor"] == {"min_version": 3, "may_be_missing": True}
 
@@ -1353,7 +1354,7 @@ def test_task_pointer_actual_sent_prompt_keeps_pin_until_boundary(wm, ses, monke
         kept, decision = sent(fresh, cold=False)
         assert kept == first and task.short_id not in kept
         assert "system_prompt_stale" not in ses.metadata(sid)
-        assert _notice(wm, sid, decision) == prompts.DEFAULT_NOTICE
+        assert _notice(wm, sid, decision) == shipped_body("agents.working_memory.notice")
         assert wm.service.bot_list(ses.ctx(sid))["items"][0]["id"] == item["id"]
         new, boundary = sent(fresh, cold=True)
         assert boundary.is_boundary and task.short_id in new and task.id in new
@@ -1409,7 +1410,7 @@ def test_disabled_fallback_then_compaction_notices_on_reenable(wm, ses):
         wm.settings.set_value("bot", wm.bots["on"], KEY, True)
         kept = resolve("WITH WORKING MEMORY AGAIN", _pin(0, "empty"))
         assert not kept.is_boundary and kept.text == "NO WORKING MEMORY"
-        assert _notice(wm, sid, kept) == prompts.DEFAULT_NOTICE
+        assert _notice(wm, sid, kept) == shipped_body("agents.working_memory.notice")
     finally:
         wm.settings.set_value("bot", wm.bots["on"], KEY, True)
         with wm.engine.begin() as conn:
@@ -1440,13 +1441,13 @@ def test_concurrent_marks_do_not_exhaust_the_connection_pool(wm, ses, monkeypatc
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(WorkingMemoryStore, "external_changes", synchronized_read)
-    monkeypatch.setattr(notice_module, "notice_text", lambda bot: prompts.DEFAULT_NOTICE)
+    monkeypatch.setattr(notice_module, "notice_text", lambda bot: shipped_body("agents.working_memory.notice"))
     try:
         with ThreadPoolExecutor(max_workers=count) as pool:
             results = list(pool.map(lambda sid: prepare_notice(
                 engine, bot_id=wm.bots["on"], user_id=wm.user, session_id=sid,
                 decision=_decision(pinned=_pin(0)), eligible=True), sessions))
-        assert results == [prompts.DEFAULT_NOTICE] * count
+        assert results == [shipped_body("agents.working_memory.notice")] * count
         assert metrics.snapshot(wm.bots["on"])["notice_failures"] == 0
     finally:
         engine.dispose()

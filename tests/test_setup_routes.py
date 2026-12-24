@@ -8,6 +8,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from llm_bawt.prompt_synced_defaults import shipped_body
+
 from agent_bridge.ping import BridgeReadiness
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.routes import bot_profile_validation
@@ -74,7 +76,7 @@ def test_first_bot_defaults_prompt_comes_from_the_registry():
     service = _service()
     with (
         patch.object(setup_routes, "get_service", return_value=service),
-        patch.object(setup_routes, "get_prompt_resolver", return_value=resolver) as get_resolver,
+        patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=resolver) as get_resolver,
     ):
         response = _client().get("/v1/setup/first-bot")
 
@@ -86,19 +88,20 @@ def test_first_bot_defaults_prompt_comes_from_the_registry():
         "agent_backend": "claude-code",
     }
     get_resolver.assert_called_once_with(service.config)
-    resolver.resolve.assert_called_once_with("setup.first_agent_prompt")
+    resolver.resolve.assert_called_once_with(
+        "setup.first_agent_prompt", scope_type="global", scope_id=None)
 
 
-def test_first_bot_defaults_report_unregistered_prompt_as_503():
+def test_first_bot_defaults_use_the_shipped_prompt_without_a_saved_one():
     resolver = MagicMock()
     resolver.resolve.return_value = None
     with (
         patch.object(setup_routes, "get_service", return_value=_service()),
-        patch.object(setup_routes, "get_prompt_resolver", return_value=resolver),
+        patch("llm_bawt.prompt_registry.get_prompt_resolver", return_value=resolver),
     ):
         response = _client().get("/v1/setup/first-bot")
-    assert response.status_code == 503
-    assert "setup.first_agent_prompt" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["default_system_prompt"] == shipped_body("setup.first_agent_prompt")
 
 
 def test_wizard_keeps_no_route_table_or_model_writer_of_its_own():

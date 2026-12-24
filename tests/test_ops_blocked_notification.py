@@ -9,6 +9,7 @@ from sqlmodel import SQLModel
 
 from llm_bawt import prompt_registry as registry
 from llm_bawt.service import ops_blocked_notification as notice
+from llm_bawt.prompt_synced_defaults import shipped_body
 
 
 @pytest.fixture
@@ -75,7 +76,7 @@ def test_tenant_override_is_delivered_verbatim(resolver, scope):
     resolver.store.seed_defaults()  # Startup must not replace tenant intent.
     assert delivered_message() == "Tenant instructions\nwith {literal braces}. "
     if scope == "bot":
-        assert notice.blocked_notification_prompt("other-bot") == notice.DEFAULT_BLOCKED_INSTRUCTIONS
+        assert notice.blocked_notification_prompt("other-bot") == shipped_body("ops.blocked_notification")
 
 
 @pytest.mark.parametrize("body", [None, "", " \n "])
@@ -83,11 +84,11 @@ def test_empty_registry_text_falls_back(monkeypatch, body):
     monkeypatch.setattr(registry, "get_prompt_resolver", lambda: SimpleNamespace(
         resolve=lambda *a, **kw: SimpleNamespace(body=body),
     ))
-    assert delivered_message() == notice.DEFAULT_BLOCKED_INSTRUCTIONS
+    assert delivered_message() == shipped_body("ops.blocked_notification")
 
 
 def test_registry_failure_keeps_notification_deliverable(monkeypatch):
     def unavailable():
         raise RuntimeError("registry unavailable")
     monkeypatch.setattr(registry, "get_prompt_resolver", unavailable)
-    assert delivered_message() == notice.DEFAULT_BLOCKED_INSTRUCTIONS
+    assert delivered_message() == shipped_body("ops.blocked_notification")

@@ -39,8 +39,9 @@ from typing import Any, Mapping
 
 from sqlalchemy import text
 
+from ..prompt_synced_defaults import shipped_body
 from ..working_memory.prompts import (
-    DEFAULT_SECTION, DEFAULT_SECTION_EMPTY, DEFAULT_SECTION_UNAVAILABLE, ITEMS_PLACEHOLDER,
+    ITEMS_PLACEHOLDER, SECTION_EMPTY_KEY, SECTION_KEY, SECTION_UNAVAILABLE_KEY,
 )
 from ..working_memory.render import SECTION_NAME
 
@@ -98,13 +99,12 @@ def legacy_memory_span(prompt: str, sections: Mapping[str, Any] | None) -> tuple
     if not isinstance(meta, Mapping) or meta.get("v") != 1:
         return None
     state = meta.get("state")
-    prefix = {
-        "empty": DEFAULT_SECTION_EMPTY,
-        "unavailable": DEFAULT_SECTION_UNAVAILABLE,
-        "ok": DEFAULT_SECTION.removesuffix(ITEMS_PLACEHOLDER),
+    key = {
+        "empty": SECTION_EMPTY_KEY, "unavailable": SECTION_UNAVAILABLE_KEY, "ok": SECTION_KEY,
     }.get(state) if isinstance(state, str) else None
-    if prefix is None:
+    if key is None:
         return None
+    prefix = shipped_body(key).removesuffix(ITEMS_PLACEHOLDER)
     start = prompt.find(prefix)
     if start < 0 or prompt.find(prefix, start + 1) >= 0:
         return None

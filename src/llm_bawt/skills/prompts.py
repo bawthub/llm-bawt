@@ -1,7 +1,6 @@
 """Prompt-registry text for the injected-skills section (TASK-1309).
 
-The ``DEFAULT_*`` constants are seed data only; the section renderer resolves
-both keys per bot at call time. Placeholders are filled in one pass by plain
+The section renderer resolves both keys per bot at call time. Placeholders are filled in one pass by plain
 substitution, never ``.format()``: skill bodies and edited templates hold
 literal braces, and a body must never be re-scanned for placeholders.
 
@@ -15,19 +14,6 @@ from collections.abc import Sequence
 PREAMBLE_KEY = "agents.injected_skills.preamble"
 ENTRY_KEY = "agents.injected_skills.entry"
 ENTRY_VARS = ("ref", "base_dir", "body")
-
-DEFAULT_PREAMBLE = (
-    "## Injected Skills\n"
-    "The skills below are already loaded in full. Follow them directly; don't call the "
-    "Skill tool for them. A relative path inside a skill resolves against that skill's "
-    "base directory."
-)
-
-DEFAULT_ENTRY = (
-    "### Skill: {ref}\n"
-    "Base directory: {base_dir}\n\n"
-    "{body}"
-)
 
 _PLACEHOLDER = re.compile(r"\{(" + "|".join(ENTRY_VARS) + r")\}")
 
@@ -51,5 +37,5 @@ def render_section(preamble: str, entry_template: str,
     return "\n\n".join(parts)
 
 
-__all__ = ["DEFAULT_ENTRY", "DEFAULT_PREAMBLE", "ENTRY_KEY", "ENTRY_VARS", "PREAMBLE_KEY",
+__all__ = ["ENTRY_KEY", "ENTRY_VARS", "PREAMBLE_KEY",
            "render_entry", "render_section"]

@@ -302,9 +302,10 @@ transcript, tools or automatic writes.
 
 **Instruction source:** the system prompt is the prompt-registry key
 `recall.synthesis.system`, editable in BawtHub's Prompt Registry, and it is never
-hardcoded. `recall/prompt.py` holds only the seed default. Each recall resolves the
-body once, trying the caller's bot override, then the global row, then the seed; a
-blank body or a registry error falls back to the seed. The service budgets evidence
+hardcoded. Its shipped default is `prompt_defaults/synced/recall.synthesis.system.txt`.
+Each recall resolves the body once, trying the caller's bot override, then the global
+row, then the shipped default; a blank body or a registry error falls back to the
+shipped default. The service budgets evidence
 against that exact text and sends it, so an edit can't break the 6k input cap. Any
 edit must keep the JSON `findings` contract, because grounding still re-checks
 every quote against the source bytes.

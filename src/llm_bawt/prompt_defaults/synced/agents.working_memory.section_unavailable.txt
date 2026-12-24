@@ -1,0 +1,2 @@
+## Working Memory
+Working memory couldn't be loaded when this session started. That doesn't mean it is empty: call `<mcp>working_memory_list` before relying on it.

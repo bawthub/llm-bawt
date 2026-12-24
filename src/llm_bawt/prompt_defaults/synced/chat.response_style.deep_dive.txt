@@ -1,0 +1,1 @@
+Go thorough: cover the mechanism, trade-offs, edge cases, and end with a recommendation. Depth over brevity.

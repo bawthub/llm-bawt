@@ -1,0 +1,5 @@
+[Chain check: a card you own has no next event. Your turn ended, and nothing will move this card on its own: no turn, delivery, wake-up, ops job or hold is working on it, and its status doesn't wait on an event the system tracks. The JSON below names the card and what is missing. Do one of these now:
+- Take the next step yourself, in this turn.
+- Give it a next event: send the work to the bot who acts next (with task_id), schedule a wake-up tagged with the card for the result you wait on, or start the job whose receipt wakes you.
+- Or set the status that says who acts: WAITING RELEASE or RESTART for those events, WAITING DECISION or EXTERNAL with a reason naming who acts and on what, REVIEW for the user, BLOCKED with the blocker, QUEUED if it is deliberately parked, or COMPLETED.
+If your turn ends again with the card still chainless, a coordinator is told.]

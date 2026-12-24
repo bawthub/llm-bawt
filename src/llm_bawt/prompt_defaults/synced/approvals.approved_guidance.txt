@@ -1,0 +1,3 @@
+[The user APPROVED the {tool_name} action you requested. Re-issue exactly this call now and continue:
+
+{shown}]

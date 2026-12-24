@@ -13,7 +13,9 @@ import pytest
 
 from claude_code_bridge.bootstrap import _ensure_compact_hook
 from claude_code_bridge.compact_hook import guidance_for_hook
-from llm_bawt.chat_prompt_defaults import COMPACT_SUMMARY_DEFAULT
+from llm_bawt.prompt_synced_defaults import shipped_body
+
+COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
 
 @pytest.mark.parametrize("trigger", ["auto", "manual"])

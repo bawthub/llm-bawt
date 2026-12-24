@@ -94,15 +94,9 @@ class ClaudeCodeBackend(AgentBridgeBackend):
                 # Keep the construction-time value if a transient catalog reload
                 # fails; the turn still has a valid, previously resolved config.
                 pass
-        # TASK-490: body comes from the registry (agents.runtime_context_template),
-        # bot-overridable, with the constant as the default/fallback.
-        from ..prompt_registry import RUNTIME_CONTEXT_TEMPLATE, get_prompt_resolver
-        try:
-            resolved = get_prompt_resolver().resolve("agents.runtime_context_template")
-            template = resolved.body if (resolved and resolved.body) else RUNTIME_CONTEXT_TEMPLATE
-            model_block = template.format(model=model)
-        except Exception:
-            model_block = RUNTIME_CONTEXT_TEMPLATE.format(model=model)
+        from ..prompt_text import prompt_text
+
+        model_block = prompt_text("agents.runtime_context_template", variables={"model": model})
         augmented_sp = f"{model_block}\n\n{sp}" if sp else model_block
         if provider_system_prompt:
             augmented_sp = f"{augmented_sp}\n\n{provider_system_prompt}"

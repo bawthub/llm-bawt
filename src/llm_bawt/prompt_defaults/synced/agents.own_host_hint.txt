@@ -1,0 +1,2 @@
+## Your host
+You have full control of the computer this BawtHub runs on: `ssh {alias}` logs in as the user that runs Docker. Your own shell is inside a container without Docker, so run host and container commands there, for example `ssh {alias} docker ps` or `ssh {alias} docker logs --tail 50 <container>`.

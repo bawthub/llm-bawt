@@ -4,7 +4,7 @@ Short user prompts ("a man talking, his head morphs into an emoji") leave
 text-to-video models like Wan guessing; a detailed scene description is the
 single biggest quality lever. The instructions live in the prompt registry
 (``media.prompt_expansion.<media_type>``) so they are editable from BawtHub's
-prompts UI; this module only owns the code default and the call.
+prompts UI; this module only owns the call.
 """
 
 from __future__ import annotations
@@ -14,35 +14,14 @@ import binascii
 from dataclasses import dataclass
 from typing import Callable
 
+from ..prompt_text import prompt_text
 from ..service.schemas import RawCompletionRequest, RawCompletionResponse
 
 PROMPT_EXPANSION_KEY_PREFIX = "media.prompt_expansion."
 
-VIDEO_PROMPT_EXPANSION_TEMPLATE = """\
-You rewrite short video ideas into detailed prompts for a text-to-video diffusion model.
-
-The model renders exactly what is described and nothing more, so spell out:
-- Subject: who or what, with concrete appearance (age, clothing, colors, materials).
-- Setting: where, with background details and time of day.
-- Action: what happens over the clip, in order. If something transforms or changes, describe \
-the start state, how it changes, and the end state explicitly and visually.
-- Lighting and mood.
-- Camera: shot size (close-up, medium, wide), angle and movement (static, slow push-in, pan).
-- Style: e.g. cinematic, photorealistic, anime, claymation. Keep any style the user asked for.
-
-Rules:
-- Keep every element of the user's idea; add detail, never change the intent.
-- The clip is about {duration} seconds long with a {aspect_ratio} frame. Describe only what fits \
-in that time and composes well in that frame.
-- Write one flowing paragraph of 80 to 150 words in present tense.
-- Output only the prompt: no title, no quotes, no preamble, no explanation.
-
-User's idea:
-{prompt}"""
-
 
 class PromptExpansionError(ValueError):
-    """The request cannot be expanded (unknown media type, bad template)."""
+    """The request cannot be expanded (unknown media type, bad image)."""
 
 
 @dataclass(frozen=True)
@@ -106,23 +85,20 @@ def expand_prompt(
     ``complete`` is the botless utility completion (global maintenance_model);
     its HTTP errors propagate unchanged so callers surface them verbatim.
     """
-    from ..prompt_registry import get_prompt_resolver
-
     original = (prompt or "").strip()
     if not original:
         raise PromptExpansionError("Prompt is empty")
     key = prompt_expansion_key(media_type)
-    resolver = get_prompt_resolver()
-    if resolver.definition_for(key) is None:
-        raise PromptExpansionError(f"No prompt expansion template for media type '{media_type}'")
     try:
-        rendered = resolver.render(key=key, variables={
+        rendered = prompt_text(key, variables={
             "prompt": original,
             "duration": f"{duration:g}" if duration else "5",
             "aspect_ratio": aspect_ratio or "16:9",
         })
-    except (KeyError, IndexError, ValueError) as exc:
-        raise PromptExpansionError(f"Prompt template '{key}' failed to render: {exc}") from exc
+    except LookupError as exc:
+        raise PromptExpansionError(
+            f"No prompt expansion template for media type '{media_type}'"
+        ) from exc
 
     image = validate_reference_image(source_image) if source_image else None
     result = complete(RawCompletionRequest(

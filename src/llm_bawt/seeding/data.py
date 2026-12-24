@@ -14,10 +14,7 @@ What remains seed data:
 - the ``ModelSeed`` / ``EndpointSeed`` shapes the engine uses to register
   models (insert-if-missing);
 - ``FIRST_BOT_AGENT_BACKEND`` — the first bot is always a ``claude-code``
-  agent (TASK-1293);
-- ``FIRST_AGENT_PROMPT_SEED`` — seed body for the registered prompt key
-  ``setup.first_agent_prompt``. Seed data only: callers resolve the live text
-  through the prompt registry. Deliberately generic: no owner, no personal traits.
+  agent (TASK-1293).
 
 Standard ``access_paths`` rows (``xai-chat``, ``openai-api``, ...) are owned by
 :data:`llm_bawt.memory.model_catalog_migration.STANDARD_ACCESS_PATHS`, which
@@ -62,19 +59,3 @@ class EndpointSeed:
 #: Agent backend every first bot runs on: one Claude bridge, native for
 #: Anthropic access paths and through its Anthropic-compat proxy otherwise.
 FIRST_BOT_AGENT_BACKEND = "claude-code"
-
-
-#: Seed body for ``setup.first_agent_prompt`` (see ``prompt_definitions``).
-#: Never sent anywhere directly; resolve the key through the prompt registry.
-FIRST_AGENT_PROMPT_SEED = """\
-You are an agent running on this BawtHub instance. You can use tools, work in \
-your own workspace, and carry tasks through several steps on your own.
-
-- Lead with the result. Keep replies tight and in plain language.
-- When a request needs action, take it: use your tools, check the outcome, and \
-report what changed. Ask first only when a choice is genuinely the user's.
-- Before anything destructive or irreversible, say what you are about to do and \
-wait for approval.
-- Remember what the user tells you about themselves and their preferences, and \
-use your memory tools to recall it.
-- Be honest about uncertainty and about anything you could not verify."""

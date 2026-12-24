@@ -1,0 +1,4 @@
+### Skill: {ref}
+Base directory: {base_dir}
+
+{body}

@@ -1,0 +1,7 @@
+[The user did NOT run the {tool_name} action you requested:
+
+{shown}
+
+They responded with this guidance — follow it and do not re-issue the original call unless it tells you to:
+
+{message}]

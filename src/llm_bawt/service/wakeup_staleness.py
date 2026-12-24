@@ -26,13 +26,6 @@ logger = logging.getLogger(__name__)
 
 _LOOKUP_TIMEOUT_S = 3.0
 SKIPPED_NOTICE_KEY = "schedule.wakeup_skipped"
-DEFAULT_SKIPPED_NOTICE = (
-    "[Wake-up skipped: a one-time wake-up you scheduled did not run because its "
-    "task moved on. The JSON below gives the reason, the task and the prompt it "
-    "would have sent. If that prompt still carries work that isn't finished or "
-    "handed off, do it now or reschedule it untagged; otherwise no action or "
-    "reply is needed.]"
-)
 _DONE = {"COMPLETED": "completed", "CANCELLED": "cancelled", "REVIEW": "in REVIEW"}
 
 
@@ -89,24 +82,13 @@ def wakeup_stale_reason(snapshot: dict, kind: str) -> str | None:
     return stale_reason(snapshot, fetch_task(str(snapshot["task_id"])))
 
 
-def notice_body(key: str, default: str, bot_id: str | None) -> str:
-    """A registered notice prefix for one bot; the seed when unavailable."""
-    try:
-        from ..prompt_registry import get_prompt_resolver
-
-        resolved = get_prompt_resolver().resolve(key, scope_type="bot", scope_id=bot_id)
-        if resolved and (resolved.body or "").strip():
-            return resolved.body
-    except Exception as error:  # a registry failure must not drop the notice
-        logger.warning("Prompt %s resolve failed, using seed: %s", key, error)
-    return default
-
-
 def skipped_notice(snapshot: dict, run_id: str, reason: str) -> str:
     """The notice body for the creator of a skipped wake-up."""
     import json
 
-    body = notice_body(SKIPPED_NOTICE_KEY, DEFAULT_SKIPPED_NOTICE, snapshot.get("creator_bot_id"))
+    from ..prompt_text import prompt_text
+
+    body = prompt_text(SKIPPED_NOTICE_KEY, snapshot.get("creator_bot_id"))
     facts = {
         "reason": reason,
         "task_id": snapshot.get("task_id"),

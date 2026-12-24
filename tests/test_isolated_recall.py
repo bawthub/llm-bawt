@@ -8,10 +8,14 @@ import pytest
 from pydantic import ValidationError
 
 from llm_bawt.recall.budgets import BoundedWorker, compact_json, tokens
-from llm_bawt.recall.contracts import Evidence, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer
+from llm_bawt.recall.contracts import (
+    Evidence, RecallError, RecallRequest, RecallScope, SourceProvider, Synthesizer,
+)
 from llm_bawt.recall.handles import HandleStore
-from llm_bawt.recall.prompt import DEFAULT_RECALL_SYSTEM_PROMPT
+from llm_bawt.prompt_synced_defaults import shipped_body
 from llm_bawt.recall.service import RecallService
+
+DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
 
 SCOPE = RecallScope("reviewer", "operator", "session-a", frozenset({"excluded"}), frozenset({"reviewer", "peer"}))
 
