@@ -14,12 +14,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from abc import ABC, abstractmethod
-from datetime import UTC, datetime
+from datetime import datetime
 
 from .gpu_handoff_store import (ASLEEP_OWNER, OPS_ACTIONS, START_OPERATIONS, STOP_OPERATIONS,
                                  TTS_POWER_PHASES, TTS_RESTART_KEY_PREFIX, TTS_SLEEP_KEY_PREFIX,
                                  TTS_WAKE_KEY_PREFIX, GpuHandoffStore, HandoffConflict)
 from .gpu_profile import CALIBRATION_PROFILE
+from .gpu_telemetry import parse_telemetry
 
 ACTIONS = ("park_voice", "stop_moshi_stt", "stop_moshi_tts", "verify_video_capacity")
 SERVICES = ("stt", "tts")
@@ -97,17 +98,11 @@ class GpuHandoff:
     @staticmethod
     def _check(observed: dict, *, stopped: tuple[str, ...] = (), lease: str | None = None,
                original: dict | None = None) -> None:
-        gpu, model, voice, services = (observed[k] for k in ("gpu", "model", "voice", "services"))
-        if gpu.get("ready") is not True or not isinstance(gpu.get("uuid"), str) or not gpu["uuid"].startswith("GPU-"):
-            raise HandoffConflict("GPU driver telemetry unavailable")
+        model, voice, services = (observed[k] for k in ("model", "voice", "services"))
         try:
-            age = (datetime.now(UTC) - datetime.fromisoformat(gpu["observed_at"])).total_seconds()
-            total, free = gpu["total_mib"], gpu["free_mib"]
-            valid = (0 <= age <= 15 and type(total) is int and type(free) is int and 0 <= free <= total and total > 0)
-        except (TypeError, ValueError, KeyError):
-            valid = False
-        if not valid:
-            raise HandoffConflict("GPU telemetry is stale or invalid")
+            gpu = parse_telemetry(observed["gpu"])
+        except ValueError as exc:
+            raise HandoffConflict(str(exc)) from None
         if (model.get("installed") is not True or model.get("worker_ready") is not True
                 or model.get("resident") is not False or model.get("worker_uncertain") is not False
                 or model.get("active") is not False or type(model.get("queued")) is not int or model["queued"] != 0):
@@ -131,11 +126,12 @@ class GpuHandoff:
                 raise HandoffConflict("Moshi source services are not healthy")
             if original and current["id"] != original["services"][service]["id"]:
                 raise HandoffConflict("Moshi container changed since confirmation")
-        if original and (gpu["uuid"] != original["gpu"]["uuid"] or total != original["gpu"]["total_mib"]):
+        if original and (gpu.uuid != original["gpu"]["uuid"] or gpu.total_mib != original["gpu"]["total_mib"]):
             raise HandoffConflict("GPU changed since confirmation")
         # Calibration is experimental, NOT a guessed peak. Require essentially
         # exclusive capacity before reserving it; never test under Moshi's load.
-        if len(stopped) == 2 and (free < total - 2048 or (original and free <= original["gpu"]["free_mib"])):
+        if len(stopped) == 2 and (gpu.free_mib < gpu.total_mib - 2048
+                                  or (original and gpu.free_mib <= original["gpu"]["free_mib"])):
             raise HandoffConflict("GPU memory was not sufficiently released for isolated calibration")
 
     @staticmethod
@@ -306,17 +302,10 @@ class GpuHandoff:
 
     @staticmethod
     def _check_restore_telemetry(observed: dict) -> None:
-        gpu = observed["gpu"]
         try:
-            age = (datetime.now(UTC) - datetime.fromisoformat(gpu["observed_at"])).total_seconds()
-            total, free = gpu["total_mib"], gpu["free_mib"]
-            valid = (gpu.get("ready") is True and isinstance(gpu.get("uuid"), str)
-                     and gpu["uuid"].startswith("GPU-") and 0 <= age <= 15
-                     and type(total) is int and type(free) is int and 0 <= free <= total and total > 0)
-        except (KeyError, TypeError, ValueError):
-            valid = False
-        if not valid:
-            raise HandoffConflict("GPU telemetry is stale or unavailable; do not transfer ownership")
+            parse_telemetry(observed["gpu"])
+        except ValueError as exc:
+            raise HandoffConflict(f"{exc}; do not transfer ownership") from None
 
     @staticmethod
     def _check_restorable(observed: dict, *, allow_busy: bool = False, recovery: bool = False) -> None:

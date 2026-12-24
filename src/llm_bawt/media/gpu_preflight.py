@@ -6,12 +6,13 @@ estimate, and configured Docker operations are not permission to execute them.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 
 import httpx
 
 from llm_bawt.bawthub_auth import voice_backend_auth
 from llm_bawt.integrations.home_audio import HomeAudioSettings
+
+from .gpu_telemetry import parse_telemetry
 
 MORPH_OPS = (
     "bawthub.stop-moshi-stt", "bawthub.stop-moshi-tts",
@@ -70,22 +71,10 @@ class GpuPreflight:
             issues.append("TTS is asleep; wake it before a video handoff")
         elif state.phase not in ("idle", "offered") or state.owner == "unknown":
             issues.append("GPU owner is unknown or needs reconciliation")
-        if not isinstance(gpu, dict) or gpu.get("ready") is not True:
-            issues.append("GPU driver telemetry unavailable")
-        else:
-            try:
-                observed_at = datetime.fromisoformat(gpu["observed_at"])
-                if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-                    issues.append("GPU telemetry is stale")
-                else:
-                    age = (datetime.now(UTC) - observed_at.astimezone(UTC)).total_seconds()
-                    if not 0 <= age <= 15:
-                        issues.append("GPU telemetry is stale")
-                total, free = gpu["total_mib"], gpu["free_mib"]
-                if type(total) is not int or type(free) is not int or not 0 <= free <= total or total == 0:
-                    issues.append("GPU telemetry values are invalid")
-            except (KeyError, TypeError, ValueError, OverflowError):
-                issues.append("GPU telemetry values are invalid")
+        try:
+            parse_telemetry(gpu)
+        except ValueError as exc:
+            issues.append(str(exc))
         voice, voice_error = await self.voice_status()
         if voice_error:
             issues.append(voice_error)

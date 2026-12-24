@@ -564,24 +564,24 @@ class GpuHandoffStore:
             return json.loads(row[0]) if row else None
 
     def validate_video_profile(self, profile: dict, gpu: dict, worker_reserved_mib: int) -> None:
-        from datetime import UTC, datetime
         from .gpu_profile import require_calibration_profile
+        from .gpu_telemetry import parse_telemetry
 
         require_calibration_profile(profile)
         measured = self.calibration()
         if not measured or not measured["supported"]:
             raise HandoffConflict("A successful calibrated memory profile is required")
-        if gpu.get("ready") is not True:
-            raise HandoffConflict("GPU telemetry unavailable; cannot verify video memory margin")
         try:
-            age = (datetime.now(UTC) - datetime.fromisoformat(gpu["observed_at"])).total_seconds()
-            free = gpu["free_mib"]
-            valid = (gpu.get("ready") is True and gpu.get("uuid") == measured["gpu_uuid"]
-                     and gpu.get("total_mib") == measured.get("device_total_mib") and 0 <= age <= 15
-                     and type(free) is int and 0 <= free <= measured["device_total_mib"]
+            reading = parse_telemetry(gpu)
+        except ValueError as exc:
+            raise HandoffConflict(f"{exc}; cannot verify video memory margin") from None
+        try:
+            valid = (reading.uuid == measured["gpu_uuid"]
+                     and reading.total_mib == measured["device_total_mib"]
                      and type(worker_reserved_mib) is int and 0 <= worker_reserved_mib <= measured["total_mib"]
-                     and free >= measured["margin_mib"] and free + worker_reserved_mib >= measured["required_mib"])
-        except (ValueError, TypeError, KeyError):
+                     and reading.free_mib >= measured["margin_mib"]
+                     and reading.free_mib + worker_reserved_mib >= measured["required_mib"])
+        except (TypeError, KeyError):
             valid = False
         if not valid:
             raise HandoffConflict("Current GPU memory does not satisfy the measured profile and margin")
