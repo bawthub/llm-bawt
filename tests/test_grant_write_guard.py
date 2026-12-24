@@ -66,7 +66,7 @@ def test_no_mcp_module_calls_a_settings_or_tag_write_method():
 def test_no_mcp_module_names_a_settings_or_tag_write_route():
     found = [f"{path.name}: {value!r}" for path, tree in _modules()
              for value in _strings(tree) if any(route in value for route in WRITE_ROUTES)
-             and not (path.name == ROLE_CREATE_MODULE and value.startswith(ROLE_CREATE_ROUTE))]
+             and not (path.name == ROLE_CREATE_MODULE and value == ROLE_CREATE_ROUTE)]
     assert found == []
 
 

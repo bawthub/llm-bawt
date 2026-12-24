@@ -304,6 +304,8 @@ class BotTagCreateRequest(BaseModel):
     prompt_key: str | None = None
     capabilities: list[str] = Field(default_factory=list)
     color: str | None = None
+    instructions: str | None = None  # saved with the tag or not at all; excludes prompt_key
+    updated_by: str | None = None
 
 
 class BotTagPatchRequest(BaseModel):

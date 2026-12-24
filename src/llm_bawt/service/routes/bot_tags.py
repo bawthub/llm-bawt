@@ -1,7 +1,8 @@
 """Bot tag catalog and assignment routes (TASK-1329 S5, BOT_TAGS.md §8).
 
-Tags are operator data: there is no MCP write tool, and like the rest of
-``/v1/*`` this surface is LAN-trusted. Assignments are set through
+Tags are operator data. MCP's one catalog write is ``bots_role_create``, which
+adds a role without capabilities; like the rest of ``/v1/*`` this surface is
+LAN-trusted. Assignments are set through
 ``PATCH /v1/bots/{slug}/profile`` (``tags``); this module edits role tags and
 removes single assignments, including those of a bot whose profile is gone.
 """
@@ -79,11 +80,11 @@ def _capabilities() -> list[dict]:
 
 @router.post("/v1/bot-tags", response_model=BotTagResponse, status_code=201, tags=["System"])
 async def create_bot_tag(request: BotTagCreateRequest):
-    """Create a role tag. 409 when the slug exists (behaviour slugs always do)."""
+    """Create a role tag, with its instructions when given. 409 when the slug exists (behaviour slugs always do)."""
     store = bot_tag_store()
     tag = await _run(lambda: store.create_role(
         request.slug, request.name, request.description, request.prompt_key,
-        request.capabilities, request.color))
+        request.capabilities, request.color, request.instructions, request.updated_by))
     return _response(tag)
 
 

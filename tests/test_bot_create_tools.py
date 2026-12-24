@@ -9,7 +9,7 @@ import pytest
 
 from llm_bawt.mcp_server import bot_create_tools as tools
 from llm_bawt.mcp_server import bot_grant_tools, bot_profile_tools
-from llm_bawt.service.schemas import BotCreateRequest, BotTagCreateRequest, BotTagInstructionsRequest
+from llm_bawt.service.schemas import BotCreateRequest, BotTagCreateRequest
 from llm_bawt.task_turn_context import TaskTurnContextError
 
 CREATOR = {"slug": "fixture-caller", "agent_backend": "fixture-harness", "bot_type": "agent",
@@ -95,26 +95,20 @@ def test_the_apps_reason_reaches_the_bot(app):
     assert _create() == {"error": "rejected", "message": "Bot 'paper-reader' already exists", "status_code": 409}
 
 
-def test_a_role_is_created_without_capabilities_and_then_gets_its_instructions(app):
+def test_a_role_and_its_instructions_are_one_write_without_capabilities(app):
     assert _role()["created"]["slug"] == "field_researcher"
 
-    (_, _, role), (method, path, saved) = app.calls
-    assert BotTagCreateRequest(**role).capabilities == []
-    assert (method, path) == ("PUT", "/v1/bot-tags/field_researcher/instructions")
-    assert BotTagInstructionsRequest(**saved).updated_by == "bot:fixture-caller"
+    ((method, path, body),) = app.calls
+    assert (method, path) == ("POST", "/v1/bot-tags")
+    sent = BotTagCreateRequest(**body)
+    assert (sent.capabilities, sent.instructions, sent.updated_by) == (
+        [], "Cite sources.", "bot:fixture-caller")
 
 
-def test_a_refused_role_writes_no_instructions_over_the_existing_one(app):
+def test_a_refused_role_reports_the_apps_reason_and_sends_nothing_more(app):
     app.answers["/v1/bot-tags"] = _Response(409, {"detail": "tag 'field_researcher' already exists"})
     assert _role()["message"] == "tag 'field_researcher' already exists"
     assert len(app.calls) == 1
-
-
-def test_a_role_left_without_instructions_says_so(app):
-    app.answers["/v1/bot-tags/field_researcher/instructions"] = _Response(503, {"detail": "database away"})
-    result = _role()
-    assert (result["error"], result["role"]) == ("instructions_not_saved", "field_researcher")
-    assert "database away" in result["message"]
 
 
 @pytest.mark.parametrize("call", [_create, _role])
