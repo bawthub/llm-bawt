@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import uuid
 from typing import Any
 
@@ -33,6 +34,11 @@ _LOCAL_REPLY_SECONDS = 300
 #: Anthropic reports an empty API account as a refused request, in words only.
 _NO_CREDIT = re.compile(r"credit balance is too low|insufficient (?:credits|balance|quota)|\bHTTP 402\b", re.IGNORECASE)
 _REFUSED = re.compile(r"\bHTTP 40[13]\b|invalid[ _](?:api[ _]key|authentication)", re.IGNORECASE)
+
+# The newest check decides; one that finishes after a newer one began saves
+# nothing. The app is one process, and a restart ends every running check.
+_choice_lock = threading.Lock()
+_newest_check = 0
 
 
 class UnknownChoice(ValueError):
@@ -110,6 +116,7 @@ test_reply.__test__ = False  # not a pytest test
 
 
 def _why_failed(connection: Connection, error: Exception) -> dict[str, Any]:
+    """Classify the error. Its own words can quote the request, so they are neither shown nor logged."""
     message = str(error)
     code = getattr(error, "error_code", None)
     if code == "usage_exhausted" or _NO_CREDIT.search(message):
@@ -118,8 +125,8 @@ def _why_failed(connection: Connection, error: Exception) -> dict[str, Any]:
         status = "refused"
     else:
         status = "no_answer"
-    log.warning("setup check: %s %s (%s)", connection.provider_id, status, message[:300])
-    return _failure(status, connection, message[:300] or type(error).__name__)
+    log.warning("setup check: %s %s (%s, code %s)", connection.provider_id, status, type(error).__name__, code)
+    return _failure(status, connection)
 
 
 def _small_jobs(config: Any) -> bool:
@@ -130,7 +137,7 @@ def _small_jobs(config: Any) -> bool:
         reset_cache()  # an earlier miss predates this connection
         return bool(resolve_job_model(config, "maintenance_model"))
     except Exception as error:  # noqa: BLE001 - chat works either way
-        log.warning("setup check: background model lookup failed: %s", error)
+        log.warning("setup check: background model lookup failed: %s", type(error).__name__)
         return False
 
 
@@ -142,11 +149,14 @@ def check(config: Any, provider_id: str, *, model_id: str | None = None,
     connection = CONNECTIONS.get(provider_id)
     if connection is None:
         raise UnknownChoice("Setup can't use that connection.")
+    global _newest_check
+    with _choice_lock:
+        _newest_check = mine = _newest_check + 1
     local = connection.billing == "local"
     try:
         rows = _listed(config, connection)
     except ModelDiscoveryError as error:
-        return _failure("no_answer", connection, str(error))
+        return _why_failed(connection, error)
     picks = recommend(connection, rows, first_run.install_facts(config))
     options = [{"model_id": p.model_id, "name": display_name(p.model_id, rows[p.model_id], local=local),
                 "reason": p.reason} for p in picks]
@@ -178,7 +188,9 @@ def check(config: Any, provider_id: str, *, model_id: str | None = None,
         "model_count": sum("[" not in i and ":" not in i for i in rows) if not local else len(rows),
         "billing": connection.billing, "small_jobs": _small_jobs(config),
     }
-    get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
+    with _choice_lock:
+        if mine == _newest_check:
+            get_runtime_settings_store(config).set_value("global", "*", SETTING_KEY, result)
     return result
 
 

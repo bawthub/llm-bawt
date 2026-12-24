@@ -11,6 +11,7 @@ from llm_bawt.agent_backends.bridge_run_events import AgentTurnError
 from llm_bawt.memory.model_catalog_migration import STANDARD_ACCESS_PATHS
 from llm_bawt.model_catalog import AccessPath
 from llm_bawt.service import setup_connection as sc
+from llm_bawt.service.model_discovery import ModelDiscoveryError
 from llm_bawt.service.routes.model_catalog import harness_for_agent_backend
 from llm_bawt.service.setup_models import CONNECTIONS, GB, display_name, recommend
 
@@ -130,12 +131,36 @@ def test_a_connection_is_ready_only_after_a_reply_and_the_choice_is_kept(env):
     (AgentTurnError("Timed out"), "no_answer"),
     (RuntimeError("subscriber not initialized"), "no_answer"),
 ])
-def test_a_failed_reply_says_why_and_keeps_the_earlier_choice(env, error, status):
+def test_a_failed_reply_says_why_and_keeps_the_earlier_choice(env, caplog, error, status):
     env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
     env.reply.side_effect = error
     result = sc.check(None, "openrouter")
-    assert result["status"] == status and result["detail"]
+    # The provider's own words can quote the request: neither shown nor logged.
+    assert result == {"status": status, "provider_id": "openrouter", "detail": None}
+    assert status in caplog.text and str(error) not in caplog.text
     assert env.stored[sc.SETTING_KEY] == {"endpoint_id": 4}
+
+
+def test_a_model_list_that_fails_shows_and_logs_none_of_the_providers_words(env, caplog, monkeypatch):
+    def refuse(*_a):
+        raise ModelDiscoveryError("discovery failed: request req-123 was rejected")
+    monkeypatch.setattr(sc, "_listed", refuse)
+    assert sc.check(None, "openrouter") == {"status": "no_answer", "provider_id": "openrouter", "detail": None}
+    assert "no_answer" in caplog.text and "req-123" not in caplog.text
+
+
+@pytest.mark.parametrize("newer_error, kept", [(None, 11), (AgentTurnError("Timed out"), 4)])
+def test_a_slow_check_never_replaces_what_a_newer_one_decided(env, newer_error, kept):
+    env.stored[sc.SETTING_KEY] = {"endpoint_id": 4}
+
+    def slow(*_a, **_k):
+        env.reply.side_effect = newer_error
+        sc.check(None, "openrouter", model_id="anthropic/claude-sonnet-5.6")
+
+    env.reply.side_effect = slow
+    sc.check(None, "openrouter")
+    assert env.reply.call_count == 2
+    assert sc.chosen_endpoint_id(None) == kept
 
 
 def test_a_model_from_the_full_list_joins_the_options_and_must_be_on_this_connection(env, monkeypatch):
