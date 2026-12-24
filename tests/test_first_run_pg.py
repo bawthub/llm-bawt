@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from llm_bawt import computer_access
 from llm_bawt.memory.postgresql import ensure_bot_partitions
-from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import first_run
 from llm_bawt.topic_reports import store
 from llm_bawt.utils.db import get_shared_engine
@@ -86,7 +86,8 @@ def test_only_an_install_that_never_had_a_bot_starts_locked(env):
     assert computer_access.lock_state(env.engine) is None
     with env.engine.begin() as conn:
         conn.execute(text("DELETE FROM messages"))
-        first_run.lock_if_new(conn, BOT)
+    # Any way of making the first bot locks it, not only setup's.
+    BotProfileStore(env.config).upsert({"slug": BOT, "name": "Rowan"})
     assert computer_access.lock_state(env.engine) == computer_access.LOCKED
 
 

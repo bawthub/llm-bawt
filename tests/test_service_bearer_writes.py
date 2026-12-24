@@ -309,6 +309,13 @@ OPEN_WRITES = {
     # bawthub_auth_secrets
     "POST /v1/bot-secrets",
     "POST /v1/bot-secrets/{short_name}/show",
+    # topic_reports: one person's own daily report
+    "PUT /v1/topic-reports/{bot_id}",
+    "PUT /v1/topic-reports/{bot_id}/phone-offer",
+    "POST /v1/topic-reports/{bot_id}/retry",
+    "POST /v1/topic-reports/{bot_id}/opened/{report_id}",
+    # computer_access: not open; require_person takes only the bearer, never a bot
+    "PUT /v1/admin/computer-access",
 }
 
 
