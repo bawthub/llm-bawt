@@ -251,16 +251,11 @@ def test_fresh_and_existing_installs_end_with_the_same_schema(full_store_db):
             step()
         return tool["parse_catalog"](tool["capture_test"](config.POSTGRES_DATABASE)[0])
 
-    def previous_release():
-        load_previous_release(engine)
-        with engine.begin() as conn:  # v0.1.222 still uses it, so no revision drops it yet
-            conn.exec_driver_sql("DROP TABLE task_chain_holds")
-
     def start():
         bootstrap_full_store(config, engine)  # its first step is the upgrade
 
     fresh = catalog(start)
-    existing = catalog(previous_release, start)
+    existing = catalog(lambda: load_previous_release(engine), start)
     drift = {f"{row['key']} {row['state']}": str(row)[:600] for row in tool["compare"](fresh, existing)}
     # TASK-3997 keeps these two unused columns for one more release. Delete these
     # lines with the revision that drops them.
