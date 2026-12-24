@@ -117,6 +117,8 @@ class DockerAPI:
     def __init__(self, timeout: float, *, clock=time.monotonic, sleep=time.sleep):
         self.timeout = timeout
         self.side_effect_started = False
+        #: The job's one deadline signal went off; a broad ``except`` may have eaten the error.
+        self.deadline_passed = False
         self.clock, self.sleep = clock, sleep
 
     def request(self, method: str, path: str, *, body: dict | None = None,
@@ -440,6 +442,7 @@ def run(request_path: Path, expected_hash: str, *, api_factory=DockerAPI, sleep=
         atomic_json(status_path, receipt)
         api = api_factory(execution["timeout_seconds"])
         def deadline(_signum, _frame):
+            api.deadline_passed = True
             raise TimeoutError("operation execution deadline exceeded; Docker may still complete a submitted action")
         old_handler = signal.signal(signal.SIGALRM, deadline)
         signal.setitimer(signal.ITIMER_REAL, execution["timeout_seconds"])

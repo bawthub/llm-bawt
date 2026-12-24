@@ -103,6 +103,27 @@ def test_a_failed_house_keeps_its_old_container_and_never_reverts_the_bridge(tmp
     assert any(w.startswith(f"house {HOUSES[0]} not moved") for w in result["warnings"])
 
 
+def test_houses_stop_after_the_one_that_ran_out_of_time(tmp_path, preflight):
+    """The job's deadline signal fires once, so no further house may start."""
+    api = HouseDocker()
+    request = api.request
+
+    def out_of_time(method, path, **kwargs):
+        target = api.containers.get(path.split("/")[2]) or {}
+        if path.endswith("/start") and target.get("Name") == f"/{HOUSES[0]}" and not api.deadline_passed:
+            api.deadline_passed = True
+            raise TimeoutError("operation execution deadline exceeded")
+        return request(method, path, **kwargs)
+
+    api.deadline_passed = False
+    api.request = out_of_time
+    result = json.loads(reconciler(api, tmp_path, swap_snapshot(api, FOLLOW_SPEC)).run())
+    assert _images(api) == {APP_NAME: NEW_ID, HOUSES[0]: APP_ID, HOUSES[1]: APP_ID}
+    assert result["houses"][HOUSES[0]]["restored"] is True
+    assert result["houses"][HOUSES[1]] == {"moved": False, "skipped": "deadline"}
+    assert any(HOUSES[1] in w and "ran out of time" in w for w in result["warnings"])
+
+
 def test_houses_stay_on_an_image_without_the_house_test_environment(tmp_path, preflight):
     """E.g. the first rollback to a bridge image from before houses shared it."""
     api = HouseDocker(house_tests=False)

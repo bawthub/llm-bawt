@@ -593,7 +593,14 @@ class AppConfigReconciler(SourceGuardedReconciler):
             self.detail["warnings"].append(
                 f"houses not moved: image lacks {HOUSE_TESTS_LABEL}=1; they keep their current image")
             return
-        for name in houses:
+        for index, name in enumerate(houses):
+            if getattr(self.api, "deadline_passed", False):
+                # The signal fires once: another house would run with no limit.
+                left = houses[index:]
+                results.update({house: {"moved": False, "skipped": "deadline"} for house in left})
+                self.detail["warnings"].append(
+                    f"houses not moved: {', '.join(left)}; the job ran out of time, so move them by hand")
+                return
             follower = HouseFollower(self.api, name, self.spec, self.job_id, lock_root=self.lock_root,
                                      sleep=self.sleep, clock=self.clock)
             try:
