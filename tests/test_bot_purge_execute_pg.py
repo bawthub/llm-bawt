@@ -27,7 +27,7 @@ def db(request):
                     # Columns turn_admission.classify_target reads.
                     "ADD COLUMN agent_session_key TEXT", "ADD COLUMN agent_request_id TEXT",
                     "ADD COLUMN agent_backend TEXT", "ADD COLUMN agent_steer_caps TEXT",
-                    "ADD COLUMN user_id TEXT"):
+                    "ADD COLUMN user_id TEXT", "ADD COLUMN lane TEXT NOT NULL DEFAULT 'main'"):
             conn.exec_driver_sql(f"ALTER TABLE turn_logs {ddl}")
     return engine
 
@@ -135,6 +135,16 @@ def test_running_turn_is_423(db):
     with pytest.raises(ex.PurgeLocked) as refused:
         run(db)
     assert refused.value.status == 423 and refused.value.code == "active"
+    assert_untouched(db)
+
+
+def test_running_side_chat_turn_blocks_too(db):
+    with db.begin() as conn:
+        conn.exec_driver_sql("""INSERT INTO turn_logs(id,bot_id,status,ended_at,lane)
+            VALUES ('t-side','source','streaming',NULL,'side')""")
+    with pytest.raises(ex.PurgeLocked) as refused:
+        run(db)
+    assert refused.value.code == "active"
     assert_untouched(db)
 
 

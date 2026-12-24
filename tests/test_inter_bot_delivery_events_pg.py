@@ -539,7 +539,8 @@ def test_an_ops_event_never_deadlocks_a_committing_delivery_transition(ledger):
     engine = ledger.deliveries.engine
     emitter = SystemEventEmitter(engine)
     job = SimpleNamespace(id=f"job-{ledger.tag}", operation_slug="test.quiesce", state="failed",
-                          caller_bot_id=None, caller_user_id=ledger.user, caller_actor="test")
+                          caller_bot_id=None, caller_user_id=ledger.user, caller_actor="test",
+                          display_args_json="{}")
     b_locked, b_go = threading.Event(), threading.Event()
     b_pid = {}
 

@@ -269,16 +269,18 @@ def _release_admission_fence(raw, slug: str) -> None:
 
 
 def _check_active(conn, slug: str, tables: set[str]) -> None:
-    from .service.turn_admission import classify_target
+    from .service.turn_admission import MAIN_LANE, SIDE_LANE, classify_target
 
     if {"turn_logs"} <= tables:
         # The admission authority's own view, under its lock: any open turn row
         # (running, reserved or unrecovered) blocks. Age is not proof of
-        # termination; an abandoned turn must be recovered first.
-        state = classify_target(conn, slug, exclude_turn_id=None)
-        if not state.idle:
-            raise PurgeLocked(f"{slug} has an open turn ({state.describe()}); stop it or wait for it to finish, "
-                              "then preview again", code="active")
+        # termination; an abandoned turn must be recovered first. A side chat's
+        # turn writes the same bot's data, so both lanes count.
+        for lane in (MAIN_LANE, SIDE_LANE):
+            state = classify_target(conn, slug, exclude_turn_id=None, lane=lane)
+            if not state.idle:
+                raise PurgeLocked(f"{slug} has an open turn ({state.describe()}); stop it or wait for it to finish, "
+                                  "then preview again", code="active")
     if "inter_bot_deliveries" in tables:
         pending = conn.execute(text(
             "SELECT count(*) FROM inter_bot_deliveries WHERE target_bot_id=:s "
