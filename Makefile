@@ -390,7 +390,7 @@ migrate-current: ## Show the database's Alembic revision (read-only)
 	alembic current
 
 migrate: ## Apply pending Alembic revisions, exactly as the app does at startup
-	python -c "from llm_bawt.utils.alembic_state import upgrade_configured_database; upgrade_configured_database()"
+	python -c "from llm_bawt.utils.alembic_state import upgrade_by_hand; upgrade_by_hand()"
 	alembic current
 
 migrate-schema-snapshot: ## Regenerate migrations/baseline_schema.sql (PGHOST/PGUSER/PGDATABASE + PGPASSFILE)

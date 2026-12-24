@@ -19,6 +19,7 @@ every migration statement, so all three target the same database.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 from functools import lru_cache
@@ -178,6 +179,35 @@ def upgrade_configured_database() -> None:
     config = Config()
     if has_database_credentials(config):
         upgrade_on_startup(get_shared_engine(config))
+
+
+def manual_url() -> str:
+    """The database a hand-run Alembic command targets: LLM_BAWT_ALEMBIC_URL, or
+    the configured one. The app and the MCP server never honor that override."""
+    explicit = os.environ.get("LLM_BAWT_ALEMBIC_URL")
+    if explicit:
+        return explicit
+    from .config import Config
+    from .db import build_postgres_url
+
+    url = build_postgres_url(Config())
+    if not url:
+        raise RuntimeError(
+            "No PostgreSQL settings found (POSTGRES_USER/POSTGRES_DATABASE); "
+            "set them or LLM_BAWT_ALEMBIC_URL."
+        )
+    return url
+
+
+def upgrade_by_hand() -> None:
+    """``make migrate``: the startup upgrade, on the database ``alembic current`` reads."""
+    from sqlalchemy import create_engine, pool
+
+    engine = create_engine(manual_url(), poolclass=pool.NullPool)
+    try:
+        upgrade_on_startup(engine)
+    finally:
+        engine.dispose()
 
 
 def _reset_cache_for_tests() -> None:

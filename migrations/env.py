@@ -21,23 +21,7 @@ from sqlalchemy import text
 config = context.config
 target_metadata = None
 
-from llm_bawt.utils.alembic_state import VERSION_TABLE  # noqa: E402
-
-
-def _database_url() -> str:
-    explicit = os.environ.get("LLM_BAWT_ALEMBIC_URL")
-    if explicit:
-        return explicit
-    from llm_bawt.utils.config import Config
-    from llm_bawt.utils.db import build_postgres_url
-
-    url = build_postgres_url(Config())
-    if not url:
-        raise RuntimeError(
-            "No PostgreSQL settings found (POSTGRES_USER/POSTGRES_DATABASE); "
-            "set them or LLM_BAWT_ALEMBIC_URL."
-        )
-    return url
+from llm_bawt.utils.alembic_state import VERSION_TABLE, manual_url  # noqa: E402
 
 
 def run_migrations_offline() -> None:
@@ -82,7 +66,7 @@ def run_migrations_online() -> None:
 
     from sqlalchemy import create_engine, pool
 
-    engine = create_engine(_database_url(), poolclass=pool.NullPool)
+    engine = create_engine(manual_url(), poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:
             context.configure(connection=connection, target_metadata=target_metadata, version_table=VERSION_TABLE,

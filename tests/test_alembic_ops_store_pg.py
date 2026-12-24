@@ -6,6 +6,7 @@ data transitions, revision-state handling, concurrent starters and rollback.
 
 from __future__ import annotations
 
+import io
 import json
 import threading
 
@@ -217,6 +218,22 @@ def test_the_recorded_revision_moves_to_the_new_table(make_db):
     assert alembic_state.upgrade_on_startup(engine) == HEAD
     tables = inspect(engine).get_table_names()
     assert "schema_revision" in tables and "alembic_version" not in tables
+
+
+def test_make_migrate_upgrades_the_database_it_then_reads(make_db, monkeypatch):
+    """An explicit LLM_BAWT_ALEMBIC_URL wins over the configured install for both."""
+    from alembic import command
+
+    engine = make_db()
+    monkeypatch.setenv("LLM_BAWT_POSTGRES_USER", "another_install")  # connecting with it fails
+    monkeypatch.setenv("LLM_BAWT_ALEMBIC_URL", engine.url.render_as_string(hide_password=False))
+    alembic_state.upgrade_by_hand()
+    config = alembic_state.alembic_config()
+    config.stdout = io.StringIO()
+    command.current(config)
+    assert HEAD in config.stdout.getvalue()
+    with engine.connect() as conn:
+        assert alembic_state.read_revision(conn) == HEAD
 
 
 @pytest.mark.parametrize("rows", [[], ["nope_rev"], ["0001_baseline", "0002_ops_store"]])
