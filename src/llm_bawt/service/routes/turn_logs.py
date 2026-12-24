@@ -734,6 +734,11 @@ def record_turn_egress(capture: EgressCaptureIn):
     turn_id = store.turn_id_for_agent_request(capture.request_id)
     if turn_id is None:
         raise HTTPException(status_code=404, detail="No turn bound to request_id")
+    from ...sessions.private_prompts import turn_is_private
+
+    if turn_is_private(store.engine, turn_id):
+        # TASK-3968: the body is the whole conversation; a private one is not kept.
+        return {"turn_id": turn_id, "created": False}
     from ..egress_capture_store import EgressCaptureStore
 
     created = EgressCaptureStore(store.engine).record(

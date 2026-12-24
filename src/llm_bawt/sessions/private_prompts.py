@@ -146,6 +146,22 @@ def _reveal(stored: Any, original: Any) -> Any:
 PRIVATE_PROMPTS = PrivatePromptStore()
 
 
+def turn_is_private(engine: Any, turn_id: str) -> bool:
+    """Whether a turn belongs to a private session: by the sink it bound, or
+    after a restart by the queue row that started it."""
+    from sqlalchemy import text
+
+    from .persistence import persistence_for_turn
+
+    if persistence_for_turn(turn_id).private:
+        return True
+    with engine.connect() as conn:
+        sessions = conn.execute(text(
+            "SELECT payload_json->>'session_id' FROM inter_bot_deliveries WHERE turn_id=:id"
+        ), {"id": turn_id}).scalars().all()
+        return any(session_is_private(conn, sid) for sid in sessions)
+
+
 def session_is_private(conn, session_id: str | None) -> bool:
     """:func:`is_private_session`, read on the caller's own connection."""
     from sqlalchemy import text

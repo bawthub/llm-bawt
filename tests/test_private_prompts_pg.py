@@ -375,3 +375,30 @@ def test_a_retry_never_copies_an_unprotected_private_row(delivery_store, private
         rows = conn.execute(sa_text("SELECT count(*) FROM inter_bot_deliveries WHERE target_bot_id=:bot"),
                             {"bot": target}).scalar_one()
     assert rows == (1 if private else 2)
+
+
+@pytest.mark.parametrize("bound", [True, False])
+@pytest.mark.parametrize("private", [True, False])
+def test_a_captured_proxy_request_is_kept_only_for_an_ordinary_turn(  # noqa: F811
+    delivery_store, monkeypatch, private, bound,
+):
+    from llm_bawt.service.egress_capture_store import EgressCaptureStore
+    from llm_bawt.service.routes import turn_logs as routes
+    from llm_bawt.sessions import persistence
+
+    store, sender, target = delivery_store
+    sid = _session(store, target, private)
+    record, _ = _send(store, sender, target, sid)
+    assert store.claim_next(target, claim_owner="test", steer_capable=False).id == record.id
+    logs, request_id = TurnLogStore(store.config), uuid.uuid4().hex
+    with store.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id=:rid WHERE id=:id"),
+                     {"rid": request_id, "id": record.turn_id})
+    if bound:  # otherwise the app restarted since the turn began
+        persistence.bind_turn_for_session(record.turn_id, sid, target, "operator")
+    monkeypatch.setattr(routes, "get_turn_log_store", lambda: logs)
+    result = routes.record_turn_egress(routes.EgressCaptureIn(
+        request_id=request_id, seq=1, body_json=json.dumps({"model": "m", "input": SECRET})))
+    persistence.release_turn(record.turn_id)
+    assert result == {"turn_id": record.turn_id, "created": not private}
+    assert len(EgressCaptureStore(store.engine).for_turn(record.turn_id)) == (0 if private else 1)
