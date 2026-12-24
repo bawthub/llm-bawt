@@ -46,6 +46,7 @@ class CommandPublisherMixin:
         message: str,
         request_id: str,
         attachments: list | None = None,
+        history: list | None = None,
         system_prompt: str | None = None,
         system_prompt_delivery: str | None = None,
         model: str | None = None,
@@ -121,6 +122,8 @@ class CommandPublisherMixin:
             fields[ROOM_FREEZE_FIELD] = room_freeze
         if attachments:
             fields["attachments"] = json.dumps(attachments, ensure_ascii=False)
+        if history:  # only for a backend that keeps no conversation of its own
+            fields["history"] = json.dumps(history, ensure_ascii=False)
         if system_prompt:
             fields["system_prompt"] = system_prompt
         if system_prompt_delivery is not None:

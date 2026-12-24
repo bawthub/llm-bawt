@@ -21,7 +21,6 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from datetime import datetime, timezone
-from typing import Any
 
 from agent_bridge.abort_rpc import answer_abort, cancel_request_handler
 from agent_bridge.consumer_group import GroupReader
@@ -311,18 +310,6 @@ class LocalModelBridge:
         model_alias = fields.get("model") or ""
         trigger_message_id = (fields.get("trigger_message_id") or "").strip() or None
 
-        # The app nests the original local model definition in the command so
-        # the bridge can resolve the model even if the /v1/models lookup fails.
-        fallback_def: dict[str, Any] | None = None
-        raw_def = fields.get("local_model_definition")
-        if raw_def:
-            try:
-                parsed = json.loads(raw_def) if isinstance(raw_def, str) else raw_def
-                if isinstance(parsed, dict):
-                    fallback_def = parsed
-            except (json.JSONDecodeError, TypeError):
-                fallback_def = None
-
         if not request_id or not message:
             logger.warning("Invalid send command: missing request_id or message")
             if request_id:
@@ -389,9 +376,8 @@ class LocalModelBridge:
                 # worker thread so VRAM allocation doesn't block the event loop.
                 worker = loop.run_in_executor(
                     self._executor,
-                    lambda: self._loader.get_client(
-                        model_alias, fallback_definition=fallback_def
-                    ),
+                    self._loader.get_client,
+                    model_alias,
                 )
                 self._run_workers[request_id] = worker
                 client = await asyncio.shield(worker)
@@ -402,7 +388,15 @@ class LocalModelBridge:
                         f"model load exceeded {self._request_timeout:g}s request timeout"
                     )
 
-                messages = self._build_messages(system_prompt, message)
+                messages = self._build_messages(
+                    system_prompt,
+                    json.loads(fields.get("history") or "[]"),
+                    message,
+                    images=(
+                        json.loads(fields.get("attachments") or "[]")
+                        if client.model_definition.get("image_input") is True else []
+                    ),
+                )
 
                 # Drain the synchronous generator on the inference worker,
                 # bridging chunks back to the event loop via a thread-safe
@@ -534,12 +528,27 @@ class LocalModelBridge:
                 await finalize()
 
     @staticmethod
-    def _build_messages(system_prompt: str | None, message: str) -> list[Message]:
-        messages: list[Message] = []
-        if system_prompt:
-            messages.append(Message(role="system", content=system_prompt))
-        messages.append(Message(role="user", content=message))
-        return messages
+    def _build_messages(
+        system_prompt: str | None, history: list[dict], message: str, *, images: list[dict],
+    ) -> list[Message]:
+        """The whole conversation: a local model remembers nothing between turns.
+
+        Many chat templates reject a conversation that opens with the assistant
+        or repeats a role, so an opening reply is dropped and neighbours merge.
+        """
+        turns: list[Message] = []
+        for row in [*history, {"role": "user", "content": message}]:
+            role, content = row["role"], row["content"]
+            if turns and turns[-1].role == role:
+                turns[-1].content += f"\n\n{content}"
+            elif turns or role == "user":
+                turns.append(Message(role=role, content=content))
+        turns[-1].content_parts = [
+            {"type": "image_url",
+             "image_url": {"url": f"data:{image['mimeType']};base64,{image['content']}"}}
+            for image in images if image.get("content") and not image.get("save_only")
+        ] or None
+        return ([Message(role="system", content=system_prompt)] if system_prompt else []) + turns
 
     # ----- rpc.call handler -----------------------------------------------
 

@@ -10,7 +10,8 @@ def _agent(monkeypatch):
         "llm_bawt.prompt_registry.get_prompt_resolver",
         lambda _config: SimpleNamespace(resolve=lambda _key: None),
     )
-    return SimpleNamespace(
+    agent = SimpleNamespace(
+        client=None,
         _assemble_system_builder=lambda _prompt: SimpleNamespace(
             build=lambda: "system", enabled_sections=[],
         ),
@@ -18,6 +19,8 @@ def _agent(monkeypatch):
         model_definition={"type": "agent_backend"},
         _inject_user_prefix=False, _tts_mode=False,
     )
+    agent._history_messages = lambda: BaseLLMBawt._history_messages(agent)
+    return agent
 
 
 def _chat_bot(monkeypatch):

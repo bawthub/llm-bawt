@@ -148,7 +148,6 @@ class LocalBridgeFactory(BackgroundClientFactory):
             "backend": "local",
             # The bridge resolves the same catalog entry by alias.
             "model_id": alias,
-            "local_model_definition": dict(model_def),
         }
         for key in ("context_window", "max_tokens"):
             if model_def.get(key) is not None:
@@ -156,7 +155,7 @@ class LocalBridgeFactory(BackgroundClientFactory):
         return AgentBackendClient(
             backend_name="local", config=config,
             # Fixed, isolated identity: background work is stateless and shared.
-            bot_config={"bot_id": "background", "user_id": "system"},
+            bot_config={"bot_id": "background", "user_id": "system", "model": alias},
             model_definition=bridge_definition,
         )
 

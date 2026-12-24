@@ -243,6 +243,9 @@ class AgentBridgeBackend(AgentBackend):
 
     name = "agent-bridge"
 
+    #: The harness remembers earlier turns, so a turn sends only its own message.
+    keeps_history = True
+
     def __init__(self) -> None:
         self._config = Config()
         # Per-request state is stored in threading.local to avoid races

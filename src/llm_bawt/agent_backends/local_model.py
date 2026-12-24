@@ -28,6 +28,7 @@ class LocalModelBackend(AgentBridgeBackend):
     """
 
     name = "local"
+    keeps_history = False
 
     def _resolve_session_key(self, config: dict) -> str:
         # Route by bot + user so each user gets an independent local-model

@@ -154,6 +154,7 @@ class AgentBackendClient(LLMClient):
         request_local.update(self._system_prompt_config(
             messages, kwargs.pop("system_prompt_pin", None),
         ))
+        request_local.update(self._history_config(messages))
         if attachments:
             request_local["attachments"] = attachments
 
@@ -215,6 +216,21 @@ class AgentBackendClient(LLMClient):
                 config["system_prompt_delivery"] = delivery
         return config
 
+    @property
+    def harness_keeps_history(self) -> bool:
+        """Whether the backend remembers earlier turns itself."""
+        return getattr(self._backend, "keeps_history", True)
+
+    def _history_config(self, messages: List[Message]) -> dict[str, Any]:
+        """The messages before this turn's, for a backend that keeps no history."""
+        if self.harness_keeps_history:
+            return {}
+        last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user"), 0)
+        return {"history": [
+            {"role": m.role, "content": m.content or ""}
+            for m in messages[:last] if m.role in ("user", "assistant")
+        ]}
+
     def compose_system_prompt(self, system_prompt: str) -> str:
         """The complete prompt the backend would send for this render (TASK-1318)."""
         return self._backend.compose_system_prompt(system_prompt, dict(self._bot_config))
@@ -260,6 +276,7 @@ class AgentBackendClient(LLMClient):
         config = self._with_turn_settings(dict(self._bot_config))
         config["ordered_steer_events"] = bool(kwargs.pop("ordered_steer_events", False))
         config.update(self._system_prompt_config(messages, system_prompt_pin))
+        config.update(self._history_config(messages))
         if inject_messages is not None:
             config["inject_messages"] = inject_messages
         if thread_binding:

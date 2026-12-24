@@ -263,17 +263,12 @@ class ServiceLLMBawt(BaseLLMBawt):
             # in _initialize_client.  The routing key the local-model-bridge
             # needs is the catalog ALIAS (it re-resolves repo_id/filename via
             # /v1/models).  The block above only fires for true agent bots
-            # (agent_backend set), so set the alias here for the local case —
-            # and forward the nested original definition as a resolution
-            # fallback for the bridge.
+            # (agent_backend set), so set the alias here for the local case.
             client_def = getattr(self.client, "model_definition", {}) or {}
             if str(client_def.get("backend") or "").strip() == "local":
                 self.client._bot_config["model"] = (
                     client_def.get("model_id") or self.resolved_model_alias
                 )
-                local_def = client_def.get("local_model_definition")
-                if isinstance(local_def, dict):
-                    self.client._bot_config["local_model_definition"] = local_def
 
     def _agent_model_ref(self):
         from ..model_catalog import bot_model_ref
@@ -562,11 +557,8 @@ class ServiceLLMBawt(BaseLLMBawt):
             # routed to the "local" backend.  The TOP-LEVEL type must be
             # "agent_backend" so the executor/streaming branches treat it as a
             # remote bridge call (in-process GPU inference no longer exists; it
-            # moved to local_model_bridge in TASK-276/278).  The
-            # original local fields are preserved nested under
-            # ``local_model_definition`` so the bridge can still resolve them;
-            # the bridge ALSO re-resolves the alias against /v1/models, so this
-            # is belt-and-suspenders.
+            # moved to local_model_bridge in TASK-276/278).  The bridge
+            # resolves the alias against the catalog itself.
             from ..clients.agent_backend_client import AgentBackendClient
 
             bot_config = {
@@ -582,24 +574,15 @@ class ServiceLLMBawt(BaseLLMBawt):
                 # Carry the alias through so the bridge resolves the same
                 # catalog entry the app saw.
                 "model_id": self.resolved_model_alias,
-                # Preserve the original local model fields verbatim for the
-                # bridge (and for any app-side introspection).
-                "local_model_definition": dict(self.model_definition),
             }
-            # Surface context_window / max_tokens at the top level too so the
-            # base LLMClient's effective_* helpers keep working app-side.
-            if self.model_definition.get("context_window") is not None:
-                bridge_model_definition["context_window"] = self.model_definition["context_window"]
-            if self.model_definition.get("max_tokens") is not None:
-                bridge_model_definition["max_tokens"] = self.model_definition["max_tokens"]
+            # What the app itself reads: the base LLMClient's effective_*
+            # helpers and the image-support check.
+            for key in ("context_window", "max_tokens", "image_input"):
+                if self.model_definition.get(key) is not None:
+                    bridge_model_definition[key] = self.model_definition[key]
 
             # Update self.model_definition so _build_context_messages()
-            # takes the agent_backend path (system + user only, no history).
-            # Without this, self.model_definition still says "gguf" while
-            # self.client.model_definition says "agent_backend", and the
-            # context builder falls through to the regular history path
-            # which can produce messages the AgentBackendClient doesn't
-            # expect.
+            # takes the agent_backend path, as the client's definition does.
             self.model_definition = bridge_model_definition
 
             client = AgentBackendClient(

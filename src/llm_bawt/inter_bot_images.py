@@ -80,7 +80,7 @@ def definition_accepts_images(definition: dict[str, Any]) -> bool | None:
     if isinstance(override, bool):
         return override
     if definition.get("type") == "agent_backend":
-        return False  # local models behind the bridge get text only
+        return False  # a local model reads images only when its serving_config says so
     vendor = definition.get("access_vendor")
     if vendor == "openrouter":
         return openrouter_accepts_images(definition.get("upstream_model_id"))

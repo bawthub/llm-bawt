@@ -552,8 +552,9 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             logger.debug(f"System message: {len(system_content)} chars")
             logger.debug(f"Sections: {[s.name for s in builder.enabled_sections]}")
         
-        # Agent backends manage their own conversation history —
-        # only include the current user message, skip old history.
+        # Agent harnesses manage their own conversation history —
+        # only include the current user message, skip old history. Local models
+        # have no harness, so they get the conversation too.
         #
         # Per-turn user-message prefixes: some content is per-turn or mode-
         # dependent (e.g. the voice tts_output_instructions when a session began
@@ -631,89 +632,19 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             # user text so the manifest reads as trailing context.
             if context_suffix:
                 user_content = f"{user_content}\n\n{context_suffix}"
+            if not getattr(self.client, "harness_keeps_history", True):
+                # A local model remembers nothing between turns: send the
+                # conversation, minus this turn's own row, appended below.
+                history = self._history_messages()
+                current = next(
+                    (i for i in range(len(history) - 1, -1, -1) if is_operator_turn(history[i])),
+                    len(history),
+                )
+                messages.extend(history[:current])
             messages.append(Message(role="user", content=user_content))
             return messages
 
-        # Always include history — two-layer architecture handles context overflow.
-        # TASK-615: the legacy max_context_tokens total-budget override is GONE
-        # (that key was renamed to history_tokens with a different meaning: the
-        # Tier-3 raw-bucket cap, applied inside the assembler ladder). The total
-        # prompt budget has exactly one source: Tier-2 resolve_context_budget.
-        max_context_tokens = 0
-        if self.client:
-            _, _, max_context_tokens = self.config.resolve_context_budget(
-                getattr(self.client, "model_alias", None)
-            )
-
-        if self._ha_mode:
-            # HA-mode: drop summaries, keep only last 6 user/assistant/tool-result msgs.
-            # Device commands are stateless — long history causes hallucinated tool calls.
-            history = self.history_manager.get_context_messages(
-                max_tokens=max_context_tokens
-            )
-            ha_msgs = []
-            for i, msg in enumerate(history):
-                if msg.role in ("user", "assistant"):
-                    ha_msgs.append(msg)
-                elif _is_tool_result_system(msg):
-                    # TASK-3480: a user-role note at its place, never hoisted
-                    # into the system prompt.
-                    ha_msgs.append(Message(
-                        role="user", content=msg.content, timestamp=msg.timestamp,
-                        replay_assistant_id=_following_assistant_id(history, i),
-                    ))
-                # Skip 'summary' role entirely
-            messages.extend(ha_msgs[-6:])
-        else:
-            # TASK-493/518: chat history assembly goes through the ONE shared
-            # handler (build_context_payload) — the same function the agent seed
-            # path uses. history_scope decodes into two INDEPENDENT flags
-            # (include_history, include_summaries); continuity is the coarse master
-            # (a mirror of scope != "none"), ANDed in so a legacy row that turned
-            # continuity off still carries nothing. The legacy per-request
-            # include_summaries flag is a compat shim: it can only force summaries
-            # OFF for this turn, never on.
-            continuity = bool(
-                self.config_resolver.resolve_config_setting(
-                    "session_memory_continuity"
-                ).value
-            )
-            scope = str(
-                self.config_resolver.resolve_config_setting("history_scope").value
-                or "inline+summaries"
-            )
-            include_history, include_summaries = scope_flags(scope)
-            include_history = include_history and continuity
-            include_summaries = include_summaries and continuity and self._include_summaries
-            self.history_manager.compaction = self._compaction_window(max_context_tokens)
-            payload = self.history_manager.build_context_payload(
-                include_history=include_history,
-                include_summaries=include_summaries,
-                delivery="inline",
-                max_tokens=max_context_tokens,
-            )
-            # TASK-2733: every client hoists role=system rows into the system
-            # prompt, which would bury a persona switch again. Send the marker
-            # as a user turn at its place in the history (outbound copy only).
-            # TASK-3001: summaries and tool evidence go the same way. Clients
-            # merge every system row into the one system prompt, so these
-            # changing rows made it differ every turn and the prompt cache
-            # missed everything after the bot's own prompt.
-            history = payload.inline_history
-            messages.extend(
-                Message(
-                    role="user", content=msg.content, timestamp=msg.timestamp,
-                    log_as_summary=msg.role == "summary",
-                    summary_start=getattr(msg, "summary_start", None),
-                    # TASK-3480: a native tool loop swaps this note for the
-                    # recorded calls of the reply that follows it.
-                    replay_assistant_id=_following_assistant_id(history, i)
-                    if _is_tool_result_system(msg) else None,
-                )
-                if is_persona_marker(msg) or msg.role == "summary" or _is_tool_result_system(msg)
-                else msg
-                for i, msg in enumerate(history)
-            )
+        messages.extend(self._history_messages())
 
         # TASK-2502: lineage marker on the OUTBOUND copy only (same copy rule
         # as the response-style directive below).
@@ -770,6 +701,89 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         # on later turns an old exchange and the new one don't read as
         # back to back. The current turn's gap is the note above.
         return _mark_history_gaps(self, messages, stop=trigger)
+
+    def _history_messages(self) -> list[Message]:
+        """The conversation so far as outbound messages, ending with this turn's."""
+        # Always include history — two-layer architecture handles context overflow.
+        # TASK-615: the legacy max_context_tokens total-budget override is GONE
+        # (that key was renamed to history_tokens with a different meaning: the
+        # Tier-3 raw-bucket cap, applied inside the assembler ladder). The total
+        # prompt budget has exactly one source: Tier-2 resolve_context_budget.
+        max_context_tokens = 0
+        if self.client:
+            _, _, max_context_tokens = self.config.resolve_context_budget(
+                getattr(self.client, "model_alias", None)
+            )
+
+        if self._ha_mode:
+            # HA-mode: drop summaries, keep only last 6 user/assistant/tool-result msgs.
+            # Device commands are stateless — long history causes hallucinated tool calls.
+            history = self.history_manager.get_context_messages(
+                max_tokens=max_context_tokens
+            )
+            ha_msgs = []
+            for i, msg in enumerate(history):
+                if msg.role in ("user", "assistant"):
+                    ha_msgs.append(msg)
+                elif _is_tool_result_system(msg):
+                    # TASK-3480: a user-role note at its place, never hoisted
+                    # into the system prompt.
+                    ha_msgs.append(Message(
+                        role="user", content=msg.content, timestamp=msg.timestamp,
+                        replay_assistant_id=_following_assistant_id(history, i),
+                    ))
+                # Skip 'summary' role entirely
+            return ha_msgs[-6:]
+
+        # TASK-493/518: chat history assembly goes through the ONE shared
+        # handler (build_context_payload) — the same function the agent seed
+        # path uses. history_scope decodes into two INDEPENDENT flags
+        # (include_history, include_summaries); continuity is the coarse master
+        # (a mirror of scope != "none"), ANDed in so a legacy row that turned
+        # continuity off still carries nothing. The legacy per-request
+        # include_summaries flag is a compat shim: it can only force summaries
+        # OFF for this turn, never on.
+        continuity = bool(
+            self.config_resolver.resolve_config_setting(
+                "session_memory_continuity"
+            ).value
+        )
+        scope = str(
+            self.config_resolver.resolve_config_setting("history_scope").value
+            or "inline+summaries"
+        )
+        include_history, include_summaries = scope_flags(scope)
+        include_history = include_history and continuity
+        include_summaries = include_summaries and continuity and self._include_summaries
+        self.history_manager.compaction = self._compaction_window(max_context_tokens)
+        payload = self.history_manager.build_context_payload(
+            include_history=include_history,
+            include_summaries=include_summaries,
+            delivery="inline",
+            max_tokens=max_context_tokens,
+        )
+        # TASK-2733: every client hoists role=system rows into the system
+        # prompt, which would bury a persona switch again. Send the marker
+        # as a user turn at its place in the history (outbound copy only).
+        # TASK-3001: summaries and tool evidence go the same way. Clients
+        # merge every system row into the one system prompt, so these
+        # changing rows made it differ every turn and the prompt cache
+        # missed everything after the bot's own prompt.
+        history = payload.inline_history
+        return [
+            Message(
+                role="user", content=msg.content, timestamp=msg.timestamp,
+                log_as_summary=msg.role == "summary",
+                summary_start=getattr(msg, "summary_start", None),
+                # TASK-3480: a native tool loop swaps this note for the
+                # recorded calls of the reply that follows it.
+                replay_assistant_id=_following_assistant_id(history, i)
+                if _is_tool_result_system(msg) else None,
+            )
+            if is_persona_marker(msg) or msg.role == "summary" or _is_tool_result_system(msg)
+            else msg
+            for i, msg in enumerate(history)
+        ]
 
     def _offers_tool(self, name: str) -> bool:
         """Whether this turn's own tool loop gives the bot tool ``name``.

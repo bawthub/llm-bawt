@@ -20,6 +20,7 @@ class _Client:
     def __init__(self, alias):
         self.alias = alias
         self.loaded = True
+        self.model_definition = {}
 
     def stream_raw(self, _messages):
         if not self.loaded:
@@ -36,7 +37,7 @@ class _Loader:
         self.loading_a = threading.Event()
         self.unloads: list[str] = []
 
-    def get_client(self, alias, *, fallback_definition=None):
+    def get_client(self, alias):
         if self.current is not None and self.current.alias == alias:
             return self.current
         if alias == "A":

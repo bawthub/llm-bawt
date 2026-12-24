@@ -54,6 +54,7 @@ def bridge_command(
         "message": prompt,
         "request_id": request_id,
         "attachments": attachments or [],
+        "history": config.get("history"),
         "system_prompt": config.get("system_prompt"),
         "system_prompt_delivery": config.get("system_prompt_delivery"),
         "model": config.get("model"),

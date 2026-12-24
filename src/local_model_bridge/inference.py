@@ -81,12 +81,11 @@ class _ModelEndpointCache:
         )
         return {k: v for k, v in definition.items() if v is not None}
 
-    def get(self, alias: str, *, fallback: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        """Return the resolved definition for *alias*, or *fallback*.
+    def get(self, alias: str) -> dict[str, Any] | None:
+        """Return the resolved definition for *alias*.
 
-        Fetches when the cached lookup is missing or older than ``LIFETIME``.
-        If the fetch fails, the last known definition is used, then *fallback*
-        (e.g. the local_model_definition carried in the chat.send command).
+        Fetches when the cached lookup is missing or older than ``LIFETIME``;
+        a failed refetch keeps the last known definition.
         """
         with self._lock:
             cached = self._defs.get(alias)
@@ -96,12 +95,7 @@ class _ModelEndpointCache:
             if resolved:
                 self._defs[alias] = (resolved, time.monotonic())
                 return resolved
-            if cached is not None:
-                return cached[0]
-        # Fetch miss — fall back to the caller-supplied definition if any.
-        if fallback:
-            return fallback
-        return None
+            return cached[0] if cached is not None else None
 
 
 class LocalModelLoader:
@@ -128,32 +122,18 @@ class LocalModelLoader:
     def current_alias(self) -> str | None:
         return self._current_alias
 
-    def get_client(
-        self,
-        alias: str,
-        *,
-        fallback_definition: dict[str, Any] | None = None,
-    ) -> "LLMClient":
-        """Return a loaded client for *alias*, loading/switching as needed.
-
-        ``fallback_definition`` is the local model definition the app nested in
-        the chat.send command (under ``local_model_definition``); used only if
-        the /v1/models lookup fails.
-        """
+    def get_client(self, alias: str) -> "LLMClient":
+        """Return a loaded client for *alias*, loading/switching as needed."""
         with self._lock:
             loaded = self._current_client if self._current_alias == alias else None
-            # A loaded model stands in for the caller's fallback definition.
-            definition = self._defs.get(
-                alias,
-                fallback=self._current_definition if loaded is not None else fallback_definition,
-            )
+            definition = self._defs.get(alias)
             if loaded is not None and definition == self._current_definition:
                 return loaded
 
             if not definition:
                 raise ValueError(
                     f"Local model alias '{alias}' could not be resolved against "
-                    f"the app catalog and no fallback definition was provided."
+                    f"the app catalog."
                 )
 
             # Unload the previous model before loading a new one so we never

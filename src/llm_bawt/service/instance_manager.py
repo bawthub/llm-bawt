@@ -481,11 +481,12 @@ class InstanceManagerMixin:
         model_type = model_def.get("type", "unknown")
 
         # Check if we already have a client for this model in the client cache
-        # If so, reuse it to avoid reloading GGUF models into VRAM.
-        # Skip for agent_backend models — they're lightweight and hold per-bot
+        # If so, reuse it.
+        # Skip for models behind a bridge — they're lightweight and hold per-bot
         # state (_bot_config with session_key) that must not be shared.
         existing_client = None
-        if model_type not in ("agent_backend", "claude-code"):
+        shareable = model_type not in ("agent_backend", "claude-code", "gguf", "vllm")
+        if shareable:
             existing_client = self._client_cache.get(model_alias)
 
         # Only log model loading if we don't have the client cached
@@ -511,7 +512,7 @@ class InstanceManagerMixin:
             with self._bg_client_lock:
                 if self._chat_build_key == cache_key:
                     self._llm_bawt_cache[cache_key] = llm_bawt
-                    if model_type not in ("agent_backend", "claude-code"):
+                    if shareable:
                         self._client_cache.setdefault(model_alias, llm_bawt.client)
             # Note: BaseLLMBawt.__init__ already registers with lifecycle manager
 
