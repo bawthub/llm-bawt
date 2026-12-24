@@ -21,6 +21,7 @@ class TaskType(Enum):
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
     HISTORY_COMPACTION = "history_compaction"
+    DREAMS = "dreams"
 
 
 class TaskStatus(Enum):
@@ -141,6 +142,12 @@ def create_history_summarization_task(
             "model": model,
         },
     )
+
+
+def create_dreams_task(bot_id: str, quiet_hours: float, user_id: str = "system") -> Task:
+    """Give one bot the dreams it is owed (TASK-4061)."""
+    return Task(task_type=TaskType.DREAMS, bot_id=bot_id, user_id=user_id, priority=-1,
+                payload={"quiet_hours": quiet_hours})
 
 
 def create_history_compaction_task(

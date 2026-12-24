@@ -15,7 +15,8 @@ stays as a receipt, and so do approval and changed-file records.
 
 Derived rows go too: summaries covering the turn (their other sources are
 marked unsummarized to rebuild), traits and companion moments sourced from the
-wiped messages, and the companion digests over a deleted summary. Agent bots (Claude/Codex bridges) also keep
+wiped messages, the companion digests over a deleted summary, and the dreams
+that followed or drew on a wiped message. Agent bots (Claude/Codex bridges) also keep
 their own SDK transcript, which this does not rewrite.
 """
 
@@ -25,6 +26,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from ..memory.dreams import wipe_for_messages
 from ..utils.bot_partition import sanitize_table_name
 from .tool_call_store import delete_unreferenced_blobs
 from .turn_terminal_protocol import terminal_tools_message_id
@@ -153,7 +155,7 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
     summary are dropped so they rebuild from what's left.
     """
     empty = {"summaries_deleted": 0, "messages_resummarize": 0, "traits_deleted": 0,
-             "moments_deleted": 0, "digests_deleted": 0}
+             "moments_deleted": 0, "digests_deleted": 0, "dreams_deleted": 0}
     if not ids:
         return empty
     bots = list({bot_id, partition})
@@ -177,6 +179,7 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
         "(jsonb_typeof(source_message_ids) = 'array' AND source_message_ids ?| CAST(:ids AS text[])) "
         "OR source_summary_id = ANY(:sids)) RETURNING id"),
         {"bots": bots, "ids": ids, "sids": summary_ids or [""]}).fetchall() if _has(conn, "companion_moments") else []
+    dreams = wipe_for_messages(conn, bots, ids) if _has(conn, "bot_dreams") else 0
     digests = 0
     # companion_digests exists only if v0.1.222 or older ran again after 0023.
     tables = [t for t in ("companion_person_digests", "companion_digests") if summaries and _has(conn, t)]
@@ -192,7 +195,8 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
                 {"bots": bots, "week": day - timedelta(days=day.weekday()),
                  "month": day.replace(day=1)}).rowcount or 0
     return {"summaries_deleted": len(summary_ids), "messages_resummarize": len(others),
-            "traits_deleted": len(traits), "moments_deleted": len(moments), "digests_deleted": digests}
+            "traits_deleted": len(traits), "moments_deleted": len(moments), "digests_deleted": digests,
+            "dreams_deleted": dreams}
 
 
 def _has(conn: Any, table: str) -> bool:

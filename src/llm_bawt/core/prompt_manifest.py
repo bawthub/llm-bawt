@@ -64,6 +64,8 @@ PROMPT_MANIFEST: tuple[SectionSpec, ...] = (
     SectionSpec("global_instructions", PER_TURN, "_sec_global_instructions"),
     # TASK-2725: registry-backed companion behaviour, same position; after it.
     SectionSpec("companion_base", PER_TURN, "_sec_companion_base", applies_to=("chat",)),
+    # TASK-4061: only for a bot that has had a dream with this user.
+    SectionSpec("dream_guidance", PER_TURN, "_sec_dream_guidance", applies_to=("chat",)),
     # Native agent harnesses (Claude Code, Codex) own their tool
     # schemas and calling protocol. App-side tool prompts are chat-only; injecting
     # them into an agent system prompt duplicates and contradicts the harness.

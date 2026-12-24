@@ -42,6 +42,9 @@ class Message:
         # message (``reasoning_content`` / ``reasoning_details``), sent back
         # as-is: DeepSeek thinking mode rejects a continuation without it.
         reasoning_fields: dict[str, Any] | None = None,
+        # TASK-4061: a dream shown at its place in the history, not something
+        # that was said. Internal only, not emitted by to_api_format().
+        dream: bool = False,
     ):
         self.role = role
         self.content = content if content is not None else ""
@@ -58,6 +61,7 @@ class Message:
         self.replay_assistant_id = replay_assistant_id
         self.tool_error = tool_error
         self.reasoning_fields = reasoning_fields
+        self.dream = dream
         # TASK-3956: the tools whose pictures this in-turn message shows.
         self.tool_image_names: str | None = None
 

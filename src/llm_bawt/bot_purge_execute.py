@@ -109,7 +109,8 @@ def delete_scoped_rows(conn, slug: str, prompt_purge) -> dict[str, int]:
     if "session_resumption_receipts" in prompt_purge.tables:
         run("session_resumption_receipts", "DELETE FROM session_resumption_receipts WHERE bot_id=:s")
     # companion_digests exists only if v0.1.222 or older ran again after 0023.
-    for table in ("companion_person_digests", "companion_digests", "companion_moments", "companion_moment_cursors"):
+    for table in ("companion_person_digests", "companion_digests", "companion_moments", "companion_moment_cursors",
+                  "bot_dreams"):
         if table in prompt_purge.tables:
             run(table, f"DELETE FROM {table} WHERE bot_id=:s")
     run("runtime_settings", "DELETE FROM runtime_settings WHERE scope_type='bot' AND scope_id=:s")

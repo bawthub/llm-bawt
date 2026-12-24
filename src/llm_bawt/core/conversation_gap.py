@@ -32,14 +32,15 @@ def history_gaps(messages: list, threshold_seconds: float) -> list[tuple[int, fl
     a quiet stretch of at least ``threshold_seconds`` (TASK-3609).
 
     ``index`` is the message the gap ends at. Only user/assistant messages
-    with timestamps count; anything else between them is skipped over.
+    with timestamps count; anything else between them is skipped over, and so
+    is a dream (TASK-4061): it happens inside the quiet stretch.
     """
     if threshold_seconds <= 0:
         return []
     gaps: list[tuple[int, float]] = []
     previous: float | None = None
     for i, message in enumerate(messages):
-        if getattr(message, "role", None) not in _CONVERSATION_ROLES:
+        if getattr(message, "role", None) not in _CONVERSATION_ROLES or getattr(message, "dream", False):
             continue
         stamp = getattr(message, "timestamp", None)
         if not stamp:

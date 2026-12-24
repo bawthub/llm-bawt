@@ -107,6 +107,8 @@ class HistoryManager:
         # TASK-2999: what bounded the last assembly, for the seed preview.
         self.last_assembly: dict | None = None
         self._summary_source_cache: dict[str, list] = {}
+        # The explicitly opened thread the pool came from, and its fork point.
+        self._loaded_thread: tuple[str | None, dict | None] = (None, None)
 
         # Use per-bot history files for local mode
         if config.HISTORY_FILE:
@@ -215,6 +217,7 @@ class HistoryManager:
         """
         self.messages = []
         self._summary_source_cache.clear()
+        self._loaded_thread = (session_id, fork_from if session_id else None)
 
         # TASK-1774: without a user there is no safe slice of the bot's shared
         # partition. Refuse visibly rather than serve every user's history.
@@ -350,6 +353,29 @@ class HistoryManager:
             )
         return cache[summary_id]
 
+    def _dreams(self) -> list:
+        """This bot's dreams with this user that belong to the loaded pool (TASK-4061).
+
+        Read at each assembly, so a dream finished between turns is there on
+        the next one. A failed read leaves them out of this turn.
+        """
+        reader = getattr(self._db_backend, "get_dreams", None)
+        if not callable(reader) or not self.user_id:
+            return []
+        session_id, fork_from = self._loaded_thread
+        parent = str((fork_from or {}).get("session_id") or "") or None
+        try:
+            dreams = reader(user_id=self.user_id,
+                            session_ids=[s for s in (session_id, parent) if s] or None)
+        except Exception as e:  # noqa: BLE001 - the conversation matters more
+            logger.warning("Dreams could not be read for bot=%s: %s", self.bot_id, e)
+            return []
+        if parent is None:
+            return dreams
+        # A fork carries its parent only through the fork point.
+        forked_at = max((m.timestamp or 0 for m in self.messages if m.session_id == parent), default=0)
+        return [d for d in dreams if d.session_id != parent or d.at < forked_at]
+
     def _tier3(self, key: str, fallback: Any) -> Any:
         return self._setting(key, setting_default(key, fallback))
 
@@ -410,6 +436,7 @@ class HistoryManager:
                 self._summary_source
                 if callable(getattr(self._db_backend, "get_messages_for_summary", None)) else None
             ),
+            dreams=self._dreams(),
             bot_id=self.bot_id,
         )
         self.last_assembly = payload.assembly

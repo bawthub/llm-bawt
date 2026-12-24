@@ -39,6 +39,7 @@ class BackgroundTasksMixin:
         TaskType.THREAD_AUTO_ARCHIVE: "_process_thread_auto_archive",
         TaskType.GUIDANCE_RUN: "_process_guidance_run",
         TaskType.HISTORY_COMPACTION: "_process_history_compaction",
+        TaskType.DREAMS: "_process_dreams",
     }
 
     async def process_task(self, task: Task) -> TaskResult:
@@ -79,6 +80,11 @@ class BackgroundTasksMixin:
                 error=client_error_text(e, f"Background task {task.task_id} failed", "Task failed"),
                 processing_time_ms=elapsed_ms,
             )
+
+    def _process_dreams(self, task: Task) -> dict:
+        from .jobs.dreams import run_dreams
+
+        return run_dreams(self, task.bot_id, quiet_hours=float(task.payload["quiet_hours"]))
 
     def _process_profile_maintenance(self, task: Task) -> dict:
         """Process profile maintenance - curate candidate facts into a cited diff.

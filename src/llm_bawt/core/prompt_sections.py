@@ -272,6 +272,30 @@ class PromptSectionsMixin:
                 metadata={"source": f"registry:{resolved.source}", "gate": "companion_memory & requires_memory"},
             )
 
+    def _sec_dream_guidance(self, builder: PromptBuilder, prompt: str) -> None:
+        """How to treat [Dream] entries (registry ``chat.dream_guidance``, TASK-4061).
+
+        Shown whenever the bot has had one, even if dreams are off by now.
+        """
+        reader = getattr(getattr(self, "memory", None), "get_short_term_manager", None)
+        if not (self._db_available and callable(reader)):
+            return
+        try:
+            has_dream = reader().has_dream(user_id=self.user_id)
+        except Exception as e:  # noqa: BLE001 - never fail a turn over this
+            logger.warning("Dream check failed for bot %s: %s", self.bot_id, e)
+            return
+        resolved = self.config_resolver.resolve_body(
+            "chat.dream_guidance", scope_type="bot", scope_id=self.bot_id
+        ) if has_dream else None
+        if resolved and resolved.body and resolved.body.strip():
+            builder.add_section(
+                "dream_guidance",
+                resolved.body,
+                position=SectionPosition.GLOBAL_INSTRUCTIONS,
+                metadata={"source": f"registry:{resolved.source}", "gate": "has had a dream"},
+            )
+
     def _sec_tts_output(self, builder: PromptBuilder, prompt: str) -> None:
         """TTS output instructions (chat bots only — manifest applies_to gates
         out agent backends, which use a per-turn user-message voice prefix

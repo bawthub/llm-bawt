@@ -636,6 +636,17 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="Companion memory",
         help="Talk like a companion and remember significant moments from past conversations.",
     ),
+    # TASK-4061: a dream while the user is away.
+    "dreams": SettingDefinition(
+        key="dreams",
+        type="bool",
+        default=False,
+        applies_to=("chat",),
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_CONVERSATION,
+        label="Dreams",
+        help="Have one dream after you've been away for several hours. The bot may bring it up.",
+    ),
     # TASK-893: feed the user's approved guidance into this bot's prompt.
     # Dormant by default; enabling is a separate activation decision.
     "guidance_prompt_feed": SettingDefinition(

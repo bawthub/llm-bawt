@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
 # theirs on first use instead.
 TABLES = set("""
     access_paths agent_content_lineage agent_content_turns agent_content_write_decisions
-    api_balance_ledger api_balances approval_approver_fanout bot_profile_changes bot_profile_tags
+    api_balance_ledger api_balances approval_approver_fanout bot_dreams bot_profile_changes bot_profile_tags
     bot_profiles bot_slug_aliases bot_tag_catalog chat_pending_questions companion_moment_cursors
     companion_moments companion_person_digests delivery_events entity_profile_attributes
     entity_profiles forgotten_messages gate_escalations gate_members gpu_handoff_plans

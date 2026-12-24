@@ -141,6 +141,43 @@ def mcp_tool_kwargs(bot, turn_capability: str | None) -> dict:
     }
 
 
+def bot_base_prompt(config: Any, bot: Any, *, verbose: bool = False) -> str:
+    """Return the effective base prompt for this bot (TASK-477).
+
+    If the bot has an active persona override (``prompt_override_id``) that
+    resolves to a persona template, its body REPLACES the bot's stored
+    ``system_prompt``. If the override id is missing/unresolvable, fall back
+    to ``system_prompt`` and log — a stale override must never break a turn.
+    """
+    override_id = getattr(bot, "prompt_override_id", None)
+    if not override_id:
+        return bot.system_prompt
+
+    try:
+        from ..prompt_registry import PERSONA_CATEGORY, PromptTemplateStore
+
+        store = PromptTemplateStore(config)
+        row = store.get_by_id(int(override_id))
+        if row is not None and row.category == PERSONA_CATEGORY and (row.body or "").strip():
+            if verbose:
+                console.print(
+                    f"[dim]─── Persona override: {escape(str(row.title or row.key))} "
+                    f"(id={escape(str(override_id))}) ───[/dim]"
+                )
+            return row.body
+        logger.warning(
+            "Bot %s persona override id=%s unresolved (missing/non-persona/empty); "
+            "falling back to base system_prompt",
+            bot.slug, override_id,
+        )
+    except Exception as e:
+        logger.warning(
+            "Failed to resolve persona override id=%s for bot %s: %s; using base prompt",
+            override_id, bot.slug, e,
+        )
+    return bot.system_prompt
+
+
 class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
     """Base class for LLM orchestration with memory and tools.
     
@@ -154,40 +191,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         pass
     
     def _resolve_base_prompt(self) -> str:
-        """Return the effective base prompt for this bot (TASK-477).
-
-        If the bot has an active persona override (``prompt_override_id``) that
-        resolves to a persona template, its body REPLACES the bot's stored
-        ``system_prompt``. If the override id is missing/unresolvable, fall back
-        to ``system_prompt`` and log — a stale override must never break a turn.
-        """
-        override_id = getattr(self.bot, "prompt_override_id", None)
-        if not override_id:
-            return self.bot.system_prompt
-
-        try:
-            from ..prompt_registry import PERSONA_CATEGORY, PromptTemplateStore
-
-            store = PromptTemplateStore(self.config)
-            row = store.get_by_id(int(override_id))
-            if row is not None and row.category == PERSONA_CATEGORY and (row.body or "").strip():
-                if self.verbose:
-                    console.print(
-                        f"[dim]─── Persona override: {escape(str(row.title or row.key))} "
-                        f"(id={escape(str(override_id))}) ───[/dim]"
-                    )
-                return row.body
-            logger.warning(
-                "Bot %s persona override id=%s unresolved (missing/non-persona/empty); "
-                "falling back to base system_prompt",
-                self.bot_id, override_id,
-            )
-        except Exception as e:
-            logger.warning(
-                "Failed to resolve persona override id=%s for bot %s: %s; using base prompt",
-                override_id, self.bot_id, e,
-            )
-        return self.bot.system_prompt
+        return bot_base_prompt(self.config, self.bot, verbose=self.verbose)
 
     @property
     def _prompt_bot_type(self) -> str:
@@ -723,6 +727,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             ).inline_history
             ha_msgs = []
             for i, msg in enumerate(history):
+                if msg.dream:
+                    continue
                 if msg.role in ("user", "assistant"):
                     ha_msgs.append(msg)
                 elif is_tool_result_system(msg):

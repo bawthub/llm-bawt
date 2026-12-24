@@ -21,6 +21,7 @@ from .token_estimate import estimate_message_tokens
 if TYPE_CHECKING:
     from agent_bridge.maintenance import SeedSize
 
+    from ..memory.dreams import Dream
     from ..memory.session_compaction import CompactionWindow
 
 logger = logging.getLogger(__name__)
@@ -190,7 +191,26 @@ def compact_summary(content: str, *, enabled: bool = True) -> str:
     return "\n".join(compact_lines).strip() if compact_lines else text
 
 
-def _summary_view(msg: Message, compact: bool) -> Message:
+def _with_dreams(rows: list, dreams: "list[Dream]", in_flight=None) -> list:
+    """``rows`` with each dream at the time it happened (TASK-4061).
+
+    A dream reads as the bot's own row that says it is one. It always comes
+    before ``in_flight``, the message being answered.
+    """
+    from ..memory.dreams import context_text
+
+    merged = list(rows)
+    for dream in dreams:
+        at = next((i for i, m in enumerate(merged)
+                   if m is in_flight or (m.timestamp and m.timestamp > dream.at)), len(merged))
+        merged.insert(at, Message(role="assistant", content=context_text(dream), timestamp=dream.at,
+                                  session_id=dream.session_id, dream=True))
+    return merged
+
+
+def _summary_view(msg: Message, compact: bool, dreams: "list[Dream]") -> Message:
+    from ..memory.dreams import gist_line
+
     # TASK-3001: an absolute date, not "3 hours ago". A relative age changes
     # between turns and breaks the cached prompt prefix.
     when = "undated"
@@ -198,7 +218,9 @@ def _summary_view(msg: Message, compact: bool) -> Message:
         when = datetime.fromtimestamp(msg.timestamp).astimezone().strftime("%Y-%m-%d %H:%M")
     return Message(
         role="summary",
-        content=f"[Previous conversation, {when}]\n{compact_summary(msg.content, enabled=compact)}",
+        # The summary model never sees a dream; its one line is added here.
+        content="\n".join((f"[Previous conversation, {when}]",
+                           compact_summary(msg.content, enabled=compact), *map(gist_line, dreams))),
         summary_start=getattr(msg, "summary_start", None),
         timestamp=msg.timestamp,
         db_id=msg.db_id,
@@ -229,7 +251,8 @@ def _conversation_view(msg):
     return view
 
 
-def _sort_rows(messages: list, *, inline: bool, compact: bool) -> tuple[list, list, list]:
+def _sort_rows(messages: list, *, inline: bool, compact: bool,
+               dreams: "dict[str | None, list[Dream]]") -> tuple[list, list, list]:
     """``(plain system, summaries, raw)`` in stored order.
 
     Tool evidence and persona markers are conversation, not persona, so they
@@ -245,7 +268,7 @@ def _sort_rows(messages: list, *, inline: bool, compact: bool) -> tuple[list, li
         elif msg.role == "system":
             system.append(msg)
         elif msg.role == "summary":
-            summaries.append(_summary_view(msg, compact))
+            summaries.append(_summary_view(msg, compact, dreams.get(msg.db_id, []) if msg.db_id else []))
         elif msg.role == "user" and not (msg.content or "").strip() and msg is not last:
             # TASK-3212: a stored image-only user row has no text to send,
             # and providers reject an empty earlier message. The in-flight
@@ -260,7 +283,7 @@ def _sort_rows(messages: list, *, inline: bool, compact: bool) -> tuple[list, li
             view = _conversation_view(msg)
             if view is not None:
                 raw.append(view)
-    return system, summaries, raw
+    return system, summaries, _with_dreams(raw, dreams.get(None, []), last if inline else None)
 
 
 def _within_age(raw: list, max_age_hours: int) -> list:
@@ -401,6 +424,7 @@ def select_context(
     compaction: "CompactionWindow | None" = None,
     seed: SeedWindow | None = None,
     read_source: Callable[[str], list] | None = None,
+    dreams: "list[Dream] | None" = None,
     bot_id: str = "",
 ) -> ContextPayload:
     """Pick the rows to carry under the strict allocation ladder (TASK-612).
@@ -435,8 +459,16 @@ def select_context(
         seed: a ``/new`` size replacing the raw limits for prior rows.
         read_source: a summary's source rows by id, oldest first; empty when
             they can't be read. None keeps every summary as it is.
+        dreams: the bot's dreams, oldest first (TASK-4061). One whose stretch
+            isn't summarized yet rides the raw history in full; otherwise its
+            one line follows the summary that covers it, and the whole dream
+            returns if that summary is opened back up.
     """
-    system, summaries, raw = _sort_rows(messages, inline=inline, compact=limits.compact_summaries)
+    dreams_by_summary: "dict[str | None, list[Dream]]" = {}
+    for dream in dreams or ():
+        dreams_by_summary.setdefault(dream.summary_id, []).append(dream)
+    system, summaries, raw = _sort_rows(messages, inline=inline, compact=limits.compact_summaries,
+                                        dreams=dreams_by_summary)
     if not system:
         system.append(Message(role="system", content=default_system()))
     in_flight = messages[-1] if messages and inline else None
@@ -481,8 +513,12 @@ def select_context(
     expanded, expand_stop = 0, None
     if include_history and summaries and read_source is not None and (
             seed is not None or (limits.history_tokens > 0 and limits.max_age_hours <= 0)):
+        def source_with_dreams(summary_id: str) -> list:
+            rows = read_source(summary_id)
+            return _with_dreams(rows, dreams_by_summary.get(summary_id, [])) if rows else rows
+
         raw, summaries, expanded, expand_stop = _expand_summaries(
-            raw, summaries, expand_cap, read_source, since=since,
+            raw, summaries, expand_cap, source_with_dreams, since=since,
         )
     picked, raw_used = _newest_fitting(raw, raw_cap) if include_history else ([], 0)
 

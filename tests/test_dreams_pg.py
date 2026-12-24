@@ -1,0 +1,232 @@
+"""TASK-4061: one dream per quiet stretch, readable as a dream, never as talk."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+from llm_bawt.bots import invalidate_bots_cache
+from llm_bawt.memory import dreams
+from llm_bawt.memory.dream_recipe import DAY, draw_scraps
+from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
+from llm_bawt.runtime_settings import BotProfileStore
+from llm_bawt.service.jobs import dreams as job
+from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
+
+pytestmark = pytest.mark.integration
+
+QUIET = 6 * 3600
+
+
+class Chat:
+    """One bot with a hyphenated slug, so its partition key differs."""
+
+    def __init__(self, config):
+        self.config = config
+        self.bot = f"dreamer-{uuid.uuid4().hex[:12]}"
+        BotProfileStore(config).upsert({"slug": self.bot, "name": self.bot, "system_prompt": "You are wry."})
+        invalidate_bots_cache()
+        self.backend = PostgreSQLMemoryBackend(config, bot_id=self.bot)
+        self.engine = self.backend.engine
+        self.now = time.time()
+
+    def session(self, user="sam", private=False):
+        sid = str(uuid.uuid4())
+        with self.engine.begin() as conn:
+            conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status, is_private)"
+                              " VALUES (:i, :b, :u, 'archived', :p)"),
+                         {"i": sid, "b": self.bot, "u": user, "p": private})
+        return sid
+
+    def say(self, sid, ago, content="the garden gate is stuck again", role="user", author="user"):
+        mid = uuid.uuid4().hex
+        with self.engine.begin() as conn:
+            conn.execute(text("INSERT INTO messages (bot_id, id, role, content, session_id, timestamp,"
+                              " author_entity_type, author_entity_id) VALUES (:b, :i, :r, :c, :s, :t, :k, 'x')"),
+                         {"b": self.backend.bot_id_sanitized, "i": mid, "r": role, "c": content, "s": sid,
+                          "t": self.now - ago, "k": author})
+        return mid
+
+    def due(self, now=None):
+        with self.engine.connect() as conn:
+            return dreams.quiet_users(conn, self.bot, quiet_seconds=QUIET, now=now or self.now)
+
+    def claim(self, last, now=None):
+        with self.engine.begin() as conn:
+            return dreams.claim(conn, self.bot, last, now=now or self.now)
+
+    def publish(self, held, now=None, **over):
+        with self.engine.begin() as conn:
+            return dreams.publish(conn, held, now=now or self.now, **{
+                "content": "I carry a gate.", "gist": "I carried a gate.",
+                "recipe": {"nouns": ["gate"]}, **over})
+
+    def dream(self, now=None):
+        [last] = self.due(now)
+        held = self.claim(last, now)
+        assert self.publish(held, now)
+        return held
+
+    def read(self, **kw):
+        with self.engine.connect() as conn:
+            return dreams.for_context(conn, self.bot, "sam", **kw)
+
+
+@pytest.fixture
+def chat(private_app_pg):  # noqa: F811
+    return Chat(private_app_pg)
+
+
+def test_one_dream_per_quiet_stretch(chat):
+    sid = chat.session()
+    chat.say(sid, 5 * 3600)
+    assert chat.due() == []
+    chat.say(sid, 60, role="assistant", author="bot")  # the bot's own talk doesn't restart the clock
+    later = chat.now + 2 * 3600
+    chat.dream(later)
+    assert chat.due(later + 90 * DAY) == []
+    chat.say(sid, -3 * 3600)
+    assert chat.due(chat.now + 4 * 3600) == []
+    assert len(chat.due(chat.now + 10 * 3600)) == 1
+
+
+def test_private_talk_and_other_bots_do_not_count_as_the_user(chat):
+    sid = chat.session()
+    chat.say(chat.session(private=True), 10 * 3600)
+    chat.say(sid, 9 * 3600, author="bot")
+    assert chat.due() == []
+
+
+def test_a_claim_has_one_holder_until_its_lease_runs_out(chat):
+    chat.say(chat.session(), 8 * 3600)
+    [last] = chat.due()
+    first = chat.claim(last)
+    assert first and chat.claim(last) is None and chat.due() == []
+    after = chat.now + dreams.LEASE_SECONDS + 1
+    second = chat.claim(chat.due(after)[0], after)
+    assert second.attempts == 2
+    assert not chat.publish(first, after)
+    assert chat.publish(second, after)
+
+
+def test_failures_back_off_and_then_stop(chat):
+    chat.say(chat.session(), 8 * 3600)
+    now, waits = chat.now, []
+    for _ in range(dreams.MAX_ATTEMPTS):
+        held = chat.claim(chat.due(now)[0], now)
+        with chat.engine.begin() as conn:
+            dreams.give_up(conn, held, "no", now=now)
+        assert chat.due(now + 60) == []
+        waits.append(dreams.RETRY_BASE_SECONDS * 2 ** (held.attempts - 1))
+        now += waits[-1]
+    assert waits == sorted(set(waits))
+    assert chat.due(now + 365 * DAY) == []
+
+
+def test_a_user_who_comes_back_mid_dream_ends_it(chat):
+    sid = chat.session()
+    chat.say(sid, 8 * 3600)
+    held = chat.claim(chat.due()[0])
+    chat.say(sid, -5)
+    assert not chat.publish(held, chat.now + 10)
+    assert chat.read() == []
+
+
+def test_a_dream_shows_only_while_the_message_before_it_is_there(chat):
+    chat.say(chat.session(), 8 * 3600)
+    held = chat.dream()
+    assert [d.content for d in chat.read()] == ["I carry a gate."]
+    with chat.engine.begin() as conn:
+        assert not dreams.any_dream(conn, chat.bot, "kim")
+        conn.execute(text("DELETE FROM messages WHERE id = :i"), {"i": held.anchor_message_id})
+        assert not dreams.any_dream(conn, chat.bot, "sam")
+
+
+def test_its_line_goes_to_the_summary_of_the_talk_that_followed(chat):
+    sid = chat.session()
+    chat.say(sid, 8 * 3600)
+    chat.say(sid, 7.9 * 3600, "before", role="summary", author=None)
+    chat.dream()
+    assert chat.read()[0].summary_id is None
+    wanted = chat.say(sid, -3600, "after", role="summary", author=None)
+    chat.say(sid, -7200, "later still", role="summary", author=None)
+    assert chat.read()[0].summary_id == wanted
+
+
+def test_wiping_a_source_message_wipes_the_dream(chat):
+    sid = chat.session()
+    chat.say(sid, 8 * 3600)
+    held = chat.claim(chat.due()[0])
+    chat.publish(held, recipe={"source_message_ids": ["scrap-1"]})
+    with chat.engine.begin() as conn:
+        assert dreams.wipe_for_messages(conn, [chat.bot], ["else"]) == 0
+        assert dreams.wipe_for_messages(conn, [chat.bot], ["scrap-1"]) == 1
+
+
+def test_scraps_are_one_recent_and_one_old_line_of_this_chat(chat):
+    sid = chat.session()
+    recent, old = chat.say(sid, 8 * 3600), chat.say(sid, 60 * DAY, "we repaired the old accordion in May")
+    chat.say(sid, 9 * 3600, "I had the strangest dream about a boat")
+    chat.say(sid, 9 * 3600, "deploy the build now please, thank you", author="bot")
+    chat.say(sid, 9 * 3600, "a summary of everything that was said", role="summary", author=None)
+    chat.say(chat.session(private=True), 9 * 3600, "nobody may ever hear about this one")
+    chat.say(chat.session("kim"), 9 * 3600, "kim talks about a different garden")
+    held = chat.claim(next(d for d in chat.due() if d["user_id"] == "sam"))
+    with chat.engine.connect() as conn:
+        for _ in range(5):
+            assert [s.message_id for s in draw_scraps(conn, held)] == [recent, old]
+
+
+def _service(chat, reply):
+    calls = []
+
+    def query(**kw):
+        calls.append(kw)
+        return reply(kw["messages"][-1].content)
+
+    def client(model_override, job):
+        calls.append(model_override)
+        return SimpleNamespace(query=query), model_override
+
+    return SimpleNamespace(config=chat.config, _get_background_client=client,
+                           _resolve_request_model=lambda *_: ("own-model", [])), calls
+
+
+@pytest.fixture
+def switched_on(chat, monkeypatch):
+    monkeypatch.setattr(job.RuntimeSettingsResolver, "resolve",
+                        lambda self, key, fallback=None, **_: True if key == "dreams" else fallback)
+    chat.say(chat.session(), 8 * 3600)
+    return chat
+
+
+def test_the_job_dreams_once_on_the_bots_own_model(switched_on):
+    chat = switched_on
+    service, calls = _service(chat, lambda prompt: "gate, garden" if prompt.startswith("Boil") else "I hold a gate.")
+    assert job.run_dreams(service, chat.bot, quiet_hours=6)["dreamed"] == 1
+    assert {c for c in calls if isinstance(c, str)} == {"own-model"}
+    asked = [c["messages"] for c in calls if isinstance(c, dict)]
+    assert len(asked) == 3 and all(m[0].content == "You are wry." for m in asked)
+    assert all(set(c) == {"messages", "plaintext_output", "stream", "max_tokens", "temperature"}
+               for c in calls if isinstance(c, dict))
+    assert chat.read()[0].content == "I hold a gate."
+    assert job.run_dreams(service, chat.bot, quiet_hours=6)["dreamed"] == 0
+
+
+def test_a_model_that_cannot_be_called_alone_means_no_dream(switched_on):
+    service, _ = _service(switched_on, lambda _: "")
+    service._get_background_client = lambda **_: (None, None)
+    result = job.run_dreams(service, switched_on.bot, quiet_hours=6)
+    assert result["dreamed"] == 0 and "own-model" in result["error"]
+    assert switched_on.read() == []
+
+
+def test_a_bot_with_dreams_off_never_dreams(chat):
+    chat.say(chat.session(), 8 * 3600)
+    service, calls = _service(chat, lambda _: "x")
+    assert job.run_dreams(service, chat.bot, quiet_hours=6)["skipped"] and calls == []
+    assert chat.bot not in job.dreaming_bots(chat.config)

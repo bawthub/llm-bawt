@@ -222,6 +222,46 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "chat.dream_guidance": PromptDefinition(
+        key="chat.dream_guidance",
+        title="Dreams: In The Conversation",
+        category="dreams",
+        metadata={"notes": "Added to a chat bot's prompt once it has had a dream with this user."},
+    ),
+    "dreams.boil": PromptDefinition(
+        key="dreams.boil", title="Dreams: Boil Down A Line", category="dreams",
+        required_vars=("line",),
+        metadata={"notes": "Turns one line of an old chat into a few plain nouns for a dream."},
+    ),
+    "dreams.write": PromptDefinition(
+        key="dreams.write", title="Dreams: Write The Dream", category="dreams",
+        required_vars=("scraps", "shape", "ending", "extras"),
+    ),
+    "dreams.gist": PromptDefinition(
+        key="dreams.gist", title="Dreams: One-Line Version", category="dreams",
+        required_vars=("dream",),
+        metadata={"notes": "The line that stays once the dream's day has been summarized."},
+    ),
+    "dreams.ending_frightening": PromptDefinition(
+        key="dreams.ending_frightening", title="Dreams: Frightening Ending", category="dreams",
+        required_vars=("fear",),
+        metadata={"notes": "Used for about one dream in four."},
+    ),
+    "dreams.user_present": PromptDefinition(
+        key="dreams.user_present", title="Dreams: The User Is There", category="dreams",
+        required_vars=("user",),
+    ),
+    "dreams.wrong_face": PromptDefinition(
+        key="dreams.wrong_face", title="Dreams: Wrong Face", category="dreams",
+    ),
+    **{
+        f"dreams.{key}": PromptDefinition(
+            key=f"dreams.{key}", title=f"Dreams: {title}", category="dreams",
+            metadata={"notes": "One per line. Each dream draws one at random."},
+        )
+        for key, title in (("shapes", "Shapes"), ("endings", "Calm Endings"), ("fears", "Fears"),
+                           ("feelings", "Feelings"), ("odd_things", "Odd Things"))
+    },
     "companion.memory_tools": PromptDefinition(
         key="companion.memory_tools",
         title="Companion Memory Tools",

@@ -48,14 +48,17 @@ class JobType(str, Enum):
     IDLE_CONTEXT_RESET = "idle_context_reset"
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
+    DREAMS = "dreams"
 
 
 MAX_CONCURRENT_JOBS = 2
 
 # Wildcard jobs that skip bots tagged inactive (TASK-1440, TASK-2333).
 _INACTIVE_EXCLUDED_JOBS = frozenset({
-    JobType.HISTORY_SUMMARIZATION,
+    JobType.HISTORY_SUMMARIZATION, JobType.DREAMS,
 })
+# Jobs whose one "*" row runs once per bot.
+_PER_BOT_JOBS = _INACTIVE_EXCLUDED_JOBS
 
 
 class ScheduledJob(SQLModel, table=True):
@@ -309,7 +312,7 @@ class JobScheduler:
         needing a restart or per-bot job rows.
         """
         # Expand wildcard jobs into per-bot runs
-        if job.bot_id == WILDCARD_BOT_ID and job.job_type == JobType.HISTORY_SUMMARIZATION:
+        if job.bot_id == WILDCARD_BOT_ID and job.job_type in _PER_BOT_JOBS:
             from llm_bawt.bots import BotManager
 
             def list_bot_slugs() -> list[str]:
@@ -317,7 +320,12 @@ class JobScheduler:
                 # invalidation, so it must not run on the event loop (TASK-1358).
                 return [bot.slug for bot in BotManager(self.task_processor.config).list_bots()]
 
-            all_bots = await asyncio.to_thread(list_bot_slugs)
+            if job.job_type == JobType.DREAMS:
+                from .jobs.dreams import dreaming_bots
+
+                all_bots = await asyncio.to_thread(dreaming_bots, self.task_processor.config)
+            else:
+                all_bots = await asyncio.to_thread(list_bot_slugs)
             if job.job_type in _INACTIVE_EXCLUDED_JOBS and all_bots:
                 # History maintenance skips bots tagged inactive.
                 # Private bots keep theirs. An unreadable snapshot answers
@@ -740,6 +748,11 @@ class JobScheduler:
                     return True, "Stored heuristic summaries can be replaced"
                 return False, "No new conversation activity since last run"
 
+            if job.job_type == JobType.DREAMS:
+                from .jobs.dreams import dream_due
+
+                return dream_due(self.engine, job.bot_id, quiet_hours=config["quiet_hours"])
+
             if job.job_type == JobType.PROFILE_MAINTENANCE:
                 entity_type = config.get("entity_type", "user")
                 entity_id = profile_entity(config.get("entity_id"), entity_type)
@@ -794,6 +807,7 @@ class JobScheduler:
             create_thread_auto_archive_task,
             create_tool_result_gc_task,
             create_guidance_run_task,
+            create_dreams_task,
         )
 
         if job.job_type == JobType.PROFILE_MAINTENANCE:
@@ -846,6 +860,8 @@ class JobScheduler:
                 user_id=config["user_id"],
                 max_evidence=config["max_evidence"],
             )
+        elif job.job_type == JobType.DREAMS:
+            return create_dreams_task(bot_id=job.bot_id, quiet_hours=config["quiet_hours"])
         elif job.job_type == JobType.HARNESS_VERSION_CHECK:
             return create_harness_version_check_task(
                 config=config,
@@ -990,6 +1006,13 @@ def init_default_jobs(engine, config) -> None:
                     "max_tokens_per_chunk": 4000,
                 }
             ),
+        ))
+
+        # TASK-4061: looks every 15 minutes for a bot whose user has gone quiet.
+        # Bots only take part once their own Dreams setting is on.
+        _ensure_wildcard_job(session, JobType.DREAMS, lambda: ScheduledJob(
+            job_type=JobType.DREAMS, bot_id=WILDCARD_BOT_ID,
+            enabled=config.SCHEDULER_ENABLED, interval_minutes=15,
         ))
 
         # TASK-231: nightly media_assets GC. Single global job (bot_id="system"

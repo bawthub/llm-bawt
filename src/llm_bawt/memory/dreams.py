@@ -1,0 +1,248 @@
+"""Bot dreams: the store (TASK-4061).
+
+A dream is an event in one bot's history with one user. It lives in
+``bot_dreams``, never in ``messages``: everything that reads conversation
+(summaries, memory, unread counts, previews, voice) therefore never sees one,
+and every reader that should show dreams asks here and labels them.
+
+One row per quiet stretch carries the claim, the retries and the finished
+dream, so publishing a dream and completing its claim is one update. The row
+is keyed by the user's last message before the stretch.
+
+A dream is readable while that message is still in the history: clearing or
+forgetting it hides the dream, and restoring it brings the dream back.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import text
+
+from ..utils.bot_partition import sanitize_table_name
+from .read_scope import not_private_session, owner_sql
+
+TABLE = "bot_dreams"
+
+#: Starts a dream's text wherever the bot reads it.
+CONTEXT_MARK = "[Dream. You dreamed this; it did not happen.]"
+#: Starts a dream's one-line version on a summary.
+GIST_MARK = "Dream, didn't happen:"
+
+LEASE_SECONDS = 30 * 60
+MAX_ATTEMPTS = 5
+RETRY_BASE_SECONDS = 15 * 60
+#: Dreams a prompt may carry; the token budget usually bounds them first.
+CONTEXT_LIMIT = 20
+
+# What the user said themselves. Deliveries from other bots are user-role rows
+# too; older rows have no author.
+SAID_BY_USER = "m.role = 'user' AND COALESCE(NULLIF(m.author_entity_type, ''), 'user') = 'user'"
+
+# A row left by a worker that died, or due for another try. NULL retry_at: never.
+_CLAIMABLE = """((d.status = 'claimed' AND d.lease_expires_at <= :now AND d.attempts < :tries)
+                 OR (d.status = 'waiting' AND d.retry_at <= :now))"""
+
+# Dreams a history read may show. ``a`` is the message each one followed.
+_VISIBLE = f"""
+    FROM {TABLE} d
+    JOIN sessions s ON s.id = d.session_id AND s.bot_id = d.bot_id AND s.user_id = d.user_id
+         AND {not_private_session()}
+    JOIN messages a ON a.bot_id = :partition AND a.id = d.anchor_message_id
+    WHERE d.bot_id = :bot AND d.user_id = :user AND d.status = 'done'
+"""
+
+
+@dataclass(frozen=True)
+class Claim:
+    """This worker's hold on one quiet stretch."""
+
+    id: str
+    token: str
+    bot_id: str
+    user_id: str
+    anchor_message_id: str
+    anchor_at: float
+    dreamed_at: float
+    attempts: int
+
+
+@dataclass(frozen=True)
+class Dream:
+    id: str
+    at: float
+    session_id: str
+    anchor_message_id: str
+    content: str
+    gist: str
+    #: The summary that now stands for its stretch; None while the stretch is raw.
+    summary_id: str | None = None
+
+
+def context_text(dream: Dream) -> str:
+    return f"{CONTEXT_MARK}\n{dream.content}"
+
+
+def gist_line(dream: Dream) -> str:
+    return f"{GIST_MARK} {dream.gist}"
+
+
+def _scope(bot_id: str, user_id: str) -> dict[str, Any]:
+    return {"bot": bot_id, "user": user_id, "partition": sanitize_table_name(bot_id)}
+
+
+# ----------------------------------------------------------------------- claim
+
+def quiet_users(conn, bot_id: str, *, quiet_seconds: float, now: float) -> list[dict[str, Any]]:
+    """The users who went quiet and are owed a dream, the most recent talker first.
+
+    Each row is the user's last message. A user who has had a dream since it
+    isn't owed another, however long the silence lasts.
+    """
+    params = {"bot": bot_id, "partition": sanitize_table_name(bot_id), "now": now,
+              "cutoff": now - quiet_seconds, "tries": MAX_ATTEMPTS}
+    rows = conn.execute(text(f"""
+        SELECT last.* FROM (
+            SELECT DISTINCT ON (s.user_id) s.user_id, m.id, m.session_id, m.timestamp AS at
+            FROM messages m JOIN sessions s ON s.id = m.session_id AND s.bot_id = :bot
+                 AND {not_private_session()}
+            WHERE m.bot_id = :partition AND {SAID_BY_USER} AND s.user_id IS NOT NULL
+              AND COALESCE(m.recalled_history, FALSE) = FALSE
+            ORDER BY s.user_id, m.timestamp DESC, m.id DESC
+        ) last
+        WHERE last.at <= :cutoff
+          AND NOT EXISTS (SELECT 1 FROM {TABLE} d WHERE d.bot_id = :bot AND d.user_id = last.user_id
+                          AND d.status = 'done' AND d.dreamed_at > last.at)
+          AND NOT EXISTS (SELECT 1 FROM {TABLE} d WHERE d.bot_id = :bot AND d.user_id = last.user_id
+                          AND d.anchor_message_id = last.id AND NOT COALESCE({_CLAIMABLE}, FALSE))
+        ORDER BY last.at DESC
+    """), params).mappings()
+    return [dict(r) for r in rows]
+
+
+def claim(conn, bot_id: str, last: dict[str, Any], *, now: float) -> Claim | None:
+    """Take the stretch after ``last`` (a :func:`quiet_users` row), or None if another worker has it."""
+    row = conn.execute(text(f"""
+        INSERT INTO {TABLE} AS d (id, bot_id, user_id, anchor_message_id, anchor_at, session_id,
+            status, claim_token, lease_expires_at, attempts, dreamed_at)
+        VALUES (:id, :bot, :user, :anchor, :anchor_at, :session, 'claimed', :token, :lease, 1, :now)
+        ON CONFLICT (bot_id, user_id, anchor_message_id) DO UPDATE SET
+            status = 'claimed', claim_token = :token, lease_expires_at = :lease,
+            attempts = d.attempts + 1, dreamed_at = :now, retry_at = NULL, updated_at = now()
+        WHERE {_CLAIMABLE}
+        RETURNING id, attempts
+    """), {"id": str(uuid.uuid4()), "bot": bot_id, "user": last["user_id"], "anchor": last["id"],
+           "anchor_at": float(last["at"]), "session": last["session_id"],
+           "token": (token := str(uuid.uuid4())), "lease": now + LEASE_SECONDS, "now": now,
+           "tries": MAX_ATTEMPTS}).first()
+    if row is None:
+        return None
+    return Claim(row.id, token, bot_id, last["user_id"], last["id"], float(last["at"]), now, row.attempts)
+
+
+def publish(conn, held: Claim, *, content: str, gist: str, recipe: dict[str, Any], now: float) -> bool:
+    """Save the dream and complete its claim, unless the stretch ended meanwhile.
+
+    One statement checks that this worker still holds the claim, that the user
+    hasn't spoken since, and that the message it follows still exists. The
+    dream is dated to when it was claimed, so a message arriving as it is saved
+    still comes after it.
+    """
+    done = conn.execute(text(f"""
+        UPDATE {TABLE} d SET status = 'done', content = :content, gist = :gist,
+            recipe = CAST(:recipe AS jsonb), claim_token = NULL, lease_expires_at = NULL,
+            last_error = NULL, updated_at = now()
+        WHERE d.id = :id AND d.status = 'claimed' AND d.claim_token = :token
+          AND d.lease_expires_at > :now
+          AND EXISTS (SELECT 1 FROM messages a WHERE a.bot_id = :partition AND a.id = d.anchor_message_id)
+          AND NOT EXISTS (
+              SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id
+              WHERE m.bot_id = :partition AND s.bot_id = d.bot_id AND s.user_id = d.user_id
+                AND {SAID_BY_USER} AND m.id <> d.anchor_message_id AND m.timestamp > d.anchor_at)
+    """), {"id": held.id, "token": held.token, "now": now, "content": content, "gist": gist,
+           "recipe": json.dumps(recipe), "partition": sanitize_table_name(held.bot_id)}).rowcount
+    if done:
+        return True
+    _release(conn, held, retry_at=None, error="the user came back, or the claim or its message is gone")
+    return False
+
+
+def give_up(conn, held: Claim, error: str, *, now: float) -> None:
+    """Let the stretch be tried again later, waiting longer each time, up to :data:`MAX_ATTEMPTS`."""
+    retry = None if held.attempts >= MAX_ATTEMPTS else now + RETRY_BASE_SECONDS * 2 ** (held.attempts - 1)
+    _release(conn, held, retry_at=retry, error=error)
+
+
+def _release(conn, held: Claim, *, retry_at: float | None, error: str) -> None:
+    conn.execute(text(f"""
+        UPDATE {TABLE} SET status = 'waiting', retry_at = :retry, last_error = :error,
+            claim_token = NULL, lease_expires_at = NULL, updated_at = now()
+        WHERE id = :id AND status = 'claimed' AND claim_token = :token
+    """), {"id": held.id, "token": held.token, "retry": retry_at, "error": error[:500]})
+
+
+# ------------------------------------------------------------------------ read
+
+def _dream(row) -> Dream:
+    return Dream(row.id, float(row.dreamed_at), row.session_id, row.anchor_message_id, row.content,
+                 row.gist, getattr(row, "summary_id", None))
+
+
+def for_context(conn, bot_id: str, user_id: str, *, session_ids: list[str] | None = None,
+                limit: int = CONTEXT_LIMIT) -> list[Dream]:
+    """The newest dreams, oldest first, each with the summary that stands for its stretch.
+
+    A summary is dated by its last message, so the earliest one dated after a
+    dream covers the conversation that followed it. Working that out here means
+    a rewritten summary keeps its dream, and no summary text ever holds one.
+    ``session_ids`` limits both to those threads.
+    """
+    rows = conn.execute(text(f"""
+        SELECT d.*, (
+            SELECT m.id FROM messages m
+            WHERE m.bot_id = :partition AND m.role = 'summary' AND m.timestamp >= d.dreamed_at
+              AND {owner_sql("m.session_id", bot="bot", user="user")}
+              AND (CAST(:sessions AS text[]) IS NULL OR m.session_id = ANY(CAST(:sessions AS text[])))
+            ORDER BY m.timestamp, m.id LIMIT 1) AS summary_id
+        {_VISIBLE} AND (CAST(:sessions AS text[]) IS NULL OR d.session_id = ANY(CAST(:sessions AS text[])))
+        ORDER BY d.dreamed_at DESC LIMIT :limit
+    """), {**_scope(bot_id, user_id), "sessions": session_ids, "limit": limit}).all()
+    return [_dream(r) for r in reversed(rows)]
+
+
+def between(conn, bot_id: str, user_id: str, *, since: float | None = None, before: float | None = None,
+            session_id: str | None = None) -> list[Dream]:
+    """Dreams in ``[since, before)``, oldest first, for the chat page."""
+    rows = conn.execute(text(f"""
+        SELECT d.* {_VISIBLE}
+          AND (CAST(:session AS text) IS NULL OR d.session_id = :session)
+          AND (CAST(:since AS double precision) IS NULL OR d.dreamed_at >= :since)
+          AND (CAST(:before AS double precision) IS NULL OR d.dreamed_at < :before)
+        ORDER BY d.dreamed_at
+    """), {**_scope(bot_id, user_id), "session": session_id, "since": since, "before": before}).all()
+    return [_dream(r) for r in rows]
+
+
+def any_dream(conn, bot_id: str, user_id: str) -> bool:
+    return conn.execute(text(f"SELECT 1 {_VISIBLE} LIMIT 1"), _scope(bot_id, user_id)).first() is not None
+
+
+def recent_recipes(conn, bot_id: str, user_id: str, limit: int) -> list[dict[str, Any]]:
+    """The newest dreams' recipes and text, so the next one avoids their objects."""
+    return [{"recipe": r.recipe or {}, "content": r.content} for r in conn.execute(text(
+        f"SELECT recipe, content FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND status = 'done' "
+        "ORDER BY dreamed_at DESC LIMIT :n"), {"b": bot_id, "u": user_id, "n": limit})]
+
+
+# ---------------------------------------------------------------------- delete
+
+def wipe_for_messages(conn, bot_ids: Iterable[str], message_ids: list[str]) -> int:
+    """Delete the dreams that followed, or drew a scrap from, permanently wiped messages."""
+    return conn.execute(text(
+        f"DELETE FROM {TABLE} WHERE bot_id = ANY(:bots) AND (anchor_message_id = ANY(:ids)"
+        " OR (jsonb_typeof(recipe->'source_message_ids') = 'array'"
+        "     AND recipe->'source_message_ids' ?| CAST(:ids AS text[])))"),
+        {"bots": list(bot_ids), "ids": message_ids}).rowcount

@@ -672,6 +672,19 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
 
         return mid
     
+    def get_dreams(self, *, user_id: str, session_ids: list[str] | None = None) -> list:
+        """The bot's newest dreams with this user, for a prompt (``memory.dreams.for_context``)."""
+        from . import dreams
+
+        with self._backend.engine.connect() as conn:
+            return dreams.for_context(conn, self.bot_id, user_id, session_ids=session_ids)
+
+    def has_dream(self, *, user_id: str) -> bool:
+        from . import dreams
+
+        with self._backend.engine.connect() as conn:
+            return dreams.any_dream(conn, self.bot_id, user_id)
+
     def get_messages_for_summary(self, summary_id: str, *, user_id: str | None = None) -> list:
         """Get the original raw messages that a summary covers.
 

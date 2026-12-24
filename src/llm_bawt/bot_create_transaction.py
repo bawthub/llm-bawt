@@ -74,6 +74,7 @@ class BotCreateTransaction:
             ("companion_digests", "bot_id", slug),
             ("companion_moments", "bot_id", slug),
             ("companion_moment_cursors", "bot_id", slug),
+            ("bot_dreams", "bot_id", slug),
             ("turn_logs", "bot_id", slug),
             ("tool_call_records", "bot_id", slug),
             ("working_memory_namespaces", "bot_id", slug),
