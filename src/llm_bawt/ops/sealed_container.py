@@ -28,6 +28,10 @@ from urllib.parse import quote, urlencode
 
 # Same label the dispatcher puts on workers: Compose-target selection skips it.
 OPS_JOB_LABEL = "llm-bawt.ops.job"
+# On every short-lived helper container a worker or reconciler starts. Its
+# creator removes it; the reconciler removes one whose creator died
+# (DockerExecutor.reap_finished_workers).
+OPS_HELPER_LABEL = "llm-bawt.ops.helper"
 TMPFS_BYTES = 64 * 1024 * 1024
 EMPTY_DIR_BYTES = 1024 * 1024
 # A session's keepalive process. The longest a sequence of execs may take; the
@@ -119,7 +123,7 @@ class SealedContainer:
         self.image = image
         self.role = role
         self.tag = tag
-        self.labels = {**labels, OPS_JOB_LABEL: tag}
+        self.labels = {**labels, OPS_JOB_LABEL: tag, OPS_HELPER_LABEL: "1"}
 
     # ── lifecycle ───────────────────────────────────────────────────────
     def _create(self, body: dict) -> str:
@@ -212,5 +216,5 @@ class SealedContainer:
         return code, out, err
 
 
-__all__ = ["OPS_JOB_LABEL", "SESSION_SECONDS", "SealedContainer", "SealedRunError", "demux_streams",
+__all__ = ["OPS_HELPER_LABEL", "OPS_JOB_LABEL", "SESSION_SECONDS", "SealedContainer", "SealedRunError", "demux_streams",
            "sealed_body"]

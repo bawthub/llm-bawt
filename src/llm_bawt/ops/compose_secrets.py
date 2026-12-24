@@ -56,7 +56,6 @@ IN_KEY_FILE = "/in/secret.key"
 OUT_DIR = "/out"
 RECOVERY_DIR = "/recovery"
 OUTPUT_LIMIT = 8192
-HELPER_LABEL = "llm-bawt.ops.compose-secrets-helper"
 _PROJECT = "com.docker.compose.project"
 _WORKING_DIR = "com.docker.compose.project.working_dir"
 _SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]{1,255}")
@@ -306,11 +305,15 @@ def helper_body(spec: dict, image: str, job_id: str, directory: str | None, *,
                            "ReadOnly": True})
         if "key_file" in kinds:
             mounts.append({"Type": "bind", "Source": spec["key_file"], "Target": IN_KEY_FILE, "ReadOnly": True})
+    if __package__:
+        from .sealed_container import OPS_HELPER_LABEL, OPS_JOB_LABEL
+    else:  # pragma: no cover - standalone worker image
+        from sealed_container import OPS_HELPER_LABEL, OPS_JOB_LABEL
     return {
         "Image": image, "Entrypoint": ["python3", "-I", "/ops/compose_secrets.py"],
         "Cmd": cmd, "Env": [], "WorkingDir": "/",
         "AttachStdout": True, "AttachStderr": True, "Tty": False, "NetworkDisabled": True,
-        "Labels": {"llm-bawt.ops.job": job_id, HELPER_LABEL: "1",
+        "Labels": {OPS_JOB_LABEL: job_id, OPS_HELPER_LABEL: "1",
                    "com.docker.compose.project": "llm-bawt-ops-worker",
                    "com.docker.compose.service": "compose-secrets-helper"},
         "HostConfig": {

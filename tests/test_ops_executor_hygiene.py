@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from llm_bawt.ops.executor import DockerExecutor, ExecutorError
 from llm_bawt.ops.health_runtime import WEDGE_EXIT_CODE, OpsHealthRuntime, _wedge_seconds
 from llm_bawt.ops.health_state import HealthSample, OpsHealthState
+from llm_bawt.ops.sealed_container import OPS_HELPER_LABEL
 from llm_bawt.ops.worker import OPS_JOB_LABEL
 
 DONE = "a" * 32
@@ -30,12 +32,12 @@ class Worker:
         self.removed = True
 
 
-def executor_with(workers):
+def executor_with(workers, helpers=()):
     calls = []
 
     def list_(all=False, filters=None):
         calls.append((all, filters))
-        return list(workers)
+        return list(helpers if filters["label"] == OPS_HELPER_LABEL else workers)
 
     client = SimpleNamespace(containers=SimpleNamespace(list=list_))
     return DockerExecutor(client_factory=lambda: client, worker_image="w", receipt_volume="r",
@@ -51,7 +53,22 @@ def test_reaps_only_stopped_workers_of_finished_jobs():
     assert removed == 1
     assert done.removed and not active.removed and not spoofed.removed and not bad_label.removed
     # Only stopped containers are ever listed; running/created workers stay.
-    assert calls == [(True, {"label": OPS_JOB_LABEL, "status": ["exited", "dead"]})]
+    assert calls[0] == (True, {"label": OPS_JOB_LABEL, "status": ["exited", "dead"]})
+
+
+def test_reaps_helpers_whose_creator_died_an_hour_ago():
+    def helper(hours, *, started=True):
+        at = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat().replace("+00:00", "123Z")
+        removed = []
+        return SimpleNamespace(
+            name="h", removed=removed, remove=lambda v, force: removed.append((v, force)),
+            attrs={"Created": at, "State": {"FinishedAt": at if started else "0001-01-01T00:00:00Z"}})
+
+    old, never_started, recent = helper(2), helper(2, started=False), helper(0.5)
+    executor, calls = executor_with([], [old, never_started, recent])
+    assert executor.reap_finished_workers(lambda _job: False) == 2
+    assert old.removed == never_started.removed == [(True, False)] and not recent.removed
+    assert calls[1] == (True, {"label": OPS_HELPER_LABEL, "status": ["created", "exited", "dead"]})
 
 
 def test_reap_is_bounded_and_survives_a_failed_remove():

@@ -11,6 +11,8 @@ import json
 import logging
 import os
 import re
+import time
+from datetime import datetime
 from abc import ABC, abstractmethod
 from concurrent.futures import Future
 from pathlib import Path
@@ -47,6 +49,7 @@ from .freeze_spec import is_freeze_spec, validate_freeze_spec
 from .restart_health import (HEALTH_KEYS as RESTART_HEALTH_KEYS, WORKER_CAPABILITY_LABEL as RESTART_HEALTH_LABEL,
                              has_health as has_restart_health, validate_health as validate_restart_health)
 from .service_identity import SPEC_PATTERNS as COMPOSE_SPEC_PATTERNS
+from .sealed_container import OPS_HELPER_LABEL
 from .source_state import SourceChecker
 from .runtime_source import (WORKER_CAPABILITY_LABEL as RUNTIME_SOURCE_LABEL, bind_runtime_source,
                              EXTENDED_CAPABILITY_LABEL as RUNTIME_SOURCE_V2_LABEL,
@@ -74,6 +77,7 @@ from .worker import (OPS_JOB_LABEL, QUIESCE_FENCE_LABEL, DockerAPI, atomic_json,
 
 logger = logging.getLogger(__name__)
 
+HELPER_MIN_AGE_SECONDS = 3600.0
 SUPPORTED_ACTIONS = frozenset({"restart", "start", "stop", "pull"})
 # Ops whose target configuration is compared with its Compose service (TASK-1518),
 # and the worker capability labels each needs (TASK-1474: the app reconcile and
@@ -1058,6 +1062,28 @@ class DockerExecutor(Executor):
             except Exception as exc:  # noqa: BLE001 - retried on the next sweep
                 if getattr(exc, "status_code", None) != 404:
                     logger.warning("ops worker %s not removed: %s", worker.name, exc)
+        return removed + self._reap_helpers(limit=limit)
+
+    def _reap_helpers(self, *, limit: int) -> int:
+        """Remove helper containers whose creator died before removing them.
+
+        A live creator removes its helper within minutes, so one that stopped,
+        or was created and never started, over an hour ago has none. The
+        removal is unforced: Docker refuses one that has started since."""
+        removed = 0
+        helpers = self.client.containers.list(
+            all=True, filters={"label": OPS_HELPER_LABEL, "status": ["created", "exited", "dead"]})
+        for helper in helpers[:limit]:
+            finished = (helper.attrs.get("State") or {}).get("FinishedAt") or ""
+            stamp = finished if finished and not finished.startswith("0001-") else helper.attrs["Created"]
+            if time.time() - datetime.fromisoformat(stamp).timestamp() < HELPER_MIN_AGE_SECONDS:
+                continue
+            try:
+                helper.remove(v=True, force=False)
+                removed += 1
+            except Exception as exc:  # noqa: BLE001 - retried on the next sweep
+                if getattr(exc, "status_code", None) != 404:
+                    logger.warning("ops helper %s not removed: %s", helper.name, exc)
         return removed
 
     def dispatch(self, *, job_id: str, snapshot: dict, fence: dict | None = None, **_kwargs):
