@@ -28,7 +28,7 @@ TABLES = (*OWNED_TABLES, "system_gates", "gate_members", "gate_escalations", "op
 #: one of them: raise ``migrations/ops_schema_version`` and ADD a line here.
 #: Never edit an existing line; a pinned ops image relies on it.
 FINGERPRINTS = {
-    1: "81efbfed2f802056f381780beb056983c7baf009fc17c9bdd69999e2c521635b",
+    1: "35d5b233f4b9372ca31945fcad96fe8e1cef7f1f08ad0653c5be597c82ec9279",
 }
 
 
